@@ -1685,7 +1685,7 @@ export function App() {
           }} />
       )}
       {commandBar && (
-        <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} needYou={perBoard} actions={commandActions}
+        <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} inbox={inbox} needYou={perBoard} actions={commandActions}
           initial={typeof commandBar === "string" ? commandBar : ""}
           onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
           onOpenTicket={(board, id) => {

@@ -829,6 +829,8 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 | `list_automations` | GET `{p}/loops` | list automations with their last check; `id` shows one with its script and last items |
+| `update_automation` | PATCH `{p}/loops/{id}?previous=1` | change, switch off or on an automation; the answer has the old values, script included |
+| `delete_automation` | DELETE `{p}/loops/{id}?previous=1` | delete an automation at once; the answer has its values, script included |
 | `list_ticket_files` | GET `{t}/{id}/outputs` | list a ticket's output files |
 | `read_ticket_file` | GET `{t}/{id}`, GET `{t}/{id}/file?path=<outputs folder>/<name>` | read one text file of a ticket's outputs (never another folder's), a page at a time |
 | `get_ticket_changes` | GET `{t}/{id}/diff` | a ticket's changed files, or one file's changed lines |
@@ -838,7 +840,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `restart_board` | POST `/api/restart`, or `/api/restart/now` with `now: true` | restart the board when it is quiet, or at once; the answer then lists everything it cut off and what does not carry on; asked again within 10 minutes it needs `again: true` |
 | `run_control` | by `action`, all under `{t}/{id}`: POST `/done-check`, `/pr/merge`, `/pr/resolve-conflicts`, `/pr/send-failures`, `/run-undo/{run}/undo` or `/redo`, `/stall`, `/limit`, `/desk/carry`, `/desk/undo`, `/fresh-chat`; GET, PATCH, POST, DELETE of a waiting message `/queued/{message}` | what the board's buttons on a ticket do: done anyway, retry the done check, merge a pull request, undo a run, handle a quiet run, continue after the usage limit, hand over, waiting messages |
 
-92 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+94 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -933,6 +935,8 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `cancel_job` | `profile` string, `id`* string |  |
 | `run_job_now` | `profile` string, `id`* string |  |
 | `list_automations` | `profile` string, `id` string | yes |
+| `update_automation` | `profile` string, `id`* string, `name` string, `instructions` string, `everyMinutes` number, `enabled` boolean, `column` string (backlog\|planning\|ready), `autoStart` boolean, `askClaude` object, `script` string |  |
+| `delete_automation` | `profile` string, `id`* string |  |
 | `list_ticket_files` | `profile` string, `id`* string | yes |
 | `read_ticket_file` | `profile` string, `id`* string, `name`* string, `from` number | yes |
 | `get_ticket_changes` | `profile` string, `id`* string, `path` string, `from` number | yes |

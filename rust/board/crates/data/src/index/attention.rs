@@ -333,7 +333,7 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
         return Some(Attention::new("proposal", label, since));
     }
     if t.status == "review" {
-        return Some(Attention::new("review", "Ready for review", since));
+        return Some(Attention::new("review", if t.outcome_is("stopped") { "Stopped" } else { "Ready for review" }, since));
     }
     let last = get(s, "lastMessage");
     if t.status == "planning" && get_str(last, "role") == Some("assistant") && !truthy(get(last, "peerReply")) && !t.is("interrupted") {
@@ -533,6 +533,8 @@ mod tests {
         let at = |t: Value, s: Option<Value>| ticket_attention(&l, &tk(t), s.as_ref(), false, None, &none, &HashSet::new).map(|a| a.label);
         assert_eq!(at(json!({"id": "a", "status": "review", "updatedAt": "u"}), None).as_deref(), Some("Ready for review"));
         assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "failed"}), None).as_deref(), Some("Run failed"));
+        // The user stopped its run: nothing is ready to check.
+        assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "stopped"}), None).as_deref(), Some("Stopped"));
         // An old ticket stopped at the spending cap (gone since 2026-12-22) reads as plainly blocked.
         assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "blocked", "capHit": {"capUsd": 5}}), None).as_deref(), Some("Blocked"));
         assert_eq!(at(json!({"id": "a", "status": "review"}), Some(json!({"openQuestions": 2}))).as_deref(), Some("Answer 2 questions"));

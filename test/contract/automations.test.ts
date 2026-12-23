@@ -75,7 +75,7 @@ describe("test a script", () => {
 });
 
 describe("an automation's life", () => {
-  test("only the user saves, changes, checks or deletes; anyone lists", async () => {
+  test("only the user saves a new one; anyone lists", async () => {
     const r = await d.api("POST", `${P}/loops`, { name: "L", script: SCRIPT });
     expect(r.status).toBe(403);
     expect(r.data.error).toStartWith("Saving or changing an automation is for the user only");

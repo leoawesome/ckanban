@@ -84,7 +84,7 @@ export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Place,
 }
 
 /** The list a ticket joins: the queue, Tracking, Need me, In Progress for a busy feature, else its status. */
-function placeOf(t: Placed): Place {
+export function placeOf(t: Placed): Place {
   if (waitsForSlot(t)) return "ready";
   if (t.tracking?.on && t.status !== "done") {
     if (t.attention && !t.running) return "review";

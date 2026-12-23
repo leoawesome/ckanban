@@ -1020,8 +1020,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const offer = ticket.snippetOffer;
   const offerAt = placeByTime(offer?.at ? [{ at: offer.at }] : [], blockAts, page, ready);
   const offerView = (i: number) => offerAt.has(i) && <SnippetOfferCard slug={slug} ticketId={ticket.id} offer={offer!} onError={onError} />;
-  // The messages an AI has ready for someone else, each where it was offered; "Send all" follows the last waiting one.
-  const { at: sendsAt, last: lastSend } = placeSendCards(ticket.sendCards ?? [], (cards) => placeByTime(cards, blockAts, page, ready), ready && page ? blocks.length : null);
+  // The messages an AI has ready for someone else, each after the reply that offered it; "Send all" follows the last waiting one.
+  const { at: sendsAt, last: lastSend } = placeSendCards(ticket.sendCards ?? [], (cards) => placeByTime(cards, blockAts, page, ready), ready && page ? blocks.length : null, blocks.map(speaker));
   const sendView = (i: number) => sendsAt.get(i)?.map((c) => (
     <Fragment key={c.id}>
       <SendCard slug={slug} ticket={ticket} card={c} running={running} onError={onError} />

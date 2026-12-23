@@ -31,6 +31,7 @@ import { ModelWarningBanner, ModelWarningChip } from "../ticket/ModelWarning";
 import { allowedText, boardAllowed, BrowserChoice, choiceDraft, choicePicks, choiceProblem, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import type { BrowserPick, BrowsersState } from "../../lib/api";
 import { TicketText } from "../../components/TicketText";
+import { Markdown } from "../chat/Transcript";
 import { Select } from "../../components/Select";
 import { useTeammates } from "../../hooks/useTeammates";
 import { botNames } from "../../hooks/botNames";
@@ -285,15 +286,14 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
     const g = scheduleGroup(s);
     const done = g === "finished";
     const warn = done ? null : modelWarning(s.model, s.modelGone);
+    // The page's top already shows its name, its state and when it runs. A finished one says Finished there, also while its run works.
+    const works = done && s.active;
     return (
-      <div>
-            <div className="mcp-name">
-              <span>{s.name}</span>
-              {s.active && <span className="badge running"><span className="spinner" /> Running</span>}
-              <ModelWarningChip warning={warn} />
+      <div className="sched-setup">
+            {(works || !!s.tags?.length) && <div className="mcp-name">
+              {works && <span className="badge running"><span className="spinner" /> Running</span>}
               {s.tags?.map((t) => <TagChip key={t} name={t} />)}
-            </div>
-            <div className={`sched-state ${g}`}>{stateLine(s, g)}</div>
+            </div>}
             <div className="muted small sched-meta">
               {!done && <><span className="sched-who"><WhoFace who={whoOf(s)} teammates={whoData.teammates} />{ownerLine(whoOf(s), whoData)}</span> · </>}
               {metaLine(s, g)}
@@ -301,7 +301,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
             {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning({ ...whoOf(s), teammate: s.teammate && whoData.handle(s.teammate) || null }, whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
             <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { model }))} />
             <h3>{s.title}</h3>
-            <TicketText noTitle text={s.body} />
+            <Markdown tagsAsTyped text={s.body} />
       </div>
     );
   };

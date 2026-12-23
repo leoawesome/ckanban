@@ -24,6 +24,10 @@
 }
 .routine-page h2, .routine-page h3 { margin: 0; font-size: var(--fs-xl); }
 .routine-page h3 { font-size: var(--fs-md); }
+.sched-setup { display: flex; flex-direction: column; gap: var(--sp-3); }
+/* Setup: the instructions' own headings stay under the page's (as in a ticket's description). */
+.routine-page .md :is(h1, h2, h3, h4) { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); }
+.routine-page .md > :first-child { margin-top: 0; }
 .routine-new { margin-left: auto; }
 /* The tabs (SchedulesPage.tsx). */
 .routine-page > header .segmented { flex: none; }

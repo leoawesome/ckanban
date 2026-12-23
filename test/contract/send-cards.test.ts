@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLI_CMD, type Daemon } from "./daemon";
+import { CLI_CMD, type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { startMcp } from "./mcp";
@@ -94,6 +94,24 @@ describe("messages to send", () => {
     // An old alert: nothing goes out again, and it says so.
     const late = await user(id, `/${c.id}/send`, { version: 1, via: "alert" });
     expect([late.status, late.data.error]).toEqual([409, "This message was already sent."]);
+  }, 90_000);
+
+  test("Send in a Planning chat reaches the AI there, and the ticket stays in Planning", async () => {
+    const script = `m${++n}`;
+    const mark = s.set(script, [{ summary: "Ready to send.", status: "questions" }, { summary: "Sent." }]);
+    const made = await d.api("POST", T, { title: `Message ${n}`, body: mark, status: "planning", mode: "interview" });
+    expect(made.status).toBe(201);
+    const { id } = made.data;
+    if (!s.runs(script).length) await phone(d, "POST", `${T}/${id}/chat`, { text: "Write to Mei Ling with me." });
+    await until(async () => s.runs(script).length === 1 && !(await get(id)).running, 40_000, "the Planning reply");
+    // Its rules name the card.
+    expect(s.runs(script)[0].prompt).toContain("prefer to show it with offer_message");
+    const c = await offer(id);
+    expect((await user(id, `/${c.id}/send`, { version: 1, via: "ticket" })).status).toBe(200);
+    await until(async () => s.runs(script).length === 2 && !(await get(id)).running, 40_000, "the yes");
+    expect(s.runs(script)[1].prompt).toContain("The user pressed Send.");
+    expect(s.runs(script)[1].prompt).toContain(HELLO.text);
+    expect((await get(id)).status).toBe("planning");
   }, 90_000);
 
   test("after Undo and Not now the AI never hears of it; a changed card refuses the old one", async () => {

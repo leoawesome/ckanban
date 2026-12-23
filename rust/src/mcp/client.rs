@@ -403,6 +403,13 @@ impl Client {
     pub async fn list_automations(&self, slug: &str) -> R<Value> {
         self.get(&format!("{}/loops", Self::p(slug)), vec![]).await
     }
+    /// `previous=1`: the answer has the old values too (`previous`), so the change can be put back.
+    pub async fn update_automation(&self, slug: &str, id: &str, patch: &Value, run: Option<&str>) -> R<Value> {
+        self.req("PATCH", &format!("{}/loops/{}?previous=1", Self::p(slug), enc(id)), Some(patch), Self::by(run)).await
+    }
+    pub async fn delete_automation(&self, slug: &str, id: &str, run: Option<&str>) -> R<Value> {
+        self.req("DELETE", &format!("{}/loops/{}?previous=1", Self::p(slug), enc(id)), None, Self::by(run)).await
+    }
     pub async fn ticket_outputs(&self, slug: &str, id: &str) -> R<Value> {
         self.get(&format!("{}/outputs", Self::t(slug, Some(id))), vec![]).await
     }

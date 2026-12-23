@@ -269,10 +269,11 @@ export function handleHint(handle: string, problem: string | null): string {
 }
 
 /** Where a desk being handed over stands. */
-export function deskStepText(i: { status?: string; state?: string; running?: boolean; step?: number | null; steps?: number | null }): string {
+export function deskStepText(i: { status?: string; state?: string; outcome?: string | null; running?: boolean; step?: number | null; steps?: number | null }): string {
   if (i.steps) return `From step ${Math.min(i.steps, i.step ?? 1)} of ${i.steps}`;
   if (i.running) return "Working now";
   if (i.state === "need") return "Needs your answer";
+  if (i.status === "review" && i.outcome === "stopped") return "Stopped";
   if (i.status === "review" || i.state === "done") return "Ready for review";
   if (i.status === "planning") return "Planning";
   return i.status === "in_progress" ? "Waiting" : "Not started yet";

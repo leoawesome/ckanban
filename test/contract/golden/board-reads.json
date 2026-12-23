@@ -22264,7 +22264,8 @@
      "updatedAt": "2026-11-01T08:02:00.000Z",
      "body": "The plan\n",
      "summary": "",
-     "prUrl": null
+     "prUrl": null,
+     "familyWorks": true
     },
     {
      "profile": "reads",
@@ -22340,7 +22341,8 @@
      "updatedAt": "2026-11-01T08:08:00.000Z",
      "body": "",
      "summary": "",
-     "prUrl": null
+     "prUrl": null,
+     "familyWorks": true
     },
     {
      "profile": "reads",

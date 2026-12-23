@@ -4,7 +4,7 @@ import { HelperStatusLine } from "../chat/Messages";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { useSafeClear } from "../../hooks/useSafeClear";
-import { InboxList, type InboxProps } from "./Inbox";
+import { briefAsk, InboxList, type InboxProps } from "./Inbox";
 import type { InboxRows, UrgentRow } from "./inboxRows";
 import { PushHint } from "./PushHint";
 import { SwipeRow } from "./SwipeRow";
@@ -31,7 +31,7 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
     const done = item && (() => clear(key, () => onMarkDone(item)));
     const snooze = item && (() => clear(key, () => onSnooze(item, true)));
     const line = card.board && helper?.status?.on ? helper.status.lines[`${card.board}/${card.ticketId}`] : undefined;
-    const extra: InboxExtra = { ask: item?.ask, told: line?.startsWith("Urgent") ? rowLine(line, []) : undefined, onDone: done, onSnooze: snooze };
+    const extra: InboxExtra = { ask: item?.ask, brief: briefAsk(item), told: line?.startsWith("Urgent") ? rowLine(line, []) : undefined, onDone: done, onSnooze: snooze };
     // The same keys as on a row below: d marks done, s snoozes.
     const onKey = (e: KeyboardEvent) => {
       const act = e.key.toLowerCase() === "d" ? done : e.key.toLowerCase() === "s" ? snooze : undefined;

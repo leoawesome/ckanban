@@ -152,10 +152,11 @@ checklist, follow-up, files, questions) when the user's own terminal names it.
 
 What stays the user's alone: phone and Cloudflare access, remote agents' keys, passes, connections, sign-ins and tool
 servers, key and connect boxes, notification, alert and push settings, an alert rule's Add, board browsers' own settings
-and live picture, reading Chrome profiles, private home chats, saving automations, and marking things seen.
+and live picture, reading Chrome profiles, private home chats, saving a new automation (also its check now, copy, connections and saved keys, and the script of one
+that has any), and marking things seen.
 
 **Written down.** A change of another ticket gets an `ai` comment there naming who made it ("by @maya, visiting t_1"). A
-deletion (with the title), a board setting, a teammate, the memory, a schedule or a restart is noted on the ticket whose
+deletion (with the title), a board setting, a teammate, the memory, a schedule, an automation or a restart is noted on the ticket whose
 run did it; a quick chat has no ticket, so its line goes to the board's `ai-changes.jsonl` (`data-files.md`). A deletion
 is written before anything goes, with the title of every ticket that goes along; when the caller's own ticket goes too
 the line is in the board's `ai-changes.jsonl`, and a deleted board's (with all its titles) in `<data>/ai-changes.jsonl`.
@@ -278,9 +279,9 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | GET | `/api/cron/preview` | query `expr` | 200 `{valid, error, summary, next: ISO[3]}`; invalid gives `valid:false` with `error` | |
 | POST | `/api/bug-report/draft` | `{profile?, ticketId?}` | 200 `draftReport()` (bugreport.ts) | `BugReportError` status |
 | POST | `/api/bug-report` | `{title, description, include?: string[], source?: "ui"\|"ai"\|"cli", profile?, ticketId?}` | 201 when an issue URL came back, else 200; `submitReport()` result | `BugReportError` status |
-| GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, ask?, snoozedUntil?}` over every board. `ask`: what the last reply asks (its last bold question, else its last bold sentence, at most 200 letters), only while `attention` is a new reply or a question asked in words, and left out when the reply has none | |
+| GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, ask?, snoozedUntil?}` over every board. `ask`: what the last reply asks (its last bold question, else its last bold sentence, at most 200 letters), only while `attention` is a new reply or a question asked in words, and left out when the reply has none. Work to check (kind `review`): `Try this: ` and the ticket's `tryIt` text (at most 200 letters of it), the card's "No way to try this given…" when that text is empty, nothing without a `tryIt`. Label `Blocked`: why, the ticket's `error`, else the start of its last reply | |
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
-| GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (cmdbar.ts) | 400 other scope |
+| GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (`index/cmdbar.rs`): the light row below, plus `tracking: true` for one on Tracking only and `familyWorks: true` for a main ticket whose tasks work (its card can then sit in In Progress) (both left out otherwise). Whether a ticket waits on the user isn't in the row: the page takes it from `/api/inbox` | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows | |
 | GET | `/api/tickets` | query `scope=since`, `since` (ISO time), `limit?` (default 30, at most 100) | 200 `{tickets, total, counts: {needs, finished, working}, boards}`: the "Since you left" window. Every board's cards whose own `updatedAt` or a hidden task's is after `since`, or one of whose tickets runs now; a task without its own card counts for its main ticket's card, hidden sub-cards are left out. Each card is in one group: `needs` (waits on the user: `attention` as in the Inbox), else `working` (one of its tickets runs), else `finished` (a run ended (`runEndedAt`) or it moved to Done (`doneAt`) after `since`); other changes aren't listed. Sorted needs, finished, working, newest change first; `total`, `counts` and `boards` (how many boards have rows) count every card, `tickets` only the first `limit`. Row: `{profile, profileName, id, title, status, group, line, at, changedAt, attention?, via?}`: `line` is the attention label (needs), the latest step `lastActivity` (working), or Claude's last message, else its last result comment, else `lastActivity` (finished, capped at 4000); `at` is `attention.since`, `runStartedAt` or the end time; `via` `{id, title}` is the task that decided the group when it isn't the card. Fast on big boards: only the in-memory index is walked, and only sent rows read a file | 400 `since is required (an ISO time)` |
 | GET | `/api/tickets` | no scope | 200 one light row per ticket on every board: `{profile, profileName, id, title, status, running, updatedAt, body, summary, prUrl, mainTicket?}` (texts capped at 4000 chars) | |
@@ -1321,14 +1322,19 @@ everyMinutes, column, autoStart, askClaude, instructions, partOf`.
 | GET | `/loops` | | 200 `LoopView[]` | |
 | POST | `/loops/test` | `LoopInput` (script to try); user only when `passes` names any pass (a key the script would get as a variable, or a connection it would reach with the automation's rights, past the switches for the caller's AI and board) | 200 `LoopManager.test()` result | 403, `LoopError` |
 | POST | `/loops` | `LoopInput`; user only | 201 `LoopView`; a first check starts in the background | 403, `LoopError` |
-| PATCH | `/loops/:lid` | partial `LoopInput`; user only | 200 `LoopView`; a new script or switching it on starts a first check in the background | 403, `LoopError` |
-| DELETE | `/loops/:lid` | user only | 204 | 403, `LoopError` |
+| PATCH | `/loops/:lid` | partial `LoopInput`; user or live run (below); query `previous=1` | 200 `LoopView`, with `previous` (the `LoopView` before) when asked; a new script or switching it on starts a first check in the background | 403, `LoopError` |
+| DELETE | `/loops/:lid` | user or live run (below); query `previous=1` | 204, or 200 `{previous: LoopView}` when asked | 403, `LoopError` |
 | POST | `/loops/:lid/check` | user only | 200 `LoopView` after the check (a switched-off loop is not checked) | 403, `LoopError` |
 | POST | `/loops/:lid/copy` | `{to}` (board slug); user only | 201 `LoopView` of the copy (switched off, nothing seen yet) | 403, `LoopError` |
 
 `LoopView` is the saved `Loop` plus `state` (`ok`, `unsupported`, `needs_connection`, `script_changed`), `problems`,
 `script` (the file's text now), `passViews`, and what the last check found: `seenCount`, `lastFound`, `lastItems`
 (each `{id, title, link?, state, ticketId?, note?}`; `state` `new`, `added`, `waiting`, `skipped`, `first`, `seen`).
+Changing and deleting are for the user (page, phone or own terminal) and a run or chat that works now, on any board, as
+deleting a schedule is; each is one line on that ticket. `passes`, and `script` on an automation that has passes, are the
+user's alone (their page or phone; 403 for anyone else, nothing changed), decided on the saved record under the
+automation's lock: the script runs with those rights, which may be off for that AI. A part of `askClaude` left out keeps
+its value. When it isn't the user's page, the first check starts only if the automation was off or the script is new.
 There is no separate history route: these fields and `lastCheckedAt`, `lastFiredAt`, `lastError` are the history.
 The first check after a save or switching on only notes what is there (`first`, no tickets). A failed check sets
 `lastError` and a wait (`backoffUntil` in the state file, 2 minutes doubling up to 30). The daemon's timer (see "Work the
@@ -1569,7 +1575,7 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
   "name": "nova", "label": "Nova", "scope": "global", "reset": false, "canDelete": true, "why": null,
   "default": { "everywhere": true, "boards": [{ "board": "kanban", "boardName": "Kanban" }], "suggested": "claude", "takers": ["claude", "gemini"] },
   "jobs": [{ "key": "small:kanban", "kind": "small", "title": "Small jobs", "note": "Lessons from your corrections, ...", "board": "kanban", "boardName": "Kanban", "suggested": "claude", "takers": ["claude", "gemini"] }],
-  "desks": [{ "key": "desk:kanban/t_20261217_ab12", "kind": "desk", "ticketId": "t_20261217_ab12", "title": "Blue footer", "status": "in_progress", "state": "working", "restsTill": null, "step": 2, "steps": 5, "running": true, "board": "kanban", "boardName": "Kanban", "suggested": "claude", "takers": ["claude", "codex", "gemini"] }],
+  "desks": [{ "key": "desk:kanban/t_20261217_ab12", "kind": "desk", "ticketId": "t_20261217_ab12", "title": "Blue footer", "status": "in_progress", "outcome": null, "state": "working", "restsTill": null, "step": 2, "steps": 5, "running": true, "board": "kanban", "boardName": "Kanban", "suggested": "claude", "takers": ["claude", "codex", "gemini"] }],
   "leaves": { "meetings": [{ "board": "kanban", "boardName": "Kanban", "ticketId": "t_20261217_cd34", "huddleId": "h_1", "title": "Check the plan" }], "visits": [] },
   "squads": [{ "name": "auditors", "label": "Auditors", "board": null, "goes": false }],
   "people": [{ "name": "claude", "label": "Momo", "face": { "animal": "cat" }, "ai": "claude", "canWork": true, "restsTill": null, "why": null, "outsideJobs": null }]
@@ -2675,7 +2681,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - `POST /api/bug-report/x` answers 404 only after the draft is built (and a run log may be decompressed).
 - In `/api/board-browsers`, the user-only check runs before the method and shape are matched, so any non-GET or
   non-`ensure` request from a run gets 403 even when the route doesn't exist. The same holds for `/api/passes/:id/...`
-  (user-only before the 404), `/loops/...` (except list and test), non-GET `/api/helper/...`, `/api/mcp/...` and
+  (user-only before the 404), `/loops/...` (except list, test, PATCH and DELETE), non-GET `/api/helper/...`, `/api/mcp/...` and
   `/api/agents/...`.
 - A device take's `place` is the request's position in the one waiting line shared by all devices, so requests for
   other devices count too: two tickets each waiting for a different device are told 1 and 2.

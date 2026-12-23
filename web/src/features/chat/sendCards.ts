@@ -85,12 +85,18 @@ export const secondsLeft = (goAt: string | undefined, now: number) => Math.min(1
 /**
  * Where the cards go in the chat (place: placeByTime over the loaded messages) and which waiting one is the last. One
  * that still asks something but is older than the loaded messages goes at the end, so Check always finds it. end: the
- * place after the last message, null while the chat loads.
+ * place after the last message, null while the chat loads. who: each message's speaker; a card goes after the last reply
+ * of the turn that offered it: the chat follows its end, so a reply under the card pushes its text out of view.
  */
-export function placeSendCards(cards: readonly SendCard[], place: (cards: SendCard[]) => Map<number, SendCard[]>, end: number | null): { at: Map<number, SendCard[]>; last?: string } {
+export function placeSendCards(cards: readonly SendCard[], place: (cards: SendCard[]) => Map<number, SendCard[]>, end: number | null, who: readonly string[] = []): { at: Map<number, SendCard[]>; last?: string } {
   const shown = cards.filter((c) => c.state !== "withdrawn" && typeof c.text === "string");
   if (!shown.length || end === null) return { at: new Map() };
-  const at = place(shown);
+  const at = new Map<number, SendCard[]>();
+  for (const [from, list] of [...place(shown)].sort((a, b) => a[0] - b[0])) {
+    let i = from;
+    while (who[i] === "claude") i++;
+    at.set(i, [...(at.get(i) ?? []), ...list]);
+  }
   const drawn = new Set([...at.values()].flat());
   const lost = shown.filter((c) => !drawn.has(c) && c.state !== "sent" && c.state !== "dismissed");
   if (lost.length) at.set(end, [...lost, ...(at.get(end) ?? [])]);

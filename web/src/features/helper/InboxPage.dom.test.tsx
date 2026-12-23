@@ -14,7 +14,7 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
   const at = new Date().toISOString();
   const items = [
     { profile: "p", profileName: "P", id: "t_1", title: "Mantin kitchen", ask: "Shall I send the price?", attention: { kind: "reply", label: "New reply", since: at } },
-    { profile: "p", profileName: "P", id: "t_2", title: "Quotation", attention: { kind: "review", label: "Ready for review", since: at } },
+    { profile: "p", profileName: "P", id: "t_2", title: "Quotation", ask: "Try this: Open the page", attention: { kind: "review", label: "Ready for review", since: at } },
   ] as any[];
   const view = { open: 1, handled: [], waiting: [{ id: "a", board: "p", boardName: "P", ticketId: "t_1", key: "p/t_1", tickets: 1, oneLine: "Mantin replied", at, reminders: 1 }] } as any;
   const did: string[] = [];
@@ -33,6 +33,10 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
     expect(card.textContent).not.toContain("reminded");
     expect([...host.querySelectorAll(".inbox-title")].map((e) => e.textContent)).toEqual(["Quotation"]);
     expect(host.querySelector(".inbox-why")!.textContent).toBe("Ready for review · just now");
+    // What to try is one line of its own, said once, and brief on a phone; a question isn't.
+    expect(host.querySelector(".inbox-ask.brief")!.textContent).toBe("Try this: Open the page");
+    expect(host.textContent!.split("Open the page")).toHaveLength(2);
+    expect(card.querySelector(".alert-ask")!.className).toBe("alert-ask");
     const wait = () => act(() => new Promise((r) => setTimeout(r, 500)));
     act(() => card.querySelector<HTMLButtonElement>(".alert-more-btn")!.click());
     expect([...card.querySelectorAll(".menu-item .menu-label")].map((e) => e.firstChild!.textContent)).toEqual(["Mark done", "Snooze", "Stop reminders", "Not urgent", "Details"]);

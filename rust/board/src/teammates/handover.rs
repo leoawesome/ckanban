@@ -188,7 +188,7 @@ impl Teammates {
             out.push((
                 t.id.clone(),
                 json!({
-                    "kind": if t.tool { "task" } else { "desk" }, "ticketId": t.id, "title": t.title, "status": t.status, "state": of("state"), "restsTill": of("restsTill"),
+                    "kind": if t.tool { "task" } else { "desk" }, "ticketId": t.id, "title": t.title, "status": t.status, "outcome": t.get("outcome"), "state": of("state"), "restsTill": of("restsTill"),
                     "step": of("step"), "steps": of("steps"), "running": running,
                 }),
             ));

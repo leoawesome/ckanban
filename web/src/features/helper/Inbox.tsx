@@ -23,6 +23,9 @@ export interface InboxHelper {
   onNoticeSeen: () => void;
 }
 
+/** What to try or why it is blocked: a hint, so at most two lines on a phone (a question gets three). */
+export const briefAsk = (i: InboxItem | undefined) => i?.attention.kind === "review" || i?.attention.kind === "blocked";
+
 const keyOf = (i: InboxItem) => `${i.profile}/${i.id}`;
 /** Touch screens have no keys to press: tooltips there leave out the "(d)"-style key text. */
 export const TOUCH_QUERY = "(pointer: coarse)";
@@ -312,7 +315,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
             <button role="menuitem" data-entry={key} className="inbox-item" onClick={() => pick(i)}
               title={touch ? undefined : `Enter ${answers(i) ? "answers" : "opens"} · d marks done · s snoozes for a day`}>
               <span className="inbox-title">{i.title}</span>
-              {i.ask && <span className="inbox-ask" title={i.ask}>{i.ask}</span>}
+              {i.ask && <span className={`inbox-ask${briefAsk(i) ? " brief" : ""}`} title={i.ask}>{i.ask}</span>}
               <span className={`inbox-why att-${i.attention.kind}`}>
                 {i.attention.label} · <time dateTime={i.attention.since} title={`Waiting since ${fullTime(i.attention.since)}`}>{waitedFor(i.attention.since, now)}</time>
                 {several && <> · {i.profileName}</>}

@@ -231,3 +231,26 @@ test("a row's ⋯ holds Show on board and Make it its own work, with the reason 
     api.setShowOnBoard = original;
   }
 });
+
+test("on a phone only a row with a ⋯ menu lets its step line run on under it", async () => {
+  api.familyView = async () => [];
+  const panel = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(panel);
+  const plan = { runPlan: { items: [{ text: "Build it", state: "doing" }] }, status: "in_progress", running: true };
+  const ticket = { id: "own", title: "Main", main: true, ...plan } as unknown as Ticket;
+  const task = { id: "task", title: "Task", tool: true, partOf: "own", parentId: "own", ...plan } as unknown as Ticket;
+  await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={ticket} tickets={[ticket, task]}
+    planTasks={[]} onError={() => {}} onAddMore={() => {}} onOpenTicket={() => {}} />));
+  const css = (await Bun.file(new URL("../../app/styles.css", import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//g, "");
+  // The rules that make the line or its unfolded plan wider than its row.
+  const wide = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, sel, body]) => /ft-plan-(btn|list)/.test(sel) && /calc\((100% \+|-1 \*) var\(--tap\)\)/.test(body)).map(([, sel]) => sel.trim());
+  expect(wide).toHaveLength(2);
+  const line = (id: string) => panel.querySelector(`[data-task-id="${id}"] .ft-plan-btn`)!;
+  act(() => { (line("own") as HTMLButtonElement).click(); (line("task") as HTMLButtonElement).click(); });
+  const hit = (id: string) => wide.map((s) => [...panel.querySelectorAll(s)].some((e) => e.closest("li")!.getAttribute("data-task-id") === id));
+  expect(hit("task")).toEqual([true, true]);
+  expect(hit("own")).toEqual([false, false]);
+  act(() => root.unmount());
+  panel.remove();
+});

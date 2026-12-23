@@ -3,7 +3,7 @@
 
 use super::text::js_trim;
 
-const MAX: usize = 200;
+pub(super) const MAX: usize = 200;
 
 fn cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')

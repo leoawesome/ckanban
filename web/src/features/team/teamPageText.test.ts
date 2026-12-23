@@ -158,3 +158,9 @@ test("the new default is the one picked while it can be, else the suggested one"
   // What was to go to the one who is gone goes to the new one.
   expect(startTakers([{ key: "small", suggested: "fox", takers: ["fox", "otter"] }], { small: "gone" }, newDefault(d, "gone"))).toEqual({ small: "otter" });
 });
+
+test("a stopped ticket says Stopped on the page and in Who takes over", () => {
+  expect(placeNote(place({ state: "done", note: "Stopped" }), clock, NOW)).toBe("Stopped");
+  expect(deskStepText({ status: "review", state: "done", outcome: "stopped" })).toBe("Stopped");
+  expect(deskStepText({ status: "review", state: "need", outcome: "stopped" })).toBe("Needs your answer");
+});

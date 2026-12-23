@@ -1,4 +1,4 @@
-//! Schedules and one-time jobs (src/mcp/schedule-tools.ts). propose_helper_rule, listed among them, runs on Bun.
+//! Schedules, one-time jobs, and changing or deleting an automation (src/mcp/schedule-tools.ts). propose_helper_rule, listed among them, runs on Bun.
 
 use serde_json::{Map, Value, json};
 
@@ -20,8 +20,76 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "update_job" => update_job(a, cx).await,
         "cancel_job" => cancel_job(a, cx).await,
         "run_job_now" => run_job_now(a, cx).await,
+        "update_automation" => update_automation(a, cx).await,
+        "delete_automation" => delete_automation(a, cx).await,
         _ => return None,
     })
+}
+
+/// An automation's saved values as they were, exact, so the caller can put them back.
+fn automation_values(l: &Value) -> String {
+    let mut fields = Map::new();
+    for k in ["name", "enabled", "everyMinutes", "column", "autoStart", "askClaude", "service", "partOf"] {
+        fields.insert(k.into(), get(l, k).cloned().unwrap_or(Value::Null));
+    }
+    // By name, as propose_automation takes them.
+    fields.insert("connections".into(), arr(l, "passViews").iter().map(|p| json!(sh(p, "name"))).collect());
+    let text = |k: &str| s(l, k).unwrap_or("(none)");
+    format!("{}\n\ninstructions:\n{}\n\ncheck script:\n{}", Value::Object(fields), text("instructions"), text("script"))
+}
+
+async fn update_automation(a: &Value, cx: &Ctx) -> R<String> {
+    let id = js::trim(req_str(a, "id")?);
+    let mut patch = Map::new();
+    for k in ["name", "instructions", "column", "script"] {
+        let Some(v) = get(a, k) else { continue };
+        let Some(v) = v.as_str() else { return err(format!("{k} must be a string")) };
+        patch.insert(k.into(), json!(v));
+    }
+    for k in ["enabled", "autoStart"] {
+        let Some(v) = get(a, k) else { continue };
+        let Some(v) = v.as_bool() else { return err(format!("{k} must be true or false")) };
+        patch.insert(k.into(), json!(v));
+    }
+    if let Some(v) = get(a, "everyMinutes") {
+        if !v.is_number() {
+            return err("everyMinutes must be a number");
+        }
+        patch.insert("everyMinutes".into(), v.clone());
+    }
+    if let Some(v) = get(a, "askClaude") {
+        let fits = v.as_object().is_some_and(|o| !o.is_empty() && o.iter().all(|(k, v)| (k == "on" && v.is_boolean()) || (k == "prompt" && v.is_string())));
+        if !fits {
+            return err("askClaude must be {on: true or false, prompt: \"...\"} (either or both)");
+        }
+        patch.insert("askClaude".into(), v.clone());
+    }
+    if js::has(a, "passes") {
+        return err("the connections and saved keys of an automation are for the user only (Automations on the board): leave passes out");
+    }
+    if patch.is_empty() {
+        return err("nothing to change: pass name, instructions, everyMinutes, enabled, column, autoStart, askClaude or script");
+    }
+    let slug = cx.slug(a).await?;
+    let l = cx.client.update_automation(&slug, id, &Value::Object(patch), cx.run_env()).await?;
+    let old = get(&l, "previous").cloned().unwrap_or(Value::Null);
+    Ok(format!(
+        "Changed the automation on board {slug}. Now: {}\nRead it back with list_automations (id {id}), and say in your reply what you changed.\n\nBefore this change (to undo it, pass these values again):\n{}",
+        super::reads::automation_line(&l),
+        automation_values(&old)
+    ))
+}
+
+async fn delete_automation(a: &Value, cx: &Ctx) -> R<String> {
+    let id = js::trim(req_str(a, "id")?);
+    let slug = cx.slug(a).await?;
+    let gone = cx.client.delete_automation(&slug, id, cx.run_env()).await?;
+    let old = get(&gone, "previous").cloned().unwrap_or(Value::Null);
+    Ok(format!(
+        "Deleted the automation {id} \"{}\" on board {slug}. The tickets it made stay. Say in your reply that you deleted it.\n\nWhat it was (propose_automation with these values brings it back once the user saves the card; it then starts with a clean memory):\n{}",
+        sh(&old, "name"),
+        automation_values(&old)
+    ))
 }
 
 /// scheduleLine.

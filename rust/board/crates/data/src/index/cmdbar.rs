@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 
 use serde_json::{Map, Value, json};
 
+use super::attention::tracking_on;
+use super::card::{family_working, steps_running};
 use super::store::BoardList;
 use super::text::{is_space, len16, slice16};
 use super::ticket::Tk;
@@ -31,6 +33,9 @@ pub struct CmdRow {
     pub body: String,
     pub summary: String,
     pub pr_url: Value,
+    /// Set for open rows only (`with_place`).
+    pub tracking: bool,
+    pub family_works: bool,
     /// Set for a hidden tool ticket: its main ticket (None inside: it has none).
     pub main_ticket: Option<Option<(String, String)>>,
 }
@@ -48,6 +53,8 @@ impl CmdRow {
             body: cap(&t.body),
             summary: cap(summary.as_deref().unwrap_or("")),
             pr_url: t.get("prUrl").cloned().unwrap_or(Value::Null),
+            tracking: false,
+            family_works: false,
             main_ticket: None,
         }
     }
@@ -64,11 +71,29 @@ impl CmdRow {
         m.insert("body".into(), self.body.clone().into());
         m.insert("summary".into(), self.summary.clone().into());
         m.insert("prUrl".into(), self.pr_url.clone());
+        for (key, on) in [("tracking", self.tracking), ("familyWorks", self.family_works)] {
+            if on {
+                m.insert(key.into(), true.into());
+            }
+        }
         if let Some(mt) = &self.main_ticket {
             m.insert("mainTicket".into(), mt.as_ref().map(|(id, title)| json!({ "id": id, "title": title })).unwrap_or(Value::Null));
         }
         Value::Object(m)
     }
+}
+
+/// Adds what the page needs to say where an open ticket's card sits (`columns.ts` `placeOf`): Tracking only, and a main
+/// ticket whose tasks work, so its card can sit in In Progress (`familyBusy`). Whether it waits on the user comes from the Inbox.
+pub fn with_place(mut row: CmdRow, t: &Tk, list: &BoardList, running: &dyn Fn(&str) -> bool) -> CmdRow {
+    row.tracking = tracking_on(t);
+    row.family_works = t.main
+        && match t.status.as_str() {
+            "review" | "planning" => family_working(list, &t.id, running) > 0,
+            "backlog" => steps_running(list, &t.id, running) > 0,
+            _ => false,
+        };
+    row
 }
 
 /// A hidden tool ticket stands for its main ticket's card (`withMain`): up to the first main ticket, else the top.
@@ -269,6 +294,33 @@ impl DoneSearch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::family::tests::board;
+
+    #[test]
+    fn an_open_row_says_tracked_and_whether_its_tasks_work() {
+        let l = board(vec![
+            json!({"id": "t", "title": "Tracked", "status": "review", "tracking": {"on": true}}),
+            json!({"id": "off", "title": "Brought back", "status": "review", "tracking": {"on": false}}),
+            json!({"id": "m", "title": "Main", "status": "review", "main": true}),
+            json!({"id": "a", "title": "Build", "status": "ready", "tool": true, "parentId": "m"}),
+            json!({"id": "p", "title": "Parked", "status": "backlog", "main": true}),
+            json!({"id": "b", "title": "Queued step", "status": "ready", "tool": true, "parentId": "p"}),
+            json!({"id": "i", "title": "Idle", "status": "review", "main": true}),
+        ]);
+        let row = |id: &str, runs: &str| {
+            let t = l.get(id).unwrap();
+            let v = with_place(CmdRow::new("b", &Value::Null, t, false, None), t, &l, &|x| x == runs).to_json();
+            (v.get("tracking").cloned(), v.get("familyWorks").cloned())
+        };
+        let yes = Some(Value::Bool(true));
+        assert_eq!(row("t", ""), (yes.clone(), None));
+        assert_eq!(row("off", ""), (None, None));
+        assert_eq!(row("m", ""), (None, yes.clone()));
+        // Parked by the user: only a step that runs brings it back, a queued one doesn't.
+        assert_eq!(row("p", ""), (None, None));
+        assert_eq!(row("p", "b"), (None, yes));
+        assert_eq!(row("i", ""), (None, None));
+    }
 
     #[test]
     fn fuzzy_like_bun() {

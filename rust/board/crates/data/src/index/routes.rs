@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ckanban_core::home::DataDir;
 use serde_json::{Map, Value, json};
 
-use super::cmdbar::{CMD_SEARCH_LIMIT, CmdRow, DoneSearch, with_main};
+use super::cmdbar::{CMD_SEARCH_LIMIT, CmdRow, DoneSearch, with_main, with_place};
 use super::family::{feature_root, main_of};
 use super::links::Comments;
 use super::run_result::RunResults;
@@ -72,15 +72,33 @@ pub fn path_parts(path: &str) -> Option<Vec<String>> {
     parts.map(|p| percent_encoding::percent_decode_str(p).decode_utf8().ok().map(|c| c.into_owned())).collect()
 }
 
+/// A finished run that named nothing to try: the card's words (`TRY_MISSING` in `web/src/features/board/cardState.ts`).
+const TRY_MISSING: &str = "No way to try this given. Check the work before you rely on it.";
+
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
-/// `ASKED_IN_WORDS`). A form, a Send card or a failure says what it needs itself.
-fn ask_of(attention: &Value, session: Option<&Value>) -> Option<String> {
+/// `ASKED_IN_WORDS`). A form, a Send card or a failure says what it needs itself. Work to check says what to try and
+/// a blocked ticket why, as their cards do. Reads no file: all of it is in memory.
+fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
+    let short = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(super::ask::MAX).collect::<String>();
+    let said = || session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str();
+    if s("kind") == Some("review") {
+        let text = short(t.get("tryIt")?.get("text")?.as_str()?);
+        return Some(if text.is_empty() { TRY_MISSING.into() } else { format!("Try this: {text}") });
+    }
+    // Other labels ("Plan stuck", "Missed follow-up", a task's "... is blocked") are the reason themselves. `error`: the
+    // board stopped it itself, so the last reply is an older one.
+    if s("kind") == Some("blocked") && s("label") == Some("Blocked") {
+        let why = match t.s("error").map(js_trim).filter(|e| !e.is_empty()) {
+            Some(e) => short(e),
+            None => short(&super::ask::plain_line(said()?)),
+        };
+        return (!why.is_empty()).then_some(why);
+    }
     if !(s("kind") == Some("reply") || s("kind") == Some("questions") && matches!(s("label"), Some("Needs your answer" | "Answer Claude"))) {
         return None;
     }
-    let last = session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?;
-    super::ask::ask_line(last.get("text")?.as_str()?)
+    super::ask::ask_line(said()?)
 }
 
 /// The read routes over the index, with live state from `live`.
@@ -281,7 +299,7 @@ impl Reads {
                 };
                 let (attention, snoozed) = attention_of(self.index.root(), &slug, &list, t, &*self.live, session.as_ref());
                 let base = |a: Value| {
-                    let ask = ask_of(&a, session.as_ref());
+                    let ask = ask_of(t, &a, session.as_ref());
                     let mut m = Map::new();
                     m.insert("profile".into(), slug.clone().into());
                     m.insert("profileName".into(), name.clone());
@@ -425,9 +443,11 @@ impl Reads {
                 let mut out = Vec::new();
                 for (slug, name) in &boards {
                     let list = self.index.list(slug);
+                    let running = |id: &str| self.live.running(slug, id);
                     for &i in list.open() {
                         let t = list.at(i);
-                        out.push(with_main(self.cmd_row(slug, name, t), t, &list).to_json());
+                        let row = with_place(self.cmd_row(slug, name, t), t, &list, &running);
+                        out.push(with_main(row, t, &list).to_json());
                     }
                 }
                 (200, Value::Array(out))
@@ -480,17 +500,48 @@ impl Reads {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::family::tests::tk;
 
     #[test]
     fn only_a_reply_or_a_question_in_words_shows_its_ask() {
         let said = json!({ "lastMessage": { "role": "assistant", "text": "**Shall I send it now?**" } });
-        let ask = |kind: &str, label: &str, s: &Value| ask_of(&json!({ "kind": kind, "label": label }), Some(s));
+        let t = tk(json!({ "id": "a", "status": "review" }));
+        let ask = |kind: &str, label: &str, s: &Value| ask_of(&t, &json!({ "kind": kind, "label": label }), Some(s));
         assert_eq!(ask("reply", "New reply", &said).as_deref(), Some("Shall I send it now?"));
         assert_eq!(ask("questions", "Needs your answer", &said).as_deref(), Some("Shall I send it now?"));
-        for (kind, label) in [("questions", "Answer 1 question"), ("questions", "Send to Mei Ling?"), ("blocked", "Blocked"), ("failed", "Run failed"), ("review", "Ready for review")] {
+        for (kind, label) in [("questions", "Answer 1 question"), ("questions", "Send to Mei Ling?"), ("blocked", "Plan stuck"), ("blocked", "Missed follow-up"), ("failed", "Run failed"), ("review", "Ready for review")] {
             assert_eq!(ask(kind, label, &said), None, "{label}");
         }
         assert_eq!(ask("reply", "New reply", &json!({ "lastMessage": { "role": "user", "text": "**Shall I send it now?**" } })), None);
+    }
+
+    #[test]
+    fn a_finished_ticket_says_what_to_try_as_its_card_does() {
+        let review = json!({ "kind": "review", "label": "Ready for review" });
+        let said = json!({ "lastMessage": { "role": "assistant", "text": "**All of it is done.**" } });
+        let ask = |try_it: Value, a: &Value| ask_of(&tk(json!({ "id": "a", "status": "review", "tryIt": try_it })), a, Some(&said));
+        assert_eq!(ask(json!({ "at": "x", "text": " Click Save  twice " }), &review).as_deref(), Some("Try this: Click Save twice"));
+        assert_eq!(ask(json!({ "at": "x", "text": "" }), &review).as_deref(), Some(TRY_MISSING));
+        assert_eq!(ask(Value::Null, &review), None);
+        assert_eq!(ask(json!({ "at": "x", "text": "Click" }), &json!({ "kind": "failed", "label": "Run failed" })), None);
+        assert_eq!(ask(json!({ "at": "x", "text": "字".repeat(300) }), &review).unwrap().chars().count(), 210);
+        // The page's card says the same words (`TRY_MISSING` in `cardState.ts`).
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../web/src/features/board/cardState.ts")).unwrap();
+        assert!(page.contains(TRY_MISSING));
+    }
+
+    #[test]
+    fn a_blocked_ticket_says_why() {
+        let blocked = json!({ "kind": "blocked", "label": "Blocked" });
+        let said = json!({ "lastMessage": { "role": "assistant", "text": "I can't open the **log** without\n\n- a login." } });
+        let ask = |t: Value, s: Option<&Value>| ask_of(&tk(t), &blocked, s);
+        let t = json!({ "id": "a", "status": "review", "outcome": "blocked", "tryIt": { "at": "x", "text": "Click" } });
+        assert_eq!(ask(t.clone(), Some(&said)).as_deref(), Some("I can't open the log without a login."));
+        assert_eq!(ask(t.clone(), None), None);
+        assert_eq!(ask(t, Some(&json!({ "lastMessage": { "role": "user", "text": "Go on" } }))), None);
+        // The board stopped it itself: its own words, not the reply from before.
+        let own = json!({ "id": "a", "status": "review", "outcome": "blocked", "error": "The chat is open in a terminal." });
+        assert_eq!(ask(own, Some(&said)).as_deref(), Some("The chat is open in a terminal."));
     }
 
     #[test]

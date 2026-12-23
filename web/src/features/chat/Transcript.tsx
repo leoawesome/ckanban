@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { marked } from "marked";
+import { Marked, marked } from "marked";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
@@ -33,6 +33,14 @@ function toolLabel(block: any): string {
 
 // Transcript/comment text is untrusted (Claude output, repo content). No forms/inputs/styles: a
 // disguised same-origin form could otherwise drive the local API, which runs Claude unattended.
+/** Markdown whose tags stay as typed ("scheduled <time>"): instructions hold placeholders, which HTML would swallow. */
+const asTyped = new Marked({ breaks: true, renderer: {
+  html({ text, block }) {
+    const words = text.trimEnd().replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    return block ? `<p>${words.replace(/\n/g, "<br>")}</p>` : words;
+  },
+} });
+
 const PURIFY = {
   FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option", "style", "iframe", "object", "embed"],
   FORBID_ATTR: ["style", "action", "formaction"],
@@ -364,10 +372,11 @@ const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, Tick
  * `commands`: `/name` mentions of these render as chips (ticket descriptions). `handles`: `@handle` mentions (huddles).
  * `drafts`: Claude's replies, where a quote becomes a Draft card with its own Copy button.
  * `guarded`: text written by alerts or Small jobs, where nothing may load from another address (outsideText.ts).
+ * `tagsAsTyped`: a schedule's instructions, where <time> is a placeholder and no HTML is meant.
  */
-export function Markdown({ text, commands, handles, drafts, guarded }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean }) {
+export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean }) {
   const links = useContext(FileLinkContext);
-  const clean = useMemo(() => DOMPurify.sanitize(marked.parse(text, { async: false, breaks: true }) as string, PURIFY), [text]);
+  const clean = useMemo(() => DOMPurify.sanitize((tagsAsTyped ? asTyped.parse(text, { async: false }) : marked.parse(text, { async: false, breaks: true })) as string, PURIFY), [text, tagsAsTyped]);
   // Inside a ticket, paths of files that exist become chips; they show once the board says which exist.
   const wanted = useMemo(() => (links ? pathsIn(clean) : []), [clean, links]);
   const [files, setFiles] = useState<Set<string> | undefined>();

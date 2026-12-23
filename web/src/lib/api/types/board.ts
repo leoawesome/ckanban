@@ -193,6 +193,10 @@ export interface TicketRow {
   /** Its last result summary (Claude's last comment), capped. */
   summary: string;
   prUrl: string | null;
+  /** An open ticket on Tracking only. Open rows only, as familyWorks. */
+  tracking?: true;
+  /** A main ticket whose tasks work (columns.ts familyBusy), so its card can sit in In Progress. */
+  familyWorks?: true;
   /** A hidden tool ticket: its main ticket, whose card the bar shows instead ("via" this one). */
   mainTicket?: { id: string; title: string } | null;
   via?: string;

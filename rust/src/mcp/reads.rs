@@ -62,7 +62,7 @@ fn page(text: &str, from: Option<f64>) -> R<String> {
 
 // ---- Automations ----
 
-fn automation_line(l: &Value) -> String {
+pub(super) fn automation_line(l: &Value) -> String {
     let mut bits = vec![format!("{}  [{}]  {}: every {} min", sh(l, "id"), if t(l, "enabled") { "on" } else { "off" }, sh(l, "name"), sh(l, "everyMinutes"))];
     bits.push(format!("last checked {}", time_or(l, "lastCheckedAt", "never")));
     if t(l, "lastFiredAt") {

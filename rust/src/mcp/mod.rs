@@ -57,7 +57,7 @@ find what to do next, or check on, start or steer tickets. Tickets you create la
 Schedules (create_schedule etc.) make the board create and run a ticket on a cron, for work that should happen regularly; \
 schedule_job runs a ticket or a command once at a set time. \
 A board chat, run, huddle seat or visit may use every tool on its own judgment, on any board: the board logs who changed what. \
-delete_ticket and delete_schedule delete at once and can't be undone; propose_delete lets the user decide with a card. \
+delete_ticket, delete_schedule and delete_automation delete at once and can't be undone; propose_delete lets the user decide with a card. \
 ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
 propose_helper_rule suggests a line for what the teammate that watches the alerts knows about the user; the user's Add on its card saves it.";
 
@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
-        assert_eq!(list.len(), 92);
+        assert_eq!(list.len(), 94);
         assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
         let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list(true))).unwrap();
         assert_eq!(own, list, "a run sees every tool");

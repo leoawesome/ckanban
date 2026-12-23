@@ -320,7 +320,9 @@ describe("board lists across boards", () => {
       return v.status === "review" && !v.running;
     }, 20_000, "the work run to finish in review");
     const entry = await until(async () => (await d.api("GET", "/api/inbox")).data.find((r: any) => r.id === t.id), 10_000, "the inbox entry");
-    expect(Object.keys(entry).sort()).toEqual(["attention", "id", "profile", "profileName", "title"]);
+    // Its run changed files and named nothing to try: the card's warning.
+    expect(Object.keys(entry).sort()).toEqual(["ask", "attention", "id", "profile", "profileName", "title"]);
+    expect(entry.ask).toBe("No way to try this given. Check the work before you rely on it.");
     expect(entry).toMatchObject({ profile: SLUG, profileName: "Items", title: "Review me", attention: { kind: "review", label: "Ready for review" } });
 
     const snoozed = await d.api("POST", `${P}/tickets/${t.id}/snooze`, { hours: 2 });

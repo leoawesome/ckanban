@@ -2884,7 +2884,7 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 /* One grey line "Ready for review · 10m"; colour only when something failed or is blocked. */
 .inbox-why { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-why.att-failed, .inbox-why.att-blocked, .inbox-told { color: var(--err); }
-/* What the last reply asks (lib/askLine.ts), one line; a phone shows up to three. */
+/* What the last reply asks (lib/askLine.ts), what to try or why it is blocked: one line; a phone shows up to three, two of a hint (.brief). */
 .inbox-ask { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-entry { border-radius: var(--r-sm); padding-bottom: var(--sp-2); }
 .inbox-entry:hover, .inbox-entry:focus-within { background: var(--surface-2); }
@@ -3510,6 +3510,7 @@ body:has(.dock) .toaster { bottom: var(--dock-room); }
 .cmdbar-board { flex: none; font-size: var(--fs-xs); color: var(--muted); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdbar-board.here { font-weight: 600; }
 .cmdbar-status { flex: none; font-size: var(--fs-2xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.cmdbar-status.st-tracking { color: var(--muted); }
 .cmdbar-status.st-running, .cmdbar-status.st-in_progress, .cmdbar-status.st-ready { color: var(--st-running); }
 .cmdbar-status.st-review { color: var(--st-review); }
 .cmdbar-status.st-planning { color: var(--st-planning); }
@@ -6806,9 +6807,9 @@ label.bset-row.disabled { cursor: default; }
   .ft-actions { font-size: var(--fs-xs); }
   .ft-actions .row-more-btn { width: var(--tap); min-height: var(--tap); margin-top: 0; margin-bottom: 0; }
   .ft-actions .row-more-menu { width: auto; }
-  /* The plan's line runs on under the ⋯, so its step still reads. */
-  .ft-plan-btn { width: calc(100% + var(--tap)); }
-  .ft-plan-list { margin-right: calc(-1 * var(--tap)); }
+  /* The plan's line runs on under the ⋯, so its step still reads. Only where there is one: the top row has none. */
+  .ft-row:has(> .ft-actions .row-more) .ft-plan-btn { width: calc(100% + var(--tap)); }
+  .ft-row:has(> .ft-actions .row-more) .ft-plan-list { margin-right: calc(-1 * var(--tap)); }
   .ft-report > .btn { min-height: var(--tap); }
   .modal .ft-peek { border: none; padding: 0 var(--sp-5) var(--sp-5); }
   .ft-peek .ft-peek-btns .btn { min-height: 44px; }
@@ -9512,6 +9513,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .inbox-page-list .inbox-ask { font-size: var(--fs-md); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
   .inbox-page-list .inbox-why { font-size: var(--fs-sm); }
   .phone-inbox .alert-ask { font-size: var(--fs-md); }
+  .phone-inbox :is(.inbox-ask, .alert-ask).brief { -webkit-line-clamp: 2; }
 }
 .urgent-row :is(.swipe-row, .swipe-face) { border-radius: var(--r-md); }
 .urgent-row { transition: opacity var(--dur-base) var(--ease-out); }

@@ -213,3 +213,85 @@ test("on a phone two tickets come before the chat messages, so they stay above t
     window.happyDOM.setInnerWidth(1280);
   }
 });
+
+/** Each found ticket's title and place, as "Title: Place" (a hidden task's row: its main ticket's title). */
+async function places(words: string, { tickets = [], inbox = [], rows = [] }: { tickets?: object[]; inbox?: object[]; rows?: object[] }) {
+  const original = globalThis.fetch;
+  let loaded = false;
+  globalThis.fetch = (async (url: string) => {
+    if (url.includes("chat-search")) return Response.json({ hits: [], total: 0, indexing: false });
+    if (url.includes("scope=open")) { loaded = true; return Response.json(rows); }
+    return Response.json([]);
+  }) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const noop = () => {};
+  try {
+    root.render(createElement(CommandBar, { profiles: [{ slug: "east", name: "East" }, { slug: "west", name: "West" }] as any, current: "east", tickets: tickets as any, inbox: inbox as any,
+      needYou: new Map(), actions: [], initial: words, onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
+    await wait(() => loaded && !host.textContent!.includes("Searching"));
+    return Object.fromEntries([...host.querySelectorAll('[role="option"]')].filter((o) => o.querySelector(".cmdbar-status"))
+      .map((o) => [o.querySelector(".cmdbar-title")!.textContent!, o.querySelector(".cmdbar-status")!.textContent!]));
+  } finally {
+    root.unmount();
+    host.remove();
+    globalThis.fetch = original;
+  }
+}
+
+const asks = { kind: "questions", label: "Answer 1 question", since: "2026-12-20" };
+
+test("this board's tickets say the place their card sits in", async () => {
+  const t = (id: string, status: string, more: object = {}) => ({ id, title: `Opal ${id}`, status, order: 1, updatedAt: "2026-12-20", body: "", prUrl: null, ...more });
+  expect(await places("opal", { tickets: [
+    t("tracked", "review", { tracking: { on: true } }),
+    t("tracked due", "review", { tracking: { on: true }, attention: asks }),
+    t("tracked queued", "ready", { tracking: { on: true } }),
+    t("check", "review", { attention: asks }),
+    t("planning waits", "planning", { attention: asks }),
+    t("planning snoozed", "planning", { attention: null, snoozed: { until: "2026-12-30", attention: asks } }),
+    t("planning runs", "planning", { running: true }),
+    t("works", "in_progress", { running: true }),
+    t("queued", "ready"),
+    t("idea", "backlog"),
+    t("family", "planning", { main: true, familyWorking: 2 }),
+    t("family tracked", "review", { main: true, familyWorking: 2, tracking: { on: true } }),
+    t("family check", "review", { main: true, familyWorking: 2 }),
+    t("finished", "done"),
+    t("finished runs", "done", { running: true }),
+  ] })).toEqual({
+    "Opal tracked": "Tracking", "Opal tracked due": "Need me", "Opal tracked queued": "Queued", "Opal check": "Need me", "Opal planning waits": "Need me",
+    "Opal planning snoozed": "Planning", "Opal planning runs": "Running", "Opal works": "In Progress", "Opal queued": "Queued", "Opal idea": "Backlog",
+    "Opal family": "In Progress", "Opal family tracked": "In Progress", "Opal family check": "Need me", "Opal finished": "Done", "Opal finished runs": "Done",
+  });
+});
+
+test("another board's tickets say it too, from the Inbox list and the row", async () => {
+  const r = (id: string, status: string, more: object = {}) => ({ profile: "west", profileName: "West", id, title: `Beryl ${id}`, status, running: false, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, ...more });
+  const i = (id: string, profile = "west") => ({ profile, profileName: "", id, title: "", attention: asks });
+  expect(await places("beryl", {
+    // The same id waiting on another board says nothing about this one.
+    inbox: [i("tracked due"), i("check"), i("planning waits"), i("planning runs"), i("idea", "north")],
+    rows: [
+      r("tracked", "review", { tracking: true }), r("tracked due", "review", { tracking: true }), r("tracked queued", "ready", { tracking: true }),
+      r("tracked works", "in_progress", { tracking: true }), r("check", "review"), r("planning waits", "planning"), r("planning snoozed", "planning"),
+      r("planning runs", "planning", { running: true }), r("queued", "ready"), r("idea", "backlog"), r("family", "planning", { familyWorks: true }),
+      r("family tracked", "review", { familyWorks: true, tracking: true }), r("family check", "review", { familyWorks: true }),
+    ],
+  })).toEqual({
+    "Beryl tracked": "Tracking", "Beryl tracked due": "Need me", "Beryl tracked queued": "Queued", "Beryl tracked works": "In Progress", "Beryl check": "Need me",
+    "Beryl planning waits": "Need me", "Beryl planning snoozed": "Planning", "Beryl planning runs": "Running", "Beryl queued": "Queued", "Beryl idea": "Backlog",
+    "Beryl family": "In Progress", "Beryl family tracked": "In Progress", "Beryl family check": "Need me",
+  });
+});
+
+test("a hidden task's row says where its main ticket's card sits, the ticket it opens", async () => {
+  const task = (id: string, main: string) => ({ profile: "west", profileName: "West", id, title: "Peridot step", status: "review", running: true, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, mainTicket: { id: main, title: `Main ${main}` } });
+  expect(await places("peridot", { rows: [
+    task("t_1", "m1"), task("t_2", "m2"),
+    { profile: "west", profileName: "West", id: "m1", title: "Main m1", status: "review", running: false, tracking: true, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null },
+  ] })).toEqual({
+    // m2 isn't among the open tickets: it is Done.
+    "Main m1via Peridot step": "Tracking", "Main m2via Peridot step": "Done",
+  });
+});

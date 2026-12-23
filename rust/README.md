@@ -140,6 +140,8 @@ one-line change rebuilds in about 15-25 s instead of 50-90 s, for about 1.7 GB m
 link-time pass, incremental, `opt-level = 2` for our crates and 3 for libraries. cargo writes it to `target/local/ckanban-rs`; the script signs a copy
 and moves it onto `target/release/ckanban-rs`, the path launchd runs. `--full` (or `CKANBAN_FULL_BUILD=1`) builds with
 `[profile.release]` instead. The measured times and speed are in the comment above `[profile.local]`.
+After a light build in the main folder (never in a ticket's copy) it also empties `target/debug` when nothing there was
+written for 24 hours and no build or test is using it.
 
 Published releases are built differently: `bun scripts/build-bin.ts vX.Y.Z [--arch arm64|x64]` builds the web page,
 then `cargo build --release --locked --features embed-web --target <chip>` with `CKANBAN_VERSION` set and no sccache

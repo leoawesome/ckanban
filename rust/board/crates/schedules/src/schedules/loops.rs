@@ -64,7 +64,9 @@ fn text_or(input: &Obj, k: &str, fallback: &str) -> String {
 impl Schedules {
     /// `lock`: one check or edit of an automation at a time.
     fn loop_lock(&self, slug: &str, id: &str) -> Arc<parking_lot::Mutex<()>> {
-        self.loop_locks.lock().entry(format!("{slug}/{id}")).or_default().clone()
+        // A Mac's disk opens the same board under its name in capitals, so both names take the same lock.
+        let key = format!("{slug}/{id}").to_lowercase();
+        self.loop_locks.lock().entry(key).or_default().clone()
     }
 
     /// `view`: the automation with whether it can run and why not, its script as it is now, its passes and memory.
@@ -220,8 +222,10 @@ impl Schedules {
             None => base.and_then(|b| b.get("askClaude")).cloned(),
             Some(v) => Some(v.clone()),
         };
-        let ask_on = raw_ask.as_ref().and_then(|a| a.get("on")) == Some(&Value::Bool(true));
-        let ask_prompt = raw_ask.as_ref().and_then(|a| a.get("prompt")).map(js_str).unwrap_or_default();
+        // A part that isn't sent keeps its value, so switching it off doesn't lose the prompt.
+        let ask_part = |k: &str| raw_ask.as_ref().and_then(|a| a.get(k).or_else(|| a.as_object().and(b("askClaude")).and_then(|b| b.get(k))));
+        let ask_on = ask_part("on") == Some(&Value::Bool(true));
+        let ask_prompt = ask_part("prompt").map(js_str).unwrap_or_default();
         let ask = json!({ "on": ask_on, "prompt": js::head16(&ask_prompt, 4000) });
         let instructions = js::head16(&text_or(input, "instructions", &bs("instructions", DEFAULT_INSTRUCTIONS)), 8000).to_string();
         let unknown: Vec<String> = used_variables(&instructions).into_iter().filter(|v| !VARIABLES.contains(&v.as_str())).collect();
@@ -284,10 +288,26 @@ impl Schedules {
         Ok(self.loop_view(slug, &l))
     }
 
-    pub fn update_loop(&self, slug: &str, id: &str, input: &Obj) -> Result<Obj, Fail> {
+    /// Changes the fields in `input`; gives the automation as it is now and as it was.
+    ///
+    /// `by_user`: whether the caller is the user (asked by the route when script or passes are sent). A run or chat
+    /// changes everything but the passes, and the script of an automation that has passes: the script runs with their
+    /// rights (a saved key, a connection's tools), which may be off for that AI. Decided on the saved record under the
+    /// lock, so passes the user adds at the same moment count.
+    pub fn update_loop(&self, slug: &str, id: &str, input: &Obj, by_user: bool) -> Result<(Obj, Obj), Fail> {
         let lock = self.loop_lock(slug, id);
         let _g = lock.lock();
         let current = self.get_loop(slug, id)?;
+        if !by_user && input.contains_key("passes") {
+            return Err(fail(403, "Choosing an automation's connections and saved keys is for the user only, in Automations on the board. Nothing was changed."));
+        }
+        if !by_user && input.contains_key("script") && !strs(current.get("passes")).is_empty() {
+            return Err(fail(
+                403,
+                "This automation uses a connection or saved key, so changing its script is for the user only, in Automations on the board: the script runs with their rights. Nothing was changed. Everything else (name, instructions, timing, on or off, deleting) can be changed without it.",
+            ));
+        }
+        let old = self.loop_view(slug, &current);
         let version = current.get("version").and_then(Value::as_f64);
         if version.is_some_and(|v| v > FORMAT) {
             return Err(fail(409, "This automation was saved by a newer ckanban; update ckanban to edit it"));
@@ -300,7 +320,7 @@ impl Schedules {
             next.insert("updatedAt".into(), now_iso().into());
             self.files.save_loop(slug, &next).map_err(|e| fail(500, e))?;
             self.emit_loop(slug, Some(&next), id);
-            return Ok(self.loop_view(slug, &next));
+            return Ok((self.loop_view(slug, &next), old));
         }
         let (fields, script) = self.validate_loop(slug, input, Some(&current))?;
         let mut next = current.clone();
@@ -331,16 +351,17 @@ impl Schedules {
         }
         self.files.save_loop(slug, &next).map_err(|e| fail(500, e))?;
         self.emit_loop(slug, Some(&next), id);
-        Ok(self.loop_view(slug, &next))
+        Ok((self.loop_view(slug, &next), old))
     }
 
-    pub fn remove_loop(&self, slug: &str, id: &str) -> Result<(), Fail> {
+    /// Deletes it at once; gives it as it was, script included.
+    pub fn remove_loop(&self, slug: &str, id: &str) -> Result<Obj, Fail> {
         let lock = self.loop_lock(slug, id);
         let _g = lock.lock();
-        self.get_loop(slug, id)?;
+        let old = self.loop_view(slug, &self.get_loop(slug, id)?);
         self.files.delete_loop(slug, id);
         self.emit_loop(slug, None, id);
-        Ok(())
+        Ok(old)
     }
 
     /// `copy`: the automation on another board, switched off, with a clean memory.

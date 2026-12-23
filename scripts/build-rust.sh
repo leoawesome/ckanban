@@ -20,6 +20,9 @@
 # keychain; later runs reuse it. Signing never fails the build: if it can't be done, the ad-hoc build stays and a
 # warning says why. Not on macOS: no signing at all.
 #
+# After a light build in the main folder (not in a ticket's copy) it removes the quick-build output rust/target/debug
+# when nothing there was written for 24 hours; see clear_old_debug below. A failed clean-up never fails the build.
+#
 # Settings:
 #   CARGO                  the cargo command (default ~/.cargo/bin/cargo, else cargo on PATH)
 #   CKANBAN_SIGN_IDENTITY  the certificate name (default "ckanban local signing")
@@ -135,6 +138,41 @@ write_stamp() {
   printf '%s\n' "$SOURCE_BEFORE" >"$STAMP.tmp" && mv -f "$STAMP.tmp" "$STAMP"
 }
 
+# clear_old_debug: rust/target/debug is left by quick builds and tests, grows to 13 GB and nothing else clears it.
+# Runs in a subshell, so the locks below go when it ends. Touches only target/debug, never release or local.
+# Not `cargo clean --profile dev`: it doesn't wait for a running build, which then fails (tried with cargo 1.100).
+clear_old_debug() (
+  debug="$REPO/rust/target/debug"
+  # A ticket's copy is a git worktree: its .git is a file. Only the main folder has a .git directory.
+  [ -d "$REPO/.git" ] || exit 0
+  [ -d "$debug" ] && [ ! -L "$debug" ] && [ ! -L "$REPO/rust/target" ] || exit 0
+  # Something to remove besides the lock files that stay?
+  [ -n "$(/usr/bin/find "$debug" -mindepth 1 -maxdepth 1 ! -name '.cargo*lock' -print -quit 2>/dev/null)" ] || exit 0
+  # Hold cargo's own locks while checking and removing. A build in progress has them: leave everything then. A build
+  # that starts now waits for us. The lock files stay, so that build and the next one still lock the same files.
+  # The locks belong to the open files, so they outlive the perl process that takes them.
+  [ -f "$debug/.cargo-lock" ] || exit 0
+  exec 7<"$debug/.cargo-lock" || exit 0
+  fds=7
+  if [ -f "$debug/.cargo-build-lock" ]; then exec 8<"$debug/.cargo-build-lock" || exit 0; fds="$fds 8"; fi
+  if [ -f "$debug/.cargo-artifact-lock" ]; then exec 9<"$debug/.cargo-artifact-lock" || exit 0; fds="$fds 9"; fi
+  # shellcheck disable=SC2086
+  /usr/bin/perl -e 'use Fcntl ":flock"; for (@ARGV) { open(my $f, "<&=", $_) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 1 }' $fds 2>/dev/null || exit 0
+  # Stops at the first new file. An unreadable folder counts as new.
+  recent="$(/usr/bin/find "$debug" -mmin -1440 -print -quit 2>/dev/null)" || exit 0
+  [ -z "$recent" ] || exit 0
+  # cargo lets go of its locks while the tests or the server it built are running.
+  running="$(ps -axww -o command= 2>/dev/null)" || exit 0
+  case "$running" in *"$debug/"*) exit 0 ;; esac
+  kb="$(du -sk "$debug" 2>/dev/null | cut -f1)"
+  if /usr/bin/find "$debug" -mindepth 1 -maxdepth 1 ! -name '.cargo*lock' -exec rm -rf {} + 2>/dev/null; then
+    printf 'build-rust: removed old quick-build output in rust/target/debug (nothing new for 24 hours), freed %s MB\n' "$((${kb:-0} / 1024))"
+  else
+    warn "couldn't remove all of the old quick-build output in $debug; the build itself is fine."
+  fi
+  exit 0
+)
+
 # ${ARGS[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
 if [ "$FULL" = "1" ]; then
   printf 'build-rust: full release build (opt-level 3, thin LTO)\n'
@@ -156,3 +194,6 @@ else
 fi
 # Only a plain build of the server (extra args like --locked are fine; a feature or another package isn't).
 case " ${ARGS[*]-} " in *" --features"* | *" -p "* | *" --package"*) ;; *) write_stamp ;; esac
+STATUS=$?
+[ "$FULL" = "1" ] || clear_old_debug || true
+exit "$STATUS"

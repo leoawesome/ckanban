@@ -595,6 +595,7 @@ export interface HandoverItem {
   takers: string[];
   ticketId?: string;
   status?: string;
+  outcome?: string | null;
   state?: string;
   restsTill?: string | null;
   step?: number | null;

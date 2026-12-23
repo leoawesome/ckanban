@@ -86,17 +86,19 @@ fn source_depth(s: &Schedules, r: &Req, slug: &str) -> Option<usize> {
     Some(s.chain_depth(&l.board, l.ticket()?))
 }
 
-/// `scheduleDeleter`: who may delete a schedule: the user (page or own terminal), and a run or chat that works now.
-fn deleter(r: &Req) -> Result<(), Fail> {
+/// `scheduleDeleter`: who may delete a schedule, and change or delete an automation: the user (page or own terminal),
+/// and a run or chat that works now. `what` names it for the user-only refusal ("Deleting a schedule"), `does` for
+/// the other one ("deletes a schedule").
+fn working_or_user(r: &Req, what: &str, does: &str) -> Result<(), Fail> {
     no_stranger(r)?;
     if r.confirmed || r.live.is_some() {
         return Ok(());
     }
     if r.origin {
-        return (r.user)("Deleting a schedule");
+        return (r.user)(what);
     }
     if r.phone || !(r.outside)() {
-        return Err(fail(403, "only the user, or a run or chat that works now, deletes a schedule: a job's command or another program the board started can't"));
+        return Err(fail(403, format!("only the user, or a run or chat that works now, {does}: a job's command or another program the board started can't")));
     }
     Ok(())
 }
@@ -181,7 +183,7 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
                 return ok(Value::Object(s.schedule_view(slug, &sc)));
             }
             if n == 4 && m == "DELETE" {
-                deleter(r)?;
+                working_or_user(r, "Deleting a schedule", "deletes a schedule")?;
                 let name = s.get_schedule(slug, sid)?.get("name").and_then(Value::as_str).unwrap_or(sid).to_string();
                 s.remove_schedule(slug, sid, &by)?;
                 noted(&format!("Deleted the schedule \"{name}\" ({sid})"));
@@ -234,26 +236,40 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
                 let by_user = || (r.user)("Testing a check script with a connection").is_ok();
                 return ok(s.test_script(slug, &body(r)?, &by_user)?);
             }
+            let lid = p(3);
+            if n == 4 && matches!(m, "PATCH" | "DELETE") {
+                working_or_user(r, "Changing or deleting an automation", "changes or deletes an automation")?;
+                // The tools ask for the old values too, so a change can be put back from the chat.
+                let old_too = query(r.query, "previous").as_deref() == Some("1");
+                if m == "DELETE" {
+                    let old = s.remove_loop(slug, lid)?;
+                    noted(&format!("Deleted the automation \"{}\" ({lid})", super::st(&old, "name")));
+                    return Ok(if old_too { (200, Some(json!({ "previous": old }))) } else { (204, None) });
+                }
+                let b = body(r)?;
+                // Asked only when it counts (it looks up the caller), and before the automation's lock is taken.
+                let by_user = (b.contains_key("script") || b.contains_key("passes")) && (r.user)("Changing an automation's script or connections").is_ok();
+                let (mut l, old) = s.update_loop(slug, lid, &b, by_user)?;
+                let mut fields: Vec<&str> = b.keys().map(String::as_str).filter(|k| old.contains_key(*k)).collect();
+                fields.sort_unstable();
+                noted(&format!("Changed the automation \"{}\" ({lid}): {}", super::st(&l, "name"), fields.join(", ")));
+                // A new script or switching it on starts with a check that notes what is there. For anyone but the
+                // user's page only when it really is new or was off: a check now stays the user's.
+                let fresh = r.origin || ["enabled", "script", "scriptHash"].iter().any(|k| l.get(*k) != old.get(*k));
+                if fresh && l.get("enabled") == Some(&Value::Bool(true)) && super::st(&l, "state") == "ok" && (b.contains_key("script") || b.get("enabled") == Some(&Value::Bool(true))) {
+                    check_later(s, slug, lid);
+                }
+                if old_too {
+                    l.insert("previous".into(), Value::Object(old));
+                }
+                return ok(Value::Object(l));
+            }
             (r.user)("Saving or changing an automation")?;
             if n == 3 && m == "POST" {
                 let l = s.create_loop(slug, &body(r)?)?;
                 // Its first check notes what is there already (no tickets) and fills "Last check found".
                 check_later(s, slug, super::st(&l, "id"));
                 return Ok((201, Some(Value::Object(l))));
-            }
-            let lid = p(3);
-            if n == 4 && m == "PATCH" {
-                let b = body(r)?;
-                let l = s.update_loop(slug, lid, &b)?;
-                // A new script or switching it on starts with a check that notes what is there.
-                if l.get("enabled") == Some(&Value::Bool(true)) && super::st(&l, "state") == "ok" && (b.contains_key("script") || b.get("enabled") == Some(&Value::Bool(true))) {
-                    check_later(s, slug, super::st(&l, "id"));
-                }
-                return ok(Value::Object(l));
-            }
-            if n == 4 && m == "DELETE" {
-                s.remove_loop(slug, lid)?;
-                return Ok((204, None));
             }
             if n == 5 && p(4) == "check" && m == "POST" {
                 return ok(Value::Object(s.check_now(slug, lid)?));

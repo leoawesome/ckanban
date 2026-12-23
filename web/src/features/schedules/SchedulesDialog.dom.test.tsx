@@ -209,6 +209,54 @@ test("created tickets page through older runs and open the selected ticket", asy
   }
 });
 
+test("Setup shows the instructions formatted, keeps placeholders as typed, and repeats neither name nor state", async () => {
+  const { TicketLinkContext } = await import("../../lib/ticketLinkContext");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const original = globalThis.fetch;
+  const id = "t_20261220_ab12";
+  // Prose first: happy-dom loses the tag of a heading that comes first (a real browser keeps it).
+  const body = `Hello\n\n## Steps\n\n1. Read **every** note of {date}\n2. Look at ${id}\n\nSay "scheduled <time>, job <id>".\n\n<b>Not bold</b>\nnext line\n\n\`post/<N>\``;
+  const morning = { ...existing, teammate: "a".repeat(32), body, title: "Digest {date}", nextRunAt: "2030-01-01T09:00:00.000Z", summary: "Daily at 09:00" };
+  let opened = "";
+  const hit = new Map([[id, { board: "fern", boardName: "Fern", title: "Order flour", status: "done" }]]);
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname.endsWith("/schedules")) return Response.json({ total: 1, offset: 0, rows: [morning], detail: morning, finished: 0 });
+    if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [{ name: "a".repeat(32), handle: "pip", runsOn: { ai: "claude" }, isDefault: true }] });
+    throw new Error("Offline");
+  }) as typeof fetch;
+  try {
+    await act(async () => root.render(createElement(TicketLinkContext.Provider, {
+      value: { board: "fern", known: () => hit, find: async () => hit, open: (ticket: string) => { opened = ticket; } } as any,
+    }, createElement(SchedulesDialog, { profile: { slug: "fern", name: "fern" } as any, tickets: [], scheduleTick: 0, jobTick: 0,
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {} }))));
+    await act(async () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Setup")!.click());
+    const page = host.querySelector(".routine-content")!;
+    const md = page.querySelector(".md")!;
+    expect(md.querySelector("h2")!.textContent).toBe("Steps");
+    expect(md.querySelector("li strong")!.textContent).toBe("every");
+    expect(md.textContent).not.toContain("**");
+    expect(md.textContent).toContain("note of {date}");
+    expect(md.textContent).toContain('Say "scheduled <time>, job <id>".');
+    expect(md.textContent).toContain("<b>Not bold</b>");
+    expect(md.querySelector("b")).toBeNull();
+    expect(md.querySelector("p > code")!.textContent).toBe("post/<N>");
+    await act(async () => md.querySelector<HTMLAnchorElement>("a.tk-link")!.click());
+    expect(opened).toBe(id);
+    // The page's top has the name and when it runs; the tag and who runs it stay here.
+    expect(page.textContent!.split("Check").length - 1).toBe(1);
+    expect(page.textContent).not.toContain("Next run ");
+    expect(page.querySelector(".mcp-name")!.textContent).toContain("news");
+    expect(page.querySelector(".sched-who")!.textContent).toContain("pip");
+    expect(page.querySelector("h3")!.textContent).toBe("Digest {date}");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+});
+
 test("job paging focuses the new range in both directions", async () => {
   const { Pager } = await import("./RoutinePage");
   const host = document.body.appendChild(document.createElement("div"));

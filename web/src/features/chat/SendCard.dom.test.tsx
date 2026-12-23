@@ -10,6 +10,7 @@ const { createRoot } = await import("react-dom/client");
 const { api } = await import("../../lib/api");
 const { SendAll, SendCard } = await import("./SendCard");
 const { cardFromHash, placeSendCards, setCardDraft, takeCardFromHash, unsure } = await import("./sendCards");
+const { placeByTime } = await import("./chatTurns");
 
 const base: Card = { id: "m_1", state: "waiting", version: 1, at: "2026-12-23T10:00:00.000Z", to: "Mei Ling", where: "WhatsApp", about: "answers her question", link: "https://web.whatsapp.com/", text: "Saturday at 10am?\nIs that OK?" };
 let host: HTMLElement;
@@ -137,4 +138,21 @@ test("cards go where they were offered; an open one older than the loaded messag
   expect(placeSendCards([old], () => new Map(), null).at.size).toBe(0);
   // The main ticket's own run says nothing about a hidden task's message.
   expect([unsure({ ...base, state: "approved", unsure: true }, true), unsure({ ...base, state: "approved", unsure: true, from: "t_9" }, true)]).toEqual([false, true]);
+});
+
+test("a card goes after the reply of the turn that offered it, so that reply can't push its text out of view", () => {
+  const at = (m: number) => `2026-12-23T10:0${m}:00.000Z`;
+  const who = ["user", "claude", "claude", "user", "claude", "claude", "claude"];
+  const times = [0, 1, 3, 4, 5, 7, 8].map(at);
+  const put = (cards: Card[], n = who.length) => {
+    const { at: m, last } = placeSendCards(cards, (l) => placeByTime(l, times.slice(0, n), { start: 0 }, true), n, who.slice(0, n));
+    return { at: [...m].map(([i, l]) => [i, l.map((c) => c.id)]), last };
+  };
+  const one = { ...base, id: "one", at: at(2), state: "sent" } as Card;
+  const two = { ...base, id: "two", at: at(6) };
+  const three = { ...base, id: "three", at: "2026-12-23T10:07:30.000Z" };
+  // Not past the user's next message, sent or not; two of one turn keep their order.
+  expect(put([one, two, three])).toEqual({ at: [[3, ["one"]], [7, ["two", "three"]]], last: "three" });
+  // The closing reply isn't written yet: at the end, where it stays once it is.
+  expect(put([one, two], 5)).toEqual({ at: [[3, ["one"]], [5, ["two"]]], last: "two" });
 });

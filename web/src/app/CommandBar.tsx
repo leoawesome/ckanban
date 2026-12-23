@@ -1,6 +1,7 @@
 import { boardNeedLabel } from "./appState";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, COLUMNS, type ChatHit, type Profile, type Ticket, type TicketRow } from "../lib/api";
+import { api, COLUMNS, type ChatHit, type InboxItem, type Profile, type Ticket, type TicketRow } from "../lib/api";
+import { placeOf, type Place } from "../features/board/columns";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { mainTicketOf, onBoard } from "../features/family/family";
 import { bestMatch, highlightRuns, matchTier, rankTickets, type Snippet } from "../lib/fuzzy";
@@ -26,8 +27,11 @@ export interface CommandAction {
   run: () => void;
 }
 
+/** A row and where its card sits on its board. */
+type PlacedRow = TicketRow & { place: Place };
+
 type Item =
-  | { kind: "ticket"; key: string; row: TicketRow; at: number[]; snippet?: Snippet }
+  | { kind: "ticket"; key: string; row: PlacedRow; at: number[]; snippet?: Snippet }
   /** The rest of the tickets, folded so the chat messages under them are in sight. */
   | { kind: "more"; key: string }
   | { kind: "action"; key: string; action: CommandAction; at: number[] }
@@ -44,9 +48,16 @@ function Marked({ text, at, offset = 0 }: { text: string; at: number[]; offset?:
 }
 
 // The live list has no result summaries; they come from the all-boards rows.
-const rowOf = (p: Profile, t: Ticket, summary: string, mainTicket?: { id: string; title: string } | null): TicketRow => ({
+const rowOf = (p: Profile, t: Ticket, summary: string, mainTicket?: { id: string; title: string } | null): PlacedRow => ({
   profile: p.slug, profileName: p.name, id: t.id, title: t.title, status: t.status, running: !!t.running, updatedAt: t.updatedAt,
-  body: t.body, summary, prUrl: t.prUrl, ...(mainTicket ? { mainTicket } : {}),
+  body: t.body, summary, prUrl: t.prUrl, place: placeOf(t), ...(mainTicket ? { mainTicket } : {}),
+});
+
+/** Where another board's ticket sits, by the board's own rule: `waits` is its Inbox row (snoozed ones left out). */
+const rowPlace = (r: TicketRow, waits: InboxItem | undefined): Place => placeOf({
+  id: r.id, status: r.status, order: 0, running: r.running, attention: waits?.attention, tracking: r.tracking ? { on: true } : null,
+  // The server already said that the family's work counts for this ticket.
+  ...(r.familyWorks ? { main: true, familyWorking: 1, stepsRunning: 1 } : {}),
 });
 
 /**
@@ -69,6 +80,7 @@ const TICKETS_OVER_CHATS = 5, TICKETS_OVER_CHATS_PHONE = 2;
 const INDEXING_WAIT_MS = 3000;
 
 const noTickets: TicketRow[] = [];
+const noInbox: InboxItem[] = [];
 const noChats = { hits: [], total: 0, indexing: false };
 
 // The request identity changes immediately on typing or retry. Only its own cached
@@ -136,10 +148,12 @@ export function ChatLine({ text, className = "", onOpen }: { text: string; class
  * Tickets on the shown board come from the live list; other boards' open tickets load when the bar opens (kept for
  * the session), and Done tickets on every board come from a search on the daemon a moment after typing.
  */
-export function CommandBar({ profiles, current, tickets, needYou, actions, initial = "", onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
+export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYou, actions, initial = "", onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
   profiles: Profile[];
   current: string | null;
   tickets: Ticket[];
+  /** Every board's tickets that wait on the user, without the snoozed ones: other boards' rows take Need me from it. */
+  inbox?: InboxItem[];
   needYou: Map<string, number>;
   actions: CommandAction[];
   /** Words typed before it opened (the board's search). */
@@ -176,11 +190,12 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, initi
   const failures = sources.filter(source => source.failed);
 
   const here = profiles.find((p) => p.slug === current) ?? null;
-  const rows = useMemo(() => {
+  const rows = useMemo<PlacedRow[]>(() => {
     const fetched = [...(others ?? []), ...found];
     const summaries = new Map(fetched.filter((r) => r.profile === current).map((r) => [r.id, r.summary]));
     const held = new Set(tickets.map((t) => t.id));
     const listed = new Set<string>();
+    const waiting = new Map(inbox.map((i) => [`${i.profile}/${i.id}`, i]));
     return [
       ...(here ? tickets.map((t) => {
         // A hidden task stands for its main ticket's card; one shown on the board is its own card.
@@ -194,16 +209,24 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, initi
         if ((r.profile === current && held.has(r.id)) || listed.has(key)) return false;
         listed.add(key);
         return true;
-      }),
+      }).map((r) => ({ ...r, place: rowPlace(r, waiting.get(`${r.profile}/${r.id}`)) })),
     ];
-  }, [here, tickets, others, found, current]);
+  }, [here, tickets, others, found, current, inbox]);
 
   const items = useMemo<Item[]>(() => {
     // Tool tickets are found (by query only) but open their main ticket; a tool ticket without one isn't listed.
     const ranked = rankTickets(rows.filter((r) => r.mainTicket !== null && (query || !r.mainTicket)), query, current, query ? 30 : 8);
     const seen = new Set<string>();
+    // A hidden task's row opens its main ticket, so it says where that one sits. All open tickets are listed: one that
+    // isn't there is Done (unless the list hasn't loaded).
+    const cards = new Map(rows.map((r) => [`${r.profile}/${r.id}`, r]));
+    const sits = (r: PlacedRow): Pick<PlacedRow, "place" | "running" | "status"> => {
+      const card = cards.get(`${r.profile}/${r.mainTicket!.id}`);
+      const { place, running, status } = card ?? (others ? { place: "done", running: false, status: "done" } as const : r);
+      return { place, running, status };
+    };
     const listed: Item[] = ranked.flatMap(({ row, at, snippet }): Item[] => {
-      const shown = row.mainTicket ? { ...row, id: row.mainTicket.id, title: row.mainTicket.title, via: row.title } : row;
+      const shown = row.mainTicket ? { ...row, ...sits(row), id: row.mainTicket.id, title: row.mainTicket.title, via: row.title } : row;
       const key = `t:${shown.profile}/${shown.id}`;
       if (seen.has(key)) return [];
       seen.add(key);
@@ -241,7 +264,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, initi
         : [...actionItems, ...ticketItems, ...boardItems];
     }
     return [...ticketItems, ...chatItems, ...actionItems, ...boardItems];
-  }, [query, rows, current, actions, profiles, chats, chatQuery, pending, chat.pending, allTickets, phone]);
+  }, [query, rows, others, current, actions, profiles, chats, chatQuery, pending, chat.pending, allTickets, phone]);
 
   const at = Math.min(active, Math.max(0, items.length - 1));
   const run = (item: Item | undefined) => {
@@ -266,7 +289,9 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, initi
   };
 
   const boardName = (slug: string) => profiles.find((p) => p.slug === slug)?.name ?? slug;
-  const status = (r: TicketRow) => (r.running && r.status !== "in_progress" ? "Running" : COLUMNS.find((c) => c.id === r.status)?.label ?? r.status);
+  const works = (r: PlacedRow) => r.running && r.place !== "done";
+  const status = (r: PlacedRow) => works(r) && r.status !== "in_progress" ? "Running"
+    : r.place === "tracking" ? "Tracking" : COLUMNS.find((c) => c.id === r.place)?.label ?? r.place;
   const optionId = (item: Item) => `cmd-${item.key.replace(/[^\w-]/g, "_")}`;
 
   return (
@@ -320,7 +345,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, initi
                         )}
                       </span>
                       <span className={`cmdbar-board${item.row.profile === current ? " here" : ""}`}>{item.row.profileName}</span>
-                      <span className={`cmdbar-status st-${item.row.running ? "running" : item.row.status}`}>{status(item.row)}</span>
+                      <span className={`cmdbar-status st-${works(item.row) ? "running" : item.row.place}`}>{status(item.row)}</span>
                     </>
                   )}
                   {item.kind === "more" && (

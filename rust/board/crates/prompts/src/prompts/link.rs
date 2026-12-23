@@ -140,6 +140,7 @@ pub fn work_rule(t: &Ticket) -> Option<String> {
 mod tests {
     use super::*;
     use crate::prompts::chat::{PLANNING_GO_AHEAD_RULE, chat_prompt, first_run_prompt};
+    use crate::prompts::rules::MESSAGE_CARD_RULE;
     use crate::prompts::types::PromptContext;
 
     const URL: &str = "https://a.slack.com/archives/D1/p1";
@@ -169,6 +170,9 @@ mod tests {
         assert!(planning(&ticket("Reply to Kinza"), "Write the no to Kinza").contains("that is the go-ahead for that step"));
         let typed = planning(&Ticket { from_link: None, ..ticket("Help me reply") }, "");
         assert!(typed.contains(PLANNING_GO_AHEAD_RULE) && !typed.contains("started from a link"));
+        // The Send card: each kind of Planning chat is told once, in its own words.
+        assert_eq!([typed.matches(MESSAGE_CARD_RULE).count(), typed.matches(MESSAGES).count()], [1, 0]);
+        assert_eq!([p.matches(MESSAGE_CARD_RULE).count(), p.matches(MESSAGES).count()], [0, 1]);
     }
 
     #[test]
