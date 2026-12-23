@@ -19,14 +19,37 @@ export function hashFor(slug: string | null, ticket?: string | null): string {
   return `#/${encodeURIComponent(slug)}${ticket ? `/${encodeURIComponent(ticket)}` : ""}`;
 }
 
-/** Cards on screen, per expanded column, in board order. */
+/** Where the arrow keys stop: the cards, the Tracking row's own button and Done's "See all". */
+const STOP = ".sortable-card, .track-head, .tile-more";
+
+/** The element with the keyboard is one of the arrow keys' stops, or inside one (a card's own button). */
+export const onStop = (el: Element | null): boolean => !!el?.closest(STOP);
+
+/**
+ * The arrow keys' stops on screen, per expanded column, in board order. Tracking and its cards end the In progress
+ * column they sit under, so Down reaches them and Right from In progress still goes to Done.
+ */
 export function cardGrid(): HTMLElement[][] {
-  return [...document.querySelectorAll<HTMLElement>(".board .column")]
-    .map((c) => [...c.querySelectorAll<HTMLElement>(".column-body > .sortable-card")]);
+  const grid: HTMLElement[][] = [];
+  for (const c of document.querySelectorAll<HTMLElement>(".board .column")) {
+    const stops = [...c.querySelectorAll<HTMLElement>(".track-head, .column-body > :is(.sortable-card, .tile-more)")];
+    if (c.matches(".col-tracking") && grid.length) grid[grid.length - 1].push(...stops);
+    else grid.push(stops);
+  }
+  return grid;
+}
+
+/** Where the first key press lands with nothing selected: the board's first card, before a Tracking row or "See all". */
+export function firstCard(grid: HTMLElement[][]): CardPos | null {
+  for (let col = 0; col < grid.length; col++) {
+    const row = grid[col].findIndex((el) => el.matches(".sortable-card"));
+    if (row >= 0) return { col, row };
+  }
+  return null;
 }
 
 export function focusedCard(grid: HTMLElement[][]): CardPos | null {
-  const el = (document.activeElement as HTMLElement | null)?.closest?.(".sortable-card");
+  const el = document.activeElement?.closest(STOP);
   for (let col = 0; col < grid.length; col++) {
     const row = grid[col].findIndex((c) => c === el);
     if (row >= 0) return { col, row };

@@ -385,6 +385,25 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const shownIds = useSameArray(useMemo(() => shown.map((t) => t.id), [shown]));
   const win = useCardWindow(bodyRef, shownIds, windowed, dragId);
   const drawn = windowed ? shown.slice(win.start, win.end) : shown;
+  // "See all" pressed from the keyboard is gone once the list opens: focus goes to the first card it didn't show.
+  const seeAll = useRef<Set<string> | null>(null);
+  useLayoutEffect(() => {
+    const before = seeAll.current;
+    if (!before) return;
+    const body = bodyRef.current;
+    const focus = document.activeElement;
+    const waiting = !focus || focus === document.body || (!!body?.contains(focus) && focus.matches(".sortable-card"));
+    if (collapsed || !body || !waiting) { seeAll.current = null; return; }
+    const last = shownIds.findLastIndex((x) => before.has(x));
+    const next = shownIds[last + 1];
+    // Its page may still be loading: hold the last card shown until then, unless the user moves on.
+    const el = [...body.querySelectorAll<HTMLElement>(":scope > .sortable-card")].find((c) => c.dataset.ticket === (next ?? shownIds[last]));
+    if (!el) return;
+    if (next) seeAll.current = null;
+    if (el === focus) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   const sortIds = useSameArray(useMemo(() => [...drawn, ...queue].map((t) => t.id), [drawn, queue]));
   // The count bumps when a card arrives.
   const countRef = useRef<HTMLSpanElement>(null);
@@ -501,7 +520,11 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
             <SortableCard key={t.id} ticket={t} onOpen={onOpen} queued={i + 1} held={held} ctx={ctx} />
           ))}
           {peek && !loading && count > shown.length && (
-            <button className="link-btn tile-more" onClick={() => onCollapse(false)}>See all {count}</button>
+            <button className="link-btn tile-more" onClick={(e) => {
+              // detail 0: pressed with Enter or Space (a mouse click counts from 1), so only then does the keyboard move on.
+              if (e.detail === 0) seeAll.current = new Set(shownIds);
+              onCollapse(false);
+            }}>See all {count}</button>
           )}
           {!peek && !loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
           {/* Need me and In Progress, empty: only while the last card's shipping moment plays (just the header), then their calm row. */}

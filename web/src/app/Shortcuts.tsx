@@ -67,7 +67,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
   {
     title: "Cards",
     keys: [
-      [["J", "K", "H", "L", "↑", "↓", "←", "→"], "Select a card"],
+      [["J", "K", "H", "L", "↑", "↓", "←", "→"], "Select a card, Tracking or Done's \"See all\""],
       [["Enter"], "Open the ticket"],
       [["P"], "Pin to the top of its column / unpin (a focused card)"],
       [["M"], "Move to a column (a focused card)"],

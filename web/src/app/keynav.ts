@@ -15,13 +15,13 @@ export function cardDir(key: string): CardDir | null {
 
 /**
  * Next selected card, given the card count of each column. With nothing selected, any move picks the first
- * card of the first non-empty column. Moves clamp at the edges; sideways moves skip empty columns and keep
+ * card (`first`, else the top of the first non-empty column). Moves clamp at the edges; sideways moves skip empty columns and keep
  * the row (or the last card when the column is shorter). Null when the board has no cards.
  */
-export function stepCard(cols: number[], at: CardPos | null, dir: CardDir): CardPos | null {
-  const first = cols.findIndex((n) => n > 0);
-  if (first < 0) return null;
-  if (!at || !cols[at.col]) return { col: first, row: 0 };
+export function stepCard(cols: number[], at: CardPos | null, dir: CardDir, first?: CardPos | null): CardPos | null {
+  const top = cols.findIndex((n) => n > 0);
+  if (top < 0) return null;
+  if (!at || !cols[at.col]) return first ?? { col: top, row: 0 };
   const row = Math.min(at.row, cols[at.col] - 1);
   if (dir === "down") return { col: at.col, row: Math.min(cols[at.col] - 1, row + 1) };
   if (dir === "up") return { col: at.col, row: Math.max(0, row - 1) };

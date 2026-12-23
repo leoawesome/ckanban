@@ -339,3 +339,8 @@ test("goStep: a page's letter opens it, any other key closes the list, a modifie
   expect(goStep({ ...bare, key: "s" }, false)).toBe("close");
   expect(goStep({ ...bare, key: "l" }, false)).toBe("alerts");
 });
+
+test("stepCard starts at the given first stop when nothing is selected", () => {
+  expect(stepCard([1, 5], null, "down", { col: 1, row: 0 })).toEqual({ col: 1, row: 0 });
+  expect(stepCard([1, 5], { col: 0, row: 0 }, "right", { col: 0, row: 0 })).toEqual({ col: 1, row: 0 });
+});

@@ -5,7 +5,7 @@ import { digitBoards } from "../lib/boardOrder";
 import { boardDigit, cardDir, cardKey, goStep, type GoPage, inDock, isBoardPickerKey, isGoKey, isInboxKey, isNeedsYouKey, isTyping, isUndoKey, panelBoardKey, stepBoard, stepCard } from "./keynav";
 import type { PanelId } from "./panelState";
 import { undoLatest } from "../components/toast";
-import { cardGrid, focusedCard, focusedCardId, focusCard } from "./hash";
+import { cardGrid, firstCard, focusedCard, focusedCardId, focusCard, onStop } from "./hash";
 
 /** The board's window-wide keyboard shortcuts (moved from App.tsx). */
 export function useAppKeys({
@@ -145,11 +145,12 @@ export function useAppKeys({
       if (dir) {
         // A picked-up card (Space) moves with the arrows instead: leave those to the drag.
         if (!slug || e.defaultPrevented || document.querySelector(".sortable-card[aria-pressed='true']")) return;
-        // Arrows on a focused button or menu trigger belong to it; J/K/H/L work from anywhere.
+        // Arrows on a focused button or menu trigger belong to it, except the board's own stops (cards, the Tracking row,
+        // "See all"); J/K/H/L work from anywhere.
         const focus = document.activeElement;
-        if (e.key.startsWith("Arrow") && focus && focus !== document.body && !focus.closest(".sortable-card")) return;
+        if (e.key.startsWith("Arrow") && focus && focus !== document.body && !onStop(focus)) return;
         const grid = cardGrid();
-        const next = stepCard(grid.map((c) => c.length), focusedCard(grid), dir);
+        const next = stepCard(grid.map((c) => c.length), focusedCard(grid), dir, firstCard(grid));
         if (!next) return;
         e.preventDefault();
         focusCard(next, grid);
