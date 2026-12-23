@@ -71,6 +71,17 @@ pub fn path_parts(path: &str) -> Option<Vec<String>> {
     parts.map(|p| percent_encoding::percent_decode_str(p).decode_utf8().ok().map(|c| c.into_owned())).collect()
 }
 
+/// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
+/// `ASKED_IN_WORDS`). A form, a Send card or a failure says what it needs itself.
+fn ask_of(attention: &Value, session: Option<&Value>) -> Option<String> {
+    let s = |k: &str| attention.get(k).and_then(Value::as_str);
+    if !(s("kind") == Some("reply") || s("kind") == Some("questions") && matches!(s("label"), Some("Needs your answer" | "Answer Claude"))) {
+        return None;
+    }
+    let last = session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?;
+    super::ask::ask_line(last.get("text")?.as_str()?)
+}
+
 /// The read routes over the index, with live state from `live`.
 pub struct Reads {
     pub index: Arc<Index>,
@@ -262,12 +273,16 @@ impl Reads {
                 };
                 let (attention, snoozed) = attention_of(self.index.root(), &slug, &list, t, &*self.live, session.as_ref());
                 let base = |a: Value| {
+                    let ask = ask_of(&a, session.as_ref());
                     let mut m = Map::new();
                     m.insert("profile".into(), slug.clone().into());
                     m.insert("profileName".into(), name.clone());
                     m.insert("id".into(), t.id.clone().into());
                     m.insert("title".into(), t.json.get("title").cloned().unwrap_or(Value::Null));
                     m.insert("attention".into(), a);
+                    if let Some(ask) = ask {
+                        m.insert("ask".into(), ask.into());
+                    }
                     m
                 };
                 if !attention.is_null() {
@@ -457,6 +472,18 @@ impl Reads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_reply_or_a_question_in_words_shows_its_ask() {
+        let said = json!({ "lastMessage": { "role": "assistant", "text": "**Shall I send it now?**" } });
+        let ask = |kind: &str, label: &str, s: &Value| ask_of(&json!({ "kind": kind, "label": label }), Some(s));
+        assert_eq!(ask("reply", "New reply", &said).as_deref(), Some("Shall I send it now?"));
+        assert_eq!(ask("questions", "Needs your answer", &said).as_deref(), Some("Shall I send it now?"));
+        for (kind, label) in [("questions", "Answer 1 question"), ("questions", "Send to Mei Ling?"), ("blocked", "Blocked"), ("failed", "Run failed"), ("review", "Ready for review")] {
+            assert_eq!(ask(kind, label, &said), None, "{label}");
+        }
+        assert_eq!(ask("reply", "New reply", &json!({ "lastMessage": { "role": "user", "text": "**Shall I send it now?**" } })), None);
+    }
 
     #[test]
     fn query_and_numbers_like_js() {

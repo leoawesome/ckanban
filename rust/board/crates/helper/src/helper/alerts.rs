@@ -296,12 +296,16 @@ fn about(g: &Group, title: &dyn Fn(&str, &str) -> Option<String>, board_name: &d
     if g.practice || list.len() != 1 {
         return (if g.practice { 0 } else { list.len() }, [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null]);
     }
-    let it = list[0];
+    (1, about_one(list[0], title, board_name))
+}
+
+/// One ticket of an alert: (key, board, boardName, ticketId, title).
+fn about_one(it: &Value, title: &dyn Fn(&str, &str) -> Option<String>, board_name: &dyn Fn(&str) -> String) -> [Value; 5] {
     let (b, t) = (istr(it, "board"), istr(it, "ticketId"));
     let name = Some(board_name(b)).filter(|n| !n.is_empty()).unwrap_or_else(|| istr(it, "boardName").to_string());
     let ttl = title(b, t).unwrap_or_else(|| istr(it, "title").to_string());
     let key = item_key(it).map(|k| Value::String(k.to_string())).unwrap_or(Value::Null);
-    (1, [key, b.into(), name.into(), t.into(), ttl.into()])
+    [key, b.into(), name.into(), t.into(), ttl.into()]
 }
 
 /// The Alerts page. `newest`: the store's messages newest first (only the alert parts matter); `recs`: every wait
@@ -366,6 +370,17 @@ fn pass(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Op
                 row.insert("title".into(), ttl);
                 row.insert("reminders".into(), g.reminders.into());
                 row.insert("tickets".into(), n.into());
+                if n > 1 {
+                    // About several tickets: the ones still waiting, each with its key (the Inbox shows one card per ticket).
+                    let each = tickets(g.alert).into_iter().filter(|it| {
+                        let rec = item_key(it).and_then(|k| records.of(k, g.alert));
+                        ticket_state(rec, exists(istr(it, "board"), istr(it, "ticketId")), rs(g.alert, "at")) == State::Open
+                    });
+                    let each = each.map(|it| about_one(it, &title, &board_name)).map(|[key, board, name, id, title]| {
+                        json!({ "key": key, "board": board, "boardName": name, "ticketId": id, "title": title })
+                    });
+                    row.insert("each".into(), each.collect());
+                }
                 if g.practice {
                     row.insert("practice".into(), true.into());
                 }
@@ -565,6 +580,8 @@ mod tests {
         let c = &out.waiting[0];
         assert_eq!(c["tickets"], 2);
         assert!(c["board"].is_null() && c["ticketId"].is_null() && c["title"].is_null() && c["key"].is_null());
+        // Only the one that still waits is named.
+        assert_eq!(c["each"].as_array().unwrap().iter().map(|x| [x["key"].clone(), x["board"].clone(), x["ticketId"].clone()]).collect::<Vec<_>>(), [[json!("q/t2|review"), json!("q"), json!("t2")]]);
         // Both stopped: handled at the later one, how it stopped.
         let mut r2 = r2;
         set(&mut r2, "closedAt", t(8).into());

@@ -29,6 +29,7 @@ import { IdeasChip } from "../ideas/IdeasChip";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { ASKED_IN_WORDS } from "./attentionGoal";
+import { askLine } from "../../lib/askLine";
 import { messageLine, needAction, needKind } from "./needMe";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
@@ -401,6 +402,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const question = att?.kind === "questions" && !att.step ? session?.openForm?.[0]?.question : undefined;
   // Asked in words: its last message, below, is the question.
   const asked = att?.kind === "questions" && ASKED_IN_WORDS.has(att.label) && !!last && !signIn;
+  // What that message asks (its bold sentence) is the card's line, in place of how the message starts.
+  const ask = last?.role === "assistant" && !signIn && (asked || att?.kind === "reply") ? askLine(last.text) : null;
   const needsDetail = question || !asked && att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
   const message = messageLine(ticket);
   const footDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress } : desk;
@@ -463,9 +466,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       ) : row ? null : note?.fresh && !att && !quiet ? (
         <div key={note.text} className="card-note fresh" title={note.text}>{note.text}</div>
       ) : activity && !att ? activity : last && !signIn && previewShown(column) ? (
-        <div className="card-last" title={last.text}>
+        <div className={`card-last${ask ? " card-ask" : ""}`} title={last.text}>
           {(!desk.who || lastWho(last, sits) !== sits) && <span className={`who ${last.role}`}>{lastWho(last, sits)}: </span>}
-          {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
+          {ask ?? plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       ) : note && !att ? <div className="card-note" title={note.text}>{note.text}</div> : null)}
 

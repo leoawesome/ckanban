@@ -21,21 +21,26 @@ export function faceRow(mates: Teammate[], first: Teammate | null, max: number):
   return { shown: ordered.slice(0, max), all: mates.length > max };
 }
 
-/** What comes before the work: nothing, questions, or reading the pasted link. */
-export type Asks = boolean | "link";
+/** What comes before the work: nothing, questions, reading the pasted link, or looking at the picture. */
+export type Asks = boolean | "link" | "picture";
+
+/** What a ticket from a link or a picture alone starts with. `words`: the description says what the user wants, which is the go-ahead. */
+export const readsThen = (words: boolean) => (words ? "names the ticket and does what you wrote." : "names the ticket and suggests what to do.");
 
 /** A sentence in pieces, so the one who starts can be bold. */
 export interface Sentence { who: string; rest: string }
 
 /**
  * What will happen when the ticket is created, for the line under the faces. `clock` writes a time as the board does.
- * `asks`: the ticket starts with questions ("Interview me first"); "link": it reads the pasted link first.
+ * `asks`: the ticket starts with questions ("Interview me first"); "link" / "picture": it reads the pasted link or looks at the picture first.
+ * `words`: the description beside the link or picture says what to do, so it doesn't wait for a pick.
  */
-export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: string) => string, asks: Asks = false): Sentence {
+export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: string) => string, asks: Asks = false, words = false): Sentence {
   const who = `@${m.handle ?? m.name}`;
   const at = (x: Teammate) => (x.restsTill ? ` at ${clock(x.restsTill)}` : "");
   if (m.canWork) {
-    const now = asks === "link" ? " reads it first, then waits for your pick." : asks ? " asks first, then does the work." : " starts now.";
+    const then = words ? "then does what you wrote." : "then waits for your pick.";
+    const now = asks === "link" ? ` reads it first, ${then}` : asks === "picture" ? ` looks at it first, ${then}` : asks ? " asks first, then does the work." : " starts now.";
     return { who, rest: `${now} ${mates.length === 1 ? `Add a teammate and someone can carry on when ${who} rests.` : "Others can visit or carry on later."}` };
   }
   // Not signed in, not installed, or out of credit without a time: the board says why.
@@ -53,7 +58,7 @@ export const everyoneRests = (mates: Teammate[]): boolean => mates.length > 1 &&
 /** The main button: what it does. */
 export const startLabel = (m: Teammate | null, clock: (iso: string) => string, asks: Asks): string => {
   if (!m) return "Create and start";
-  if (m.canWork) return asks === "link" ? `Read it with @${m.handle ?? m.name}` : asks ? `Ask @${m.handle ?? m.name}` : `Start with @${m.handle ?? m.name}`;
+  if (m.canWork) return asks === "link" ? `Read it with @${m.handle ?? m.name}` : asks === "picture" ? `Look with @${m.handle ?? m.name}` : asks ? `Ask @${m.handle ?? m.name}` : `Start with @${m.handle ?? m.name}`;
   return m.restsTill ? `@${m.handle ?? m.name} starts at ${clock(m.restsTill)}` : `Wait for @${m.handle ?? m.name}`;
 };
 

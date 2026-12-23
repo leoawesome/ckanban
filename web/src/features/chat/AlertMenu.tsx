@@ -6,9 +6,10 @@ import { STOP_HINT } from "../helper/helper";
 
 /**
  * An alert's ⋯: Stop reminders ("Seen it, I'll do it later", when it isn't the main button), Not urgent and Details
- * (each only when given). A bottom sheet on a phone. Also the Details page's ⋯.
+ * (each only when given). In the Inbox it starts with the ticket's own Mark done and Snooze. A bottom sheet on a phone.
+ * Also the Details page's ⋯.
  */
-export function CardMenu({ disabled, onStop, onNotUrgent, onDetails }: { disabled: boolean; onStop?: () => void; onNotUrgent: () => void; onDetails?: () => void }) {
+export function CardMenu({ disabled, onStop, onNotUrgent, onDetails, onDone, onSnooze }: { disabled: boolean; onStop?: () => void; onNotUrgent: () => void; onDetails?: () => void; onDone?: () => void; onSnooze?: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -43,6 +44,9 @@ export function CardMenu({ disabled, onStop, onNotUrgent, onDetails }: { disable
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
           <div className="inbox-menu alert-menu" role="menu" ref={menu} onKeyDown={onKey}>
+            {onDone && <button role="menuitem" className="menu-item" onClick={pick(onDone)}><span className="menu-label">Mark done</span></button>}
+            {onSnooze && <button role="menuitem" className="menu-item" onClick={pick(onSnooze)}><span className="menu-label">Snooze</span></button>}
+            {(onDone || onSnooze) && <div className="menu-sep" role="separator" />}
             {onStop && (
               <button role="menuitem" className="menu-item" onClick={pick(onStop)}>
                 <span className="menu-label">Stop reminders<span className="menu-sub">{STOP_HINT}</span></span>

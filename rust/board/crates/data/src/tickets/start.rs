@@ -3,16 +3,19 @@
 //! since tasks can outlive the plan that originally created them.
 use super::writer::Tickets;
 use crate::index::ticket::Tk;
-use std::path::Path;
+use std::path::{Component, Path};
 
 pub const NEED_START: &str = "Still in Planning. Ask the user to say “start building” or press Start work. Wait until the main ticket is In Progress before creating implementation tasks.";
-const NEED_DESIGN: &str = "Still in Planning. Save the chosen mockup's full path under ## Target design on this ticket. If the user explicitly skipped mockups, save “User skipped mockups” and “Agreed design: …” there. Then start work separately.";
+/// The way out of every design refusal.
+const SAVE_DESIGN: &str = "Save the chosen mockup's full path under ## Target design, or “User skipped mockups” and “Agreed design: …” if the user skipped them";
+
+const SENTENCE_END: [char; 4] = ['.', '\n', '!', '?'];
 
 // Older tickets have no scope line. Look for requested changes, not examples
 // buried in requirements. A row alone could just as easily be a database row.
-fn screen_change(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.split(['.', '\n', '!', '?']).any(|sentence| {
+fn screen_change(text: &str) -> Option<&str> {
+    text.split(SENTENCE_END).find(|sentence| {
+        let sentence = sentence.to_ascii_lowercase();
         let mut words = sentence.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
         let verb = words.next().unwrap_or_default();
         if verb == "redesign" {
@@ -37,78 +40,189 @@ fn screen_change(text: &str) -> bool {
     })
 }
 
-fn needs_design(title: &str, body: &str) -> bool {
+/// Why the ticket's words call for a design decision; None when they don't.
+fn needs_design(title: &str, body: &str) -> Option<String> {
     let mut no = false;
     for line in body.lines().map(str::trim) {
         if line.eq_ignore_ascii_case("Screen changes: yes") {
-            return true;
+            return Some(says_yes());
         }
         no |= line.eq_ignore_ascii_case("Screen changes: no");
     }
     // A stale negative scope cannot waive an explicit change to a control.
-    if screen_change(title) || screen_change(body) {
-        return true;
+    if let Some(sentence) = screen_change(title).or_else(|| screen_change(body)) {
+        let write = if no { "" } else { " and write “Screen changes: no” on its own line" };
+        return Some(format!("{} reads as a screen change. {SAVE_DESIGN}; if no screen changes, reword that sentence{write}.", quote(sentence)));
     }
     if no {
-        return false;
+        return None;
     }
-    let legacy = |s: &str| {
+    let sentence = legacy(title).or_else(|| legacy(body))?;
+    Some(format!("{} reads as a screen change. {SAVE_DESIGN}; if no screen changes, write “Screen changes: no” on its own line.", quote(sentence)))
+}
+
+/// The sentence of an older ticket that speaks of a screen.
+fn legacy(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("no ui change") || lower.contains("no user interface change") {
+        return None;
+    }
+    text.split(SENTENCE_END).find(|s| {
         let s = s.to_ascii_lowercase();
-        if s.contains("no ui change") || s.contains("no user interface change") {
-            return false;
-        }
         s.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "ui" | "ux"))
             || ["user interface", "redesign", "screen layout", "page layout", "visual design",
                 "new button", "new screen", "new dialog", "new modal"].iter().any(|phrase| s.contains(phrase))
-    };
-    legacy(title) || legacy(body)
+    })
 }
 
-/// A ticket made from a link (`from_link`) holds other people's words, so only its scope line says it changes a screen.
+fn says_yes() -> String {
+    format!("the ticket says “Screen changes: yes”, but it has no ## Target design. {SAVE_DESIGN}.")
+}
+
+fn none_named() -> String {
+    format!("this ticket has mockups, but none is named under ## Target design. {SAVE_DESIGN}.")
+}
+
+/// The ticket's own words in a refusal, cut when long.
+fn quote(text: &str) -> String {
+    const MAX: usize = 160;
+    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '#' | '*' | '-'));
+    match text.char_indices().nth(MAX) {
+        Some((end, _)) => format!("“{}…”", text[..end].trim_end()),
+        None => format!("“{text}”"),
+    }
+}
+
+/// A ticket made from a link or a picture (`from_link`) holds other people's words, so only its scope line says it changes a screen.
 pub(super) fn design_for(link: bool, title: &str, body: &str, dir: &Path) -> Result<(), String> {
+    if link && !body.lines().any(is_target) {
+        return if super::from_link::screen_changes(body) == Some(true) {
+            Err(refusal(&says_yes()))
+        } else if dir.is_dir() {
+            Err(refusal(&none_named()))
+        } else {
+            Ok(())
+        };
+    }
     if link && !dir.is_dir() && super::from_link::screen_changes(body) != Some(true) {
         return Ok(());
-    }
-    if link && !body.lines().any(|l| l.trim_start_matches('#').trim().eq_ignore_ascii_case("target design")) {
-        return Err(NEED_DESIGN.into());
     }
     design(title, body, dir)
 }
 
+fn refusal(why: &str) -> String {
+    format!("Still in Planning: {why}")
+}
+
+fn is_target(line: &str) -> bool {
+    line.trim_start_matches('#').trim().eq_ignore_ascii_case("target design")
+}
+
+/// How many `#` a line starts with.
+fn level(line: &str) -> usize {
+    line.len() - line.trim_start_matches('#').len()
+}
+
+/// `dir`: the ticket's own `outputs/mockups`.
 fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
     let mut lines = body.lines();
-    let target = lines.any(|line| line.trim_start_matches('#').trim().eq_ignore_ascii_case("target design"));
-    if !target {
-        if needs_design(title, body) || dir.is_dir() {
-            return Err(NEED_DESIGN.into());
-        }
-        return Ok(());
-    }
-    let prefix = dir.to_string_lossy();
+    let Some(heading) = lines.find(|line| is_target(line)) else {
+        let why = needs_design(title, body).or_else(|| dir.is_dir().then(none_named));
+        return why.map_or(Ok(()), |why| Err(refusal(&why)));
+    };
     let mut skipped = false;
     let mut agreed = false;
-    let mut chosen = false;
-    for line in lines.take_while(|l| !l.starts_with('#')) {
-        let line = line.trim_start_matches([' ', '-', '*']).trim();
-        let lower = line.to_ascii_lowercase();
+    // A named mockup that is gone or empty says more than some other page the section mentions.
+    let mut unusable = None;
+    let mut elsewhere = None;
+    let tickets = dir.ancestors().nth(3).unwrap_or(dir);
+    // A smaller heading ("### Phone") is still part of the section; after a plain "Target design" line any heading ends it.
+    let inside = match level(heading) { 0 => usize::MAX, n => n.max(2) };
+    for line in lines.take_while(|l| level(l) == 0 || level(l) > inside) {
+        let trimmed = line.trim_start_matches([' ', '-', '*']).trim();
+        let lower = trimmed.to_ascii_lowercase();
         skipped |= lower.trim_end_matches('.') == "user skipped mockups";
         agreed |= lower.strip_prefix("agreed design:").is_some_and(|d| !matches!(d.trim(), "" | "…" | "..." | "tbd" | "pending" | "none"));
-        if let Some(at) = line.find(prefix.as_ref()) {
-            // The name ends at the first `.html`, so a note after it ("a.html (steps)") is fine.
-            let rest = &line[at..];
-            let rest = rest.find(".html").map_or(rest, |end| &rest[..end + 5]);
-            let name = rest.split(['`', ')', '>', '\n']).next().unwrap().trim();
-            let path = Path::new(name);
-            if path.parent() != Some(dir) || path.extension().is_none_or(|e| e != "html")
-                || !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
-                return Err(NEED_DESIGN.into());
+        for name in named_pages(line, &tickets.to_string_lossy()) {
+            match mockup(tickets, name) {
+                Mockup::Chosen => return Ok(()),
+                Mockup::Missing => { unusable.get_or_insert_with(|| format!("“{name}” doesn't exist")); }
+                Mockup::Empty => { unusable.get_or_insert_with(|| format!("“{name}” is empty")); }
+                Mockup::Elsewhere => { elsewhere.get_or_insert(name); }
             }
-            chosen = true;
-        } else if lower.contains(".html") {
-            return Err(NEED_DESIGN.into());
         }
     }
-    if chosen || (skipped && agreed) { Ok(()) } else { Err(NEED_DESIGN.into()) }
+    if skipped && agreed {
+        return Ok(());
+    }
+    Err(refusal(&if let Some(file) = unusable {
+        format!("the mockup {file}. {SAVE_DESIGN}.")
+    } else if let Some(name) = elsewhere {
+        format!("“{name}” isn't a mockup saved on a ticket of this board. Copy the chosen file into {} and save its full path there under ## Target design.", dir.display())
+    } else if skipped {
+        "the user skipped mockups, but “Agreed design: …” is missing. Add that line with the design under ## Target design.".into()
+    } else {
+        format!("## Target design has no mockup path. {SAVE_DESIGN}.")
+    }))
+}
+
+/// The `.html` files a line names: each path into the board's tickets folder (which may hold spaces) up to its first
+/// `.html`, so a note after it ("a.html (steps)") is fine, then every other word ending there.
+fn named_pages<'a>(line: &'a str, tickets: &str) -> Vec<&'a str> {
+    const END: &str = ".html";
+    let edge = |c: char| c.is_whitespace() || matches!(c, '`' | '(' | ')' | '<' | '>' | '[' | ']' | '"' | '\'' | '“' | '”');
+    let mut found: Vec<(usize, usize)> = vec![];
+    for (at, _) in line.match_indices(tickets) {
+        let from = at + tickets.len();
+        if let Some(n) = line[from..].find(END) && !line[from..from + n].contains(['`', ')', '>']) {
+            found.push((at, from + n + END.len()));
+        }
+    }
+    for (n, _) in line.match_indices(END) {
+        let end = n + END.len();
+        if !found.iter().any(|f| f.1 == end) {
+            let at = line[..n].char_indices().rev().find(|(_, c)| edge(*c)).map_or(0, |(i, c)| i + c.len_utf8());
+            found.push((at, end));
+        }
+    }
+    found.into_iter().map(|(a, b)| &line[a..b]).collect()
+}
+
+enum Mockup {
+    Chosen,
+    Missing,
+    Empty,
+    Elsewhere,
+}
+
+/// Looks at this one path only. Both the written path and the file it really leads to (links followed) must be
+/// `<ticket>/outputs/mockups/<name>.html` in the board's tickets folder.
+fn mockup(tickets: &Path, name: &str) -> Mockup {
+    let path = Path::new(name);
+    if !in_mockups(path, tickets) {
+        return Mockup::Elsewhere;
+    }
+    let Ok(real) = path.canonicalize() else { return Mockup::Missing };
+    if !tickets.canonicalize().is_ok_and(|t| in_mockups(&real, &t)) {
+        return Mockup::Elsewhere;
+    }
+    match real.metadata() {
+        Ok(m) if m.is_file() && m.len() > 0 => Mockup::Chosen,
+        Ok(m) if m.is_file() => Mockup::Empty,
+        Ok(_) => Mockup::Elsewhere,
+        Err(_) => Mockup::Missing,
+    }
+}
+
+fn in_mockups(path: &Path, tickets: &Path) -> bool {
+    let Ok(rest) = path.strip_prefix(tickets) else { return false };
+    let parts: Vec<_> = rest.components().collect();
+    // `..` is not a normal part.
+    parts.len() == 4
+        && parts.iter().all(|c| matches!(c, Component::Normal(_)))
+        && parts[1].as_os_str() == "outputs"
+        && parts[2].as_os_str() == "mockups"
+        && path.extension().is_some_and(|e| e == "html")
 }
 
 impl Tickets {
@@ -150,6 +264,17 @@ impl Tickets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    fn mockups(root: &Path, board: &str, id: &str) -> PathBuf {
+        root.join("profiles").join(board).join("tickets").join(id).join("outputs/mockups")
+    }
+
+    fn saved(dir: &Path, name: &str, text: &str) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(name), text).unwrap();
+        dir.join(name).to_string_lossy().into_owned()
+    }
 
     #[test]
     fn start_scope_references_are_not_screen_changes() {
@@ -195,7 +320,7 @@ mod tests {
     #[test]
     fn require_the_chosen_file_here_or_an_explicit_skip_and_decision() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("mockups");
+        let dir = mockups(tmp.path(), "b", "t_1");
         let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
         assert!(design("API", "No UI changes", &dir).is_ok());
         assert!(design("New screen", "", &dir).is_err());
@@ -204,7 +329,7 @@ mod tests {
         assert!(check("User skipped mockups\nAgreed design: blue tabs").is_ok());
         let file = dir.join("a.html");
         assert!(check(file.to_str().unwrap()).is_err());
-        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&file, "<html>tabs</html>").unwrap();
         assert!(check(file.to_str().unwrap()).is_ok());
         assert!(check("/another/ticket/mockups/a.html").is_err());
@@ -213,16 +338,133 @@ mod tests {
     #[test]
     fn a_note_after_the_mockup_path_is_allowed() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("mockups");
+        let dir = mockups(tmp.path(), "b", "t_1");
         let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
         let file = dir.join("a-steps.html");
         let line = format!("- {} (steps in place)", file.display());
         assert!(check(&line).is_err(), "missing file still fails");
-        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&file, "<html>steps</html>").unwrap();
         assert!(check(&line).is_ok());
         assert!(check(&format!("- {} shows the bar", file.display())).is_ok());
         assert!(check(&format!("- {}x.html (gone)", dir.display())).is_err());
         assert!(check(&format!("- {}/../b.html (outside)", dir.display())).is_err());
+    }
+
+    #[test]
+    fn a_chosen_mockup_counts_whatever_the_other_lines_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        let a = saved(&dir, "a.html", "<p>");
+        let d = dir.display();
+        for note in [
+            format!("The reasons are in {d}/design-report.md."),
+            format!("`{d}/design-report.md` says why."),
+            format!("{d}/gone.html was the first try"),
+            "It replaces old.html".into(),
+            "/somewhere/else/b.html".into(),
+        ] {
+            for text in [format!("{a}\n{note}"), format!("{note}\n\n- `{a}`"), format!("{note} Chosen: {a}.")] {
+                let r = design("Improve UI", &format!("## Target design\n{text}\n\n## Scope\nScreen changes: yes"), &dir);
+                assert_eq!(r, Ok(()), "{text}");
+            }
+        }
+        // Only the section counts, with its smaller headings.
+        assert!(design("Improve UI", &format!("## Target design\n### Phone\n{a}"), &dir).is_ok());
+        for heading in ["## Target design", "Target design", "# Target design"] {
+            assert!(design("Improve UI", &format!("{heading}\nTo do\n## Notes\n{a}"), &dir).is_err(), "{heading}");
+        }
+        let skip = "## Target design\nUser skipped mockups\nAgreed design: like old.html";
+        assert!(design("Improve UI", skip, &dir).is_ok());
+    }
+
+    #[test]
+    fn a_mockup_saved_on_another_ticket_of_the_board_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
+        let other = saved(&mockups(tmp.path(), "b", "t_2"), "a.html", "<p>");
+        assert_eq!(check(&other), Ok(()));
+        assert_eq!(check(&format!("- `{other}` (chosen there)")), Ok(()));
+    }
+
+    #[test]
+    fn a_path_that_leads_outside_the_mockup_folders_is_refused() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = mockups(root, "b", "t_1");
+        let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
+        let good = saved(&dir, "a.html", "<p>");
+        assert!(check(&good).is_ok());
+        let d = dir.display().to_string();
+        let tickets = root.join("profiles/b/tickets");
+        let away = saved(&root.join("away"), "x.html", "<p>");
+        // Real files with the right shape, reached through a link at each level.
+        saved(&root.join("away/outputs/mockups"), "x.html", "<p>");
+        symlink(&away, dir.join("link.html")).unwrap();
+        symlink(root.join("away"), tickets.join("t_linked")).unwrap();
+        std::fs::create_dir_all(tickets.join("t_3/outputs")).unwrap();
+        symlink(root.join("away"), tickets.join("t_3/outputs/mockups")).unwrap();
+        std::fs::create_dir_all(tickets.join("t_4")).unwrap();
+        symlink(root.join("away/outputs"), tickets.join("t_4/outputs")).unwrap();
+        saved(&dir.join("deep"), "x.html", "<p>");
+        saved(&tickets.join("t_1/outputs"), "x.html", "<p>");
+        saved(&tickets.join("t_1/files/mockups"), "x.html", "<p>");
+        let foreign = saved(&mockups(root, "other", "t_9"), "a.html", "<p>");
+        let sibling = saved(&root.join("profiles/b/tickets-old/t_1/outputs/mockups"), "a.html", "<p>");
+        for bad in [
+            away,
+            foreign,
+            sibling,
+            format!("{d}/link.html"),
+            format!("{}/t_linked/outputs/mockups/x.html", tickets.display()),
+            format!("{}/t_3/outputs/mockups/x.html", tickets.display()),
+            format!("{}/t_4/outputs/mockups/x.html", tickets.display()),
+            format!("{d}/deep/x.html"),
+            format!("{d}/../x.html"),
+            format!("{d}/../mockups/a.html"),
+            format!("{}/../../other/tickets/t_9/outputs/mockups/a.html", tickets.display()),
+            format!("{}/../../../away/x.html", tickets.display()),
+            format!("{}/t_1/files/mockups/x.html", tickets.display()),
+            "a.html".into(),
+        ] {
+            let e = check(&bad).unwrap_err();
+            assert!(e.contains(&format!("“{bad}”")) && e.contains("isn't a mockup saved on a ticket of this board"), "{bad}: {e}");
+        }
+        // A link to a mockup that is on this board leads nowhere else.
+        symlink(&good, dir.join("same.html")).unwrap();
+        assert!(check(&format!("{d}/same.html")).is_ok());
+    }
+
+    #[test]
+    fn a_refusal_says_the_real_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        let d = dir.display().to_string();
+        let no = |title: &str, body: &str, words: &[&str]| {
+            let e = design(title, body, &dir).unwrap_err();
+            for w in words.iter().chain(&["Still in Planning", "## Target design"]) {
+                assert!(e.contains(w), "{w} is not in: {e}");
+            }
+        };
+        let gone = format!("“{d}/gone.html” doesn't exist");
+        no("Improve UI", &format!("## Target design\nold.html\n{d}/gone.html"), &[&gone]);
+        no("Improve UI", "## Target design\nOption A", &["no mockup path"]);
+        no("Improve UI", "## Target design\nUser skipped mockups", &["“Agreed design: …” is missing"]);
+        // A sentence that asks for a change stays a change, so “no” alone must not be offered as the way out.
+        no("Sync", "It is slow. Show the count in a dialog. Then stop", &["“Show the count in a dialog”", "reword that sentence and write “Screen changes: no”"]);
+        let e = design("Change the button color", "Screen changes: no", &dir).unwrap_err();
+        assert!(e.contains("“Change the button color”") && e.contains("reword that sentence") && !e.contains("write “Screen changes: no”"), "{e}");
+        // Following each way out works.
+        no("Sync", "Check the UI strings", &["“Check the UI strings”", "write “Screen changes: no” on its own line"]);
+        assert!(design("Sync", "Check the UI strings\nScreen changes: no", &dir).is_ok());
+        no("Sync", "Screen changes: yes", &["says “Screen changes: yes”"]);
+        no(&format!("Add a button {}", "é".repeat(400)), "", &["…”"]);
+        saved(&dir, "empty.html", "");
+        no("Improve UI", &format!("## Target design\n{d}/empty.html"), &[&format!("“{d}/empty.html” is empty")]);
+        no("Sync", "Screen changes: no", &["has mockups, but none is named"]);
+        let e = design_for(true, "Reply", "Kinza wrote:\nChange the button color.", &dir).unwrap_err();
+        assert!(e.contains("has mockups") && !e.contains("Kinza"), "{e}");
     }
 }

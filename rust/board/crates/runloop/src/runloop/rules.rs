@@ -105,7 +105,7 @@ pub fn chat_for(t: &Map<String, Value>, msg: &Map<String, Value>) -> Chat {
         return Chat { text, mode, raw: true, quiet: true, asked, ..Default::default() };
     }
     let outcome = t.get("outcome").cloned().unwrap_or(Value::Null);
-    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), asked: asked && truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), ..Default::default() };
+    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), asked: asked && truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), carries_on: truthy(msg, "carriesOn") || truthy(msg, "boardResume"), ..Default::default() };
     // `msg.slash` read as JS truthiness: an empty string is no command.
     let Some(slash) = s(msg, "slash").filter(|x| !x.is_empty()) else { return chat };
     // A local command (/compact) gets no reply from Claude: the card and outcome stay as they were.

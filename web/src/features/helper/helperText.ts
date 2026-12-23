@@ -239,6 +239,18 @@ export function userTrail(m: Pick<Message, "readAt" | "tapped">): { at: string; 
  */
 export const isHeldLine = (line: string | undefined) => !!line && (line.startsWith("Held for") || /^In the \S+ summary: /.test(line));
 
+/**
+ * The helper line as an Inbox row says it: "Told your phone 0:56, next reminder 1:26" without its "Urgent: ", and
+ * nothing for a held line that only repeats what the row already says ("In the 7:00 summary: Ready for review").
+ */
+export function rowLine(line: string | undefined, says: (string | undefined)[]): string | undefined {
+  if (!line) return undefined;
+  const urgent = /^Urgent: (.)/.exec(line);
+  if (urgent) return urgent[1].toUpperCase() + line.slice(urgent[0].length);
+  const held = /^(?:In the \S+ summary|Held for [^:]+): (.+)$/.exec(line)?.[1].replace(/…$/, "").trim();
+  return held && says.some((s) => s?.startsWith(held)) ? undefined : line;
+}
+
 /** A board link on a line of its own ("  https://mac.ts.net/#/kanban/t_1"): left out on the page, where Open buttons do that. */
 const LINK_LINE = /^\s*https?:\/\/\S*#\/\S*\s*$/;
 

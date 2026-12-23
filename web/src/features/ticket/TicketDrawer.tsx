@@ -964,6 +964,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
   const turnBar = !resume && !(questionLabel && formAttention) && turn && (phone || turn.kind === "done") && !restsHere && !inMeeting && !need?.found ? {
     inline: turn.kind === "done",
+    start: turn.kind === "start",
     forForm: turn.kind === "goal" && goal?.targets[0] === ".qcard:not(.answered)",
     render: (openForm: (() => void) | null) => turn.kind === "done" ? (
       <div className="ticket-review">

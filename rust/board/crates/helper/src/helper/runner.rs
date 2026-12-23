@@ -25,7 +25,7 @@ use super::messages::{self, Msg, NewMessage};
 use super::notify_settings::{CHANNEL_NAMES, enabled};
 use super::settings::{HelperSettings, HelperSettingsStore, Night, in_night, morning_digest_at, night_allowed, night_answer_text, night_end, night_question};
 use super::summary::{SummaryBuild, SummaryInput, build_summary, week_recap_line, week_start};
-use super::text::{self, ASK_PREFIX, NEXT_PREFIX, NO_REMINDERS, clock_ms, clock_time, cut, cut1, direct_label, kept_quiet_line, label, reminder_body, reminder_count, step_chain, stopped_why, summary_line};
+use super::text::{self, ASK_PREFIX, NEXT_PREFIX, NO_REMINDERS, clock_ms, clock_time, cut, cut1, direct_label, kept_quiet_line, label, reminder_body, reminder_count, step_chain, stopped_why, summary_line, urgent_line};
 use super::waits::{self, DIGEST_MS, FALLBACK_MS, Rec, alerted, claim_of, is_open, pending, rb, reminders, rms, ro, rs, step_flag, step_sent, steps_used};
 use crate::runs::side_call::{SideCallInput, SideCallResult, add_side_spend, read_side_spend};
 
@@ -1704,22 +1704,7 @@ impl HelperRunner {
         }
         let list = reminders(r);
         if !list.is_empty() {
-            let trail = list
-                .iter()
-                .filter(|x| !step_flag(x, "skipped"))
-                .map(|x| {
-                    let at = x.get("sentAt").and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| x.get("dueAt").and_then(Value::as_str)).unwrap_or("");
-                    format!("{} {}{}", label(x.get("channel").and_then(Value::as_str).unwrap_or("")), clock_time(at), if step_flag(x, "failed") { " (didn't get through)" } else { "" })
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Some(match ro(r, "remindersStopped") {
-                Some("got-it") => format!("Urgent: {trail}; you tapped Stop reminders"),
-                Some("not-urgent") => format!("Urgent: {trail}; you said not urgent"),
-                Some("opened") => format!("Urgent: {trail}; reminders stopped when you opened this"),
-                Some("expired") => format!("Urgent: {trail}; reminders stopped"),
-                _ => format!("Urgent: {trail}"),
-            });
+            return Some(urgent_line(list, ro(r, "remindersStopped")));
         }
         if let Some(t) = ro(r, "toldAt") {
             return match ro(r, "toldVia") {

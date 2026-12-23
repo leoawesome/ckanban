@@ -43,6 +43,11 @@ test("the sentence says what will happen", () => {
   expect(say([m("claude"), m("codex")])).toBe("@claude starts now. Others can visit or carry on later.");
   expect(say([m("claude"), m("codex")], undefined, true)).toBe("@claude asks first, then does the work. Others can visit or carry on later.");
   expect(say([m("claude"), m("codex")], undefined, "link")).toBe("@claude reads it first, then waits for your pick. Others can visit or carry on later.");
+  for (const [asks, reads] of [["link", "reads it"], ["picture", "looks at it"]] as const) {
+    for (const [words, then] of [[false, "waits for your pick"], [true, "does what you wrote"]] as const) {
+      expect(startSentence([m("claude"), m("codex")], m("claude"), clock, asks, words).rest).toBe(` ${reads} first, then ${then}. Others can visit or carry on later.`);
+    }
+  }
   expect(say([m("claude")])).toBe("@claude starts now. Add a teammate and someone can carry on when @claude rests.");
   expect(say([rest, m("codex")])).toBe("@claude is resting and starts by itself at 16:00. Pick someone else to start now.");
   expect(say([rest])).toBe("@claude is resting and starts by itself at 16:00.");

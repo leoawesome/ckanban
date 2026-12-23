@@ -1,0 +1,170 @@
+//! What a reply asks of the user, for the Inbox's rows (`GET /api/inbox`, `ask`). The page answers the same for the
+//! Need me cards (`web/src/lib/askLine.ts`): change both, and their shared cases in `test/fixtures/ask-line.json`.
+
+use super::text::js_trim;
+
+const MAX: usize = 200;
+
+fn cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
+}
+
+/// A list item or a heading: its own paragraph.
+fn starts_block(line: &str) -> bool {
+    let Some((mark, _)) = line.split_once(' ') else { return false };
+    matches!(mark, "-" | "+" | "*")
+        || mark.bytes().all(|b| b == b'#')
+        || mark.strip_suffix(['.', ')']).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The reply's paragraphs without code blocks and quotes: bold text never crosses from one to the next.
+fn blocks(md: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut now: Vec<&str> = Vec::new();
+    let mut fence: Option<char> = None;
+    let end = |now: &mut Vec<&str>, out: &mut Vec<String>| {
+        if !now.is_empty() {
+            out.push(now.join(" "));
+            now.clear();
+        }
+    };
+    for raw in md.split('\n') {
+        let line = js_trim(raw);
+        let mark = if line.starts_with("```") { Some('`') } else if line.starts_with("~~~") { Some('~') } else { None };
+        if fence.is_some() {
+            if mark == fence {
+                fence = None;
+            }
+            continue;
+        }
+        if mark.is_some() || line.is_empty() || line.starts_with('>') {
+            end(&mut now, &mut out);
+            fence = mark;
+            continue;
+        }
+        if starts_block(line) {
+            end(&mut now, &mut out);
+        }
+        now.push(line);
+    }
+    end(&mut now, &mut out);
+    out
+}
+
+/// Without links' addresses and the marks for bold, italic, code and strikethrough.
+fn plain(md: &str) -> String {
+    let mut out = String::new();
+    let mut rest = md;
+    while let Some(i) = rest.find('[') {
+        let link = rest[i + 1..].find(']').and_then(|n| {
+            let after = &rest[i + 1 + n + 1..];
+            let addr = after.strip_prefix('(')?;
+            Some((&rest[i + 1..i + 1 + n], &addr[addr.find(')')? + 1..]))
+        });
+        match link {
+            Some((words, after)) => {
+                out.push_str(rest[..i].strip_suffix('!').unwrap_or(&rest[..i]));
+                out.push_str(words);
+                rest = after;
+            }
+            None => {
+                out.push_str(&rest[..=i]);
+                rest = &rest[i + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.retain(|c| !matches!(c, '*' | '`' | '~'));
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Three words or more; Chinese and the like have no spaces, so two of their letters count as a word.
+fn long_enough(s: &str) -> bool {
+    let words = s.split(' ').count();
+    let cjk = s.chars().filter(|c| cjk(*c)).count();
+    words + cjk / 2 >= 4 || (cjk == 0 && words >= 3)
+}
+
+fn run(c: &[char], i: usize) -> usize {
+    c[i..].iter().take_while(|x| **x == '`').count()
+}
+
+/// Past the code that starts at `i`, or past its marks when it never ends.
+fn code(c: &[char], i: usize) -> usize {
+    let n = run(c, i);
+    let mut j = i + n;
+    while j < c.len() {
+        let m = run(c, j);
+        j += m.max(1);
+        if m == n {
+            return j;
+        }
+    }
+    i + n
+}
+
+/// The bold texts of one paragraph, with a "?" or ":" that follows right after the bold.
+fn bolds(block: &str) -> Vec<String> {
+    let c: Vec<char> = block.chars().collect();
+    let pair = |i: usize| matches!(c[i], '*' | '_') && c.get(i + 1) == Some(&c[i]);
+    let mut out = Vec::new();
+    // A mark that never closes isn't tried again, so a long reply full of stars stays quick.
+    let mut open: Vec<char> = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        match c[i] {
+            '\\' => i += 2,
+            '`' => i = code(&c, i),
+            m if pair(i) && !open.contains(&m) && c.get(i + 2).is_some_and(|x| *x != ' ') => {
+                let mut j = i + 2;
+                while j < c.len() && !(pair(j) && c[j] == m && c[j - 1] != ' ') {
+                    j = match c[j] {
+                        '\\' => j + 2,
+                        '`' => code(&c, j),
+                        _ => j + 1,
+                    };
+                }
+                if j >= c.len() {
+                    open.push(m);
+                    i += 2;
+                    continue;
+                }
+                let mut text = plain(&c[i + 2..j].iter().collect::<String>());
+                while c.get(j) == Some(&m) {
+                    j += 1;
+                }
+                if let Some(x @ ('?' | '？' | ':' | '：')) = c.get(j) {
+                    text.push(*x);
+                }
+                out.push(text);
+                i = j;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// The bold sentence of a reply that says what the user must do: the last one that is a question, else the last one.
+/// Left out: code blocks, quotes, bold under three words and labels ("What I need:"). None when nothing fits.
+pub fn ask_line(md: &str) -> Option<String> {
+    let mut all: Vec<String> = blocks(md).iter().flat_map(|b| bolds(b)).filter(|s| long_enough(s) && !s.ends_with([':', '：'])).collect();
+    let asks = |s: &String| s.trim_end_matches([')', '"', '\'', '”', '’', ']', '）', '」']).ends_with(['?', '？']);
+    let at = all.iter().rposition(asks).or(all.len().checked_sub(1))?;
+    Some(all.swap_remove(at).chars().take(MAX).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn the_ask_of_a_reply_as_the_page_reads_it() {
+        let v: Value = serde_json::from_str(include_str!("../../../../../../test/fixtures/ask-line.json")).unwrap();
+        for c in v["cases"].as_array().unwrap() {
+            assert_eq!(ask_line(c[1].as_str().unwrap()).as_deref(), c[2].as_str(), "{}", c[0]);
+        }
+        assert_eq!(ask_line(&format!("**Shall I {}?**", "🎂".repeat(300))).unwrap().chars().count(), 200);
+    }
+}

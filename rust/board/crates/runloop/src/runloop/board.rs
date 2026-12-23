@@ -94,6 +94,8 @@ pub struct RunSt {
     pub spend: Option<Arc<Mutex<RunSpend>>>,
     pub restart_requested: bool,
     pub user_steered: bool,
+    /// The user asked for what this turn does: it answers their message, or carries on a run that did (`note_asked`).
+    pub user_asked: bool,
     pub steer_starts_work: bool,
     /// Queued messages written to this claude process (id, the text it was given), in order.
     pub in_flight: Vec<(String, String)>,
@@ -1206,6 +1208,32 @@ impl RunLoop {
         }
     }
 
+    /// Whether the user asked for what this turn does. A text the board sent to carry on keeps the answer of the run
+    /// before it, which a link or picture ticket remembers (`from_link::asked`), also through a restart.
+    fn note_asked(&self, run: &ActiveRun, chat: Option<&Chat>, t: Option<&Tk>) {
+        use crate::tickets::from_link;
+        let before = t.is_some_and(|t| from_link::asked(&t.json));
+        let asked = match chat {
+            Some(c) if c.carries_on => before,
+            Some(c) => c.user && c.slash.is_none(),
+            None => false,
+        };
+        run.st.lock().user_asked = asked;
+        if asked != before {
+            self.save_asked(&run.slug, &run.id, asked);
+        }
+    }
+
+    /// Remembers it for the run that carries on after this one. Other tickets don't need it.
+    pub(super) fn save_asked(&self, slug: &str, id: &str, asked: bool) {
+        if !self.get(slug, id).is_some_and(|t| crate::tickets::from_link::set_asked(&t.json, asked).is_some()) {
+            return;
+        }
+        let _ = self.tickets.update_with(slug, id, move |meta| {
+            Ok(crate::tickets::from_link::set_asked(meta, asked).map(|l| obj(json!({ "fromLink": l }))).unwrap_or_default())
+        });
+    }
+
     /// `begin`: the card shows the run starting.
     pub(super) fn begin(&self, run: &Arc<ActiveRun>) -> Result<(), RunError> {
         let (slug, id) = (&run.slug, &run.id);
@@ -1220,6 +1248,7 @@ impl RunLoop {
             st.chat.clone()
         };
         let t = self.get(slug, id);
+        self.note_asked(run, chat.as_ref(), t.as_deref());
         let follow_up_run = chat.as_ref().filter(|c| c.follow_up).and_then(|c| c.return_to.clone()).map(|r| {
             let mut m = json!({ "returnTo": r });
             // What woke it (none: its time came), for the card's activity line.

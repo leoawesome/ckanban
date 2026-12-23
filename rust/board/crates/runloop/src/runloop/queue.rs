@@ -53,6 +53,11 @@ pub(super) fn start_turn(msg: &Map<String, Value>) -> Option<bool> {
         .then(|| super::wiring::explicit_start(msg.get("text").and_then(Value::as_str).unwrap_or("")))
 }
 
+/// The user's own message, not a command and not the board's words to carry on (`Chat::carries_on`).
+fn typed_by_user(msg: &Map<String, Value>) -> bool {
+    crate::index::desk::of_user(msg) && !["slash", "nudge", "carriesOn", "boardResume"].iter().any(|k| js::truthy(msg.get(*k)))
+}
+
 impl RunLoop {
     /// `waiting`: messages Claude has not read yet.
     pub fn waiting(&self, slug: &str, id: &str) -> Vec<Map<String, Value>> {
@@ -140,9 +145,12 @@ impl RunLoop {
         } else {
             run.st.lock().in_flight.push((id, text));
         }
+        // Not the board's own words to carry on (`Chat::carries_on`).
+        let typed = typed_by_user(msg);
         let mut st = run.st.lock();
         if !b("peer") && !b("fromPlanner") && !b("hostWake") && !b("followUp") && slash.is_none() {
             st.user_steered = true;
+            st.user_asked |= typed;
             if latest && let Some(start) = turn {
                 if start && saved.is_some_and(|t| t.get("startRequested") != Some(&st.start_request)) {
                     st.withdraw_start();
@@ -173,6 +181,10 @@ impl RunLoop {
             self.mark_guest_notes(&run.slug, &run.id, &notes);
         }
         if let Some(m) = msg {
+            // Read, so a run that carries this one on keeps it. One it never read goes out again by itself.
+            if self.get(&run.slug, &run.id).is_some_and(|t| queued_of(&t).iter().any(|x| msg_id(x) == m && typed_by_user(x))) {
+                self.save_asked(&run.slug, &run.id, true);
+            }
             self.drop_queued(&run.slug, &run.id, &[m]);
         }
     }
@@ -296,6 +308,10 @@ impl RunLoop {
             let fix = |q: &mut Vec<Value>| {
                 for x in q.iter_mut().filter(|x| x.get("id").and_then(Value::as_str) == Some(&m)) {
                     x["text"] = Value::String(text.clone());
+                    // The user's own words now.
+                    if let Some(m) = x.as_object_mut() {
+                        m.shift_remove("carriesOn");
+                    }
                 }
             };
             let mut q = meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default();

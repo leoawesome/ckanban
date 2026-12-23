@@ -576,7 +576,7 @@ pub fn chat_prompt(
         let start = if !typed.is_empty() {
             String::new()
         } else if from_link.is_some() {
-            format!("{}\n\n", link::START)
+            format!("{}\n\n", link::start(t))
         } else {
             cat!(
                 planning_start(t),
@@ -665,6 +665,7 @@ pub fn chat_prompt(
         );
         let asked = match &t.ai_name {
             _ if !typed.is_empty() => String::new(),
+            _ if t.from_link.as_ref().is_some_and(|l| l.picture) && from_link.is_some() => "Board asked for this picture to be looked at".to_string(),
             _ if from_link.is_some() => "Board asked for this link to be read".to_string(),
             Some(ai) => format!("Board asked {ai} to help refine this ticket"),
             None => "Board asked for help refining this ticket".to_string(),

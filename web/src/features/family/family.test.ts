@@ -1,7 +1,7 @@
 // Ticket families: "part of" links, the family tree and the New ticket feature choice.
 // The server side (parent suggestions, linking over HTTP, get_family) is the Rust binary now and is tested there.
 import { expect, test } from "bun:test";
-import { familyNearby, newestFirst, partOfFor, familyOf, parentLink, wouldLoop, type FamilyTicket } from "./family";
+import { familyNearby, needsFirst, newestFirst, partOfFor, familyOf, parentLink, wouldLoop, type FamilyTicket } from "./family";
 
 const at = (n: number) => `2026-10-${String(n).padStart(2, "0")}T00:00:00.000Z`;
 const tk = (id: string, n: number, links: Partial<FamilyTicket> = {}): FamilyTicket => ({ id, title: id.toUpperCase(), status: "backlog", createdAt: at(n), ...links });
@@ -72,4 +72,13 @@ test("newestFirst keeps the top ticket first and lists each ticket's children ne
   const r = (id: string, depth: number) => ({ ticket: { id } as any, depth, how: null });
   const out = newestFirst([r("top", 0), r("a", 1), r("a1", 2), r("a2", 2), r("b", 1), r("c", 1), r("c1", 2)] as any);
   expect(out.map((x) => x.ticket.id)).toEqual(["top", "c", "c1", "b", "a", "a2", "a1"]);
+});
+
+test("needsFirst: needs you, working, waiting, done under each parent; children stay with it and equal states keep their order", () => {
+  const states: Record<string, any> = { w1: "waiting", g: "working", g1: "done", g2: "waiting", g3: "failed", g4: "working", r: "in_review", w2: "paused", a: "needs_you", p: "problem", k: "working" };
+  const rows = ([["w1", 1], ["p", 1], ["g", 1], ["g1", 2], ["g2", 2], ["g3", 2], ["g4", 2], ["r", 1], ["w2", 1], ["a", 1], ["k", 1]] as const)
+    .map(([id, depth]) => ({ ticket: { id } as any, depth, how: null }));
+  expect(needsFirst(rows as any, (x) => states[x.ticket.id]).map((x) => x.ticket.id))
+    .toEqual(["r", "a", "g", "g3", "g4", "g2", "g1", "k", "w1", "w2", "p"]);
+  expect(needsFirst([], () => "done")).toEqual([]);
 });

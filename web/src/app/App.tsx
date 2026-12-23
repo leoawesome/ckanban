@@ -21,6 +21,8 @@ import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tag
 import { BoardIcon, MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
+import { useInboxRows } from "../features/helper/inboxRows";
+import { useAlertsView } from "../features/chat/Alerts";
 import type { SnoozeLength } from "../lib/snooze";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
 import { RecapDialog } from "../features/recap/RecapDialog";
@@ -32,7 +34,7 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, inboxSays, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
 import { useAppBadge } from "../features/helper/appBadge";
@@ -705,6 +707,9 @@ export function App() {
   }), [slug, loadProfiles, loadInbox, loadSchedules, loadJobs, loadTickets]);
 
   inboxLists.current = { inbox, snoozed };
+  // The Inbox's rows and its badge: a ticket with an urgent alert is one card, not a card and a row.
+  const inboxAlerts = useAlertsView();
+  const inboxRows = useInboxRows(inbox, snoozed, inboxAlerts.view);
   // The one "needs you" number: the top bar's "N need you", the app icon's badge (appBadge.ts) and anything else that
   // reacts to work waiting on the user read it from here.
   const needYou = inbox.length;
@@ -1173,12 +1178,12 @@ export function App() {
   } : undefined;
   // Both layouts use InboxPage with the same entries and actions.
   const inboxProps = {
-    items: inbox, snoozed, helper: inboxHelper, inboxState, retryInbox,
+    items: inbox, rows: inboxRows, alerts: inboxAlerts, snoozed, helper: inboxHelper, inboxState, retryInbox,
     onPick: (i: InboxItem) => openFrom(i.profile, i.id),
-    onMarkDone: (i: InboxItem) => void inboxDone(i),
+    onMarkDone: (i: InboxItem) => { inboxRows.settle(i); void inboxDone(i); },
     onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void inboxSnooze(i, on, len),
     onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
-    onTrack: (i: InboxItem) => void inboxTrack(i),
+    onTrack: (i: InboxItem) => { inboxRows.settle(i); void inboxTrack(i); },
   };
   // A navigation tab. Alerts or a message page covering the tabs is left the way ‹ Board does. The phone's Team page
   // opens on the meetings while one is live, and on its cards when it is tapped again.
@@ -1332,7 +1337,7 @@ export function App() {
   ) : null;
   const inboxOpen = phoneTab === "inbox" && !msgRoute;
   const active = panels.state.open;
-  const total = alerts + inbox.length;
+  const total = inboxRows.total, urgentRows = inboxRows.urgent.length;
   // The dock's red count: cards in this board's Need me.
   const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets]);
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
@@ -1410,8 +1415,8 @@ export function App() {
         </>}
         {!phone && <>
           {profile && <button className="icon-btn topbar-btn" aria-current={!routine && inboxOpen && !active ? "page" : undefined}
-            aria-label={total ? `Inbox, ${total} waiting` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
-            <InboxIcon size={16} />{!!total && <span className={`topbar-count${alerts > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
+            aria-label={total ? `Inbox, ${inboxSays(total, urgentRows)}` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
+            <InboxIcon size={16} />{!!total && <span className={`topbar-count${urgentRows > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
           </button>}
           <button className="icon-btn topbar-btn" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} title="Alerts: urgent things that wait on you (G then L)"
             onClick={openAlerts}>
@@ -1577,7 +1582,7 @@ export function App() {
         )
       )}
       {phone && profile && (
-        <PhoneNav tab={msgRoute || routine ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
+        <PhoneNav tab={msgRoute || routine ? null : phoneTab} urgent={urgentRows} inbox={total} onTab={showPhoneTab}
           onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew)}
           teamNews={huddlesLive(liveHuddles)} />
       )}

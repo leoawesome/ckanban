@@ -7,6 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::local;
+use super::waits::{step_flag, step_sent};
 use crate::runs::js::{head16, is_ws, len16, squash_ws, trim};
 
 /// Phone line length.
@@ -163,6 +164,40 @@ pub fn label(c: &str) -> String {
     }
 }
 
+/// An urgent wait's helper line from its reminder steps: "Urgent: told your phone 0:56, next reminder 1:26", and once
+/// they stopped "Urgent: told your phone 0:56; you tapped Stop reminders". A skipped step is left out.
+pub fn urgent_line(steps: &[Value], stopped: Option<&str>) -> String {
+    let steps = || steps.iter().filter(|x| !step_flag(x, "skipped"));
+    let mut told: Vec<String> = Vec::new();
+    let mut before = "";
+    for x in steps().filter(|x| step_sent(x)) {
+        let to = s(x, "channel");
+        let at = format!("{}{}", clock_time(s(x, "sentAt")), if step_flag(x, "failed") { " (didn't get through)" } else { "" });
+        match told.last_mut() {
+            Some(last) if to == before => last.push_str(&format!(" and {at}")),
+            _ => told.push(format!("{} {at}", if to == "push" { "your phone".into() } else { label(to) })),
+        }
+        before = to;
+    }
+    let next = steps().find(|x| !step_sent(x)).filter(|_| stopped.is_none()).map(|x| clock_time(s(x, "dueAt")));
+    let mut parts = Vec::new();
+    if !told.is_empty() {
+        parts.push(format!("told {}", told.join(", ")));
+    }
+    if let Some(at) = next {
+        parts.push(format!("{} {at}", if told.is_empty() { "first alert" } else { "next reminder" }));
+    }
+    let said = if parts.is_empty() { "no alert sent".into() } else { parts.join(", ") };
+    let end = match stopped {
+        Some("got-it") => "; you tapped Stop reminders",
+        Some("not-urgent") => "; you said not urgent",
+        Some("opened") => "; reminders stopped when you opened this",
+        Some("expired") => "; reminders stopped",
+        _ => "",
+    };
+    format!("Urgent: {said}{end}")
+}
+
 /// Why an item's reminders had stopped before a Stop reminders tap, in plain words.
 pub fn stopped_why(why: &str) -> String {
     match why {
@@ -204,6 +239,23 @@ pub fn meeting_time(title: &str, created_at: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_urgent_line_says_who_was_told_and_what_comes_next() {
+        let at = |h: &str| format!("2026-11-18T{h}:00.000Z");
+        let sent = |c: &str, h: &str| serde_json::json!({ "channel": c, "dueAt": at(h), "sentAt": at(h) });
+        let due = |c: &str, h: &str| serde_json::json!({ "channel": c, "dueAt": at(h) });
+        let t = |h: &str| clock_time(&at(h));
+        let steps = [sent("push", "02:00"), due("mac", "02:30"), due("push", "03:00")];
+        assert_eq!(urgent_line(&steps, None), format!("Urgent: told your phone {}, next reminder {}", t("02:00"), t("02:30")));
+        assert_eq!(urgent_line(&steps, Some("opened")), format!("Urgent: told your phone {}; reminders stopped when you opened this", t("02:00")));
+        let again = [sent("push", "02:00"), sent("push", "02:30"), due("mac", "03:00")];
+        assert_eq!(urgent_line(&again, None), format!("Urgent: told your phone {} and {}, next reminder {}", t("02:00"), t("02:30"), t("03:00")));
+        let mut lost = sent("mac", "02:30");
+        lost["failed"] = true.into();
+        assert_eq!(urgent_line(&[sent("push", "02:00"), lost], None), format!("Urgent: told your phone {}, this Mac {} (didn't get through)", t("02:00"), t("02:30")));
+        assert_eq!(urgent_line(&[due("push", "02:00")], None), format!("Urgent: first alert {}", t("02:00")));
+    }
 
     #[test]
     fn cuts_like_bun() {

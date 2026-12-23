@@ -27,7 +27,7 @@ pub struct Ticket {
     pub seen_at: Option<String>,
     pub automation_setup: Option<bool>,
     pub checkin_setup: Option<bool>,
-    /// Made from a link alone: the teammate reads it and suggests the next step (`link`).
+    /// Made from a link or a picture alone: the teammate reads it and suggests the next step (`link`).
     pub from_link: Option<FromLink>,
     /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
     pub shape_check: Option<bool>,
@@ -70,6 +70,8 @@ pub struct FromLink {
     pub url: String,
     /// The name the board or the teammate last gave the ticket.
     pub title: String,
+    /// Made from a picture without a title; `url` is the first picture.
+    pub picture: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -9,11 +9,11 @@ import type { Teammate, Teammates } from "../../lib/api/types/huddle";
 import { SlidersIcon } from "../../components/icons";
 import { clockTime } from "../usage/limitText";
 import { WhoStarts } from "./WhoStarts";
-import { boardStarter, startLabel, startsFirst } from "./startWords";
+import { boardStarter, startLabel, startsFirst, readsThen } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { useImagePaste } from "../../lib/imagePaste";
-import { linkBody, linkOnly, ticketBody } from "./newTicketText";
+import { linkBody, linkOnly, picturesOnly, ticketBody, ownWords } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
 import { KeyHint } from "../../components/KeyHint";
@@ -39,7 +39,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   /** Nobody has been picked yet: setup's first teammate, over this form. */
   onSetup: () => void;
   onClose: () => void;
-  onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string; fromLink?: string }, signal: AbortSignal) => Promise<void>;
+  onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string; fromLink?: string; fromPicture?: true }, signal: AbortSignal) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
   const [subject, setSubject] = useState(initial?.title ?? "");
@@ -50,6 +50,11 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const body = ticketBody(note, files);
   const title = subject.trim();
   const link = linkOnly(subject);
+  const pictures = picturesOnly(subject, body);
+  // The teammate reads it first: what the ticket is and how it starts aren't the user's to say yet.
+  const reads = !!link || !!pictures;
+  // Unless the description says what they want: that is the go-ahead.
+  const words = reads && ownWords(body, link?.url);
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -71,9 +76,9 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   // Start: an interview goes to Planning (questions now), "Just do it" goes to Ready (runs when a slot is free). While
   // nobody can work, the ticket waits in Ready and starts by itself: Planning doesn't wait, it would fail.
   const canStart = !mates || !!picked?.canWork;
-  // A link alone is always read in Planning first.
-  const asks = (mode === "interview" || !!link) && canStart;
-  const how = asks && link ? "link" : asks;
+  // A link or a picture alone is always read in Planning first.
+  const asks = (mode === "interview" || reads) && canStart;
+  const how = asks && link ? "link" : asks && pictures ? "picture" : asks;
   const startStatus: Status = asks ? "planning" : "ready";
   const ai: ProviderId = picked?.runsOn.ai ?? ticketProvider(null, profile);
   const aiInfo = providerInfo(providers, ai);
@@ -90,11 +95,12 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   };
   useLayoutEffect(() => autoGrow(noteRef.current, 10), [note]);
 
-  const disabled = busy || !picked || !title || images.uploading;
+  const disabled = busy || !picked || (!title && !pictures) || images.uploading;
   const submit = (status: Status) => {
     if (disabled) return;
     void save(signal => onCreate({
-      ...(link ? { title: link.name, body: linkBody(link.url, body), mode: "interview" as const, fromLink: link.url } : { title, body, mode }),
+      ...(link ? { title: link.name, body: linkBody(link.url, body), mode: "interview" as const, fromLink: link.url }
+        : pictures ? { title: "", body, mode: "interview" as const, fromPicture: true as const } : { title, body, mode }),
       status,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
@@ -111,12 +117,19 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
         if (busy) return;
         if (k === "start") submit(startStatus);
         else if (k === "create") submit("backlog");
-        else if (k === "mode" && !link) setMode((m) => (m === "interview" ? "auto" : "interview"));
+        else if (k === "mode" && !reads) setMode((m) => (m === "interview" ? "auto" : "interview"));
       }}>
       <form className="form" onSubmit={(e) => e.preventDefault()}>
-        <label>Title or link
-          <input id="new-ticket-title" required autoFocus readOnly={busy} placeholder="What needs doing?"
+        <label>Title, link or picture
+          <input id="new-ticket-title" required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
+            onPaste={(e) => {
+              // A picture pasted here goes where pictures live. Text copied together with one (a table cell) stays text.
+              const pasted = Array.from(e.clipboardData.files);
+              if (!pasted.length || e.clipboardData.getData("text/plain") || !noteRef.current) return;
+              e.preventDefault();
+              if (!busy) images.pick(noteRef.current, pasted);
+            }}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
               e.preventDefault();
@@ -124,7 +137,8 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
             }} />
         </label>
         <div className="new-ticket-link" role="status">
-          {link && <p><b>{link.name[0].toUpperCase() + link.name.slice(1)}.</b> {who} reads it, names the ticket and suggests what to do.</p>}
+          {link && <p><b>{link.name[0].toUpperCase() + link.name.slice(1)}.</b> {who} reads it, {readsThen(words)}</p>}
+          {pictures > 0 && <p>{who} looks at the {pictures > 1 ? "pictures" : "picture"}, {readsThen(words)}</p>}
         </div>
         <div className="new-ticket-description">
           <label className="field-label" htmlFor="new-ticket-note">Description <span className="muted">(optional)</span></label>
@@ -154,15 +168,15 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
               </div>
             </div>
           )}
-          {mates && <WhoStarts mates={mates} boardAi={profile?.provider} picked={picked} asks={how} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
-          {!link && <ModeToggle compact value={mode} onChange={setMode} keyHint="⌘I" ai={who} />}
+          {mates && <WhoStarts mates={mates} boardAi={profile?.provider} picked={picked} asks={how} words={words} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
+          {!reads && <ModeToggle compact value={mode} onChange={setMode} keyHint="⌘I" ai={who} />}
         </fieldset>
         <FormError>{error}</FormError>
         {/* One main button and a quiet "Save for later". */}
         <div className="form-actions new-ticket-actions">
           <button type="button" className="btn ghost" disabled={disabled} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
           <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={disabled}
-            title={how === "link" ? `Goes to Planning: ${who} reads the link now` : asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
+            title={how === "link" ? `Goes to Planning: ${who} reads the link now` : how === "picture" ? `Goes to Planning: ${who} looks at the picture now` : asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
             <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Choose a teammate" : startLabel(picked, (iso) => clockTime(iso), how)}</span>
             <KeyHint keys="⌘↵" />
           </button>

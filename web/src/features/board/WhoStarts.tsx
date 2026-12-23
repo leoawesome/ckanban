@@ -15,13 +15,15 @@ import { type Asks, everyoneRests, faceRow, findMates, restsText, ROW_DESKTOP, R
 
 const clock = (iso: string) => clockTime(iso);
 
-export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, onSetup }: {
+export function WhoStarts({ mates, boardAi, only, picked, asks, words, onPick, onAdd, onSetup }: {
   mates: Teammates;
   boardAi?: ProviderId | null;
   /** Left out of the row: they can't take this ticket (a linked Claude Code chat goes on with a teammate on Claude). */
   only?: (m: Teammate) => boolean;
   picked: Teammate | null;
   asks: Asks;
+  /** The description beside a link or picture says what to do. */
+  words?: boolean;
   onPick: (m: Teammate) => void;
   onAdd: () => void;
   onSetup: () => void;
@@ -45,7 +47,7 @@ export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, o
   const row = faceRow(list, startsFirst(list, boardAi), phone ? ROW_PHONE : ROW_DESKTOP);
   // Keep a teammate picked through search visible, even when their usual slot is off the row.
   const visible = !picked || row.shown.includes(picked) ? row.shown : [...row.shown.slice(0, -1), picked];
-  const says = picked && startSentence(list, picked, clock, asks);
+  const says = picked && startSentence(list, picked, clock, asks, words);
   return (
     <div className="who-starts">
       <FaceRow compact label="Who starts at the desk" mates={visible.map(face)} picked={picked?.handle ?? picked?.name ?? ""} onPick={(h) => { const m = list.find((x) => (x.handle ?? x.name) === h); if (m) onPick(m); }}

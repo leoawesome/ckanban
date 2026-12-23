@@ -169,11 +169,20 @@ function fileChips(doc: Document, files: Set<string>) {
   }
 }
 
+/** Lines, corners and blocks that draw a folder tree or a table: they only line up in code letters. */
+const DRAWN = /[\u2500-\u259f]/;
+
+/** A block with no language, or marked text: usually a message to copy, so it wraps like one (.code-block.wraps). */
+function isMessage(pre: Element): boolean {
+  const lang = /(?:^|\s)language-(\S+)/.exec(pre.querySelector("code")?.className ?? "")?.[1];
+  return (!lang || lang === "text") && !DRAWN.test(pre.textContent ?? "");
+}
+
 /** Code blocks get a "Copy text" bar underneath. Added after sanitizing, so PURIFY's button ban doesn't strip it. */
 function copyBars(doc: Document) {
   doc.querySelectorAll("pre").forEach((pre) => {
     const box = doc.createElement("div");
-    box.className = "code-block";
+    box.className = isMessage(pre) ? "code-block wraps" : "code-block";
     const bar = doc.createElement("button");
     bar.type = "button";
     bar.className = "code-copy";

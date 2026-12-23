@@ -1,0 +1,30 @@
+{
+  "about": "What a reply asks of the user (web/src/lib/askLine.ts and rust/board/crates/data/src/index/ask.rs answer the same): [case, reply, ask or null].",
+  "cases": [
+    ["the bold question", "I found two logos.\n\n**Which one should go on the bags?**", "Which one should go on the bags?"],
+    ["the last bold question wins over later bold text", "**Shall I send the first one?** Or **should I send the second one?**\n\n**Total price: RM 4,200**", "should I send the second one?"],
+    ["no question: the last bold sentence", "**The quote is ready.** I checked it.\n\n**Please check the price first.**", "Please check the price first."],
+    ["no bold text", "Which one should go on the bags?", null],
+    ["an empty reply", "", null],
+    ["bold of under three words", "Should a card work **online only**, or in the shop too? **Really now?**", null],
+    ["a bold label", "**What I need from you:**\n\n- the logo", null],
+    ["a bold label with its colon outside", "**What I need**: the logo file", null],
+    ["the question mark outside the bold", "**Shall I send it today**?", "Shall I send it today?"],
+    ["bold inside a code block", "```md\n**Shall I run this now?**\n```\nThat is the file.", null],
+    ["a code block left open", "~~~\n**Shall I run this now?**", null],
+    ["bold inside inline code", "Write `**is this bold text?**` in the file.", null],
+    ["bold in a quote", "> **Can you come on Friday?**\n\nThey asked that.", null],
+    ["code and a link inside the bold", "**Shall I run `bun test` on [the page](https://example.com/a_b)?**", "Shall I run bun test on the page?"],
+    ["bold over two lines", "**Shall I send the\nquote now?**", "Shall I send the quote now?"],
+    ["bold never crosses a paragraph", "2 ** 3 is eight\n\nand 3 ** 2 is nine", null],
+    ["bold in a list and a heading", "## **Pick one of these**\n\n- **Do you want the blue one?**\n- No", "Do you want the blue one?"],
+    ["italic inside and around", "***Do you want the blue one?***", "Do you want the blue one?"],
+    ["underscores as bold", "__Do you want the blue one?__", "Do you want the blue one?"],
+    ["escaped stars", "\\*\\*Do you want this one?\\*\\*", null],
+    ["a file name keeps its underscore", "**Shall I delete my_old_file.txt?**", "Shall I delete my_old_file.txt?"],
+    ["Chinese", "**注意**\n\n**要我现在把报价单发给他吗？**", "要我现在把报价单发给他吗？"],
+    ["a Chinese label", "**需要你确认的事情：**", null],
+    ["emoji count as one letter", "**Send it to the bakery 🎂?**", "Send it to the bakery 🎂?"],
+    ["a closing bracket or quote after the question mark", "**(Do you want the blue one?)**\n\n**This one is not a question**", "(Do you want the blue one?)"]
+  ]
+}

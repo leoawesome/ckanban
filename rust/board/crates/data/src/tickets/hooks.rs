@@ -25,6 +25,9 @@ pub struct RunState {
     pub chat_quiet: bool,
     /// The user typed a message that was handed to the run while it worked.
     pub user_steered: bool,
+    /// The user asked for what the run does: as above, but the board's own "continue" keeps the answer of the run it
+    /// carries on (link and picture tickets only, `from_link::asked`).
+    pub user_asked: bool,
 }
 
 /// How the ticket's own run may move its card (`requestSelfMove`).

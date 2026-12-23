@@ -665,3 +665,17 @@ export function newestFirst<T extends FamilyTicket>(rows: FamilyRow<T>[]): Famil
   }
   return out;
 }
+
+/** What comes first in the Tasks list: what needs the user, then what works, what waits, and what is finished. */
+const STATE_ORDER: Record<FamilyState, number> = { needs_you: 0, failed: 0, in_review: 0, working: 1, waiting: 2, paused: 2, problem: 3, passed: 3, done: 3 };
+
+/** The rows with each parent's children in STATE_ORDER, every child with its own rows under it; equal states keep their order. */
+export function needsFirst<T extends FamilyTicket>(rows: FamilyRow<T>[], stateOf: (r: FamilyRow<T>) => FamilyState): FamilyRow<T>[] {
+  if (rows.length < 2) return rows;
+  const units: { order: number; rows: FamilyRow<T>[] }[] = [];
+  for (const r of rows) {
+    if (r.depth === rows[0].depth || !units.length) units.push({ order: STATE_ORDER[stateOf(r)], rows: [r] });
+    else units.at(-1)!.rows.push(r);
+  }
+  return units.sort((a, b) => a.order - b.order).flatMap((u) => [u.rows[0], ...needsFirst(u.rows.slice(1), stateOf)]);
+}

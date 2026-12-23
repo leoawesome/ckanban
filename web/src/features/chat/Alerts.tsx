@@ -39,7 +39,7 @@ function openDetails(id: string, fromInbox = false) {
 
 /**
  * The alerts list from the server: reloads on messages.updated and on each new urgent alert or reminder (the
- * `messagesRev` of helper.ts), and keeps the bell's count in step. Shared by the Alerts page and the phone's Inbox tab.
+ * `messagesRev` of helper.ts), and keeps the bell's count in step. Shared by the Alerts page and the Inbox with its badges (App.tsx).
  */
 export function useAlertsView() {
   const { messagesRev } = useHelper();
@@ -60,13 +60,24 @@ export function useAlertsView() {
   return { view, error, load };
 }
 
+/** What the Inbox adds to an urgent card, which stands for its ticket's row there. */
+export interface InboxExtra {
+  /** What the ticket's last reply asks. */
+  ask?: string;
+  /** "Told your phone 0:56, next reminder 1:26", in place of "reminded once". */
+  told?: string;
+  /** In the card's ⋯, only while the ticket itself waits. */
+  onDone?: () => void;
+  onSnooze?: () => void;
+}
+
 /**
- * The urgent alerts still waiting, one card each (the phone's Inbox tab draws them above its tickets, the desktop bell's
- * popover under its header). `onNavigate` runs after Open ticket or Details moved to another page (the popover closes).
+ * The urgent alerts still waiting, one card each (the desktop bell's popover draws them under its header; the Inbox
+ * draws `WaitingCard` itself). `onNavigate` runs after Open ticket or Details moved to another page (the popover closes).
  */
-export function AlertCards({ cards, onDone, fromInbox = false, onNavigate }: { cards: AlertCard[]; onDone: () => void; fromInbox?: boolean; onNavigate?: () => void }) {
+export function AlertCards({ cards, onDone, onNavigate }: { cards: AlertCard[]; onDone: () => void; onNavigate?: () => void }) {
   const now = useNow();
-  return <>{cards.map((c) => <WaitingCard key={c.id} card={c} now={now} onDone={onDone} fromInbox={fromInbox} onNavigate={onNavigate} />)}</>;
+  return <>{cards.map((c) => <WaitingCard key={c.id} card={c} now={now} onDone={onDone} fromInbox={false} onNavigate={onNavigate} />)}</>;
 }
 
 /** No urgent alert waits: the Alerts page's and the bell popover's empty state. */
@@ -132,7 +143,7 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
  * main button and no board in its line. A sign-in alert names its task and has Open task and Sign in (I'm signed in
  * while the window is open, after which the server moves it to Handled).
  */
-function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean; onNavigate?: () => void }) {
+export function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate, inbox }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean; onNavigate?: () => void; inbox?: InboxExtra }) {
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
   const { where, reminded } = alertMeta(c);
   // About no ticket: a practice alert, or one like "Browser logged out". Stop reminders is its main button, no Open.
@@ -179,11 +190,12 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
       <div className="alert-main">
         {c.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}
         <p className="alert-text">{c.oneLine}</p>
+        {inbox?.ask && <p className="alert-ask" title={inbox.ask}>{inbox.ask}</p>}
         <p className="alert-meta">
           {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />{alertsMateWords(c.by).who} · </span>}
           {where && <>{where} · </>}
           <span className="alert-wait">{waited}</span>
-          {reminded && <> · {reminded}</>}
+          {inbox?.told ? <> · {inbox.told}</> : reminded && <> · {reminded}</>}
         </p>
         {signInCard && c.title && <p className="alert-task"><span>Task:</span> {c.title}</p>}
         {sign.words && !sign.gone && <p className="alert-task" role="status"><b>{sign.words.title}.</b> {sign.words.text}</p>}
@@ -200,7 +212,8 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
         ) : (
           <button className="btn primary alert-open" data-alert-control={c.id} onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>
         )}
-        <CardMenu disabled={off} onStop={solo ? undefined : () => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} onDetails={details} />
+        <CardMenu disabled={off} onStop={solo ? undefined : () => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} onDetails={details}
+          onDone={inbox?.onDone} onSnooze={inbox?.onSnooze} />
       </div>
     </article>
   );

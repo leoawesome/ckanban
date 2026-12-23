@@ -183,3 +183,51 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test("a row's ⋯ holds Show on board and Make it its own work, with the reason while the task runs", async () => {
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const root = createRoot(panel);
+  const saved: unknown[] = [];
+  const original = api.setShowOnBoard;
+  api.setShowOnBoard = (async (_: string, id: string, on: boolean) => { saved.push([id, on]); }) as typeof api.setShowOnBoard;
+  const ticket = { id: "root", title: "Project", status: "ready" } as Ticket;
+  const tickets = [ticket,
+    { id: "idle", title: "Idle", status: "backlog", tool: true, partOf: "root" },
+    { id: "busy", title: "Busy", status: "in_progress", running: true, tool: true, showOnBoard: true, partOf: "root" },
+    { id: "card", title: "Card", status: "review", partOf: "root" },
+  ] as Ticket[];
+  const items = () => [...panel.querySelectorAll<HTMLButtonElement>("[role=menu] button")];
+  const open = (title: string) => act(() => panel.querySelector<HTMLButtonElement>(`[aria-label="More for ${title}"]`)!.click());
+  const click = (b: HTMLButtonElement) => act(async () => b.click());
+  try {
+    await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={ticket} tickets={tickets}
+      planTasks={[]} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />));
+    // Needs you, working, waiting.
+    expect([...panel.querySelectorAll(".ft-row .ft-title")].map((e) => e.textContent)).toEqual(["Project", "Card", "Busy", "Idle"]);
+    expect(panel.querySelector("input")).toBeNull();
+    open("Busy");
+    expect(items()[0].getAttribute("aria-checked")).toBe("true");
+    expect(items()[1].getAttribute("aria-disabled")).toBe("true");
+    expect(items()[1].textContent).toContain("Wait until it stops working");
+    await click(items()[1]);
+    expect(document.querySelector(".modal")).toBeNull();
+    await click(items()[0]);
+    expect(saved).toEqual([["busy", false]]);
+    expect(items()).toEqual([]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("More for Busy");
+    open("Idle");
+    await click(items()[0]);
+    expect(saved[1]).toEqual(["idle", true]);
+    open("Idle");
+    await click(items()[1]);
+    expect(document.querySelector(".modal")?.textContent).toContain('Make "Idle" its own work?');
+    // A ticket gathered into the feature has a card already and is no task to lift out.
+    open("Card");
+    expect(items().map((b) => b.getAttribute("aria-checked"))).toEqual(["true"]);
+  } finally {
+    act(() => root.unmount());
+    panel.remove();
+    api.setShowOnBoard = original;
+  }
+});

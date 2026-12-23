@@ -12,13 +12,9 @@ export type PhoneTab = "board" | "inbox" | "ask" | "team" | "memory" | "settings
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
 export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", settings: "Board settings", connections: "Connections" };
 
-/** "Inbox, 2 urgent alerts and 5 tickets need you": the Inbox tab's name with its badge spelled out. */
-export function inboxTabSays(alerts: number, tickets: number): string | undefined {
-  const parts = [
-    ...(alerts ? [`${alerts} urgent ${alerts === 1 ? "alert" : "alerts"}`] : []),
-    ...(tickets ? [`${tickets} ${tickets === 1 ? "ticket needs" : "tickets need"} you`] : []),
-  ];
-  return parts.length ? parts.join(" and ") : undefined;
+/** "7 waiting, 1 urgent": what the Inbox's badge means, after its name. Each ticket counts once. */
+export function inboxSays(total: number, urgent: number): string | undefined {
+  return total ? `${total} waiting${urgent ? `, ${urgent} urgent` : ""}` : undefined;
 }
 
 /** "3 new lessons": what the count on Memory means. */
@@ -39,20 +35,20 @@ export function menuTabSays(connections: number, scheduleFails: number, usage: s
  * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu). Search, Alerts and New ticket sit in
  * the top bar; the chats open from the teammates' faces floating over the board (FloatingChats.tsx).
  */
-export function PhoneNav({ tab, onTab, alerts, inbox, onMenu, menuNews, teamNews }: {
+export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews }: {
   /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
-  /** Urgent alerts waiting on the user. */
-  alerts: number;
-  /** Tickets that need the user, on every board. */
+  /** How many of the Inbox's rows are urgent: its badge turns red. */
+  urgent: number;
+  /** The Inbox's rows: tickets that need the user on every board, and urgent alerts about no ticket. */
   inbox: number;
   onMenu: () => void;
   /** What in the Menu needs attention, in words (menuTabSays): shows the dot and joins the tab's name. */
   menuNews?: string;
   teamNews?: string;
 }) {
-  // The badge and dot are decoration: each button's name says what they mean ("Inbox, 2 urgent alerts").
+  // The badge and dot are decoration: each button's name says what they mean ("Inbox, 7 waiting, 1 urgent").
   const item = (label: string, icon: ReactNode, on: boolean, onClick: () => void, badge?: ReactNode, says?: string) => (
     <button className={`pn-item${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={onClick}
       aria-label={says ? `${label}, ${says}` : undefined}>
@@ -72,13 +68,12 @@ export function PhoneNav({ tab, onTab, alerts, inbox, onMenu, menuNews, teamNews
     watch?.observe(el);
     return () => { watch?.disconnect(); root.style.removeProperty("--phone-nav-h"); };
   }, []);
-  const total = alerts + inbox;
   return (
     <nav ref={nav} className="phone-nav" aria-label="Sections">
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
       {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
-        total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`}>{total > 99 ? "99+" : total}</span>,
-        inboxTabSays(alerts, inbox))}
+        inbox > 0 && <span className={`pn-badge${urgent > 0 ? " urgent" : ""}`}>{inbox > 99 ? "99+" : inbox}</span>,
+        inboxSays(inbox, urgent))}
       {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"), teamNews && <span className="pn-dot" />, teamNews)}
       {item("Menu", <MenuIcon size={20} />, false, onMenu, menuNews && <span className="pn-dot" />, menuNews)}
     </nav>

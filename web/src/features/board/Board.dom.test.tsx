@@ -357,3 +357,23 @@ test("a card a teammate puts on Tracking only leaves a trace in Need me; the use
   await settled();
   expect(document.querySelector(".need-trace")).toBeNull();
 });
+
+test("folded Done asks for its first cards once per board: after a switch, back again, and past a board with nothing finished", () => {
+  let asked: string[] = [];
+  const at = (slug: string, more: number, o: { loading?: boolean; tickets?: Ticket[] } = {}) => draw(o.tickets ?? [card({})], {
+    slug, loading: o.loading ?? false, done: { more, loading: false, loadMore: () => asked.push(slug) },
+  });
+  /** As App switches: the new board loads first (nothing held), then its open tickets and Done's count arrive. */
+  const go = (slug: string, more: number) => {
+    asked = [];
+    at(slug, 0, { loading: true });
+    at(slug, more);
+    at(slug, more);
+    return asked;
+  };
+  expect(go("bakery", 30)).toEqual(["bakery"]);
+  expect(go("flowers", 12)).toEqual(["flowers"]);
+  expect(go("bakery", 30)).toEqual(["bakery"]);
+  expect(go("empty", 0)).toEqual([]);
+  expect(go("bakery", 30)).toEqual(["bakery"]);
+});

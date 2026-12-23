@@ -170,7 +170,7 @@ function mixed(b: Board): void {
     fields: { outcome: "done", lastActivity: "Waits for the printer's price.", tracking: { on: true, since: new Date(Date.now() - 26 * 3_600_000).toISOString() } },
   });
   b.ticket("logo", "Which logo goes on the new bags?", "review", {
-    hoursAgo: 2, chat: ["Put our logo on the new bag design.", "I found two logos: the round one from the website and the older one with the wheat. Which one should go on the bags?"],
+    hoursAgo: 2, chat: ["Put our logo on the new bag design.", "I found two logos: the round one from the website and the older one with the wheat.\n\n**Which one should go on the bags?**\n\nThe round one is easier to print small."],
     fields: { outcome: "needs_input", lastActivity: "Which logo should go on the bags: the round one or the one with the wheat?" },
   });
   b.ticket("cart", "Cart keeps its cakes after a reload", "review", {

@@ -26,6 +26,9 @@ pub struct Chat {
     pub nudge: bool,
     /// The first message read after a rest at a usage limit: the run is told to carry the cut-off work on too.
     pub after_limit: bool,
+    /// The board sent this text to carry the ticket on ("continue", a hand-over, a connected service). Whether the user
+    /// asked for what it does is what the run before it says (`tickets::from_link::asked`), not `user`.
+    pub carries_on: bool,
     /// The board (not the user) sent this message while the ticket's last run still waited for the user's answer.
     pub asked: bool,
 }
@@ -112,6 +115,8 @@ pub struct ChatOptions {
     pub ticket_resume: bool,
     /// The first message read after a rest (`Chat::after_limit`).
     pub after_limit: bool,
+    /// The board's own words, not a message that waited (`Chat::carries_on`; kept in the queue as `carriesOn`).
+    pub carries_on: bool,
 }
 
 impl ChatOptions {
@@ -156,6 +161,9 @@ impl ChatOptions {
         if self.after_limit {
             m.insert("afterLimit".into(), Value::Bool(true));
         }
+        if self.carries_on {
+            m.insert("carriesOn".into(), Value::Bool(true));
+        }
         m
     }
 
@@ -176,6 +184,7 @@ impl ChatOptions {
             keep: b("keep"),
             board_resume: b("boardResume"),
             after_limit: b("afterLimit"),
+            carries_on: b("carriesOn"),
             ..Default::default()
         }
     }

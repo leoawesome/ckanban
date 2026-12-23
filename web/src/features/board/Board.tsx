@@ -326,7 +326,9 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack = false, top, traces, noMatch = false, lead }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack = false, top, traces, noMatch = false, lead, slug }: {
+  /** The board shown: folded Done asks for its first cards once per board. */
+  slug?: string;
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
@@ -369,9 +371,10 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   // Folded Done peeks at its newest cards; the rest load page by page once "See all" opens it.
   const peek = id === "done" && collapsed;
   const shown = peek ? tickets.slice(0, DONE_PEEK) : tickets;
-  // Folded Done with no card loaded asks for its first page once (20 cards), so it can show its newest few; the rest
+  // Folded Done with no card loaded asks for its first page once per board (20 cards), so it can show its newest few; the rest
   // load only from "See all". Thousands of Done tickets never load at once.
   const asked = useRef(false);
+  useEffect(() => { asked.current = false; }, [slug]);
   const loadFirst = done?.loadMore;
   const needFirst = peek && !loading && !filtered && tickets.length === 0 && more > 0 && !done?.loading;
   useEffect(() => {
@@ -929,7 +932,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
     const c = BOARD_COLUMNS.find((x) => x.id === id)!;
     const here = (byColumn.get(id)?.length ?? 0) + (id === "in_progress" ? byColumn.get("ready")?.length ?? 0 : 0) + (id === "done" ? done?.more ?? 0 : 0);
     return (
-      <Column key={c.id} {...c} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
+      <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && !!dragging && comesBack(dragging)} top={c.id === "backlog" ? backlogTop : undefined}
         traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}

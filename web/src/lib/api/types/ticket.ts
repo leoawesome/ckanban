@@ -388,8 +388,8 @@ export interface Ticket {
   snippetOffer?: SnippetOffer;
   /** Messages an AI has ready for someone else, oldest first: every open one and the newest that are over. */
   sendCards?: SendCard[];
-  /** Made from a link alone: the link, and the name the board or the teammate last gave the ticket. */
-  fromLink?: { url: string; title: string; renamedAt?: string; said?: boolean } | null;
+  /** Made from a link alone (or, with `picture`, from a picture without a title): its address, and the name the board or the teammate last gave the ticket. */
+  fromLink?: { url: string; title: string; picture?: true; renamedAt?: string; said?: boolean; asked?: true } | null;
   /** The shape check is on: runs show a rough version and wait for the user's look before the details (standalone tickets). */
   shapeCheck?: boolean | null;
   /** The last run's shape check, waiting for the user; null once a later run ends without one. */

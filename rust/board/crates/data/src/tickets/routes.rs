@@ -424,7 +424,17 @@ impl Writes {
     /// `POST /api/profiles/:p/tickets`.
     fn create(&self, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         let mut b = body_obj(req)?;
-        let title = js_trim(&js_string(b.get("title"), "")).to_string();
+        let mut title = js_trim(&js_string(b.get("title"), "")).to_string();
+        let sent = |k: &str| !matches!(b.get(k), None | Some(Value::Null));
+        // A picture without a title: it gets a name for now. A typed title or a link wins over the picture.
+        let picture = match b.get("fromPicture") {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) => title.is_empty() && !sent(super::from_link::FIELD),
+            Some(_) => return Err(bad("fromPicture must be true or false")),
+        };
+        if picture {
+            title = super::from_link::PICTURE.into();
+        }
         if title.is_empty() {
             return Err(bad("title is required"));
         }
@@ -448,13 +458,15 @@ impl Writes {
         } else if !matches!(b.get("gather"), None | Some(Value::Null)) {
             return Err(bad("gather only works with main: true (use gather_tickets to add tickets to an existing feature)"));
         }
-        // A ticket the user made from a link alone: the teammate reads it first, on one plain ticket.
+        // A ticket the user made from a link or a picture alone: the teammate reads it first, on one plain ticket.
         let link = match b.get(super::from_link::FIELD) {
-            None | Some(Value::Null) => None,
-            Some(_) if req.not_user() || req.huddle || want_main || ["partOf", "parentId", "sessionId"].iter().any(|k| truthy(b.get(*k))) => {
-                return Err(bad("fromLink is only for a new ticket the user makes on its own"));
+            None | Some(Value::Null) if !picture => None,
+            _ if req.not_user() || req.huddle || want_main || ["partOf", "parentId", "sessionId"].iter().any(|k| truthy(b.get(*k))) => {
+                let what = if picture { "fromPicture" } else { "fromLink" };
+                return Err(bad(format!("{what} is only for a new ticket the user makes on its own")));
             }
-            Some(u) => Some(super::from_link::field(u, &title, &js_string(b.get("body"), "")).map_err(bad)?),
+            _ if picture => Some(super::from_link::picture(&js_string(b.get("body"), "")).map_err(bad)?),
+            u => Some(super::from_link::field(u.unwrap_or(&Value::Null), &title, &js_string(b.get("body"), "")).map_err(bad)?),
         };
         let mut gather: Option<Vec<(String, Option<String>)>> = None;
         if want_main && !matches!(b.get("gather"), None | Some(Value::Null)) {
@@ -950,7 +962,7 @@ impl Writes {
         if deferred == Some("ready") || deferred == Some("in_progress") {
             let body = b.get("body").and_then(Value::as_str).unwrap_or(&target.body);
             if matches!(target.status.as_str(), "planning" | "backlog")
-                && let Some(why) = super::from_link::start_refusal(&target.json, body, self.who().user_asked_run(slug, id))
+                && let Some(why) = super::from_link::start_refusal(&target.json, body, self.who().user_picked(slug, id))
             {
                 return Err((409, why.into()));
             }
@@ -2577,6 +2589,33 @@ mod huddle_gate_route_tests {
         // Only a link: a typed title makes the same ticket as before.
         let (_, v) = make(&b, json!({ "title": "Reply", "body": url, "status": "backlog" }), None);
         assert!(truthy(v.get("main")) && v.get("fromLink").is_none(), "{v}");
+    }
+
+    #[test]
+    fn a_picture_alone_makes_a_ticket_and_its_text_never_starts_work() {
+        let (b, _) = board(QUIET, false);
+        let url = format!("/api/attachments/{}.png", "a".repeat(32));
+        let img = format!("![image]({url})");
+        let (code, v) = make(&b, json!({ "title": "", "body": img, "status": "backlog", "mode": "auto", "fromPicture": true }), None);
+        assert_eq!((code, &v["title"], &v["mode"]), (201, &json!("Picture"), &json!("interview")), "{v}");
+        assert_eq!(v["fromLink"], json!({ "url": url, "title": "Picture", "picture": true }));
+        assert!(!truthy(v.get("main")), "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let run = format!("b/{id}");
+        assert_eq!(patch(&b, &id, json!({ "title": "Late bill" }), Some(&run), None).1["title"], "Late bill");
+        let (code, v) = patch(&b, &id, json!({ "body": format!("{img}\n\n## Scope\nScreen changes: no"), "status": "ready" }), Some(&run), None);
+        assert_eq!(code, 409, "{v}");
+        // A run, a missing picture and nothing at all are refused.
+        assert_eq!(make(&b, json!({ "body": img, "fromPicture": true }), Some(&run)).0, 400);
+        for no in [json!({ "body": "words", "fromPicture": true }), json!({ "body": img }), json!({ "title": " ", "body": "" }), json!({ "body": img, "fromPicture": "yes" })] {
+            assert_eq!(make(&b, no.clone(), None).0, 400, "{no}");
+        }
+        // A typed title and a link win over the picture.
+        let (_, v) = make(&b, json!({ "title": "Fix it", "body": img, "status": "backlog", "fromPicture": true }), None);
+        assert!(truthy(v.get("main")) && v.get("fromLink").is_none(), "{v}");
+        let link = "https://a.b/c";
+        let (_, v) = make(&b, json!({ "title": "a.b link", "body": format!("{link}\n\n{img}"), "status": "backlog", "fromLink": link, "fromPicture": true }), None);
+        assert_eq!(v["fromLink"], json!({ "url": link, "title": "a.b link" }));
     }
 
     fn status(b: &Board, id: &str) -> String {

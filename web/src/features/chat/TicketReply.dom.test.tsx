@@ -265,3 +265,32 @@ for (const streaming of [true, false]) {
     }
   });
 }
+
+test("a planning chat: Start work waits while ready answers show, and the box names the teammate once it has replied", async () => {
+  const original = globalThis.fetch;
+  const chat = async (id: string, entries: object[], start = true) => {
+    const ticket = { id, title: "Test", status: "planning", sessionId: id } as import("../../lib/api").Ticket;
+    globalThis.fetch = (async (url) => {
+      if (String(url).includes("/files") || String(url).includes("/outputs")) return Response.json([]);
+      return Response.json({ runs: [], files: [], options: [], start: 0, entries });
+    }) as typeof fetch;
+    await act(async () => root.render(createElement(Chat, { key: id, slug: "board", ticket, tickets: [ticket], onOpenTicket: () => {}, onError: () => {},
+      turnBar: { start, forForm: false, render: () => createElement("p", { className: "bar" }, "Next step") } })));
+    return { bar: !!document.querySelector(".bar"), box: document.querySelector("textarea")!.placeholder };
+  };
+  const at = new Date().toISOString();
+  const user = { role: "user", kind: "text", uuid: "u", text: "Plan it", at };
+  const reply = { role: "assistant", kind: "text", uuid: "a", text: "Paper first?", at };
+  try {
+    expect(await chat("new", [])).toEqual({ bar: true, box: "Describe your idea…" });
+    expect((await chat("asked", [user])).box).toBe("Describe your idea…");
+    const replied = await chat("replied", [user, reply]);
+    expect(replied.bar).toBe(true);
+    expect(replied.box).toStartWith("Message ");
+    expect((await chat("ready", [user, { ...reply, replies: ["Paper"] }])).bar).toBe(false);
+    // Another goal's bar (a sign-in, a form) stays.
+    expect((await chat("goal", [user, { ...reply, replies: ["Paper"] }], false)).bar).toBe(true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

@@ -168,8 +168,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   /**
    * The review action in the log, or the phone's "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
+   * start: it offers Start work, which gives way to ready answers.
    */
-  turnBar?: { inline?: boolean; forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
+  turnBar?: { inline?: boolean; start?: boolean; forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
   /** Told what this chat waits for (null: nothing), for the desk's bar on top of the ticket, which says it and has its
    *  button. Without it (a task's side sheet) the chat keeps its own "Answer N questions" chip. */
   onNeed?: (need: ChatNeed | null) => void;
@@ -1159,7 +1160,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
   // attention's own button words; "Answer" for a questions form.
   const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention) : null;
-  const turnBarShown = !need && !!turnBar;
+  // While ready answers show, the next step is an answer: Start work waits (it stays in the ticket's sheet).
+  const turnBarShown = !need && !!turnBar && !(turnBar.start && quickShown.length > 0);
   // Only a plain question or a block waits on words typed in the message box; keys or a service
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat"
@@ -1409,7 +1411,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             ) : ticket.status === "planning" ? (
               <>
                 {/* Only shown if the automatic start didn't happen (e.g. session was open in a terminal). */}
-                {ticket.fromLink ? (
+                {ticket.fromLink?.picture ? (
+                  <>
+                    <p><b>Nobody has looked at the picture yet.</b> Let {claude} look at it and suggest what to do, or say what you want below.</p>
+                    <button className="btn" onClick={() => send("Look at the picture and suggest what to do next.")}>Look at the picture</button>
+                  </>
+                ) : ticket.fromLink ? (
                   <>
                     <p><b>The link isn't read yet.</b> Let {claude} read it and suggest what to do, or say what you want below.</p>
                     <button className="btn" onClick={() => send("Read the link and suggest what to do next.")}>Read the link</button>
@@ -1546,7 +1553,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {userQueued.filter((q) => q.state === "queued" || q.state === "held").map(userBubble)}
         {/* Under the messages Claude is answering (the reply's own, steering ones, ones sent again after Stop). */}
         {workingRow && ticket.fromLink && ticket.status === "planning" && !live && !entries.some((e) => e.role === "assistant" && e.kind === "text") && (
-          <div className="chat-note">Reading the link. You can close this: {claude} asks for you on the board when it is ready.</div>
+          <div className="chat-note">{ticket.fromLink.picture ? "Looking at the picture" : "Reading the link"}. You can close this: {claude} asks for you on the board when it is ready.</div>
         )}
         {workingRow && (
           <WorkingRow start={tailStart()} startedAt={ticket.runStartedAt} stalled={stalled} activity={activity}>
@@ -1626,7 +1633,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           "aria-label": running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
           onFocus: () => setBoxFocus(true),
           placeholder: boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
-            : running && caps.steer ? `Steer ${sitter}…` : refine && !running ? "Describe your idea…" : `Message ${sitter}`,
+            : running && caps.steer ? `Steer ${sitter}…` : refine && !running && newestReply < 0 ? "Describe your idea…" : `Message ${sitter}`,
           ...(slash.aria ?? snippets.aria ?? {}),
           onSelect: () => { snippets.handlers.onSelect(); slash.handlers.onSelect(); },
           onBlur: () => { setBoxFocus(false); snippets.handlers.onBlur(); slash.handlers.onBlur(); },

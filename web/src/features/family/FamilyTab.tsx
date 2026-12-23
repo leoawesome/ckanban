@@ -7,7 +7,7 @@ import { planLive, progressLine } from "../board/runPlan";
 import { resolveRun, runText, type ClaudeDefaults } from "../../lib/models";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
-import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
+import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, needsFirst, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { deskWho } from "../ticket/deskView";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
@@ -20,6 +20,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { copyText } from "../../lib/share";
 import { PlanControls } from "./PlanPanel";
+import { TaskMenu } from "./TaskMenu";
 import { StatusBlock, useFeatureStatus } from "../ticket/StatusBlock";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
@@ -221,7 +222,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     }
     return out;
   };
-  const shown = unfolded([rows[0], ...openUnits.flat()]);
+  const shown = unfolded([rows[0], ...needsFirst(openUnits.flat(), rowState)]);
   const shownDone = doneIsOpen ? unfolded(doneUnits.slice(0, doneShown).flat()) : [];
   // Plan % of the 5-hour window: a ticket's own number where the board has it, else its cost at the recent rate (the
   // family view rows carry dollars only); 0 while neither is known.
@@ -330,26 +331,19 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
         {/* Its plan's line sits outside the title button: it is its own button that unfolds the plan under the row. */}
         {!group && !subRow(r) && <RowPlan t={t} v={v} open={!!planOpen[t.id]} onToggle={() => setPlanOpen((o) => ({ ...o, [t.id]: !o[t.id] }))} />}
         </div>
-        {(subRow(r) || (t.tool && r.depth > 0) || (hideableCard(t) && r.depth > 0)) && (
+        {r.depth > 0 && (subRow(r) || t.tool || hideableCard(t)) && (
           <span className="ft-actions">
             {subRow(r) ? (
               <button className="mini-link" onClick={(e) => openTask(t.id, offset(e.currentTarget.closest("li")!.querySelector(".ft-open")!))} title={`Open ${t.title}: its own chat and tasks`}>Open</button>
-            ) : !t.tool ? (
-              // A card gathered into this feature: it can leave the board like a task, keeping its chat and history.
-              <label className="ft-show" title={t.showOnBoard === false ? "Give it its card on the board again" : "Hide its card from the board; it stays in this list with its chat and history"}>
-                <input type="checkbox" checked={t.showOnBoard !== false} disabled={acting === t.id}
-                  onChange={(e) => act(t.id, api.setShowOnBoard(slug, t.id, e.target.checked))} /> Show on board
-              </label>
             ) : (
-              <>
-                <label className="ft-show" title={t.showOnBoard ? "Hide its card again; it stays in this list" : "Give it its own card on the board; its questions still come to this chat"}>
-                  <input type="checkbox" checked={!!t.showOnBoard} disabled={acting === t.id}
-                    onChange={(e) => act(t.id, api.setShowOnBoard(slug, t.id, e.target.checked))} /> Show on board
-                </label>
-                <button className="mini-link" disabled={acting === t.id || !!t.running}
-                  title={t.running ? "Wait until it stops working" : `Becomes its own work with its own card, chat and tasks, still part of ${rows[0]?.ticket.title ?? "this feature"}`}
-                  onClick={() => setOwnWork(t)}>Make it its own work</button>
-              </>
+              // A task has no card unless it is shown; a card gathered into this feature has one unless it is hidden.
+              <TaskMenu title={t.title} shown={t.tool ? !!t.showOnBoard : t.showOnBoard !== false} busy={acting === t.id}
+                showHint={!t.tool ? "Hidden, it stays in this list with its chat and history" : "Its own card; its questions still come to this chat"}
+                onShow={(on) => act(t.id, api.setShowOnBoard(slug, t.id, on), on ? `${t.title} now has its card on the board` : `${t.title} is hidden from the board`)}
+                ownWork={t.tool ? {
+                  hint: `Its own card, chat and tasks, still part of ${rows[0]?.ticket.title ?? "this feature"}`,
+                  off: t.running ? "Wait until it stops working" : undefined, run: () => setOwnWork(t),
+                } : undefined} />
             )}
           </span>
         )}

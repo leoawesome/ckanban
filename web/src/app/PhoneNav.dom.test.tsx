@@ -67,13 +67,13 @@ test("the bottom bar: Board, Inbox with its count spelled out, Team, Menu", () =
   root = createRoot(host);
   const tabs: string[] = [];
   act(() => root.render(createElement(PhoneNav, {
-    tab: "inbox", alerts: 2, inbox: 5, onTab: (t: string) => tabs.push(t), onMenu: () => tabs.push("menu"), menuNews: "Claude is full",
+    tab: "inbox", urgent: 2, inbox: 5, onTab: (t: string) => tabs.push(t), onMenu: () => tabs.push("menu"), menuNews: "Claude is full",
   })));
   expect(Array.from(host.querySelectorAll(".pn-label"), (l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Menu"]);
   const inbox = host.querySelector<HTMLButtonElement>(".pn-item:nth-child(2)")!;
-  expect(inbox.getAttribute("aria-label")).toBe("Inbox, 2 urgent alerts and 5 tickets need you");
+  expect(inbox.getAttribute("aria-label")).toBe("Inbox, 5 waiting, 2 urgent");
   expect(inbox.getAttribute("aria-current")).toBe("page");
-  expect(inbox.querySelector(".pn-badge.urgent")?.textContent).toBe("7");
+  expect(inbox.querySelector(".pn-badge.urgent")?.textContent).toBe("5");
   click(".pn-item:nth-child(2)");
   const menu = host.querySelector<HTMLButtonElement>(".pn-item:last-child")!;
   expect(menu.getAttribute("aria-label")).toBe("Menu, Claude is full");

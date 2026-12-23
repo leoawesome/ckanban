@@ -83,6 +83,8 @@ export interface InboxItem {
   id: string;
   title: string;
   attention: Attention;
+  /** What the last reply asks, while it waits with a new reply or a question asked in words (lib/askLine.ts). */
+  ask?: string;
   /** Snoozed from the Inbox until then: listed apart, not counted. */
   snoozedUntil?: string;
 }
@@ -122,6 +124,8 @@ export interface AlertCard {
   by?: ByTeammate;
   /** A task waits for the user to sign in to a site in a board browser (newer servers; else read the message). */
   signIn?: SignInInfo | null;
+  /** An alert about several tickets: the ones still waiting. */
+  each?: Pick<AlertCard, "key" | "board" | "boardName" | "ticketId" | "title">[];
 }
 
 /** A sign-in alert's browser and site: its buttons open that window and let the task carry on. */

@@ -12,7 +12,7 @@ import { useMedia, usePhone } from "../../hooks/usePhone";
 import { SwipeRow } from "./SwipeRow";
 import { MoreIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
-import { isHeldLine, type HelperStatus } from "./helper";
+import { isHeldLine, rowLine, type HelperStatus } from "./helper";
 import { alertsMateWords } from "./alertsMateText";
 import { HelperStatusLine } from "../chat/Messages";
 
@@ -188,7 +188,9 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
 
 /**
  * The Inbox's entries in two groups: what Claude is waiting on (questions, blocked, ...) then what is ready to check
- * (review, reply), each newest first, on one grey line "Ready for review · 10m" (red only for failed or blocked). Items
+ * (review, reply), each newest first: the title, what the last reply asks (`ask`), then one grey line "Ready for
+ * review · 10m · Told your phone 0:56" (red only for failed, blocked and urgent). On a computer the buttons are at the
+ * row's right, on a phone below. Items
  * waiting over a week fold into "Older" with Snooze all. Each entry shows one button (Mark done for review, else
  * Answer/Open); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch screen a row also
  * swipes: right marks done, left snoozes for a day (SwipeRow.tsx). A cleared row shrinks away and clicks pause briefly,
@@ -196,12 +198,14 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
  * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
  */
-export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage }: InboxProps & {
+export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage, emptyText = "Nothing needs you right now." }: InboxProps & {
   onClose?: () => void;
   /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
   focusRequest?: number;
   /** The phone's Inbox tab: no helper status block (the tab shows its own), and no "Tab closes". */
   page?: boolean;
+  /** Said when nothing is listed (the Inbox page: urgent cards above it still wait). */
+  emptyText?: string;
 }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [showOlder, setShowOlder] = useState(false);
@@ -295,7 +299,9 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;
     const pinged = { label: "Should have pinged me", title: `Tell ${alertsMateWords(helper?.status?.by).who} you wanted to hear about this sooner`, run: () => helper?.onShouldHavePinged(i) };
-    const others = [...(isHeldLine(line) ? [pinged] : []), ...(marksDone(i) ? [snoozeIt] : [markDone, snoozeIt])];
+    const said = rowLine(line, [i.attention.label, i.ask]);
+    const others = marksDone(i) ? [snoozeIt] : [markDone, snoozeIt];
+    const menu = [...longer.slice(0, 2), ...(isHeldLine(line) ? [pinged] : []), ...longer.slice(2)];
     return (
       <div key={key} className={`inbox-entry${leaving(key) ? " leaving" : ""}`}>
         <div className="inbox-entry-in">
@@ -306,19 +312,20 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
             <button role="menuitem" data-entry={key} className="inbox-item" onClick={() => pick(i)}
               title={touch ? undefined : `Enter ${answers(i) ? "answers" : "opens"} · d marks done · s snoozes for a day`}>
               <span className="inbox-title">{i.title}</span>
+              {i.ask && <span className="inbox-ask" title={i.ask}>{i.ask}</span>}
               <span className={`inbox-why att-${i.attention.kind}`}>
                 {i.attention.label} · <time dateTime={i.attention.since} title={`Waiting since ${fullTime(i.attention.since)}`}>{waitedFor(i.attention.since, now)}</time>
                 {several && <> · {i.profileName}</>}
+                {said && <> · <span className={line!.startsWith("Urgent") ? "inbox-told" : undefined}>{said}</span></>}
               </span>
-              {line && <span className={`helper-line${line.startsWith("Urgent") ? " urgent" : ""}`}>{line}</span>}
             </button>
             <span className="inbox-actions">
               <button className="btn small primary" tabIndex={-1} onClick={primary.run} title={primary.title}>{primary.label}</button>
               <span className="inbox-secondary">
                 {others.map((a) => <button key={a.label} className="btn small ghost" tabIndex={-1} onClick={a.run} title={a.title}>{a.label}</button>)}
-                <RowMore label={i.title} actions={longer} />
+                <RowMore label={i.title} actions={menu} />
               </span>
-              <RowMore label={i.title} actions={[...others, ...longer]} />
+              <RowMore label={i.title} actions={[...others, ...menu]} />
             </span>
           </SwipeRow>
         </div>
@@ -348,7 +355,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
                   onClick={retryInbox}>Retry</button>
               </div>
             )}
-            {inboxState === "ready" && !items.length && <p className="inbox-empty muted small" role="status">Nothing needs you right now.</p>}
+            {inboxState === "ready" && !items.length && <p className="inbox-empty muted small" role="status">{emptyText}</p>}
             {groups.waiting.length > 0 && <div className="inbox-board" role="presentation">Waiting on you · {groups.waiting.length}</div>}
             {page("waiting", groups.waiting).map(row)}
             {moreRow("waiting", groups.waiting)}

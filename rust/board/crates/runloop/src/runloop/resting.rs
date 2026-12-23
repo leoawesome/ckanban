@@ -94,7 +94,7 @@ impl RunLoop {
         let _g = self.decide.lock();
         let kept = self.kept(slug, id);
         let Some(m) = pick(&kept, first).cloned() else {
-            return self.chat_now(slug, id, text, ChatOptions { wake: true, ticket_resume, ..Default::default() });
+            return self.chat_now(slug, id, text, ChatOptions { wake: true, ticket_resume, carries_on: true, ..Default::default() });
         };
         self.requeue_held(slug, id, desk::HELD, "queued");
         if let Some(run) = self.run_of(slug, id) {

@@ -275,7 +275,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | GET | `/api/cron/preview` | query `expr` | 200 `{valid, error, summary, next: ISO[3]}`; invalid gives `valid:false` with `error` | |
 | POST | `/api/bug-report/draft` | `{profile?, ticketId?}` | 200 `draftReport()` (bugreport.ts) | `BugReportError` status |
 | POST | `/api/bug-report` | `{title, description, include?: string[], source?: "ui"\|"ai"\|"cli", profile?, ticketId?}` | 201 when an issue URL came back, else 200; `submitReport()` result | `BugReportError` status |
-| GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, snoozedUntil?}` over every board | |
+| GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, ask?, snoozedUntil?}` over every board. `ask`: what the last reply asks (its last bold question, else its last bold sentence, at most 200 letters), only while `attention` is a new reply or a question asked in words, and left out when the reply has none | |
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (cmdbar.ts) | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows | |
@@ -901,7 +901,8 @@ alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 - card, newest first: `{id (newest message), firstId, key (null unless one ticket), at (first message), lastAt,
   oneLine (newest urgent message, not clipped), board, boardName, ticketId, title (null unless one ticket), reminders,
   tickets (0 for practice and for an alert about no ticket, whose key, board, boardName, ticketId and title are null),
-  practice?: true, signIn?: {browserId, browserName, site}}`.
+  practice?: true, signIn?: {browserId, browserName, site}, each?: [{key, board, boardName, ticketId, title}]}`.
+  `each` only on an alert about several tickets: the ones still waiting (the Inbox draws one card for each).
 - handled row (stopped waiting in the last 7 days, newest first, at most 50): `{id, key, oneLine, board, boardName,
   ticketId, title, how, at, practice?}`. `how`: `got-it`, `not-urgent`, `opened` (ticket opened or its message wait
   closed by opening), `stopped` (answered, moved, done, cleared, or its wait record gone), `expired` (a practice
@@ -2084,9 +2085,9 @@ its tool ticket). A command job whose ticket was deleted and that fails sends th
 reason, cancelJobs? }`: `cancelJobs` (true or job ids) only when Claude proposed cancelling them too; the card looks
 up the waiting jobs itself and only the user's click cancels anything.
 
-**POST body.** `title` (required), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
+**POST body.** `title` (required, but not with `fromPicture`), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
-`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `fromLink` (a web link; the user only, without `partOf`, `parentId` or `sessionId`, else 400: the ticket is only this link, so it is a plain ticket in interview mode and its teammate reads the link, names the ticket and suggests the next step; `body` should hold the link too), `gather: {id, group}[]` (only with
+`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `fromLink` (a web link; the user only, without `partOf`, `parentId` or `sessionId`, else 400: the ticket is only this link, so it is a plain ticket in interview mode and its teammate reads the link, names the ticket and suggests the next step; `body` should hold the link too), `fromPicture: true` (a picture without a title, with the same limits as `fromLink`: `body` must hold an attached picture, `![...](/api/attachments/<name>)`, else 400; the ticket is named "Picture" for now and works like a link ticket, its `fromLink` saying `picture: true`; a typed `title` or a `fromLink` wins and `fromPicture` is then ignored), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a live run
 needs no message from the user and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). A plain ticket's own

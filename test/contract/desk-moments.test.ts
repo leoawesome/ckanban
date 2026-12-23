@@ -105,6 +105,39 @@ test("deleting a teammate at work: the message it hadn't read reaches whoever ta
   expect([w.desk.who, w.queued ?? [], heard("unread-by-runner.")]).toEqual(["runner", [], 1]);
 }, 90_000);
 
+test("deleting a teammate that looks at a picture: whoever takes the desk can't start work the user didn't pick", async () => {
+  await mate("looker");
+  const g = s.gate("picture");
+  const img = `![image](/api/attachments/${"a".repeat(32)}.png)`;
+  const own = (body: object) => ({ method: "PATCH", path: T("{ticket}"), body });
+  s.set("picture", [{ waitFile: g.file }, { calls: [own({ body: `${img}\n\n## Next step\nPay it\n\n## Scope\nScreen changes: no` }), own({ status: "ready" })], text: "On it." }]);
+  const t = (await d.api("POST", `${P}/tickets`, { title: "", body: img, status: "backlog", fromPicture: true, teammate: "looker" })).data;
+  await Bun.write(join(s.dir, `desk--${t.id}.name`), "picture");
+  expect((await d.api("PATCH", T(t.id), { status: "planning" })).status).toBe(200);
+  await until(() => s.runs("picture").length === 1, 20_000, "the look");
+  await remove("looker", "taker");
+  await until(() => s.out("picture").length === 2, 30_000, "the taker's move");
+  expect(s.out("picture").map((c) => c.status)).toEqual([200, 409]);
+}, 60_000);
+
+test("a hand-over that starts at once keeps whether the user had picked a step", async () => {
+  // The fake Codex follows no script, so what the board remembers for the start check is read instead.
+  for (const picked of [false, true]) {
+    const name = `handed-${picked}`;
+    const t = (await d.api("POST", `${P}/tickets`, { title: "", body: `![image](/api/attachments/${"a".repeat(32)}.png)`, status: "backlog", fromPicture: true })).data;
+    s.set(name, [...(picked ? [{ text: "A bill." }] : []), { mode: "limit", limitResetInS: 3600 }]);
+    await Bun.write(join(s.dir, `desk--${t.id}.name`), name);
+    await d.api("PATCH", T(t.id), { status: "planning" });
+    const ran = (n: number) => settled(d, "desk", t.id, (x) => !x.running && s.runs(name).length === n);
+    await ran(1);
+    if (picked) { await write(t.id, "Pay it"); await ran(2); }
+    const r = await d.api("POST", `${T(t.id)}/handoff`, { provider: "codex" });
+    expect(r.status, r.text).toBe(202);
+    const v = await settled(d, "desk", t.id, (x) => x.sessionStarted && !x.running);
+    expect([v.conversationProvider, v.fromLink.asked]).toEqual(["codex", picked || undefined]);
+  }
+}, 60_000);
+
 test("a teammate who just got a desk is deleted too: the work goes on with the last one, or with it after Undo", async () => {
   await mate("ga"); await mate("gb"); await mate("gc");
   const a = await working("chain", "ga");

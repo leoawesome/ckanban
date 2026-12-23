@@ -227,6 +227,7 @@ impl RunHooks {
             chat_slash: chat.is_some_and(|c| c.slash.is_some()),
             chat_quiet: chat.is_some_and(|c| c.quiet),
             user_steered: st.user_steered,
+            user_asked: st.user_asked,
         }
     }
 

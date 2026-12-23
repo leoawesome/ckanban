@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { alertMeta, alertTarget, asOpenedHistory, asksNight, handledWord, isSignInCard, tapWord, openedLine, isHeldLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, whenLine, type Message } from "./helperText";
+import { alertMeta, alertTarget, asOpenedHistory, asksNight, handledWord, isSignInCard, tapWord, openedLine, isHeldLine, rowLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, whenLine, type Message } from "./helperText";
 
 const msg = (over: Partial<Message>): Message => ({
   id: "m_1", at: "2026-11-09T14:10:00", level: "urgent", oneLine: "Stop the old webhook?", text: "full", why: null, items: [], sends: [], readAt: null, ...over,
@@ -72,6 +72,11 @@ test("Should have pinged me only on items the helper held for a summary", () => 
   // A told item's line has no colon after "summary": it went out, so no "Should have pinged me".
   expect(isHeldLine("In the 16:00 summary")).toBe(false);
   expect(isHeldLine("Urgent: Phone 14:10, ntfy 14:15")).toBe(false);
+  expect(rowLine("Urgent: told your phone 0:56, next reminder 1:26", [])).toBe("Told your phone 0:56, next reminder 1:26");
+  expect(rowLine("In the 7:00 summary: Ready for review", ["Ready for review"])).toBeUndefined();
+  expect(rowLine("In the 7:00 summary: Which logo should go on…", ["Needs your answer", "Which logo should go on the bags?"])).toBeUndefined();
+  expect(rowLine("In the 7:00 summary: What may I delete?", ["Answer 1 question", undefined])).toBe("In the 7:00 summary: What may I delete?");
+  expect(rowLine("In the 7:00 summary", ["Ready for review"])).toBe("In the 7:00 summary");
   expect(isHeldLine("With the helper: it looks within a minute or two")).toBe(false);
   expect(isHeldLine(undefined)).toBe(false);
 });

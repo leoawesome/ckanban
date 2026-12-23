@@ -502,6 +502,8 @@ export const api = {
     teammate?: string;
     /** The ticket is only this web link: the teammate reads it, names the ticket and suggests the next step. */
     fromLink?: string;
+    /** No title, only a picture in the description: the teammate looks at it, names the ticket and suggests the next step. */
+    fromPicture?: true;
   }, signal?: AbortSignal) => req<Ticket>("POST", t(slug), input, signal),
   /** The feature's "Where we are" status (on any ticket of its family). */
   featureStatus: (slug: string, id: string) => req<FeatureStatus>("GET", `${t(slug, id)}/status`),

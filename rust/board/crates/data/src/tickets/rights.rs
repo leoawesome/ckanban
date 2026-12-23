@@ -97,6 +97,13 @@ impl Who<'_> {
         r.active && ((r.chat_user && !r.chat_slash) || r.user_steered)
     }
 
+    /// The user picked what the ticket's run does now. Unlike `user_asked_run`, a text the board sent to carry on is no
+    /// answer by itself: it counts only when the run it carries on answered the user.
+    pub fn user_picked(&self, slug: &str, id: &str) -> bool {
+        let r = self.hooks.run_state(slug, id);
+        r.active && r.user_asked
+    }
+
     /// `inFamily`: target is below id in id's family.
     pub fn in_family(&self, slug: &str, id: &str, target: &str) -> bool {
         let list = self.tickets.list(slug);

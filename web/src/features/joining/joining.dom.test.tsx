@@ -16,7 +16,7 @@ const reads: string[] = [];
 let sent: { method: string; path: string; body: any }[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const path = String(url).replace(/^https?:\/\/[^/]+/, ""), method = init?.method ?? "GET";
-  if (method !== "GET") sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
+  if (method !== "GET") sent.push({ method, path, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
   if (method === "GET") reads.push("GET " + path);
   const mock = answers[`${method} ${path}`];
   const answer = await (typeof mock === "function" ? mock() : mock);
@@ -491,9 +491,62 @@ for (const start of ["now", "later", "waits"] as const) {
     expect(button("Just do it").getAttribute("aria-checked")).toBe("true");
     await type(title, url);
     await type(document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!, "Say no politely");
+    expect(note()).toBe("Slack link. @claude reads it, names the ticket and does what you wrote.");
     await click(button(start === "later" ? /^Save for later/ : start === "waits" ? /^Wait for @claude/ : /^Read it with @claude/));
     expect(created).toEqual([{
       title: "Slack link", body: `${url}\n\nSay no politely`, mode: "interview", fromLink: url,
+      status: start === "now" ? "planning" : start === "later" ? "backlog" : "ready",
+    }]);
+  });
+}
+
+for (const start of ["now", "later", "waits"] as const) {
+  test(`New ticket: only a picture (${start})`, async () => {
+    const { NewTicketDialog } = await import("../board/NewTicketDialog");
+    answers["GET /api/profiles/demo/commands"] = []; answers["GET /api/snippets?profile=demo"] = [];
+    const url = `/api/attachments/${"a".repeat(32)}.png`;
+    answers["POST /api/attachments"] = { url };
+    providers("claude");
+    const claude = mate("claude", "claude", { isDefault: true, ...(start === "waits" && { canWork: false, why: "Not signed in" }) });
+    const created: unknown[] = [];
+    await render(createElement(NewTicketDialog, {
+      slug: "demo", mates: { default: "claude", needsFirst: false, teammates: [claude] }, onClose() {}, onAddMate() {}, onSetup() {},
+      async onCreate(input) { created.push(input); },
+    }));
+    const title = document.querySelector<HTMLInputElement>("#new-ticket-title")!;
+    const note = () => document.querySelector(".new-ticket-link")!.textContent;
+    const later = () => button(/^Save for later/) as HTMLButtonElement;
+    expect(later().disabled).toBe(true);
+    // Pasted while the caret is still in the title. Text copied together with a picture stays text.
+    const paste = async (text: string) => {
+      const e = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+        clipboardData: { files: [new File(["x"], "a.png", { type: "image/png" })], getData: () => text },
+      });
+      await act(async () => { title.dispatchEvent(e); await new Promise((r) => setTimeout(r, 20)); });
+      return e.defaultPrevented;
+    };
+    expect(await paste("a cell")).toBe(false);
+    expect(later().disabled).toBe(true);
+    expect(await paste("")).toBe(true);
+    expect(later().disabled).toBe(false);
+    expect(note()).toBe("@claude looks at the picture, names the ticket and suggests what to do.");
+    expect(button("Just do it")).toBeUndefined();
+    // A typed title: an ordinary ticket. A link: a link ticket.
+    await type(title, "Fix it");
+    expect(note()).toBe("");
+    expect(button("Just do it")).toBeDefined();
+    await type(title, "https://a.b/c");
+    expect(note()).toContain("reads it");
+    await type(title, "");
+    const words = document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!;
+    const before = words.value;
+    await type(words, `Fix this\n${before}`);
+    expect(note()).toBe("@claude looks at the picture, names the ticket and does what you wrote.");
+    await type(words, before);
+    expect(note()).toEndWith("suggests what to do.");
+    await click(button(start === "later" ? /^Save for later/ : start === "waits" ? /^Wait for @claude/ : /^Look with @claude/));
+    expect(created).toEqual([{
+      title: "", body: `![image](${url})`, mode: "interview", fromPicture: true,
       status: start === "now" ? "planning" : start === "later" ? "backlog" : "ready",
     }]);
   });

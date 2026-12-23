@@ -75,6 +75,7 @@ fn chat_of(v: &Value) -> Chat {
         quiet: b("quiet"),
         from: v.get("from").map(|f| (f["status"].as_str().unwrap_or("").to_string(), f["outcome"].clone())),
         user: b("user"),
+        carries_on: b("carriesOn"),
         slash: s("slash"),
         host_wake: b("hostWake"),
         asked: false,

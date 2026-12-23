@@ -5,14 +5,33 @@
 //! - `renamedAt`: when the user last gave it a name.
 //! - `said`: the user wrote more than the link in the description, so the teammate may start the work on those words.
 //!   Without it only a message the user typed or tapped lets the ticket's own run start the work (`start_refusal`).
+//!   Attached pictures and files are never the user's words.
+//! - `asked`: the ticket's last run answered the user. A text the board itself sends to carry a run on ("continue" after a
+//!   limit or a stop, a hand-over, a connected service) keeps it, so it is never the user's pick, and a pick made just
+//!   before the cut still counts.
+//! - `picture`: true when it was made from a picture without a title (POST `fromPicture`); `url` is then the first
+//!   picture's own address. Everything else works as for a link.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{Map, Value, json};
 
 /// The ticket field.
 pub const FIELD: &str = "fromLink";
 
+/// Its key for "the last run answered the user".
+const ASKED: &str = "asked";
+
 /// Longest link a ticket keeps.
 const MAX_URL: usize = 4000;
+
+/// A picture ticket's name until the teammate has looked at it.
+pub const PICTURE: &str = "Picture";
+
+/// An attached picture or file in a description: the page's address, or the path a run saw in its place.
+static ATTACHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[[^\]\n]*\]\([^()\n]*/attachments/[0-9a-f]{32}\.[a-z0-9]+[^()\n]*\)").unwrap());
+static IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\((/api/attachments/[0-9a-f]{32}\.(?:png|jpg|gif|webp))\)").unwrap());
 
 pub fn on(t: &Map<String, Value>) -> bool {
     t.get(FIELD).is_some_and(Value::is_object)
@@ -34,8 +53,20 @@ pub fn field(url: &Value, title: &str, body: &str) -> Result<Value, String> {
     Ok(l)
 }
 
+/// The field for a new ticket whose description holds a picture and which has no title, or why it can't be made.
+pub fn picture(body: &str) -> Result<Value, String> {
+    let url = IMAGE.captures(body).map(|c| c[1].to_string()).ok_or("fromPicture needs an attached picture in the description")?;
+    let mut l = json!({ "url": url, "title": PICTURE, "picture": true });
+    if says_more("", body) {
+        l["said"] = true.into();
+    }
+    Ok(l)
+}
+
+/// The user wrote words of their own next to the link and what is attached.
 fn says_more(url: &str, body: &str) -> bool {
-    !body.replace(url, "").trim().is_empty()
+    let words = ATTACHED.replace_all(body, "");
+    !(if url.is_empty() { words.into_owned() } else { words.replace(url, "") }).trim().is_empty()
 }
 
 /// The field after the user changed the ticket's title or description (`change`), None when it stays.
@@ -48,6 +79,25 @@ pub fn by_user(t: &Map<String, Value>, change: &Map<String, Value>, at: &str) ->
         l["said"] = says_more(l["url"].as_str().unwrap_or(""), body).into();
     }
     Some(l)
+}
+
+/// The ticket's last run answered the user.
+pub fn asked(t: &Map<String, Value>) -> bool {
+    t.get(FIELD).and_then(|l| l.get(ASKED)) == Some(&Value::Bool(true))
+}
+
+/// The field once a run that answers the user (or doesn't) starts, None when it stays.
+pub fn set_asked(t: &Map<String, Value>, yes: bool) -> Option<Value> {
+    if asked(t) == yes {
+        return None;
+    }
+    let mut l = t.get(FIELD)?.as_object()?.clone();
+    if yes {
+        l.insert(ASKED.into(), true.into());
+    } else {
+        l.shift_remove(ASKED);
+    }
+    Some(Value::Object(l))
 }
 
 /// The scope line's answer: does the step change a screen? None without the line.
@@ -64,7 +114,7 @@ pub fn screen_changes(body: &str) -> Option<bool> {
     found
 }
 
-/// Why the ticket's own run can't start the work: text behind a link must never do it, only the user's words.
+/// Why the ticket's own run can't start the work: text behind a link or in a picture must never do it, only the user's words.
 pub fn start_refusal(t: &Map<String, Value>, body: &str, asked: bool) -> Option<&'static str> {
     if !on(t) {
         return None;
@@ -113,6 +163,29 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_makes_the_same_field_and_is_never_the_users_words() {
+        let img = |c: &str| format!("![image](/api/attachments/{}.png)", c.repeat(32));
+        let (a, b) = (img("a"), img("b"));
+        let url = format!("/api/attachments/{}.png", "a".repeat(32));
+        let bare = json!({ "url": url, "title": "Picture", "picture": true });
+        let file = format!("[pay them now.pdf](/api/attachments/{}.pdf)", "c".repeat(32));
+        for body in [a.clone(), format!("{a}\n{b}\n"), format!("{a}\n{file}")] {
+            assert_eq!(picture(&body).unwrap(), bare, "{body}");
+        }
+        assert_eq!(picture(&format!("Too wide\n{a}")).unwrap()["said"], true);
+        for no in ["", "words", file.as_str(), "![x](https://a.b/c.png)", "![uploading image 1…]()", "![x](/api/attachments/../a.png)"] {
+            assert!(picture(no).is_err(), "{no}");
+        }
+        // Edited by the user: only their words count, also when a run saved the picture as a path on this Mac.
+        let t = json!({ "title": "Picture", "fromLink": bare }).as_object().unwrap().clone();
+        let edit = |body: String| by_user(&t, json!({ "body": body }).as_object().unwrap(), "now").unwrap()["said"].clone();
+        assert_eq!(edit(format!("![image](/Users/x/.claude-kanban/attachments/{}.png)", "a".repeat(32))), false);
+        assert_eq!(edit(format!("{a}\nFix it")), true);
+        // Next to a link too.
+        assert!(field(&json!("https://a.b/c"), "x", &format!("https://a.b/c\n\n{a}")).unwrap().get("said").is_none());
+    }
+
+    #[test]
     fn only_the_users_words_start_the_work() {
         let t = |link: Value| json!({ "title": "x", "fromLink": link }).as_object().unwrap().clone();
         let (bare, said) = (t(json!({ "url": "u", "title": "x" })), t(json!({ "url": "u", "title": "x", "said": true })));
@@ -121,6 +194,19 @@ mod tests {
         assert!(start_refusal(&bare, plan, true).is_none() && start_refusal(&said, plan, false).is_none());
         assert!(start_refusal(&said, "## Next step\nPay them", true).is_some());
         assert!(start_refusal(&Map::new(), "", false).is_none());
+    }
+
+    #[test]
+    fn whether_the_last_run_answered_the_user_is_kept_beside_the_rest() {
+        let t = |v: Value| v.as_object().unwrap().clone();
+        let bare = t(json!({ "title": "x", "fromLink": { "url": "u", "title": "x" } }));
+        assert!(!asked(&bare) && set_asked(&bare, false).is_none() && set_asked(&Map::new(), true).is_none());
+        let yes = t(json!({ "title": "x", "fromLink": set_asked(&bare, true).unwrap() }));
+        assert!(asked(&yes) && set_asked(&yes, true).is_none());
+        assert!(asked(&t(json!({ "fromLink": named(&yes, "New").unwrap() }))));
+        assert_eq!(set_asked(&yes, false).unwrap(), bare["fromLink"]);
+        // It doesn't turn the description into the user's words.
+        assert!(start_refusal(&yes, "Screen changes: no", false).is_some());
     }
 
     #[test]
