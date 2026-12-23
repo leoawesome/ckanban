@@ -17,9 +17,6 @@ import { AUTO_NEXT_MS, autoNext, backStep, nextLabel, nextStep, progressText, se
 import { QuestionPhotos } from "./QuestionPhotos";
 import { questionPhotos } from "./formPhotos";
 
-/** Descriptions longer than this (characters) may be cut to 3 lines, so they get a "More" toggle. */
-const LONG_DESC = 140;
-
 /**
  * A free-text answer box: grows to about 6 lines, then scrolls. Enter runs `onEnter`, Shift+Enter adds a new
  * line, and nothing fires while an IME is composing.
@@ -125,14 +122,6 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     }
     shownStep.current = step;
   }, [step, answered, !!replaced, closed, replied]);
-
-  // Options whose whole description the user opened ("step:label"); only on screen, not saved.
-  const [readMore, setReadMore] = useState<Set<string>>(() => new Set());
-  const toggleMore = (k: string) => setReadMore((cur) => {
-    const next = new Set(cur);
-    if (next.has(k)) next.delete(k); else next.add(k);
-    return next;
-  });
 
   // The mockup pop-up: which of this question's options with a mockup it opened on (null: closed).
   const [mockAt, setMockAt] = useState<number | null>(null);
@@ -268,12 +257,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
           <div className="qopts" role={q.multiSelect ? "group" : "radiogroup"}>
             {q.options.map((o, i) => {
               const on = a.picked.includes(o.label);
-              // A long description is cut to 3 lines; "More" opens it without picking the option.
-              const long = !!o.description && o.description.length > LONG_DESC;
-              const read = on || readMore.has(`${step}:${o.label}`);
               const option = (
                 <button key={o.label} type="button" disabled={disabled}
-                  className={`qopt ${on ? "on" : ""}${read ? " read" : ""} ${q.multiSelect ? "multi" : ""}`}
+                  className={`qopt ${on ? "on" : ""} ${q.multiSelect ? "multi" : ""}`}
                   role={q.multiSelect ? "checkbox" : "radio"} aria-checked={on} onClick={() => pick(o.label)}>
                   <span className="qmark" aria-hidden>{q.multiSelect && on && <CheckIcon size={12} strokeWidth={2.2} />}</span>
                   <span className="qtext">
@@ -281,19 +267,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
                       {o.label}
                       {o.recommended && <span className="qrec">Recommended</span>}
                     </span>
-                    {o.description && <QuestionText as="span" className="qdesc" links={false} text={o.description} title={plainMarkdown(o.description)} />}
+                    {o.description && <QuestionText as="span" className="qdesc" links={false} text={o.description} />}
                   </span>
                   <kbd className="qkey">{i + 1}</kbd>
                 </button>
               );
-              const more = long && !on && (
-                <button type="button" className="qmore link-btn" aria-expanded={read}
-                  aria-label={`${read ? "Less" : "More"} about ${plainMarkdown(o.label)}`} onClick={() => toggleMore(`${step}:${o.label}`)}>
-                  {read ? "Less" : "More"}
-                </button>
-              );
               // A sibling, not inside the option: previewing must not pick it. Progress is saved, so leaving for the Outputs tab keeps it.
-              if (more && !(o.mockup && onPreview)) return <div key={o.label} className="qopt-more">{option}{more}</div>;
               if (o.mockup && loadMockup) {
                 return (
                   <div key={o.label} className="qopt-row">
@@ -302,7 +281,6 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
                       aria-label={`Preview the mockup for ${plainMarkdown(o.label)}`} onClick={() => openMock(o.label)}>
                       Preview
                     </button>
-                    {more}
                   </div>
                 );
               }
@@ -312,7 +290,6 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
                   <button type="button" className="qpreview" title={`Preview ${o.mockup} in the Outputs tab`} onClick={() => onPreview(o.mockup!, step)}>
                     Preview
                   </button>
-                  {more}
                 </div>
               ) : option;
             })}

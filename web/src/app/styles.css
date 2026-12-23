@@ -2608,9 +2608,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qtext { flex: 1; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .qlabel { font-weight: 600; font-size: var(--fs-md); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .qrec { font-size: var(--fs-2xs); font-weight: 700; color: var(--ok); background: var(--ok-soft); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); }
-/* Long option descriptions fold to 3 lines; the picked option shows its whole description. */
-.qdesc { font-size: var(--fs-sm); color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.qopt.on .qdesc { display: block; }
+.qdesc { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 .qkey { flex: none; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 var(--sp-2h); line-height: 16px; }
 .qopt-row { display: flex; gap: var(--sp-2h); align-items: stretch; }
 .qopt-row .qopt { flex: 1; min-width: 0; }
@@ -7727,12 +7725,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .details-desc .sec-h, .details-desc .fold-title { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .status-fold-h { width: 100%; }
 .status-fold-h .fold-title { font-weight: 600; }
-/* B13: "More" opens a long option description without picking it. */
-.qopt.read .qdesc { display: block; }
-.qopt-more { display: flex; flex-direction: column; }
-.qopt-row { flex-wrap: wrap; }
-.qopt-row > .qmore { flex-basis: 100%; }
-.qmore { align-self: flex-end; text-align: right; min-height: 24px; padding: 0 var(--sp-2); font-size: var(--fs-xs); }
 /* B14: step dots are 24px buttons with an 8px dot inside; the current one is wider. */
 .qstep { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: var(--r-sm); background: none; }
 .qstep.on { width: 24px; background: none; border-radius: var(--r-sm); }
@@ -7777,10 +7769,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   /* B20: Outputs file names wrap instead of losing their end; the folder sits on its own muted line. */
   .output-name { white-space: normal; overflow-wrap: anywhere; }
   .output-name .output-dir { display: block; }
-}
-@media (max-width: 720px) {
-  /* B13: "More" under a question option is finger-sized on a phone. */
-  .qmore { min-height: var(--tap); padding: 0 var(--sp-4); }
 }
 /* B07: while the phone keyboard is open on the Ask tab, the bottom nav steps aside so the message box sits on the keyboard. */
 .app.kb-open .phone-nav { display: none; }

@@ -10,7 +10,7 @@ import { TicketLinkContext } from "../../lib/ticketLinkContext";
  * Ticket ids link to their ticket with its title, as in Markdown (ticketChips.ts). `links={false}` where the text sits
  * inside a button (an answer option), so no link nests in it.
  */
-export function QuestionText({ text, className = "", as: Tag = "div", title, links = true }: { text: string; className?: string; as?: "div" | "span"; title?: string; links?: boolean }) {
+export function QuestionText({ text, className = "", as: Tag = "div", links = true }: { text: string; className?: string; as?: "div" | "span"; links?: boolean }) {
   const tickets = useContext(TicketLinkContext);
   const base = useMemo(() => miniMarkdown(text), [text]);
   const ids = useMemo(() => (tickets && links ? ticketIdsIn(text) : []), [text, tickets, links]);
@@ -22,7 +22,7 @@ export function QuestionText({ text, className = "", as: Tag = "div", title, lin
     ticketChips(doc, found, board);
     return doc.body.innerHTML;
   }, [base, ids.length > 0, found, board]);
-  return <Tag className={`qmd ${className}`.trim()} title={title} dangerouslySetInnerHTML={{ __html: html }}
+  return <Tag className={`qmd ${className}`.trim()} dangerouslySetInnerHTML={{ __html: html }}
     onClick={ids.length ? (e) => {
       const tk = (e.target as HTMLElement).closest<HTMLAnchorElement>("a.tk-link");
       if (!tk || !tickets) return;

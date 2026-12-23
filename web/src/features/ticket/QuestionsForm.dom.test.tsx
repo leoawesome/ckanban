@@ -176,3 +176,29 @@ test("held Enter cannot submit a textarea", async () => {
   await press("textarea");
   expect(onSubmit).toHaveBeenCalledTimes(1);
 });
+
+for (const width of [1280, 390]) {
+  test(`long descriptions show in full with no More button at ${width}px`, async () => {
+    window.happyDOM.setInnerWidth(width);
+    const long = `${"A long description that explains the choice. ".repeat(8)}The end.`;
+    const onSubmit = mock((_text: string) => {});
+    const onPreview = mock((_mockup: string, _step: number) => {});
+    const form = [{ question: "Which one?", multiSelect: true, options: [
+      { label: "Plain", description: long },
+      { label: "Drawn", description: long, mockup: "a.html" },
+    ] }];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    // Preview has two forms: a pop-up (loadMockup) and the Outputs tab (onPreview).
+    for (const preview of [{ onPreview }, { loadMockup: async () => "<p>Mockup</p>" }]) {
+      await act(async () => {
+        root.render(createElement(QuestionsForm, { questions: form, answered: false, disabled: false, onSubmit, ...preview }));
+      });
+      const names = [...document.querySelectorAll("button")].map((b) => b.textContent!.trim());
+      expect(names.filter((n) => /^(More|Less)$/.test(n))).toEqual([]);
+      expect(names.filter((n) => n === "Preview")).toHaveLength(1);
+      expect([...document.querySelectorAll(".qdesc")].map((d) => d.textContent)).toEqual([long, long]);
+    }
+    await press(".qcard", "2");
+    expect(find(".qopt.on .qlabel").textContent).toBe("Drawn");
+  });
+}
