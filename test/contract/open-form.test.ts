@@ -2,7 +2,7 @@
 // ticket's message leaves the form open and answerable (the AI is told so); the ticket's own main ticket answers for
 // the user, so its message closes it, also one sent while a run works. See contracts/api.md (`GET .../conversation`).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -117,3 +117,24 @@ test("its own main ticket's message answers for the user, also while a run works
   await after(task, "task", 5);
   expect(s.runs("task")[4].prompt).not.toContain("pressed Skip");
 }, 90_000);
+
+test("a schedule's task tells its main ticket about a fault: that wakes it in Review and in Done, and its form stays open", async () => {
+  const FAULT = "New messages stopped arriving on Tuesday; restart the watcher.";
+  const RULE = "Ending done doesn't tell your main ticket anything.";
+  for (const column of ["review", "done"]) {
+    const main = await make(`Desk ${column}`, `desk-${column}`, [column === "review" ? ask : done, done], { main: true });
+    // A wake's prompt doesn't carry the ticket's body, so its script is named by a file.
+    writeFileSync(join(s.dir, `${SLUG}--${main}.name`), `desk-${column}`);
+    await say(main, "Look after the desk");
+    const form = (await after(main, `desk-${column}`, 1)).session?.openFormId;
+    expect((await d.api("PATCH", `${P}/tickets/${main}`, { status: column })).status).toBe(200);
+    const sched = (await d.api("POST", `${P}/schedules`, { name: `Check ${column}`, title: "Desk check", body: s.set(`check-${column}`, [messageTo(main, FAULT)]), cron: "0 9 * * 1", partOf: main })).data;
+    expect((await d.api("POST", `${P}/schedules/${sched.id}/run`, {})).status).toBeLessThan(300);
+    const told = await after(main, `desk-${column}`, 2);
+    expect(s.runs(`check-${column}`)[0].prompt).toContain(RULE);
+    expect(s.runs(`desk-${column}`)[1].prompt).toContain(FAULT);
+    expect(s.runs(`desk-${column}`)).toHaveLength(2);
+    if (column === "review") expect(told.session).toMatchObject({ openQuestions: 1, openFormId: form });
+    expect(told.status).toBe(column);
+  }
+}, 60_000);

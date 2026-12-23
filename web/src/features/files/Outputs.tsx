@@ -15,7 +15,7 @@ import { browserStore } from "../../lib/drafts";
 import { type FormPreview, isPicked, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
 import { DesignPickBar } from "../ticket/DesignPickBar";
 import { findOutput } from "./outputFind";
-import { isAutoPicture } from "./fileCards";
+import { isAutoPicture, isPicture, resultFiles } from "./fileCards";
 import { fileIcon } from "./fileIcon";
 import { Markdown } from "../chat/Transcript";
 
@@ -65,24 +65,18 @@ function flatten(d: Folder): string[] {
 /** Reports first: a report/summary/result/readme markdown file, shallowest then newest. */
 const REPORT = /^(report|summary|result|readme|findings)\b.*\.(md|markdown)$/i;
 const depthOf = (name: string) => name.split("/").length - 1;
-/** How many files the "Reports and recent" group holds at most. */
+/** How many results the "Reports and recent" group holds at most. */
 const FEATURED_MAX = 6;
 
-/**
- * The files for the "Reports and recent" group at the top of a long, foldered list: reports, then the newest files.
- * Empty when the list is short or flat (everything is in view anyway).
- */
-export function featuredFiles(files: OutputFile[]): OutputFile[] {
-  if (files.length <= FILTER_MIN || !files.some((f) => f.name.includes("/"))) return [];
-  const reports = files.filter((f) => REPORT.test(baseName(f.name)))
-    .sort((a, b) => depthOf(a.name) - depthOf(b.name) || b.updatedAt.localeCompare(a.updatedAt));
-  const recent = files.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const out: OutputFile[] = [];
-  for (const f of [...reports, ...recent]) {
-    if (out.length >= FEATURED_MAX) break;
-    if (!out.includes(f)) out.push(f);
-  }
-  return out;
+/** A long list with folders: it starts with its folders shut, and with the results in a group on top. */
+const isLong = (files: OutputFile[]) => files.length > FILTER_MIN && files.some((f) => f.name.includes("/"));
+
+/** The results in the order to look at them: reports, then the newest others, pictures last. Working files are left out. */
+function resultsInOrder(files: OutputFile[]): OutputFile[] {
+  const rank = (f: OutputFile) => (REPORT.test(baseName(f.name)) ? 0 : isPicture(f.name) ? 2 : 1);
+  return resultFiles(files).sort((a, b) => rank(a) - rank(b)
+    || (rank(a) === 0 ? depthOf(a.name) - depthOf(b.name) : 0)
+    || b.updatedAt.localeCompare(a.updatedAt));
 }
 
 /** The closed group for pictures the board's browser took: a key no folder can have (paths never start with "/"). */
@@ -228,6 +222,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const [box, setBox] = useState<HTMLElement | null>(null);
   const [narrow, setNarrow] = useState(false);
   const [reading, setReading] = useState(!!focus);
+  // A file was opened (tapped or asked for), not just picked by the board to show beside the list.
+  const [opened, setOpened] = useState(!!focus);
   const phone = usePhone();
   const bodyRef = useRef<HTMLDivElement>(null);
   // The file asked for by name (a Preview or file link), until the user picks another: found or reported missing, never
@@ -266,7 +262,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     const names = new Set(fs.map((f) => f.name));
     setOpen((cur) => (cur && names.has(cur) ? cur : null)
       ?? (asked.current ? findOutput(names, asked.current) ?? asked.current : null)
-      ?? featuredFiles(fs.filter(notAuto)).find((f) => REPORT.test(baseName(f.name)))?.name
+      ?? resultsInOrder(fs.filter(notAuto))[0]?.name
       ?? fs.slice().sort((a, b) => depthOf(a.name) - depthOf(b.name)).find((f) => MARKDOWN.test(f.name))?.name ?? (fs.find(notAuto) ?? fs[0])?.name ?? null);
   };
 
@@ -297,11 +293,13 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
   const tree = useMemo(() => buildTree(shown.filter(notAuto)), [shown]);
   const autos = useMemo(() => shown.filter((f) => !notAuto(f)).sort((a, b) => a.name.localeCompare(b.name)), [shown]);
+  // The row that looks open. Where the list fills the tab, nothing is open until the user opened something.
+  const marked = !narrow || opened ? open : null;
   // The selected file's folders always stay open; while filtering every match is visible.
-  const forcedOpen = useMemo(() => new Set(open ? (isAutoPicture(open) ? [AUTO_GROUP] : ancestors(open)) : []), [open]);
-  const featured = useMemo(() => featuredFiles((files ?? []).filter(notAuto)), [files]);
-  // A long list with folders starts with its folders shut; "Reports and recent" sits above them.
-  const shutByDefault = featured.length > 0;
+  const forcedOpen = useMemo(() => new Set(marked ? (isAutoPicture(marked) ? [AUTO_GROUP] : ancestors(marked)) : []), [marked]);
+  const own = useMemo(() => (files ?? []).filter(notAuto), [files]);
+  const shutByDefault = isLong(own);
+  const featured = useMemo(() => (isLong(own) ? resultsInOrder(own).slice(0, FEATURED_MAX) : []), [own]);
   const isOpen = (path: string) => !!needle || forcedOpen.has(path) || (shutByDefault || path === AUTO_GROUP) === flipped.has(path);
   const toggle = (path: string) => setFlipped((c) => {
     const next = new Set(c);
@@ -338,7 +336,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     onBackToChat?.();
   };
   useEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [open]);
-  const pick = (name: string) => { asked.current = null; setOpen(name); setReading(true); onOpenFile?.(name); };
+  const pick = (name: string) => { asked.current = null; setOpen(name); setReading(true); setOpened(true); onOpenFile?.(name); };
   const stepFile = (by: number) => {
     if (at < 0) return;
     asked.current = null;
@@ -387,11 +385,11 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     </>
   );
   const fileRow = (f: OutputFile, depth: number, caret: boolean, inGroup = false) => (
-        <div key={`${inGroup ? "r:" : ""}${f.name}`} className={`output-row${f.name === open ? " selected" : ""}`} role="none">
+        <div key={`${inGroup ? "r:" : ""}${f.name}`} className={`output-row${f.name === marked ? " selected" : ""}`} role="none">
           {/* One line: name, then the age on the right; size, full time and "shared" in the tooltip. Drag it into Slack or Finder. */}
-          <button className={`tree-row output-file${f.name === open ? " selected" : ""}`} style={pad(depth)}
+          <button className={`tree-row output-file${f.name === marked ? " selected" : ""}`} style={pad(depth)}
             title={`${f.name}\n${kb(f.size)} · updated ${fullTime(f.updatedAt)}${shared.has(f.name) ? "\nShared as a claude.ai page" : ""}`}
-            role="treeitem" aria-selected={f.name === open} onClick={() => pick(f.name)}
+            role="treeitem" aria-selected={f.name === marked} onClick={() => pick(f.name)}
             draggable onDragStart={(e) => dragFile(e, slug, ticketId, f.name)}>
             {caret && <span className="tree-caret" aria-hidden />}
             <span className="tree-icon" aria-hidden>{fileIcon(f.name)}</span>

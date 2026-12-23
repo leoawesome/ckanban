@@ -11,7 +11,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
 use super::cmd::run;
-use super::ops::{BoardOps, s, set};
+use super::ops::{BoardOps, s, set, truthy};
 
 // ---- the ticket's PRs (board/prs.ts) ----
 
@@ -454,9 +454,20 @@ fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     a.unwrap_or(&Value::Null) == b.unwrap_or(&Value::Null)
 }
 
+/// The ticket's AI works now or starts by itself soon: a message waits for the folder, the board's restart or a resting
+/// teammate, or a restart cut a reply off. A move to Done would stop the reply or leave the message unsent.
+fn ai_at_work(ops: &dyn BoardOps, slug: &str, id: &str) -> bool {
+    // The run first: one that ends right after this may have left a message waiting on the ticket.
+    ops.is_running(slug, id)
+        || ops.ticket(slug, id).is_some_and(|t| {
+            let waits = |m: &Value| matches!(s(m, "state"), Some("queued" | "held"));
+            truthy(&t, "slotWait") || truthy(&t, "interrupted") || t.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(waits))
+        })
+}
+
 /// `checkPr`: asks for the ticket's PRs still open (and the main one) with `state`, records them, and once every PR is
-/// merged or closed: Done when one was merged (unless the card still needs the user), else a "closed" note. The main
-/// PR's state.
+/// merged or closed: Done when one was merged (unless the card still needs the user or its AI is at work: the next check
+/// decides then), else a "closed" note. The main PR's state.
 pub async fn check_pr<F>(ops: &dyn BoardOps, slug: &str, id: &str, state: F) -> Option<String>
 where
     F: Fn(String) -> BoxFuture<'static, Option<String>>,
@@ -495,7 +506,7 @@ where
             if !has_ai_comment(ops, slug, id, MERGED_MSG) {
                 ops.add_comment(slug, id, "ai", MERGED_MSG);
             }
-            if !ops.holds_review(slug, id) {
+            if !ai_at_work(ops, slug, id) && !ops.holds_review(slug, id) {
                 let _ = ops.move_to(slug, id, "done").await;
             }
         } else {

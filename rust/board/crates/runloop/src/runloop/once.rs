@@ -666,7 +666,7 @@ impl RunLoop {
                     crate::prompts::main_role::tool_first_prompt(
                         &pticket,
                         r,
-                        &crate::prompts::main_role::ToolContext { comments: Some(comments.clone()), auto_huddles: Some(false), artifacts: Some(artifacts), recall: Some(recall.clone()) },
+                        &crate::prompts::main_role::ToolContext { comments: Some(comments.clone()), auto_huddles: Some(false), artifacts: Some(artifacts), recall: Some(recall.clone()), scheduled: t.is("scheduleId") },
                     )
                 } else if run_count == 0.0 || !session.existed || one_session_start {
                     let linked = t.is("workdir");

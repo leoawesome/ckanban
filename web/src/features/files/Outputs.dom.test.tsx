@@ -207,3 +207,75 @@ test("an automatic picture asked for by name opens its group", async () => {
   expect(group()?.getAttribute("aria-expanded")).toBe("true");
   expect(document.querySelector(".output-file.selected")?.textContent).toContain("526Z.png");
 });
+
+const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
+/** Files by name, the first one newest. */
+const made = (...names: string[]) => names.map((name, i) => ({ name, size: 6, updatedAt: day(28 - i) }));
+const logs = (n: number) => made(...Array.from({ length: n }, (_, i) => `logs/run-${i}.log`));
+const featured = () => [...document.querySelectorAll(".output-featured .output-file")].map((b) => b.getAttribute("title")!.split("\n")[0]);
+const marked = () => [...document.querySelectorAll('.output-file[aria-selected="true"]')].map((b) => b.getAttribute("title")!.split("\n")[0]);
+const folders = () => [...document.querySelectorAll(".tree-row[aria-expanded]")].map((b) => `${b.querySelector(".tree-dir")!.textContent} ${b.getAttribute("aria-expanded")}`);
+const first = () => document.querySelector(".output-bar-name")?.textContent;
+
+test("the group holds results only: reports, then the newest others, pictures last; working files stay in the list below", async () => {
+  await render();
+  await settle(lists[0], [...made("logs/tests.log", "logs/summary.md", "shots/new.png", "logs/shot.png", "notes.md", "status.md", "status.json", "data.json", "list.csv", "pages/offer.html"), ...logs(3), { ...files[0], name: "report.md" }]);
+  expect(featured()).toEqual(["report.md", "list.csv", "pages/offer.html", "shots/new.png"]);
+  expect(first()).toBe("report.md");
+  for (const name of ["notes.md", "status.md", "status.json", "data.json"]) expect(listed()).toContain(name);
+  expect(folders()).toEqual(["logs false", "pages false", "shots false"]);
+});
+
+test("the group stops at six, and a picture gives way to a document", async () => {
+  await render();
+  await settle(lists[0], [...made("a.png", "b/1.pdf", "b/2.pdf", "b/3.pdf", "b/4.pdf", "b/5.pdf", "b/6.pdf"), ...logs(6)]);
+  expect(featured()).toEqual([1, 2, 3, 4, 5, 6].map((n) => `b/${n}.pdf`));
+});
+
+test("only working files: no group, and a long list still starts with its folders shut", async () => {
+  await render();
+  await settle(lists[0], [...made("data.json", "notes.md"), ...logs(12), ...made("tmp/x.json")]);
+  expect(featured()).toEqual([]);
+  expect(document.body.textContent).not.toContain("Reports and recent");
+  expect(folders()).toEqual(["logs false", "tmp false"]);
+  // No result to show first: the pick of before.
+  expect(first()).toBe("notes.md");
+});
+
+for (const [what, names, want] of [
+  ["a lone status.md is a result", ["data.json", "notes.md", "status.md"], "status.md"],
+  ["status.md beside status.json isn't", ["status.md", "status.json", "photo.png"], "photo.png"],
+  ["a result in a folder comes before notes", ["notes.md", "out/price.pdf"], "price.pdf"],
+  ["a report comes before a newer page", ["page.html", "report.md"], "report.md"],
+  ["only the AI's notes", ["data.json", "notes.md"], "notes.md"],
+  ["one file", ["data.json"], "data.json"],
+] as const) {
+  test(`shown first in a short list: ${what}`, async () => {
+    await render();
+    await settle(lists[0], made(...names));
+    expect(first()).toBe(want);
+    expect(marked()).toEqual([names.find((n) => n.endsWith(want))!]);
+  });
+}
+
+test("a file asked for by name wins over the results", async () => {
+  await render("red", "one", "logs/run-1.log");
+  await settle(lists[0], [...made("report.md"), ...logs(12)]);
+  expect(first()).toBe("run-1.log");
+  expect(marked()).toEqual(["logs/run-1.log"]);
+});
+
+test("where the list fills the tab no row looks open, and no folder is held open, until a file was opened", async () => {
+  await render();
+  await settle(lists[0], [...made("out/report.md", "out/b.pdf"), ...logs(12)]);
+  await act(async () => resize(390));
+  expect(marked()).toEqual([]);
+  expect(document.querySelector(".output-row.selected")).toBeNull();
+  expect(folders()).toEqual(["logs false", "out false"]);
+  await click('.output-featured .output-file[title^="out/b.pdf"]');
+  await click(".output-back");
+  expect(new Set(marked())).toEqual(new Set(["out/b.pdf"]));
+  // Wide again: the row and its preview side by side.
+  await act(async () => resize(900));
+  expect(first()).toBe("b.pdf");
+});

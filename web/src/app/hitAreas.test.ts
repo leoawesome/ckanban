@@ -141,6 +141,8 @@ test("notification event rows are one 40px label on desktop and a full tap on to
 test("Changes line rows are a full tap tall on touch and phone widths", () => {
   expect(css).toMatch(/@media \(max-width: 720px\), \(pointer: coarse\) \{\s*\.diff-table \{ --comment-size: var\(--tap\); \}/);
   expect(rulesFor(css, ".diff-table .dl:has(.add-cmt) td").some(rule => rule.includes("line-height: var(--comment-size)"))).toBe(true);
+  // The height holds the tap, so a wrapped line's rows don't have to stand a tap apart.
+  expect(rulesFor(css, ".diff-table .dl:has(.add-cmt) td.code").some(rule => /height: var\(--comment-size\); line-height: 20px/.test(rule))).toBe(true);
 });
 
 // Pass 8: the top bar's tools, menu rows and command search rows each take a 40px click on computers.

@@ -3837,6 +3837,8 @@ button.device-ticket { min-height: var(--sp-6); }
 .diff-tap-hint { padding: var(--sp-2h) var(--sp-5); border-bottom: 1px solid var(--border); }
 @media (max-width: 720px), (pointer: coarse) {
   .diff-table { --comment-size: var(--tap); }
+  /* The row is a full tap tall, but a wrapped line's own rows stay as close as in a line without a "+". */
+  .diff-table .dl:has(.add-cmt) td.code { height: var(--comment-size); line-height: 20px; vertical-align: middle; }
 }
 @media (pointer: coarse) {
   .diff-table td.ln-new { padding-left: var(--sp-2h); }

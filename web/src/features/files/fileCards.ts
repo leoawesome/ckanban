@@ -10,6 +10,7 @@ const OWN_NOTES: ReadonlySet<string> = new Set(["notes.md", "saved-changes.md"])
 
 /** A picture send_file put in the chat: the file's own name on a board picture (rust sessions/markers.rs sent_file_text). */
 const SENT_PICTURE = /^!\[([^\]\n]+)\]\(\/api\/attachments\/[0-9a-f]{32}\.\w+\)$/gm;
+const hasStatusPair = (files: readonly { name: string }[]) => [...STATUS_FILES].every((n) => files.some((f) => f.name === n));
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /**
@@ -33,7 +34,7 @@ export function filesByReply<F extends OutFile>(entries: Entry[], files: F[], sk
       if (e.text?.includes("](/api/attachments/")) for (const m of e.text.matchAll(SENT_PICTURE)) turn.sent.set(m[1], e.at);
     }
   }
-  const pair = [...STATUS_FILES].every((n) => files.some((f) => f.name === n));
+  const pair = hasStatusPair(files);
   const sentNames = new Set(turns.flatMap((t) => [...t.sent.keys()]));
   // How many files have a sent picture's name: with two, the chat can't tell which one was shown.
   const sharing = new Map<string, number>();
@@ -82,6 +83,18 @@ const kindOf = (name: string): number => {
   const k = LOGS.test(name) ? -1 : KINDS.findIndex((x) => x.is.test(name));
   return k < 0 ? KINDS.length : k;
 };
+
+/** A picture (the last of the results in Outputs). */
+export const isPicture = (name: string) => PICTURE.is.test(name);
+
+/**
+ * The files that can be the work's result: a kind this file knows or a picture, but not a log, the AI's own notes, or
+ * the status.md the board writes beside status.json (a lone status.md is the AI's own file).
+ */
+export function resultFiles<F extends { name: string }>(files: readonly F[]): F[] {
+  const pair = hasStatusPair(files);
+  return files.filter(({ name }) => kindOf(name) !== KINDS.length && !LOGS.test(name) && !OWN_NOTES.has(name) && !(pair && STATUS_FILES.has(name)));
+}
 
 /** A reply's files as they show: rows (results, then other files) and the pictures for the row of thumbnails. */
 export function arrangeFiles<F extends { name: string; size: number }>(files: readonly F[], broken: (f: F) => boolean = () => false): { rows: F[]; pictures: F[] } {

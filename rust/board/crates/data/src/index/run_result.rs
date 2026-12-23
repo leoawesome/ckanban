@@ -96,7 +96,8 @@ const BOARD_LINES: [&str; 48] = [
 const DID: [&str; 9] = ["Changed ", "Created ", "Gathered ", "Message sent ", "Plan ", "Status updated ", "Huddle ", "Made ", "Deleted "];
 const WHO: [&str; 6] = [" by the run of t_", " by the chat of t_", " by the Planning chat of t_", " by its own run", " by its own chat", " by the quick chat "];
 
-fn board_line(text: &str) -> bool {
+/// A line only the board writes, not an AI's result.
+pub fn board_line(text: &str) -> bool {
     BOARD_LINES.iter().any(|n| text.starts_with(n))
         || (DID.iter().any(|n| text.starts_with(n)) && WHO.iter().any(|w| text.contains(w)))
         || (text.starts_with("Waits for ") && text.contains(" at the latest: "))

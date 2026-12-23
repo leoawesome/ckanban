@@ -205,7 +205,13 @@ pub struct ToolContext {
     pub auto_huddles: Option<bool>,
     pub artifacts: Option<bool>,
     pub recall: Option<String>,
+    /// A schedule made the task.
+    pub scheduled: bool,
 }
+
+/// A schedule's task that ends done doesn't wake its main ticket (`result_wakes_main`), so a fault it only names in its
+/// result would reach nobody.
+const SCHEDULED_FAULT_RULE: &str = "\n- Ending done doesn't tell your main ticket anything. If you find something broken that this run won't fix, or the same step failed again, tell the main ticket once with `chat_ticket`: what is broken, since when, and what you suggest. Look first whether it already knows.";
 
 /// First prompt of a tool ticket (`toolFirstPrompt`).
 pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String {
@@ -235,6 +241,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             if r.folder_copy { FOLDER_COPY_WHERE.to_string() } else { where_rule(t, &r.repo, false, some_text(&r.main_branch).is_none()) },
             "\n",
             tool_rules(r),
+            if ctx.scheduled { SCHEDULED_FAULT_RULE } else { "" },
             "\n- A missing git repository, remote or `gh` is never a reason to stop or report \"blocked\": work with what the folder has.\n- ",
             JOB_RULE,
             " ",
@@ -581,6 +588,19 @@ mod tests {
         let p = tool_first_prompt(&Ticket::default(), &role(None), &ToolContext::default());
         assert_eq!(p.matches(BOARD_RULE.as_str()).count(), 1, "{p}");
         assert!(!p.contains("You never ask the user anything"), "{p}");
+    }
+
+    /// The task's "done" doesn't wake its main ticket (`result_wakes_main`), so its prompt says how to report a fault.
+    #[test]
+    fn only_a_schedules_task_hears_how_to_tell_its_main_ticket_about_a_fault() {
+        let rule = "\n- Ending done doesn't tell your main ticket anything. If you find something broken that this run won't fix, or the same step failed again, tell the main ticket once with `chat_ticket`: what is broken, since when, and what you suggest. Look first whether it already knows.\n";
+        let first = |scheduled| tool_first_prompt(&Ticket::default(), &role(None), &ToolContext { scheduled, ..Default::default() });
+        assert_eq!(first(true).matches(rule).count(), 1, "{}", first(true));
+        assert_eq!(first(true).replacen(rule, "\n", 1), first(false));
+        // A schedule's ticket without a main ticket above it has nobody to tell.
+        let schedule = crate::prompts::types::ScheduleRef { id: "s1".into(), name: Some("Morning".into()), board: "b".into(), quiet: None };
+        let plain = first_run_prompt(&Ticket::default(), &PromptContext { schedule: Some(schedule), ..Default::default() });
+        assert!(plain.contains("created by schedule s1") && !plain.contains("Ending done doesn't tell"), "{plain}");
     }
 
     #[test]

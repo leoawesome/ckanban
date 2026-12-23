@@ -484,11 +484,15 @@ mod merged_pr_tests {
     }
 
     fn board() -> B {
+        board_with(Services::stand_ins())
+    }
+
+    fn board_with(services: Services) -> B {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
         let profile = json!({ "name": "B", "slug": "b", "path": d.path().join("project"), "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
         std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
-        let core = Core::new(d.path(), Services::stand_ins());
+        let core = Core::new(d.path(), services);
         let fam = Families::new(core.tickets.clone(), core.reads.clone());
         let ops = TicketOps { tickets: core.tickets.clone(), families: std::sync::OnceLock::new(), runs: std::sync::OnceLock::new() };
         let _ = ops.families.set(fam.clone());
@@ -560,6 +564,87 @@ mod merged_pr_tests {
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "done");
         assert_eq!(merged_said(&b, &id), 1);
+    }
+
+    /// Every ticket has a run going while the switch is on.
+    struct Going(std::sync::atomic::AtomicBool);
+    impl crate::api::RunControl for Going {
+        fn is_running(&self, _: &str, _: &str) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn running_key(&self, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        fn holds_slot(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn start(&self, _: &str, _: &str) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self, _: &str, _: &str) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn chat(&self, _: &str, _: &str, _: &str) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn active_work(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn busy_boards(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn running_tickets(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_merged_pr_leaves_a_ticket_while_its_ai_works_and_the_replys_end_decides() {
+        for (outcome, ends_in) in [("done", "done"), ("needs_input", "review")] {
+            let going = Arc::new(Going(true.into()));
+            let b = board_with(Services { runs: going.clone(), ..Services::stand_ins() });
+            // The run before this reply ended done: nothing else holds the card.
+            let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1" }));
+            for _ in 0..3 {
+                poll(&b, &id).await;
+            }
+            assert_eq!(status(&b, &id), "review");
+            assert_eq!(merged_said(&b, &id), 1);
+            b.core.tickets.patch("b", &id, json!({ "outcome": outcome, "runEndedAt": ENDED }).as_object().unwrap().clone()).unwrap();
+            going.0.store(false, std::sync::atomic::Ordering::SeqCst);
+            poll(&b, &id).await;
+            assert_eq!(status(&b, &id), ends_in, "the reply ended {outcome}");
+            assert_eq!(merged_said(&b, &id), 1);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_merged_pr_leaves_a_ticket_whose_reply_is_about_to_start() {
+        let b = board();
+        let msg = |state: &str| json!([{ "id": "m1", "text": "Add the column", "at": ENDED, "state": state }]);
+        for (what, about_to_start) in [
+            ("waits for the folder", json!({ "queued": msg("queued"), "slotWait": { "at": ENDED, "from": { "status": "review", "outcome": "done" } } })),
+            ("waits for the board's restart", json!({ "queued": msg("queued") })),
+            ("waits for a resting teammate", json!({ "queued": msg("held") })),
+            ("a reply the restart cut off", json!({ "interrupted": { "at": ENDED, "mode": "refine" } })),
+        ] {
+            let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1" }));
+            b.core.tickets.patch("b", &id, about_to_start.as_object().unwrap().clone()).unwrap();
+            poll(&b, &id).await;
+            poll(&b, &id).await;
+            let t = b.core.tickets.get("b", &id).unwrap();
+            assert_eq!(t.status, "review", "{what}");
+            assert_eq!(t.get("queued"), about_to_start.get("queued"), "{what}");
+            assert_eq!(merged_said(&b, &id), 1, "{what}");
+            // Read and answered: the next poll moves it.
+            b.core.tickets.patch("b", &id, json!({ "queued": [], "slotWait": null, "interrupted": null }).as_object().unwrap().clone()).unwrap();
+            poll(&b, &id).await;
+            assert_eq!(status(&b, &id), "done", "{what}");
+        }
+        // A message that waits for the user to send it again doesn't hold the card.
+        let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "queued": msg("unsent") }));
+        poll(&b, &id).await;
+        assert_eq!(status(&b, &id), "done");
     }
 
     fn moved(b: &B, id: &str, to: &str, by_user: bool) {
