@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { settled, until as wait } from "../../lib/pageWait";
 import type { Profile } from "../../lib/api";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/sample" });
@@ -26,10 +27,6 @@ test.each([[true, true], [true, false], [false, true], [false, false]])("late ch
   }) as unknown as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const wait = async (ready: () => unknown) => {
-    for (let i = 0; i < 80 && !ready(); i++) await Bun.sleep(5);
-    expect(!!ready()).toBe(true);
-  };
   const box = () => host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
   const title = () => host.querySelector(".qc-title")?.textContent;
   try {
@@ -49,7 +46,7 @@ test.each([[true, true], [true, false], [false, true], [false, false]])("late ch
     try { await act(async () => { release(); await Bun.sleep(20); }); }
     finally { Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT"); }
     if (typed) {
-      await Bun.sleep(30);
+      await settled(30);
       expect(title()).toBe("New chat");
       expect(box().value).toBe("Check parcel 505");
       expect(localStorage.getItem("ckanban.chat.sample|teammate:pip")).toBe("");

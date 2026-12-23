@@ -21,7 +21,7 @@ afterEach(async () => {
   if (existsSync(d.home)) chmodSync(d.home, 0o755);
   if (existsSync(file)) chmodSync(file, 0o644);
   await d.stop();
-});
+}, 30_000);
 
 test("a new snippet keeps a copy of a list that can't be read", async () => {
   await d.api("GET", "/api/snippets"); // the starters are in

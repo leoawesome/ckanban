@@ -56,7 +56,7 @@ beforeAll(async () => {
     ).status,
   ).toBe(200);
 }, 60000);
-afterAll(() => d.stop());
+afterAll(() => d.stop(), 30_000);
 
 async function chat() {
   const {

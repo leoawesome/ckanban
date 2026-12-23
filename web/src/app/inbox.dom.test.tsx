@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { settled, until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 window.happyDOM.setInnerWidth(390);
@@ -27,10 +28,6 @@ test("Inbox only claims empty after success and keeps rows on refresh failure", 
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const wait = async (ready: () => unknown) => {
-    for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
-    expect(!!ready()).toBe(true);
-  };
   const tab = () => [...document.querySelectorAll<HTMLButtonElement>(".phone-nav .pn-item")].find((b) => b.getAttribute("aria-label")?.startsWith("Inbox"));
   const retry = () => document.querySelector<HTMLButtonElement>(".inbox-notice button");
   const content = () => document.querySelector(".phone-inbox")?.textContent ?? "";
@@ -93,11 +90,11 @@ test("late Inbox replies cannot replace a newer result or its status", async () 
     inbox.loadInbox();
     inbox.loadInbox();
     replies[2](Response.json([{ title: "Latest", snoozedUntil: "later" }]));
-    for (let i = 0; i < 50 && inbox.inboxState !== "ready"; i++) await Bun.sleep(10);
+    await wait(() => inbox.inboxState === "ready");
     expect(inbox.snoozed[0]?.title).toBe("Latest");
     replies[0](Response.json([]));
     replies[1](new Response("", { status: 503 }));
-    await Bun.sleep(10);
+    await settled(10);
     expect(inbox.inboxState).toBe("ready");
     expect(inbox.snoozed[0]?.title).toBe("Latest");
   } finally {

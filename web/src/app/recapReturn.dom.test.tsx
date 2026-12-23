@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { find as wait, settled, until } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -30,12 +31,6 @@ test.each([
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const wait = async (selector: string) => {
-    for (let i = 0; i < 80 && !document.querySelector(selector); i++) await Bun.sleep(10);
-    const el = document.querySelector<HTMLElement>(selector);
-    expect(el).toBeTruthy();
-    return el!;
-  };
   try {
     root.render(createElement(StrictMode, null, createElement(App)));
     const body = await wait(".recap-body");
@@ -47,12 +42,10 @@ test.each([
     if (switchBoard) {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB" }));
       (await wait("#bs-west")).click();
-      for (let i = 0; i < 80 && location.hash !== "#/west"; i++) await Bun.sleep(10);
-      expect(location.hash).toBe("#/west");
+      await until(() => location.hash === "#/west");
       history.back();
-      for (let i = 0; i < 80 && location.hash !== "#/east"; i++) await Bun.sleep(10);
-      expect(location.hash).toBe("#/east");
-      await Bun.sleep(20);
+      await until(() => location.hash === "#/east");
+      await settled(20);
       expect(document.querySelector(".recap-body") === null).toBe(true);
       return;
     }
@@ -70,7 +63,7 @@ test.each([
     expect(document.activeElement === document.querySelectorAll(".recap-row")[1]).toBe(true);
     expect(location.hash).toBe("#/east");
     (await wait(".recap-foot button")).click();
-    for (let i = 0; i < 80 && (document.querySelector(".recap-body") || history.state?.ckLayers); i++) await Bun.sleep(10);
+    await until(() => !document.querySelector(".recap-body") && !history.state?.ckLayers);
     expect(history.state?.ckLayers).toBeUndefined();
     expect(document.querySelector(".recap-body") === null).toBe(true);
   } finally {

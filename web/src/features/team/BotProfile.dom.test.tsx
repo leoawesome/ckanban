@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
+import { until } from "../../lib/pageWait";
 GlobalRegistrator.register({ width: 390, height: 844 });
 afterAll(() => GlobalRegistrator.unregister());
 const { createRoot } = await import("react-dom/client");
@@ -7,15 +8,6 @@ const { flushSync } = await import("react-dom");
 const { BotEditor, BotProfile } = await import("./BotProfile");
 const { ScheduleRoutines } = await import("./BotRoutines");
 const { BotNavigation } = await import("./botHome");
-
-async function until<T>(read: () => T | null | undefined | false) {
-  for (let i = 0; i < 80; i++) {
-    const result = read();
-    if (result) return result;
-    await Bun.sleep(5);
-  }
-  throw Error(document.body.innerText);
-}
 
 test("a new teammate looks around unless that is switched off", async () => {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -147,8 +139,10 @@ test("home retry sends only the saved token and replaces the incomplete status",
   const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
   try {
     root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>);
-    (await until(() => button("Chat"))).click();
-    (await until(() => button("Retry last question with Claude"))).click();
+    // Chat is there but off until the profile is read: a click before that does nothing.
+    const usable = (label: string) => until(() => [button(label)].find((b) => b && !b.disabled), undefined, `the button ${label}, switched on`);
+    (await usable("Chat")).click();
+    (await usable("Retry last question with Claude")).click();
     await until(() => document.body.innerText.includes("Finished reply"));
     expect(requests).toEqual([{ retry: "attempt" }]);
     expect(document.body.innerText.match(/Original question/g)).toHaveLength(1);

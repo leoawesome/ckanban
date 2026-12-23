@@ -43,7 +43,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await d?.stop();
   rmSync(root, { recursive: true, force: true });
-});
+}, 30_000);
 
 for (const [id, child, state] of cases) {
   test(`Resume ${id} leaves the ${state} plan alone`, async () => {

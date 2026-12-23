@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -10,10 +11,6 @@ const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
 const get = (selector: string) => document.querySelector<HTMLElement>(selector);
-async function wait(ready: () => boolean) {
-  for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
-  expect(ready()).toBe(true);
-}
 
 for (const pending of [false, true]) test("Back under New ticket preserves " + (pending ? "a pending save and recovery" : "the draft"), async () => {
   history.replaceState(null, "", "#/east");

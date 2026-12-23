@@ -8,5 +8,5 @@ Plain helpers with no React components that several features use: the API client
 `plan.ts`: the shared plan % formatter (`planPct`), the dollar formatter for where dollars remain (`dollars`), `planOf` (one window from a `PlanUsed`) and `usdToPlanPct` (a dollar limit as plan %); the plan types are in `api/types/usage.ts`.
 `handleName.ts`: a teammate's or squad's handle in words when no name was typed ("qa-lead" is "QA lead"); the server's twin is `rust/board/crates/base/src/team/names.rs`.
 `aiGaps.ts`: what a ticket's AI can't do, in plain words: one reason per missing capability (the greyed Fork, Rewind and / rows say it) and the line at the top of a non-Claude chat.
-`pageWait.ts`: for tests only: wait for something to appear (`until`) or for the page to finish drawing (`settled`), instead of a fixed sleep a busy Mac overruns.
+`pageWait.ts`: for tests only: wait for something to appear (`until`, or `find` for a selector) or for the page to finish drawing (`settled`), instead of a fixed sleep a busy Mac overruns.
 A helper only one feature uses lives in that feature's folder.

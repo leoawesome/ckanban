@@ -48,7 +48,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
   await d?.stop();
-});
+}, 30_000);
 
 const file = (id: string) => join(d.home, "profiles", SLUG, "tickets", id, "ticket.md");
 const meta = (id: string) => parseTicketFile(readFileSync(file(id), "utf8")).meta;

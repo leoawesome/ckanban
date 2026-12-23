@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { until as wait } from "../../lib/pageWait";
 import type { Profile } from "../../lib/api";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/sample" });
@@ -44,10 +45,6 @@ test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing 
   }) as unknown as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const wait = async (ready: () => unknown) => {
-    for (let i = 0; i < 80 && !ready(); i++) await Bun.sleep(5);
-    expect(!!ready()).toBe(true);
-  };
   const box = () => host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
   const type = (value: string) => {
     box().focus();

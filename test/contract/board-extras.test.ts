@@ -83,7 +83,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
   await d?.stop();
-});
+}, 30_000);
 
 const rules = () => readFileSync(join(d.home, "profiles", SLUG, "learned-rules.md"), "utf8");
 const pile = () => JSON.parse(readFileSync(join(d.home, "learned", "pile.json"), "utf8"));

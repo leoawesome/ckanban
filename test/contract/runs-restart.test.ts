@@ -68,6 +68,8 @@ async function quietBoard(): Promise<void> {
   mkdirSync(qDir);
   expect((await d.api("POST", "/api/profiles", { name: QB, path: qDir })).status).toBe(201);
   anchors.set(QB, await startedFeature(d, QB));
+  // An anchor shows as settled a moment before the board is done with its run's end, which a restart still counts.
+  await until(async () => (await d.api("GET", "/api/restart")).data.waiting === 0, WAIT, "the anchors' runs to end (waiting 0)");
 }
 const NO_RESTART = { pending: false, waiting: expect.any(Number), mode: null, since: null, holdAt: null };
 const USER_ONLY = "Restart now is for the user only, from the board in a browser: a board run, a check script or another program can't do it. Ask the user to do it in the board.";

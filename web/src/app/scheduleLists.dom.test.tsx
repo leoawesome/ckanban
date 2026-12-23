@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { settled, until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 window.happyDOM.setInnerWidth(390);
@@ -40,10 +41,6 @@ test("schedule reads retry independently and ignore superseded board visits", as
   const visit = (slug: string) => root.render(createElement(Board, { slug }));
   const retry = (name: string) => document.querySelector<HTMLButtonElement>(`[aria-label="Retry ${name}"]`);
   const content = () => document.body.textContent ?? "";
-  const wait = async (ready: () => unknown) => {
-    for (let i = 0; i < 80 && !ready(); i++) await Bun.sleep(10);
-    if (!ready()) throw Error(content().slice(0, 500));
-  };
   try {
     visit("east");
     await wait(() => replies.length === 2);
@@ -86,7 +83,7 @@ test("schedule reads retry independently and ignore superseded board visits", as
     replies[13]([]);
     await wait(() => content().includes("No recurring schedules"));
     for (const reply of replies.slice(6, 12)) reply();
-    await Bun.sleep(20);
+    await settled(20);
     expect(document.querySelector(".load-banner")).toBeNull();
     expect(content()).toContain("Nothing scheduled");
 

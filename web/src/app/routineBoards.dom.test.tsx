@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { until } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -26,10 +27,6 @@ test("Schedules: a board pick stays on the page and tab; All boards ends when th
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const until = async (ready: () => unknown) => {
-    for (let i = 0; i < 150 && !ready(); i++) await Bun.sleep(10);
-    if (!ready()) throw Error(`${ready}: ${document.body.textContent?.slice(0, 500)}`);
-  };
   const shown = () => document.querySelector(".profile-select .select-value")?.textContent;
   const list = () => [...document.querySelectorAll(".routine-item strong")].map(e => e.textContent).join();
   const tab = () => document.querySelector('.routine-page .segmented [aria-pressed="true"]')?.textContent;

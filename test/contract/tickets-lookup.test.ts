@@ -37,7 +37,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await d?.stop();
-});
+}, 30_000);
 
 const lookup = (body: unknown) => d.api("POST", "/api/tickets/lookup", body);
 

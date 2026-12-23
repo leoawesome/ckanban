@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { settled, until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -10,10 +11,6 @@ const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
 const get = (selector: string) => document.querySelector<HTMLElement>(selector);
-async function wait(ready: () => boolean) {
-  for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
-  expect(ready()).toBe(true);
-}
 
 const name = () => get(".jn-name") as HTMLInputElement;
 const type = (field: HTMLInputElement, value: string) => {
@@ -181,7 +178,7 @@ for (const first of [false, true]) for (const back of [false, true]) for (const 
       const before = count();
       finish(ok);
       if (!first && ok) await wait(() => writes.includes("POST /api/profiles/east/teammates/default"));
-      await Bun.sleep(40);
+      await settled(40);
       expect(current.isConnected && name() === current && current.value === "Later").toBe(true);
       expect(count()).toBe(before);
       expect(prompts.length).toBe(1);

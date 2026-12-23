@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { find, settled, until } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -12,7 +13,7 @@ const { App } = await import("./App");
 /** Opens the top bar's ⋯ menu and picks an item (Connections, Snippets and the rest live there on computers). */
 async function menuPick(label: string) {
   document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
-  for (let i = 0; i < 100 && ![...document.querySelectorAll(".menu-item")].some((b) => b.textContent?.includes(label)); i++) await Bun.sleep(10);
+  await until(() => [...document.querySelectorAll(".menu-item")].some((b) => b.textContent?.includes(label)), undefined, `the menu item ${label}`);
   [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === label)!.click();
 }
 
@@ -32,10 +33,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const wait = async (ready: () => boolean) => {
-    for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
-    expect(ready()).toBe(true);
-  };
+  const wait = until;
   const has = (s: string) => document.body.textContent!.includes(s);
   const retry = () => document.querySelector<HTMLButtonElement>('button[aria-label="Retry Done search"]');
   try {
@@ -52,7 +50,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     type("Quartz");
     await wait(() => requests.length === 1);
     requests[0].reply(new Response("", { status: 503 }));
-    await Bun.sleep(30);
+    await settled(30);
     expect(has("No matching tickets")).toBe(false);
     expect(has("0 of 1")).toBe(false);
     expect(has("Couldn’t search Done")).toBe(true);
@@ -80,7 +78,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     type("");
     await wait(() => !has("Searching Done"));
     requests[4].reply(new Response("", { status: 503 }));
-    await Bun.sleep(30);
+    await settled(30);
     expect(retry()).toBeNull();
 
     type("Quartz");
@@ -92,7 +90,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     requests[6].reply(page([]));
     await wait(() => has("No matching tickets"));
     requests[5].reply(page([quartz]));
-    await Bun.sleep(30);
+    await settled(30);
     expect(has("Quartz finished")).toBe(false);
     expect(has("No matching tickets")).toBe(true);
     document.querySelector<HTMLButtonElement>('[aria-label="Schedules"]')!.click();
@@ -136,10 +134,10 @@ test("Connections stays available before the first board is created", async () =
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     root.render(createElement(App));
-    for (let i = 0; i < 100 && !document.body.textContent?.includes("No boards yet"); i++) await Bun.sleep(10);
+    await until(() => document.body.textContent?.includes("No boards yet"));
     expect(document.body.textContent).toContain("No boards yet");
     await menuPick("Connections");
-    await Bun.sleep(20);
+    await settled(20);
     expect(!!document.querySelector(".app-col .cx-modal")).toBe(true);
   } finally {
     root.unmount();
@@ -159,12 +157,6 @@ test("phone chat Back keeps the current routine and list position", async () => 
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const find = async (selector: string) => {
-    for (let i = 0; i < 100 && !document.querySelector(selector); i++) await Bun.sleep(10);
-    const el = document.querySelector<HTMLElement>(selector);
-    if (!el) throw Error(selector);
-    return el;
-  };
   try {
     root.render(createElement(App));
     (await find('[aria-label="Schedules"]')).click();
@@ -175,8 +167,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
     // The faces float over the board only: from Schedules a chat opens from the top bar search.
     (await find('[aria-label="Search tickets and actions"]')).click();
     const chat = () => [...document.querySelectorAll<HTMLElement>(".cmdbar [role=option]")].find((b) => b.textContent?.startsWith("Chat with "));
-    for (let i = 0; i < 100 && !chat(); i++) await Bun.sleep(10);
-    chat()!.click();
+    (await until(chat, undefined, "a Chat with row in the command bar")).click();
     (await find('.ask-route [aria-label="Back to Schedules"]')).click();
     await find(".app:not(.ask-route)");
     expect(document.querySelector(".routine-list")?.scrollTop).toBe(250);
@@ -198,15 +189,8 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const find = async (selector: string) => {
-    for (let i = 0; i < 100 && !document.querySelector(selector); i++) await Bun.sleep(10);
-    const el = document.querySelector<HTMLElement>(selector);
-    if (!el) throw Error(selector);
-    return el;
-  };
   const gone = async (selector: string) => {
-    for (let i = 0; i < 100 && document.querySelector(selector); i++) await Bun.sleep(10);
-    expect(document.querySelector(selector)).toBeNull();
+    await until(() => !document.querySelector(selector), undefined, `${selector} to go`);
   };
   try {
     window.happyDOM.setInnerWidth(390);
@@ -242,12 +226,6 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const find = async (selector: string) => {
-    for (let i = 0; i < 100 && !document.querySelector(selector); i++) await Bun.sleep(10);
-    const el = document.querySelector<HTMLElement>(selector);
-    if (!el) throw Error(selector);
-    return el;
-  };
   try {
     root.render(createElement(App));
     expect((await find('.dock [aria-label="Schedules, 1 schedule had an error on the last run"] .dock-badge')).textContent).toBe("1");

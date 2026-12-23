@@ -10,7 +10,7 @@ let d: Daemon;
 beforeAll(async () => {
   d = await startDaemon({ before: ({ home }) => writeRemoteJson(home, true) });
 });
-afterAll(async () => { await d?.stop(); });
+afterAll(async () => { await d?.stop(); }, 30_000);
 
 const local = (path: string, init: RequestInit = {}) => fetch(`${d.url}${path}`, init);
 

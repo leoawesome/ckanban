@@ -21,7 +21,7 @@ beforeAll(async () => {
     expect((await d.api("POST", "/api/profiles", { name, path })).status).toBe(201);
   }
 }, 60000);
-afterAll(async () => { await d?.stop(); });
+afterAll(async () => { await d?.stop(); }, 30_000);
 
 test("old browser tabs cannot rename, update, change or clear a face", async () => {
   await add("oldtab");

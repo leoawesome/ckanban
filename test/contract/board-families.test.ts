@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile, readJsonl, notWorking } from "./files";
+import { Scripts, scriptDir } from "./runs";
 import { schemaProblems } from "./schema";
 
 let d: Daemon;
@@ -20,10 +21,11 @@ const CALL_MARK = "CONTRACT-MAKE-THE-PLAN";
 const dir = mkdtempSync(join(tmpdir(), "ck-contract-families-"));
 const calls = join(dir, "calls.json");
 const out = join(dir, "call-out.jsonl");
+const scripts = new Scripts(scriptDir(dir));
 
 beforeAll(async () => {
   writeFileSync(calls, "[]");
-  d = await startDaemon({ env: { FAKE_CALLS_FILE: calls, FAKE_CALL_OUT: out, FAKE_CALL_MATCH: CALL_MARK } });
+  d = await startDaemon({ env: { FAKE_CALLS_FILE: calls, FAKE_CALL_OUT: out, FAKE_CALL_MATCH: CALL_MARK, FAKE_SCRIPT_DIR: scripts.dir } });
   expect((await d.api("POST", "/api/profiles", { name: "Families", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -56,14 +58,18 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
   beforeAll(async () => {
     main = await newTicket("The feature", { body: `Split it in two steps. ${CALL_MARK}`, mode: "auto" });
     const run = { "x-ckanban-run": `${SLUG}/${main.id}` };
+    // A's run ends only once B is there, so B always finds A unfinished and waits for it.
+    const gate = scripts.gate("a");
+    const held = scripts.set("a", [{ waitFile: gate.file }]);
     writeFileSync(calls, JSON.stringify([
-      { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step A", body: "do a", planKey: "a" } },
+      { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step A", body: `do a ${held}`, planKey: "a" } },
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step B", body: "do b", planKey: "b", dependsOn: ["a"] } },
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step C", body: "x", dependsOn: ["no-such-step"] } },
     ]));
     const sent = await d.api("PATCH", `${P}/tickets/${main.id}`, { status: "ready" });
     expect(sent.status).toBe(200);
     await until(() => readJsonl(out).length >= 3, 30_000, "the main ticket's run to make its calls");
+    gate.release();
     family = await until(async () => {
       const rows = (await d.api("GET", `${P}/tickets/${main.id}/family`)).data;
       return rows.length === 3 && rows.slice(1).every((r: any) => r.status === "done") ? rows : null;

@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
+import { settled, until as wait } from "../../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
@@ -7,11 +8,6 @@ afterAll(() => GlobalRegistrator.unregister());
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { NotificationsDialog } = await import("./NotificationsDialog");
-
-async function wait(ready: () => boolean) {
-  for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
-  expect(ready()).toBe(true);
-}
 
 function fixture() {
   const original = globalThis.fetch;
@@ -55,7 +51,7 @@ test("a late save or load cannot erase a newer preference or undo a write", asyn
     await wait(() => !!button("Remove"));
     expect(input().value).toBe("Second");
     requests[0].reply();
-    await Bun.sleep(20);
+    await settled(20);
     button("Remove").click();
     expect(requests.map(r => [r.method, r.path, r.body ?? null])).toEqual([
       ["GET", "/api/helper/feedback", null],

@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
+import { until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -17,10 +18,6 @@ test("incomplete searches keep partial answers and retry only failed sources", a
   })) as unknown as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const wait = async (ready: () => boolean) => {
-    for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
-    expect(ready()).toBe(true);
-  };
   const search = (value: string) => {
     const input = host.querySelector("input")!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -107,16 +104,16 @@ test("all three failures have separate controls and retrying open tickets keeps 
   try {
     root.render(createElement(CommandBar, { profiles: [], current: "east", tickets: [], needYou: new Map(), actions: [],
       onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
-    for (let i = 0; i < 100 && !host.querySelector(".btn"); i++) await Bun.sleep(10);
+    await wait(() => host.querySelector(".btn"));
     const input = host.querySelector("input")!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Jasper");
     input.dispatchEvent(new Event("input", { bubbles: true }));
     const retries = () => host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Retry"]');
-    for (let i = 0; i < 100 && retries().length < 3; i++) await Bun.sleep(10);
+    await wait(() => retries().length >= 3);
     expect(retries().length).toBe(3);
     expect(host.textContent).not.toContain("Nothing matches");
     retries()[0].click();
-    for (let i = 0; i < 100 && !host.textContent.includes("Jasper draft"); i++) await Bun.sleep(10);
+    await wait(() => host.textContent.includes("Jasper draft"));
     expect(host.textContent).toContain("Jasper draft");
     expect(input.value).toBe("Jasper");
     expect(retries().length).toBe(2);

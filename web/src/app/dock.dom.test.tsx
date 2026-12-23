@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { find as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -21,10 +22,6 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const get = (s: string) => document.querySelector<HTMLElement>(s);
-  async function wait(s: string) {
-    for (let i = 0; i < 150 && !get(s); i++) await Bun.sleep(10);
-    expect(get(s)).toBeTruthy();
-  }
   try {
     root.render(createElement(App));
     await wait(".dock-board .dock-badge");

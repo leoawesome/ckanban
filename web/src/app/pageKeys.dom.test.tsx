@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, beforeEach, afterEach, expect, mock, test } from "bun:test";
+import { settled, until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -10,10 +11,6 @@ const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
 const get = (s: string) => document.querySelector<HTMLElement>(s);
-async function wait(ready: () => unknown) {
-  for (let i = 0; i < 200 && !ready(); i++) await Bun.sleep(10);
-  expect(!!ready()).toBe(true);
-}
 /** A key press where the keyboard is (or in `on`), as the browser sends it. */
 const press = (key: string, init: KeyboardEventInit = {}, on: Element = document.activeElement ?? document.body) => {
   const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
@@ -108,7 +105,7 @@ test("another key, G again, Esc or a click outside only closes the Go to list", 
     await wait(list);
     press(key);
     await wait(() => !list());
-    await Bun.sleep(20);
+    await settled(20);
     expect(get(".overlay")).toBeNull();
     expect(current()).toBe("Board");
   }
@@ -130,14 +127,14 @@ test("the new keys stay quiet while typing, composing or with a modifier held", 
   const box = get("[aria-keyshortcuts='/']")!;
   for (const key of ["g", "v", "a", ".", "/", "N"]) expect(press(key, { shiftKey: key === "N" }, box).defaultPrevented).toBe(false);
   for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { isComposing: true }]) for (const key of ["g", "v"]) press(key, held, document.body);
-  await Bun.sleep(20);
+  await settled(20);
   expect(list()).toBeNull();
   expect(get(".silver-results")).toBeNull();
   expect(get(".overlay")).toBeNull();
 });
 
 test("a page opened again from Alerts over it can be left for another page", async () => {
-  const go = async (key: string, ready: () => unknown) => { press("g"); press(key); await wait(ready); await Bun.sleep(30); };
+  const go = async (key: string, ready: () => unknown) => { press("g"); press(key); await wait(ready); await settled(30); };
   const alerts = () => get("header strong")?.textContent === "Alerts";
   await go("m", () => current() === "Memory");
   await go("l", alerts);

@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
+import { settled } from "../../lib/pageWait";
 
 GlobalRegistrator.register({ width: 390, height: 844 });
 afterAll(() => GlobalRegistrator.unregister());
@@ -8,7 +9,7 @@ const { Toaster, undoLatest } = await import("../../components/toast");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 
-const settle = async () => { await Bun.sleep(20); };
+const settle = () => settled(20);
 type Answer = (url: string, method: string, body: any) => unknown;
 const USER = { kind: "user", by: "you", ticket: null, huddle: null };
 const rule = (id: string, text: string, over = {}) => ({ id, kind: "rule", text, scope: "board", source: USER, date: "2026-12-17", withUser: false, ...over });

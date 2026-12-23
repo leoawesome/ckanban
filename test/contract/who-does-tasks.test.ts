@@ -468,7 +468,7 @@ describe("saved choices", () => {
   afterAll(async () => {
     await w?.d.stop();
     rmSync(root, { recursive: true, force: true });
-  });
+  }, 30_000);
   const save = (shared: boolean, taskModels: object | null, expectedTaskModels?: object | null, slug = "plain") => {
     const patch = { taskModels, expectedTaskModels };
     return w.d.api("PATCH", w.P(slug), shared ? { teamDefaults: patch } : patch);
