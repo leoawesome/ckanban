@@ -44,6 +44,20 @@
       "description": "A run's tool time so far, by kind in ms (device, build, tests, browser, helpers, shell, other; overlapping calls count once), and the call on now since when; kept by the run loop from its live events.",
       "properties": { "run": { "type": ["string", "null"] }, "ms": { "$ref": "#/$defs/obj" }, "open": { "$ref": "#/$defs/nullableObj" } }
     },
+    "finishTime": {
+      "type": ["object", "null"],
+      "description": "While a ticket's first work run goes: its group (kind) and start (from), and with at least 10 past runs of that group when it is probably over: by (3 in 4 were), late (9 in 10 were), guess (the new time once it is late), usual (builds and tests, ms). noted: when its late note was written. Kept over a restart, gone with the run's end.",
+      "properties": {
+        "kind": { "type": "string" },
+        "from": { "type": "string", "format": "date-time" },
+        "by": { "type": "string", "format": "date-time" },
+        "late": { "type": "string", "format": "date-time" },
+        "guess": { "type": "string", "format": "date-time" },
+        "usual": { "$ref": "#/$defs/obj" },
+        "noted": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "from"]
+    },
     "runPlanHistory": { "type": "array", "maxItems": 10, "description": "Earlier runs' lists, newest first.", "items": { "type": "object" } },
     "lastRunAt": { "type": ["string", "null"] },
     "runCount": { "type": "integer", "minimum": 0 },
@@ -129,7 +143,7 @@
     "tool": { "type": "boolean" },
     "showOnBoard": { "type": ["boolean", "null"] },
     "results": { "type": "array", "items": { "$ref": "#/$defs/obj" } },
-    "boardNotes": { "type": "array", "items": { "$ref": "#/$defs/obj" } },
+    "boardNotes": { "type": "array", "description": "The board's own lines in this chat, {at, ticketId, text}, the last 30; a closed huddle's has huddleId and file, a late run's has late (that run's start) and guess (the new time, or null).", "items": { "$ref": "#/$defs/obj" } },
     "mergeFails": { "type": "number" },
     "merged": { "type": ["string", "null"] },
     "startSha": { "type": ["string", "null"] },

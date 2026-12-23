@@ -40,6 +40,7 @@ import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
 import { CarrySheet } from "../ticket/CarrySheet";
 import { CardByline, CardDeskLine } from "./CardDeskLine";
 import { cardDesk, deskWho } from "../ticket/deskView";
+import { timeBar } from "./finishTime";
 
 /**
  * The card's 📌 button: Pin to top, or Unpin on a pinned card. Desktop shows it on hover and focus (always on a pinned
@@ -272,9 +273,11 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // The shared 30s ticker only for a card with something to time: its "Your turn" pulse, or a "5m ago" under a day old.
   // Older ones read "3d ago" and change at most once a day: the shared hourly ticker keeps them moving.
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);
-  const now = useNow(att || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
+  const timed = working && !!(ticket.finishTime?.by || fc?.finish);
+  const now = useNow(att || timed || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
   // The desk: who sits here, one word, the count of its steps (a main ticket's tasks while it has none of its own).
   const desk = cardDesk(ticket, ai, { now, works: !ownWorking && familyWorks && !att ? (fc?.line ? familyLineText(fc.line, fc) : "its tasks work") : null, tasks: fc ? taskCount(fc) : null });
+  const bar = timed ? timeBar(ticket, Date.now(), !!att) : null;
   const [picking, setPicking] = useState(false);
   // What the last run says now behaves differently (or a warning that it named nothing), under its last message.
   // Changes the runs left alone because the ticket didn't ask for them: "N ideas", each one tap from a Backlog ticket.
@@ -424,7 +427,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         </div>
       ) : note && !att ? <div className="card-note" title={note.text}>{note.text}</div> : null)}
 
-      {deskShown && <CardDeskLine ticketId={ticket.id} desk={rowDesk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
+      {deskShown && <CardDeskLine ticketId={ticket.id} desk={rowDesk} ai={ai} bar={bar} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
       {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || (!done && followUp) || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>

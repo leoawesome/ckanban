@@ -503,7 +503,8 @@ once the ticket writes, families and R6's `landing::Git` exist.
   the card line; then the result: questions, blocked, done, stall restart, usage limit, a passing API
   error retried once, a lost session started over once). `prompt.rs`: roles, `chatArgs`, `chatEnv`, `runBrowsers`,
   feature and status notes, fresh prompts and fresh chats.
-- `queue.rs` (steer, delivered, held, send/edit/discard, a repeated form answer, the Planning interview), `slots.rs`
+- `queue.rs` (steer, delivered, held, send/edit/discard, a repeated form answer, the Planning interview), `finish_time.rs` (when a first run is
+  probably over, from the last 40 like it, and the one chat note when it runs late), `slots.rs`
   (running, holds a slot, `dispatch`, the folder wait, stopping a workflow), `limits.rs` (stall actions, caps, usage
   limits and the automatic continue), `followups.rs`, `recovery.rs` (Stop, a main ticket's family Stop, shutdown, the
   restart gate, `recover`, fresh session, fresh chat, take over, link a session, the status nudge), `ask.rs`,

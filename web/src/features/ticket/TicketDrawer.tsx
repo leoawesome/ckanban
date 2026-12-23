@@ -15,6 +15,9 @@ import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
 import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
+import { timeBar, timeText } from "../board/finishTime";
+import { TimeBar, TimeWords } from "../board/TimeBar";
+import { useNow } from "../../hooks/useNow";
 import { TicketJobChip } from "../schedules/Jobs";
 import { limitLabel } from "../usage/limitText";
 import { planLive } from "../board/runPlan";
@@ -379,6 +382,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const headerRequest = need?.found === null && (!att || att.kind === "review")
     ? { kind: "questions", label: "Needs your answer" } : att;
   const ps = phoneStatus(ticket, finish, headerRequest, activeTasks);
+  // When it is probably finished: the header's bottom edge and the words beside its status. What needs the user wins.
+  useNow(!!(ticket.finishTime?.by || ticket.familyCard?.finish));
+  const timed = timeBar(ticket, Date.now(), resume || !!finish || !!questionLink || (!!headerRequest && headerRequest.kind !== "review"));
   const bodyRef = useRef<HTMLDivElement>(null);
   const side = useSidebarWidth(bodyRef);
   const headerTitle = useRef<HTMLButtonElement>(null);
@@ -924,13 +930,13 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
       <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
         aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
-      {phoneStatusRow(ps, !!questionLink) && <span className="pw-status">
+      {phoneStatusRow(ps, !!questionLink, !!timed) && <span className="pw-status">
         {questionLink ? <>{phoneDot}{questionLink}</> : (
           <button type="button" className="pw-details" onClick={() => setSheet("open")} aria-haspopup="dialog"
-            aria-label={`${resume ? activity : `${colLabel}, ${activity}`}. Ticket details`}>
+            aria-label={`${resume ? activity : `${colLabel}, ${activity}`}${timed ? `, ${timeText(timed)}` : ""}. Ticket details`}>
             {phoneDot}
-            <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}</span>
-            <ChevronDownIcon size={12} aria-hidden />
+            <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}{timed && ps.own && ticket.runStartedAt && <Elapsed since={ticket.runStartedAt} />}</span>
+            {timed ? <span className="pw-time"><TimeWords bar={timed} /> <ChevronDownIcon size={12} aria-hidden /></span> : <ChevronDownIcon size={12} aria-hidden />}
           </button>
         )}
       </span>}
@@ -1054,6 +1060,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                     </span>
                   )}
                   {!ps.count && !resume && !finish && !headerRequest && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
+                  {timed && <TimeWords bar={timed} />}
                   {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
@@ -1089,6 +1096,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             {resume && <button className="btn primary" disabled={pending || stopping}
               title={`Resume (${MOD}⇧Enter)`} onClick={changeRun}>Resume</button>}
           </div>
+          {timed && <TimeBar bar={timed} head />}
         </header>
 
         <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} hideFormPrompt={!!questionLabel || !!formClosed} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}

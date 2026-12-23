@@ -74,9 +74,10 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
 }
 
 /** Whether the phone header shows its status row under the title. Not while the ticket's own run replies or runs: the
- *  chat already shows it working. An open question's "Your turn" link always shows. */
-export function phoneStatusRow(ps: PhoneStatus, question: boolean): boolean {
-  return question || !ps.own;
+ *  chat already shows it working, unless the row can say when it will be done (`timed`). An open question's "Your turn"
+ *  link always shows. */
+export function phoneStatusRow(ps: PhoneStatus, question: boolean, timed = false): boolean {
+  return question || !ps.own || timed;
 }
 
 /** "Answer 2 questions" as the reason after "Your turn ·": lower case first, and Review in plain words. A reply's

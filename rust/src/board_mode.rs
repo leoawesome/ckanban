@@ -790,6 +790,12 @@ fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, 
     every("limit-watcher", tick_ms.unwrap_or(30_000), Arc::new(move || r.limit_tick()));
     let r = runs.clone();
     every("followups", tick_ms.unwrap_or(30_000), Arc::new(move || r.follow_up_tick()));
+    // First runs past their late point get their one note.
+    let r = runs.clone();
+    every("late-runs", tick_ms.unwrap_or(30_000), Arc::new(move || r.late_runs_tick()));
+    // How long past first runs took, from the saved tickets: once per board, in the background.
+    let r = runs.clone();
+    tokio::task::spawn_blocking(move || r.fill_run_times());
     let minutes = std::fs::read_to_string(root.join("config.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())

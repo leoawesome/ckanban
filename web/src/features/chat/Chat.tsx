@@ -62,6 +62,7 @@ import { RunUndoCard, useRunUndo } from "./RunUndoCard";
 import { byIdOf, familyOf, hiddenTool, withYouTool } from "../family/family";
 import { type StepInfo, type StepMsg, useStepMessages } from "../ticket/StepMessages";
 import { QuestionText } from "../ticket/QuestionText";
+import { LateNote } from "./LateNote";
 import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../ticket/TaskSheet";
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
@@ -1022,7 +1023,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       onSend={(text) => void send(text, { draft: false })} onOpenOutput={onOpenOutput ? (n) => onOpenOutput(n) : undefined} />
   ));
   // A step's messages in a row form one labelled block.
-  type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
+  type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string; late?: string; guess?: string | null };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
   const sideItems: (Note | { kind: "msg"; at: string; m: StepMsg })[] = [
     // The meeting's answer card says what the board's line about it says.
@@ -1054,6 +1055,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The task's chat itself opens in the side sheet.
   const sideView = (i: number) => sideAt.get(i)?.map((x) => {
     if (x.kind === "note") {
+      if (x.late) return <LateNote key={`note-${x.ticketId}-${x.at}`} note={x} />;
       // A closed huddle's line opens its summary in Outputs.
       const file = x.file;
       return <div key={`note-${x.ticketId}-${x.at}`} className="chat-note board-note"><QuestionText as="span" text={shortNote(x.text, tickets.find((t) => t.id === x.ticketId)?.title)} />

@@ -153,7 +153,7 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
       {...listeners}
       aria-roledescription="card"
       aria-labelledby={`${a11y}-title`}
-      aria-describedby={[`${a11y}-turn`, `${a11y}-line`, `${a11y}-meta`, attributes["aria-describedby"]].join(" ")}
+      aria-describedby={[`${a11y}-turn`, `${a11y}-turn-time`, `${a11y}-line`, `${a11y}-meta`, attributes["aria-describedby"]].join(" ")}
       data-ticket={ticket.id}
       onKeyDown={(e) => {
         if (e.key === "Enter" && e.target === e.currentTarget) {

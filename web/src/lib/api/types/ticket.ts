@@ -261,8 +261,8 @@ export interface Ticket {
   /** Tool tickets' results, shown in this chat as cards. */
   results?: ResultCard[];
   /** Grey board notes in this chat (a "with you" step started waiting; a huddle closed, with `file`: its summary in the
-   * outputs); they never wake Claude by themselves. */
-  boardNotes?: { at: string; ticketId: string; text: string; huddleId?: string; file?: string }[];
+   * outputs; `late`: a run takes longer than usual, with the new `guess`); they never wake Claude by themselves. */
+  boardNotes?: { at: string; ticketId: string; text: string; huddleId?: string; file?: string; late?: string; guess?: string | null }[];
   /** A main ticket: its tool tickets working now (the card shows In progress meanwhile). */
   familyWorking?: number;
   /** A main ticket: its steps (tool tickets) running now; a card in Done or Backlog shows In progress meanwhile. */
@@ -344,6 +344,8 @@ export interface Ticket {
   interrupted?: { at: string; partial?: string; held?: boolean } | null;
   /** A chat reply waiting for the folder (another ticket edits it in place): shown queued in In Progress. */
   slotWait?: { at: string; from: { status: Status; outcome: Outcome } } | null;
+  /** Its first run's start and, with enough past runs of its kind, when it is probably over (`features/board/finishTime.ts`). */
+  finishTime?: { kind: string; from: string; by?: string; late?: string; guess?: string } | null;
   /** The run has sent no output for the board's stall time: Stop, Keep waiting or Restart. */
   stalled?: { at: string; minutes: number } | null;
   /** Set with outcome "limit": when it resets and whether the board sends "continue" then. */
@@ -584,6 +586,8 @@ export interface FamilyCardInfo {
   waiting: { id: string; label: string; attention: string; since: string } | null;
   /** "With you" steps waiting for the user's answer in this chat, oldest first. */
   needsYou?: { id: string; label: string; attention: string; since: string }[];
+  /** The times of the tasks running now; missing: none runs, or one of them has no time. */
+  finish?: { id: string; from: string; by: string; late: string; guess: string }[];
   /** Its sub-features (main tickets linked under it), oldest first; working: it or anything under it works. Missing from an older server. */
   subFeatures?: { id: string; title: string; working: boolean }[];
   /** How many sub-features are working now: "· 1 sub-feature running". Counted once each in working. */

@@ -97,6 +97,8 @@ pub mod formats {
     pub const WAITS: Format = f(Layout::Indent(1), true, FixedTmp, false);
     pub const HELPER_STATE: Format = f(Layout::Indent(1), true, Atomic, false);
     // Caches
+    /// `profiles/<slug>/run-times.json`: how long the board's last first runs took, by kind of work.
+    pub const RUN_TIMES: Format = f(COMPACT, true, Atomic, false);
     pub const SESSION_SUMMARIES: Format = f(COMPACT, false, Atomic, false);
     pub const USAGE_LAST: Format = f(COMPACT, false, Atomic, false);
     pub const MCP_SEEN: Format = f(COMPACT, false, Plain, false);

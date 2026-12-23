@@ -1015,8 +1015,12 @@ impl RunLoop {
                 && !down
                 && !again
             {
-                if ["runStartedAt", "interrupted", "waitingOn", "stalled", "followUpRun"].iter().any(|k| now.is(k)) {
-                    me.patch_quiet(&r.slug, &r.id, obj(json!({ "runStartedAt": null, "interrupted": null, "waitingOn": null, "stalled": null, "followUpRun": null })));
+                if ["runStartedAt", "interrupted", "waitingOn", "stalled", "followUpRun", "finishTime"].iter().any(|k| now.is(k)) {
+                    let mut over = obj(json!({ "runStartedAt": null, "interrupted": null, "waitingOn": null, "stalled": null, "followUpRun": null }));
+                    if now.is("finishTime") {
+                        over.insert("finishTime".into(), Value::Null);
+                    }
+                    me.patch_quiet(&r.slug, &r.id, over);
                 } else {
                     me.tickets.emit(&r.slug, &now);
                 }
@@ -1238,6 +1242,13 @@ impl RunLoop {
         {
             p.extend(self.conversation_mark(slug, t));
         }
+        // When it will probably be finished: a first work run only (`finish_time.rs`).
+        if let Some(t) = &t {
+            let finish = self.finish_time(slug, t, chat.as_ref(), self.now());
+            if !finish.is_null() || t.is("finishTime") {
+                p.insert("finishTime".into(), finish);
+            }
+        }
         // A message starts it: the ticket no longer waits for the online copy by itself.
         if chat.as_ref().is_some_and(|c| !c.quiet)
             && let Some(t) = &t
@@ -1260,6 +1271,10 @@ impl RunLoop {
         Box::pin(async move {
             let started_at = now_iso();
             self.clone().execute_once(run.clone(), false, None).await;
+            if run.chat().is_none() {
+                let (me, r) = (self.clone(), run.clone());
+                let _ = tokio::task::spawn_blocking(move || me.first_run_ended(&r.slug, &r.id)).await;
+            }
             if run.chat().is_some_and(|c| c.follow_up) {
                 self.follow_up_cost(&run.slug, &run.id).await;
             }

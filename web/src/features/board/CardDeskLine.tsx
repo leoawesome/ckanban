@@ -6,6 +6,8 @@ import { deskMate } from "../desk/desk";
 import { Letter } from "../desk/DeskRoom";
 import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import type { CardDesk } from "../ticket/deskView";
+import type { TimeBar as Bar } from "./finishTime";
+import { TimeBar, TimeWords } from "./TimeBar";
 
 interface Props {
   ticketId: string;
@@ -14,6 +16,8 @@ interface Props {
   id?: string;
   title?: string;
   time?: ReactNode;
+  /** When it is probably finished: a time bar in place of the step bar. */
+  bar?: Bar | null;
   onDelivered?: () => void;
   onPick?: () => void;
 }
@@ -33,7 +37,7 @@ export function CardByline({ desk: d, ai, time, onDelivered }: Props) {
   </div>;
 }
 
-export function CardDeskLine({ id, title, onPick, desk: d }: Props) {
+export function CardDeskLine({ id, title, onPick, desk: d, bar }: Props) {
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const working = d.state === "working";
   return (
@@ -46,7 +50,10 @@ export function CardDeskLine({ id, title, onPick, desk: d }: Props) {
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}>Pick</button>
         )}
       </div>
-      {working && d.edge && d.edge.steps > 0 && (
+      {working && bar ? <>
+        <TimeBar bar={bar} />
+        <div className="time-ends"><span>{bar.from}</span><TimeWords bar={bar} id={id && `${id}-time`} /></div>
+      </> : working && d.edge && d.edge.steps > 0 && (
         <progress className="card-progress" value={d.edge.done} max={d.edge.steps} aria-label="Completed steps" />
       )}
     </>

@@ -730,6 +730,21 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .card-progress::-webkit-progress-bar { background: var(--border); }
 .card-progress::-webkit-progress-value { background: var(--text); }
 .card-progress::-moz-progress-bar { background: var(--text); }
+/* The time bar (board/TimeBar.tsx): from a run's start to when it is usually done; dashed once it runs late. Its
+   length has no transition, so nothing moves. */
+.time-bar { --time-fill: var(--info); height: var(--sp-2); }
+.time-bar.late { --time-fill: repeating-linear-gradient(90deg, var(--info) 0 var(--sp-3), var(--border) var(--sp-3) var(--sp-4)); }
+.time-bar::-webkit-progress-value { background: var(--time-fill); border-radius: var(--r-pill); }
+.time-bar::-moz-progress-bar { background: var(--time-fill); border-radius: var(--r-pill); }
+.time-ends { display: flex; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.time-ends > .time-words { text-align: right; }
+.time-words { font-variant-numeric: tabular-nums; }
+.time-words b { font-weight: 600; color: var(--text); white-space: nowrap; }
+/* The same bar as the bottom edge of the open ticket's header, over its line: it takes no room. */
+.panel-head:has(> .head-time) { position: relative; }
+.head-time { position: absolute; left: 0; right: 0; bottom: -1px; margin: 0; border-radius: 0; }
+.head-time::-webkit-progress-value { border-radius: 0 var(--r-pill) var(--r-pill) 0; }
+.head-time::-moz-progress-bar { border-radius: 0 var(--r-pill) var(--r-pill) 0; }
 .card-ask-mark { display: grid; place-items: center; flex: none; width: 16px; height: 16px; background: var(--text); color: var(--surface); border-radius: 50%; font-weight: 600; }
 .card.att-questions { border-color: var(--border-strong); }
 .card.att-questions .card-note { margin-top: var(--sp-3h); padding: var(--sp-3h); background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); font-size: var(--fs-sm); line-height: 1.5; -webkit-line-clamp: 5; }
@@ -1889,6 +1904,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-teammate { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-activity { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .head-status { overflow-x: auto; }
+/* A finish time is never cut off: in a narrow panel it goes on a second line. */
+.head-status:has(.time-words) { flex-wrap: wrap; row-gap: 0; overflow-x: visible; }
 /* The tag editor at the top of Ticket details: under the title (desktop) or the teammate line (phone sheet), above Change status. */
 .details-tags-top { margin: var(--sp-3) 0; }
 .details-tags-top .tag-editor, .ts-tags .tag-editor { min-width: 0; }
@@ -5402,6 +5419,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .pw-details > svg { flex: none; color: var(--muted); }
   .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
   .pw-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pw-c); font-weight: 500; }
+  /* A finish time beside the status word goes under it when both don't fit on one line. */
+  .pw-details:has(> .pw-time) { flex-wrap: wrap; align-content: center; row-gap: 0; }
+  .pw-time { text-align: left; color: var(--muted); }
   .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; color: var(--pw-c); }
   .pw-dot.busy { width: 10px; height: 10px; background: none; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
   .pw-dot.mark { width: auto; height: auto; background: none; font-weight: 700; animation: finish-pop var(--dur-slow) var(--ease-out); }
@@ -7957,6 +7977,13 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* A narrow chat (the Claude panel's quick chat): "Fork" without "from here", so that one line still fits. */
 .chat-log { container: chat-log / inline-size; }
 @container chat-log (max-width: 520px) { .msg-long { display: none; } }
+
+/* A run takes longer than usual (LateNote.tsx): information, so blue and without an alert. */
+.late-note { align-self: flex-start; display: flex; align-items: flex-start; gap: var(--sp-3h); width: fit-content; max-width: 560px; margin: var(--sp-2) 0; padding: var(--sp-4); border-radius: var(--r-md); background: var(--info-soft); color: var(--text); font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere; }
+.late-note > svg { flex: none; color: var(--info); }
+.late-note p { margin: 0; }
+.late-note > div { min-width: 0; }
+.late-note .late-note-from { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
 /* Board events (moves, run starts, a board restart): small centred pills. */
 .chat-log > .chat-note { max-width: 90%; text-align: center; }

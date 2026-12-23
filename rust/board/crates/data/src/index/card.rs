@@ -143,6 +143,7 @@ pub fn family_card(list: &BoardList, id: &str, running: &dyn Fn(&str) -> bool, c
         .filter(|t| t.main)
         .map(|t| json!({ "id": t.id, "title": t.title, "working": working.iter().any(|&w| list.at(w).id == t.id) }))
         .collect();
+    let finish = tasks_finish(list, &pool, id, running);
     let mut m = Map::new();
     m.insert("tools".into(), tools.len().into());
     m.insert("open".into(), open.into());
@@ -154,10 +155,30 @@ pub fn family_card(list: &BoardList, id: &str, running: &dyn Fn(&str) -> bool, c
     m.insert("costUsd".into(), num(cost));
     m.insert("line".into(), out_line.unwrap_or(Value::Null));
     m.insert("waiting".into(), waiting.map(StepWait::to_json).unwrap_or(Value::Null));
+    if !finish.is_null() {
+        m.insert("finish".into(), finish);
+    }
     m.insert("needsYou".into(), Value::Array(needs_you.iter().map(|w| w.to_json()).collect()));
     m.insert("subFeatures".into(), Value::Array(subs));
     m.insert("subFeaturesRunning".into(), working.iter().filter(|&&i| list.at(i).main).count().into());
     Some(Value::Object(m))
+}
+
+/// The saved finish times (`finishTime`, the run loop's `finish_time.rs`) of the tasks running now, for the feature's
+/// card: `{id, from, by, late, guess}` each. Null when none runs, or when one of them has no time: "these tasks usually
+/// done by" would then be a claim about work nobody can guess.
+fn tasks_finish(list: &BoardList, pool: &[usize], main_id: &str, running: &dyn Fn(&str) -> bool) -> Value {
+    let mut out = Vec::new();
+    for t in pool.iter().map(|&i| list.at(i)).filter(|t| t.id != main_id && !t.main && running(&t.id)) {
+        let Some(f) = t.get("finishTime").and_then(Value::as_object).filter(|f| f.get("by").is_some_and(Value::is_string)) else { return Value::Null };
+        let mut m = Map::new();
+        m.insert("id".into(), t.id.clone().into());
+        for k in ["from", "by", "late", "guess"] {
+            m.insert(k.into(), f.get(k).cloned().unwrap_or(Value::Null));
+        }
+        out.push(Value::Object(m));
+    }
+    if out.is_empty() { Value::Null } else { Value::Array(out) }
 }
 
 /// `familyWorking`: how many of a main ticket's family work now.
@@ -193,5 +214,22 @@ mod tests {
         assert!(family_card(&l, "a", &|_| false, 0.0).is_none());
         assert_eq!(family_working(&l, "m", &|_| false), 1);
         assert_eq!(steps_running(&l, "m", &|x| x == "b"), 1);
+    }
+
+    #[test]
+    fn a_main_card_has_the_times_of_the_tasks_running_now() {
+        let time = json!({"kind": "build", "from": "1", "by": "2", "late": "3", "guess": "4", "usual": {}});
+        let l = board(vec![
+            json!({"id": "m", "title": "Main", "status": "review", "main": true, "createdAt": "1"}),
+            json!({"id": "a", "title": "A", "kind": "build", "status": "in_progress", "tool": true, "parentId": "m", "createdAt": "2", "finishTime": time}),
+            json!({"id": "b", "title": "B", "kind": "build", "status": "in_progress", "tool": true, "parentId": "m", "createdAt": "3", "finishTime": time}),
+            json!({"id": "c", "title": "C", "kind": "fix", "status": "in_progress", "tool": true, "parentId": "m", "createdAt": "4", "finishTime": {"kind": "fix", "from": "1"}}),
+        ]);
+        let of = |on: &[&str]| family_card(&l, "m", &|x| on.contains(&x), 0.0).unwrap().get("finish").cloned().unwrap_or(Value::Null);
+        assert_eq!(of(&["a"]), json!([{"id": "a", "from": "1", "by": "2", "late": "3", "guess": "4"}]));
+        assert_eq!(of(&["a", "b"]).as_array().unwrap().len(), 2);
+        // Nothing runs, or one that runs has too few past runs: no time.
+        assert_eq!(of(&[]), Value::Null);
+        assert_eq!(of(&["a", "c"]), Value::Null);
     }
 }

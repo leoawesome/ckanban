@@ -27,6 +27,11 @@ pub(in crate::runloop) fn board() -> Board {
 
 /// The board's core and run loop, read from its folder (a restart reads the same files).
 pub(in crate::runloop) fn open(root: &std::path::Path, profile: Value) -> (Arc<Core>, Arc<RunLoop>) {
+    open_at(root, profile, RunLoopOptions::new("/nonexistent/claude-for-tests").now)
+}
+
+/// `open` with a clock the test moves.
+pub(in crate::runloop) fn open_at(root: &std::path::Path, profile: Value, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> (Arc<Core>, Arc<RunLoop>) {
     let mem = MemBoard::default();
     mem.profiles.lock().push(profile);
     let late = super::wiring::LateRuns::new();
@@ -44,7 +49,7 @@ pub(in crate::runloop) fn open(root: &std::path::Path, profile: Value) -> (Arc<C
         browsers: None,
         devices: Arc::new(StandIn),
         satellite: Arc::new(StandIn),
-        opts: RunLoopOptions::new("/nonexistent/claude-for-tests"),
+        opts: RunLoopOptions { now, ..RunLoopOptions::new("/nonexistent/claude-for-tests") },
     });
     late.set(runs.clone());
     (core, runs)

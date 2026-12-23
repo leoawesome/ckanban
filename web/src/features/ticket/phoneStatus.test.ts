@@ -115,6 +115,9 @@ test("the phone header drops its status row while the ticket's own run replies, 
   expect(phoneStatusRow(replying, false)).toBe(false);
   // An open question's "Your turn" link still shows.
   expect(phoneStatusRow(replying, true)).toBe(true);
+  // A run with a finish time shows its status and that time.
+  expect(phoneStatusRow(phoneStatus(t({ status: "in_progress" }), null, null), false)).toBe(false);
+  expect(phoneStatusRow(phoneStatus(t({ status: "in_progress" }), null, null), false, true)).toBe(true);
   expect(phoneStatusRow(phoneStatus(t({ ticketPaused: true, desk: { state: "paused" } }), null, null), false)).toBe(true);
   expect(phoneStatusRow(phoneStatus(t({ status: "ready" }), null, null), false)).toBe(true);
   expect(phoneStatusRow(phoneStatus(t({ huddleBusy: true }), null, null), false)).toBe(true);
