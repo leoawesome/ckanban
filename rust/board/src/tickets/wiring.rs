@@ -77,6 +77,10 @@ impl BoardHooks for Wired {
         let Some(s) = &self.schedules else { return Vec::new() };
         s.cancel_for_delete(slug, job_ids, titles, by).iter().map(|j| s.job_view(slug, j)).collect()
     }
+    fn working(&self, slug: &str) -> Vec<Value> {
+        self.runs.as_ref().map(|r| r.runs.active_list().into_iter().filter(|w| w["board"] == slug).collect()).unwrap_or_default()
+    }
+
     fn run_state(&self, slug: &str, id: &str) -> super::hooks::RunState {
         self.runs.as_ref().map(|r| r.run_state(slug, id)).unwrap_or_default()
     }

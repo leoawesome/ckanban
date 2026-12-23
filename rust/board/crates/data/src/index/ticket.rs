@@ -186,6 +186,14 @@ impl Tk {
         self.tool
     }
 
+    /// A tool ticket that talks to the user itself: a "with you" step, or one whose latest run asked them with
+    /// ask_questions (`askedUserAt`). Its question shows in its main ticket's chat and the user answers it there; the
+    /// main ticket isn't woken with it.
+    pub fn with_you(&self) -> bool {
+        let at = |k: &str| self.json.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
+        self.tool && (self.kind.as_deref() == Some("with_you") || at("askedUserAt").is_some_and(|asked| at("lastRunAt").is_none_or(|run| asked >= run)))
+    }
+
     /// `hideableCard`.
     pub fn hideable_card(&self) -> bool {
         let kind = self.kind.as_deref();

@@ -509,14 +509,14 @@ describe("slash commands", () => {
   }, 30_000);
 });
 
-test("the Planning chat: a Backlog ticket moves to Planning and its run can't edit files or start huddles", async () => {
+test("the Planning chat: a Backlog ticket moves to Planning and its run may edit files and start huddles", async () => {
   const t = await newTicket("Plan only");
   const sent = await chat(t.id, "let's plan");
   expect(sent.data.status).toBe("planning");
   await idle(t.id);
   const args = (await runsOf(t.id)).at(-1).args as string[];
-  const disallowed = args[args.indexOf("--disallowedTools") + 1].split(",");
-  expect(disallowed).toEqual(expect.arrayContaining(["Edit", "Write", "mcp__ckanban__start_huddle"]));
+  const disallowed = args.includes("--disallowedTools") ? args[args.indexOf("--disallowedTools") + 1].split(",") : [];
+  for (const tool of ["Edit", "Write", "mcp__ckanban__start_huddle"]) expect(disallowed).not.toContain(tool);
   expect(ticketFile(t.id).meta.status).toBe("planning");
   // The terminal command for the same Planning conversation.
   const cmd = await d.api("POST", tp(t.id, "/planning-command"), {});

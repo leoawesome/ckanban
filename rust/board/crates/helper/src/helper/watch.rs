@@ -27,7 +27,6 @@ use crate::runs::js;
 pub const DEBOUNCE_MS: f64 = 5000.0;
 pub const CLAUDE_MESSAGE_MAX: usize = 200;
 pub const CLAUDE_MESSAGE_GAP_MS: f64 = 10.0 * 60_000.0;
-pub const TOOL_NO_NOTIFY: &str = "Tool tickets report to their main ticket; end your run with your question instead.";
 
 /// One notification per transition into a state, once the state has held for the debounce (`TransitionTracker`).
 #[derive(Default)]
@@ -128,10 +127,6 @@ pub fn main_ticket_of(list: &BoardList, id: &str) -> Option<Arc<Tk>> {
         cur = c.parent_link().and_then(|(p, _)| list.get(p).cloned());
     }
     top.filter(|t| t.id != id)
-}
-
-fn with_you_tool(t: &Tk) -> bool {
-    t.tool && t.kind.as_deref() == Some("with_you")
 }
 
 /// What `notify_user` answers (`MessageResult`) or why it is refused (status, message).
@@ -473,7 +468,8 @@ impl Watcher {
             v["reason"] = "off".into();
             return Ok(v);
         }
-        let main = if with_you_tool(&t) { main_ticket_of(&board.list(slug), id) } else { None };
+        // A task's message opens its main ticket, where the user follows the work.
+        let main = if t.tool { main_ticket_of(&board.list(slug), id) } else { None };
         let target = main.filter(|m| m.id != id).unwrap_or_else(|| t.clone());
         // Tracking only: the ticket never asks for the user (the AI turns tracking off first when they must act).
         if tracking_quiet(&target) {

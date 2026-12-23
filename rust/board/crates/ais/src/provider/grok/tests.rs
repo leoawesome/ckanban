@@ -119,21 +119,19 @@ fn permission_asks_read_as_the_board_rules_read_them() {
     let d = d();
     // As grok 2.0.15 asked for a write without --always-approve (path shortened).
     let ask = |path: &str| json!({ "toolCall": { "toolCallId": "call-1\nfc_1", "kind": "edit", "title": "Write", "rawInput": { "variant": "Write", "file_path": path, "content": "done\n" }, "_meta": { "x.ai/tool": { "name": "write", "kind": "write" } } }, "options": [{ "optionId": "allow-edits-session", "kind": "allow_always" }, { "optionId": "allow-once", "kind": "allow_once" }, { "optionId": "reject-once", "kind": "reject_once" }] });
-    let main = Rights::Outputs { dir: Some("/o".into()), planning: false };
     let pick = |mut a: Value, r: &Rights| {
         a["toolCall"] = d.permission_call(&a["toolCall"]);
         answer("session/request_permission", &a, r).unwrap()["outcome"]["optionId"].clone()
     };
-    assert_eq!(pick(ask("/w/out.txt"), &main), "reject-once");
-    assert_eq!(pick(ask("/o/notes.md"), &main), "allow-once");
+    assert_eq!(pick(ask("/w/out.txt"), &Rights::ReadOnly), "reject-once");
+    assert_eq!(pick(ask("/w/out.txt"), &Rights::Full), "allow-edits-session");
     // No kind of its own: Grok's "write" is an edit.
     let mut bare = ask("/w/x");
     bare["toolCall"].as_object_mut().unwrap().remove("kind");
-    assert_eq!(pick(bare, &main), "reject-once");
-    // A huddle from a Planning chat through use_tool is refused.
+    assert_eq!(pick(bare, &Rights::ReadOnly), "reject-once");
+    // A huddle through use_tool.
     let huddle = json!({ "toolCall": { "rawInput": { "tool_name": "ckanban__start_huddle", "tool_input": {} }, "_meta": { "x.ai/tool": { "name": "use_tool", "kind": "use_tool" } } }, "options": [{ "optionId": "allow-once", "kind": "allow_once" }, { "optionId": "reject-once", "kind": "reject_once" }] });
-    assert_eq!(pick(huddle.clone(), &Rights::Outputs { dir: Some("/o".into()), planning: true }), "reject-once");
-    assert_eq!(pick(huddle, &main), "allow-once");
+    assert_eq!(pick(huddle, &Rights::Full), "allow-once");
 }
 
 /// Grok skips a tool server the board passes when the user's `~/.claude.json` has one of the same name (found with grok
@@ -154,15 +152,13 @@ fn the_boards_tool_servers_never_share_a_name_with_the_users() {
     // The stored transcript, both of its shapes.
     assert_eq!(super::history::named("CallDynamicTool", &json!({ "namespace": "board-ckanban", "toolName": "ask_questions", "arguments": {} })).0, "mcp__ckanban__ask_questions");
     assert_eq!(super::history::named("GetDynamicTools", &json!({ "namespace": "board-ckanban", "toolName": "set_note" })).1, json!({ "query": "ckanban__set_note" }));
-    // The board's rules: no huddle from a Planning chat, board tools but not the script runner when read-only.
+    // The board's rules: board tools but not the script runner when read-only.
     let pick = |name: &str, r: &Rights| {
         let call = d.permission_call(&json!({ "rawInput": { "tool_name": name, "tool_input": {} }, "_meta": { "x.ai/tool": { "name": "use_tool", "kind": "use_tool" } } }));
         let ask = json!({ "toolCall": call, "options": [{ "optionId": "yes", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }] });
         answer("session/request_permission", &ask, r).unwrap()["outcome"]["optionId"].clone()
     };
-    let planning = Rights::Outputs { dir: Some("/o".into()), planning: true };
-    assert_eq!(pick("board-ckanban__start_huddle", &planning), "no");
-    assert_eq!(pick("board-ckanban__set_note", &planning), "yes");
+    assert_eq!(pick("board-ckanban__start_huddle", &Rights::Full), "yes");
     assert_eq!(pick("board-ckanban__create_ticket", &Rights::ReadOnly), "yes");
     assert_eq!(pick("board-ckanban__test_automation_script", &Rights::ReadOnly), "no");
     assert_eq!(pick("board-browser-work__browser_click", &Rights::ReadOnly), "no");

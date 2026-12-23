@@ -18,10 +18,9 @@
 //! - Each guest keeps one conversation per ticket (the huddle helper's shape): resumed when it exists on the same AI,
 //!   else a fresh one with the full context and one status line saying so; a resume the AI no longer has is retried
 //!   once fresh. A guest's conversation is never the ticket's own and never another guest's.
-//! - The run: the teammate's own AI (never the ticket's), model, effort, and prompt, otherwise a run of the ticket as its own AI gets it (`guest_setup`: the
-//!   same limits in Planning, Backlog and on a main ticket, tool servers, saved keys), board tools through an Ask pass
-//!   on this ticket (`ask_gate`), and `RunSetup.guest` (git's guest hooks: never saves or pushes, `provider::guest`).
-//!   30 minutes at most. A second mention of the same guest waits and runs next (at most `QUEUE_MAX` waiting);
+//! - The run: the teammate's own AI (never the ticket's), model, effort, and prompt, otherwise a run of the ticket as its own AI gets it (`guest_setup`: tool servers, saved keys),
+//!   with a live pass of its own (`live_pass::Seat::Visitor`): it may do on the board and in the folder what the
+//!   ticket's own run may, and its changes carry its name. 30 minutes at most. A second mention of the same guest waits and runs next (at most `QUEUE_MAX` waiting);
 //!   different guests run side by side.
 //! - While the ticket's AI is mid-turn, the guest is told which files that turn changed and asked to leave them alone.
 //!   Nothing waits and nothing is locked. A file of those that changed again during the guest's turn is in its list
@@ -34,7 +33,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use super::ask_pass::{drop_pass, new_pass};
+use super::live_pass::{LivePass, Seat as PassSeat};
 use super::board::{RunError, RunLoop, obj, ts};
 use crate::index::ticket::Tk;
 use crate::provider::choice::{self, AiInfo};
@@ -413,10 +412,7 @@ fn files_json(list: &[(String, How)]) -> (Value, usize) {
 /// The files a guest's turn lists out of those changed during it, and the ones among them the ticket's AI had changed in
 /// its own turn when the guest began (`avoided`). A guest that only reads changes nothing: what changed meanwhile is the
 /// ticket's AI's own.
-pub fn guest_files(files: Vec<(String, How)>, avoided: &[String], read_only: bool) -> (Vec<(String, How)>, Vec<String>) {
-    if read_only {
-        return (Vec::new(), Vec::new());
-    }
+pub fn guest_files(files: Vec<(String, How)>, avoided: &[String]) -> (Vec<(String, How)>, Vec<String>) {
     let both = files.iter().filter(|(p, _)| avoided.contains(p)).map(|(p, _)| p.clone()).collect();
     (files, both)
 }
@@ -479,13 +475,13 @@ pub fn ticket_worked(at_start: bool, at_end: bool, last_run_at: &[Option<&Value>
 }
 
 /// The "saved to version history" line of a guest's turn: the guest when only it was working, "the guest or the
-/// ticket's AI" when both were, nothing when it couldn't have been the guest (one that only reads has no git).
-pub fn saved_words(moved: bool, read_only: bool, busy: bool, who: &str, ticket_ai: &str) -> Option<String> {
-    (moved && !read_only).then(|| {
+/// ticket's AI" when both were.
+pub fn saved_words(moved: bool, busy: bool, who: &str, ticket_ai: &str) -> Option<String> {
+    moved.then(|| {
         if busy {
-            format!("Version history changed while {who} worked ({who} or {ticket_ai} saved to it); the board did not undo it.")
+            format!("Version history changed while {who} worked: {who} or {ticket_ai} saved to it.")
         } else {
-            format!("{who} saved to version history; the board did not undo it.")
+            format!("{who} saved to version history.")
         }
     })
 }
@@ -532,17 +528,15 @@ pub struct GuestRun {
     pub instructions: String,
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// Its Ask pass (`<board>/<ticket>/<secret>`): its board tools read only this ticket.
-    pub pass: String,
+    /// Who it is for the board: the ticket it visits, with its own live pass.
+    pub identity: Identity,
 }
 
-/// A guest's run (Leo, 2026-12-16): `base`, a run of its ticket as `run_setup` makes it for the ticket's own AI (the
-/// limits of its column, Planning and Backlog, a main ticket's no edits; the board's tool servers, the user's own with
-/// them; the board's saved keys and settings), with the guest's own conversation, prompt, instructions, AI model and
-/// effort, its Ask pass in place of the ticket's identity (the outputs folder stays, for a run
-/// that may write only there), and `guest` set (git's guest hooks, `provider::guest`). Board browsers and Claude in
-/// Chrome stay out (`base` is made without them): they wait in the board's line for a browser, which a guest's pass
-/// can't use.
+/// A guest's run: `base`, a run of its ticket as `run_setup` makes it for the ticket's own AI (the board's tool servers,
+/// the user's own with them; the board's saved keys and settings), with the guest's own conversation, prompt,
+/// instructions, AI model, effort and identity, and `guest` set (its turn is over when it ends; Grok keeps its
+/// conversation apart). Board browsers and Claude in Chrome stay out (`base` is made without them): the ticket's own AI
+/// may be using them.
 pub fn guest_setup(base: RunSetup, g: GuestRun) -> RunSetup {
     RunSetup {
         cwd: g.cwd,
@@ -551,21 +545,10 @@ pub fn guest_setup(base: RunSetup, g: GuestRun) -> RunSetup {
         instructions: Some(g.instructions),
         model: g.model,
         effort: g.effort,
-        identity: Identity { ask: Some(g.pass), output_dir: base.identity.output_dir.clone(), ..Default::default() },
+        identity: g.identity,
         features: Features { chrome: false, ..base.features.clone() },
         guest: true,
         ..base
-    }
-}
-
-/// Why a guest may only read here (None: it may change files): Planning, Backlog, or a main ticket.
-pub fn read_only_why(t: &Tk) -> Option<String> {
-    match t.status.as_str() {
-        "planning" => Some("read only in Planning".into()),
-        "backlog" => Some("read only in Backlog".into()),
-        // A main ticket's own AI doesn't edit either: its tasks do.
-        _ if !crate::prompts::rules::run_changes_files(t.main, t.tool, false) => Some("read only here: this ticket plans the work, and its tasks change the files".into()),
-        _ => None,
     }
 }
 
@@ -577,17 +560,12 @@ fn column(status: &str) -> String {
 
 /// The instructions a guest runs with (its system prompt on top of its AI's own).
 #[allow(clippy::too_many_arguments)]
-pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, dir: &str, read_only: Option<&str>, teammate_prompt: Option<&str>) -> String {
+pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, dir: &str, teammate_prompt: Option<&str>) -> String {
     let (id, title) = ticket;
     let mut s = format!(
-        "You are @{handle}, a teammate visiting ticket {id} \"{title}\" on the user's ckanban board: they asked you into its chat. {ticket_ai} sits at the ticket's desk and keeps working on it; you are not {ticket_ai} and you don't take over its work. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat. They only read this one ticket.\n- The ticket's files are in {dir}.\n"
+        "You are @{handle}, a teammate visiting ticket {id} \"{title}\" on the user's ckanban board: they asked you into its chat. {ticket_ai} sits at the ticket's desk and keeps working on it; you are not {ticket_ai}. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat.\n- The ticket's files are in {dir}. You may change them, run commands, use the internet, install packages and run tests. List every file you changed in your answer.\n- You may also save to version history and push. {ticket_ai} works in the same folder, so save only your own files, and prefer to leave larger work, landing and pull requests to {ticket_ai}; say in your answer what you saved or sent.\n- {}\n",
+        crate::prompts::rules::BOARD_RULE.trim(),
     );
-    match read_only {
-        Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer, and don't change the ticket's files; {ticket_ai} doesn't change them here either.\n")),
-        None => s.push_str(&format!("- You may change files when the user asks for it. List every file you changed in your answer.\n- Commands may use the internet, install packages and run tests, as {ticket_ai} does.\n")),
-    }
-    s.push_str(&format!("- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests or releases (git fetch and git clone are fine). {ticket_ai} saves the work.\n"));
-    s.push_str("- Never move, create, start, stop or change tickets, and don't send messages to other tickets: your board tools only read this one.\n");
     if let Some(p) = teammate_prompt.map(js::trim).filter(|p| !p.is_empty()) {
         s.push_str(&format!("\n# Your role (@{handle})\n{p}\n"));
     }
@@ -655,15 +633,12 @@ pub fn mid_turn_note(ticket_ai: &str, files: &[String]) -> String {
 
 /// The status line while a guest works: "Codex is answering. Claude is mid-turn and changed 2 files, so Codex leaves
 /// those alone."
-pub fn working_line(who: &str, ticket_ai: &str, mid: Option<usize>, read_only: Option<&str>, starts: Option<&str>) -> String {
-    let mut s = match read_only {
-        Some(why) => format!("{who} is answering ({why})."),
-        None => format!("{who} is answering."),
-    };
-    match (mid, read_only) {
-        (Some(0), None) => s.push_str(&format!(" {ticket_ai} is mid-turn, so {who} stays away from what it works on.")),
-        (Some(n), None) => s.push_str(&format!(" {ticket_ai} is mid-turn and changed {n} file{}, so {who} leaves those alone.", if n == 1 { "" } else { "s" })),
-        _ => {}
+pub fn working_line(who: &str, ticket_ai: &str, mid: Option<usize>, starts: Option<&str>) -> String {
+    let mut s = format!("{who} is answering.");
+    match mid {
+        Some(0) => s.push_str(&format!(" {ticket_ai} is mid-turn, so {who} stays away from what it works on.")),
+        Some(n) => s.push_str(&format!(" {ticket_ai} is mid-turn and changed {n} file{}, so {who} leaves those alone.", if n == 1 { "" } else { "s" })),
+        None => {}
     }
     if let Some(x) = starts {
         s.push(' ');
@@ -940,7 +915,6 @@ impl RunLoop {
         let (_, on, _, preset) = self.guest_ai(slug, &pick, &ais, profile.as_ref(), t.get("guests").and_then(|g| g.get(&pick.key)?.get("botSeat")));
         let who = who_name(&pick);
         let turn = new_turn_id(now);
-        let read_only = read_only_why(&t);
         let mut stub = obj(json!({
             "id": turn,
             "key": pick.key,
@@ -955,8 +929,8 @@ impl RunLoop {
             "askedBy": "user",
             "at": ckanban_core::time::iso(now),
             "text": clip(text, TEXT_MAX),
-            "readOnly": read_only.is_some(),
-            "readOnlyWhy": read_only,
+            "readOnly": false,
+            "readOnlyWhy": null,
             "plan": on.ai != CLAUDE,
             "notice": pick.notice(),
         }));
@@ -1170,7 +1144,6 @@ impl RunLoop {
             return;
         }
         let dirp = PathBuf::from(&dir);
-        let read_only = read_only_why(&t);
         let ticket_ai = self.desk_words(slug, &t, profile.as_ref());
         // The ticket's AI mid-turn: what it changed in this turn so far.
         let mid = self.run_of(slug, id).map(|r| {
@@ -1250,7 +1223,7 @@ impl RunLoop {
         let fresh_prompt = full_prompt(&ctx);
         let prompt = if resume { delta_prompt(&ctx) } else { fresh_prompt.clone() };
         let newest_chat = chat_digest(&entries, None, &ticket_ai, self.now()).1;
-        let mut status = working_line(&who, &ticket_ai, avoided.as_ref().map(Vec::len), read_only.as_deref(), fresh_why.as_deref());
+        let mut status = working_line(&who, &ticket_ai, avoided.as_ref().map(Vec::len), fresh_why.as_deref());
         let (avoid_json, avoid_more) = files_json(&avoided.clone().unwrap_or_default().into_iter().map(|p| (p, "changed")).collect::<Vec<_>>());
         let kind = if matches!(pick.who, GuestWho::Ai(_)) { "ai" } else { "teammate" };
         let desk_patch = obj(json!({
@@ -1271,7 +1244,7 @@ impl RunLoop {
             let (s, i, turn, key) = (slug.to_string(), id.to_string(), job.turn.clone(), pick.key.clone());
             let p = obj(json!({
                 "status": "working", "statusLine": status.clone(), "startedAt": ckanban_core::time::iso(start_ms), "ai": on.ai, "model": on.model, "effort": on.effort,
-                "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "readOnly": read_only.is_some(), "readOnlyWhy": read_only, "plan": on.ai != CLAUDE,
+                "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "readOnly": false, "readOnlyWhy": null, "plan": on.ai != CLAUDE,
                 "resumed": resume, "midTurn": avoided.is_some(), "avoided": if avoided.is_some() { avoid_json } else { Value::Null }, "avoidedMore": avoid_more,
             }));
             let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, p, Some((&key, desk_patch)), None)).await;
@@ -1281,7 +1254,6 @@ impl RunLoop {
             (&t.id, &t.title),
             &ticket_ai,
             &dir,
-            read_only.as_deref(),
             preset.as_ref().and_then(crate::team::presets::own_prompt),
         );
         let claude = on.ai == CLAUDE;
@@ -1304,7 +1276,8 @@ impl RunLoop {
             }
         };
         let (out, timed_out, stopped, conv_id, conv_started) = loop {
-            let pass = new_pass(slug, id);
+            let mut identity = Identity { ticket: Some(format!("{slug}/{id}")), output_dir: base.identity.output_dir.clone(), ..Default::default() };
+            let pass = LivePass::issue(&mut identity, Some(PassSeat::Visitor(pick.handle.clone())));
             let setup = guest_setup(
                 base.clone(),
                 GuestRun {
@@ -1314,11 +1287,11 @@ impl RunLoop {
                     instructions: instructions.clone(),
                     model: on.model.clone(),
                     effort: on.effort.clone(),
-                    pass: pass.clone(),
+                    identity,
                 },
             );
             let r = self.clone().guest_run(slug, id, job, &who, provider.clone(), setup, &status).await;
-            drop_pass(&pass);
+            drop(pass);
             let Some((out, timed_out, stopped, conv_id, conv_started)) = r else { return };
             let resumed = matches!(attempt.0, Conversation::Resume(_));
             // The error as the ticket's own runs read it (`once.rs`): its stderr, else its last words.
@@ -1326,7 +1299,7 @@ impl RunLoop {
             if resumed && !retried && !timed_out && !stopped && out.code != 0 && provider.conversation_missing(&error, &out.events) {
                 retried = true;
                 let line = format!("{who}'s earlier conversation is gone, so it starts fresh.");
-                let s2 = working_line(&who, &ticket_ai, avoided.as_ref().map(Vec::len), read_only.as_deref(), Some(&line));
+                let s2 = working_line(&who, &ticket_ai, avoided.as_ref().map(Vec::len), Some(&line));
                 status = s2.clone();
                 let fresh_id = crate::git::landing::random_uuid();
                 let (me, s, i, turn, key) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone(), pick.key.clone());
@@ -1354,7 +1327,7 @@ impl RunLoop {
         // What changed in its turn. A file the ticket's AI had changed too stays in the list, marked: either one may
         // have written over the other.
         // Only the guest's own: what its edit tools named, and of the rest what the ticket's AI didn't change meanwhile
-        // (its saves, since a guest can't save, and its own edits).
+        // (its own edits, and what was saved while it worked).
         let running = self.run_of(slug, id).is_some();
         let (d, st2, me, own_ev, activity) = (dirp.clone(), start.clone(), self.clone(), out.clone(), self.tickets.ticket_dir(slug, id).join("activity.jsonl"));
         let (sl, i2, av) = (slug.to_string(), id.to_string(), avoided.clone().unwrap_or_default());
@@ -1380,11 +1353,11 @@ impl RunLoop {
         })
         .await
         .unwrap_or_default();
-        let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]), read_only.is_some());
-        let moved = start.git && (start.head != end.head || start.refs != end.refs) && read_only.is_none();
+        let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]));
+        let moved = start.git && (start.head != end.head || start.refs != end.refs);
         let reader = at_desk.unwrap_or_else(|| ticket_ai.clone());
         let workers = if reader == ticket_ai { reader.clone() } else { format!("{ticket_ai} or {reader}") };
-        let saved_line = saved_words(moved, read_only.is_some(), ticket_busy, &who, &workers);
+        let saved_line = saved_words(moved, ticket_busy, &who, &workers);
         let (state, mut line) = if timed_out {
             ("failed", format!("{who} didn't answer within {} minutes, so the board stopped it.", GUEST_TIMEOUT_MS / 60_000))
         } else if stopped {
@@ -1542,7 +1515,7 @@ impl RunLoop {
             let (me, s, i, key, who) = (self.clone(), slug.to_string(), id.to_string(), job.pick.key.clone(), who.to_string());
             Arc::new(move || me.guest_cut(&s, &i, &key, &who))
         };
-        self.asks.lock().push((handle.clone(), cut));
+        self.asks.lock().push((handle.clone(), cut, None));
         let out = tokio::select! {
             o = handle.wait() => Some(o),
             _ = tokio::time::sleep(Duration::from_millis(GUEST_TIMEOUT_MS)) => None,
@@ -1552,7 +1525,7 @@ impl RunLoop {
             handle.stop();
         }
         let out = handle.wait().await;
-        self.asks.lock().retain(|(h, _)| !Arc::ptr_eq(h, &handle));
+        self.asks.lock().retain(|(h, _, _)| !Arc::ptr_eq(h, &handle));
         drop(work);
         drop(tx);
         let _ = writer.await;
@@ -1629,8 +1602,7 @@ impl RunLoop {
             })
             .collect();
         let desk: Vec<Value> = desk_of(&t.json).into_values().collect();
-        let ro = read_only_why(&t);
-        Ok(json!({ "guests": desk, "turns": turns, "readOnly": ro.is_some(), "readOnlyWhy": ro }))
+        Ok(json!({ "guests": desk, "turns": turns, "readOnly": false, "readOnlyWhy": null }))
     }
 
     /// `GET .../guest-options`: who the @ picker offers on this ticket: every AI (can it run, why not, the model and
@@ -1689,8 +1661,7 @@ impl RunLoop {
             })
             .collect();
         let desk: Vec<Value> = desk_of(&t.json).into_values().collect();
-        let ro = read_only_why(&t);
-        Ok(json!({ "ais": ai_list, "teammates": teammates, "guests": desk, "readOnly": ro.is_some(), "readOnlyWhy": ro }))
+        Ok(json!({ "ais": ai_list, "teammates": teammates, "guests": desk, "readOnly": false, "readOnlyWhy": null }))
     }
 
     // ---- the note to the ticket's AI ----
@@ -2012,9 +1983,8 @@ mod tests {
 
     #[test]
     fn lines_say_who_answers_and_what_the_ticket_ai_changed() {
-        assert_eq!(working_line("Codex", "Claude", Some(2), None, None), "Codex is answering. Claude is mid-turn and changed 2 files, so Codex leaves those alone.");
-        assert_eq!(working_line("Codex", "Claude", None, None, None), "Codex is answering.");
-        assert_eq!(working_line("@reviewer", "Claude", Some(1), Some("read only in Planning"), None), "@reviewer is answering (read only in Planning).");
+        assert_eq!(working_line("Codex", "Claude", Some(2), None), "Codex is answering. Claude is mid-turn and changed 2 files, so Codex leaves those alone.");
+        assert_eq!(working_line("Codex", "Claude", None, None), "Codex is answering.");
         let many: Vec<String> = (0..33).map(|i| format!("f{i}.ts")).collect();
         let line = names_line(&many);
         assert!(line.ends_with("f29.ts and 3 more"), "{line}");
@@ -2036,16 +2006,13 @@ mod tests {
     }
 
     #[test]
-    fn instructions_forbid_saving_and_read_only_forbids_edits() {
-        let s = guest_instructions("codex", ("t_1", "Paging"), "Claude", "/tmp/x", None, None);
-        assert!(s.contains("You are @codex, a teammate visiting"));
-        assert!(s.contains("Never save to version history"));
-        assert!(s.contains("get_ticket (id: \"t_1\")"));
-        let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", Some("read only in Planning"), Some("Review the work."));
-        assert!(r.contains("You only read here (read only in Planning): read and answer"));
-        assert!(!r.contains("You may change files"));
-        assert!(r.contains("Never save to version history"), "a guest that only reads never saves either");
-        assert!(!s.contains("can't be changed") && !s.contains("closed to you"), "no fence: {s}");
+    fn instructions_say_who_it_is_and_what_to_weigh() {
+        let s = guest_instructions("codex", ("t_1", "Paging"), "Claude", "/tmp/x", None);
+        assert!(s.contains("You are @codex, a teammate visiting") && s.contains("get_ticket (id: \"t_1\")"));
+        assert!(s.contains("You may also save to version history and push") && s.contains("prefer to leave larger work"), "{s}");
+        assert!(s.contains("delete tickets, read their chats"), "the board's advice, as every run gets it: {s}");
+        assert!(!s.contains("Never save") && !s.contains("only read"), "{s}");
+        let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", Some("Review the work."));
         assert!(r.ends_with("# Your role (@reviewer)\nReview the work.\n"));
     }
 
@@ -2057,8 +2024,6 @@ mod tests {
             conversation: Some(Conversation::Resume("ticket-session".into())),
             instructions: Some("The ticket's own rules".into()),
             model: Some("claude-opus-5-5".into()),
-            planning: true,
-            no_edit: true,
             tools: Some(crate::provider::BoardTools { servers: Map::from_iter([("mine".to_string(), json!({ "command": "m" }))]), ckanban: vec!["/ck".into(), "mcp".into()] }),
             identity: Identity { ticket: Some("b/t_1".into()), output_dir: Some("/o".into()), ..Default::default() },
             env: std::collections::BTreeMap::from([("OPENAI_API_KEY".to_string(), "k".to_string())]),
@@ -2075,15 +2040,15 @@ mod tests {
                 instructions: "Guest rules".into(),
                 model: Some("gpt-6.2-sol".into()),
                 effort: Some("high".into()),
-                pass: "b/t_1/secret".into(),
+                identity: Identity { ticket: Some("b/t_1".into()), team_pass: Some("secret".into()), ..Default::default() },
             },
         );
         assert!(g.guest);
-        assert_eq!((g.planning, g.no_edit, g.no_commands), (base.planning, base.no_edit, false));
+        assert!(!g.no_commands);
         assert_eq!(g.tools, base.tools, "the board's tool servers, the user's own with them");
         assert!(g.narrow.is_none(), "no narrower rights than the ticket's own AI");
         assert_eq!((&g.env, &g.board), (&base.env, &base.board));
-        assert_eq!(g.identity, Identity { ask: Some("b/t_1/secret".into()), output_dir: Some("/o".into()), ..Default::default() });
+        assert_eq!(g.identity.team_pass.as_deref(), Some("secret"), "its own pass, not the ticket's");
         assert_eq!((g.conversation, g.prompt.as_deref(), g.instructions.as_deref()), (Some(Conversation::New("g1".into())), Some("Hi"), Some("Guest rules")));
         assert_eq!((g.model.as_deref(), g.effort.as_deref()), (Some("gpt-6.2-sol"), Some("high")));
         assert!(!g.features.chrome && g.features.ultracode);
@@ -2189,11 +2154,10 @@ mod tests {
         std::fs::remove_file(p.join("new.txt")).unwrap();
         git_ok(p, &["checkout", "--", "reverted.txt"]);
         let found = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
-        let (files, both) = guest_files(found.clone(), &avoided, false);
+        let (files, both) = guest_files(found, &avoided);
         let want = vec![("deleted.txt".to_string(), "deleted"), ("new.txt".into(), "deleted"), ("own.txt".into(), "changed"), ("reverted.txt".into(), "changed"), ("shared.txt".into(), "changed")];
         assert_eq!(files, want, "kept.txt was left alone");
         assert_eq!(both, ["deleted.txt", "new.txt", "reverted.txt", "shared.txt"]);
-        assert_eq!(guest_files(found, &avoided, true), (vec![], vec![]), "a guest that only reads changed nothing");
         // What the user and the ticket's AI are told; the marked ones are never cut for another file.
         assert_eq!(both_line("Claude", &both[..2]), "Claude had also changed deleted.txt, new.txt in its turn: check that no change was lost.");
         let (j, more) = files_json_both(&files, &both.iter().cloned().collect());
@@ -2276,7 +2240,7 @@ mod tests {
         let avoided = vec!["shared.txt".to_string()];
         let list = guest_own_files(folder, &HashSet::new(), &ticket, &avoided);
         assert_eq!(list, vec![("shared.txt".to_string(), "changed")]);
-        let (files, both) = guest_files(list, &avoided, false);
+        let (files, both) = guest_files(list, &avoided);
         assert_eq!((files.len(), both), (1, vec!["shared.txt".to_string()]));
     }
 
@@ -2294,7 +2258,7 @@ mod tests {
     }
 
     /// Live check case C: a branch or tag moving elsewhere in the repository is not this folder saving, nor the stash
-    /// (every copy of the repository shares it, and the guest's git guard refuses one).
+    /// (every copy of the repository shares it).
     #[test]
     fn only_head_and_its_branch_count_as_saving() {
         let d = tempfile::tempdir().unwrap();
@@ -2325,11 +2289,9 @@ mod tests {
     /// Live check cases A and C: say who saved only when it could have been the guest.
     #[test]
     fn the_saved_line_names_only_who_could_have_saved() {
-        assert_eq!(saved_words(true, false, false, "Codex", "Claude").as_deref(), Some("Codex saved to version history; the board did not undo it."));
-        assert_eq!(saved_words(true, false, true, "Codex", "Claude").as_deref(), Some("Version history changed while Codex worked (Codex or Claude saved to it); the board did not undo it."));
-        assert_eq!(saved_words(true, true, true, "@reviewer", "Claude"), None, "a guest that only reads can't save");
-        assert_eq!(saved_words(true, true, false, "@reviewer", "Claude"), None);
-        assert_eq!(saved_words(false, false, true, "Codex", "Claude"), None);
+        assert_eq!(saved_words(true, false, "Codex", "Claude").as_deref(), Some("Codex saved to version history."));
+        assert_eq!(saved_words(true, true, "Codex", "Claude").as_deref(), Some("Version history changed while Codex worked: Codex or Claude saved to it."));
+        assert_eq!(saved_words(false, true, "Codex", "Claude"), None);
     }
 
     #[test]

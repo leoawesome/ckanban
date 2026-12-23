@@ -31,6 +31,15 @@ fn is_open(j: &Obj) -> bool {
     st(j, "state") == "scheduled"
 }
 
+fn chain_end(who: &str, depth: usize) -> Fail {
+    fail(
+        409,
+        format!(
+            "{who} is the end of a chain of {depth} tickets, each created by a job the one before scheduled; refusing to add another so a runaway loop stops here. For work that repeats, use create_schedule instead."
+        ),
+    )
+}
+
 impl Schedules {
     fn save_job(&self, slug: &str, j: &Obj) -> Obj {
         let mut next = j.clone();
@@ -238,7 +247,7 @@ impl Schedules {
 
     /// How many jobs led to this ticket: the walk back through `jobId` and `sourceTicketId`, stopping at the first job
     /// that saved its own `chainDepth` (so the count holds when a ticket further back was deleted).
-    fn chain_depth(&self, slug: &str, ticket_id: &str) -> usize {
+    pub fn chain_depth(&self, slug: &str, ticket_id: &str) -> usize {
         let mut n = 0;
         let mut seen = std::collections::HashSet::new();
         let mut t = self.d.tickets.get(slug, ticket_id);
@@ -264,17 +273,12 @@ impl Schedules {
         }
         let depth = self.chain_depth(slug, source).max(known);
         if depth >= MAX_CHAIN {
-            return Err(fail(
-                409,
-                format!(
-                    "ticket {source} is the end of a chain of {depth} tickets, each created by a job the one before scheduled; refusing to add another so a runaway loop stops here. For work that repeats, use create_schedule instead."
-                ),
-            ));
+            return Err(chain_end(&format!("ticket {source}"), depth));
         }
         Ok(())
     }
 
-    pub fn create_job(&self, slug: &str, input: &Obj, source: Option<&str>) -> Result<Obj, Fail> {
+    pub fn create_job(&self, slug: &str, input: &Obj, source: Option<&str>, elsewhere: Option<usize>) -> Result<Obj, Fail> {
         if self.files.board(slug).is_none() {
             return Err(fail(404, format!("board {slug} not found")));
         }
@@ -285,6 +289,9 @@ impl Schedules {
         let at = self.future_at(input.get("at"))?;
         let action = self.job_action(input.get("action"), None)?;
         self.check_chain(slug, &action, source, 0)?;
+        if let Some(depth) = elsewhere.filter(|d| *d >= MAX_CHAIN && action.get("kind").and_then(Value::as_str) == Some("ticket")) {
+            return Err(chain_end("this ticket", depth));
+        }
         let now = now_iso();
         let j = obj(json!({
             "id": ckanban_core::atomic::new_id(), "name": name, "at": at, "action": action, "state": "scheduled",
@@ -299,6 +306,8 @@ impl Schedules {
         // counts it once a ticket in the chain is deleted.
         if let Some(s) = source.filter(|s| !s.is_empty()) {
             j.insert("chainDepth".into(), (self.chain_depth(slug, s) + 1).into());
+        } else if let Some(depth) = elsewhere {
+            j.insert("chainDepth".into(), (depth + 1).into());
         }
         Ok(self.save_job(slug, &j))
     }

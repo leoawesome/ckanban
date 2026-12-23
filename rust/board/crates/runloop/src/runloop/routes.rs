@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::board::{RunError, RunLoop, ts};
 use super::types::ChatOptions;
 use crate::tickets::rights::{Who, split_run};
-use crate::tickets::routes::{Reply, Req, Writes, body_obj, user_only_refusal};
+use crate::tickets::routes::{Reply, Req, Writes, body_obj};
 use crate::tickets::writer::{Refusal, bad, block};
 
 pub use crate::tickets::upper_routes::runloop_wanted as wanted;
@@ -37,15 +37,49 @@ fn run_ticket(req: &Req, slug: &str) -> Option<String> {
     (s == slug && !id.is_empty()).then_some(id)
 }
 
+/// Writes on the ticket which run or chat of the board did `what` ("Pull request merged"); nothing for the user.
+pub(super) fn credit(runs: &RunLoop, req: &Req, slug: &str, id: &str, what: &str) {
+    if let Some(live) = &req.live {
+        let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
+        runs.note(slug, id, &format!("{what} {}.", who.by(live, slug)));
+    }
+}
+
+/// Whether this request starts the ticket's work (None: it doesn't), and whether it does so by ending a run that works
+/// now. A chat message has its own call of the guard (`chat`).
+fn starts(req: &Req, rest: &[&str]) -> Option<bool> {
+    if req.method != "POST" {
+        return None;
+    }
+    let b = || body_obj(req).unwrap_or_default();
+    let action = |want: &str| b().get("action").and_then(Value::as_str) == Some(want);
+    match rest {
+        ["done-check"] => action("retry").then_some(false),
+        ["queued", _] | ["pr", "resolve-conflicts" | "send-failures"] | ["fresh-session" | "take-over"] | ["follow-up", ..] => Some(false),
+        ["stall"] => action("restart").then_some(true),
+        ["limit"] => (action("continue") || b().get("auto") == Some(&Value::Bool(true))).then_some(false),
+        ["handoff"] | ["desk", "resume" | "carry" | "undo" | "wait" | "try-now"] => Some(true),
+        _ => None,
+    }
+}
+
 pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest: &[&str]) -> Result<Reply, Refusal> {
+    match starts(req, rest) {
+        Some(restarts) => {
+            let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
+            who.starting(req.caller(), slug, id, restarts, || route(runs, w, req, slug, id, rest))
+        }
+        None => route(runs, w, req, slug, id, rest),
+    }
+}
+
+fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest: &[&str]) -> Result<Reply, Refusal> {
     let view = |id: &str| w.view_now_pub(slug, id);
     let m = req.method.as_str();
     match rest {
         ["chat"] => chat(runs, w, req, slug, id),
         ["done-check"] => {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user can try the done check again or mark the ticket done anyway".into()));
-            }
+            req.no_strangers("Trying the done check again or marking the ticket done anyway")?;
             let b = body_obj(req)?;
             let action = s(b.get("action"));
             if action != "retry" && action != "override" {
@@ -55,13 +89,16 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 return Err((409, "the ticket is working right now".into()));
             }
             let t = runs.done_check_action(slug, id, action == "retry").map_err(err)?;
+            credit(runs, req, slug, id, if action == "retry" { "Done check started again" } else { "Marked done without its done check" });
             Ok(Reply::Json(if action == "retry" { 202 } else { 200 }, w.view_pub(slug, &t)))
         }
         ["queued", msg] => {
-            // The user's own words: no run or huddle helper changes them, takes them back or ends a rest by sending one.
-            if req.not_user() || req.huddle {
-                return Err(user_only_refusal("Changing, taking back or sending a waiting message"));
-            }
+            req.no_strangers("Changing, taking back or sending a waiting message")?;
+            let did = match m {
+                "PATCH" => "Waiting message changed",
+                "POST" => "Waiting message sent",
+                _ => "Waiting message taken back",
+            };
             // A message held for a visitor at its limit (`guest_held`): the same edit, take back and send now; one sent
             // meanwhile says so (409).
             if runs.has_guest_turn(slug, id, msg) {
@@ -78,6 +115,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                     _ => runs.discard_held_guest(slug, id, msg),
                 };
                 r.map_err(or(404))?;
+                credit(runs, req, slug, id, did);
                 return Ok(Reply::Json(if m == "POST" { 202 } else { 200 }, view(id)));
             }
             let t = match m {
@@ -93,6 +131,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 _ => runs.discard_queued(slug, id, msg),
             };
             t.map_err(or(404))?;
+            credit(runs, req, slug, id, did);
             Ok(Reply::Json(if m == "POST" { 202 } else { 200 }, view(id)))
         }
         ["link-session"] => {
@@ -102,20 +141,21 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             Ok(Reply::Json(200, w.view_pub(slug, &t)))
         }
         ["follow-up-work"] => {
-            if req.not_user() {
-                return Err((403, "follow-up work starts with the user's click on a proposal card; use the propose_ticket tool".into()));
-            }
+            req.no_strangers("Making follow-up work from a card")?;
             let b = body_obj(req)?;
+            let start = crate::runs::js::truthy(b.get("start"));
+            // The new ticket carries the chain of whoever starts it.
+            let by = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() }.start_by(req.caller(), slug, None, None)?;
             let t = runs
-                .follow_up_work(slug, id, &s(b.get("title")), &s(b.get("body")), crate::runs::js::truthy(b.get("start")), b.get("important") == Some(&Value::Bool(true)), b.get("teammate").and_then(Value::as_str))
+                .follow_up_work(slug, id, &s(b.get("title")), &s(b.get("body")), start, by, b.get("important") == Some(&Value::Bool(true)), b.get("teammate").and_then(Value::as_str))
                 .map_err(|e| (if e.status == 404 { 404 } else { 400 }, e.message))?;
+            credit(runs, req, slug, &t.id, "Created");
             Ok(Reply::Json(201, w.view_pub(slug, &t)))
         }
         ["branch"] => {
-            if req.not_user() {
-                return Err((403, "branching is disabled inside a board run; use the propose_branch tool so the user can click Branch".into()));
-            }
+            req.no_strangers("Branching a ticket")?;
             let (t, warning) = block(runs.branch_ticket(slug, id)).map_err(or(400))?;
+            credit(runs, req, slug, &t.id, "Created");
             Ok(Reply::Json(201, json!({ "ticket": w.view_pub(slug, &t), "warning": warning })))
         }
         ["check-pr"] => {
@@ -124,8 +164,8 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             Ok(Reply::Json(200, json!({ "state": state, "ticket": view(id) })))
         }
         ["pr", what] => {
-            if *what != "refresh" && req.not_user() {
-                return Err((403, "only the user can merge a PR or send its CI failures or conflicts from the board".into()));
+            if *what != "refresh" {
+                req.no_strangers("Merging a pull request or sending its failures or conflicts")?;
             }
             let ops = runs.ops();
             let gh = Arc::new(crate::git::pr::GhCli);
@@ -141,6 +181,11 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 _ => block(crate::git::pr::send_failures(&*ops, &*gh, slug, id)),
             };
             r.map_err(|e| (e.status, e.message))?;
+            credit(runs, req, slug, id, match *what {
+                "merge" => "Pull request merged",
+                "resolve-conflicts" => "Pull request conflicts sent to this ticket",
+                _ => "Pull request failures sent to this ticket",
+            });
             Ok(Reply::Json(if *what == "merge" { 200 } else { 202 }, view(id)))
         }
         ["run-undo"] => Ok(Reply::Json(200, runs.run_undo_list(slug, id))),
@@ -149,44 +194,38 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         ["guests"] => Ok(Reply::Json(200, runs.guests_view(slug, id).map_err(err)?)),
         ["guest-options"] => Ok(Reply::Json(200, runs.guest_options(slug, id).map_err(err)?)),
         ["run-steps", "seen"] => {
-            // The user's click only: a run or a huddle helper can't hide the steps worth a look.
-            if req.not_user() || req.huddle || !(req.user)() {
-                return Err(user_only_refusal("Marking a run's steps as seen"));
-            }
+            req.live_or("Marking a run's steps as seen", &*req.user)?;
             runs.run_steps_seen(slug, id).map_err(err)?;
             Ok(Reply::Json(200, view(id)))
         }
         ["run-undo", undo_id, what] => {
-            // The user's click only: no board run or huddle helper, and the browser check (or the phone gate) passes.
-            if req.not_user() || req.huddle || !(req.user)() {
-                return Err(user_only_refusal("Undoing or redoing a run"));
-            }
+            req.live_or("Undoing or redoing a run", &*req.user)?;
             let out = runs.run_undo_action(slug, id, undo_id, *what == "redo").map_err(err)?;
+            credit(runs, req, slug, id, if *what == "redo" { "Undone run put back" } else { "Run undone" });
             Ok(Reply::Json(200, out))
         }
         ["ask"] => {
             let asker = run_ticket(req, slug);
-            if asker.as_deref() != Some(id) || req.huddle {
+            req.own_or_live(slug, id, "Asking another ticket")?;
+            if asker.as_deref() != Some(id) {
                 return Err((403, "ask_ticket works from a board run, for that run's own ticket".into()));
             }
             let b = body_obj(req)?;
             let target_id = s(b.get("target"));
             let target = runs.tickets.get(slug, &target_id).ok_or_else(|| (404, format!("ticket {} not found", if b.get("target").is_none() { "undefined".into() } else { target_id.clone() })))?;
-            let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
-            let list = runs.tickets.list(slug);
-            let root = |x: &str| crate::index::family::family_root(&list, x).map(|i| list.at(i).id.clone());
-            if !who.in_family(slug, id, &target.id) && root(id) != root(&target.id) {
-                return Err((403, format!("{} is not in this ticket's family", target.id)));
-            }
             let msg = runs.ask_ticket(slug, id, &target.id, &s(b.get("question"))).map_err(|e| (400, e))?;
             Ok(Reply::Json(202, json!({ "message": msg })))
         }
         ["stop"] => {
             let target = runs.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
             let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
-            let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
-            if target.main && !req.not_user() {
+            let r = who.rights(req.caller(), slug, Some(&target))?;
+            // A main ticket stops with its tasks, as on the board; a run that stops only its own family's run (a planner,
+            // or the ticket itself) keeps the rest working.
+            let mine = r.planner.is_some() || r.runner.as_ref().is_some_and(|x| x.id == target.id);
+            if target.main && !mine && r.agent.is_none() {
                 let (stopped, tools) = runs.stop_family(slug, id);
+                credit(runs, req, slug, id, "Stopped with its tasks");
                 return Ok(Reply::Json(200, json!({ "stopped": stopped, "tools": tools })));
             }
             let stopped = runs.stop(slug, id);
@@ -194,79 +233,71 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 if r.planner.is_some() {
                     runs.note(slug, id, "Planner stopped this run.");
                 }
-                if let Some(q) = &r.requester {
-                    runs.note(slug, id, &format!("Run stopped {}.", Who::by_request(q)));
-                }
-                if let Some(x) = &r.runner {
-                    runs.note(slug, id, &format!("Run stopped {}.", Who::by_run(x)));
-                }
-                if let Some(g) = &r.guest {
-                    runs.note(slug, id, &format!("Run stopped {}.", who.by_guest(g)));
-                }
-                if let Some(a) = &r.agent {
-                    runs.note(slug, id, &format!("Run stopped {}.", Who::by_agent(a)));
+                if !r.by.is_empty() {
+                    runs.note(slug, id, &format!("Run stopped {}.", r.by));
                 }
             }
             Ok(Reply::Json(200, json!({ "stopped": stopped })))
         }
         ["stall"] => {
-            if req.not_user() {
-                return Err((403, "only the user can stop, keep waiting on or restart a stalled run".into()));
-            }
+            req.no_strangers("Stopping, waiting on or restarting a stalled run")?;
             let b = body_obj(req)?;
             let action = b.get("action").and_then(Value::as_str).unwrap_or("");
             if !matches!(action, "stop" | "wait" | "restart") {
                 return Err(bad("action must be stop, wait or restart"));
             }
             runs.stall_action(slug, id, action).map_err(|e| (409, e.message))?;
+            credit(runs, req, slug, id, match action {
+                "stop" => "Stalled run stopped",
+                "wait" => "Stalled run left to go on",
+                _ => "Stalled run restarted",
+            });
             Ok(Reply::Json(200, view(id)))
         }
         ["limit"] => {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user can continue a ticket after the usage limit or change its auto-continue".into()));
-            }
+            req.no_strangers("Continuing after the usage limit or changing its auto-continue")?;
             let b = body_obj(req)?;
             if b.get("action").and_then(Value::as_str) == Some("continue") {
                 runs.continue_after_limit(slug, id, false).map_err(or(400))?;
+                credit(runs, req, slug, id, "Continued after the usage limit");
                 return Ok(Reply::Json(202, view(id)));
             }
             let Some(auto) = b.get("auto").and_then(Value::as_bool) else {
                 return Err(bad("send {action: \"continue\"} or {auto: true|false}"));
             };
             runs.set_auto_continue(slug, id, auto).map_err(err)?;
+            credit(runs, req, slug, id, if auto { "Continuing by itself after a usage limit switched on" } else { "Continuing by itself after a usage limit switched off" });
             Ok(Reply::Json(200, view(id)))
         }
         ["fresh-session"] | ["take-over"] => {
-            if req.not_user() {
-                return Err((403, "session recovery is the user's call, not a run's".into()));
-            }
+            req.no_strangers("Recovering a ticket's conversation")?;
             if rest == ["fresh-session"] {
                 let t = runs.start_fresh(slug, id).map_err(or(400))?;
+                credit(runs, req, slug, id, "New conversation started");
                 return Ok(Reply::Json(200, json!({ "ticket": w.view_pub(slug, &t), "external": false })));
             }
             let (t, external) = block(runs.take_over(slug, id)).map_err(or(400))?;
+            credit(runs, req, slug, id, "Conversation taken over");
             Ok(Reply::Json(200, json!({ "ticket": w.view_pub(slug, &t), "external": external })))
         }
         ["handoff"] => {
             if m == "GET" {
                 return Ok(Reply::Json(200, runs.handoff_options(slug, id).map_err(err)?));
             }
-            if req.run.is_some() || req.huddle {
-                return Err((403, "only the user can hand a ticket to another AI".into()));
-            }
+            req.no_strangers("Handing a ticket to another AI")?;
             let b = body_obj(req)?;
             let Some(to) = b.get("provider").and_then(Value::as_str) else {
                 return Err(bad(format!("provider is required: {}", crate::provider::provider_help())));
             };
             let (t, handoff) = runs.hand_off(slug, id, to, true).map_err(err)?;
+            credit(runs, req, slug, id, "Handed over");
             Ok(Reply::Json(202, json!({ "ticket": w.view_pub(slug, &t), "handoff": handoff })))
         }
         ["desk", what] => super::desk::answer(runs, w, req, slug, id, what),
         ["fresh-chat"] => {
-            if req.not_user() {
-                return Err((403, "a fresh chat is the user's call, not a run's".into()));
-            }
+            req.no_strangers("Starting a fresh chat")?;
             let t = runs.fresh_chat(slug, id).map_err(or(400))?;
+            credit(runs, req, slug, id, "Fresh chat started");
             Ok(Reply::Json(200, w.view_pub(slug, &t)))
         }
         ["setup"] => {
@@ -274,16 +305,15 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 // Whether one runs now (and for how long) and whether a POST would start one: `ticket setup`'s first line.
                 return Ok(Reply::Json(200, runs.git.setup_status(slug, id)));
             }
-            if req.not_user() && run_ticket(req, slug).as_deref() != Some(id) {
-                return Err((403, "a board run may only run the setup of its own ticket".into()));
-            }
+            req.own_or_live(slug, id, "Running a ticket's setup")?;
             let out = block(runs.git.run_setup(slug, id)).map_err(|e| (500, e))?;
             Ok(Reply::Json(200, out))
         }
         ["send-file"] => {
-            // Only this ticket's own run or chat posts into its chat: never the user's call (they attach files
-            // themselves), another ticket's run, a huddle helper or a remote agent.
-            if req.agent.is_some() || req.huddle || req.run.as_deref() != Some(format!("{slug}/{id}").as_str()) {
+            // It posts into the caller's own chat: the user attaches files themselves, and a file for another ticket goes
+            // with a message there.
+            req.own_or_live(slug, id, "send_file")?;
+            if req.run.as_deref() != Some(format!("{slug}/{id}").as_str()) {
                 return Err((403, "send_file posts only into the chat of the ticket whose own run or chat calls it".into()));
             }
             let b = body_obj(req)?;
@@ -293,17 +323,16 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             if req.agent.is_some() {
                 return Err((403, "follow-ups are set by a ticket's own run or the user, not a remote agent".into()));
             }
+            req.own_or_live(slug, id, "Setting or stopping a follow-up")?;
             let caller = req.run.clone();
-            if let Some(c) = &caller
-                && (*c != format!("{slug}/{id}") || req.huddle)
-            {
-                return Err((403, "a run can only set or stop follow-ups on its own ticket".into()));
-            }
-            if m == "POST" && rest2 == ["now"] {
-                if caller.is_some() {
-                    return Err((403, "Follow up now is the user's button; set a follow-up with follow_up instead".into()));
+            let note = |what: &str| {
+                if !req.own_run(slug, id) {
+                    credit(runs, req, slug, id, what);
                 }
+            };
+            if m == "POST" && rest2 == ["now"] {
                 runs.wake_follow_up(slug, id, true).map_err(err)?;
+                note("Follow-up started now");
                 return Ok(Reply::Json(202, view(id)));
             }
             if m == "POST" {
@@ -318,17 +347,17 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                     Some(_) => return Err(bad("cancelOnReply must be true or false")),
                 };
                 runs.set_follow_up(slug, id, opt("after").as_deref(), opt("at").as_deref(), opt("note").as_deref(), cancel).map_err(err)?;
+                note("Follow-up set");
                 return Ok(Reply::Json(201, view(id)));
             }
             let b = body_obj(req).unwrap_or_default();
             let reason = b.get("reason").map(|v| s(Some(v)));
             runs.cancel_follow_up(slug, id, if caller.is_some() { "claude" } else { "user" }, reason.as_deref()).map_err(err)?;
+            note("Follow-up stopped");
             Ok(Reply::Json(200, view(id)))
         }
         ["workflow", tool, "stop"] => {
-            if req.not_user() {
-                return Err((403, "Stopping a workflow is the user's click, not a board run's".into()));
-            }
+            req.no_strangers("Stopping a workflow")?;
             let t = runs.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
             let sid = ts(&t, "sessionId").map(str::to_string);
             let entry = sid.as_deref().and_then(|s| runs.sessions.entries(s).into_iter().find(|e| e.get("workflow").and_then(|w| w.get("toolUseId")).and_then(Value::as_str) == Some(tool)));
@@ -342,6 +371,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 return Err(bad("this ticket isn't running"));
             }
             let out = block(runs.stop_workflow(slug, id, &task)).map_err(|e| (400, e.message))?;
+            credit(runs, req, slug, id, "Workflow stopped");
             Ok(Reply::Json(200, out))
         }
         _ => Err((404, "not found".into())),
@@ -352,33 +382,25 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
 fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
     let target = runs.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
     let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
-    let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
+    let r = who.rights(req.caller(), slug, Some(&target))?;
+    // Not a run, a quick chat or a remote agent.
+    let by_user = !r.any();
     let b = body_obj(req)?;
     let text = crate::runs::js::trim(&s(b.get("text"))).to_string();
     if text.is_empty() {
         return Err(bad("text is required"));
     }
-    // undefined: leave startedBy; None: the user's message to a ticket that isn't working clears it.
-    let started_by: Option<Option<Value>> = if let Some(x) = &r.runner {
-        Some(Some(who.run_start(slug, x, Some(id))?))
-    } else if let Some(g) = &r.guest {
-        Some(Some(who.guest_start(g, Some(id))?))
-    } else if let Some(a) = &r.agent {
-        Some(Some(Who::agent_start(a, req.agent_id.as_deref())))
-    } else if r.planner.is_none() && r.requester.is_none() {
-        Some(None)
-    } else {
-        None
-    };
-    let sender = r.runner.clone().or(r.planner.clone()).or(r.requester.clone()).or(r.guest.as_ref().map(|g| g.ticket.clone()));
-    let fresh = b.get("fresh") == Some(&Value::Bool(true)) && sender.is_none() && !req.not_user();
+    // None: the user's message to a ticket that isn't working clears it.
+    let started_by = Some(who.start_by(req.caller(), slug, Some(id), req.agent_id.as_deref())?);
+    let sender = r.runner.clone().or(r.planner.clone()).or(r.guest.as_ref().map(|g| g.ticket.clone()));
+    let fresh = b.get("fresh") == Some(&Value::Bool(true)) && r.agent.is_none();
     // "Send anyway" on an old chat: the user chose to keep it, so no automatic fresh chat for this message.
-    let keep = b.get("keep") == Some(&Value::Bool(true)) && sender.is_none() && !req.not_user();
+    let keep = b.get("keep") == Some(&Value::Bool(true)) && r.agent.is_none();
     let waited = !runs.is_running(slug, id) && crate::index::attention::user_wait_reason(&target, target.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s)).as_ref()).is_some();
     // A Claude session outside the board (the MCP server with no run, quick chat or huddle agent): sent
     // to Claude exactly like the user's message; only the chat page labels it, from a mark kept beside it.
     // A remote agent's message (its key, through the board's web address) is labelled with its own name.
-    let outside: Option<String> = if sender.is_none() && req.run.is_none() && !req.huddle {
+    let outside: Option<String> = if by_user || r.agent.is_some() {
         req.agent.clone().or_else(|| req.source.as_deref().and_then(outside_host).map(str::to_string))
     } else {
         None
@@ -387,7 +409,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // the ticket's AI: no queued message, no steer, no run, and its AI, conversation and model stay as they are.
     // Answers to a form and ready replies (`typed: false`) are for the one at the desk: the words in them are the
     // form's or the AI's, so a name there calls nobody.
-    let users_own = sender.is_none() && r.agent.is_none() && req.agent.is_none() && req.run.is_none() && !req.not_user() && !req.huddle && outside.is_none();
+    let users_own = by_user && outside.is_none();
     let mentions = match b.get("mentions") {
         None => &[][..],
         Some(Value::Array(items)) => items.as_slice(),
@@ -416,17 +438,22 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     let qid = outside.as_ref().map(|_| super::board::uuid());
     let (body, opts) = match &sender {
         Some(x) => (
-            format!("Message from ticket {} (\"{}\"): {text}", x.id, x.title),
+            match &req.live {
+                Some(l) if l.beside() => format!("Message from {} (\"{}\"): {text}", l.by().trim_start_matches("by "), x.title),
+                _ => format!("Message from ticket {} (\"{}\"): {text}", x.id, x.title),
+            },
             ChatOptions { from_planner: true, from: Some(json!({ "ticketId": x.id, "title": x.title })), fresh, keep, ..Default::default() },
         ),
         // A remote agent's message says whose it is in the text Claude reads too, so it is never taken for the user's.
+        None if !by_user && r.agent.is_none() => (
+            format!("Message from {}: {text}", r.by.trim_start_matches("by ")),
+            ChatOptions { from_planner: true, fresh, keep, ..Default::default() },
+        ),
         None => {
-            let from_user = users_own && (req.from_user)();
-            let typed = b.get("typed") != Some(&Value::Bool(false)) && !text.starts_with(super::rules::ANSWER_PREFIX);
             (match &req.agent {
             Some(name) => format!("Message from the remote agent \"{name}\" (not the user): {text}"),
             None => text.clone(),
-        }, ChatOptions { team_chat: from_user, typed: from_user && typed, fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() })
+        }, ChatOptions { fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() })
         }
     };
     // Before the message is written, so the message in the conversation is never older than its mark.
@@ -452,31 +479,22 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
             eprintln!("board: {slug}/{id}: couldn't keep the outside-session mark: {e}");
         }
     }
-    if !req.not_user() && !text.starts_with('/') {
+    if by_user && !text.starts_with('/') {
         runs.user_replied(slug, id);
     }
-    if sender.is_none() && !req.not_user() && !req.huddle && !text.starts_with('/')
+    if by_user && !text.starts_with('/')
         && let Some(main) = runs.close_questions_about(slug, &t, waited)
     {
         runs.emit_ticket(slug, &main);
     }
-    if !req.not_user() && !req.huddle && t.tool && t.kind.as_deref() != Some("with_you") {
+    if by_user && t.tool && t.kind.as_deref() != Some("with_you") {
         runs.families.note_user_message(slug, id, &text);
     }
-    if let Some(q) = &r.requester {
-        runs.note(slug, id, &format!("Message sent {}.", Who::by_request(q)));
-    }
-    if let Some(x) = &r.runner {
-        runs.note(slug, id, &format!("Message sent {}.", Who::by_run(x)));
-    }
-    if let Some(g) = &r.guest {
-        runs.note(slug, id, &format!("Message sent {}.", who.by_guest(g)));
-    }
-    if let Some(a) = &r.agent {
-        runs.note(slug, id, &format!("Message sent {}.", Who::by_agent(a)));
+    if !r.by.is_empty() {
+        runs.note(slug, id, &format!("Message sent {}.", r.by));
     }
     // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later tells Claude nothing.
-    if sender.is_none() && !req.not_user() && !req.huddle && outside.is_none() {
+    if users_own {
         w.carry_on_connect(slug, id);
     }
     let now = runs.tickets.get(slug, id).unwrap_or(t);

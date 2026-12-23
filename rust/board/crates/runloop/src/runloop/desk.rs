@@ -1,5 +1,5 @@
 //! The desk's routes (`/tickets/:id/desk/...`): who can carry on, carry on with someone else and undo it, start again at
-//! a time, and try now. Only the user changes who sits at a desk; nothing here runs for a board run or a huddle helper.
+//! a time, and try now. For the user and any working run or chat of the board; a run's change is noted on the ticket.
 //!
 //! - Carry on is the hand-off (`handoff.rs` `reseat`); messages that waited go along (`resting.rs`).
 //! - Undo (`deskUndo` on the ticket, offered until the user's next message, another hand-over or a move by hand) stops
@@ -41,9 +41,22 @@ pub(super) fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id:
     if what == "options" {
         return Ok(Reply::Json(200, runs.desk_options(slug, id).map_err(err)?));
     }
-    if req.not_user() || req.run.is_some() || req.huddle {
-        return Err((403, "only the user decides who works at a desk and when".into()));
-    }
+    req.no_strangers("Changing who works at a desk and when")?;
+    let out = act(runs, w, req, slug, id, what)?;
+    super::routes::credit(runs, req, slug, id, match what {
+        "settings" => "Desk settings changed",
+        "pause" => "Paused",
+        "resume" => "Resumed",
+        "carry" => "Handed over",
+        "undo" => "Hand-over undone",
+        "wait" => "Set to start again later",
+        _ => "Started again now",
+    });
+    Ok(out)
+}
+
+fn act(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, what: &str) -> Result<Reply, Refusal> {
+    let err = |e: RunError| (e.status, e.message);
     match what {
         "settings" | "pause" | "resume" => {
             let b = body_obj(req)?;

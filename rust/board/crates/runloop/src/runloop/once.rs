@@ -71,7 +71,7 @@ fn fresh_context_for(raw: bool, seeds_from_status: bool, carry: bool) -> bool {
 
 /// The run's state while its process runs (Bun's closure variables).
 struct Live {
-    team_pass: Option<super::team_pass::TeamPass>,
+    live_pass: Option<super::live_pass::LivePass>,
     last_write: f64,
     pending_activity: Option<String>,
     /// A write of `pending_activity` is set for the end of the throttle window (non-Claude runs).
@@ -309,6 +309,8 @@ impl RunLoop {
                 return;
             };
             let out = handle.wait().await;
+            // Its pass ends with its process: callbacks of the run may still hold `live` for a moment.
+            live.lock().live_pass = None;
             // Recorded even when the daemon is stopping: what the run changed so far can still be undone.
             if let Some(u) = undo {
                 self.undo_end(u, &out.events).await;
@@ -751,6 +753,15 @@ impl RunLoop {
                 }
             }
         }
+        // This run asked for the restart it comes back from: told once that it is done.
+        if let Some(note) = super::restart_asked::told(&self.root, &format!("{slug}/{id}"), "run") {
+            let block = crate::prompts::chat::restart_done_note(&note);
+            if prompt.trim_start().starts_with('/') {
+                add(&mut system_prompt, block);
+            } else {
+                prompt.push_str(&format!("\n\n{block}"));
+            }
+        }
         if !refine && let Some(b) = &self.browsers {
             // A board browser's device (named as its id) only when the board's list has it: a run never hears of others.
             let allowed = b.allowed(slug);
@@ -854,7 +865,7 @@ impl RunLoop {
         }
         let new_conversation = (!session.existed).then(|| session.session_id.clone());
         let live = Arc::new(Mutex::new(Live {
-            team_pass: None,
+            live_pass: None,
             last_write: 0.0,
             pending_activity: None,
             activity_timer: false,
@@ -876,16 +887,11 @@ impl RunLoop {
         } else {
             t
         };
-        if chat.as_ref().is_some_and(|c| c.team_chat) {
-            add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
-            if chat.as_ref().is_some_and(|c| c.typed) {
-                add(&mut prep.system_prompt, crate::prompts::rules::CHANGE_MEMORY.into());
-            }
-        }
+        add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
+        add(&mut prep.system_prompt, crate::prompts::rules::CHANGE_MEMORY.into());
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), browsers.as_ref(), &prep.output_dir.to_string_lossy());
-        if let Some(c) = chat.as_ref().filter(|c| c.team_chat) {
-            live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity, c.typed);
-        }
+        // Its proof of who it is, for as long as it works (`live_pass`).
+        live.lock().live_pass = super::live_pass::LivePass::issue(&mut setup.identity, None);
         // The first claude.ai connector call is saved too (`usedConnections`): a hand-off warns that another AI can't.
         let mut saw_connection = t.is("usedConnections");
         let me = self.clone();

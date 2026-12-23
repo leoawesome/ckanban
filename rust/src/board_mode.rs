@@ -57,6 +57,9 @@ use ckanban_board::sessions::service::Sessions;
 use ckanban_board::huddles::{self as huddle_mod, AgentOptions, Agents, Huddles};
 use ckanban_board::team::{self, Team};
 use ckanban_board::teammates;
+use ckanban_board::runloop::live_pass::Live;
+use ckanban_board::runloop::restart_asked;
+use crate::identify::{live_of, proven_of};
 use ckanban_board::tickets::routes::{self as write_routes, Reply, Writes};
 use ckanban_board::tickets::wiring::{TicketOps, Wired};
 use ckanban_board::runloop::wiring::RunHooks;
@@ -78,7 +81,7 @@ use crate::routes::{Native, json_type, local_host, local_origin, query_param};
 /// The largest quick chat request body Rust reads (a message is at most 100,000 characters; Bun takes up to 128 MB).
 const CHAT_BODY_LIMIT: usize = 8 << 20;
 
-const QUICK_CHAT_HEADER: &str = "x-ckanban-quick-chat";
+pub(crate) const QUICK_CHAT_HEADER: &str = "x-ckanban-quick-chat";
 use ckanban_board::runloop::ask::ASK_HEADER;
 /// How long board mode waits for the data lock (an owner that is stopping lets go in a moment).
 const LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -487,6 +490,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     runs.on_restart_busy(Arc::new(move || c.restart_busy()));
     let h = core.services.huddles.clone();
     runs.on_restart_busy(Arc::new(move || h.restart_busy()));
+    // What a restart cuts off beside the tickets' runs, by name.
+    let c = chats.clone();
+    runs.on_working(Arc::new(move || c.working()));
+    let h = huddles.clone();
+    runs.on_working(Arc::new(move || h.working_now()));
     // A sign-in window open in a board browser, or closing: at most 30 minutes each.
     let bb = browsers.board_browsers.clone();
     runs.on_restart_busy(Arc::new(move || bb.restart_busy()));
@@ -1017,6 +1025,13 @@ impl BoardMode {
         self.runs.restart_now(Arc::new(move || exit.notify_one()))
     }
 
+    /// Writes what an AI changed outside its own ticket into its ticket's history (a quick chat's: `ai-changes.jsonl`).
+    async fn log_ai(&self, live: Option<&Live>, what: Option<String>) {
+        let (Some(live), Some(what)) = (live.cloned(), what) else { return };
+        let tickets = self.core.tickets.clone();
+        let _ = tokio::task::spawn_blocking(move || tickets.log_change(Some(&live), &what)).await;
+    }
+
     /// The answer when the Rust board answers this request itself; None: it goes on (Rust's other routes, then Bun).
     /// The event stream, and the board's read routes (R1: boards, ticket lists and scopes, one ticket, the command
     /// bar's rows, the Inbox), worked out on the blocking pool.
@@ -1065,6 +1080,7 @@ impl BoardMode {
             run: request::header_text(h, RUN_HEADER),
             huddle: request::has(h, HUDDLE_HEADER),
             ask: request::header_text(h, ASK_HEADER),
+            live: live_of(req).is_some(),
         };
         let reply = self.sessions.answer(r).await?;
         let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -1105,7 +1121,15 @@ impl BoardMode {
             return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Private home chat")));
         }
         let routine = chat_routes::parts_of(&path).is_some_and(|p| p.len()==5 && p[2]=="bot-homes" && p[4]=="routines");
+        // A live run or chat may do what the user does with quick chats, but for what stays the user's: key and connect
+        // boxes, and the private home chats.
+        let live = proven_of(&req).filter(|_| {
+            chat_routes::parts_of(&path).is_some_and(|p| {
+                p[2] == "chats" && !p.get(3).is_some_and(|id| id.starts_with("home")) && !p.get(4).is_some_and(|a| a == "key-cards" || a == "connect-cards")
+            })
+        });
         let user: UserCheck = match via {
+            _ if live.is_some() => Box::new(|| Box::pin(async { true })),
             Listener::Local if routine && !headers.contains_key(QUICK_CHAT_HEADER) && !headers.contains_key(write_routes::AGENT_HEADER) =>
                 Box::new(move || Box::pin(async move { guard::from_user(via,&headers,peer_port,remote_port).await })),
             Listener::Remote => Box::new(move || Box::pin(async move { guard::phone_user(&headers, peer_port, remote_port).await })),
@@ -1153,7 +1177,29 @@ impl BoardMode {
                 Err(_) => self.error(StatusCode::INTERNAL_SERVER_ERROR, "Restart failed"),
             });
         }
+        // A message starts a reply there: the guard against runs that start each other forever counts it like a ticket's.
+        if method == "POST" && let Some(p) = chat_routes::parts_of(&path) && p[2] == "chats" && p.len() == 5 && p[4] == "messages" {
+            let who = ckanban_board::tickets::rights::Who { tickets: &self.core.tickets, hooks: self.core.tickets.hooks() };
+            if let Err((status, why)) = who.chat_starting(live.as_ref(), &p[1], &p[3]) {
+                return Ok(self.json(status, &json!({ "error": why }), false));
+            }
+        }
+        // An AI's words are never taken for the user's.
+        let body = match (&live, body) {
+            (Some(l), Ok(Some(mut b))) => {
+                if let Some(text) = b.get("text").and_then(Value::as_str).map(str::to_string) {
+                    b["text"] = json!(format!("Message sent {} (not typed by the user):\n\n{text}", l.by()));
+                    b["typed"] = json!(false);
+                }
+                Ok(Some(b))
+            }
+            (_, b) => b,
+        };
+        let what = live.as_ref().filter(|_| mutation).map(|_| format!("Changed a quick chat ({method} {path})"));
         let reply = self.chats.answer(&self.sessions, ChatReq { method, path, query, body }, user).await;
+        if reply.status < 400 {
+            self.log_ai(live.as_ref(), what).await;
+        }
         let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         Ok(match reply.body {
             Some(v) => passes::json_answer(status, &v, &secrets),
@@ -1206,45 +1252,18 @@ impl BoardMode {
             return Ok(self.json(415, &serde_json::json!({ "error": "content-type must be application/json" }), false));
         }
         let has = |n: &str| request::has(h, n);
-        let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
-        let team_tool = method == "POST" && parts.len() == 4 && parts[2] == "teammates" && matches!(parts[3].as_str(), "create" | "manage");
-        // Keyed clients have already passed remote_agents::board_gate.
-        let agent_team = team_tool && has(write_routes::AGENT_HEADER);
-        let chat_create = team_tool && (from_run || has(QUICK_CHAT_HEADER) || has("x-ckanban-team-pass"));
-        if chat_create && (via != Listener::Local || has(HUDDLE_HEADER) || has(ASK_HEADER) || has(write_routes::AGENT_HEADER)
-            || !ckanban_board::runloop::team_pass::matches(
-                &request::header_text(h, "x-ckanban-team-pass").unwrap_or_default(), &parts[1],
-                request::header_text(h, RUN_HEADER).as_deref(), request::header_text(h, QUICK_CHAT_HEADER).as_deref()))
-        {
-            return Ok(self.json(403, &serde_json::json!({"error": "Only a current user chat can create teammates here."}), false));
-        }
-        // The memory goes into every later run. A teammate may change it only in a reply to what the user typed (the
-        // pass of that reply says so); a run nobody talks to, a meeting, a visitor and an outside program may not.
-        let by_ai = from_run || [QUICK_CHAT_HEADER, ASK_HEADER, write_routes::AGENT_HEADER, "x-ckanban-team-pass"].iter().any(|n| has(n));
+        let live = live_of(&req);
+        // Keyed clients have already passed remote_agents::board_gate, which names the routes their tools use.
+        let agent_team = method == "POST" && parts.len() == 4 && parts[2] == "teammates" && matches!(parts[3].as_str(), "create" | "manage") && has(write_routes::AGENT_HEADER);
         let of_memory = parts.get(2).is_some_and(|p| p == "memory");
-        let mut chat = None;
-        if of_memory && mutation && by_ai {
-            let (pass, run, quick) = (request::header_text(h, "x-ckanban-team-pass").unwrap_or_default(), request::header_text(h, RUN_HEADER), request::header_text(h, QUICK_CHAT_HEADER));
-            if via != Listener::Local || has(HUDDLE_HEADER) || has(ASK_HEADER) || has(write_routes::AGENT_HEADER)
-                || !ckanban_board::runloop::team_pass::matches(&pass, &parts[1], run.as_deref(), quick.as_deref())
-                || !ckanban_board::runloop::team_pass::typed(&pass)
-            {
-                return Ok(self.json(403, &serde_json::json!({ "error": "Only a reply to a message the user typed can change the memory. If something here is worth remembering, say so in your answer." }), false));
-            }
-            chat = Some(run.as_deref().and_then(|r| r.split_once('/')).map(|(_, id)| id.to_string()).unwrap_or_default());
+        // The teammates and what they remember go into every later run: the user, or a run or chat that proved it works
+        // now (`identify`). A program the board started can't pass by leaving its header out (`from_user`).
+        if mutation && live.is_none() && !agent_team && (crate::identify::names_someone(h) || !self.from_user(h, peer, via).await) {
+            let what = if of_memory { "Changing what the teammates know" } else { "Changing the teammates" };
+            return Ok(self.json(403, &json!({ "error": write_routes::stranger_refusal(what).1 }), false));
         }
-        // The teammates and what they remember go into every later run, and who works at all is the user's to say, so a run
-        // can't change them by leaving its header out (`from_user`).
-        if mutation && !from_run && !chat_create && !agent_team && chat.is_none() && !self.from_user(h, peer, via).await {
-            let what = if teammates::only_user(&method, &parts) {
-                "Deleting teammates or changing who does what"
-            } else if of_memory {
-                "Changing what the teammates know"
-            } else {
-                "Changing the teammates"
-            };
-            return Ok(self.json(403, &serde_json::json!({ "error": crate::guard::refusal(what) }), false));
-        }
+        let by_ai = live.is_some() || crate::identify::names_someone(h) || [ASK_HEADER, write_routes::AGENT_HEADER].iter().any(|n| has(n));
+        let ticket = live.as_ref().and_then(|l| l.ticket()).map(str::to_string);
         let scope = query_param(req.uri().query().unwrap_or(""), "scope");
         let body: Bytes = if wants_body {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1257,12 +1276,12 @@ impl BoardMode {
         } else {
             Bytes::new()
         };
-        let (t, mates) = (self.team.clone(), self.mates.clone());
+        let (t, mates, tickets) = (self.team.clone(), self.mates.clone(), self.core.tickets.clone());
         let board = parts.get(1).cloned();
         let answer = tokio::task::spawn_blocking(move || {
             // Old tabs can submit a different selection. Proposal edits have a separate
             // explicit rename marker and save via POST rather than Edit's PUT.
-            if ui && !from_run && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body)
+            if ui && !by_ai && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body)
                 && match (method.as_str(), parts.len(), parts.get(2).map(String::as_str)) {
                     ("POST", 5, Some("teammates")) if parts[4] == "delete" => !v["scope"].as_str().is_some_and(|s| s.starts_with("checked-")),
                     ("POST", 5, Some("huddle-presets")) if parts[4] == "rename" => v["scope"] != "edit" && v["proposal"] != true,
@@ -1275,8 +1294,12 @@ impl BoardMode {
                     status: 409, success: false, value: serde_json::json!({ "error": "Refresh this page before changing a teammate." }),
                 };
             }
-            let call = team::routes::Call { method: &method, parts: &parts, scope, from_run: from_run && !chat_create && chat.is_none(), by_ai, chat, body: &body };
-            if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) }
+            let call = team::routes::Call { method: &method, parts: &parts, scope, by_ai, ticket, body: &body };
+            let a = if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) };
+            if a.success && mutation && let Some(l) = &live {
+                tickets.log_change(Some(l), &team_words(&method, &parts, &body));
+            }
+            a
         })
         .await;
         if of_memory && mutation && answer.as_ref().is_ok_and(|a| a.success) {
@@ -1322,8 +1345,9 @@ impl BoardMode {
         }
         let text = |n: &str| request::header_text(h, n).filter(|v| !v.is_empty());
         let (run, agent, source) = (text(RUN_HEADER), text(HUDDLE_HEADER), text(write_routes::SOURCE_HEADER));
+        let live = live_of(&req);
         // Saving a huddle's learning saves a teammate, a squad or a note: the same caller check as the team routes, so a
-        // helper can't approve its own proposal by leaving its header out.
+        // program the board started can't by leaving its header out.
         if mutation && run.is_none() && agent.is_none() && parts.get(4).is_some_and(|p| p == "learnings") && !self.from_user(h, peer, via).await {
             return Ok(self.json(403, &json!({ "error": guard::refusal("Saving, editing or discarding learnings") }), false));
         }
@@ -1351,7 +1375,7 @@ impl BoardMode {
         let answer = tokio::task::spawn_blocking(move || {
             let phone_user = move || checked.unwrap_or_else(|| ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::user_on(via, &headers, port, remote_port))));
             let user: Option<&(dyn Fn() -> bool + Sync)> = if phone { Some(&phone_user) } else { None };
-            let r = huddle_mod::routes::Req { method: &method, parts: &parts, query: &query, run, agent, source, body: &body, user };
+            let r = huddle_mod::routes::Req { method: &method, parts: &parts, query: &query, run, agent, source, body: &body, user, live };
             huddle_mod::routes::answer(&hs, &r)
         })
         .await;
@@ -1393,19 +1417,22 @@ impl BoardMode {
             }
         }
         let has = |n: &str| request::has(h, n);
-        let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
+        let live = live_of(&req);
         // Cleaning up or undoing a change (opening the page, `seen`, changes none): as the memory itself.
-        if mutation && !from_run && parts.get(2).is_some_and(|p| p == "learned") && parts.get(3).is_none_or(|p| p != "seen") && !self.from_user(h, peer, via).await {
-            return Ok(self.json(403, &json!({ "error": guard::refusal("Changing what the teammates know") }), false));
+        if mutation && live.is_none() && parts.get(2).is_some_and(|p| p == "learned") && parts.get(3).is_none_or(|p| p != "seen") && ([RUN_HEADER, HUDDLE_HEADER].iter().any(|n| has(n)) || !self.from_user(h, peer, via).await) {
+            return Ok(self.json(403, &json!({ "error": write_routes::stranger_refusal("Changing what the teammates know").1 }), false));
+        }
+        // Marking the changes seen is about what the user has looked at.
+        if mutation && parts.get(2).is_some_and(|p| p == "learned") && parts.get(3).is_some_and(|p| p == "seen") && (live.is_some() || [RUN_HEADER, HUDDLE_HEADER].iter().any(|n| has(n))) {
+            return Ok(self.json(403, &json!({ "error": "only the user's board marks what the teammates learned as seen" }), false));
         }
         let count_only = query_param(req.uri().query().unwrap_or(""), "count").as_deref() == Some("1");
         let headers = h.clone();
         let remote_port = self.remote_port;
+        let proven = live.as_ref().is_some_and(Live::proven);
         let user = move || -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> {
             let headers = headers.clone();
-            Box::pin(async move {
-                crate::guard::user_on(via, &headers, peer.port(), remote_port).await
-            })
+            Box::pin(async move { proven || crate::guard::user_on(via, &headers, peer.port(), remote_port).await })
         };
         // Only a ticket's Usage tab and `GET /api/plan` read the plan's numbers: the cached answer, never a call to
         // Anthropic (the header and the plan job ask).
@@ -1416,8 +1443,16 @@ impl BoardMode {
             Box::pin(async move { v })
         };
         let before = query_value(req.uri().query(), "before");
-        let call = xr::Call { method: &method, parts: &parts, count_only, before, from_run, user: &user, plan: &plan };
+        let call = xr::Call { method: &method, parts: &parts, count_only, before, user: &user, plan: &plan };
         let a = xr::answer(&self.extras, &call).await;
+        if mutation && a.status < 400 {
+            let what = match parts.get(3).map(String::as_str) {
+                Some("clean") => format!("Cleaned up the memory of board {}", parts[1]),
+                Some("changes") => format!("Took a memory change back or put it in again on board {}", parts[1]),
+                _ => format!("Looked for links between the tickets of board {}", parts[1]),
+            };
+            self.log_ai(live.as_ref(), Some(what)).await;
+        }
         Ok(self.json(a.status, &a.value, a.status < 400))
     }
 
@@ -1446,14 +1481,14 @@ impl BoardMode {
             return Ok(plain(StatusCode::FORBIDDEN, "forbidden"));
         }
         let method = req.method().as_str().to_string();
-        let (run, huddle) = (request::header_text(h, RUN_HEADER).filter(|v| !v.is_empty()), request::has(h, HUDDLE_HEADER));
+        let run = request::header_text(h, RUN_HEADER).filter(|v| !v.is_empty());
         if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT) {
             let ctype = joined(h, CONTENT_TYPE.as_str()).unwrap_or_default();
             if crate::js::trim(ctype.split(';').next().unwrap_or("")).to_lowercase() != "application/json" {
                 return Ok(self.json(415, &json!({ "error": "content-type must be application/json" }), false));
             }
         }
-        let quick_chat = request::has(h, "x-ckanban-quick-chat");
+        let (live, huddle) = (live_of(&req), request::has(h, HUDDLE_HEADER));
         let origin = request::has(h, "origin");
         let headers = h.clone();
         let query = req.uri().query().unwrap_or("").to_string();
@@ -1478,7 +1513,7 @@ impl BoardMode {
         let (s, writes) = (self.schedules.clone(), self.writes.clone());
         let answer = tokio::task::spawn_blocking(move || {
             let view = |slug: &str, id: &str| writes.view_now_pub(slug, id);
-            let r = sr::Req { method: &method, parts: &parts, query: &query, run, huddle, quick_chat, confirmed: false, phone, origin, body: &body, user: &user, outside: &outside, view: &view };
+            let r = sr::Req { method: &method, parts: &parts, query: &query, run, huddle, live, confirmed: false, phone, origin, body: &body, user: &user, outside: &outside, view: &view };
             sr::answer(&s, &r)
         })
         .await;
@@ -1525,6 +1560,7 @@ impl BoardMode {
             }
         }
         let headers = h.clone();
+        let live = live_of(&req);
         let query = req.uri().query().unwrap_or("").to_string();
         let body: Bytes = if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT | Method::DELETE) {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1543,7 +1579,7 @@ impl BoardMode {
                 if allowed { Ok(()) } else { Err((403, crate::guard::refusal(&what))) }
             })
         });
-        let r = hr::Req { method, parts, query, run, huddle, body: body.to_vec(), local: !phone, user };
+        let r = hr::Req { method, parts, query, run, huddle, live, body: body.to_vec(), local: !phone, user };
         Ok(match hr::answer(&self.helper, &r).await {
             Some(Ok(v)) => self.json(200, &v, true),
             Some(Err((status, e))) => self.json(status, &json!({ "error": e }), false),
@@ -1572,7 +1608,14 @@ impl BoardMode {
                 Listener::Remote => &self.phone_routes,
                 Listener::Cloudflare => &self.cf_routes,
             };
-            return Ok(self.browsers.answer(req, peer.port(), ctx).await);
+            let what = (req.method() != Method::GET && !req.uri().path().starts_with("/api/profiles/") && !req.uri().path().ends_with("/sign-in-pause"))
+                .then(|| format!("Changed the board's devices or browsers ({} {})", req.method(), req.uri().path()));
+            let live = live_of(&req).filter(|_| what.is_some());
+            let r = self.browsers.answer(req, peer.port(), ctx).await;
+            if r.status().is_success() {
+                self.log_ai(live.as_ref(), what).await;
+            }
+            return Ok(r);
         }
         if write_routes::wanted(req.method().as_str(), req.uri().path()) {
             return self.answer_write(req, peer, via).await;
@@ -1602,10 +1645,12 @@ impl BoardMode {
         let header = |n: &str| h.get(n).map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).filter(|v| !v.is_empty());
         let content_type = header("content-type").map(|t| t.split(';').next().unwrap_or("").trim().to_lowercase()).unwrap_or_default();
         let file_name = header("x-file-name").and_then(|n| ckanban_board::tickets::files::decode_uri_component(&n));
-        let (run, huddle, source) = (header(RUN_HEADER), header(HUDDLE_HEADER).is_some(), header(write_routes::SOURCE_HEADER));
-        // Who works at a desk, its limit wait and its waiting messages are the user's: a run the route sees as one gets
-        // the route's own refusal, anything else the board started this one.
-        if mutation && run.is_none() && !huddle && users_desk(&path) && !self.from_user(h, peer, via).await {
+        let live = live_of(&req);
+        let (run, source) = (header(RUN_HEADER), header(write_routes::SOURCE_HEADER));
+        let huddle = header(HUDDLE_HEADER).is_some() || live.as_ref().is_some_and(Live::beside);
+        // Who works at a desk, its limit wait and its waiting messages: a caller that names a run gets the route's own
+        // answer, anything else the board started this one.
+        if mutation && live.is_none() && run.is_none() && !huddle && users_desk(&path) && !self.from_user(h, peer, via).await {
             return Ok(self.json(403, &json!({ "error": guard::refusal("Changing who works at a ticket, its usage limit wait or a waiting message") }), false));
         }
         // A remote agent's name (only the daemon's own /mcp endpoint sets it; it names, it grants nothing).
@@ -1634,7 +1679,7 @@ impl BoardMode {
         };
         let from_user: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::from_user(via, &fh, port, remote_port))));
         let agents = self.remote_agents.clone();
-        let r = write_routes::Req { agent_id, method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
+        let r = write_routes::Req { live, agent_id, method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
         let writes = self.writes.clone();
         let (root, huddles, runs, exit) = (self.root.clone(), self.huddles.clone(), self.runs.clone(), self.exit.clone());
         let reply = match tokio::task::spawn_blocking(move || {
@@ -1792,11 +1837,13 @@ impl BoardMode {
         res
     }
 
-    /// Whether a request without a pass comes from a run that must use one (chat guests and ask_ticket answers), such as
-    /// `curl` in a guest's shell: it would count as the user, and even a read would show it other tickets. Costs a
+    /// Whether a request without a pass comes from an ask_ticket answer (which must use its pass), such as
+    /// `curl` in its shell: it would count as the user, and even a read would show it other tickets. The same for a
+    /// change from a visiting teammate's program that leaves its live pass out. Costs a
     /// process lookup, so only while such a run works, and once per connection and run.
-    async fn called_by_guest(&self, req: &Request<Incoming>, peer: SocketAddr, via: Listener) -> bool {
-        let runs = self.runs.ask_pids();
+    async fn called_by_answer(&self, req: &Request<Incoming>, peer: SocketAddr, via: Listener) -> bool {
+        let changes = !matches!(*req.method(), Method::GET | Method::HEAD) && !req.headers().contains_key(crate::identify::PASS_HEADER);
+        let runs = self.runs.ask_pids(changes);
         if runs.is_empty() {
             return false;
         }
@@ -1850,8 +1897,8 @@ impl BoardMode {
             if let Err(why) = ckanban_board::runloop::ask::ask_gate(req.method().as_str(), req.uri().path(), &pass, other) {
                 return self.error(StatusCode::FORBIDDEN, &why);
             }
-        } else if self.called_by_guest(&req, peer, via).await {
-            return self.error(StatusCode::FORBIDDEN, "a guest in a ticket chat can't use the board this way: it may only read its own ticket, with its board tools");
+        } else if self.called_by_answer(&req, peer, via).await {
+            return self.error(StatusCode::FORBIDDEN, "an ask_ticket answer or a visiting teammate can't use the board this way: use the ckanban tools or command, which say who is calling");
         }
         // 2a'. A remote agent's tool calls (the daemon's own `/mcp` endpoint, `crate::remote_agents`): its name is taken
         // only with this daemon's pass on this Mac's port, and only for the routes its allowed tools use.
@@ -1859,6 +1906,11 @@ impl BoardMode {
             if let Err(why) = crate::remote_agents::board_gate(via == Listener::Local, req.method().as_str(), req.uri().path(), req.headers()) {
                 return self.error(StatusCode::FORBIDDEN, why);
             }
+        }
+        // 2b. Which run or chat this is, proven once for every route below (`crate::identify`).
+        let mut req = req;
+        if let Err(why) = self.identify(&mut req, peer, via).await {
+            return self.error(StatusCode::FORBIDDEN, &why);
         }
         // Bun's `api()` decodes every path part first (`decodeURIComponent`): a bad escape is its URIError, 400.
         if let Some(rest) = req.uri().path().strip_prefix("/api/")
@@ -2237,6 +2289,7 @@ impl BoardMode {
 
     /// An own route after the gate: the JSON-only rule first, as Bun's `api()` does.
     async fn own(self: &Arc<Self>, own: Own, req: Request<Body>, via: Listener, peer_port: u16) -> Response<Body> {
+        let live = proven_of(&req);
         let (parts, body) = req.into_parts();
         let h = &parts.headers;
         let ctype = request::header_text(h, CONTENT_TYPE.as_str());
@@ -2297,12 +2350,11 @@ impl BoardMode {
             }
             Own::FloatingAis => {
                 let put = parts.method == Method::PUT;
-                // The user's own page only: a board run, a huddle helper, a remote agent or another program never reads
-                // or changes it (a change also needs the user's own browser or phone).
-                if request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) || h.contains_key(write_routes::AGENT_HEADER) {
+                // The user's own page, or a run or chat that proved it works now.
+                if live.is_none() && (request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) || h.contains_key(write_routes::AGENT_HEADER)) {
                     return self.error(StatusCode::FORBIDDEN, &guard::refusal("The floating AIs"));
                 }
-                if put && !self.is_owner(h, via, peer_port).await {
+                if put && live.is_none() && !self.is_owner(h, via, peer_port).await {
                     return self.error(StatusCode::FORBIDDEN, &guard::refusal("Changing the floating AIs"));
                 }
                 // The board whose teammates are asked for (none: the AIs alone).
@@ -2336,6 +2388,7 @@ impl BoardMode {
                     // Every open page (other browsers, the phone) follows the change. It asks for its own board's list:
                     // each board has its own teammates.
                     self.core.bus.emit_json(json!({ "type": "floating-ais.updated" }));
+                    self.log_ai(live.as_ref(), Some("Changed the floating AIs".into())).await;
                 }
                 self.json_at(StatusCode::OK, &v)
             }
@@ -2356,19 +2409,42 @@ impl BoardMode {
             Own::Restart if parts.method == Method::GET => self.json_at(StatusCode::OK, &self.runs.restart_state()),
             Own::Restart => {
                 let (running, pending) = self.restart_when_quiet();
+                self.log_ai(live.as_ref(), Some("Asked for a restart of the board once nothing runs".into())).await;
                 self.json_at(StatusCode::OK, &json!({ "running": running, "alreadyPending": pending }))
             }
             Own::RestartNow => {
-                if !self.is_owner(h, via, peer_port).await {
+                if live.is_none() && !self.is_owner(h, via, peer_port).await {
                     return self.error(StatusCode::FORBIDDEN, &guard::refusal("Restart now"));
                 }
+                let again = read_body(body).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|b| b["again"] == true);
+                // A run or chat that comes back from its own restart may ask for it again without meaning to.
+                if let Some(l) = live.clone().filter(|_| !again) {
+                    let root = self.root.clone();
+                    let said = tokio::task::spawn_blocking(move || restart_asked::recent(&root, &l)).await.ok().flatten();
+                    if let Some(why) = said {
+                        return self.error(StatusCode::CONFLICT, &why);
+                    }
+                }
+                // Read before the restart takes them away.
+                let (runs, root, asker) = (self.runs.clone(), self.root.clone(), live.clone());
+                let cut_off = tokio::task::spawn_blocking(move || {
+                    let cut = runs.active_list();
+                    if let Some(l) = &asker {
+                        restart_asked::record(&root, l, &cut);
+                    }
+                    cut
+                })
+                .await
+                .unwrap_or_default();
+                self.log_ai(live.as_ref(), Some(format!("Restarted the board at once, which cut off {} pieces of work", cut_off.len()))).await;
                 let running = self.restart_now();
-                self.json_at(StatusCode::OK, &json!({ "running": running }))
+                self.json_at(StatusCode::OK, &json!({ "running": running, "cutOff": cut_off }))
             }
             Own::Update => {
-                if !self.is_owner(h, via, peer_port).await {
+                if live.is_none() && !self.is_owner(h, via, peer_port).await {
                     return self.error(StatusCode::FORBIDDEN, &guard::refusal("Update now"));
                 }
+                self.log_ai(live.as_ref(), Some("Started the update of ckanban".into())).await;
                 let me = self.clone();
                 match self.installer.start(Arc::new(move || {
                     me.restart_when_quiet();
@@ -2381,7 +2457,7 @@ impl BoardMode {
                 }
             }
             Own::AiTools => self.json_at(StatusCode::OK, &self.ai_tools.json()),
-            Own::AiToolUpdate(_) | Own::AiToolOpen(_) if !self.is_owner(h, via, peer_port).await => {
+            Own::AiToolUpdate(_) | Own::AiToolOpen(_) if live.is_none() && !self.is_owner(h, via, peer_port).await => {
                 self.error(StatusCode::FORBIDDEN, &guard::refusal("Updating an AI"))
             }
             Own::AiToolUpdate(id) => match self.ai_tools.update(&id) {
@@ -2493,6 +2569,35 @@ fn joined(h: &HeaderMap, name: &str) -> Option<String> {
 
 /// The ticket routes only the user changes whose caller is checked (`BoardMode::from_user`): the desk, its limit wait, the
 /// hand-off and a waiting message.
+/// What an AI's change of the team routes did, for its ticket's history.
+fn team_words(method: &str, parts: &[String], body: &[u8]) -> String {
+    let b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let p = |i: usize| parts.get(i).map(String::as_str).unwrap_or("");
+    let text = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let named = |i: usize| if p(i).is_empty() { text("name") } else { p(i).to_string() };
+    let what = match (p(2), method, p(3), p(4)) {
+        ("memory", "DELETE", ..) => format!("Took {} out of the memory", p(3)),
+        ("memory", "PUT", ..) => format!("Changed {} in the memory: {}", p(3), text("text")),
+        ("memory", ..) => format!("Saved to the memory: {}", text("text")),
+        ("teammates", _, "create", _) => format!("Created the teammate @{}", text("name")),
+        ("teammates", _, "manage", _) => format!("Changed a teammate ({} {})", text("action"), text("name")),
+        ("teammates", _, "default", _) => format!("Made @{} the default teammate", text("name")),
+        ("teammates", _, "first", _) => "Set up the first teammate".into(),
+        ("teammates", _, "undo-delete", _) => "Took a teammate's deletion back".into(),
+        ("teammates", _, _, "delete") | ("huddle-presets", "DELETE", ..) => format!("Deleted the teammate @{}", p(3)),
+        ("huddle-presets", _, _, "rename") => format!("Renamed the teammate @{} to @{}", p(3), text("name")),
+        ("huddle-presets", ..) => format!("Saved the teammate @{}", named(3)),
+        ("huddle-templates", "DELETE", ..) => format!("Deleted the squad {}", p(3)),
+        ("huddle-templates", ..) => format!("Saved the squad {}", named(3)),
+        ("squads", ..) => format!("Saved the squad {}", b["squad"]["name"].as_str().unwrap_or("")),
+        ("teammate-gallery", ..) => format!("Added the teammate @{} from the gallery", p(3)),
+        ("jobs", ..) => "Changed which teammate does which job".into(),
+        _ => format!("Changed the team ({method} /{})", parts[2..].join("/")),
+    };
+    let what: String = what.trim().chars().take(200).collect();
+    format!("{what} (board {})", p(1))
+}
+
 fn users_desk(path: &str) -> bool {
     // Read the way the write routes read it, so no spelling of the path gets past.
     let parts = ckanban_board::index::routes::path_parts(path).unwrap_or_default();

@@ -472,6 +472,64 @@ impl Tickets {
         }
     }
 
+    /// Writes down what a run or chat of this board changed outside a ticket's own history (a deletion, a board setting,
+    /// a teammate, the memory): a note on its own ticket. A quick chat has no ticket, so its line goes to the board's
+    /// `ai-changes.jsonl`. `what` is a sentence without its full stop. Nothing for the user.
+    pub fn log_change(&self, live: Option<&crate::runloop::live_pass::Live>, what: &str) {
+        let Some(l) = live else { return };
+        if let Some(id) = l.ticket() {
+            let who = if l.beside() { format!(" ({})", l.by()) } else { String::new() };
+            return self.note(&l.board, id, &format!("{what}{who}."));
+        }
+        if let Err(e) = self.append_change(Some(&l.board), l, what, &[]) {
+            eprintln!("[board] can't write the changes file of {}: {e}", l.board);
+        }
+    }
+
+    /// One line in a board's `ai-changes.jsonl` (None: the data folder's own, which outlasts every board), with the
+    /// saved keys left out as in a comment.
+    fn append_change(&self, board: Option<&str>, l: &crate::runloop::live_pass::Live, what: &str, deleted: &[(String, String)]) -> std::io::Result<()> {
+        let mut line = json!({ "at": now(), "by": l.by(), "what": self.masked(what) });
+        if board.is_none() {
+            line["board"] = l.board.clone().into();
+        }
+        if !deleted.is_empty() {
+            line["deleted"] = deleted.iter().map(|(id, title)| json!({ "id": id, "title": self.masked(title) })).collect();
+        }
+        let dir = board.map_or_else(|| self.root.clone(), |b| self.root.join("profiles").join(b));
+        ckanban_core::jsonl::append(&dir.join("ai-changes.jsonl"), &line)
+    }
+
+    /// `text` with the saved keys of this Mac left out, as comments are written.
+    pub fn masked(&self, text: &str) -> String {
+        let mask = self.mask.read().clone();
+        mask(text)
+    }
+
+    /// Writes down what an AI is about to delete, before anything goes, where it outlasts the deletion: a note on the
+    /// caller's own ticket; the board's `ai-changes.jsonl` when that ticket goes too (or a quick chat asks); the data
+    /// folder's own when the whole board goes (`whole`), with every title. The next place when one can't be written;
+    /// Err: none could, so nothing may be deleted.
+    pub fn log_deletion(&self, l: &crate::runloop::live_pass::Live, slug: &str, whole: bool, what: &str, gone: &[(String, String)]) -> Result<(), Refusal> {
+        let own_board_goes = whole && l.board == slug;
+        let own_goes = own_board_goes || (l.board == slug && l.ticket().is_some_and(|id| gone.iter().any(|(g, _)| g == id)));
+        let root = || self.append_change(None, l, what, if whole { gone } else { &[] });
+        if whole {
+            root().map_err(no_record)?;
+            if !own_board_goes {
+                self.log_change(Some(l), what);
+            }
+            return Ok(());
+        }
+        if let Some(id) = l.ticket().filter(|_| !own_goes) {
+            let who = if l.beside() { format!(" ({})", l.by()) } else { String::new() };
+            if self.store_comment(&l.board, id, "ai", &format!("{what}{who}."), None).is_ok() {
+                return Ok(());
+            }
+        }
+        self.append_change(Some(&l.board), l, what, &[]).or_else(|_| root()).map_err(no_record)
+    }
+
     /// `Board.createTicket`. `input` holds `createTicket`'s fields by Bun's names.
     pub fn create(&self, slug: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
         let automatic = !truthy(input.get("tool")) && !truthy(input.get("provider")) && !truthy(input.get(EXTRA_FIELDS).and_then(|v| v.get("teammate")));
@@ -1209,6 +1267,10 @@ impl Tickets {
     pub fn root(&self) -> &Path {
         &self.root
     }
+}
+
+fn no_record(e: std::io::Error) -> Refusal {
+    (500, format!("Nothing was deleted: the board couldn't write down what goes ({e})"))
 }
 
 /// Runs an async hook from a blocking thread (the routes run on the blocking pool).

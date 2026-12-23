@@ -261,11 +261,19 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(g) = tags_list(a, "addTags")? {
         patch.insert("addTags".into(), json!(g));
     }
-    // "" goes back to the board's own. The board says who may change these (a board run may not).
-    for key in ["model", "effort"] {
+    // "" goes back to the board's own.
+    for key in ["model", "effort", "provider"] {
         if let Some(v) = s(a, key) {
             patch.insert(key.into(), if trim(v).is_empty() { Value::Null } else { json!(trim(v)) });
         }
+    }
+    for key in ["skipDoneCheck", "shapeCheck", "pinned", "freshChat"] {
+        if let Some(b) = js::bool_of(a, key) {
+            patch.insert(key.into(), json!(b));
+        }
+    }
+    if let Some(b) = get(a, "browsers") {
+        patch.insert("browsers".into(), b.clone());
     }
     if js::is_true(a, "release") {
         patch.insert("parentId".into(), Value::Null);
@@ -279,10 +287,28 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(b) = js::bool_of(a, "tracking") {
         patch.insert("tracking".into(), json!(b));
     }
-    if patch.is_empty() {
-        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, model, effort, release, showOnBoard or tracking");
+    let id = req_str(a, "id")?;
+    let snooze = snooze_arg(a)?;
+    let who = opt_str(a, "teammate").map(trim);
+    let own_work = js::is_true(a, "ownWork");
+    if patch.is_empty() && snooze.is_none() && who.is_none() && !own_work {
+        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, model, effort, provider, teammate, browsers, snooze, skipDoneCheck, shapeCheck, ownWork, release, showOnBoard or tracking");
     }
-    let tk = cx.client.update_ticket(&slug, req_str(a, "id")?, &Value::Object(patch), cx.run_env()).await?;
+    // The board's own buttons for these have routes of their own. They go first: a start in the same call then runs
+    // with them.
+    if own_work {
+        cx.client.on_ticket("POST", &slug, id, "own-work", &json!({}), cx.run_env()).await?;
+    }
+    if let Some(who) = who {
+        // The teammate comes with its own model and effort; ones named here win.
+        let mut take = |k: &str| patch.shift_remove(k).unwrap_or(Value::Null);
+        let seat = json!({ "who": who.trim_start_matches('@'), "model": take("model"), "effort": take("effort") });
+        cx.client.on_ticket("POST", &slug, id, "desk/settings", &seat, cx.run_env()).await?;
+    }
+    if let Some((method, body)) = &snooze {
+        cx.client.on_ticket(method, &slug, id, "snooze", body, cx.run_env()).await?;
+    }
+    let tk = if patch.is_empty() { cx.client.get_ticket(&slug, id).await? } else { cx.client.update_ticket(&slug, id, &Value::Object(patch), cx.run_env()).await? };
     if sh(&tk, "oneSession") == "requested" {
         return Ok(format!("{}: when this run ends, the board turns it into a plain ticket and continues this session with the work (the project's files editable). Finish this reply now; don't start the change in this run.", sh(&tk, "id")));
     }
@@ -290,6 +316,17 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
         return Ok(format!("Updated {}. Moves to {} once this reply ends.", sh(&tk, "id"), sh(&tk, "selfMove")));
     }
     Ok(format!("Updated {}: {}", sh(&tk, "id"), ticket_line(&tk)))
+}
+
+/// `snooze`: a number of hours, "forever", or false to end it; the call that does it.
+fn snooze_arg(a: &Value) -> R<Option<(&'static str, Value)>> {
+    Ok(match get(a, "snooze") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(false)) => Some(("DELETE", json!({}))),
+        Some(Value::String(f)) if f == "forever" => Some(("POST", json!({ "forever": true }))),
+        Some(Value::Number(n)) => Some(("POST", json!({ "hours": n }))),
+        Some(_) => return err("snooze must be a number of hours, \"forever\", or false to end it"),
+    })
 }
 
 /// Marks the user's sent line comments fixed or open (`reviewAnswers`; the daemon checks the answers).

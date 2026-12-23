@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Daemon } from "./daemon";
-import { parseTicketFile, readJsonl } from "./files";
+import { parseTicketFile, readJsonl, notWorking } from "./files";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { schemaProblems } from "./schema";
 
@@ -34,17 +34,18 @@ const userOnly = (what: string) =>
 describe("card routes", () => {
   test("user-only cards refuse a request that isn't from the user's browser", async () => {
     const t = await newTicket("Carded");
+    // Two of them a working run or chat may answer too (a run's bare name isn't one).
     const cases: [string, string, string][] = [
-      ["PUT", "automation-cards", "Answering an automation card"],
-      ["PUT", "closed-forms", "Closing a question"],
-      ["PUT", "schedule-delete-cards", "Deleting a schedule"],
-      ["PUT", "helper-rule-cards", "Adding to what a teammate knows about you"],
-      ["POST", "key-cards", "Saving keys"],
+      ["PUT", "automation-cards", userOnly("Answering an automation card")],
+      ["PUT", "closed-forms", notWorking("Closing a question")],
+      ["PUT", "schedule-delete-cards", notWorking("Deleting a schedule")],
+      ["PUT", "helper-rule-cards", userOnly("Adding to what a teammate knows about you")],
+      ["POST", "key-cards", userOnly("Saving keys")],
     ];
-    for (const [m, card, what] of cases) {
+    for (const [m, card, error] of cases) {
       for (const headers of [{}, { origin: d.url }, { "x-ckanban-run": `${SLUG}/${t.id}` }] as Record<string, string>[]) {
         const r = await d.api(m, `${P}/tickets/${t.id}/${card}/u1`, { state: "added", loopId: "x", keys: { A: "b" } }, headers);
-        expect([card, r.status, r.data]).toEqual([card, 403, { error: userOnly(what) }]);
+        expect([card, r.status, r.data]).toEqual([card, 403, { error }]);
       }
     }
   });
@@ -59,9 +60,9 @@ describe("card routes", () => {
     expect(meta(t.id)).toMatchObject({ squadCards: { s1: { state: "saved", name: "Reviewers" } }, teammateCards: { m1: { state: "dismissed" } } });
     expect(typeof meta(t.id).squadCards.s1.at).toBe("string");
     expect(await d.api("PUT", `${P}/tickets/${t.id}/squad-cards/s1`, { state: "saved" }, { "x-ckanban-run": `${SLUG}/${t.id}` }))
-      .toMatchObject({ status: 403, data: { error: "only the user answers squad cards" } });
+      .toMatchObject({ status: 403, data: { error: notWorking("Answering a squad or teammate card") } });
     expect(await d.api("PUT", `${P}/tickets/${t.id}/teammate-cards/m1`, { state: "saved" }, { "x-ckanban-huddle-agent": "tok" }))
-      .toMatchObject({ status: 403, data: { error: "only the user answers teammate cards" } });
+      .toMatchObject({ status: 403, data: { error: notWorking("Answering a squad or teammate card") } });
     expect((await d.api("PUT", `${P}/tickets/${t.id}/squad-cards/s2`, { state: "maybe" })).status).toBe(400);
   });
 });
@@ -90,7 +91,7 @@ describe("seen, follow-ups and own-work", () => {
     expect(schemaProblems("ticket.schema.json", { ...front, body }, t.id)).toEqual([]);
 
     expect(await d.api("POST", `${P}/tickets/${t.id}/follow-up`, { after: "2h", note: "x" }, { "x-ckanban-run": `${SLUG}/t_20000101_none` }))
-      .toMatchObject({ status: 403, data: { error: "a run can only set or stop follow-ups on its own ticket" } });
+      .toMatchObject({ status: 403, data: { error: notWorking("Setting or stopping a follow-up") } });
     expect(await d.api("POST", `${P}/tickets/${t.id}/follow-up`, { after: "2h" }))
       .toMatchObject({ status: 400, data: { error: "note is required: why you come back, and what to check then" } });
 
@@ -102,11 +103,11 @@ describe("seen, follow-ups and own-work", () => {
     expect((await d.api("DELETE", `${P}/tickets/${t.id}/follow-up`)).status).toBe(200);
   });
 
-  test("own-work: a main ticket already is; a work run may not", async () => {
+  test("own-work: a main ticket already is; a run that ended may not", async () => {
     const t = await newTicket("Own");
     expect(await d.api("POST", `${P}/tickets/${t.id}/own-work`, {})).toMatchObject({ status: 400, data: { error: "\"Own\" is already its own work" } });
     expect(await d.api("POST", `${P}/tickets/${t.id}/own-work`, {}, { "x-ckanban-run": `${SLUG}/${t.id}` }))
-      .toMatchObject({ status: 403, data: { error: "making a task its own work works from a chat, in a reply to a message the user typed there" } });
+      .toMatchObject({ status: 403, data: { error: notWorking("Making a task its own work") } });
   });
 });
 

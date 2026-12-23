@@ -1500,7 +1500,6 @@
             }
           }
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"1\":2,\"2\":1,\"url\":\"https://x\"}}}}"
       },
       {
@@ -1513,7 +1512,6 @@
             "input": {}
           }
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"deny\",\"message\":\"Permission prompts can't be answered in a board run.\"}}}"
       },
       {
@@ -1526,7 +1524,6 @@
             "input": null
           }
         },
-        "planning": true,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{}}}}"
       },
       {
@@ -1538,8 +1535,7 @@
             "tool_name": "mcp__ckanban__move_ticket"
           }
         },
-        "planning": false,
-        "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"deny\",\"message\":\"Permission prompts can't be answered in a board run.\"}}}"
+        "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{}}}}"
       },
       {
         "event": {
@@ -1550,7 +1546,6 @@
             "tool_name": "mcp__ckanban__huddle_post"
           }
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{}}}}"
       },
       {
@@ -1562,7 +1557,6 @@
             "tool_name": "mcp__ckanban__cancel_job"
           }
         },
-        "planning": true,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{}}}}"
       },
       {
@@ -1573,7 +1567,6 @@
             "subtype": "elicitation"
           }
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":\"r1\",\"error\":\"unsupported control request: elicitation\"}}"
       },
       {
@@ -1581,7 +1574,6 @@
           "type": "control_request",
           "request": {}
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"error\":\"unsupported control request: undefined\"}}"
       },
       {
@@ -1589,7 +1581,6 @@
           "type": "control_request",
           "request_id": null
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":null,\"error\":\"unsupported control request: undefined\"}}"
       },
       {
@@ -1600,7 +1591,6 @@
             "subtype": 5
           }
         },
-        "planning": false,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":7,\"error\":\"unsupported control request: 5\"}}"
       },
       {
@@ -1612,7 +1602,6 @@
             "tool_name": 5
           }
         },
-        "planning": true,
         "expect": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"deny\",\"message\":\"Permission prompts can't be answered in a board run.\"}}}"
       }
     ],

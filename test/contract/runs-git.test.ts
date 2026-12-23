@@ -215,10 +215,9 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     expect(readFileSync(join(t.worktree, "again.txt"), "utf8")).toBe("second run\n");
   }, 120_000);
 
-  test("merge-into-main refusals: another ticket's header 403, a main ticket 409, uncommitted changes 409, a moved main copy 409", async () => {
+  test("merge-into-main refusals: a name that isn't working 403, a main ticket 409, uncommitted changes 409, a moved main copy 409", async () => {
     const P = `${T(SLUG)}/${tool.id}/merge-into-main`;
-    expect((await d.api("POST", P, {})).status).toBe(403);
-    expect((await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${main.id}` })).status).toBe(403);
+    expect((await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/t_none` })).status).toBe(403);
     expect((await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${tool.id}`, "x-ckanban-huddle-agent": "qa" })).status).toBe(403);
     const notTool = await d.api("POST", `${T(SLUG)}/${main.id}/merge-into-main`, {}, { "x-ckanban-run": `${SLUG}/${main.id}` });
     expect(notTool.status).toBe(409);
@@ -259,6 +258,9 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     const ok = await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${tool.id}` });
     expect(ok.status).toBe(200);
     expect(ok.data.message).toBe(`Merged 3 commits into the main ticket's copy (${m.branch}).`); // "again", "more" and the merge commit
+    // The user and the main ticket may (nothing new to merge by now).
+    expect((await d.api("POST", P, {})).status).toBe(200);
+    expect((await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${main.id}` })).status).toBe(200);
     expect(meta(SLUG, tool.id).mergeFails).toBe(0);
   }, 60_000);
 

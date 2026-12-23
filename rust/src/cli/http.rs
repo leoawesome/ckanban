@@ -49,6 +49,23 @@ pub fn send(port: u16, host: &str, method: &str, path: &str, headers: &[(String,
     }
 }
 
+/// Who this command runs for: the run, huddle seat, quick chat or ask_ticket answer that started it, with its live pass
+/// (`crate::identify`). Nothing in the user's own terminal.
+pub fn identity() -> Vec<(String, String)> {
+    use ckanban_board::runloop::ask::{ASK_ENV, ASK_HEADER};
+    let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if let Some(ask) = set(ASK_ENV) {
+        return vec![(ASK_HEADER.into(), ask)];
+    }
+    let run = set("CKANBAN_TICKET");
+    // A run started from a quick chat's shell is that run, not the chat.
+    let quick = set("CKANBAN_QUICK_CHAT").filter(|_| run.is_none());
+    [("x-ckanban-run", run), ("x-ckanban-huddle-agent", set("CKANBAN_HUDDLE_AGENT")), ("x-ckanban-quick-chat", quick), (crate::identify::PASS_HEADER, set("CKANBAN_TEAM_TOKEN"))]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.to_string(), v?)))
+        .collect()
+}
+
 /// The board client: `http://127.0.0.1:<port>`, identity headers from the environment.
 pub struct Client {
     pub port: u16,
@@ -66,13 +83,8 @@ impl Client {
         if body.is_some() {
             headers.push(("content-type".into(), "application/json".into()));
         }
-        // Quick chat's runs, chat guests and ask_ticket answers say who they are.
-        for (env, header) in [("CKANBAN_QUICK_CHAT", "x-ckanban-quick-chat"), (ckanban_board::runloop::ask::ASK_ENV, ckanban_board::runloop::ask::ASK_HEADER)] {
-            if let Some(v) = std::env::var(env).ok().filter(|v| !v.is_empty()) {
-                headers.push((header.into(), v));
-            }
-        }
-        for (k, v) in extra {
+        headers.extend(identity());
+        for (k, v) in extra.iter().filter(|(k, _)| !["x-ckanban-run", "x-ckanban-huddle-agent"].contains(k)) {
             headers.push((k.to_string(), v.clone()));
         }
         let text = body.map(super::args::compact);

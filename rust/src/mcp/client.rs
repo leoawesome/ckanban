@@ -26,6 +26,8 @@ pub const AGENT_HEADER: &str = ckanban_board::tickets::routes::AGENT_HEADER;
 /// An ask_ticket answer's pass (`ckanban_board::runloop::ask`): its tools read one ticket and nothing else.
 pub const ASK_ENV: &str = ckanban_board::runloop::ask::ASK_ENV;
 pub const ASK_HEADER: &str = ckanban_board::runloop::ask::ASK_HEADER;
+/// The live pass the board gives each run and chat (`ckanban_board::runloop::live_pass`).
+pub const PASS_ENV: &str = "CKANBAN_TEAM_TOKEN";
 /// Comments get_ticket prints at a time (COMMENTS_PAGE).
 pub const COMMENTS_PAGE: u32 = 50;
 
@@ -67,6 +69,9 @@ pub struct Client {
     quick_chat: Option<String>,
     /// CKANBAN_ASK, sent on every request: the daemon then lets it read only its one ticket.
     ask: Option<String>,
+    /// CKANBAN_TEAM_TOKEN, sent on every request: the proof of which live run or chat this process belongs to
+    /// (`crate::identify`).
+    pass: Option<String>,
     /// A remote agent's name, percent-encoded (`AGENT_HEADER`).
     agent: Option<(String, String)>,
 }
@@ -83,6 +88,7 @@ impl Client {
             base: format!("http://127.0.0.1:{port}"),
             quick_chat: env.get(QUICK_CHAT_ENV).map(str::to_string),
             ask: env.get(ASK_ENV).map(str::to_string),
+            pass: env.get(PASS_ENV).filter(|_| env.get(ASK_ENV).is_none()).map(str::to_string),
             agent: None,
         }
     }
@@ -110,6 +116,9 @@ impl Client {
         }
         if let Some(a) = &self.ask {
             b = b.header(ASK_HEADER, a);
+        }
+        if let Some(p) = &self.pass {
+            b = b.header(crate::identify::PASS_HEADER, p);
         }
         if let Some((a, id)) = &self.agent {
             // With this daemon's pass: the board takes an agent's name from nobody else (`remote_agents::board_gate`).
@@ -286,10 +295,34 @@ impl Client {
         self.req("PATCH", &Self::t(slug, Some(id)), Some(patch), Self::by(run)).await
     }
     /// `cancel`: the waiting jobs to cancel with it ("all" or comma-separated job ids); None keeps them all. Sent in
-    /// the body.
-    pub async fn delete_ticket(&self, slug: &str, id: &str, cancel: Option<&str>) -> R<Value> {
-        let body = cancel.map(|c| json!({ "cancelJobs": c }));
-        self.req("DELETE", &Self::t(slug, Some(id)), body.as_ref(), vec![]).await
+    /// the body. `force`: also when work in progress goes with it.
+    pub async fn delete_ticket(&self, slug: &str, id: &str, cancel: Option<&str>, force: bool, run: Option<&str>) -> R<Value> {
+        let mut body = serde_json::Map::new();
+        if let Some(c) = cancel {
+            body.insert("cancelJobs".into(), c.into());
+        }
+        if force {
+            body.insert("force".into(), true.into());
+        }
+        let body = (!body.is_empty()).then_some(Value::Object(body));
+        self.req("DELETE", &Self::t(slug, Some(id)), body.as_ref(), Self::by(run)).await
+    }
+    /// A call the user's own buttons on a ticket make (`/tickets/:id/<path>`).
+    pub async fn on_ticket(&self, method: &str, slug: &str, id: &str, path: &str, body: &Value, run: Option<&str>) -> R<Value> {
+        let body = (method != "GET").then_some(body);
+        self.req(method, &format!("{}/{path}", Self::t(slug, Some(id))), body, Self::by(run)).await
+    }
+    /// A board's settings: only the ones in `patch` change.
+    pub async fn update_board(&self, slug: &str, patch: &Value, run: Option<&str>) -> R<Value> {
+        self.req("PATCH", &Self::p(slug), Some(patch), Self::by(run)).await
+    }
+    /// Restarts the board once nothing runs, or (`now`) at once; `again`: also soon after the last one.
+    pub async fn restart(&self, now: bool, again: bool, run: Option<&str>) -> R<Value> {
+        self.req("POST", if now { "/api/restart/now" } else { "/api/restart" }, Some(&if again { json!({ "again": true }) } else { json!({}) }), Self::by(run)).await
+    }
+    /// Takes a device away from the ticket that holds it.
+    pub async fn free_device(&self, name: &str, slug: &str, id: &str, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("/api/devices/{}/free", enc(name)), Some(&json!({ "profile": slug, "id": id })), Self::by(run)).await
     }
     /// `outside`: the `x-ckanban-source` of a Claude session outside the board (`Ctx::outside_source`).
     pub async fn chat(&self, slug: &str, id: &str, text: &str, run: Option<&str>, outside: Option<String>) -> R<Value> {
@@ -459,6 +492,10 @@ impl Client {
     pub async fn huddle_close_request(&self, slug: &str, hid: &str, reason: &str, c: &Caller) -> R<Value> {
         self.req("POST", &format!("{}/close-request", Self::h(slug, hid)), Some(&json!({ "reason": reason })), Self::as_caller(c)).await
     }
+    /// What the user's own buttons on a huddle do: close, stop, resume or keep-open.
+    pub async fn huddle_control(&self, slug: &str, hid: &str, action: &str, c: &Caller) -> R<Value> {
+        self.req("POST", &format!("{}/{action}", Self::h(slug, hid)), Some(&json!({})), Self::as_caller(c)).await
+    }
     pub async fn huddle_mode(&self, slug: &str, hid: &str, handle: &str, mode: &str, c: &Caller) -> R<Value> {
         let path = format!("{}/participants/{}", Self::h(slug, hid), enc(handle));
         self.req("PATCH", &path, Some(&json!({ "mode": mode })), Self::as_caller(c)).await
@@ -491,22 +528,31 @@ impl Client {
     pub async fn list_huddle_presets(&self, slug: &str) -> R<Value> {
         self.get(&Self::hp(slug, None), vec![]).await
     }
-    pub async fn teammate_action(&self, manage: bool, slug: &str, input: &Value, c: &Caller, pass: Option<&str>) -> R<Value> {
-        let mut headers = Self::as_caller(c);
-        if let Some(pass) = pass {
-            headers.push(("x-ckanban-team-pass", pass.to_owned()));
-        }
+    pub async fn teammate_action(&self, manage: bool, slug: &str, input: &Value, c: &Caller) -> R<Value> {
         let action = if manage { "manage" } else { "create" };
-        self.req("POST", &format!("{}/teammates/{action}", Self::p(slug)), Some(input), headers).await
+        self.req("POST", &format!("{}/teammates/{action}", Self::p(slug)), Some(input), Self::as_caller(c)).await
     }
     /// The memory's list, or one fact whole.
     pub async fn memory(&self, slug: &str, id: Option<&str>, c: &Caller) -> R<Value> {
         self.get(&Self::m(slug, id), Self::as_caller(c)).await
     }
-    pub async fn change_memory(&self, method: &str, slug: &str, id: Option<&str>, body: Option<&Value>, c: &Caller, pass: Option<&str>) -> R<Value> {
-        let mut headers = Self::as_caller(c);
-        headers.extend(pass.map(|p| ("x-ckanban-team-pass", p.to_owned())));
-        self.req(method, &Self::m(slug, id), body, headers).await
+    pub async fn change_memory(&self, method: &str, slug: &str, id: Option<&str>, body: Option<&Value>, c: &Caller) -> R<Value> {
+        self.req(method, &Self::m(slug, id), body, Self::as_caller(c)).await
+    }
+    /// What changed in the memory, newest first, with each change's id (`learned`).
+    pub async fn memory_changes(&self, slug: &str) -> R<Value> {
+        self.get(&format!("{}/learned", Self::p(slug)), vec![]).await
+    }
+    /// `clean`, or `changes/<id>/undo|redo`.
+    pub async fn memory_history(&self, slug: &str, path: &str, c: &Caller) -> R<Value> {
+        self.req("POST", &format!("{}/learned/{path}", Self::p(slug)), Some(&json!({})), Self::as_caller(c)).await
+    }
+    pub async fn save_squad(&self, slug: &str, input: &Value, c: &Caller) -> R<Value> {
+        self.req("POST", &format!("{}/squads", Self::p(slug)), Some(input), Self::as_caller(c)).await
+    }
+    pub async fn delete_squad(&self, slug: &str, name: &str, scope: Option<&str>, c: &Caller) -> R<Value> {
+        let q = scope.map(|s| format!("?scope={s}")).unwrap_or_default();
+        self.req("DELETE", &format!("{}/huddle-templates/{}{q}", Self::p(slug), enc(name)), None, Self::as_caller(c)).await
     }
     pub async fn save_huddle_preset(&self, slug: &str, preset: &Value, c: &Caller) -> R<Value> {
         self.req("POST", &Self::hp(slug, None), Some(preset), Self::as_caller(c)).await

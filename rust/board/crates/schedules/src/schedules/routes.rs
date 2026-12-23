@@ -19,7 +19,8 @@ pub struct Req<'a> {
     /// `x-ckanban-run` (`<board>/<ticket>`), as sent.
     pub run: Option<String>,
     pub huddle: bool,
-    pub quick_chat: bool,
+    /// The run or chat the caller was proven to be (`rust/src/identify.rs`).
+    pub live: Option<crate::runloop::live_pass::Live>,
     /// A request the user confirmed (it acts as the user).
     pub confirmed: bool,
     /// On the phone access listener.
@@ -58,38 +59,44 @@ fn query(q: &str, name: &str) -> Option<String> {
     url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
 }
 
-/// `runTicket`: the run's ticket, refused when it is another board's.
-fn run_ticket(r: &Req, slug: &str) -> Result<Option<String>, Fail> {
-    let Some(h) = r.run.as_deref().filter(|h| !h.is_empty()) else { return Ok(None) };
-    let mut it = h.split('/');
-    let run_slug = it.next().unwrap_or("");
-    let run_id = it.next().unwrap_or("");
-    if run_slug != slug || run_id.is_empty() {
-        return Err(fail(403, format!("tickets can only talk to tickets on their own board ({run_slug})")));
-    }
-    Ok(Some(run_id.to_string()))
+/// The caller's ticket, when it is on this board: what it schedules reports there.
+fn own_ticket(r: &Req, slug: &str) -> Option<String> {
+    let (board, id) = r.run.as_deref()?.split_once('/')?;
+    (board == slug && !id.is_empty()).then(|| id.to_string())
 }
 
-/// `scheduleDeleter`: who may really delete a schedule.
+/// Refuses a caller that names a run or huddle without being one that works now.
+fn no_stranger(r: &Req) -> Result<(), Fail> {
+    if r.live.is_none() && (r.huddle || r.run.as_deref().is_some_and(|h| !h.is_empty())) {
+        return Err(crate::tickets::rights::not_live(r.run.as_deref()));
+    }
+    Ok(())
+}
+
+/// For running a schedule now and for jobs: a named ticket of this board passes too, also just after its run ended
+/// (`identify` lets such an unproven name through only from the user's own terminal); a 404 follows when it is gone.
+fn known(r: &Req, slug: &str) -> Result<(), Fail> {
+    if !r.huddle && own_ticket(r, slug).is_some() { Ok(()) } else { no_stranger(r) }
+}
+
+/// How many jobs led to a caller on another board: the job it makes here has no source ticket on this board, so the
+/// guard against endless chains counts on from this.
+fn source_depth(s: &Schedules, r: &Req, slug: &str) -> Option<usize> {
+    let l = r.live.as_ref().filter(|l| l.board != slug)?;
+    Some(s.chain_depth(&l.board, l.ticket()?))
+}
+
+/// `scheduleDeleter`: who may delete a schedule: the user (page or own terminal), and a run or chat that works now.
 fn deleter(r: &Req) -> Result<(), Fail> {
-    if r.confirmed {
+    no_stranger(r)?;
+    if r.confirmed || r.live.is_some() {
         return Ok(());
-    }
-    if r.run.as_deref().is_some_and(|h| !h.is_empty()) || r.huddle {
-        return Err(fail(
-            403,
-            "a board run or chat can't delete a schedule: call delete_schedule, which shows the user a card to confirm, or pause it with update_schedule enabled=false",
-        ));
-    }
-    let refusal = "only the user deletes a schedule (in the board's Schedules window): a quick chat, a run's shell or a job's command can't. Pause it with update_schedule enabled=false, or ask the user to delete it in Schedules.";
-    if r.quick_chat {
-        return Err(fail(403, refusal));
     }
     if r.origin {
         return (r.user)("Deleting a schedule");
     }
     if r.phone || !(r.outside)() {
-        return Err(fail(403, refusal));
+        return Err(fail(403, "only the user, or a run or chat that works now, deletes a schedule: a job's command or another program the board started can't"));
     }
     Ok(())
 }
@@ -147,6 +154,8 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             return ok(s.page(slug, p(2), arg)?);
         }
     }
+    // On the caller's own ticket: what an AI changed outside it.
+    let noted = |what: &str| s.d.tickets.log_change(r.live.as_ref(), &format!("{what} (board {slug})"));
     match p(2) {
         "schedules" => {
             // Set by the MCP tools inside a board run: the edit is credited to that ticket.
@@ -161,33 +170,36 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             if n == 3 && m == "POST" {
                 let b = body(r)?;
                 let sc = s.create_schedule(slug, &b, &by)?;
+                noted(&format!("Created the schedule \"{}\"", super::st(&sc, "name")));
                 return Ok((201, Some(Value::Object(s.schedule_view(slug, &sc)))));
             }
             let sid = p(3);
             if n == 4 && m == "PATCH" {
                 let b = body(r)?;
                 let sc = s.update_schedule(slug, sid, &b, &by)?;
+                noted(&format!("Changed the schedule \"{}\"", super::st(&sc, "name")));
                 return ok(Value::Object(s.schedule_view(slug, &sc)));
             }
             if n == 4 && m == "DELETE" {
                 deleter(r)?;
+                let name = s.get_schedule(slug, sid)?.get("name").and_then(Value::as_str).unwrap_or(sid).to_string();
                 s.remove_schedule(slug, sid, &by)?;
+                noted(&format!("Deleted the schedule \"{name}\" ({sid})"));
                 return Ok((204, None));
             }
             if n == 5 && p(4) == "history" && m == "GET" {
                 return ok(Value::Array(s.schedule_history(slug, sid)?));
             }
             if n == 5 && p(4) == "run" && m == "POST" {
-                if r.huddle {
-                    return Err(fail(403, "huddle participants can't run a schedule now; ask @main"));
-                }
-                if let Some(t) = run_ticket(r, slug)?
+                known(r, slug)?;
+                if let Some(t) = own_ticket(r, slug)
                     && s.d.tickets.get(slug, &t).is_none()
                 {
                     return Err(fail(404, format!("ticket {t} not found")));
                 }
                 let entry = s.run_schedule_now(slug, sid, by_run)?;
                 let sc = s.get_schedule(slug, sid)?;
+                noted(&format!("Ran the schedule \"{}\" now", super::st(&sc, "name")));
                 return ok(json!({ "entry": entry, "schedule": s.schedule_view(slug, &sc) }));
             }
             Err(fail(404, "not found"))
@@ -267,10 +279,8 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             if n == 4 && m == "GET" {
                 return ok(s.job_view(slug, &s.get_job(slug, p(3))?));
             }
-            if r.huddle {
-                return Err(fail(403, "huddle participants can't schedule or change jobs; ask @main"));
-            }
-            let by = run_ticket(r, slug)?;
+            known(r, slug)?;
+            let by = own_ticket(r, slug);
             if let Some(t) = &by
                 && s.d.tickets.get(slug, t).is_none()
             {
@@ -278,15 +288,21 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             }
             let by = by.as_deref();
             if n == 3 && m == "POST" {
-                return Ok((201, Some(s.job_view(slug, &s.create_job(slug, &body(r)?, by)?))));
+                let j = s.create_job(slug, &body(r)?, by, source_depth(s, r, slug))?;
+                noted(&format!("Scheduled the job \"{}\"", super::st(&j, "name")));
+                return Ok((201, Some(s.job_view(slug, &j))));
             }
             let jid = p(3);
             if n == 4 && m == "PATCH" {
-                return ok(s.job_view(slug, &s.update_job(slug, jid, &body(r)?, by)?));
+                let j = s.update_job(slug, jid, &body(r)?, by)?;
+                noted(&format!("Changed the job \"{}\"", super::st(&j, "name")));
+                return ok(s.job_view(slug, &j));
             }
             if n == 5 && m == "POST" {
                 if p(4) == "cancel" {
-                    return ok(s.job_view(slug, &s.cancel_job(slug, jid, by)?));
+                    let j = s.cancel_job(slug, jid, by)?;
+                    noted(&format!("Cancelled the job \"{}\"", super::st(&j, "name")));
+                    return ok(s.job_view(slug, &j));
                 }
                 if p(4) == "run" {
                     return ok(s.job_view(slug, &s.run_job_now(slug, jid, by)?));

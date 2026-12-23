@@ -15,7 +15,7 @@ use super::{Ctx, SHOWN, hidden_tool};
 /// NO_HELPER_RULE_CARD: propose_helper_rule outside a board ticket's chat or run.
 const NO_HELPER_RULE_CARD: &str = "Nothing was saved and no card was shown: only a board ticket's chat can show the user a card for this, and only the user adds alert rules. Tell them how: open the Notifications window, find \"What @name knows about you\" and add the line there (give them the exact line to paste).";
 /// TOOL_NO_HELPER_RULE: propose_helper_rule in a tool ticket.
-const TOOL_NO_HELPER_RULE: &str = "Nothing was saved and no card was shown: this is a tool ticket, and the user doesn't see its chat. Put the suggestion in your result for your main ticket (the exact line and why); your main ticket shows it to the user with propose_helper_rule in its own chat, and only if the user asked for that alert rule there.";
+const TOOL_NO_HELPER_RULE: &str = "Nothing was saved and no card was shown: this is a tool ticket, and the user doesn't see its chat. Put the suggestion in your result for your main ticket (the exact line and why); your main ticket shows it to the user with propose_helper_rule in its own chat.";
 
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {

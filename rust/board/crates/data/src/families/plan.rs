@@ -173,7 +173,7 @@ pub fn plan_step(
             active += 1;
             continue;
         }
-        if t.tool && t.kind.as_deref() == Some("with_you") && t.outcome_is("needs_input") && t.status != "done" {
+        if t.with_you() && t.outcome_is("needs_input") && t.status != "done" {
             active += 1;
             continue;
         }

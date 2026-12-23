@@ -15,11 +15,11 @@ fn board(root: &Path, slug: &str) {
     fs::write(dir.join("profile.json"), r#"{"name":"B","slug":"b","path":"/tmp/x","createdAt":"2026-11-01T00:00:00.000Z"}"#).unwrap();
 }
 
-fn call(team: &Team, method: &str, path: &str, body: Value, from_run: bool) -> (u16, Value) {
+fn call(team: &Team, method: &str, path: &str, body: Value, by_ai: bool) -> (u16, Value) {
     let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
     assert!(routes::claims(method, &parts), "{method} {path} is a team route");
     let text = if body.is_null() { String::new() } else { body.to_string() };
-    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, from_run, by_ai: from_run, chat: None, body: text.as_bytes() });
+    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, by_ai, ticket: None, body: text.as_bytes() });
     (a.status, a.value)
 }
 
@@ -66,9 +66,9 @@ fn squads_use_saved_bots_refuse_a_taken_name_and_wait_for_their_cards() {
     assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "card": { "nope": 1 } }), false).0, 400);
     assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "card": [] }), false).0, 400);
     assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "replace": true, "card": { "ticketId": "t_missing", "uuid": "u1" } }), false).0, 404);
-    let (s, v) = call(&team, "POST", "profiles/b/squads", json!({ "squad": squad }), true);
-    assert_eq!(s, 403);
-    assert!(v["error"].as_str().unwrap().starts_with("a board or huddle run can't save squads"));
+    // An AI saves one the same way, and a name that is taken is refused to it too.
+    assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad }), true).0, 409);
+    assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "replace": true }), true).0, 201);
     assert_eq!(call(&team, "POST", "profiles/nope/squads", json!({ "squad": squad }), false), (404, json!({ "error": "board nope not found" })));
     assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "scope": "everywhere" }), false).0, 400);
 
@@ -154,7 +154,7 @@ fn teammates_move_between_levels_and_reset() {
     // The body is required where Bun reads one; other methods and lengths are 404.
     assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", Value::Null, false), (400, json!({ "error": "invalid JSON body" })));
     assert_eq!(call(&team, "GET", "profiles/b/huddle-presets/x", Value::Null, false).0, 404);
-    assert_eq!(call(&team, "GET", "profiles/b/huddle-presets/x", Value::Null, true).0, 403);
+    assert_eq!(call(&team, "GET", "profiles/b/huddle-presets/x", Value::Null, true).0, 404);
     assert_eq!(call(&team, "PATCH", "profiles/b/huddle-templates/x", json!({}), false).0, 404);
     // A damaged file reads as empty, like Bun's readList.
     fs::write(root.join("profiles/b/huddle-templates.json"), "{oops").unwrap();
@@ -290,7 +290,7 @@ fn the_gallery_lists_entries_with_this_boards_ai_and_adds_teammates_from_them() 
     assert_eq!(designer["have"], json!({ "name": "designer", "scope": "board" }));
     // Undo is a plain delete.
     let parts: Vec<String> = ["profiles", "b", "huddle-presets", "designer-2"].map(String::from).to_vec();
-    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), from_run: false, by_ai: false, chat: None, body: b"" });
+    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), by_ai: false, ticket: None, body: b"" });
     assert_eq!(a.status, 200, "{}", a.value);
     assert_eq!(read(&root.join("huddle-presets.json")), json!([]));
 
@@ -309,7 +309,6 @@ fn the_gallery_lists_entries_with_this_boards_ai_and_adds_teammates_from_them() 
 
     assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/main", Value::Null, false).0, 404);
     assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/nope", Value::Null, false).0, 404);
-    assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/qa", Value::Null, true).0, 403);
     assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/qa", json!({ "scope": "everywhere" }), false).0, 400);
     assert_eq!(call(&team, "GET", "profiles/nope/teammate-gallery", Value::Null, false).0, 404);
 }
@@ -335,8 +334,7 @@ fn renaming_a_teammate_updates_the_squads_that_name_it() {
     squad("c", "c-squad", json!([{ "preset": "wide" }]), "board");
 
     // A board teammate: this board's squads follow it (the pin and the seat), the handle stays.
-    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/pixel/rename", json!({ "name": "brush" }), true).0, 403);
-    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/pixel/rename", json!({ "name": "Brush" }), false);
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/pixel/rename", json!({ "name": "Brush" }), true);
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["teammate"]["name"], "brush");
     assert_eq!(v["squads"], json!(["b:looks"]));

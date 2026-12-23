@@ -79,7 +79,6 @@ describe("send_file from a ticket run", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain("only posts files from this ticket's own folders");
     expect(r.text).toContain(outputs);
-    expect(r.text).not.toContain("changing the board is disabled");
   });
 
   test("another ticket's outputs, a .. path and a link out of the folder are refused", async () => {

@@ -14,7 +14,7 @@ use super::files::{drop_snippet_scope, js_string};
 use super::norm::{TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
 use crate::provider::{CLAUDE, known_provider, provider_help, provider_name};
 use crate::tickets::norm::{OTHER_AIS, provider_setting_keys};
-use super::routes::{Reply, Req, Writes, user_only_refusal};
+use super::routes::{Reply, Req, Writes};
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
 use crate::index::text::js_trim;
@@ -66,6 +66,7 @@ fn save(w: &Writes, slug: &str, p: Map<String, Value>) -> Result<(), Refusal> {
 
 /// `POST /api/profiles`: a new board for a folder.
 pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
+    req.no_strangers("Making a board")?;
     let b = body_obj(req)?;
     let name = js_trim(&js_string(b.get("name"), "")).to_string();
     let raw = js_trim(&js_string(b.get("path"), "")).to_string();
@@ -133,6 +134,7 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     };
     std::fs::create_dir_all(data.profile_dir(&slug)).map_err(|e| (500, e.to_string()))?;
     save(w, &slug, saved.clone())?;
+    w.tickets.log_change(req.live.as_ref(), &format!("Made the board \"{}\"", js_string(saved.get("name"), &slug)));
     Ok(Reply::Json(201, Value::Object(saved)))
 }
 
@@ -284,32 +286,102 @@ fn connectors_json(c: Connectors) -> Value {
     }
 }
 
+/// `v` with the saved keys left out: before `short` cuts it, or half a key could stay.
+fn masked(w: &Writes, v: &Value) -> Value {
+    match v {
+        Value::String(s) => w.tickets.masked(s).into(),
+        Value::Object(_) | Value::Array(_) => w.tickets.masked(&v.to_string()).into(),
+        _ => v.clone(),
+    }
+}
+
+/// A setting's new value for the history line, cut when long.
+fn short(v: &Value) -> String {
+    let text = if v.is_null() { "default".into() } else { js_string(Some(v), "") };
+    let text = if text.is_empty() || v.is_object() || v.is_array() { v.to_string() } else { text };
+    if text.chars().count() > 80 { text.chars().take(80).collect::<String>() + "…" } else { text }
+}
+
+/// The settings `PATCH /api/profiles/:p` takes; it ignores any other name, so `update_board` checks them first.
+pub fn setting_names() -> Vec<&'static str> {
+    let mut out = vec![
+        "name", "path", "baseBranch", "provider", "model", "effort", "ultracode", "mainModel", "taskModels", "expectedTaskModels", "smallJob", "teamDefaults", "freshChatTokens", "chrome", "browsers", "claudeAiConnectors", "workspace",
+        "copyFiles", "setupCommand", "cleanupCommand", "setupDetected", "doneCheck", "reviewLimit", "stallMinutes", "keepAwake", "folderTurns", "lessUsed", "artifacts", "checkinOfferDismissed",
+    ];
+    out.extend(crate::provider::HELPER_AI_KEYS);
+    for ai in crate::provider::PROVIDER_IDS {
+        let (m, e) = crate::provider::catalog::provider_setting_keys(ai);
+        out.extend([m, e]);
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|k| seen.insert(*k));
+    out
+}
+
+/// What comes before an AI's deletion of board `slug`: without `force` it hears what would go (Err); with it, every
+/// title is written down and the work going on there is stopped.
+fn delete_by_ai(w: &Writes, req: &Req, live: &crate::runloop::live_pass::Live, slug: &str, name: &str) -> Result<(), Refusal> {
+    use super::routes::{ask_force, count, forced, names};
+    /// Titles shown in the answer; the record has them all.
+    const SHOWN: usize = 20;
+    let list = w.tickets.list(slug);
+    let hooks = w.tickets.hooks();
+    if !forced(req)? {
+        let mut lost = Vec::new();
+        if !list.tickets.is_empty() {
+            let more = if list.tickets.len() > SHOWN { format!(" and {} more", list.tickets.len() - SHOWN) } else { String::new() };
+            lost.push(format!("its {}: {}{more}", count(list.tickets.len(), "ticket"), names(list.tickets.iter().take(SHOWN).map(|t| (t.id.as_str(), t.title.as_str())))));
+        }
+        lost.extend(w.would_lose(slug, &list.tickets));
+        lost.extend(hooks.working(slug).iter().filter(|x| x["kind"] == "quickChat").map(|x| format!("the quick chat {} (\"{}\") is replying", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""))));
+        return if lost.is_empty() { w.tickets.log_deletion(live, slug, true, &format!("Deleted the board \"{name}\""), &[]) } else { Err(ask_force(&format!("the board \"{name}\" ({slug})"), &lost)) };
+    }
+    let gone: Vec<(String, String)> = list.tickets.iter().map(|t| (t.id.clone(), t.title.clone())).collect();
+    w.tickets.log_deletion(live, slug, true, &format!("Deleted the board \"{name}\" with its {}", count(gone.len(), "ticket")), &gone)?;
+    for x in hooks.working(slug) {
+        let id = x["id"].as_str().unwrap_or("");
+        match x["kind"].as_str() {
+            Some("run") => super::writer::block(hooks.stop_run(slug, id, None)),
+            Some("huddle") => hooks.close_huddles(slug, id),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// `PATCH`/`DELETE /api/profiles/:p`.
 pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     let root = w.tickets.root().to_path_buf();
     let data = DataDir::new(root.clone());
     let profile = data.profile(slug).map(|p| p.record.0).ok_or_else(|| (404, format!("board {slug} not found")))?;
+    req.no_strangers("Changing a board's settings")?;
     let folder = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     if req.method == "DELETE" {
-        if w.reads.live.board_running(slug) > 0 {
+        if let Some(live) = &req.live {
+            delete_by_ai(w, req, live, slug, &js_string(profile.get("name"), slug))?;
+        } else if w.reads.live.board_running(slug) > 0 {
             return Err((409, "board has running tickets".into()));
         }
-        let _ = std::fs::remove_dir_all(data.profile_dir(slug));
+        let gone = std::fs::remove_dir_all(data.profile_dir(slug));
         w.tickets.forget_board(slug);
         drop_snippet_scope(&root, slug, &w.tickets.bus);
         w.tickets.hooks().kill_shells(slug);
         w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": null }));
+        if let (Some(live), Err(e)) = (&req.live, gone)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            let _ = w.tickets.log_deletion(live, slug, true, &format!("That deletion stopped partway ({e}): some files of the board \"{}\" are still there", js_string(profile.get("name"), slug)), &[]);
+        }
         return Ok(Reply::Empty(204));
     }
     let mut b = body_obj(req)?;
     let shared = b.contains_key("teamDefaults");
     if shared || b.contains_key("smallJob") {
-        if req.not_user() || req.huddle || !(req.from_user)() {
-            return Err((403, "Only you can change Team defaults".into()));
-        }
+        req.live_or("Changing the Team defaults", &*req.from_user)?;
         if let Some(name) = b.get("smallJob").and_then(Value::as_str) {
             let team = w.tickets.team().ok_or_else(|| bad("Team is unavailable"))?;
             team.small_default(slug, name, shared).map_err(|e| (e.status, e.message))?;
+            w.tickets.log_change(req.live.as_ref(), &format!("Changed who does the small jobs to {name}{}", if shared { " on all boards" } else { "" }));
             return Ok(Reply::Json(200, json!({})));
         }
     }
@@ -343,9 +415,9 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         set(&mut next, "mainModel", if truthy(Some(v)) { v.clone() } else { Value::Null });
     }
     // The board's AI, "Who does tasks" and the AI of its meetings and small jobs pick which teammate or AI does the
-    // work: only the user changes them, not a run, a huddle helper or a program one of them started (`from_user`,
-    // asked only for a changed value). Sending what the board already has changes nothing and passes (a resent form).
-    let not_user = || req.not_user() || req.huddle || !(req.from_user)();
+    // work: a program a run started that can't say which run it is may not change them (`from_user`, asked only for a
+    // changed value). Sending what the board already has changes nothing and passes (a resent form).
+    let may = |what: &str| req.live_or(what, &*req.from_user);
     if let Some(v) = b.get("taskModels") {
         let merged = b.get("expectedTaskModels").map(|base| merge_tasks(base, v, profile.get("taskModels"))).transpose()?;
         let v = merged.as_ref().unwrap_or(v);
@@ -373,8 +445,8 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
             }
         }
         let picked = parse_task_models(v, profile.get("taskModels"), &mate).map_err(bad)?;
-        if &picked != profile.get("taskModels").unwrap_or(&Value::Null) && not_user() {
-            return Err((403, "only the user can change who does tasks".into()));
+        if &picked != profile.get("taskModels").unwrap_or(&Value::Null) {
+            may("Changing who does tasks")?;
         }
         set(&mut next, "taskModels", picked);
     }
@@ -383,18 +455,16 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     let board_ai = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     if let Some(v) = ai.get("provider")
         && board_ai(Some(v)) != board_ai(profile.get("provider"))
-        && not_user()
     {
-        return Err((403, "only the user can change the board's AI (who works its new tickets)".into()));
+        may("Changing the board's AI (who works its new tickets)")?;
     }
     // Unset and "claude" mean Claude for these (`ai_settings` saves both as null).
     let helper_ai = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty() && *s != CLAUDE).map(str::to_string);
     for k in crate::provider::HELPER_AI_KEYS {
         if let Some(v) = ai.get(k)
             && helper_ai(Some(v)) != helper_ai(profile.get(k))
-            && not_user()
         {
-            return Err((403, format!("only the user can change which AI runs the board's {}", if k == crate::provider::HELPER_AI { "small jobs" } else { "meetings" })));
+            may(&format!("Changing which AI runs the board's {}", if k == crate::provider::HELPER_AI { "small jobs" } else { "meetings" }))?;
         }
     }
     for (k, v) in ai {
@@ -407,8 +477,8 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     };
     for id in crate::provider::PROVIDER_IDS {
         let (m, e) = crate::provider::catalog::provider_setting_keys(id);
-        if [m, e].iter().any(|k| b.get(*k).is_some_and(|v| !same(k, v))) && not_user() {
-            return Err((403, format!("only the user can change the model and effort {} works with", crate::provider::provider_name(id))));
+        if [m, e].iter().any(|k| b.get(*k).is_some_and(|v| !same(k, v))) {
+            may(&format!("Changing the model and effort {} works with", crate::provider::provider_name(id)))?;
         }
     }
     if let Some(v) = b.get("freshChatTokens") {
@@ -419,13 +489,8 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         set(&mut next, "freshChatTokens", v.as_f64().map(|n| num((n + 0.5).floor())).unwrap_or(Value::Null));
     }
     if b.contains_key("chrome") || b.contains_key("browsers") {
-        if req.not_user() || req.huddle {
-            return Err((403, "only the user picks the board's browsers".into()));
-        }
-        // The old `chrome` field rewrites the board's list too: both need the user's own request.
-        if req.not_user() || req.huddle || !(req.user)() {
-            return Err(user_only_refusal("Choosing the board's browsers"));
-        }
+        // The old `chrome` field rewrites the board's list too: both need the same check.
+        req.live_or("Choosing the board's browsers", &*req.user)?;
         let (chrome, browsers) = w.tickets.hooks().browsers(slug, true, b.get("browsers"), b.get("chrome"))?;
         if b.contains_key("browsers") {
             set(&mut next, "browsers", browsers);
@@ -469,10 +534,6 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
     }
     if let Some(v) = b.get("doneCheck") {
-        // A run must not switch off or weaken the check it is judged by.
-        if req.not_user() {
-            return Err((403, "only the user can change the board's done check".into()));
-        }
         if !v.is_string() && !v.is_null() {
             return Err(bad("doneCheck must be a command or empty"));
         }
@@ -501,10 +562,6 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         set(&mut next, "stallMinutes", v.clone());
     }
     if let Some(v) = b.get("reviewLimit") {
-        // A run must not raise or switch off the warning about its own size.
-        if req.not_user() {
-            return Err((403, "only the user can change the board's review size limit".into()));
-        }
         let max = crate::git::review_size::MAX_LIMIT as f64;
         let ok = v.as_f64().is_some_and(|n| n.fract() == 0.0 && (0.0..=max).contains(&n));
         if !ok {
@@ -526,6 +583,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         let value = Value::Object(next);
         use ckanban_core::datafile::{formats, write_json};
         write_json(&file, &value, formats::PROFILE).map_err(|e| (500, e.to_string()))?;
+        w.tickets.log_change(req.live.as_ref(), "Changed the Team defaults of all boards");
         return Ok(Reply::Json(200, value));
     }
     let new_path = next.get("path").and_then(Value::as_str).unwrap_or("").to_string();
@@ -557,5 +615,11 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
     }
     w.tickets.hooks().board_changed(slug);
+    if req.live.is_some() {
+        let changed: Vec<String> = next.iter().filter(|(k, v)| profile.get(*k).unwrap_or(&Value::Null) != *v).map(|(k, v)| format!("{k}: {}", short(&masked(w, v)))).collect();
+        if !changed.is_empty() {
+            w.tickets.log_change(req.live.as_ref(), &format!("Changed the settings of the board \"{}\" ({})", js_string(saved.get("name"), slug), changed.join(", ")));
+        }
+    }
     Ok(Reply::Json(200, Value::Object(saved)))
 }

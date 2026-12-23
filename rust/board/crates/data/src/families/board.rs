@@ -759,7 +759,7 @@ impl Families {
     }
 
     /// `startPlan`: start or resume a manager's plan.
-    pub fn start_plan(&self, slug: &str, id: &str, by_planner: bool, why: Option<&str>) -> Result<Arc<Tk>, String> {
+    pub fn start_plan(&self, slug: &str, id: &str, by: Option<&str>, why: Option<&str>) -> Result<Arc<Tk>, String> {
         let t = self.get(slug, id).ok_or_else(|| Self::not_found(id))?;
         if !is_manager(&t) {
             return Err("only a main ticket runs tickets of its own: turn this ticket into a main ticket first".into());
@@ -802,7 +802,7 @@ impl Families {
                 Ok(Some(p))
             })?
             .ok_or_else(|| Self::not_found(id))?;
-        let by = if by_planner { " by the planner" } else { "" };
+        let by = by.map(|b| format!(" {b}")).unwrap_or_default();
         if resuming {
             let why = why.map(|w| format!(": {w}")).unwrap_or_default();
             self.note(slug, id, &format!("Plan resumed{by}{why}."));
@@ -819,7 +819,7 @@ impl Families {
         if !t.main || t.plan_state() != Some("paused") {
             return false;
         }
-        match self.start_plan(slug, id, false, Some(why)) {
+        match self.start_plan(slug, id, None, Some(why)) {
             Ok(_) => true,
             Err(e) => {
                 self.note(slug, id, &format!("Couldn't resume the paused plan: {e}"));
@@ -1154,7 +1154,7 @@ impl Families {
 
     /// `waitsOnUser`: the card still needs the user (not just a look).
     pub fn waits_on_user(&self, slug: &str, list: &BoardList, t: &Tk) -> bool {
-        if t.tool && t.kind.as_deref() == Some("with_you") {
+        if t.with_you() {
             return you_waiting(t, self.is_running(slug, &t.id));
         }
         self.attention(slug, list, t).is_some_and(|a| a.kind != "review")
@@ -1559,6 +1559,11 @@ impl Families {
                 p.insert("mode".into(), "auto".into());
                 p.insert("outcome".into(), Value::Null);
                 p.insert("error".into(), Value::Null);
+                // A main ticket that a run started hands its chain on to the tasks its plan starts.
+                if self.get(slug, &planner.id).is_some_and(|t| t.get("startedBy").is_some_and(|v| v.get("chain").is_some())) {
+                    let who = crate::tickets::rights::Who { tickets: &self.tickets, hooks: self.tickets.hooks() };
+                    p.insert("startedBy".into(), who.plan_start(slug, &planner.id));
+                }
                 Ok(Some(p))
             });
             if let Ok(None) = r {
@@ -2249,6 +2254,7 @@ mod one_session_tests {
                 content_type: "application/json".into(), file_name: None,
                 body: json!({"title":"Task","kind":"explore","planKey":"first"}).to_string().into_bytes(),
                 user: Arc::new(|| false), from_user: Arc::new(|| false),
+                live: Some(crate::runloop::live_pass::Live { board: "b".into(), id: parent.clone(), seat: crate::runloop::live_pass::Seat::Run, named: false }),
             };
             let Some(Reply::Json(code, body)) = writes.answer(&req) else { panic!("expected a task") };
             assert_eq!(code, 200, "{body}");

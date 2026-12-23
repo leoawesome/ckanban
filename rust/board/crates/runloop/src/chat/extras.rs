@@ -180,7 +180,7 @@ impl ChatExtras {
                         return Err((409, format!("{name} doesn't report how full its chat is, so this ticket has no Context view.")));
                     }
                 }
-                let user = || !req.not_user() && !req.huddle && (req.user)();
+                let user = || !req.stranger() && (req.proven() || (req.user)());
                 let runs = self.runs.get().cloned();
                 let r2 = runs.clone();
                 let v = self.context_route(
@@ -194,9 +194,7 @@ impl ChatExtras {
             }
             ["simplified"] => Ok(Reply::Json(200, self.simplifier.saved_in(&self.ticket_file(slug, id, "simplified.json"), &self.chat_entries(t), wants_by(&req.query)))),
             ["simplify"] => {
-                if req.not_user() {
-                    return Err((403, "Say it simpler is the user's click, not a board run's".into()));
-                }
+                req.no_strangers("Say it simpler")?;
                 let b = body_obj(req)?;
                 let entries = self.chat_entries(t);
                 let e = b.get("uuid").and_then(Value::as_str).and_then(|u| entries.iter().find(|x| x.get("uuid").and_then(Value::as_str) == Some(u)));
@@ -211,9 +209,7 @@ impl ChatExtras {
                 Ok(Reply::Json(200, json!({ "cards": self.helper.cards(&file), "busy": self.helper.busy(&file), "recap": explain::recap_available(&entries) })))
             }
             ["help"] => {
-                if req.not_user() {
-                    return Err((403, "Help me understand is the user's click, not a board run's".into()));
-                }
+                req.no_strangers("Help me understand")?;
                 let b = body_obj(req)?;
                 let Some(kind) = b.get("kind").and_then(Value::as_str).and_then(|k| HELP_KINDS.into_iter().find(|x| *x == k)) else {
                     return Err(bad(format!("kind must be one of: {}", HELP_KINDS.join(", "))));

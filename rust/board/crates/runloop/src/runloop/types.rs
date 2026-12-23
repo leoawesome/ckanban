@@ -10,9 +10,6 @@ use serde_json::{Map, Value, json};
 /// when the message was sent; user: it answers a message the user typed in this ticket's chat.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chat {
-    pub team_chat: bool,
-    /// The user typed it: no ready reply, no form's answer.
-    pub typed: bool,
     pub text: String,
     /// "refine" (Backlog/Planning: no file edits) or "act".
     pub mode: String,
@@ -83,10 +80,6 @@ impl Chat {
 /// `ChatOptions` of `Board.chat`.
 #[derive(Clone, Default)]
 pub struct ChatOptions {
-    /// Only the chat route verifies who sent the message.
-    pub team_chat: bool,
-    /// ...and that they typed it themselves (`team_pass::typed`).
-    pub typed: bool,
     /// Checked right before the message is queued: false refuses it (`StillRefused`) and nothing is queued.
     pub still: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     pub peer: bool,
@@ -130,8 +123,6 @@ impl ChatOptions {
     /// `flags(o)`: the queued-message fields these options set, in Bun's key order.
     pub fn flags(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        if self.team_chat { m.insert("teamChat".into(), true.into()); }
-        if self.typed { m.insert("typed".into(), true.into()); }
         if let Some(a) = &self.automation {
             m.insert("automation".into(), a.clone());
         }
@@ -173,8 +164,6 @@ impl ChatOptions {
         let b = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
         let o = |k: &str| m.get(k).filter(|v| v.is_object()).cloned();
         ChatOptions {
-            team_chat: b("teamChat"),
-            typed: b("typed"),
             peer: b("peer"),
             from_planner: b("fromPlanner"),
             from: o("from"),

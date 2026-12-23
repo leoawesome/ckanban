@@ -116,7 +116,7 @@ test("on: a user-only action from the phone passes the user check", async () => 
   // No Origin: refused by the user check (not by the listener).
   const bare = await phone(d, "POST", `/api/profiles/${SLUG}/find-links`, {}, { origin: "" });
   expect(bare.status).toBe(403);
-  expect(bare.data.error).toMatch(/for the user only/);
+  expect(bare.data.error).toMatch(/^Finding links is for the user in the board, and for a run or chat that works now: this caller is neither/);
 });
 
 test("on: the phone port's user checks refuse a request from this Mac's own address (a run calling the tailnet name)", async () => {

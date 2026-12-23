@@ -169,16 +169,14 @@ for (const status of ["ready", "in_progress"]) {
 test("Planning can edit, extend tags and start its own main ticket before the first user message", async () => {
   const path = T + "/{ticket}";
   const body = s.set("own", [{ calls: [
-    { method: "DELETE", path },
     { ...ready, body: { title: "Revised", body: "Updated plan", mode: "auto", addTags: ["met"], status: "ready" } },
   ] }, { calls: [{ ...ready, body: { status: "done" } }] }]);
   const r = await d.api("POST", T, { title: "Original", body, main: true, tags: ["enquiry"], status: "planning" });
-  await until(() => s.out("own").length >= 2);
-  expect(s.out("own")[0].status).toBe(403);
-  expect(s.out("own")[1]).toMatchObject({ status: 200, data: { selfMove: "ready", title: "Revised", tags: ["enquiry", "met"] } });
+  await until(() => s.out("own").length >= 1);
+  expect(s.out("own")[0]).toMatchObject({ status: 200, data: { selfMove: "ready", title: "Revised", tags: ["enquiry", "met"] } });
   const t = await settled(d, slug, r.data.id, t => t.status === "done");
   expect(t).toMatchObject({ title: "Revised", body: "Updated plan", mode: "auto", tags: ["enquiry", "met"] });
-  expect(s.out("own")[2].data.selfMove).toBe("done");
+  expect(s.out("own")[1].data.selfMove).toBe("done");
 }, 60_000);
 
 test("a run can stop itself and cancel its pending move", async () => {

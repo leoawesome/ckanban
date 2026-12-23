@@ -76,12 +76,15 @@ it listed).
 ```
 <root>/
   config.json                       CORE   (read only; never written by the daemon)
+  ai-changes.jsonl                  CORE   (boards an AI deleted, with every title)
+  restart-now.json                  CORE   (the last immediate restarts runs asked for)
   profiles/<slug>/
     profile.json                    CORE
     board-tools.json                CORE   (secrets)
     huddle-presets.json             CORE
     huddle-templates.json           CORE
     learned-rules.md                CORE   (what the teammates know: the rules)
+    ai-changes.jsonl                CORE   (what quick chats changed: they have no ticket to note it on)
     memory-facts.json               CORE   (what the teammates know: the facts)
     huddle-notes/<role>.md          CORE   (older versions: one teammate's own lines; moved into the facts at start)
     memory-backup/<time>-<id>/      CORE   (the files as they were before their lines moved into the shared memory)
@@ -387,6 +390,22 @@ the daemon; Claude runs or the user put them there. A port must leave unknown fi
   "createdAt": "2026-11-15T08:00:00.000Z"
 }
 ```
+
+### `profiles/<slug>/ai-changes.jsonl`
+
+- One compact JSON object per line, appended: `{ "at", "by", "what" }`, a change a quick chat made outside a ticket's own
+  history (a deletion with its title, a board setting, a teammate, the memory). `by` reads "by the quick chat <id>". A
+  ticket's run writes the same line as an `ai` comment on its own ticket instead (`TicketWriter::log_change`), but for a
+  deletion that takes that ticket along: its line is here. Saved keys are left out, as in comments.
+- `<data>/ai-changes.jsonl` has the same lines, with `board` (the caller's) and `deleted: [{ id, title }]` (every ticket),
+  for a board an AI deleted: it outlasts the board. Also used when a board's own file can't be written.
+- **Writer:** the daemon only; nothing reads it back. **Secrets:** no. **Tier:** CORE.
+
+### `restart-now.json`
+
+- JSON array, the last 20 immediate restarts a run or chat asked for: `{ "at" (ms), "pid", "owner" ("<board>/<id>"),
+  "seat", "cutOff", "told"? }`. Read when a run starts (`told`: it was told that its restart is done) and when the same
+  ticket or chat asks again within 10 minutes. **Writer:** the daemon only. **Secrets:** no. **Tier:** CORE.
 
 ### `profiles/<slug>/board-tools.json`
 

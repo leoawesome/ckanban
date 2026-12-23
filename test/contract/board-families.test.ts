@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
-import { parseTicketFile, readJsonl } from "./files";
+import { parseTicketFile, readJsonl, notWorking } from "./files";
 import { schemaProblems } from "./schema";
 
 let d: Daemon;
@@ -60,12 +60,10 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step A", body: "do a", planKey: "a" } },
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step B", body: "do b", planKey: "b", dependsOn: ["a"] } },
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step C", body: "x", dependsOn: ["no-such-step"] } },
-      // A run may not pause its own plan (that is the user's).
-      { method: "POST", path: `${P}/tickets/${main.id}/plan`, headers: run, body: { action: "pause" } },
     ]));
     const sent = await d.api("PATCH", `${P}/tickets/${main.id}`, { status: "ready" });
     expect(sent.status).toBe(200);
-    await until(() => readJsonl(out).length >= 4, 30_000, "the main ticket's run to make its calls");
+    await until(() => readJsonl(out).length >= 3, 30_000, "the main ticket's run to make its calls");
     family = await until(async () => {
       const rows = (await d.api("GET", `${P}/tickets/${main.id}/family`)).data;
       return rows.length === 3 && rows.slice(1).every((r: any) => r.status === "done") ? rows : null;
@@ -78,9 +76,9 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
     family = (await d.api("GET", `${P}/tickets/${main.id}/family`)).data;
   }, 120_000);
 
-  test("the run's create calls: 201 tool tickets, 400 for an unknown dependency, 403 for pausing its own plan", () => {
-    const answers = readJsonl(out).slice(0, 4);
-    expect(answers.map((a) => a.status)).toEqual([201, 201, 400, 403]);
+  test("the run's create calls: 201 tool tickets, 400 for an unknown dependency", () => {
+    const answers = readJsonl(out).slice(0, 3);
+    expect(answers.map((a) => a.status)).toEqual([201, 201, 400]);
     const a = JSON.parse(answers[0].text);
     const b = JSON.parse(answers[1].text);
     // Tool tickets: under the main ticket by parentId, unattended, never interviewing; the first starts at once.
@@ -89,7 +87,6 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
     // B waits for A.
     expect(b).toMatchObject({ title: "Step B", tool: true, parentId: main.id, planKey: "b", dependsOn: ["a"], status: "backlog", mode: "auto" });
     expect(JSON.parse(answers[2].text)).toEqual({ error: "unknown dependency no-such-step: use a sibling's ticket id or key" });
-    expect(JSON.parse(answers[3].text).error).toBe("a board run may only start or resume its own ticket's plan; pausing and finishing are the user's");
   });
 
   test("B's run starts only after A's run ended", async () => {
@@ -162,7 +159,7 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
     const paused = await d.api("POST", `${P}/tickets/${main.id}/plan`, { action: "pause" });
     expect(paused.status).toBe(200);
     expect(paused.data.id).toBe(main.id);
-    // A run of a ticket outside the family may not touch the plan.
+    // A run that isn't working may not touch the plan.
     const other = await d.api("POST", `${P}/tickets/${main.id}/plan`, { action: "start" }, { "x-ckanban-run": `${SLUG}/${lone.id}` });
     expect(other.status).toBe(403);
   });
@@ -224,15 +221,15 @@ describe("feature status", () => {
     expect(existsSync(join(ticketDir(member.id), "outputs", "status.json"))).toBe(false);
   });
 
-  test("who may update it: a run in the family yes; another ticket's run, a huddle helper no", async () => {
+  test("who may update it: a run in the family yes; another ticket's run that ended, a made-up huddle seat no", async () => {
     const inFamily = await d.api("POST", `${P}/tickets/${top.id}/status`, { broken: "Nothing" }, { "x-ckanban-run": `${SLUG}/${member.id}` });
     expect(inFamily.status).toBe(200);
     const stranger = await newTicket("Stranger");
     const out = await d.api("POST", `${P}/tickets/${top.id}/status`, { broken: "x" }, { "x-ckanban-run": `${SLUG}/${stranger.id}` });
     expect(out.status).toBe(403);
-    expect(out.data.error).toBe(`only runs of tickets in this feature may update its status (${stranger.id} is not in ${top.id}'s family), or a chat replying to a message the user typed there`);
+    expect(out.data.error).toBe(notWorking("Updating a feature's status"));
     const helper = await d.api("POST", `${P}/tickets/${top.id}/status`, { broken: "x" }, { "x-ckanban-huddle-agent": "tok" });
-    expect(helper).toMatchObject({ status: 403, data: { error: "teammates in a huddle can't change the feature's status; tell @main what to put there" } });
+    expect(helper).toMatchObject({ status: 403, data: { error: notWorking("Updating a feature's status") } });
   });
 
   test("bad bodies", async () => {
@@ -244,7 +241,7 @@ describe("feature status", () => {
     expect((await d.api("POST", `${P}/tickets/t_20000101_none/status`, { goal: "x" })).status).toBe(404);
   });
 
-  test("status notes: the user's only, saved in status.json", async () => {
+  test("status notes: saved in status.json; not from a run that ended", async () => {
     const r = await d.api("POST", `${P}/tickets/${top.id}/status/notes`, { text: "Remember the phone" });
     expect(r.status).toBe(200);
     expect(r.data.saved.notes.at(-1)).toMatchObject({ text: "Remember the phone", delivered: false });
@@ -252,7 +249,7 @@ describe("feature status", () => {
     expect(saved.notes.at(-1)).toMatchObject({ text: "Remember the phone", delivered: false });
     expect(schemaProblems("feature-status.schema.json", saved, "status.json")).toEqual([]);
     const run = await d.api("POST", `${P}/tickets/${top.id}/status/notes`, { text: "x" }, { "x-ckanban-run": `${SLUG}/${member.id}` });
-    expect(run).toMatchObject({ status: 403, data: { error: "only the user adds notes to the status (Add a note)" } });
+    expect(run).toMatchObject({ status: 403, data: { error: notWorking("Adding a note to the status") } });
     expect((await d.api("POST", `${P}/tickets/${top.id}/status/notes`, { text: "" })).status).toBe(400);
   });
 });
@@ -336,9 +333,9 @@ describe("partOf, sub-features, groups and gather", () => {
 
     expect(await d.api("POST", `${P}/tickets/${top.id}/gather`, { tickets: [] })).toMatchObject({ status: 400, data: { error: "tickets must list { id, group } entries" } });
     expect(await d.api("POST", `${P}/tickets/${top.id}/gather`, { tickets: [{ id: g3.id }], hide: "yes" })).toMatchObject({ status: 400, data: { error: "hide must be true or false" } });
-    // A work run (not answering the user's message) may not gather.
+    // A run that ended may not gather.
     const run = await d.api("POST", `${P}/tickets/${top.id}/gather`, { tickets: [{ id: g3.id }] }, { "x-ckanban-run": `${SLUG}/${g2.id}` });
-    expect(run).toMatchObject({ status: 403, data: { error: "gathering tickets works from a chat, in a reply to a message the user typed there" } });
+    expect(run).toMatchObject({ status: 403, data: { error: notWorking("Gathering tickets") } });
   });
 
   test("create with main: true and gather moves tickets into the new feature", async () => {

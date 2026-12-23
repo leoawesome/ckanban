@@ -11,6 +11,7 @@ mod cf_gate;
 mod cli;
 mod floating_ais;
 mod guard;
+mod identify;
 mod js;
 #[cfg(target_os = "macos")]
 mod mac_procs;

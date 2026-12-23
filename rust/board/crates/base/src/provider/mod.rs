@@ -9,7 +9,6 @@
 pub mod catalog;
 pub mod choice;
 pub mod clean;
-pub mod guest;
 pub mod claude;
 pub mod history;
 pub mod registry;
@@ -274,6 +273,7 @@ pub struct Identity {
     pub huddle_agent: Option<String>,
     /// `<board>/<chat>` of a quick chat (`CKANBAN_QUICK_CHAT`): the board's tools know they run in one.
     pub quick_chat: Option<String>,
+    /// The run's live pass (`CKANBAN_TEAM_TOKEN`, `runloop::live_pass`): proof of which run or chat it is.
     pub team_pass: Option<String>,
     /// An ask_ticket answer's pass (`CKANBAN_ASK=<board>/<target>/<secret>`, `runloop/ask.rs`): its board tools may
     /// only read that one ticket's chat and details.
@@ -288,7 +288,7 @@ pub fn ask_ticket(pass: &str) -> Option<String> {
 }
 
 impl Identity {
-    /// The ticket a run's own temp folder is named after (`runs::run_temp`): its ticket, or a chat guest's (its pass).
+    /// The ticket a run's own temp folder is named after (`runs::run_temp`): its ticket, or the one an Ask pass reads.
     pub fn temp_ticket(&self) -> Option<String> {
         self.ticket.clone().or_else(|| self.ask.as_deref().and_then(ask_ticket))
     }
@@ -337,14 +337,10 @@ pub struct RunSetup {
     pub instructions: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// A Planning chat: can't edit files or start a huddle; may use the board's ticket tools without asking.
-    pub planning: bool,
-    /// Can't edit files (a main ticket).
-    pub no_edit: bool,
-    /// Can't run commands either (ask_ticket's answer: read only).
+    /// Reads only: no file edits and no commands (ask_ticket's answer, a side answer). Every other run may do both.
     pub no_commands: bool,
-    /// A chat guest (`guest.rs`): otherwise the same as a run of its ticket on its AI, but never saves to version
-    /// history, pushes or publishes with `gh`.
+    /// A teammate visiting a ticket's chat: the same rights as the ticket's own run. Its turn is over when its AI ends
+    /// (nothing it started works on), and an AI may keep its conversation apart from the ticket's (Grok).
     pub guest: bool,
     /// The tool servers it gets; None: none at all (ask_ticket).
     pub tools: Option<BoardTools>,

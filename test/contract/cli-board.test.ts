@@ -86,18 +86,23 @@ describe("picking the board", () => {
   });
 });
 
-describe("read-only inside board runs", () => {
-  test("changing commands fail before any HTTP call", async () => {
-    serve(() => ({ json: ticket() }));
-    const env = { CKANBAN_TICKET: `alpha/${ID}` };
-    const msg = `changing the board is disabled inside a board run (CKANBAN_TICKET=alpha/${ID}), so runs can't create or start other runs. Reading tickets still works; ask the user to make this change on the board.\n`;
+describe("inside board runs", () => {
+  test("changing commands go out with the run's identity and its live pass; the daemon decides", async () => {
+    const env = { CKANBAN_TICKET: `alpha/${ID}`, CKANBAN_TEAM_TOKEN: "live-pass" };
+    serve((r) => (r.method === "DELETE" ? { status: 204 } : r.path.endsWith("/stop") ? { json: { stopped: true } } : r.path.endsWith("/comments") ? { status: 201, json: { id: "c1", author: "ai", text: "hi", at: "2026-11-16T01:00:00.000Z" } } : { json: ticket() }));
     for (const args of [
       ["ticket", "create", "--title", "x"], ["ticket", "update", ID, "--title", "x"], ["ticket", "move", ID, "done"], ["ticket", "chat", ID, "hi"],
       ["ticket", "comment", ID, "hi"], ["ticket", "stop", ID], ["ticket", "delete", ID],
     ]) {
-      expect(await run(args, { env })).toEqual({ code: 1, stdout: "", stderr: msg });
+      fb.seen.length = 0;
+      expect({ args, code: (await run(args, { env })).code }).toEqual({ args, code: 0 });
+      const sent = calls().at(-1)!;
+      expect(sent.method).not.toBe("GET");
+      expect(sent.headers).toMatchObject({ "x-ckanban-run": `alpha/${ID}`, "x-ckanban-team-pass": "live-pass" });
     }
-    expect(fb.seen).toEqual([]);
+    // The daemon's refusal (the run has ended) is the command's error.
+    serve((r) => (r.method === "DELETE" ? { status: 403, json: { error: "this run has ended" } } : undefined));
+    expect(await run(["ticket", "delete", ID], { env })).toEqual({ code: 1, stdout: "", stderr: "this run has ended\n" });
   });
 });
 
@@ -461,12 +466,12 @@ describe("ckanban mcp (stdio)", () => {
     expect(byId.get(3)).toEqual({ jsonrpc: "2.0", id: 3, error: { code: -32601, message: "method not found: nope" } });
     expect(byId.get(4)).toEqual({ jsonrpc: "2.0", id: 4, result: {} });
     const names = byId.get(5).result.tools.map((t: any) => t.name);
-    expect(names).toHaveLength(85);
-    // Every tool the contract's table lists, and no other; the one that changes the memory only in a board chat.
-    expect([...names, "change_memory"].sort()).toEqual(contractTools().sort());
+    expect(names).toHaveLength(89);
+    // Every tool the contract's table lists, and no other.
+    expect([...names].sort()).toEqual(contractTools().sort());
   });
 
-  test("tools/call: a read goes to the board; a changing tool is refused inside a run; unknown tool", async () => {
+  test("tools/call: a read goes to the board; a changing tool inside a run goes out with its live pass; unknown tool", async () => {
     serve();
     const call = (id: number, name: string, args: unknown = {}) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
     let replies = await mcp([call(1, "list_profiles"), call(2, "no_such_tool")]);
@@ -474,11 +479,13 @@ describe("ckanban mcp (stdio)", () => {
     expect(byId.get(1).result).toEqual({ content: [{ type: "text", text: `Profiles:\n  alpha  (Alpha, ${projA})\n  beta  (Beta Board, ${projB})` }] });
     expect(byId.get(2).result).toEqual({ content: [{ type: "text", text: "unknown tool no_such_tool" }], isError: true });
 
+    serve((r) => (r.method === "DELETE" ? { status: 204 } : r.path.includes("/jobs") ? { json: [] } : { json: ticket() }));
     fb.seen.length = 0;
-    replies = await mcp([call(3, "delete_ticket", { id: ID })], { CKANBAN_TICKET: `alpha/${ID}` });
-    expect(replies[0].result.isError).toBe(true);
-    expect(replies[0].result.content[0].text).toContain("changing the board is disabled inside a board run");
-    expect(fb.seen).toEqual([]);
+    replies = await mcp([call(3, "delete_ticket", { id: ID })], { CKANBAN_TICKET: `alpha/${ID}`, CKANBAN_TEAM_TOKEN: "live-pass" });
+    expect(replies[0].result.isError).toBeUndefined();
+    const del = fb.seen.find((r) => r.method === "DELETE")!;
+    expect(del.path).toBe(`/api/profiles/alpha/tickets/${ID}`);
+    expect(del.headers).toMatchObject({ "x-ckanban-run": `alpha/${ID}`, "x-ckanban-team-pass": "live-pass" });
   });
 });
 

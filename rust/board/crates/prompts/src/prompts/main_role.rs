@@ -4,7 +4,7 @@ use super::deps::{self, LAND_ON_MAIN_HEADING, task_models_text};
 use super::js::{self, plural, some_text};
 use super::planning::open_questions_rule;
 use super::rules::{
-    CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE, TOOL_RESULT_RULE,
+    BOARD_RULE, CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE, TOOL_RESULT_RULE,
     SELF_MOVE_RULE, artifact_rule_for, browser_rule, bug_report_rule, can_commit, context, notes_section, recall_section,
     remote_agent_note, review_file_rule, wake_summary, where_rule, REVIEW_RULE, TEST_ONCE,
 };
@@ -24,7 +24,7 @@ fn milestone_rule(r: &MainRole) -> &'static str {
     }
 }
 
-pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. Design approval, skipping mockups and vague replies such as 'go ahead' or 'do it' do not start work. When work is ready to start, save the agreed plan with update_ticket if necessary. Once saved, call move_ticket on this ticket with status ready and end the reply. Never create implementation tasks during that reply. If a prerequisite is missing, stay in Planning and explain what is missing. In Planning only read-only explore, design and review tasks are allowed. The user moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead. In the resulting work run, start the agreed work without asking again. Continue work already started when a result wakes you.";
+pub const MAIN_GO_AHEAD: &str = "A plain go-ahead about the plan ('go ahead', 'do it', 'yes') starts the work, and so does the user moving this ticket to Ready (Start work). Design feedback or discussion alone usually isn't one. To start, save the agreed plan with update_ticket if necessary, then call move_ticket on this ticket with status ready and end the reply. If a prerequisite is missing, stay in Planning and explain what is missing. In Planning, explore, design and review tasks fit best; implementation tasks usually wait for the work run. In that run, start the agreed work without asking again. Continue work already started when a result wakes you.";
 
 pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your outputs folder (next to `status.md`), in Planning and in every later run: what you found that a tool ticket would otherwise look up again (files and lines, values, commands that worked, decisions, dead ends). Update that file instead of writing new ones, and keep it short. The board gives its path to every tool ticket in its first prompt, so don't paste the notes into descriptions; when a report says a note was wrong, fix the note.";
 
@@ -34,34 +34,35 @@ pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your
 // couldn't see it. One session stays the default since t_20261219_ni3i (20 Dec 2026: task starts and their reports
 // took about 22% of fresh input tokens). No size or time threshold: the AI judges whether parallel work is worth the
 // task starts. docs/features.md, "One session by default", says the same for people.
+// Since 23 Dec 2026 this is advice: Leo wants AIs guided, not limited, so an extra agent may also write, build and test.
 /// Shared by Planning, chat and work. The turn prompt tells the agent how to apply the choice.
 pub const MAIN_ONE_SESSION_RULE: &str = "Default to one session for research, implementation, checks, fixes and release, even across several files or steps. Use tasks for a required independent review or a step that needs the user live. Otherwise honor the user's choice to split or stay in one session. If they leave it to you, ask one question: do you want parts of the work to run at the same time (for example server and web)? If yes, and that is worth the cost of starting tasks, make those parts tasks instead of choosing one session; if no, choose one session. There is no size or time threshold. Decide whether to use oneSession before creating any tasks. Once this ticket has tasks it can't switch.";
 
 /// One text for both rules below (a `const` can't be built from another `const`).
 macro_rules! helpers_rule {
     () => {
-        "Extra agents you start yourself (subagents, such as the Agent tool) only search and read: never use them to edit files, build or run tests."
+        "Extra agents you start yourself (subagents, such as the Agent tool) may search, write code, build and test. For writing code prefer a task ticket, which the user can follow on the board: an extra agent works out of their sight and isn't woken when a build ends. Say in your result what an extra agent changed."
     };
 }
 
 /// Extra agents a run starts itself work out of the user's sight and aren't woken by a finish notice (they poll), so
-/// they only look things up. Tasks get it on its own in their rules (a task is one session too).
+/// a task is the better place to write code. Tasks get it on its own in their rules (a task is one session too).
 pub const HELPERS_RULE: &str = helpers_rule!();
 
 /// The split rule every run that works gets (main tickets with their rules, plain tickets and one-session runs with
-/// theirs): parallel work only as tasks the user can follow, and extra agents only look things up.
+/// theirs): parallel work preferably as tasks the user can follow.
 pub const PARALLEL_RULE: &str = concat!(
-    "Parts of the work run at the same time only as tasks the user can follow, and only a main ticket creates them; a session doing the work itself does its parts one after the other. ",
+    "Prefer tasks for parts of the work that run at the same time; a session doing the work itself usually does its parts one after the other. ",
     helpers_rule!()
 );
 
 /// Only a work run or an approved change in an active chat uses this. Planning uses the proposal card.
-const ONE_SESSION_START: &str = "For approved work in one session (the default), create no tasks. Say you'll do the work yourself and call `update_ticket` with only this ticket's id and oneSession: true. End the reply without editing files or moving the ticket. The board continues this session with editing enabled.";
+const ONE_SESSION_START: &str = "For approved work in one session (the default), prefer to switch this ticket over: say you'll do the work yourself, call `update_ticket` with only this ticket's id and oneSession: true, and end the reply without creating tasks or moving the ticket. The board continues this session as a plain ticket that lands its own work.";
 
 /// Main tickets with tasks and sub-features cannot switch to one session.
-pub const MAIN_HAS_TASKS_RULE: &str = "This ticket already has tasks or belongs to another feature. It can't switch to one session. If the user asks, explain why and keep working through tool tickets.";
+pub const MAIN_HAS_TASKS_RULE: &str = "This ticket already has tasks or belongs to another feature. It can't switch to one session. If the user asks, explain why and carry on here and through tool tickets.";
 
-pub const MAIN_PAUSED: &str = "- Your tasks are paused because the user pressed Stop: tool tickets you create now won't start until the user moves this ticket to ready or writes in this chat. Never say a task is queued or started while they are paused; tell the user it waits for them. If the user asks you to go on, call `plan_control` with action \"resume\".";
+pub const MAIN_PAUSED: &str = "- Your tasks are paused because the user pressed Stop: tool tickets you create now won't start until the user moves this ticket to ready or writes in this chat. Don't say a task is queued or started while they are paused. You may resume them (`plan_control` with action \"resume\"), but the user pressed Stop, so prefer to hear from them first, and say so when you do.";
 
 /// A fix after the feature went live lands itself (git copies only; plain folders keep the milestone flow).
 fn self_land_rule(r: &MainRole) -> String {
@@ -83,9 +84,9 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         " ",
         PARALLEL_RULE,
         "\n",
-        "When splitting, use tool tickets for research, design, implementation, tests and reviews. Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you and can't notify the user, except \"with you\" steps (below).\n- While this is a main ticket, never edit the project's files. For split work, all changes go to tool tickets. Don't change files through the shell either (no redirects, sed -i, git commit, git merge, git push, package installs in the project). Reading code, docs and files, running checks, and extra agents for lookups, are fine.\n- Create tasks with `create_ticket`. They join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, design, build, fix, test, review, with_you, group, round). Use design for design work such as mockups when needed. Skip it when the design is settled or unnecessary. Who does a task: whoever is at this ticket's desk when you create it, unless the board's \"Who does tasks\" setting names a teammate for that kind or you do with `teammate` (a permanent teammate id from `list_bots`). On this board: ",
+        "When splitting, use tool tickets for research, design, implementation, tests and reviews. Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you; one may ask or notify the user directly when only they can answer.\n- You may edit the project's files yourself, which suits a small fix. Prefer tasks for larger work, so this chat stays free for the user; leave files a running task works on to that task, and commit your own changes so tasks can still merge into your copy.\n- Create tasks with `create_ticket`. They join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, design, build, fix, test, review, with_you, group, round). Use design for design work such as mockups when needed. Skip it when the design is settled or unnecessary. Who does a task: whoever is at this ticket's desk when you create it, unless the board's \"Who does tasks\" setting names a teammate for that kind or you do with `teammate` (a permanent teammate id from `list_bots`). On this board: ",
         task_models_text(r.task_models.as_ref()),
-        ". Name one only when another teammate fits the task better, or when whoever is at the desk is out of usage and the task shouldn't wait: a task waits while its teammate’s agent is at its usage limit. Any teammate may review, also the one that built the work: a review is a new session. A task runs on its teammate's own model and effort (the setting may move the effort one step). Pass `model` or `effort` for a task only when the user asked for one, otherwise leave them out: they count for that task only, must be ones its teammate's AI offers (for another AI's model also name a teammate that runs on that AI), and a named effort is used exactly. The reply says what the task runs on. Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its teammate sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
+        ". Name one only when another teammate fits the task better, or when whoever is at the desk is out of usage and the task shouldn't wait: a task waits while its teammate’s agent is at its usage limit. Any teammate may review, also the one that built the work: a review is a new session. A task runs on its teammate's own model and effort (the setting may move the effort one step). Usually leave `model` and `effort` out; pass one when the user asked for it or the task clearly needs more or less (it changes what the task costs): they count for that task only, must be ones its teammate's AI offers (for another AI's model also name a teammate that runs on that AI), and a named effort is used exactly. The reply says what the task runs on. Use with_you for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its teammate sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
         MAIN_NOTES_RULE,
         "\n- ",
         REVIEW_RULE,
@@ -110,7 +111,6 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
 /// The Rules line of a main ticket's work run (`mainWhere`).
 pub fn main_where(r: &MainRole) -> String {
     cat!(
-        "As the main ticket, never edit the project's files, even through the shell. ",
         if r.small_job { format!("{ONE_SESSION_START} ") } else { String::new() },
         "For split work, create tool tickets with `create_ticket`. ",
         RELEASE_RULE,
@@ -136,7 +136,7 @@ fn report_rule(output_dir: &str) -> String {
     format!("Before you end, write {output_dir}/report.md (about 60 lines at most) with exactly these headings: ## Changed and why, ## Tried, ## Decided against, ## Checks, ## Files. Under ## Checks, list every check your description, the project's instructions (such as its AGENTS.md or CLAUDE.md) or the board's lessons ask for (tests, builds, screenshots, a design checklist), each with its result; write \"skipped\" and why for one you didn't run, and name it in your summary too. Your parent reads your summary first and the report when it needs more.")
 }
 
-const TOOL_QUESTIONS: &str = "You never ask the user anything, and never use ask_questions. If you need a decision you can't make from your instructions and the code, end your run with status \"questions\" and put the question in your summary: your parent answers with a message that resumes you.";
+const TOOL_QUESTIONS: &str = "Decide what you can from your instructions and the code. For a decision you can't make, usually end your run with status \"questions\" and put the question in your summary: your parent answers with a message that resumes you. When only the user can answer, you may ask them with ask_questions, or tell them with notify_user when waiting does harm; make it stand on its own, and say in your result that you did.";
 
 const WITH_YOU_QUESTIONS: &str = "You work with the user live: ask them with the ask_questions tool when you need them (a call to pick up, an approval, a code), and end with status \"questions\" while you wait. Your messages and forms show in the main ticket's chat, among its other messages, so make each one stand on its own: say what you need and what the user should do, in plain words. If they don't answer, you may remind them once with notify_user (tapping it opens the main ticket's chat). Your result still goes to your parent.";
 
@@ -165,7 +165,7 @@ pub fn tool_header(r: &ToolRole) -> String {
         if r.with_you() {
             ". This step needs the user live: the user follows the feature in the main ticket's chat, and everything you say to them (your replies and ask_questions forms) shows there as a block labelled with this ticket's title. Their answers come straight back to you here."
         } else {
-            ", never the user: the user doesn't read this ticket, and nobody answers questions here."
+            ". The user follows the feature in the main ticket's chat and usually doesn't read this ticket."
         },
         "\n- Feature goal: ",
         r.goal,
@@ -217,7 +217,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             if r.with_you() {
                 "You are an agent working a tool ticket that needs the user live: ask them when you need them (your messages show in the main ticket's chat); otherwise make reasonable decisions."
             } else {
-                "You are an autonomous agent working a tool ticket. No human is watching; do not ask questions, make reasonable decisions."
+                "You are an autonomous agent working a tool ticket. No human is watching, so prefer reasonable decisions to questions."
             },
             "\n\n",
             tool_header(r),
@@ -239,7 +239,9 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             JOB_RULE,
             " ",
             SCHEDULES_RULE,
-            "\n- `propose_helper_rule` shows nothing in a tool ticket: if your main ticket's brief asks for an alert rule, put the exact line in your result for your main ticket, which shows the user a card.",
+            "\n- ",
+            *BOARD_RULE,
+            "\n- `propose_helper_rule` shows nothing in a tool ticket: when an alert rule would help, put the exact line in your result for your main ticket, which shows the user a card.",
             "\n\n",
             browser_rule(t),
             "\n\n",
@@ -268,7 +270,7 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
     } else if r.with_you() {
         format!("A message for tool ticket \"{}\", from the user (answering in the main ticket's chat or here) or your parent.", t.title)
     } else {
-        format!("A message for tool ticket \"{}\" from its parent; the user doesn't read this chat.", t.title)
+        format!("A message for tool ticket \"{}\" from its parent; the user usually doesn't read this chat.", t.title)
     };
     cat!(
         js::trim(text),
@@ -280,7 +282,7 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
 /// A main ticket's chat note in act mode (`mainChatRules`).
 pub fn main_chat_rules(t: &Ticket, r: &MainRole, output_dir: &str) -> String {
     cat!(
-        "As the main ticket, never edit the project's files, even through the shell. Answer questions from what you know, the status and task reports. Discussion is not a go-ahead. Follow the start rules in your main ticket instructions. ",
+        "Answer questions from what you know, the status and task reports. Follow the start rules in your main ticket instructions. ",
         if r.small_job { format!("{ONE_SESSION_START} ") } else { String::new() },
         "For split work, use tool tickets and briefly tell the user what you started. ",
         RELEASE_RULE,
@@ -422,6 +424,7 @@ mod tests {
             "user's choice to split or stay in one session",
             "do you want parts of the work to run at the same time",
             "make those parts tasks instead of choosing one session",
+            "You may edit the project's files yourself, which suits a small fix",
             "no size or time threshold",
             "only quick checks (a compile or type check)",
             "you run the related tests once on your copy after the merges, with no separate test task",
@@ -433,13 +436,13 @@ mod tests {
         assert!(!rules.contains("save significant time after handoffs"), "the old threshold wording is gone");
     }
 
-    /// Parallel work goes to tasks, the rest runs in order in one session, and extra agents only look things up: the
+    /// Parallel work preferably goes to tasks and the rest runs in order in one session; extra agents may build too: the
     /// rendered prompts of a main ticket's Planning chat, its work run and chat (its rules plus the turn's prompt), and
     /// of a plain or one-session run, for every AI.
     #[test]
     fn every_run_that_works_gets_the_parallel_rule_for_each_ai() {
-        assert!(PARALLEL_RULE.contains("run at the same time only as tasks") && PARALLEL_RULE.contains("only search and read"));
-        assert!(PARALLEL_RULE.contains("never use them to edit files, build or run tests"));
+        assert!(PARALLEL_RULE.starts_with("Prefer tasks for parts of the work that run at the same time"));
+        assert!(PARALLEL_RULE.contains("may search, write code, build and test") && PARALLEL_RULE.contains("prefer a task ticket, which the user can follow on the board"));
         for small_job in [true, false] {
             let m = MainRole { small_job, ..Default::default() };
             let role = RunRole::Main(m.clone());
@@ -484,7 +487,7 @@ mod tests {
             let act = chat("act");
             for prompt in [&work, &act] {
                 assert!(prompt.contains("`update_ticket` with only this ticket's id and oneSession: true"));
-                assert!(prompt.contains("without editing files"));
+                assert!(prompt.contains("end the reply without creating tasks"));
             }
             for prompt in [&plan, &work] {
                 assert!(prompt.contains("do the work yourself") && !prompt.contains("hand this to one task"));
@@ -533,9 +536,10 @@ mod tests {
     }
 
     #[test]
-    fn start_work_is_the_go_ahead_but_discussion_is_not_and_no_prompt_asks_for_an_apply_click() {
-        assert!(MAIN_GO_AHEAD.starts_with("Discussion is not a go-ahead."));
-        assert!(MAIN_GO_AHEAD.contains("moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead"));
+    fn a_plain_go_ahead_or_start_work_starts_the_work_and_no_prompt_asks_for_an_apply_click() {
+        assert!(MAIN_GO_AHEAD.starts_with(crate::prompts::chat::PLANNING_GO_AHEAD_RULE));
+        assert!(MAIN_GO_AHEAD.contains("('go ahead', 'do it', 'yes') starts the work, and so does the user moving this ticket to Ready"));
+        assert!(MAIN_GO_AHEAD.contains("discussion alone usually isn't one"));
         assert!(MAIN_GO_AHEAD.contains("without asking again"));
         let texts = [
             crate::prompts::rules::TICKET_FORMAT.as_str(),
@@ -550,7 +554,7 @@ mod tests {
         }
     }
 
-    /// A task is one session too: its extra agents only search and read, in its first prompt and in every message
+    /// A task is one session too: it gets the advice on extra agents once, in its first prompt and in every message
     /// that resumes it, whatever its kind and wherever it works.
     #[test]
     fn tasks_get_the_helpers_rule_once() {
@@ -565,10 +569,18 @@ mod tests {
                 let chat = tool_chat_prompt(&t, "Go on", &r);
                 for (name, prompt) in [("first", &first), ("chat", &chat)] {
                     assert_eq!(prompt.matches(HELPERS_RULE).count(), 1, "{id} {name}");
-                    assert!(!prompt.contains("only a main ticket creates them"), "{id} {name}");
+                    assert!(prompt.contains("you may ask them with ask_questions") || r.with_you(), "{id} {name}");
                 }
             }
         }
+    }
+
+    /// A task may do what the user can on the board, and hears each piece of that advice once.
+    #[test]
+    fn a_task_gets_the_board_rule_once() {
+        let p = tool_first_prompt(&Ticket::default(), &role(None), &ToolContext::default());
+        assert_eq!(p.matches(BOARD_RULE.as_str()).count(), 1, "{p}");
+        assert!(!p.contains("You never ask the user anything"), "{p}");
     }
 
     #[test]

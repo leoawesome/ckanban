@@ -572,17 +572,6 @@ pub fn card_entry(block: &Value) -> Option<Obj> {
         r.insert("reason".into(), js::cut16(&reason, 300).into());
         return Some(one("helperRule", Value::Object(r)));
     }
-    // A refused call (no such schedule, another board, a huddle helper) comes back as an error and shows no card.
-    if tool_is(&name, "delete_schedule") {
-        let id = str_trim(inp("id"));
-        if id.is_empty() {
-            return None;
-        }
-        let mut r = Obj::new();
-        r.insert("id".into(), id.into());
-        r.insert("reason".into(), str_trim(inp("reason")).into());
-        return Some(one("scheduleDeletion", Value::Object(r)));
-    }
     if tool_is(&name, "ask_keys") {
         return cards::parse_keys_ask(input).map(|k| one("keys", k));
     }

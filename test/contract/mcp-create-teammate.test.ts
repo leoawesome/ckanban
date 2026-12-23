@@ -37,12 +37,10 @@ test("standalone MCP and both user chats create teammates without replacing anyo
     for (const m of [quick, chat]) {
       expect((await m.request("tools/list")).result.tools.map((t: any) => t.name)).toContain(tool);
       expect((await m.call(tool, { ...role, profile: "other" })).isError).toBe(true);
-      expect((await m.call(tool, { ...role, scope: "global" })).isError).toBe(true);
-      expect((await m.call("save_huddle_preset", { ...role, prompt: "Overwritten" })).text).toContain("Nothing was saved");
-      const deletion = await m.call("delete_huddle_preset", { name: "sum-check" });
-      if (m === quick) expect(deletion.text).toContain("Nothing was deleted");
-      else expect(deletion.isError).toBe(true);
     }
+    // A live chat also saves and deletes one directly.
+    expect((await chat.call("save_huddle_preset", { name: "short-lived", prompt: "Check once." })).text).toContain("short-lived");
+    expect((await quick.call("delete_huddle_preset", { name: "short-lived" })).isError).toBe(false);
     const make = (m: Mcp, name: string, prompt = "Review sums.") => m.call(tool, { name, prompt });
     const both = await Promise.all([make(quick, "alpha"), make(chat, "beta")]);
     expect(both.map(r => r.isError)).toEqual([false, false]);
@@ -56,7 +54,8 @@ test("standalone MCP and both user chats create teammates without replacing anyo
       expect((await make(chat, name)).isError).toBe(true);
     }
     expect((await chat.call(tool, { ...role, name: "invalid", model: "opus" })).isError).toBe(true);
-    for (const env of [{ CKANBAN_TICKET: ticketEnv.CKANBAN_TICKET }, { ...ticketEnv, CKANBAN_HUDDLE_AGENT: "h/a" },
+    // (A ticket's name without its pass is the user's own terminal: it may do what that terminal does without the name.)
+    for (const env of [{ ...ticketEnv, CKANBAN_HUDDLE_AGENT: "h/a" },
       { ...quickEnv, CKANBAN_TEAM_TOKEN: ticketEnv.CKANBAN_TEAM_TOKEN }, { CKANBAN_ASK: "team/t/pass" }]) {
       const denied = await connect(env);
       expect((await make(denied, "forbidden")).isError).toBe(true);

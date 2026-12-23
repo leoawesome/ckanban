@@ -2,13 +2,10 @@
 
 use serde_json::{Map, Value, json};
 
-use super::client::{HUDDLE_AGENT_ENV, QUICK_CHAT_ENV, R, err};
+use super::client::{R, err};
 use super::js::{self, arr, get, s, sh, t};
 use super::tickets::parse_mode;
-use super::{Ctx, hidden_tool, opt_str, req_str, tags_list};
-
-/// QUICK_CHAT_NO_DELETE in src/mcp/shared.ts.
-const QUICK_CHAT_NO_DELETE: &str = "Nothing was deleted: a quick chat can't show the user a delete card, and only the user deletes a schedule. Ask them to delete it in the board's Schedules window, or pause it now with update_schedule enabled=false (resume it later with enabled=true).";
+use super::{Ctx, opt_str, req_str, tags_list};
 
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
@@ -260,52 +257,18 @@ async fn update_schedule(a: &Value, cx: &Ctx) -> R<String> {
 
 async fn delete_schedule(a: &Value, cx: &Ctx) -> R<String> {
     let id = req_str(a, "id")?;
-    if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("huddle participants can't delete schedules; ask @main");
-    }
-    let in_run = cx.run_env().is_some();
-    // A quick chat shows no cards, and the daemon refuses its deletes.
-    if !in_run && cx.env.get(QUICK_CHAT_ENV).is_some() {
-        return err(QUICK_CHAT_NO_DELETE);
-    }
-    if !in_run {
-        let slug = cx.slug(a).await?;
-        cx.client.delete_schedule(&slug, id, None).await?;
-        return Ok(format!("Deleted schedule {id}."));
-    }
-    // A board run or chat: the card in this ticket's chat deletes it on the user's click.
-    let slug = cx.slug(&Value::Object(Default::default())).await?;
-    if s(a, "profile").is_some_and(|p| !js::trim(p).is_empty()) && cx.slug(a).await? != slug {
-        return err(format!(
-            "only schedules on this ticket's board ({slug}) can be proposed for deletion here; ask the user to delete it in that board's Schedules window."
-        ));
-    }
+    let slug = cx.slug(a).await?;
+    // Its name for the answer, read while it is still there.
     let all = cx.client.list_schedules(&slug).await?;
-    let Some(sc) = all.as_array().and_then(|x| x.iter().find(|x| s(x, "id") == Some(id))).cloned() else {
+    let Some(sc) = all.as_array().and_then(|x| x.iter().find(|x| s(x, "id") == Some(id))) else {
         return err(format!("no schedule {id} on board {slug}. Check list_schedules."));
     };
-    // A tool ticket's chat is seen by nobody: its main ticket asks the user instead (refused, so no card shows).
-    let own = cx.run_env().and_then(|r| r.split('/').nth(1)).unwrap_or("");
-    let me = cx.client.get_ticket(&slug, own).await.ok();
-    if hidden_tool(me.as_ref()) {
-        return err(format!(
-            "Nothing was deleted and no card was shown: this is a tool ticket, and the user doesn't see its chat. Put the request in your result for your main ticket (schedule {} \"{}\" and why it can go); your main ticket asks the user with delete_schedule in its own chat, where a card shows. If it only needs to stop for now, pause it with update_schedule enabled=false.",
-            sh(&sc, "id"),
-            sh(&sc, "name")
-        ));
-    }
-    Ok(format!(
-        "Nothing is deleted yet: the board shows the user a card in this ticket's chat for schedule \"{}\" ({}), and only their click on Delete removes it. You don't need to wait for it. If the goal is only to stop it for now, pause it with update_schedule enabled=false instead, and tell the user.",
-        sh(&sc, "name"),
-        sh(&sc, "summary")
-    ))
+    cx.client.delete_schedule(&slug, id, cx.run_env()).await?;
+    Ok(format!("Deleted schedule {id} \"{}\" ({}). The tickets it created stay.", sh(sc, "name"), sh(sc, "summary")))
 }
 
 async fn run_schedule(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("huddle participants can't run a schedule now; ask @main");
-    }
     let r = cx.client.run_schedule(&slug, req_str(a, "id")?, &cx.caller()).await?;
     let entry = get(&r, "entry").cloned().unwrap_or(Value::Null);
     match s(&entry, "kind") {

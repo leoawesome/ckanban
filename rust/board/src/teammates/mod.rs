@@ -6,7 +6,7 @@
 //! Routes under `/api/profiles/:slug` (contracts/api.md "One list of teammates"): `GET teammates`,
 //! `POST teammates/default`, `GET teammates/:name/now`, `GET teammates/:name/handover`, `POST teammates/:name/delete`,
 //! `POST teammates/undo-delete`, `PUT jobs`, and the older `DELETE huddle-presets/:name`, which follows the same rules.
-//! Anyone reads; only the user changes: a run or a meeting gets 403.
+//! Anyone reads; the user and every run or chat that works now change (checked by the server, `rust/src/identify.rs`).
 
 pub mod delete;
 pub mod handover;
@@ -57,8 +57,6 @@ impl From<Fail> for Refused {
     }
 }
 
-const CHANGES: &str = "a board or huddle run can't delete teammates or change who does what; ask the user";
-
 /// What a request asks for.
 #[derive(Debug, PartialEq)]
 enum Ask<'a> {
@@ -96,12 +94,6 @@ fn ask<'a>(method: &str, parts: &'a [String]) -> Option<Ask<'a>> {
 /// Whether this request is one of the routes here.
 pub fn claims(method: &str, parts: &[String]) -> bool {
     ask(method, parts).is_some()
-}
-
-/// Whether it must come from the user themselves (checked by the server: their browser or phone, or a program on this
-/// Mac that the board didn't start), as a run could leave its header out.
-pub fn only_user(method: &str, parts: &[String]) -> bool {
-    matches!(ask(method, parts), Some(Ask::Delete(_) | Ask::UndoDelete | Ask::Jobs | Ask::OldDelete(_)))
 }
 
 fn body(call: &Call) -> Result<Value, Refused> {
@@ -143,9 +135,7 @@ impl Teammates {
         let Some(ask) = ask(call.method, call.parts) else {
             return Answer { status: 404, value: json!({ "error": "not found" }), success: false };
         };
-        let changes = !matches!(ask, Ask::List | Ask::Now(_) | Ask::Handover(_) | Ask::Default);
-        let r = if changes && call.from_run { Err(refused(403, CHANGES)) } else { self.run(slug, &ask, call) };
-        match r {
+        match self.run(slug, &ask, call) {
             Ok(value) => Answer { status: 200, value, success: true },
             Err(r) => Answer { status: r.status, value: r.body, success: false },
         }
@@ -231,18 +221,17 @@ mod tests {
 
     #[test]
     fn takes_its_own_routes_only() {
-        for (m, p, user) in [
-            ("GET", "profiles/b/teammates", false),
-            ("POST", "profiles/b/teammates/default", false),
-            ("GET", "profiles/b/teammates/x/now", false),
-            ("GET", "profiles/b/teammates/x/handover", false),
-            ("POST", "profiles/b/teammates/x/delete", true),
-            ("POST", "profiles/b/teammates/undo-delete", true),
-            ("PUT", "profiles/b/jobs", true),
-            ("DELETE", "profiles/b/huddle-presets/x", true),
+        for (m, p) in [
+            ("GET", "profiles/b/teammates"),
+            ("POST", "profiles/b/teammates/default"),
+            ("GET", "profiles/b/teammates/x/now"),
+            ("GET", "profiles/b/teammates/x/handover"),
+            ("POST", "profiles/b/teammates/x/delete"),
+            ("POST", "profiles/b/teammates/undo-delete"),
+            ("PUT", "profiles/b/jobs"),
+            ("DELETE", "profiles/b/huddle-presets/x"),
         ] {
             assert!(claims(m, &parts(p)), "{m} {p}");
-            assert_eq!(only_user(m, &parts(p)), user, "{m} {p}");
         }
         // The board's one-time jobs and the other preset routes are somebody else's.
         for (m, p) in [("GET", "profiles/b/jobs"), ("POST", "profiles/b/jobs"), ("PUT", "profiles/b/jobs/1"), ("PUT", "profiles/b/huddle-presets/x"), ("GET", "profiles"), ("DELETE", "profiles/b/teammates/x")] {

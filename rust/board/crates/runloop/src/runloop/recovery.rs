@@ -182,8 +182,6 @@ impl RunLoop {
         if chat.quiet {
             i.insert("quiet".into(), Value::Bool(true));
         }
-        if chat.team_chat { i.insert("teamChat".into(), true.into()); }
-        if chat.typed { i.insert("typed".into(), true.into()); }
         if chat.user {
             i.insert("user".into(), Value::Bool(true));
         }
@@ -219,7 +217,7 @@ impl RunLoop {
                 me.git.stop_setup(&r.slug, &r.id);
             }
             let asks: Vec<_> = std::mem::take(&mut *me.asks.lock());
-            for (h, cut_off) in asks {
+            for (h, cut_off, _) in asks {
                 cut_off();
                 h.stop();
             }
@@ -258,6 +256,45 @@ impl RunLoop {
         out.extend(self.guest_jobs.lock().keys().filter_map(|k| k.split('/').next().map(str::to_string)));
         let fs: Vec<_> = self.restart_busy.lock().clone();
         for f in fs {
+            out.extend(f());
+        }
+        out
+    }
+
+    /// Adds work that a restart cuts off and `active_list` names: the quick chats, the teammates in huddles.
+    pub fn on_working(&self, f: super::board::WorkList) {
+        self.working.lock().push(f);
+    }
+
+    /// Everything that works now on every board, for a restart that cuts it off or a deletion that would end it:
+    /// `{ kind: run | visitor | question | quickChat | huddle, board, id, title, who?, carriesOn }`. `id` is the ticket
+    /// (or quick chat); `carriesOn` whether it goes on by itself after a restart. As small as the list of runs.
+    pub fn active_list(&self) -> Vec<Value> {
+        let title = |b: &str, id: &str| self.get(b, id).map(|t| t.title.clone());
+        let mut runs: Vec<(String, String)> = self.state.lock().runs.values().map(|r| (r.slug.clone(), r.id.clone())).collect();
+        runs.sort();
+        let mut out: Vec<Value> = runs.into_iter().map(|(b, id)| json!({ "kind": "run", "title": title(&b, &id), "board": b, "id": id, "carriesOn": true })).collect();
+        // A visitor waiting in line has no answer to lose yet, but it doesn't go on after a restart either.
+        let mut guests: Vec<(String, Option<String>)> = self.guest_jobs.lock().iter().map(|(k, s)| (k.clone(), s.current.clone().or_else(|| s.queue.front().map(|j| j.turn.clone())))).collect();
+        guests.sort();
+        for (key, turn) in guests {
+            let mut p = key.splitn(3, '/');
+            let (b, id, who) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+            let t = self.get(b, id);
+            let named = t.as_ref().and_then(|t| {
+                let turns = t.get("guestTurns")?.as_array()?;
+                let turn = turns.iter().find(|x| x["id"].as_str() == turn.as_deref())?;
+                match turn["teammate"].as_str() {
+                    Some(n) => self.tickets.team().and_then(|w| w.who(b).choice(n).and_then(|r| r.get("handle").and_then(Value::as_str).map(|h| format!("@{h}")))).or_else(|| Some(n.to_string())),
+                    None => turn["ai"].as_str().map(|a| crate::provider::provider_name(a).to_string()),
+                }
+            });
+            out.push(json!({ "kind": "visitor", "title": t.map(|t| t.title.clone()), "board": b, "id": id, "who": named.unwrap_or_else(|| who.to_string()), "carriesOn": false }));
+        }
+        let asked: Vec<(String, String)> = self.asks.lock().iter().filter_map(|(_, _, about)| about.clone()).collect();
+        out.extend(asked.into_iter().map(|(b, id)| json!({ "kind": "question", "title": title(&b, &id), "board": b, "id": id, "carriesOn": false })));
+        let more: Vec<_> = self.working.lock().clone();
+        for f in more {
             out.extend(f());
         }
         out
@@ -544,10 +581,10 @@ impl RunLoop {
                 let b = |k: &str| crate::runs::js::truthy(i.get(k));
                 let mode = i.get("mode").and_then(Value::as_str).unwrap_or("act").to_string();
                 if let Some(p) = i.get("prompt").filter(|v| crate::runs::js::truthy(Some(v))) {
-                    let chat = Chat { team_chat: b("teamChat"), typed: b("typed"), text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), quiet: b("quiet"), user: b("user"), ..Default::default() };
+                    let chat = Chat { text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), quiet: b("quiet"), user: b("user"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 } else if self.waiting(&slug, &t.id).is_empty() {
-                    let chat = Chat { team_chat: b("teamChat"), typed: b("typed"), text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), ..Default::default() };
+                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 }
             }

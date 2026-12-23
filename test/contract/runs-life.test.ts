@@ -102,7 +102,7 @@ describe("starting runs from column moves", () => {
     expect(acts.map((a) => a.event.type)).toContain("result");
   }, 60_000);
 
-  test("Planning starts the interview (a planning run that can't edit files); Backlog, Review and Done start nothing", async () => {
+  test("Planning starts the interview (a planning run); Backlog, Review and Done start nothing", async () => {
     const tag = s.set("plan", [{ summary: "Questions asked." }]);
     const t = await create("Plan me", `Think. ${tag}`, "backlog");
     expect((await view(d, SLUG, t.id)).running).toBe(false);
@@ -123,7 +123,8 @@ describe("starting runs from column moves", () => {
     }, 30_000, "planning run");
     expect(v.status).toBe("planning");
     const args = s.runs("plan")[0].args;
-    expect(args[args.indexOf("--disallowedTools") + 1]).toStartWith("Edit,Write,NotebookEdit,");
+    // Planning may edit too: only the tools that don't work in a board run are off.
+    expect(args[args.indexOf("--disallowedTools") + 1].split(",")).not.toContain("Edit");
     expect(activity(t.id)[0].event).toEqual({ type: "ckanban_run", kind: "planning" });
   }, 60_000);
 
@@ -250,31 +251,18 @@ describe("resume, stop and messages", () => {
     const tag = s.set("steer", [{ waitFile: gate.file }]);
     const t = await create("Steer me", `x ${tag}`, "ready");
     await running(d, SLUG, t.id);
-    const corrections = ["also do the footer", "Stop, don’t touch the login page", "don't delete the old table", "only change the header", "ok but use port 4000", "the save button should stay blue", "Escribe en español 👍", "use a@example.org", "add @media print", "change @types/node", "make the teammate card blue", "Leave the teammates list alone, remove nothing"];
+    const corrections = ["also do the footer", "Stop, don’t touch the login page", "don't delete the old table", "only change the header", "ok but use port 4000", "the save button should stay blue", "Escribe en español 👍", "use a@example.org", "add @media print", "change @types/node", "make the teammate card blue", "Leave the teammates list alone, remove nothing",
+      // The run may make teammates itself, so these need no reply of their own.
+      "Create a teammate to check the footer", "yes please", "only the first one", "sí", "hire a security reviewer"];
     for (const text of corrections) expect((await d.api("POST", `${T}/${t.id}/chat`, { text })).status).toBe(202);
     await Bun.sleep(300);
     gate.release();
     await settled(d, SLUG, t.id, (x) => x.status === "review");
     const texts = activity(t.id).filter((l) => l.event.type === "result").map((l) => l.event.result).join("\n");
     for (const text of corrections) expect(texts).toContain(text);
-  }, 60_000);
-
-  test.each(["Create a teammate to check the footer", "yes please", "only the first one", "yes, both", "sí", "just create the reviewer", "hire a security reviewer", "create a new agent for QA"])("a user message during unattended work gets a separate reply with teammate tools: %s", async (text) => {
-    const key = "team" + Bun.hash(text);
-    const gate = s.gate(key);
-    const tag = s.set(key, [{ waitFile: gate.file }, { summary: "Answered." }]);
-    const t = await create("Steer me", `x ${tag}`, "ready");
-    await running(d, SLUG, t.id);
-    expect((await d.api("POST", `${T}/${t.id}/chat`, { text })).status).toBe(202);
-    gate.release();
-    const calls = await until(() => {
-      const list = claudeCalls().filter((c: any) => c.env?.CKANBAN_TICKET === `${SLUG}/${t.id}` && !c.args.includes("/context"));
-      return list.length >= 2 ? list : null;
-    }, 30000, "a separate chat reply");
-    expect(calls[0].env.CKANBAN_TEAM_TOKEN).toBeUndefined();
-    expect(calls[1].env.CKANBAN_TEAM_TOKEN).toBeTruthy();
-    expect(calls[1].prompt).toContain(text);
-    await settled(d, SLUG, t.id, (x) => x.status === "review");
+    const runs = claudeCalls().filter((c: any) => c.env?.CKANBAN_TICKET === `${SLUG}/${t.id}` && !c.args.includes("/context"));
+    expect(runs).toHaveLength(1);
+    expect(runs[0].env.CKANBAN_TEAM_TOKEN).toBeTruthy();
   }, 60_000);
 });
 

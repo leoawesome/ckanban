@@ -184,6 +184,8 @@ pub struct State {
 pub type KeyEnv = Arc<dyn Fn(&str) -> BTreeMap<String, String> + Send + Sync>;
 /// Lists the board of each piece of other work a restart waits for.
 pub type BusyList = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+/// Lists other work going on now, in the form of `RunLoop::active_list`.
+pub type WorkList = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
 /// What an ask_ticket fork tells its asker when a restart cuts it off.
 pub type CutOff = Arc<dyn Fn() + Send + Sync>;
 
@@ -286,9 +288,11 @@ pub struct RunLoop {
     pub(crate) decide: ReentrantMutex<()>,
     /// Other work a restart waits for (huddle agents mid-turn, quick chats), by board, repeats included.
     pub(super) restart_busy: Mutex<Vec<BusyList>>,
+    /// The quick chats and huddle teammates that work now, as `active_list` gives them.
+    pub(super) working: Mutex<Vec<WorkList>>,
     pub(super) run_ended: Mutex<Vec<RunEnded>>,
     /// Running ask_ticket forks with what to tell their asker if a restart cuts them off.
-    pub(super) asks: Mutex<Vec<(Arc<RunHandle>, CutOff)>>,
+    pub(super) asks: Mutex<Vec<(Arc<RunHandle>, CutOff, Option<(String, String)>)>>,
     /// Runs as each attempt's activity log number (`runCount + 1` at the start of a work run).
     pub(super) versions: crate::runs::model_versions::ModelVersions,
     pub(super) digests: Arc<crate::runs::activity_digest::ActivityDigests>,
@@ -403,6 +407,7 @@ impl RunLoop {
             state: Mutex::new(State::default()),
             decide: ReentrantMutex::new(()),
             restart_busy: Mutex::new(Vec::new()),
+            working: Mutex::new(Vec::new()),
             run_ended: Mutex::new(Vec::new()),
             asks: Mutex::new(Vec::new()),
             versions,

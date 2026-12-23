@@ -62,7 +62,7 @@ async function create(slug: string, title: string, body: string, status = "ready
 }
 
 describe("done check", () => {
-  test("the board suggests a command and only the user changes it", async () => {
+  test("the board suggests a command; a run that ended can't change it", async () => {
     const none = await d.api("POST", `/api/profiles/${SLUG}/detect-check`, {});
     expect(none.status).toBe(200);
     expect(none.data).toEqual({ command: "", from: null });
@@ -99,7 +99,7 @@ describe("done check", () => {
     expect(runs.length).toBe(2);
     // The second run resumed the same session with the failure.
     expect(runs[1].args).toContain("--resume");
-    // Only the user answers it, and only while it waits on them.
+    // A run that ended can't answer it, and it is answered only while it waits.
     expect((await d.api("POST", `${T(SLUG)}/${t.id}/done-check`, { action: "retry" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
     expect((await d.api("POST", `${T(SLUG)}/${t.id}/done-check`, { action: "nope" })).status).toBe(400);
     s.set("fail", [{ files: { "ok.txt": "ok\n" } }]);

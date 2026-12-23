@@ -47,12 +47,12 @@ pub const WORKFLOW_STOPPED_TEXT: &str = "The user stopped your workflow from the
 pub const REWINDING: &str = "The chat is being rewound, undone or forked right now. Try again in a moment.";
 pub const SESSION_OPEN_MSG: &str = "This ticket's chat is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
 /// The first work run after a main ticket switched to one session gets this after the plain first-run prompt.
-pub const ONE_SESSION_LINE: &str = "This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
+pub const ONE_SESSION_LINE: &str = "This ticket now runs as one session: the earlier advice to hand larger work to tasks no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
 
 /// A chat reply that is the first run after the switch to one session: the same line, with the plain rules for
 /// where it works and how it lands (the main ticket's session never got them).
 pub fn one_session_chat_line(where_: &str, land: &str) -> String {
-    format!("This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. When this message asks for the work, do it yourself, run the checks and land it:\n- {where_}\n- {land}")
+    format!("This ticket now runs as one session: the earlier advice to hand larger work to tasks no longer applies. When this message asks for the work, do it yourself, run the checks and land it:\n- {where_}\n- {land}")
 }
 
 /// A work run in a fresh session after Planning learns where the research notes from Planning are.
@@ -105,7 +105,7 @@ pub fn chat_for(t: &Map<String, Value>, msg: &Map<String, Value>) -> Chat {
         return Chat { text, mode, raw: true, quiet: true, asked, ..Default::default() };
     }
     let outcome = t.get("outcome").cloned().unwrap_or(Value::Null);
-    let mut chat = Chat { team_chat: truthy(msg, "teamChat"), typed: truthy(msg, "typed"), text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), asked: asked && truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), ..Default::default() };
+    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), asked: asked && truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), ..Default::default() };
     // `msg.slash` read as JS truthiness: an empty string is no command.
     let Some(slash) = s(msg, "slash").filter(|x| !x.is_empty()) else { return chat };
     // A local command (/compact) gets no reply from Claude: the card and outcome stay as they were.

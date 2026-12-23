@@ -7,7 +7,7 @@
 
 use ckanban_board_helper::chat::context::context_args;
 use ckanban_board_helper::chat::explain::HELP_MODEL;
-use ckanban_board_helper::runs::runner::{self, BuildArgs, NO_EDIT_TOOLS};
+use ckanban_board_helper::runs::runner::{self, BuildArgs};
 use ckanban_board_helper::runs::side_call::{READ_TOOLS, SideCallInput, helper_env, side_call_args};
 use serde_json::{Value, json};
 
@@ -24,7 +24,6 @@ fn cases() -> Vec<(&'static str, Value)> {
         session_id: "s-chat".into(),
         resume: true,
         model: Some("opus".into()),
-        disallowed: runner::planning_disallowed_tools(),
         mcp: Some(r#"{"mcpServers":{"ckanban":{"command":"ckanban","args":["mcp"]}}}"#.into()),
         system_prompt: Some("board context".into()),
         effort: Some("high".into()),
@@ -59,11 +58,10 @@ fn cases() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
-            "huddle helper that can't edit, its board browser in place of Claude in Chrome",
+            "huddle helper, its board browser in place of Claude in Chrome",
             json!(runner::build_args(&BuildArgs {
                 session_id: "s-helper".into(),
                 model: Some("sonnet".into()),
-                disallowed: NO_EDIT_TOOLS.split(',').map(str::to_string).collect(),
                 mcp: Some("{}".into()),
                 system_prompt: Some("helper".into()),
                 no_chrome: true,

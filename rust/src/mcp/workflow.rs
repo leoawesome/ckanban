@@ -7,10 +7,7 @@ use super::client::{HUDDLE_AGENT_ENV, R, err};
 use super::js::{self, get, s, sh, t, trim};
 use super::text::{device_take_text, gather_text, message_result_text};
 use super::tickets::parse_status;
-use super::{Ctx, hidden_tool, opt_str, req_str, with_you_tool};
-
-/// TOOL_NO_NOTIFY in src/board/main-ticket.ts.
-const TOOL_NO_NOTIFY: &str = "Tool tickets report to their main ticket; end your run with your question instead.";
+use super::{Ctx, opt_str, req_str};
 
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
@@ -81,10 +78,6 @@ async fn cancel_follow_up(a: &Value, cx: &Ctx) -> R<String> {
 async fn notify_user(a: &Value, cx: &Ctx) -> R<String> {
     let Some(own) = cx.run_ticket() else { return err("notify_user works inside a board run or ticket chat, on its own ticket") };
     let slug = cx.slug(a).await?;
-    let me = cx.client.get_ticket(&slug, own).await.ok();
-    if hidden_tool(me.as_ref()) && !with_you_tool(me.as_ref()) {
-        return err(TOOL_NO_NOTIFY);
-    }
     if let Some(u) = urgency_error(a) {
         return err(u);
     }
@@ -102,8 +95,8 @@ async fn notify_user(a: &Value, cx: &Ctx) -> R<String> {
 
 async fn take_devices(a: &Value, cx: &Ctx) -> R<String> {
     let own = cx.run_ticket();
-    if own.is_none() || cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("take_devices works inside a board run or ticket chat, for its own ticket (not from a huddle)");
+    if own.is_none() {
+        return err("take_devices works inside a board run or ticket chat, for its own ticket");
     }
     let slug = cx.slug(a).await?;
     let names = device_arg(a)?;
@@ -111,11 +104,22 @@ async fn take_devices(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn release_devices(a: &Value, cx: &Ctx) -> R<String> {
-    let own = cx.run_ticket();
-    if own.is_none() || cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("release_devices works inside a board run or ticket chat, for its own ticket (not from a huddle)");
-    }
     let slug = cx.slug(a).await?;
+    // Another ticket's device: each named one is taken away from it.
+    if let Some(other) = opt_str(a, "ticket").map(trim).filter(|t| cx.run_ticket() != Some(*t) || cx.run_profile() != Some(slug.as_str())) {
+        let names = device_arg(a)?;
+        if names.is_empty() {
+            return err(format!("names is required: the devices to take from {other}"));
+        }
+        for n in &names {
+            cx.client.free_device(n, &slug, other, cx.run_env()).await?;
+        }
+        return Ok(format!("Took {} from {other}. Its run may still be using it: tell that ticket with chat_ticket.", names.join(", ")));
+    }
+    let own = cx.run_ticket();
+    if own.is_none() {
+        return err("outside a board run, say which ticket holds the device (ticket)");
+    }
     // Only a missing `names` means all of them (`args.names === undefined`); null is checked like any other value.
     let names = if js::has(a, "names") { Some(device_arg(a)?) } else { None };
     let r = cx.client.release_devices(&slug, own.unwrap_or_default(), names.as_deref(), cx.run_env()).await?;
@@ -236,10 +240,18 @@ async fn plan_control(a: &Value, cx: &Ctx) -> R<String> {
     let action = match s(a, "action") {
         Some("resume") => "resume",
         Some("start") => "start",
-        _ => return err("action must be start or resume"),
+        Some("pause") => "pause",
+        Some("done") => "done",
+        _ => return err("action must be start, resume, pause or done"),
     };
     let tk = cx.client.plan_action(&slug, &id, action, cx.run_env()).await?;
     let state = get(&tk, "plan").filter(|p| !p.is_null()).and_then(|p| get(p, "state")).filter(|s| !s.is_null()).map_or("not started".into(), |s| js::show(Some(s)));
+    if action == "pause" {
+        return Ok(format!("Paused the plan of {}: no more of its tool tickets start until plan_control resume. The ones that work now go on; stop_ticket stops one.", sh(&tk, "id")));
+    }
+    if action == "done" {
+        return Ok(format!("The plan of {} is marked done: {state}.", sh(&tk, "id")));
+    }
     Ok(format!(
         "Tool tickets of {}: {state}. The board starts them itself and wakes this ticket with their results; end your reply now.",
         sh(&tk, "id")

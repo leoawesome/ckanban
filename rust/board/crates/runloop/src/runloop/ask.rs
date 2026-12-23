@@ -107,10 +107,10 @@ fn read_prompt(asker: (&str, &str), target: (&str, &str), ai: &str, grok: bool, 
 }
 
 impl RunLoop {
-    /// The process ids of the runs that may use the board only with an Ask pass: chat guests and ask_ticket answers
-    /// alive now (a handful). The daemon refuses their requests without the pass.
-    pub fn ask_pids(&self) -> Vec<u32> {
-        self.asks.lock().iter().filter_map(|(h, _)| h.pid()).collect()
+    /// The process ids of the ask_ticket answers alive now (a handful): the daemon refuses their requests without the
+    /// Ask pass. With `visitors` also those of the teammates visiting a chat, whose changes need their live pass.
+    pub fn ask_pids(&self, visitors: bool) -> Vec<u32> {
+        self.asks.lock().iter().filter(|(_, _, about)| about.is_some() || visitors).filter_map(|(h, _, _)| h.pid()).collect()
     }
 
     /// `askTicket`. Blocking; the answering run goes on in the background.
@@ -155,7 +155,6 @@ impl RunLoop {
                 prompt: Some(prompt),
                 model,
                 effort: Some("low".into()),
-                no_edit: true,
                 no_commands: true,
                 tools: None,
                 identity: Identity { output_dir: Some(self.tickets.ticket_dir(slug, &target.id).join("outputs").to_string_lossy().into_owned()), ..Default::default() },
@@ -177,7 +176,6 @@ impl RunLoop {
                 prompt: Some(prompt),
                 model,
                 effort: Some("low".into()),
-                no_edit: true,
                 no_commands: true,
                 // Only the board's own tool server (no board servers, browsers or the user's own), and only reading tools.
                 tools: Some(BoardTools { servers: Default::default(), ckanban: self.opts.mcp_argv.clone() }),
@@ -195,7 +193,7 @@ impl RunLoop {
             let (reply, label, q) = (reply.clone(), label.clone(), question.to_string());
             Arc::new(move || reply(format!("no answer from {label} to \"{q}\": the board restarted before it answered. Ask again if you still need it.")))
         };
-        self.asks.lock().push((handle.clone(), cut));
+        self.asks.lock().push((handle.clone(), cut, Some((slug.to_string(), target.id.clone()))));
         let timeout = self.opts.ask_timeout_ms;
         let minutes = ((timeout as f64) / 60_000.0).round() as u64;
         let me = self.arc();
@@ -215,7 +213,7 @@ impl RunLoop {
             if let Some(pass) = &pass {
                 drop_pass(pass);
             }
-            me.asks.lock().retain(|(h, _)| !Arc::ptr_eq(h, &handle));
+            me.asks.lock().retain(|(h, _, _)| !Arc::ptr_eq(h, &handle));
             if let Some(copy) = copy {
                 let p = me.provider.clone();
                 let _ = tokio::task::spawn_blocking(move || p.discard(&copy)).await;

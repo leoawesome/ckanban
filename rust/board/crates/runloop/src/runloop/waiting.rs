@@ -23,7 +23,7 @@ fn without_result(text: &str) -> String {
 /// A board tool that asks the user: a form, a key or connect box, a card to answer, a notification.
 fn asks_user(tool: &str) -> bool {
     let name = tool.rsplit("__").next().unwrap_or(tool);
-    name.starts_with("propose_") || matches!(name, "ask_questions" | "ask_keys" | "ask_connection" | "browser_ask_sign_in" | "delete_schedule" | "notify_user")
+    name.starts_with("propose_") || matches!(name, "ask_questions" | "ask_keys" | "ask_connection" | "browser_ask_sign_in" | "notify_user")
 }
 
 fn called_asking_tool(events: &[Value]) -> bool {

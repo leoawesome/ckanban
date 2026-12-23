@@ -43,15 +43,17 @@ Where something can't be told from the code, this file says so.
 
 ### Auth and identity headers
 
-There is no auth token for local requests. The client adds these headers when the matching env var is set (all optional):
+The user's own terminal needs no token. The client adds these headers when the matching env var is set (all optional):
 
 | Header | Value from | Sent on |
 |---|---|---|
 | `content-type: application/json` | always when there is a body | every request with a body |
 | `x-ckanban-quick-chat` | env `CKANBAN_QUICK_CHAT` | every request |
-| `x-ckanban-run` | env `CKANBAN_TICKET` (`<slug>/<ticket id>`) | calls that pass `run` (most changing calls from MCP tools; `ticket setup`, `take-device`, `release-device` from the CLI) |
+| `x-ckanban-team-pass` | env `CKANBAN_TEAM_TOKEN`, the live pass the board gives each run, chat reply, visiting teammate, huddle seat and quick chat (api.md "Who is calling"); left out when `CKANBAN_ASK` is set | every request |
+| `x-ckanban-ask` | env `CKANBAN_ASK` | every request of an ask_ticket answer, instead of the ones above and below |
+| `x-ckanban-run` | env `CKANBAN_TICKET` (`<slug>/<ticket id>`) | every request from the CLI; the changing calls and chat reads of the MCP tools |
 | `x-ckanban-source: mcp` | constant | huddle, huddle preset, schedule run and job calls (`as()` in client.ts) |
-| `x-ckanban-huddle-agent` | env `CKANBAN_HUDDLE_AGENT` | same calls as `x-ckanban-source` |
+| `x-ckanban-huddle-agent` | env `CKANBAN_HUDDLE_AGENT` | every request from the CLI; the MCP calls that send `x-ckanban-source` |
 
 `ckanban call` sends its secret in the JSON body (`token`), not a header.
 
@@ -196,7 +198,7 @@ Tests may set `CKANBAN_LAUNCHD_LABEL` (the daemon's label; the watchdog's become
 `--now` is detected anywhere in argv.
 
 1. `launchctl print gui/<uid>/io.ckanban.daemon`; if non-zero: stderr `daemon not installed; run: ckanban install`, exit 1.
-2. Without `--now`: `POST http://localhost:<port>/api/restart`, body `{}`, `content-type: application/json`, 5 s timeout. Reply JSON `{ running: number }`. A network error or non-2xx means "can't ask" (null).
+2. Without `--now`: `POST http://localhost:<port>/api/restart`, body `{}`, `content-type: application/json` and the identity headers, 5 s timeout. Reply JSON `{ running: number }`. A network error or non-2xx means "can't ask" (null).
 3. Result:
    - null (or `--now`): `launchctl kickstart -k gui/<uid>/io.ckanban.daemon` (output inherited); non-zero exit is passed through as the exit code. Then stdout `Restarted. Board: http://localhost:<port>`.
    - `running == 0`: stdout `Restarting. Board: http://localhost:<port>`.
@@ -266,7 +268,7 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
   ckanban ticket chat <id> <message>
   ckanban ticket comment <id> <text>
   ckanban ticket stop <id>
-  ckanban ticket delete <id>
+  ckanban ticket delete <id> [--force]
   ckanban ticket setup [<board>/]<id>
                        Install a ticket's project dependencies (the board's setup command)
                        in its copy of the folder; waits until done. Runs ask for this.
@@ -313,12 +315,15 @@ For every ticket subcommand except `report-bug` without an id, `take-device` and
 4. Else, if the cwd is inside a git worktree, the same lookup on the main checkout (`git rev-parse --path-format=absolute --git-common-dir`, then its parent).
 5. Else error `no profile matches <cwd>; pass a profile. <profile list text>`.
 
-### Read-only inside board runs
+### Inside board runs
 
-When `CKANBAN_TICKET` is set, every ticket subcommand except `list`, `show`, `report-bug`, `setup`, `take-device`, `release-device` fails before any HTTP call with:
+Every ticket subcommand works inside a run, a chat reply, a huddle seat and a quick chat, as it does for the user: the
+request carries the run's identity and its live pass, and the daemon answers 403 when the run has ended. An ask_ticket
+answer (`CKANBAN_ASK` set) only reads the ticket it is asked about: every command but `ticket show` and the version
+fails before any HTTP call with
 
 ```
-changing the board is disabled inside a board run (CKANBAN_TICKET=<value>), so runs can't create or start other runs. Reading tickets still works; ask the user to make this change on the board.
+an ask_ticket answer can only read its own ticket (ckanban ticket show <id>).
 ```
 
 ### `--json`
@@ -478,7 +483,7 @@ Prints the Team response as JSON. Use a botId from teammates as the value of --t
 
 - `--kind` accepts the same kinds as `create_ticket`, including `design`. It labels a standalone ticket. A running planner uses the board tool `create_ticket` for assigned tasks.
 - Title: `--title`, else the positional args after `create` joined by spaces (so `ticket create Fix the login` works). Trimmed. Empty: error `usage: ckanban ticket create --title <t> [--kind <kind>] [--body <md>]`.
-- Route: `POST /api/profiles/<slug>/tickets` body `{ title, body (default ""), status (default "backlog"), mode (default "interview"), needs? (only when non-empty), tags? (only when non-empty) }`. No `x-ckanban-run` (the CLI refuses inside runs anyway).
+- Route: `POST /api/profiles/<slug>/tickets` body `{ title, body (default ""), status (default "backlog"), mode (default "interview"), needs? (only when non-empty), tags? (only when non-empty) }`.
 - Text: `Created <id> on <slug> in <status> (<mode> mode): <title>`.
 
 ### `ckanban ticket update <id> [--title <t>] [--body ...] [--status <s>] [--mode <m>] [--needs ...] [--tags ...] [--show-on-board true|false] [--tracking true|false] [--provider claude|codex|gemini|grok|default]`
@@ -512,9 +517,10 @@ Prints the Team response as JSON. Use a botId from teammates as the value of --t
 - Route: `POST /api/profiles/<slug>/tickets/<id>/stop` body `{}`. Answer `{ stopped: boolean }`.
 - Text: `Stopped the run on <id>.` or `<id> had no run to stop.`
 
-### `ckanban ticket delete <id>`
+### `ckanban ticket delete <id> [--force]`
 
-- Route: `DELETE /api/profiles/<slug>/tickets/<id>` (no body).
+- Route: `DELETE /api/profiles/<slug>/tickets/<id>` (no body; `--force`: `{ "force": true }`). Inside a run or chat,
+  deleting work in progress is first answered with what would be lost (api.md "An AI deletes"); `--force` goes ahead.
 - Text: `Deleted <id>.`; `--json` prints `{ "deleted": "<id>" }`.
 
 ### `ckanban ticket setup [<board>/]<id>`
@@ -673,7 +679,7 @@ Internal, not in the usage text: the board passes it in a run's `--mcp-config`. 
 |---|---|---|
 | `CKANBAN_PORT` | all daemon-talking commands | board port; overrides `config.json` `port` (default 7777) |
 | `CKANBAN_HOME` | all | data root (default `~/.claude-kanban`): `config.json`, `remote.json`, `daemon.log`, `artifact-helper/` |
-| `CKANBAN_TICKET` | ticket, mcp tools | `<slug>/<ticket id>` of the board run this process is in: picks the profile, makes changing commands refuse, sent as `x-ckanban-run` |
+| `CKANBAN_TICKET` | ticket, mcp tools | `<slug>/<ticket id>` of the board run this process is in: picks the profile, sent as `x-ckanban-run` |
 | `CKANBAN_HUDDLE_AGENT` | mcp tools | huddle participant identity (`<huddle>/<handle>/<token>`), sent as `x-ckanban-huddle-agent` |
 | `CKANBAN_QUICK_CHAT` | every BoardClient request | quick chat identity, sent as `x-ckanban-quick-chat` |
 | `CKANBAN_CALL_TOKEN` | `call` | automation check script token (required) |
@@ -728,7 +734,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 - Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout. A line may hold one message or a batch array (each reply is written as its own line). Bad JSON: `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}`. Unknown method with an id: error -32601 `method not found: <method>`; notifications get no reply. A handler crash: -32603.
 - Methods: `initialize` (echoes the client's `protocolVersion` if it is one of `2025-06-18`, `2025-03-26`, `2024-11-05`, else `2025-06-18`; `capabilities: { tools: {} }`, `serverInfo: { name: "ckanban", version }`, plus an `instructions` string), `ping`, `tools/list`, `tools/call`.
 - A tool result is `{ content: [{ type: "text", text }] }`, with `isError: true` on failure. Unknown tool: `unknown tool <name>` as an error result.
-- Runs: a tool with `changes: true` and neither `allowInRun` nor `plannerScope` is refused when `CKANBAN_TICKET` is set (same message as the CLI). `allowInRun` tools work in runs; `plannerScope` tools are left for the daemon to decide (only a running plan's planner on its own children).
+- Runs: every tool is offered and works everywhere the user's own Claude has it: in a run of any kind, a chat, Planning, a huddle seat, a visiting teammate and a quick chat. The daemon checks the live pass sent with each call; the server refuses nothing by itself, except for an ask_ticket answer (`CKANBAN_ASK`: only `get_ticket`, `get_family`, `search_chat` and `read_chat`) and a remote agent (its own list). Tools about "your own ticket" (`{own}`) need a run or chat of a ticket.
 - Board: `profile` argument, else the run's profile, else the cwd lookup; this costs one `GET /api/profiles` per call. Paths below start at `/api/profiles/{slug}` as `{p}`; `{t}` = `{p}/tickets`; `{h}` = `{p}/huddles/{hid}` where `hid` is the `huddle` argument or `current` inside a run (outside a run without `huddle`: error `huddle is required outside a board run`). `{own}` is the run's own ticket id from `CKANBAN_TICKET`.
 - Checked from the outside by `test/contract/mcp.test.ts` (it starts `ckanban mcp` as a program; `CKANBAN_CONTRACT_MCP` points it at another MCP server).
 - "Card" tools only validate and return text; the board draws the form or card by reading the tool call from the session transcript, so they make no change over HTTP.
@@ -742,19 +748,19 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1` | search earlier chat messages of a ticket |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |
 | `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
-| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags (addTags extends the list), model, effort (a board run gets a 403 for these two), pinned, plan link, showOnBoard, tracking; `oneSession` from a main ticket's own run asks to run as one session |
+| `update_ticket` | PATCH `{t}/{id}`; `teammate` (with `model`, `effort`) POST `{t}/{id}/desk/settings`; `snooze` POST or DELETE `{t}/{id}/snooze`; `ownWork` POST `{t}/{id}/own-work`; `freshChat` POST `{t}/{id}/fresh-chat` | change title, body, status, mode, deps, needs, tags (addTags extends the list), model, effort, teammate, AI, browsers, snooze, done and shape check, pinned, showOnBoard, tracking; a new teammate starts nothing (`run_control` hand_over does); `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
 | `chat_ticket` | POST `{t}/{id}/chat` | send a chat message to a ticket (may start a run) |
 | `comment_ticket` | POST `{t}/{id}/comments` | add a comment |
 | `stop_ticket` | POST `{t}/{id}/stop` | stop a ticket's run |
-| `delete_ticket` | GET `{p}/jobs?scheduledBy={id}`, DELETE `{t}/{id}` (body `{cancelJobs}` when asked) | delete a ticket; the answer lists the waiting jobs it scheduled that stay, or the ones cancelled |
-| `plan_control` | POST `{t}/{id}/plan` body `{action: start\|resume}` | start or resume a main ticket's tool tickets |
+| `delete_ticket` | GET `{p}/jobs?scheduledBy={id}`, DELETE `{t}/{id}` (body `{cancelJobs, force}` when asked) | delete a ticket; work in progress is only deleted with `force`, the first answer says what would be lost; the answer lists the waiting jobs it scheduled that stay, or the ones cancelled, and copies kept for their unsaved changes |
+| `plan_control` | POST `{t}/{id}/plan` body `{action: start\|resume\|pause\|done}` | start, pause, resume or finish a main ticket's plan |
 | `gather_tickets` | POST `{t}/{id}/gather` | gather tickets into a feature (optionally a new group, hide) |
 | `update_status` | POST `{t}/{id}/status` | update a feature's status sections, returns its markdown |
-| `set_note` | POST `{t}/{own}/note` | write Claude's one-line note on its own card (`runNote`); refused outside a run and for huddle helpers; adds the endpoint's `planReminder` line under its answer when there is one |
-| `set_plan` | POST `{t}/{own}/run-plan` | save this run's live checklist on its own ticket (`runPlan`), the whole list each call; refused outside a run and for huddle helpers |
+| `set_note` | POST `{t}/{own}/note` | write Claude's one-line note on its own card (`runNote`); refused outside a run and for huddle seats (the card belongs to @main); adds the endpoint's `planReminder` line under its answer when there is one |
+| `set_plan` | POST `{t}/{own}/run-plan` | save this run's live checklist on its own ticket (`runPlan`), the whole list each call; refused outside a run and for huddle seats (the card belongs to @main) |
 | `ask_ticket` | POST `{t}/{own}/ask` | ask another ticket's session (a fork) a question; answer arrives later as an event |
 | `merge_into_main` | POST `{t}/{own}/merge-into-main` (long) | bring a tool ticket's work into its main ticket's copy |
 | `land_milestone` | POST `{t}/{own}/land` (long) | land the main ticket's copy (push and PR, or merge into the folder) |
@@ -762,13 +768,13 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `cancel_follow_up` | DELETE `{t}/{own}/follow-up` body `{reason}` | cancel that |
 | `notify_user` | GET `{t}/{own}`, POST `{t}/{own}/notify` | message the user (phone, browser, webhook, Mac banner or helper) |
 | `take_devices` | POST `{t}/{own}/devices` `{action:"take"}` (long) | take shared devices, waits up to about 4 min |
-| `release_devices` | POST `{t}/{own}/devices` `{action:"release"}` | let go of devices |
+| `release_devices` | POST `{t}/{own}/devices` `{action:"release"}`; with `ticket` POST `/api/devices/{name}/free` | let go of devices, or free ones another ticket holds |
 | `send_file` | in a ticket's run or chat POST `{t}/{own}/send-file` `{path}` | show the user a file: in a ticket's run or chat it posts into that ticket's own chat (answer ends with the board link line `[name](/api/attachments/<file>)`, `![name](...)` for a photo, which the chat shows with the call's `caption`); elsewhere refused with the reason and the file's path |
 | `report_bug` | POST `/api/bug-report` | file a ckanban bug on GitHub (source `ai`) |
 | `list_schedules` | GET `{p}/schedules` | list schedules |
 | `create_schedule` | POST `{p}/schedules`, GET `/api/cron/preview?expr=` | create a cron schedule and show its next runs |
 | `update_schedule` | PATCH `{p}/schedules/{id}` | change, pause or resume a schedule |
-| `delete_schedule` | outside a run: DELETE `{p}/schedules/{id}`; in a run: GET `{p}/schedules`, GET `{t}/{own}` only | delete (outside runs) or ask the user with a card (in runs); refused in quick chats and for huddle agents |
+| `delete_schedule` | GET `{p}/schedules`, DELETE `{p}/schedules/{id}` | delete a schedule at once |
 | `run_schedule` | POST `{p}/schedules/{id}/run` | run a schedule now |
 | `schedule_history` | GET `{p}/schedules`, GET `{p}/schedules/{id}/history` | a schedule's run and edit history |
 | `schedule_job` | POST `{p}/jobs` | run a ticket or a command once at a set time |
@@ -777,14 +783,14 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `cancel_job` | POST `{p}/jobs/{id}/cancel` | cancel a job |
 | `run_job_now` | POST `{p}/jobs/{id}/run` | run a job now |
 | `propose_helper_rule` | GET `{t}/{own}` (in a run) | card: suggest a line for the helper's notes; refused outside a run |
-| `ask_questions` | GET `{t}/{own}` (in a run); GET `/api/attachments/{name}/info` per board photo link, POST `/api/attachments` per local photo | form: ask the user questions in the ticket chat; a question's `images` (at most 8: board image links, or absolute paths of png/jpg/gif/webp files, which are checked and copied into the attachments before the answer) add one `Photo saved: <path> -> /api/attachments/<name>` line each to the answer |
+| `ask_questions` | GET `{t}/{own}` (in a run); PATCH `{t}/{own}` `{askedUser: true}` from a task, so the user sees the question on the board and can answer there; GET `/api/attachments/{name}/info` per board photo link, POST `/api/attachments` per local photo | form: ask the user questions in the ticket chat; a question's `images` (at most 8: board image links, or absolute paths of png/jpg/gif/webp files, which are checked and copied into the attachments before the answer) add one `Photo saved: <path> -> /api/attachments/<name>` line each to the answer |
 | `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs, in a ticket's chat (GET `{t}/{own}` there) or a quick chat |
 | `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools, in a ticket's chat or a quick chat; no box when it is connected, unknown or has no sign-in |
 | `propose_ticket` | none | card: improved title and description for this ticket (`oneSession`: start the work in one session, recommended by default for eligible tickets) |
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
 | `propose_automation` | none | card: an automation (check script) to save |
-| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | Checks AI, model, effort. Proposals use ticket cards or huddle learnings. Quick chat suggests in words and uses the direct tools for approved changes. |
+| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | Checks AI, model, effort. Proposals use ticket cards or huddle learnings. A quick chat shows no card. |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
 | `propose_snippet` | POST `{t}/{own}/snippet-offer` | with `steps` alone: list earlier ways of working, snippets and turned-down offers; with the rest: card to save the steps as a snippet, once per ticket; refused outside a run, in a huddle and in a tool ticket |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
@@ -792,27 +798,27 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `list_connections` | GET `/api/passes`, GET `/api/mcp`, GET `/api/profiles` | list services connected for automations and Claude Code's MCP servers |
 | `connection_tools` | GET `/api/passes`, GET `/api/passes/{id}/tools` | list one connection's tools |
 | `test_automation_script` | POST `{p}/loops/test` (long) | trial run of an unsaved check script |
-| `start_huddle` | POST `{p}/huddles/auto` | starts a huddle at the user's request in the host ticket's chat |
+| `start_huddle` | POST `{p}/huddles/auto` | start a huddle on this ticket, or on `ticket`; `trigger` may be left out (`user` is its only value) |
 | `huddle_read` | GET `{h}?since=&limit=60` | read huddle messages |
 | `huddle_post` | POST `{h}/messages` | post a message or finding (optionally with a status change) |
 | `huddle_status` | POST `{h}/status` | mark yourself done, blocked or active (with lessons) |
-| `huddle_close` | POST `{h}/close-request` | ask to close the huddle |
+| `huddle_close` | POST `{h}/close-request`, or `{h}/close`, `/stop`, `/resume`, `/keep-open` by `action` | ask to close the huddle (default), or close, stop, resume or keep it open |
 | `huddle_brief` | PUT `{h}/brief` | set or clear the pinned brief |
 | `huddle_mode` | GET `{h}?limit=1`, PATCH `{h}/participants/{you}` | switch your own mode (tagged or monitor) |
 | `huddle_add_participant` | POST `{h}/participants` | add a participant |
 | `huddle_findings` | POST `{h}/findings` body `{action: add\|resolve\|list}` | manage the findings list |
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
-| `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
+| `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a teammate change files in its own copy; a teammate may name itself, also in Planning |
 | `bot_routines` | POST `{p}/bot-homes/{id}/routines` | Owner views or manages background routines |
 | `list_bots` | GET `{p}/teammates` | Saved bot IDs for tickets, tasks and schedules, with current Agent and availability |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
-| `create_teammate` | POST `{p}/teammates/create` | create a shared bot with explicit approval |
-| `manage_teammate` | POST `{p}/teammates/manage` | direct user chats on this board, standalone or keyed MCP on the selected board. Changes require an explicit request or clear approval. Use core with global scope for the shared agent and inherit to reset the current board. Avatar with just the handle resets its appearance. Rename moves the face and deletion clears it. |
-| `open_memory` | GET `{p}/memory`, GET `{p}/memory/{id}` | list the rules and fact titles that have the words of `query`, or open one by its `id`: a rule, a fact or a file of Claude's own memory (read only). A teammate's opening counts on the Memory page |
-| `change_memory` | POST `{p}/memory`, PUT or DELETE `{p}/memory/{id}` | add, edit or forget a rule or a fact, only in a reply to a message the user typed (its chat pass); elsewhere it is refused with 403 |
-| `save_huddle_preset` | POST `{p}/huddle-presets` | With a live chat pass use create_teammate or manage_teammate for approved changes. Legacy saves remain outside runs, proposals use ticket cards or huddle learnings. |
-| `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); in a floating chat nothing is sent and it answers "Nothing was deleted: ..." pointing the user to the Team tab |
+| `create_teammate` | POST `{p}/teammates/create` | create a shared teammate |
+| `manage_teammate` | POST `{p}/teammates/manage` | change, hide, restore, rename or delete a teammate, or set the board's default. Use core with global scope for the shared agent and inherit to reset the current board. Avatar with just the handle resets its appearance. Rename moves the face and deletion clears it. |
+| `open_memory` | GET `{p}/memory`, GET `{p}/memory/{id}` | list the rules and fact titles that have the words of `query`, or open one by its `id`: a rule, a fact or a file of Claude's own memory (read only). `changes: true` lists the latest changes with their ids (GET `{p}/learned`). A teammate's opening counts on the Memory page |
+| `change_memory` | POST `{p}/memory`, PUT or DELETE `{p}/memory/{id}`, POST `{p}/learned/clean`, POST `{p}/learned/changes/{id}/undo` or `/redo` | add, edit or forget a rule or a fact, clean the memory up, undo or redo a change |
+| `save_huddle_preset` | POST `{p}/huddle-presets`; with `roster` POST `{p}/squads` | save a teammate, or a huddle setup (squad); `replace` overwrites a squad of that name |
+| `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); `squad: true` deletes a huddle setup (DELETE `{p}/huddle-templates/{name}`) |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 | `list_automations` | GET `{p}/loops` | list automations with their last check; `id` shows one with its script and last items |
@@ -821,8 +827,11 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `get_ticket_changes` | GET `{t}/{id}/diff` | a ticket's changed files, or one file's changed lines |
 | `get_usage` | GET `/api/usage`, GET `/api/spend` | Claude plan limits and today's spend per board |
 | `list_huddles` | GET `{p}/huddles?limit=[&ticket=][&open=1]` | list huddles, newest first: open ones, a ticket's, or all |
+| `update_board` | PATCH `{p}` with `settings`; GET `/api/profiles` without | change the board's settings (every later run gets them), or show the current ones; an unknown name changes nothing and lists the valid ones |
+| `restart_board` | POST `/api/restart`, or `/api/restart/now` with `now: true` | restart the board when it is quiet, or at once; the answer then lists everything it cut off and what does not carry on; asked again within 10 minutes it needs `again: true` |
+| `run_control` | by `action`, all under `{t}/{id}`: POST `/done-check`, `/pr/merge`, `/pr/resolve-conflicts`, `/pr/send-failures`, `/run-undo/{run}/undo` or `/redo`, `/stall`, `/limit`, `/desk/carry`, `/desk/undo`, `/fresh-chat`; GET, PATCH, POST, DELETE of a waiting message `/queued/{message}` | what the board's buttons on a ticket do: done anyway, retry the done check, merge a pull request, undo a run, handle a quiet run, continue after the usage limit, hand over, waiting messages |
 
-86 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+89 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -837,20 +846,23 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|design\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
-| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[], `tracking` boolean, `model` string, `effort` string |  |
+| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[], `tracking` boolean, `model` string, `effort` string, `teammate` string, `provider` string (claude\|codex\|gemini\|grok\|), `browsers` array\|null, `snooze` number\|string\|boolean, `skipDoneCheck` boolean, `shapeCheck` boolean, `pinned` boolean, `freshChat` boolean, `ownWork` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |
 | `cancel_follow_up` | `reason`* string, `profile` string |  |
 | `notify_user` | `message`* string, `urgent` boolean, `why` string, `profile` string |  |
 | `take_devices` | `names`* string[], `profile` string |  |
-| `release_devices` | `names` string[], `profile` string |  |
+| `release_devices` | `names` string[], `profile` string, `ticket` string |  |
 | `move_ticket` | `profile` string, `id`* string, `status`* string (backlog\|planning\|ready\|in_progress\|review\|done) |  |
 | `update_status` | `profile` string, `id` string, `goal` string, `done` string, `broken` string, `waitingOnYou` string, `nextStep` string, `prNotes` object, `prs` string[] |  |
 | `set_note` | `text`* string, `profile` string |  |
 | `set_plan` | `items`* object[], `profile` string |  |
 | `gather_tickets` | `profile` string, `id` string, `tickets`* object[], `newGroup` string, `hide` boolean |  |
-| `plan_control` | `profile` string, `action`* string (start\|resume), `id` string |  |
+| `plan_control` | `profile` string, `action`* string (start\|resume\|pause\|done), `id` string |  |
+| `update_board` | `profile` string, `settings` object |  |
+| `restart_board` | `now` boolean, `again` boolean |  |
+| `run_control` | `profile` string, `id` string, `action`* string (done_anyway\|retry_check\|merge_pr\|fix_pr_conflicts\|fix_pr_checks\|undo_run\|redo_run\|stall_stop\|stall_wait\|stall_restart\|continue_after_limit\|hand_over\|undo_hand_over\|fresh_chat\|list_messages\|edit_message\|send_message\|drop_message\|auto_continue), `run` string, `teammate` string, `message` string, `text` string, `on` boolean |  |
 | `chat_ticket` | `profile` string, `id`* string, `message`* string |  |
 | `ask_ticket` | `profile` string, `id`* string, `question`* string |  |
 | `merge_into_main` | `profile` string |  |
@@ -858,7 +870,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `send_file` | `path`* string, `caption` string |  |
 | `stop_ticket` | `profile` string, `id`* string |  |
 | `comment_ticket` | `profile` string, `id`* string, `text`* string |  |
-| `delete_ticket` | `profile` string, `id`* string, `cancelJobs` boolean\|array |  |
+| `delete_ticket` | `profile` string, `id`* string, `force` boolean, `cancelJobs` boolean\|array |  |
 | `report_bug` | `title`* string, `description`* string, `ticketId` string, `includeLogs` boolean, `profile` string |  |
 | `ask_questions` | `questions`* object[], `urgent` boolean, `why` string, `about` string[] | yes |
 | `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |
@@ -876,7 +888,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_automation` | `name`* string, `summary`* string, `service` string, `passes` object[], `script`* string, `everyMinutes` number, `instructions` string, `askClaude` object, `partOf` string, `autoStart` boolean | yes |
 | `huddle_post` | `text`* string, `kind` string (message\|finding), `status` string (done\|blocked), `reason` string, `lessons` object[], `huddle` string, `profile` string |  |
 | `huddle_status` | `status`* string (done\|blocked\|active), `reason` string, `lessons` object[], `huddle` string, `profile` string |  |
-| `huddle_close` | `reason`* string, `huddle` string, `profile` string |  |
+| `huddle_close` | `reason` string, `huddle` string, `profile` string, `action` string (ask\|close\|stop\|resume\|keep_open) |  |
 | `huddle_read` | `since` integer, `huddle` string, `profile` string | yes |
 | `huddle_brief` | `text`* string, `huddle` string, `profile` string |  |
 | `huddle_mode` | `mode`* string (tagged\|monitor), `huddle` string, `profile` string |  |
@@ -886,16 +898,16 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_review_changes` | `id`* string, `accept`* boolean, `reason` string, `huddle` string, `profile` string |  |
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
-| `start_huddle` | `trigger`* string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
+| `start_huddle` | `trigger` string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string, `ticket` string |  |
 | `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look), `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `label` string, `scope`* string (global) |  |
 | `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|avatar\|hide\|restore), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `ai` string, `animal` string, `tile` string, `revision` integer |  |
-| `open_memory` | `id` string, `query` string, `profile` string | yes |
-| `change_memory` | `action`* string (add\|edit\|forget), `id` string, `kind` string (rule\|fact), `text` string, `title` string, `topic` string, `scope` string (board\|all), `profile` string |  |
-| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
-| `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string |  |
+| `open_memory` | `id` string, `query` string, `profile` string, `changes` boolean | yes |
+| `change_memory` | `action`* string (add\|edit\|forget\|clean\|undo\|redo), `id` string, `kind` string (rule\|fact), `text` string, `title` string, `topic` string, `scope` string (board\|all), `profile` string |  |
+| `save_huddle_preset` | `name`* string, `prompt` string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string, `label` string, `description` string, `hostRules` string, `roster` object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `replace` boolean |  |
+| `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string, `squad` boolean |  |
 | `read_artifact` | `url`* string | yes |
 | `publish_artifact` | `html`* string, `url` string, `title` string | yes |
 | `list_schedules` | `profile` string | yes |

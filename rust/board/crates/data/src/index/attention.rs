@@ -160,10 +160,9 @@ pub fn check_gave_up(t: &Tk) -> bool {
     t.get("doneChecks").and_then(Value::as_array).and_then(|l| l.last()).and_then(|e| e.get("state")).and_then(Value::as_str) == Some("gaveUp")
 }
 
-/// `youWaiting`: a "with you" tool ticket waits for the user's answer.
+/// `youWaiting`: a tool ticket that talks to the user (`Tk::with_you`) waits for their answer.
 pub fn you_waiting(t: &Tk, running: bool) -> bool {
-    let with_you = t.tool && t.kind.as_deref() == Some("with_you");
-    if !with_you || running || !t.outcome_is("needs_input") || ask_closed(t) {
+    if !t.with_you() || running || !t.outcome_is("needs_input") || ask_closed(t) {
         return false;
     }
     if matches!(t.status.as_str(), "done" | "ready" | "in_progress" | "backlog") {

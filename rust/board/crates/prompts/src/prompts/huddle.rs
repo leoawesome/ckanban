@@ -78,7 +78,7 @@ fn huddle_tools(h: &Huddle) -> String {
     cat!(
         "- `huddle_post`: post a message. Tag who should act with @handle (@all for everyone, leads and @main only). Every @handle in your text wakes that participant, so write a handle without @ when you only refer to someone. Tagged participants sleep until someone tags them, so tag the one you need; untagged messages only reach monitor-mode participants.\n- `huddle_read`: the brief, roster, findings and recent messages; with `since` only the messages after it (since=n-1 shows message #n in full). `huddle_mode`: switch yourself between tagged and monitor mode.\n- Messages are capped at 2,000 characters: put long reports in a file in your outputs folder and post its path.\n- `huddle_brief`: leads and @main keep the pinned brief (goal, decisions so far) current; it heads every digest, so keep it short.\n- `huddle_findings`: the pinned findings list (leads and @main add and resolve; everyone can list).\n- `huddle_add_participant`: leads and @main only, capped; if the huddle is full, ask the user instead of working around it.\n- `huddle_status`: say you are done (you then sleep until a lead, @main or the user tags you) or blocked (with the reason); `huddle_post` takes the same status with your last message. done means your job is finished. Don't mark yourself done while you wait for others; just end your turn. Leads are woken by any tag.\n- `huddle_close`: leads and @main, once the work is done: write outputs/",
         summary_file(&h.id),
-        " in the ticket's outputs first; it asks the user, who alone closes the huddle.\n- `huddle_hand_in`: teammates that change files hand in what they changed in their copy, with a one-line summary (the board finds the changed files). `huddle_review_changes`: leads and @main accept a hand-in (its files go into the ticket's folder) or reject it with a reason. `huddle_allow_changes`: leads and @main let a read-only teammate change files.\n(ckanban MCP tools; if they are deferred, load them with ToolSearch first.)",
+        " in the ticket's outputs first; it asks the user to close it (the default), or closes it at once with action \"close\", which ends every participant's session.\n- `huddle_hand_in`: teammates that change files hand in what they changed in their copy, with a one-line summary (the board finds the changed files). `huddle_review_changes`: leads and @main accept a hand-in (its files go into the ticket's folder) or reject it with a reason. `huddle_allow_changes`: gives a teammate that only reads its own copy to change files in.\n(ckanban MCP tools; if they are deferred, load them with ToolSearch first.)",
     )
 }
 
@@ -120,12 +120,12 @@ pub fn huddle_agent_system_prompt(
     let snap = p.snapshot.as_ref();
     let copy = p.copy.as_ref();
     let edit = if p.can_edit && copy.is_none() && some_text(&p.branch).is_some() {
-        format!("You work in your own git worktree ({workdir}) on branch {}: edit and commit there. Never push to or edit the ticket's own folder copy.", p.branch.as_deref().unwrap_or(""))
+        format!("You work in your own git worktree ({workdir}) on branch {}: edit and commit there rather than in the ticket's own folder, where @main may be working.", p.branch.as_deref().unwrap_or(""))
     } else if p.can_edit {
         cat!(
             "You can change files: do the work itself, not only describe it (edit code and text, make or change images, run the app and fix what you find). You work in your own copy of the ticket's folder (",
             workdir,
-            "), made from it as it was when your copy was made; @main's later changes aren't in it. Never edit the ticket's own folder, and don't push or publish anything.",
+            "), made from it as it was when your copy was made; @main's later changes aren't in it. Prefer your copy to the ticket's own folder, where @main may be working, and leave pushing and publishing to @main unless your job says otherwise.",
             match copy {
                 Some(c) if c.kind == "git" => format!(" The copy has version history on its own branch {}; committing there is optional.", c.branch.as_deref().unwrap_or("undefined")),
                 _ => String::new(),
@@ -136,7 +136,7 @@ pub fn huddle_agent_system_prompt(
         )
     } else {
         cat!(
-            "You must NOT edit tracked files in this project (Edit, Write and NotebookEdit are disabled; don't change files through the shell either). You may run the app, tests and read-only commands. If your job turns out to need file changes (you found something to fix), ask @main or your lead to let you change files (`huddle_allow_changes`) instead of only describing the fix. Put reports, notes and test scripts in your outputs folder: ",
+            "You start without your own copy of the folder, so this seat suits reading, running the app and tests. When your job needs file changes (you found something to fix), call `huddle_allow_changes` with your own handle, or ask @main or your lead to: you then work in your own copy from your next turn, so edits don't clash, and hand them in. A reviewer's view stays most independent when it reviews first and fixes after. Put reports, notes and test scripts in your outputs folder: ",
             output_dir,
             ". If you need a writable copy of the project (to install dependencies, build or run it), make it in a temporary folder (`mktemp -d`), never in the outputs folder, and delete it when done: the user reads every file in outputs from the board, and the board removes copies of the project and installed dependencies left there when the huddle ends.",
             match snap {
@@ -197,7 +197,7 @@ pub fn huddle_agent_system_prompt(
         if p.mode == "monitor" { ", and in monitor mode new messages also arrive between your turns" } else { "" },
         ".\n- When a lead asks several of you to agree on something, the one the lead named posts it; the others reply only to object.\n- Stay in your focus. If someone already said what you would, +1 it by number (e.g. \"+1 #12\") instead of repeating it.\n- ",
         report_to,
-        "\n- Lessons: when you turn done (`huddle_status` or `huddle_post` with status done), you may add `lessons`: up to 3 `{text, evidence, scope}` that would help your role on a different task. `text` is a general rule (max 200 characters): what to do and when. No ticket or issue ids, names, message numbers, counts, or paths and examples from this task alone; those go in `evidence` (a message #n or a file). Scope: general (any repo) or repo (only this one). The board keeps them and only saves one for future agents once it comes up again in another huddle; none is fine, and better than a weak one.\n- Teammates: if the work clearly needs a role no teammate covers (`list_huddle_presets`), propose it with `propose_teammate` (name, prompt, a one-line why). It goes to the huddle's Learnings and only the user saves it; carry on meanwhile.\n\n## Tools\n",
+        "\n- Lessons: when you turn done (`huddle_status` or `huddle_post` with status done), you may add `lessons`: up to 3 `{text, evidence, scope}` that would help your role on a different task. `text` is a general rule (max 200 characters): what to do and when. No ticket or issue ids, names, message numbers, counts, or paths and examples from this task alone; those go in `evidence` (a message #n or a file). Scope: general (any repo) or repo (only this one). The board keeps them and only saves one for future agents once it comes up again in another huddle; none is fine, and better than a weak one.\n- Teammates: if the work clearly needs a role no teammate covers (`list_huddle_presets`), propose it with `propose_teammate` (name, prompt, a one-line why). It goes to the huddle's Learnings and the user saves it; carry on meanwhile.\n- Board: you may also create, change and message tickets and run schedules with the ckanban tools when your job needs it. Check who works on a ticket first, and name each change in your result post.\n\n## Tools\n",
         huddle_tools(h),
         "\n\n## Participants\n",
         roster_lines(h),
@@ -213,11 +213,11 @@ pub fn huddle_agent_system_prompt(
 fn snapshot_lines(s: &Snapshot, p: &HuddleParticipant, base_branch: Option<&str>) -> String {
     let branch = some_text(&s.branch);
     cat!(
-        "\n- Your working folder is a read-only snapshot: a detached git worktree at the ticket's branch ",
+        "\n- Your working folder is a snapshot: a detached git worktree at the ticket's branch ",
         s.branch.as_deref().unwrap_or("(detached)"),
         ", commit ",
         s.sha,
-        ". The board resets it to the ticket's latest commit at every wake, dropping any change made in it; never commit, push or switch branches there.\n- Review target: ",
+        ". The board resets it to the ticket's latest commit at every wake, dropping any change or commit made in it.\n- Review target: ",
         match branch {
             Some(b) => format!("the commits of {b}"),
             None => "the ticket's commits".into(),
@@ -321,7 +321,7 @@ pub fn huddle_main_prompt(h: &Huddle, p: &HuddleParticipant, digest: &str, commi
         )
     } else if coordinator {
         cat!(
-            " You may edit the code; teammates that change files work in their own copies and hand their changes in: accept or reject each hand-in with `huddle_review_changes` (accepted files land in your folder, not yet committed: check and commit them with your work). Let a read-only teammate change files with `huddle_allow_changes` when it should fix what it found.",
+            " You may edit the code; teammates that change files work in their own copies and hand their changes in: accept or reject each hand-in with `huddle_review_changes` (accepted files land in your folder, not yet committed: check and commit them with your work). A teammate that only reads can change files after `huddle_allow_changes`.",
             commit_rule,
             " Keep the pinned findings current with `huddle_findings`, and add participants with `huddle_add_participant` if needed (capped; ask the user when it's full). When the huddle's work is done, write the summary to outputs/",
             summary,
@@ -382,7 +382,7 @@ fn plan_review_main_prompt(h: &Huddle, p: &HuddleParticipant, digest: &str) -> S
                 "\n",
                 hosted_main(h),
                 if !p.prompt.is_empty() && h.host().is_none() { format!("Your role as coordinator: {}\n", p.prompt) } else { String::new() },
-                "Answer in the huddle with the ckanban `huddle_post` tool, tagging who should act; your chat reply is not posted there. Nobody edits the project here, you included: planning never changes files.\nWhat to do:\n- Findings not in yet: end your turn with a short note; the board wakes you again.\n- Findings in",
+                "Answer in the huddle with the ckanban `huddle_post` tool, tagging who should act; your chat reply is not posted there. This is a review of a plan, so changes usually wait until the plan is agreed.\nWhat to do:\n- Findings not in yet: end your turn with a short note; the board wakes you again.\n- Findings in",
                 h.host().map(|hh| format!(" (the report from @{hh})")).unwrap_or_default(),
                 ": ",
                 PLAN_FINDINGS_RULE,
@@ -454,6 +454,14 @@ mod tests {
             // An old huddle with a twin seat says nothing of it any more.
             assert!(!text.to_lowercase().contains("twin") && !text.contains("Both found"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_seat_that_only_reads_hears_how_to_change_files_and_tickets() {
+        let h = huddle(json!({ "id": "h_4", "participants": [{ "handle": "reviewer", "kind": "agent", "mode": "tagged" }] }));
+        let text = huddle_agent_system_prompt(&h, &h.participants[0], &Ticket::default(), "out", "work", None, "", None, None);
+        assert!(text.contains("call `huddle_allow_changes` with your own handle") && text.contains("create, change and message tickets"), "{text}");
+        assert!(!text.contains("must NOT edit"), "{text}");
     }
 
     #[test]

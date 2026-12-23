@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
+import { notWorking } from "./files";
 import { schemaProblems } from "./schema";
 
 const P = (s: string) => `/api/profiles/${s}`;
@@ -85,15 +86,13 @@ test("after an older version saved the teammates, an AI's renamed teammate is st
   expect((await team("a")).filter((t) => t.aiOf === "claude").map((t) => t.name)).toEqual(["hoot"]);
 }, 60_000);
 
-test("a run or a job can't change the model an AI's teammate works with, nor its name", async () => {
+test("a run that ended or a job can't change the model an AI's teammate works with, nor its name", async () => {
   const run = { "x-ckanban-run": "b/t_1" };
   const claudes = async () => (await team("b")).find((t) => t.aiOf === "claude").runsOn;
   const was = await claudes();
   const r = await d.api("PATCH", P("b"), { model: "haiku", effort: "low" }, run);
-  expect([r.status, r.data.error]).toEqual([403, "only the user can change the model and effort Claude works with"]);
-  // Sending what it has passes, and so does the user.
-  const p = (await ok("GET", "/api/profiles")).find((x: any) => x.slug === "b");
-  expect((await d.api("PATCH", P("b"), { model: p.model, effort: p.effort }, run)).status).toBe(200);
+  expect([r.status, r.data.error]).toEqual([403, notWorking("Changing a board's settings")]);
+  // The user can.
   expect(await claudes()).toEqual(was);
   expect((await d.api("PATCH", P("b"), { model: "opus" })).status).toBe(200);
   // A job's own program, without a run's header.

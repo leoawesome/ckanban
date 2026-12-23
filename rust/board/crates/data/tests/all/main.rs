@@ -7,4 +7,5 @@
 mod fixture_update;
 mod families;
 mod families_race;
+mod loop_guard;
 mod plan_unstick;

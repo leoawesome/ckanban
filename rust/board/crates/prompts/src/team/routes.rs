@@ -2,11 +2,12 @@
 //! `/learned` part is R12's): `/api/profiles/:p/huddle-presets[/:name]`, `/huddle-templates[/:name]`, `POST /squads`
 //! and the shared memory, `/memory[/:id]` (`memory.rs`); the teammate
 //! gallery, `GET /teammate-gallery` and `POST /teammate-gallery/:name` (add a teammate from an entry); and the one
-//! teammates list, `GET /teammates`, `POST /teammates/default` and `POST /teammates/first` (setup). Anyone reads; only the user changes them (a board run
-//! or huddle helper, which sends `x-ckanban-run` or `x-ckanban-huddle-agent`, gets 403 and proposes instead).
+//! teammates list, `GET /teammates`, `POST /teammates/default` and `POST /teammates/first` (setup). Anyone reads. The
+//! user changes them, and so does every run or chat that works now; the server checks that first
+//! (`rust/src/identify.rs`) and notes an AI's change on its ticket.
 //!
 //! HTTP stays in the server (`rust/src/board_mode.rs`: the Host, Origin and JSON type checks, the body, masking);
-//! here a request is its method, decoded path parts, `?scope=`, whether a run sent it, and its body text.
+//! here a request is its method, decoded path parts, `?scope=`, whether an AI sent it, and its body text.
 
 use serde_json::{Value, json};
 
@@ -23,12 +24,10 @@ pub struct Call<'a> {
     pub parts: &'a [String],
     /// `url.searchParams.get("scope")`.
     pub scope: Option<String>,
-    /// A board run or huddle helper sent it (`x-ckanban-run` or `x-ckanban-huddle-agent` not empty).
-    pub from_run: bool,
     /// An AI sent it (a run, a huddle helper, a chat or another program's AI), not the page.
     pub by_ai: bool,
-    /// It is part of a reply to a message the user typed, checked by the server: that chat's ticket, "" for none.
-    pub chat: Option<String>,
+    /// The ticket of the run or chat that sent it.
+    pub ticket: Option<String>,
     /// The body as sent (read only for POST, PUT and PATCH).
     pub body: &'a [u8],
 }
@@ -100,7 +99,6 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
     let m = call.method;
     match p[2].as_str() {
         "teammates" if m == "POST" && p.get(3).is_some_and(|s| s == "create") => {
-            // board_mode verifies either a live chat pass or the existing user gate.
             let b = match body(call) {
                 Ok(b) => b,
                 Err(a) => return a,
@@ -116,16 +114,6 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             // the AIs by themselves already.
             if p.len() == 3 && m == "GET" {
                 return ok(200, objs(team.teammates(slug).into_iter().filter(|t| super::presets::ai_of(t).is_none()).collect()));
-            }
-            if call.from_run {
-                return err(
-                    403,
-                    if m == "DELETE" {
-                        "a board or huddle run can't delete or reset teammates; ask the user"
-                    } else {
-                        "a board or huddle run can't save teammates; propose one with propose_teammate and the user saves it with one click"
-                    },
-                );
             }
             if p.len() == 3 && m == "POST" {
                 let b = match body(call) {
@@ -158,9 +146,6 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             if p.len() == 3 && m == "GET" {
                 return ok(200, objs(team.templates_view(slug)));
             }
-            if call.from_run {
-                return err(403, "only the user changes squads (the Team tab); propose one with propose_squad and the user saves it with one click");
-            }
             if p.len() == 3 && m == "POST" {
                 let b = match body(call) {
                     Ok(b) => b,
@@ -183,9 +168,6 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
         "teammates" => {
             if m == "GET" {
                 return done(200, team.people(slug));
-            }
-            if call.from_run {
-                return err(403, "only the user picks the first or the default teammate (the Team tab)");
             }
             let b = match body(call) {
                 Ok(b) => b,
@@ -210,9 +192,6 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             if p.len() == 3 && m == "GET" {
                 return done(200, team.gallery(slug));
             }
-            if call.from_run {
-                return err(403, "a board or huddle run can't add teammates; propose one with propose_teammate and the user saves it with one click");
-            }
             if p.len() == 4 && m == "POST" {
                 // The body is optional: `{ scope? }`, "board" (the default) or "global".
                 let b = if call.body.iter().all(u8::is_ascii_whitespace) {
@@ -235,11 +214,7 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
                 (4, "GET") => return done(200, memory::open(dir, slug, &p[3], call.by_ai)),
                 _ => {}
             }
-            // A run changes it only in a reply to what the user typed (`chat`, checked by the server's gate).
-            if call.from_run && call.chat.is_none() {
-                return err(403, "only the user changes what the teammates know, on the Memory page or by saying so in a chat");
-            }
-            let who = memory::Author { chat: call.chat.is_some(), ticket: call.chat.clone().filter(|t| !t.is_empty()) };
+            let who = memory::Author { chat: call.by_ai, ticket: call.ticket.clone() };
             if p.len() == 4 && m == "DELETE" {
                 return done(200, memory::forget(dir, slug, &p[3], &who));
             }
@@ -256,12 +231,9 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
     }
 }
 
-/// `POST /profiles/:p/squads`: the user saves a squad card. Body `{ squad, scope, replace?, card? }`; `card` is
+/// `POST /profiles/:p/squads`: saves a squad, from its card or straight away. Body `{ squad, scope, replace?, card? }`; `card` is
 /// `{ ticketId, uuid }` (a ticket chat's card) or `{ huddleId, learningId }` (a huddle's proposed squad).
 fn squads(team: &Team, call: &Call, slug: &str) -> Answer {
-    if call.from_run {
-        return err(403, "a board or huddle run can't save squads or teammates; propose one with propose_squad and the user saves it with one click");
-    }
     let b = match body(call) {
         Ok(b) => b,
         Err(a) => return a,

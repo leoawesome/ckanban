@@ -190,7 +190,7 @@ pub fn from_automation(text: &str) -> Option<(String, String)> {
 const MESSAGE_CATCH_UP: &str = r#"## Message catch-up
 Check these sources for what is new since the previous check: {sources}.
 - Something needs the user when they are asked something, mentioned, assigned, requested for review, or a decision of theirs blocks someone. Skip bots, newsletters, channel chatter that doesn't involve them, and things they already answered.
-- For each new thing that needs the user: raise a ticket (one per separate task; related messages on the same task share one). Put in it what happened in 2-3 plain sentences, the link to the source, and a suggested reply or next step. For Slack, also save the reply as a Slack draft in that conversation (slack_send_message_draft) so the user only has to press send. Never send a message, post or email yourself: drafts only.
+- For each new thing that needs the user: raise a ticket (one per separate task; related messages on the same task share one). Put in it what happened in 2-3 plain sentences, the link to the source, and a suggested reply or next step. For Slack, also save the reply as a Slack draft in that conversation (slack_send_message_draft) so the user only has to press send. Prefer drafts to sending: a sent message can't be taken back.
 - Urgent means: {urgent}.
 - Follow-up on tickets this check-in raised that are still open (listed by the board below): {followUp}
 - Board tickets waiting on the user: only tickets that are not from this check-in (leave out the open ones listed below and their runs). Mention one only if it has waited more than a day; one ticket for all of them is enough."#;

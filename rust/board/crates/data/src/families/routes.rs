@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 use super::board::{Families, FeatureStatus};
 use crate::index::family::{family_of, feature_root};
 use crate::index::view::attention_of;
-use crate::tickets::rights::{Who, is_manager, other_board, split_run};
+use crate::tickets::rights::{Who, is_manager, split_run};
 use crate::runloop::snippet_offer;
-use crate::tickets::routes::{Reply, Req, body_obj, user_only_refusal};
+use crate::tickets::routes::{Reply, Req, body_obj};
 use crate::tickets::writer::{Refusal, bad};
 
 /// Whether these routes answer `method` on a ticket's sub-path (`parts` after the ticket id).
@@ -28,44 +28,21 @@ fn json_ok(v: Value) -> Result<Reply, Refusal> {
     Ok(Reply::Json(200, v))
 }
 
-/// `runBoard`: the board of the run that sent the request, None outside runs.
-fn run_board(req: &Req) -> Option<String> {
-    req.run.as_deref().map(|h| split_run(h).0)
-}
-
-/// `ownRun`: the run's ticket when it runs on this board.
+/// The ticket of the run that sent the request, when it is on this board.
 fn own_run(req: &Req, slug: &str) -> Option<String> {
     let (s, id) = split_run(req.run.as_deref()?);
     (s == slug && !id.is_empty()).then_some(id)
 }
 
-/// `askedBy`: a chat answering a message the user typed there; how its change is credited, None for anyone else.
-fn asked_by(f: &Families, req: &Req, slug: &str) -> Option<String> {
-    let h = req.run.as_deref()?;
-    if req.huddle {
-        return None;
-    }
-    let (rs, rid) = split_run(h);
+/// How a change by a run or chat of this board is credited; None for the user.
+fn credit(f: &Families, req: &Req, slug: &str) -> Option<String> {
     let who = Who { tickets: &f.tickets, hooks: f.tickets.hooks() };
-    if rs.is_empty() || rid.is_empty() || !who.user_asked_run(&rs, &rid) {
-        return None;
-    }
-    let t = f.tickets.get(&rs, &rid)?;
-    Some(if rs == slug {
-        format!("by the chat of {} (\"{}\") (user request)", t.id, t.title)
-    } else {
-        format!("by the chat of {} on {} (user request)", t.id, who.board_name(&rs))
-    })
+    req.live.as_ref().map(|l| who.by(l, slug))
 }
 
-/// `runTicket`: the run's ticket on this board; a run from another board is refused.
-fn run_ticket(req: &Req, slug: &str) -> Result<Option<String>, Refusal> {
-    let Some(h) = req.run.as_deref() else { return Ok(None) };
-    let (rs, rid) = split_run(h);
-    if rs != slug || rid.is_empty() {
-        return Err((403, format!("tickets can only talk to tickets on their own board ({rs})")));
-    }
-    Ok(Some(rid))
+/// A tool that works on the caller's own ticket (its card's note, its plan): only from that ticket, on this board.
+fn from_ticket(req: &Req, slug: &str, id: &str, what: &str) -> Result<(), Refusal> {
+    if req.agent.is_none() && req.own_run(slug, id) { Ok(()) } else { Err((403, format!("{what} works only from the ticket's own run or chat"))) }
 }
 
 fn same_feature(f: &Families, slug: &str, a: &str, b: &str) -> bool {
@@ -85,9 +62,7 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         ("POST", ["status"]) => update_status(f, req, slug, id),
         ("POST", ["status", "notes"]) => {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user adds notes to the status (Add a note)".into()));
-            }
+            req.no_strangers("Adding a note to the status")?;
             let b = body_obj(req)?;
             let text = match b.get("text") {
                 None | Some(Value::Null) => String::new(),
@@ -97,23 +72,17 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
             json_ok(Value::Object(s.to_json()))
         }
         ("POST", ["own-work"]) => {
-            if let Some(from) = run_board(req)
-                && asked_by(f, req, slug).is_none()
-            {
-                if from != slug {
-                    return Err(other_board("making a task its own work", slug, &from));
-                }
-                return Err((403, "making a task its own work works from a chat, in a reply to a message the user typed there".into()));
-            }
+            req.no_strangers("Making a task its own work")?;
             let t = f.make_own_work(slug, id).map_err(bad)?;
+            if let Some(by) = credit(f, req, slug) {
+                f.tickets.note(slug, id, &format!("Made its own work {by}."));
+            }
             json_ok(f.view(slug, &t))
         }
         ("POST", ["gather"]) => gather(f, req, slug, id),
         // set_note: a ticket's own run writes one short line for its card ("did X, next is Y").
         ("POST", ["note"]) => {
-            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
-                return Err((403, "set_note works only from the ticket's own run or chat".into()));
-            }
+            from_ticket(req, slug, id, "set_note")?;
             let b = body_obj(req)?;
             let text = card_note(b.get("text")).map_err(|e| (400, e))?;
             let now = crate::tickets::writer::now();
@@ -132,9 +101,7 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         // set_plan: a ticket's own run keeps its live checklist (`runPlan`), the whole list each call.
         ("POST", ["run-plan"]) => {
-            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
-                return Err((403, "set_plan works only from the ticket's own run or chat".into()));
-            }
+            from_ticket(req, slug, id, "set_plan")?;
             let b = body_obj(req)?;
             let items = super::run_plan::plan_items(b.get("items")).map_err(|e| (400, e))?;
             let now = crate::tickets::writer::now();
@@ -143,9 +110,7 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         // propose_snippet: a ticket's own run looks at what an offer is compared with (steps alone), then makes it.
         ("POST", ["snippet-offer"]) => {
-            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
-                return Err((403, "propose_snippet works only from the ticket's own run or chat".into()));
-            }
+            from_ticket(req, slug, id, "propose_snippet")?;
             let b = body_obj(req)?;
             let root = &f.tickets.root;
             let making = ["name", "earlierTicket", "checked"].iter().any(|k| b.get(*k).is_some_and(|v| !v.is_null()));
@@ -156,28 +121,25 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         // The card's Save snippet and Not now.
         ("PUT", ["snippet-offer"]) => {
-            if req.not_user() || req.huddle || !(req.user)() {
-                return Err(user_only_refusal("Answering an offer to save steps"));
-            }
+            req.live_or("Answering an offer to save steps", &*req.user)?;
             let t = snippet_offer::answer(&f.tickets, &f.tickets.root, slug, id, &body_obj(req)?)?;
             json_ok(f.view(slug, &t))
         }
+        // Starting a plan starts its main ticket's work: the same guard as any other start.
+        ("POST", ["plan"]) if body_obj(req).is_ok_and(|b| matches!(b.get("action").and_then(Value::as_str), Some("start" | "resume"))) => {
+            Who { tickets: &f.tickets, hooks: f.tickets.hooks() }.starting(req.caller(), slug, id, false, || plan(f, req, slug, id))
+        }
         ("POST", ["plan"]) => plan(f, req, slug, id),
-        // merge_into_main: a tool ticket's own run fast-forwards its main ticket's copy (R6's landing).
+        // merge_into_main: fast-forwards its main ticket's copy (R6's landing).
         ("POST", ["merge-into-main"]) => {
-            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
-                return Err((403, "merge_into_main works only from the tool ticket's own run".into()));
-            }
+            req.own_or_live(slug, id, "Merging a task into its main ticket's copy")?;
             let git = f.landing().ok_or_else(|| (503, "the board is still starting; try again in a moment".to_string()))?;
             let message = crate::tickets::writer::block(git.merge_into_main(slug, id)).map_err(|e| (409, e))?;
             json_ok(json!({ "message": message }))
         }
-        // land_milestone: the main ticket's own run (or the user) lands its copy.
+        // land_milestone: lands a main ticket's copy.
         ("POST", ["land"]) => {
-            let caller = run_ticket(req, slug)?;
-            if caller.as_deref().is_some_and(|c| c != id) || req.huddle {
-                return Err((403, "land_milestone works only from the main ticket's own run".into()));
-            }
+            req.own_or_live(slug, id, "Landing a feature")?;
             let b = body_obj(req)?;
             let summary = match b.get("summary") {
                 None | Some(Value::Null) => String::new(),
@@ -327,35 +289,19 @@ fn is_pr_url(u: &str) -> bool {
     p.len() == 4 && part(p[0]) && part(p[1]) && p[2] == "pull" && !p[3].is_empty() && p[3].chars().all(|c| c.is_ascii_digit())
 }
 
-/// `POST .../status` (update_status): the user, a run in the same feature, or a chat answering the user's message.
+/// `POST .../status` (update_status): the user, or any working run or chat.
 fn update_status(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-    if req.huddle {
-        return Err((403, "teammates in a huddle can't change the feature's status; tell @main what to put there".into()));
-    }
     if req.agent.is_some() {
         // A remote agent (a key through /mcp) has no run, so the run check below wouldn't stop it; it may not write a
         // feature's status or its pull request links (they feed the PR checker).
         return Err((403, "remote agents can't change a feature's status".into()));
     }
-    let mut by = None;
-    if let Some(from) = run_board(req) {
-        let caller = own_run(req, slug);
-        if !caller.as_deref().is_some_and(|c| same_feature(f, slug, c, id)) {
-            by = asked_by(f, req, slug);
-            if by.is_none() && from != slug {
-                return Err(other_board("updating a feature's status", slug, &from));
-            }
-            if by.is_none() {
-                let c = caller.unwrap_or_else(|| "null".into());
-                return Err((
-                    403,
-                    format!(
-                        "only runs of tickets in this feature may update its status ({c} is not in {id}'s family), or a chat replying to a message the user typed there"
-                    ),
-                ));
-            }
-        }
+    // Its own feature's runs keep the status as part of their work; anybody else is named on the ticket.
+    let of_feature = !req.huddle && own_run(req, slug).is_some_and(|c| same_feature(f, slug, &c, id));
+    if !of_feature {
+        req.no_strangers("Updating a feature's status")?;
     }
+    let by = credit(f, req, slug).filter(|_| !of_feature);
     let b = body_obj(req)?;
     let mut patch: Vec<(String, Option<String>)> = Vec::new();
     for k in super::status::STATUS_FIELDS {
@@ -410,22 +356,10 @@ fn update_status(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply,
     json_ok(Value::Object(out))
 }
 
-/// `POST .../gather`: the user (Family tab), or a chat answering the user's own message (credited when it isn't the
-/// feature's own).
+/// `POST .../gather`: the user (Family tab), or a working run or chat (credited when it isn't the feature's own).
 fn gather(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-    let mut by = None;
-    if let Some(from) = run_board(req) {
-        by = asked_by(f, req, slug);
-        if by.is_none() && from != slug {
-            return Err(other_board("gathering tickets", slug, &from));
-        }
-        if by.is_none() {
-            return Err((403, "gathering tickets works from a chat, in a reply to a message the user typed there".into()));
-        }
-        if own_run(req, slug).is_some_and(|c| same_feature(f, slug, &c, id)) {
-            by = None;
-        }
-    }
+    req.no_strangers("Gathering tickets")?;
+    let by = credit(f, req, slug).filter(|_| req.huddle || !own_run(req, slug).is_some_and(|c| same_feature(f, slug, &c, id)));
     let b = body_obj(req)?;
     let Some(Value::Array(items)) = b.get("tickets").filter(|t| t.as_array().is_some_and(|a| !a.is_empty())) else {
         return Err(bad("tickets must list { id, group } entries"));
@@ -444,7 +378,7 @@ fn gather(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusa
     }))
 }
 
-/// `POST .../plan`: start, pause, resume or mark done a manager's plan (a main ticket's own run may start or resume it).
+/// `POST .../plan`: start, pause, resume or mark done a manager's plan.
 fn plan(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
     let b = body_obj(req)?;
     let action = b.get("action").and_then(Value::as_str).unwrap_or("");
@@ -453,29 +387,19 @@ fn plan(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal>
     if starts && !is_manager(&t) {
         return Err(bad("only a main ticket runs tickets of its own: turn this ticket into a main ticket first"));
     }
-    let by_planner = req.not_user();
-    if by_planner {
-        if run_ticket(req, slug)?.as_deref() != Some(id) || !starts {
-            return Err((403, "a board run may only start or resume its own ticket's plan; pausing and finishing are the user's".into()));
-        }
-        let who = Who { tickets: &f.tickets, hooks: f.tickets.hooks() };
-        if who.planner_rights(slug, id).is_none() {
-            return Err((
-                403,
-                "starting the plan from a board run needs the user's go-ahead: only a reply to the user's message in this ticket's chat may do it".into(),
-            ));
-        }
-        if t.plan_state() == Some("done") {
-            return Err((403, "this ticket's plan is done; the user can start a new one first".into()));
-        }
-    }
+    req.no_strangers("Changing a ticket's plan")?;
+    let own = req.own_run(slug, id);
+    let by = if own { Some("by the planner".to_string()) } else { credit(f, req, slug) };
     let out = match action {
         "pause" => f.pause_plan(slug, id),
-        "start" | "resume" => f.start_plan(slug, id, by_planner, None),
+        "start" | "resume" => f.start_plan(slug, id, by.as_deref(), None),
         "done" => f.mark_plan_done(slug, id),
         _ => return Err(bad("action must be start, pause, resume or done")),
     }
     .map_err(bad)?;
+    if let Some(by) = by.filter(|_| !starts) {
+        f.tickets.note(slug, id, &format!("Plan {} {by}.", if action == "pause" { "paused" } else { "marked done" }));
+    }
     let now = f.tickets.get(slug, id).unwrap_or(out);
     json_ok(f.view(slug, &now))
 }

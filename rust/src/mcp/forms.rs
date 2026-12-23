@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use ckanban_board::tickets::files::{ImageRef, MAX_ATTACHMENT_BYTES, attachment_photo_at, attachments_dir, unwrap_image, MAX_QUESTION_IMAGES, image_ext, image_ref, image_type_of, looks_like_image, photo_saved_line};
 
@@ -16,9 +16,6 @@ use super::{Ctx, SHOWN, hidden_tool, with_you_tool};
 
 const MAX_TITLE: usize = 80;
 const MAX_BARE_QUESTION: usize = 200;
-
-/// TOOL_NO_QUESTIONS: ask_questions inside a tool ticket's run.
-const TOOL_NO_QUESTIONS: &str = "This is a tool ticket: it never asks the user. End your run with status \"questions\" and put the question in your summary instead; your parent ticket answers it with a message that resumes you.";
 
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
@@ -262,16 +259,6 @@ async fn save_photos(a: &Value, cx: &Ctx, attachments: &Path) -> Result<Vec<Stri
 }
 
 async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
-    // A tool ticket never asks the user: its question goes to its parent through its result.
-    if let Some(run) = cx.run_env() {
-        let mut parts = run.split('/');
-        if let (Some(slug), Some(id)) = (parts.next().filter(|x| !x.is_empty()), parts.next().filter(|x| !x.is_empty())) {
-            let tk = cx.client.get_ticket(slug, id).await.ok();
-            if hidden_tool(tk.as_ref()) && !with_you_tool(tk.as_ref()) {
-                return err(TOOL_NO_QUESTIONS);
-            }
-        }
-    }
     let attachments = attachments_dir(&crate::settings::data_root());
     if let Some(e) = questions_error(a, &attachments) {
         return err(format!("{e}. Fix it and call ask_questions again."));
@@ -280,6 +267,14 @@ async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
         Ok(lines) => lines,
         Err(e) => return err(format!("{e}. Fix it and call ask_questions again.")),
     };
+    // A task has no card of its own: the board shows its form on the task's step in its main ticket's chat, where the
+    // user answers it.
+    if let (Some(slug), Some(id)) = (cx.run_profile(), cx.run_ticket()) {
+        let tk = cx.client.get_ticket(slug, id).await?;
+        if hidden_tool(Some(&tk)) && !with_you_tool(Some(&tk)) {
+            cx.client.update_ticket(slug, id, &json!({ "askedUser": true }), cx.run_env()).await?;
+        }
+    }
     let shown = SHOWN.replacen("a card", "a form", 1);
     Ok(if photos.is_empty() { shown } else { format!("{shown}\n{}", photos.join("\n")) })
 }

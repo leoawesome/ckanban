@@ -31,7 +31,6 @@ use super::rpc;
 use super::translate::Translator;
 use crate::provider::codex::runner::{RUN_TAG_ENV, descendants, kill_group, new_tag, sweep_run};
 use crate::provider::run::{Cmd, Ctl, RunHandle, RunOutput, exit_code, inherited_env};
-use crate::provider::guest;
 use crate::provider::{Conversation, RunSetup, RunWatch};
 use crate::runs::js;
 
@@ -306,11 +305,7 @@ impl Run {
                 if let Some(call) = params.get("toolCall") {
                     params["toolCall"] = self.d.permission_call(call);
                 }
-                let answer = rpc::answer_as(&m, &params, &self.rights, self.s.guest);
-                // A guest's refusal shows in the run log and on the card's live line with its reason.
-                if let Some(why) = rpc::guest_reason(&answer) {
-                    self.emit(crate::provider::clean::note_event(&format!("Refused: {why}")));
-                }
+                let answer = rpc::answer(&m, &params, &self.rights);
                 self.send(rpc::reply(&id, answer));
             }
             (Some(m), None) => {
@@ -515,19 +510,24 @@ pub fn path_for_runs(base: &str, extra: &[String]) -> String {
     dirs.join(":")
 }
 
+/// The folder of the ticket a visiting teammate was asked in.
+fn own_ticket(s: &RunSetup, root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let (slug, id) = s.identity.ticket.as_deref()?.split_once('/')?;
+    let plain = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (plain(slug) && plain(id)).then(|| root.join("profiles").join(slug).join("tickets").join(id))
+}
+
 async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
     let Some(starting) = crate::provider::tools::ready_unless(d.id(), &ctl.stopped).await else {
         return RunOutput { code: -1, stderr: "stopped before it started".into(), events: Vec::new() };
     };
     let extra = d.extra_path();
     let rights = rpc::rights(&s);
-    // A chat guest starts without the agent's skip-permissions switch, so its asks reach `rpc::answer_as` (which
-    // refuses commands that save, push or publish and allows the rest as the run's rights do).
-    let args = d.args(rights == rpc::Rights::Full && !s.guest);
+    let args = d.args(rights == rpc::Rights::Full);
     // A guest's own settings of the agent (Grok: its kept conversations in its ticket's folder).
     let own_env = if s.guest {
-        let (d, s2) = (d.clone(), s.clone());
-        tokio::task::spawn_blocking(move || d.guest_env(guest::own_ticket(&s2, &ckanban_core::DataDir::from_env().root).as_deref())).await.unwrap_or_default()
+        let (d, own) = (d.clone(), own_ticket(&s, &ckanban_core::DataDir::from_env().root));
+        tokio::task::spawn_blocking(move || d.guest_env(own.as_deref())).await.unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -538,8 +538,7 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     };
     let path_now = std::env::var("PATH").unwrap_or_default();
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, path_for_runs(&v, &extra)) } else { (k, v) }));
-    // A chat guest gets git's guest hooks on top (`guest::run_env`).
-    cmd.args(args).current_dir(&s.cwd).env_clear().envs(env).envs(d.env()).envs(guest::run_env(&s)).envs(d.run_env()).envs(own_env);
+    cmd.args(args).current_dir(&s.cwd).env_clear().envs(env).envs(d.env()).envs(&s.env).envs(d.run_env()).envs(own_env);
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", path_for_runs("", &extra));
     }

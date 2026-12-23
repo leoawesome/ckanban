@@ -64,9 +64,6 @@ async fn send_to_ticket_chat(a: &Value, cx: &Ctx) -> R<String> {
             "send_file works in a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead ({path})."
         ));
     };
-    if cx.env.get(super::client::HUDDLE_AGENT_ENV).is_some() {
-        return err(format!("teammates in a huddle don't post files into the ticket chat: tell @main the file is at {path}, and it can send it with send_file."));
-    }
     let r = cx.client.send_ticket_file(slug, id, path, cx.run_env()).await?;
     let name = sh(&r, "name");
     let url = sh(&r, "url");
@@ -100,11 +97,15 @@ async fn delete_ticket(a: &Value, cx: &Ctx) -> R<String> {
     };
     // Looked up first: once the ticket is gone, its jobs are still there, but the answer should say which stay.
     let waiting = cx.client.waiting_jobs(&slug, &[id.to_string()]).await.unwrap_or(Value::Null);
-    let r = cx.client.delete_ticket(&slug, id, cancel.as_deref()).await?;
+    let r = cx.client.delete_ticket(&slug, id, cancel.as_deref(), super::js::is_true(a, "force"), cx.run_env()).await?;
     let cancelled: Vec<&Value> = arr(&r, "cancelledJobs").iter().collect();
     let gone: HashSet<String> = cancelled.iter().map(|j| sh(j, "id")).collect();
     let kept: Vec<&Value> = waiting.as_array().into_iter().flatten().filter(|j| !gone.contains(&sh(j, "id"))).collect();
     let mut out = format!("Deleted {id}.");
+    let copies: Vec<&str> = arr(&r, "keptCopies").iter().filter_map(Value::as_str).collect();
+    if !copies.is_empty() {
+        out.push_str(&format!(" Kept, because it has changes that aren't saved: {}.", copies.join(", ")));
+    }
     if !cancelled.is_empty() {
         out.push_str(&format!(" Cancelled {} as asked: {}.", super::schedules::jobs_count(cancelled.len()), super::schedules::jobs_names(&cancelled)));
     }

@@ -58,7 +58,7 @@ pub struct Caller {
 pub struct Origin {
     /// The host's own unattended run (start_huddle): its reason, the budget it asked for and its trigger.
     pub auto: Option<AutoStart>,
-    /// The host's run because the user asked in its chat (trigger "user").
+    /// A run or chat started it (trigger "user").
     pub by_user: Option<UserStart>,
     /// The user's own start: who goes in now, or when it starts (`meeting.rs`). Ignored for the two above.
     pub how: super::meeting::MeetingStart,
@@ -74,6 +74,8 @@ pub struct AutoStart {
 #[derive(Clone, Debug, Default)]
 pub struct UserStart {
     pub reason: String,
+    /// Who started it ("by the run of t_1 ...").
+    pub by: String,
     pub asked: Option<f64>,
 }
 
@@ -98,7 +100,8 @@ pub trait HuddleRunner: Send + Sync {
         None
     }
     /// Boards with a helper mid-turn (a pending restart waits for them).
-    fn busy_boards(&self) -> Vec<String> {
+    /// "<board>/<huddle>/<handle>" of each.
+    fn busy(&self) -> Vec<String> {
         Vec::new()
     }
     /// What a helper's turn in progress cost so far.
@@ -180,6 +183,8 @@ pub trait HuddleRunner: Send + Sync {
 #[derive(Clone, Debug, Default)]
 pub struct AutoInput {
     pub reason: String,
+    /// Who starts it, for the room and the ticket's history.
+    pub by: String,
     pub trigger: Option<String>,
     pub template: Option<String>,
     pub roster: Option<Vec<Value>>,
@@ -302,6 +307,10 @@ impl Huddles {
     }
 
     // ---- the board around the room ----
+
+    pub fn tickets(&self) -> Option<Arc<Tickets>> {
+        self.tickets.read().clone()
+    }
 
     pub fn ticket(&self, slug: &str, id: &str) -> Option<Arc<Tk>> {
         self.tickets.read().as_ref()?.get(slug, id)
@@ -986,7 +995,7 @@ impl Huddles {
     }
 
     /// `expand`: participants made from one roster entry, with handles not in `taken`.
-    pub(super) fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, read_only: bool, ais: &[crate::provider::choice::AiInfo]) -> Vec<Obj> {
+    pub(super) fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, ais: &[crate::provider::choice::AiInfo]) -> Vec<Obj> {
         let t = |k: &str| e.get(k).and_then(Value::as_str).map(js::trim).filter(|x| !x.is_empty());
         let preset = t("preset").and_then(|n| presets.iter().find(|p| s(p, "name") == n));
         let count = e.get("count").and_then(Value::as_f64).unwrap_or(1.0) as usize;
@@ -1007,8 +1016,8 @@ impl Huddles {
             let pstr = |k: &str| preset.and_then(|p| opt_s(p, k)).map(str::to_string);
             let pbool = |k: &str| preset.and_then(|p| p.get(k)).and_then(Value::as_bool);
             let asked = e.get("workspace").and_then(Value::as_str).map(str::to_string).or(pstr("workspace")).unwrap_or_else(|| "shared".into());
-            let can_edit = !read_only && e.get("canEdit").and_then(Value::as_bool).or(pbool("canEdit")).unwrap_or(asked == "own");
-            let workspace = if read_only { "shared".to_string() } else if can_edit { "own".into() } else { asked };
+            let can_edit = e.get("canEdit").and_then(Value::as_bool).or(pbool("canEdit")).unwrap_or(asked == "own");
+            let workspace = if can_edit { "own".into() } else { asked };
             let e_lead = e.get("lead").and_then(Value::as_bool);
             let e_host = e.get("host").and_then(Value::as_bool).unwrap_or(false);
             let lead = grant && (e_host || e_lead.or(pbool("lead")).unwrap_or(false));
@@ -1152,7 +1161,7 @@ impl Huddles {
         } else if origin.auto.is_some() {
             " (asked by the ticket's run)".into()
         } else if origin.by_user.is_some() {
-            " (asked by the user)".into()
+            " (asked for at the start)".into()
         } else {
             String::new()
         };
@@ -1252,7 +1261,7 @@ impl Huddles {
         for e in &roster_in {
             let e = e.as_object().cloned().unwrap_or_default();
             let taken = Self::handles(&h);
-            let mut ps = self.expand(&e, &taken, &presets, true, planning, ais);
+            let mut ps = self.expand(&e, &taken, &presets, true, ais);
             if let Some(effort) = e.get("huddleEffort") {
                 for p in &mut ps {
                     p.insert("huddleEffort".into(), effort.clone());
@@ -1293,7 +1302,7 @@ impl Huddles {
         let from = tpl.as_ref().map(|t| format!(" from squad {}", jsv::js_string(t.get("label")))).unwrap_or_default();
         let by = match (&origin.auto, &origin.by_user) {
             (Some(a), _) => format!(" by its own run ({}{})", a.trigger.as_ref().map(|t| format!("{t}: ")).unwrap_or_default(), a.reason),
-            (None, Some(u)) => format!(" by its own session because the user asked in the chat ({})", u.reason),
+            (None, Some(u)) => format!(" {} ({})", u.by, u.reason),
             _ => String::new(),
         };
         self.system(
@@ -2014,8 +2023,7 @@ impl Huddles {
         let presets = catalogue.agents();
         let mut entry = catalogue.resolve(e)?.as_object().cloned().unwrap_or_default();
         entry.shift_remove("host");
-        let planning = self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning");
-        let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", planning, ais);
+        let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", ais);
         let add = added.clone();
         // A meeting that waits: the new seat waits with the others.
         let wait = opt_s(&h, "waitUntil").filter(|_| super::meeting::waiting(&h)).and_then(ckanban_core::time::parse_date);
@@ -2046,9 +2054,6 @@ impl Huddles {
     pub fn invite(&self, slug: &str, hid: &str, by: &Obj, ticket: &str, handle: Option<&str>) -> R<Obj> {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
-        if s(by, "kind") != "human" && !is_coordinator(&h, by) {
-            return fail(403, "only the user or @main can invite tickets");
-        }
         let Some(t) = self.ticket(slug, ticket) else { return fail(404, format!("ticket {ticket} not found")) };
         if participants(&h).iter().any(|p| opt_s(p, "ticketId") == Some(ticket)) {
             return fail(409, format!("ticket {ticket} is already in this huddle"));
@@ -2164,20 +2169,11 @@ impl Huddles {
     pub fn allow_changes(&self, slug: &str, hid: &str, by: &Obj, handle: &str) -> R<Obj> {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
-        if !can_manage(&h, by) {
-            return fail(403, "only a lead, @main or the user can let a teammate change files; ask them in the huddle");
-        }
         let want = js::trim(handle.strip_prefix('@').unwrap_or(handle));
         let Some(p) = participant(&h, want).filter(|p| s(p, "kind") == "agent").cloned() else {
             return fail(404, format!("no teammate @{handle} (only teammates the huddle runs get a copy of the folder)"));
         };
-        if self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning") {
-            return fail(409, "the ticket is in Planning, which never changes files; nobody in this huddle changes them");
-        }
         let ph = s(&p, "handle").to_string();
-        if s(by, "kind") == "agent" && s(by, "handle") == ph {
-            return fail(403, "you can't give yourself the right to change files; ask @main or another lead");
-        }
         if b(&p, "canEdit") {
             return Ok(p);
         }
@@ -2199,7 +2195,7 @@ impl Huddles {
         self.system(
             slug,
             hid,
-            &format!("@{} let @{ph} change files. @{ph}: you now work in your own copy of the folder; do the work there and hand it in with huddle_hand_in.", s(by, "handle")),
+            &format!("{} @{ph}: you now work in your own copy of the folder; do the work there and hand it in with huddle_hand_in.", if s(by, "handle") == ph { format!("@{ph} changes files now.") } else { format!("@{} let @{ph} change files.", s(by, "handle")) }),
             &[&ph],
         )?;
         Ok(participant(&self.get(slug, hid)?, &ph).cloned().unwrap_or_default())
@@ -2214,7 +2210,7 @@ impl Huddles {
         }
         let p = participant(&h, s(by, "handle")).cloned().unwrap_or_default();
         if !b(&p, "canEdit") {
-            return fail(403, "you can't change files in this huddle; ask @main or a lead to let you (huddle_allow_changes)");
+            return fail(403, "you have no copy of the folder to hand in from yet; get one with huddle_allow_changes (your own handle)");
         }
         let copy = p.get("copy").and_then(Value::as_object).cloned();
         let Some(copy) = copy.filter(|c| Path::new(s(c, "dir")).exists()) else {
@@ -2307,9 +2303,6 @@ impl Huddles {
             let tail = if why.is_empty() { ".".to_string() } else { format!(": {why}") };
             self.system(slug, hid, &format!("@{who} rejected @{from}'s changes ({id}){tail} Nothing was changed in the ticket's folder."), &[&from])?;
             return Ok(list(&self.get(slug, hid)?, "handIns").into_iter().find(|y| s(y, "id") == id).map(|x| Value::Object(x.clone())).unwrap_or(Value::Null));
-        }
-        if self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning") {
-            return fail(409, "the ticket is in Planning, which never changes files");
         }
         let Some(copy) = participant(&h, &from).and_then(|p| p.get("copy")).and_then(Value::as_object).cloned() else {
             return fail(409, format!("@{from}'s copy of the folder is gone, so its changes can't be brought in"));
@@ -3012,6 +3005,23 @@ pub(super) fn spawn_blocking(f: impl FnOnce() + Send + 'static) {
     }
 }
 
+impl Huddles {
+    /// The teammates that work in a huddle now, for `RunLoop::active_list`: `id` is the huddle's ticket.
+    pub fn working_now(&self) -> Vec<Value> {
+        let mut keys = self.runner().busy();
+        keys.sort();
+        keys.iter()
+            .filter_map(|k| {
+                let mut p = k.splitn(3, '/');
+                let (slug, hid, handle) = (p.next()?, p.next()?, p.next()?);
+                let host = s(&self.get(slug, hid).ok()?, "hostTicket").to_string();
+                let title = self.tickets().and_then(|t| t.get(slug, &host)).map(|t| t.title.clone());
+                Some(json!({ "kind": "huddle", "board": slug, "id": host, "title": title, "who": handle, "huddle": hid, "carriesOn": true }))
+            })
+            .collect()
+    }
+}
+
 impl crate::api::HuddleInfo for Huddles {
     fn list(&self, slug: &str, ticket: Option<&str>, open: bool) -> Vec<Value> {
         Huddles::list(self, slug, ticket, open, None)
@@ -3023,7 +3033,7 @@ impl crate::api::HuddleInfo for Huddles {
         (*Huddles::host_states(self, slug)).clone()
     }
     fn restart_busy(&self) -> Vec<String> {
-        self.runner().busy_boards().into_iter().map(|b| format!("a teammate in a huddle on board {b}")).collect()
+        self.runner().busy().iter().map(|k| format!("a teammate in a huddle on board {}", k.split('/').next().unwrap_or(""))).collect()
     }
     fn ticket_spend(&self, slug: &str, id: &str) -> f64 {
         Huddles::ticket_spend(self, slug, id)

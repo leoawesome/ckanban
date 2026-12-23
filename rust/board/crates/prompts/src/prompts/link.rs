@@ -19,9 +19,9 @@ const FIRST_MESSAGE: &str = "Your first message, in a few short sentences: what 
 - End it with 2 or 3 next steps in the quick replies block (<ckanban-replies>), the one you suggest first, each a concrete step in a few words, like \"Write the no to Kinza\". The user can also type something else. Don't use ask_questions or propose_ticket for this.
 - If the user's own words in the description already say what they want, follow them instead of offering steps: they are the go-ahead for that. Ask only about what is still unclear.
 - If the source is unclear, say what is unclear and ask. Don't guess what people decided.
-- If nothing seems left to do, say why and ask the user what they want. Never close the ticket or move it to Done for that reason: the user only pastes links they need to work on.";
+- If nothing seems left to do, say why and ask the user what they want. Prefer to leave the ticket open: the user pastes links they need to work on.";
 
-const MESSAGES: &str = "Picking a step never approves sending anything. When the result is a message to someone (a reply, a post, an email), show its full text in the ticket and ask there what to do with it, with the quick replies <ckanban-replies>[\"Send it\", \"Save it as a draft\", \"Change it\"]</ckanban-replies>. Send it or save it as a draft only after the user says so in this chat.";
+const MESSAGES: &str = "Picking a step never approves sending anything by itself, and a sent message can't be taken back. When the result is a message to someone (a reply, a post, an email), prefer to show its full text in the ticket and ask there what to do with it, with the quick replies <ckanban-replies>[\"Send it\", \"Save it as a draft\", \"Change it\"]</ckanban-replies>. When the user's own words already ask you to send it, send it.";
 
 fn naming(t: &Ticket, temporary: &str) -> String {
     if t.title == temporary {
@@ -45,7 +45,7 @@ pub fn planning_rule(t: &Ticket) -> Option<String> {
         FIRST_MESSAGE,
         "\n- The go-ahead: when the user taps or types a clear next step, that is the go-ahead for that step, with no Start work click. A plain yes means the step you suggested. In the same reply, first save the description with update_ticket: keep the link and the user's own words, then add \"",
         PICKED,
-        "\" with the picked step, \"## What we know\" with the facts from the source the work needs, and \"## Scope\" with exactly one line, 'Screen changes: no' or 'Screen changes: yes'. Then call move_ticket on this ticket with status ready and end with one short sentence that you are on it. Don't do the step in Planning, and don't move the ticket before the user picked something.\n- If the step changes this project's screens, write 'Screen changes: yes' and settle the mockup first, as described under Mockups; move the ticket to ready once the user chose one.\n- ",
+        "\" with the picked step, \"## What we know\" with the facts from the source the work needs, and \"## Scope\" with exactly one line, 'Screen changes: no' or 'Screen changes: yes'. Then call move_ticket on this ticket with status ready and end with one short sentence that you are on it. The work run does the step, so move the ticket once the user picked something.\n- If the step changes this project's screens, write 'Screen changes: yes' and settle the mockup first, as described under Mockups; move the ticket to ready once the user chose one.\n- ",
         MESSAGES,
     ))
 }

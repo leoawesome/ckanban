@@ -36,9 +36,7 @@ pub struct Call<'a> {
     pub parts: &'a [String],
     /// `?count=1`.
     pub count_only: bool,
-    /// A board run's or huddle agent's header is on the request.
-    pub from_run: bool,
-    /// Whether the caller passes the user-only check (asked only for find-links).
+    /// Whether the caller is the user, or a run or chat that proved it works now (asked only for find-links).
     pub user: &'a (dyn Fn() -> BoxFuture<'static, bool> + Send + Sync),
     /// The query's `before` (`.../activity`), as sent.
     pub before: Option<String>,
@@ -82,7 +80,7 @@ pub async fn answer(x: &Arc<Extras>, c: &Call<'_>) -> Answer {
             if !(c.user)().await {
                 return fail(
                     403,
-                    "Finding links is for the user only, from the board in a browser: a board run, a check script or another program can't do it. Ask the user to do it in the board.",
+                    "Finding links is for the user in the board, and for a run or chat that works now: this caller is neither.",
                 );
             }
             match x.linker.find(slug).await {
@@ -132,9 +130,6 @@ async fn learned(x: &Arc<Extras>, c: &Call<'_>, slug: &str) -> Answer {
     }
     if c.method != "POST" {
         return fail(404, "not found");
-    }
-    if c.from_run {
-        return fail(403, "only the user cleans the memory up or takes a change back (Memory page)");
     }
     if n == 4 && matches!(c.parts[3].as_str(), "seen" | "clean") {
         if c.parts[3] == "clean" {

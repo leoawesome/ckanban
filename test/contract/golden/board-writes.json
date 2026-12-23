@@ -204,7 +204,7 @@
   "value": {
    "what": "model from a run",
    "status": 403,
-   "data": "{\"error\":\"changing the board is disabled inside a board run that isn't working right now (or is a Planning chat without the user's message, a reply to another ticket's question or a teammate in a huddle): only a ticket's active run or chat reply, a Planning chat answering the user's message, and a main ticket on its own tool tickets may change other tickets\"}"
+   "data": "{\"error\":\"<ticket0> has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board\"}"
   }
  },
  {
@@ -212,7 +212,7 @@
   "value": {
    "what": "change from an idle run",
    "status": 403,
-   "data": "{\"error\":\"changing the board is disabled inside a board run that isn't working right now (or is a Planning chat without the user's message, a reply to another ticket's question or a teammate in a huddle): only a ticket's active run or chat reply, a Planning chat answering the user's message, and a main ticket on its own tool tickets may change other tickets\"}"
+   "data": "{\"error\":\"<ticket0> has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board\"}"
   }
  },
  {
@@ -220,7 +220,7 @@
   "value": {
    "what": "own ticket from its run",
    "status": 403,
-   "data": "{\"error\":\"<ticket0> has no active run or chat reply\"}"
+   "data": "{\"error\":\"<ticket0> has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board\"}"
   }
  },
  {
@@ -228,7 +228,7 @@
   "value": {
    "what": "star from its own run",
    "status": 403,
-   "data": "{\"error\":\"<ticket0> has no active run or chat reply\"}"
+   "data": "{\"error\":\"<ticket0> has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board\"}"
   }
  },
  {
@@ -316,7 +316,7 @@
   "value": {
    "what": "snooze from a run",
    "status": 403,
-   "data": "{\"error\":\"snoozing is the user's, not a board run's\"}"
+   "data": "{\"error\":\"Snoozing is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
   }
  },
  {
@@ -356,7 +356,7 @@
   "value": {
    "what": "card from a run",
    "status": 403,
-   "data": "{\"error\":\"only the user answers teammate cards\"}"
+   "data": "{\"error\":\"Answering a squad or teammate card is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
   }
  },
  {
@@ -420,7 +420,7 @@
   "value": {
    "what": "delete B from a run",
    "status": 403,
-   "data": "{\"error\":\"deleting tickets is disabled inside a board run\"}"
+   "data": "{\"error\":\"<ticket0> has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board\"}"
   }
  },
  {
@@ -460,7 +460,7 @@
   "value": {
    "what": "avatar from a run",
    "status": 403,
-   "data": "{\"error\":\"a board or huddle run can't change avatars; ask the user\"}"
+   "data": "{\"error\":\"Changing a face is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
   }
  },
  {

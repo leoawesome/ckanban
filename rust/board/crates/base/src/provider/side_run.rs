@@ -26,7 +26,6 @@ pub fn side_setup(i: &SideCallInput) -> RunSetup {
         instructions: Some(i.system.clone()).filter(|s| !s.is_empty()),
         model: i.model.clone(),
         effort: i.effort.clone(),
-        no_edit: true,
         no_commands: true,
         tools: None,
         ..Default::default()
@@ -118,7 +117,7 @@ mod tests {
     #[test]
     fn a_side_run_is_read_only_without_tools() {
         let s = side_setup(&SideCallInput { prompt: "p".into(), system: "s".into(), json_schema: Some(json!({ "type": "object" })), ..Default::default() });
-        assert!(s.no_edit && s.no_commands && s.tools.is_none());
+        assert!(s.no_commands && s.tools.is_none());
         assert_eq!(s.instructions.as_deref(), Some("s"));
         assert!(s.prompt.unwrap().contains("\"type\":\"object\""));
     }

@@ -11,17 +11,13 @@ use super::board::session_file;
 use super::rewind;
 use crate::runloop::RunLoop;
 use crate::runloop::board::{RunError, ts};
-use crate::tickets::routes::{Reply, Req, Writes, body_obj, user_only_refusal};
+use crate::tickets::routes::{Reply, Req, Writes, body_obj};
 use crate::tickets::writer::{Refusal, block};
 
 pub use crate::tickets::upper_routes::{board_commands, chat_wanted as wanted};
 
 fn query(req: &Req, key: &str) -> Option<String> {
     url::form_urlencoded::parse(req.query.trim_start_matches('?').as_bytes()).find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
-}
-
-fn user_only(req: &Req, what: &str) -> Result<(), Refusal> {
-    if req.not_user() || req.huddle || !(req.user)() { Err(user_only_refusal(what)) } else { Ok(()) }
 }
 
 fn run_err(e: RunError) -> Refusal {
@@ -65,10 +61,8 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         }
         ["rewind"] => {
             // Rewind: cut the chat before one of the user's messages and put the project files back as they were
-            // then. GET ?uuid= says what would change; POST { uuid, files } does it. Only the user's click.
-            if req.not_user() {
-                return Err((403, "Rewind is the user's click, not a board run's".into()));
-            }
+            // then. GET ?uuid= says what would change; POST { uuid, files } does it.
+            req.no_strangers("Rewind")?;
             let b = if m == "POST" { body_obj(req)? } else { Map::new() };
             let uuid = if m == "POST" {
                 match b.get("uuid") {
@@ -115,11 +109,8 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         }
         ["rewind-undo"] => {
             // Undo the last rewind: the chat (and the files it changed back) as they were just before it.
-            if req.not_user() {
-                return Err((403, "Undo rewind is the user's click, not a board run's".into()));
-            }
             if m == "POST" {
-                user_only(req, "Undo rewind")?;
+                req.live_or("Undo rewind", &*req.user)?;
             }
             let b = if m == "POST" { body_obj(req)? } else { Map::new() };
             let files = if m == "POST" { b.get("files") != Some(&Value::Bool(false)) } else { query(req, "files").as_deref() != Some("0") };
@@ -136,10 +127,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         }
         ["fork"] => {
             // Fork from here: a new ticket like Branch whose chat ends just before this message of the user's.
-            if req.not_user() {
-                return Err((403, "Fork is the user's click, not a board run's".into()));
-            }
-            user_only(req, "Fork from here")?;
+            req.live_or("Fork from here", &*req.user)?;
             rewind_ai(runs, slug, id, "Fork from here")?;
             let b = body_obj(req).unwrap_or_default();
             let uuid = match b.get("uuid") {

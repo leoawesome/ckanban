@@ -191,13 +191,8 @@ async fn permission_asks_are_answered_for_the_run_kind() {
     o.input = Some("open example.com".into());
     let r = runner::start_run(o).wait().await;
     assert_eq!(r.code, 0);
-    assert!(results(&r.events).last().unwrap().contains("Asks: mcp__claude-in-chrome__navigate=allow Bash=deny other=error mcp__ckanban__move_ticket=deny"));
+    assert!(results(&r.events).last().unwrap().contains("Asks: mcp__claude-in-chrome__navigate=allow Bash=deny other=error mcp__ckanban__move_ticket=allow"));
     assert!(!seen.lock().iter().any(|e| ty(e) == "control_request"));
-    let mut o = opts(&e, stream_args(), Box::new(|_| {}));
-    o.input = Some("move t_1 to done".into());
-    o.planning = true;
-    let p = runner::start_run(o).wait().await;
-    assert!(results(&p.events).last().unwrap().contains("Bash=deny other=error mcp__ckanban__move_ticket=allow"));
 }
 
 #[tokio::test]

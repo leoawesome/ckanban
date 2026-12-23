@@ -4,7 +4,8 @@
 // 3 s + 10 s. The user's browser is still let through, and pays for the look once per connection; a program the board
 // started is still refused, also on a connection it reuses or that first looked like a browser's, or when a job
 // detached it from itself. The board's AI and a ticket's AI, "Who does tasks" (taskModels) and the AI of the board's
-// meetings and small jobs (huddleProvider, helperProvider) are changed only by the user.
+// meetings and small jobs (huddleProvider, helperProvider) are changed by the user or a run that proves it works now
+// (ai-rights.test.ts), never by a caller that proves nothing.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Daemon, until } from "./daemon";
 import { defaultId, fixtureBot, startRoomDaemon as startDaemon } from "./huddle-bots";
@@ -80,7 +81,7 @@ describe("the only-the-user check on a busy Mac", () => {
   }, 180_000);
 });
 
-describe("only the user changes the board's AI and a ticket's AI", () => {
+describe("a caller that proves nothing can't change the board's AI or a ticket's AI", () => {
   test("a program the board started can't; the terminal and the browser can; the same AI again changes nothing", async () => {
     const t = (await d.api("POST", `${P}/tickets`, { title: "Whose AI", body: "x" })).data;
     // The AI of the teammate at its desk.
@@ -96,7 +97,7 @@ describe("only the user changes the board's AI and a ticket's AI", () => {
     expect((await d.api("GET", P)).data.provider ?? null).toBe(null);
     expect((await d.api("GET", P)).data.stallMinutes).toBe(20);
     expect((await d.api("GET", `${P}/tickets/${t.id}`)).data).toMatchObject({ teammate: defaultId, provider: "claude" });
-    // A run's own header is refused for the board's AI too (a ticket's already was).
+    // The header of a run that isn't working is refused too.
     expect((await d.api("PATCH", P, { provider: "codex" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
     // The user's terminal (this test process) and the board's page.
     expect((await d.api("PATCH", P, { provider: "codex" })).status).toBe(200);
@@ -111,8 +112,8 @@ describe("only the user changes the board's AI and a ticket's AI", () => {
   }, 180_000);
 });
 
-describe("only the user changes \"Who does tasks\" and the AI of meetings and small jobs", () => {
-  test("a run, a meeting helper, a program the board started or detached can't; the user can; the same value again passes", async () => {
+describe("a caller that proves nothing can't change \"Who does tasks\" or the AI of meetings and small jobs", () => {
+  test("a run that ended, a made-up meeting seat, a program the board started or detached can't; the user can; the same value again passes", async () => {
     const t = (await d.api("POST", `${P}/tickets`, { title: "Whose tasks", body: "x" })).data;
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
     // A row names a teammate or an effort step; the older model and effort are dropped, so they would change nothing.
@@ -132,7 +133,7 @@ describe("only the user changes \"Who does tasks\" and the AI of meetings and sm
     // A program a live job detached from itself.
     const detached = `curl -s -m 60 -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -d '{\\\"huddleProvider\\\":\\\"codex\\\"}' ${url}${P}`;
     expect(await job("Detached tasks", `f=$(mktemp); /bin/sh -c "(${detached} > $f) &"; sleep 1; while [ ! -s $f ]; do sleep 1; done; cat $f`)).toEqual(["403"]);
-    // A run's own header and a meeting helper's.
+    // The header of a run that isn't working and a made-up meeting seat.
     for (const h of <Record<string, string>[]>[{ "x-ckanban-run": `${SLUG}/${t.id}` }, { "x-ckanban-huddle-agent": "qa" }]) {
       for (const body of changes) expect((await d.api("PATCH", P, body, h)).status).toBe(403);
     }
@@ -143,7 +144,7 @@ describe("only the user changes \"Who does tasks\" and the AI of meetings and sm
     expect(saved.taskModels.review).toMatchObject(tasks.review);
     const again = { taskModels: saved.taskModels, huddleProvider: "codex", helperProvider: "grok" };
     expect(await job("Same again", patch(again))).toEqual(["200"]);
-    expect((await d.api("PATCH", P, again, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(200);
+    expect((await d.api("PATCH", P, again, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
     // The board's page: the Settings "Who does tasks" rows and the AI pickers save.
     const [page] = await asUserSession(d.url, [{ method: "PATCH", path: P, body: { taskModels: { build: { teammate: defaultId, effortStep: -1 } }, huddleProvider: null, helperProvider: null } }]);
     expect(page.status).toBe(200);

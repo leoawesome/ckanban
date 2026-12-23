@@ -166,16 +166,16 @@ async fn messages_wait_for_the_prompt_then_run_and_the_session_resumes() {
 }
 
 #[tokio::test]
-async fn a_main_ticket_runs_without_skipping_asks_and_answers_them_by_its_rights() {
+async fn a_read_only_run_is_asked_and_answered_by_its_rights() {
     let Some(f) = fake() else { return };
     let (w, _) = watch();
     let mut s = f.setup("Plan SHELL EDIT");
-    s.no_edit = true;
+    s.no_commands = true;
     let out = f.provider.start(s, w).wait().await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(!f.sent("session/new")[0]["argv"].as_array().unwrap().iter().any(|a| a == "--dangerously-skip-permissions"));
     let answers: Vec<(String, String)> = f.log().into_iter().filter(|l| l["answer"] == "session/request_permission").map(|l| (l["tool"].as_str().unwrap().to_string(), l["result"]["outcome"]["optionId"].as_str().unwrap_or("").to_string())).collect();
-    assert_eq!(answers, vec![("run_command".to_string(), "allow".to_string()), ("write_file".to_string(), "deny".to_string())]);
+    assert_eq!(answers, vec![("run_command".to_string(), "deny".to_string()), ("write_file".to_string(), "deny".to_string())]);
 }
 
 #[tokio::test]
@@ -262,16 +262,16 @@ async fn grok_signs_in_runs_tools_takes_a_message_and_stops() {
 }
 
 #[tokio::test]
-async fn a_grok_main_ticket_answers_edit_asks_by_its_rights() {
+async fn a_read_only_grok_run_has_its_edit_asks_refused() {
     let Some(f) = fake_grok() else { return };
     let (w, _) = watch();
     let mut s = grok_setup(&f, "Plan SHELL EDIT");
-    s.no_edit = true;
+    s.no_commands = true;
     let out = f.provider.start(s, w).wait().await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(f.sent("session/new")[0]["argv"], serde_json::json!(["--no-auto-update", "agent", "stdio"]));
     let answers: Vec<(String, String)> = f.log().into_iter().filter(|l| l["answer"] == "session/request_permission").map(|l| (l["tool"].as_str().unwrap().to_string(), l["result"]["outcome"]["optionId"].as_str().unwrap_or("").to_string())).collect();
-    // Grok asks only before the edit: outside the outputs folder, refused (never "allow edits for this session").
+    // Grok asks only before the edit: refused.
     assert_eq!(answers, vec![("write".to_string(), "deny".to_string())]);
 }
 

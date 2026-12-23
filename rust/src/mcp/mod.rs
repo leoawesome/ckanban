@@ -8,6 +8,7 @@
 mod artifact;
 mod client;
 mod connect;
+mod control;
 mod family;
 mod forms;
 mod huddles;
@@ -48,19 +49,16 @@ pub fn tools_version() -> Option<String> {
     let text = ckanban_board::runs::js::stringify(&serde_json::Value::Array(list));
     Some(sha256::hex(text.as_bytes())[..16].to_string())
 }
-/// Per tool: changes, allowInRun, plannerScope (same order).
-const FLAGS_JSON: &str = include_str!("tool-flags.json");
-
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Tools for the user's local ckanban board. Use them when the user asks to put work on the board, \
+const INSTRUCTIONS: &str = "Tools for the user's local ckanban board. Use them to put work on the board, \
 find what to do next, or check on, start or steer tickets. Tickets you create land in Backlog in interview mode by default. \
-Schedules (create_schedule etc.) make the board create and run a ticket on a cron, for work the user wants done regularly; \
-schedule_job runs a ticket or a command once at a set time. Board chats and runs may create, change, pause, resume and run them now on their own judgment; \
-delete_schedule there deletes nothing: in a ticket's chat or run it shows the user a card to confirm (a tool ticket reports it to its main ticket instead), \
-and a quick chat can't delete schedules (the user does it in the Schedules window). \
-For new teammates use create_teammate only on a direct user request or clear approval, never for suggestions. ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
-propose_helper_rule suggests a line for what the teammate that watches the alerts knows about the user, only when the user asked for that alert rule in a message they typed; the user's Add on its card saves it.";
+Schedules (create_schedule etc.) make the board create and run a ticket on a cron, for work that should happen regularly; \
+schedule_job runs a ticket or a command once at a set time. \
+A board chat, run, huddle seat or visit may use every tool on its own judgment, on any board: the board logs who changed what. \
+delete_ticket and delete_schedule delete at once and can't be undone; propose_delete lets the user decide with a card. \
+ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
+propose_helper_rule suggests a line for what the teammate that watches the alerts knows about the user; the user's Add on its card saves it.";
 
 /// This process's environment; `get` gives only set, non-empty values (JS truthiness of `env[X]`).
 pub struct Env(HashMap<String, String>);
@@ -125,54 +123,31 @@ impl Ctx {
     }
 }
 
-#[derive(serde::Deserialize, Clone, Copy)]
-struct Flags {
-    changes: bool,
-    #[serde(rename = "allowInRun")]
-    allow_in_run: bool,
-    #[serde(rename = "plannerScope")]
-    planner_scope: bool,
+/// The name of a line of tools.json (one tool a line).
+fn tool_name(line: &str) -> Option<String> {
+    serde_json::from_str::<Value>(line).ok()?.get("name").and_then(Value::as_str).map(str::to_string)
 }
 
-#[derive(serde::Deserialize)]
-struct FlagRow {
-    name: String,
-    #[serde(flatten)]
-    flags: Flags,
+fn tool_lines() -> impl Iterator<Item = &'static str> {
+    TOOLS_JSON.lines().filter(|l| l.starts_with('{')).map(|l| l.trim_end_matches(','))
 }
 
-fn flags() -> &'static HashMap<String, Flags> {
-    static F: std::sync::OnceLock<HashMap<String, Flags>> = std::sync::OnceLock::new();
-    F.get_or_init(|| {
-        let rows: Vec<FlagRow> = serde_json::from_str(FLAGS_JSON).expect("tool-flags.json");
-        rows.into_iter().map(|r| (r.name, r.flags)).collect()
-    })
+fn known_tool(name: &str) -> bool {
+    static T: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    T.get_or_init(|| tool_lines().filter_map(tool_name).collect()).contains(name)
 }
 
-/// The tools/list array of a process on this Mac: without the tools this one can't use.
-fn own_tools_list(ctx: &Ctx) -> String {
-    let mut hidden: Vec<&str> = Vec::new();
-    if !ctx.can_create_teammate() {
-        hidden.extend(["create_teammate", "manage_teammate"]);
-    }
-    if !ctx.can_change_memory() {
-        hidden.push("change_memory");
-    }
-    let shown = |l: &&str| l.starts_with('{') && !hidden.iter().any(|n| l.starts_with(&format!(r#"{{"name":"{n}""#)));
-    TOOLS_JSON.lines().filter(shown).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(",")
+/// The tools/list array of a process on this Mac: every tool.
+fn own_tools_list() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| tool_lines().collect::<Vec<_>>().join(","))
 }
 
 /// The tools/list array a remote agent gets: only `REMOTE_ALLOWED`.
 fn remote_tools_list() -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        TOOLS_JSON
-            .lines()
-            .filter(|l| l.starts_with('{'))
-            .map(|l| l.trim_end_matches(','))
-            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(|n| REMOTE_ALLOWED.contains(&n))).unwrap_or(false))
-            .collect::<Vec<_>>()
-            .join(",")
+        tool_lines().filter(|l| tool_name(l).is_some_and(|n| REMOTE_ALLOWED.contains(&n.as_str()))).collect::<Vec<_>>().join(",")
     })
 }
 
@@ -180,13 +155,7 @@ fn remote_tools_list() -> &'static str {
 fn ask_tools_list() -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        TOOLS_JSON
-            .lines()
-            .filter(|l| l.starts_with('{'))
-            .map(|l| l.trim_end_matches(','))
-            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(|n| ASK_TOOLS.contains(&n))).unwrap_or(false))
-            .collect::<Vec<_>>()
-            .join(",")
+        tool_lines().filter(|l| tool_name(l).is_some_and(|n| ASK_TOOLS.contains(&n.as_str()))).collect::<Vec<_>>().join(",")
     })
 }
 
@@ -308,7 +277,7 @@ pub async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
             } else if ctx.remote.is_some() {
                 remote_tools_list().to_owned()
             } else {
-                own_tools_list(ctx)
+                own_tools_list().to_owned()
             }
         )),
         Some("tools/call") => {
@@ -340,11 +309,11 @@ fn result_text(text: &str, is_error: bool) -> String {
     format!(r#"{{"content":[{{"type":"text","text":{}}}]{e}}}"#, q(text))
 }
 
-/// callTool: the run check, then the tool; a thrown error becomes an error result.
+/// callTool: runs the tool; a thrown error becomes an error result.
 async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
-    let Some(f) = flags().get(name).copied() else {
+    if !known_tool(name) {
         return result_text(&format!("unknown tool {name}"), true);
-    };
+    }
     if ctx.remote.is_some() && !REMOTE_ALLOWED.contains(&name) {
         return result_text(&format!("{name} isn't available to remote agents. Ask the user to do it on the board."), true);
     }
@@ -356,9 +325,6 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
     let out = async {
         if let Some((_, target)) = ctx.ask() {
             ask_check(name, args, target)?;
-        }
-        if f.changes && !f.allow_in_run && !f.planner_scope {
-            assert_can_change(&ctx.env)?;
         }
         run_tool(name, args, ctx).await
     }
@@ -403,6 +369,9 @@ async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
     if let Some(r) = reads::run(name, a, cx).await {
         return r;
     }
+    if let Some(r) = control::run(name, a, cx).await {
+        return r;
+    }
     if let Some(r) = memory::run(name, a, cx).await {
         return r;
     }
@@ -425,31 +394,10 @@ fn ask_check(name: &str, args: &Value, target: &str) -> R<()> {
 
 // ---- What every group uses (src/mcp/shared.ts and the profile lookup of src/cli/client.ts) ----
 
-/// Board runs may read the board but not change it (assertCanChange).
-fn assert_can_change(env: &Env) -> R<()> {
-    if let Some(v) = env.get(RUN_ENV) {
-        return err(format!(
-            "changing the board is disabled inside a board run ({RUN_ENV}={v}), so runs can't create or start other runs. Reading tickets still works; ask the user to make this change on the board."
-        ));
-    }
-    Ok(())
-}
-
 /// Set on board-started claude processes, also an ask_ticket fork that has no other board variable.
 pub const OUTPUT_DIR_ENV: &str = "CKANBAN_OUTPUT_DIR";
 
 impl Ctx {
-    fn can_create_teammate(&self) -> bool {
-        self.remote.is_some() || self.env.get(client::ASK_ENV).is_none() && self.env.get(client::HUDDLE_AGENT_ENV).is_none()
-            && (self.outside_source().is_some() || (self.env.get("CKANBAN_TEAM_TOKEN").is_some()
-                && (self.run_ticket().is_some() || self.quick_chat().is_some())))
-    }
-
-    /// In a board chat's reply. Whether the user typed what it answers, only the board knows.
-    fn can_change_memory(&self) -> bool {
-        self.can_create_teammate() && self.remote.is_none() && self.outside_source().is_none()
-    }
-
     /// CKANBAN_TICKET, the board run this process belongs to.
     pub fn run_env(&self) -> Option<&str> {
         self.env.get(RUN_ENV)
@@ -493,7 +441,7 @@ impl Ctx {
         client::Caller { run: self.run_env().map(str::to_string), agent: self.env.get(client::HUDDLE_AGENT_ENV).map(str::to_string) }
     }
 
-    /// slugFor: `profile`, else the run's board, else the board whose folder holds the working folder.
+    /// slugFor: `profile`, else the run's or quick chat's board, else the board whose folder holds the working folder.
     pub async fn slug(&self, args: &Value) -> R<String> {
         // An ask_ticket answer stays on its ticket's board.
         if let Some((board, _)) = self.ask() {
@@ -502,7 +450,7 @@ impl Ctx {
                 _ => Ok(board.to_string()),
             };
         }
-        let explicit = js::s(args, "profile").filter(|p| !js::trim(p).is_empty()).map(str::to_string).or_else(|| self.run_profile().map(str::to_string));
+        let explicit = js::s(args, "profile").filter(|p| !js::trim(p).is_empty()).map(str::to_string).or_else(|| self.run_profile().or_else(|| self.quick_chat().map(|q| q.0)).map(str::to_string));
         let profiles = self.client.list_profiles().await?;
         let list = profiles.as_array().cloned().unwrap_or_default();
         let slug = if self.remote.is_some() {
@@ -743,11 +691,10 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
-        assert_eq!(list.len(), 86);
-        assert_eq!(flags().len(), 86);
-        for t in &list {
-            assert!(flags().contains_key(t["name"].as_str().unwrap()));
-        }
+        assert_eq!(list.len(), 89);
+        assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
+        let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list())).unwrap();
+        assert_eq!(own, list, "a run sees every tool");
     }
 
     #[test]
@@ -756,7 +703,7 @@ mod tests {
         let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names.len(), REMOTE_ALLOWED.len());
         for n in REMOTE_ALLOWED {
-            assert!(flags().contains_key(n), "{n} is a tool");
+            assert!(known_tool(n), "{n} is a tool");
         }
         for n in names {
             assert!(!n.starts_with("huddle_") && !n.contains("huddle") && !n.contains("job_") && n != "delete_ticket" && n != "update_job", "{n}");

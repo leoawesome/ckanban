@@ -575,14 +575,13 @@ impl Agents {
         // Only Claude's spend counts toward the huddle's dollar cap; other AIs run on the user's plan.
         let claude_run = ai == crate::provider::CLAUDE;
         let keep_open = s(&p, "mode") == "monitor";
-        let setup = RunSetup {
+        let mut setup = RunSetup {
             cwd: dir,
             conversation: Some(if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }),
             prompt: Some(input),
             instructions: Some(system),
             model: model.clone(),
             effort,
-            no_edit: !b(&p, "canEdit"),
             tools: Some(self.board.tool_set(servers)),
             identity: Identity {
                 ticket: Some(format!("{slug}/{host_id}")),
@@ -597,6 +596,9 @@ impl Agents {
             hide_tools: conns.hide_tools,
             ..Default::default()
         };
+        // Its proof of who it is, for as long as this run works (`live_pass`).
+        let seat = setup.identity.huddle_agent.clone().map(crate::runloop::live_pass::Seat::Huddle);
+        let live_pass = crate::runloop::live_pass::LivePass::issue(&mut setup.identity, seat);
 
         // Writes from the run's events, applied in order off the runtime.
         let (wtx, mut wrx) = mpsc::unbounded_channel::<Write>();
@@ -768,6 +770,7 @@ impl Agents {
             }
         }
         let out = handle_.wait().await;
+        drop(live_pass);
         drop(wtx);
         let _ = writer.await;
         if Self::shutting_down(&hs) {
@@ -1312,7 +1315,7 @@ impl HuddleRunner for Agents {
         Some(AgentState { idle: st.idle, pending: st.pending, again: st.again, stop_requested: st.stop_requested, started: st.handle.is_some(), refreshing: st.refreshing })
     }
 
-    fn busy_boards(&self) -> Vec<String> {
+    fn busy(&self) -> Vec<String> {
         self.runs
             .lock()
             .iter()
@@ -1320,7 +1323,7 @@ impl HuddleRunner for Agents {
                 let st = r.st.lock();
                 !st.idle && !st.stop_requested
             })
-            .map(|(k, _)| k.split('/').next().unwrap_or("").to_string())
+            .map(|(k, _)| k.clone())
             .collect()
     }
 
@@ -1463,7 +1466,12 @@ impl HuddleRunner for Agents {
             _ => (String::new(), None),
         };
         let kind = if b(&p, "sessionStarted") { "interrupted" } else { "start" };
-        self.run_agent(h, slug, hid, handle, hp::huddle_agent_prompt(kind, &typed_p(&p), &d, false, None), prev);
+        let mut input = hp::huddle_agent_prompt(kind, &typed_p(&p), &d, false, None);
+        // It asked for the restart it comes back from (`hostTicket`: how its pass names it).
+        if let Some(note) = crate::runloop::restart_asked::told(h.files.root(), &format!("{slug}/{}", s(&x, "hostTicket")), &crate::runloop::restart_asked::huddle_seat(hid, handle)) {
+            input.push_str(&format!("\n\n{}", crate::prompts::chat::restart_done_note(&note)));
+        }
+        self.run_agent(h, slug, hid, handle, input, prev);
         true
     }
 

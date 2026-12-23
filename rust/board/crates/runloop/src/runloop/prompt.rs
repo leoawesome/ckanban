@@ -733,7 +733,7 @@ impl RunLoop {
         };
         let system_prompt = if let Some(main) = &planning_main {
             let mut prompt = system_prompt.unwrap_or_default();
-            prompt.push_str("\nThis is a read-only planning task. Do not change the project or start implementation. Save findings in your report.");
+            prompt.push_str("\nThis is a planning task: save your findings in your report. The plan isn't settled yet, so prefer to leave the project's files as they are.");
             if t.s("kind") == Some("design") {
                 // The main ticket can only start from an approved mockup in its own outputs.
                 let dir = self.tickets.ticket_dir(slug, &main.id).join("outputs/mockups");
@@ -748,8 +748,6 @@ impl RunLoop {
             instructions: system_prompt,
             model,
             effort,
-            planning: refine,
-            no_edit: t.main || planning_main.is_some(),
             tools: Some(self.tool_set(servers)),
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),

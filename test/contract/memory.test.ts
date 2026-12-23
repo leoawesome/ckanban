@@ -223,8 +223,8 @@ describe("/memory", () => {
       expect((await run.call("open_memory", { id: own.id })).text).toContain("CLAUDETEXT-LINE tiles are 12 a piece");
       expect((await run.call("open_memory", { id: fact.id })).text).toContain(fact.text);
       expect((await run.call("open_memory", { id: "c_none" })).isError).toBe(true);
-      // Nobody's typed message is behind these.
-      for (const c of [m, run]) expect((await c.call("change_memory", { action: "add", kind: "rule", text: "Never saved." })).isError).toBe(true);
+      // A ticket that isn't working changes nothing (the user's own terminal may, as the page can).
+      expect((await run.call("change_memory", { action: "add", kind: "rule", text: "Never saved." })).isError).toBe(true);
       expect((await run.call("change_memory", { action: "forget", id: fact.id })).isError).toBe(true);
     } finally {
       await Promise.all([m.close(), run.close()]);
@@ -263,7 +263,7 @@ describe("/memory", () => {
   }, MANY_USER_REQUESTS_MS);
 });
 
-test("a teammate saves a line only in a reply to what the user typed", async () => {
+test("a teammate saves and forgets a line in a chat; without its pass it is only the user's own terminal", async () => {
   const e = await startDaemon({ env: { FAKE_MODE: "slow", FAKE_ENV_PREFIXES: "CKANBAN_TEAM_TOKEN,CKANBAN_QUICK_CHAT,CKANBAN_TICKET" } });
   try {
     expect((await e.api("POST", "/api/profiles", { name: "Mem", path: e.project })).status).toBe(201);
@@ -273,14 +273,15 @@ test("a teammate saves a line only in a reply to what the user typed", async () 
     const [chat, noPass] = await Promise.all([startMcp(e, { env }), startMcp(e, { env: { CKANBAN_TICKET: env.CKANBAN_TICKET } })]);
     try {
       const line = { action: "add", kind: "fact", topic: "prices", title: "Site visits are free", text: "Site visits are free." };
-      expect((await noPass.call("change_memory", line)).isError).toBe(true);
+      const other = await noPass.call("change_memory", { action: "add", kind: "rule", text: "From the terminal." });
+      expect(other.isError, other.text).toBe(false);
       const saved = await chat.call("change_memory", line);
       expect(saved.isError, saved.text).toBe(false);
       const [fact] = (await e.api("GET", `${base}/memory`)).data.facts;
       expect(fact).toMatchObject({ topic: "Prices", title: "Site visits are free", source: { kind: "chat", ticket } });
       expect((await chat.call("change_memory", { action: "forget", id: fact.id })).isError).toBe(false);
       const { changes } = (await e.api("GET", `${base}/learned`)).data;
-      expect(changes.map((c: any) => [c.kind, c.ticket])).toEqual([["forgot", ticket], ["added", ticket]]);
+      expect(changes.slice(0, 2).map((c: any) => [c.kind, c.ticket])).toEqual([["forgot", ticket], ["added", ticket]]);
     } finally {
       await Promise.all([chat.close(), noPass.close()]);
     }

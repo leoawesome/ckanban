@@ -44,7 +44,7 @@ test("a program of this macOS user calling the phone port with forged headers is
   for (const [what, method, path, body] of calls) {
     const r = await phone(d, method, path, body);
     expect({ what, status: r.status, error: r.data?.error ?? r.text }).toMatchObject({ what, status: 403 });
-    expect(String(r.data?.error ?? r.text)).toMatch(/for the user only|only the user/);
+    expect(String(r.data?.error ?? r.text)).toMatch(/for the user only|only the user|is for the user/);
   }
   // Nothing changed: the schedule is still there and no huddle started.
   expect((await d.api("GET", `${base}/schedules`)).data.map((s: any) => s.id)).toContain(schedule.data.id);

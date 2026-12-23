@@ -1,16 +1,16 @@
-// Outside-in contract: the chat guest (contracts/api.md "Chat guests"). Editing cases use a task of a main ticket: the
-// user's own tickets are main tickets, where a guest only reads (as their own AI doesn't edit). A message the user types in a ticket chat that
-// names @codex, @claude or a teammate goes to that guest only: a guest turn is written, nothing is queued, steered or
-// started on the ticket, and its AI and conversation stay as they are. The guest keeps its own conversation on the
-// ticket (resumed on the next mention, started fresh once when its AI lost it), reads only that ticket through its Ask
-// pass, has the rights of a run of that ticket (read only where its own AI is), and its answer reaches the ticket's AI once, with the user's next message.
+// Outside-in contract: the chat guest, a teammate visiting a ticket's chat (contracts/api.md "Chat guests"). A message
+// the user types in a ticket chat that names @codex, @claude or a teammate goes to that guest only: a guest turn is
+// written, nothing is queued, steered or started on the ticket, and its AI and conversation stay as they are. The guest
+// keeps its own conversation on the ticket (resumed on the next mention, started fresh once when its AI lost it), has
+// what a run of the ticket has (its files, version history, the board's tools) through a live pass of its own, and its
+// answer reaches the ticket's AI once, with the user's next message.
 // The fake Codex answers "Done: <message>"; the fake Claude answers too and, for a guest whose message says GUESTCALLS,
-// calls the board's API with its pass first ("call" mode).
+// calls the board's API first ("call" mode).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, CLI_CMD, FAKE_CLAUDE, until } from "./daemon";
+import { type Daemon, FAKE_CLAUDE, until } from "./daemon";
 import { fixtureBot } from "./huddle-bots";
 import { rollBackTeam, startLegacyDaemon as startDaemon } from "./legacy-team";
 import { readJsonl } from "./files";
@@ -52,14 +52,19 @@ const settled = (id: string, turn: string, ms = 30_000) => until(async () => {
 }, ms, `guest turn ${turn}`);
 /**
  * A request a guest's program sends without its pass makes the daemon look up the caller with lsof and ps
- * (`from_guest` in rust/src/guard.rs): a first try of up to 3 s, then once more with up to 10 s. In a full parallel
+ * (`called_by_answer` in rust/src/board_mode.rs): a first try of up to 3 s, then once more with up to 10 s. In a full parallel
  * test run each look often takes a few seconds (see MANY_USER_REQUESTS_MS in user-browser.ts), so a guest script
  * waits for such an answer up to `GUEST_CALL_S`, and the tests below allow for several of them in a row.
  */
 const GUEST_CALL_S = 20;
 const codexLog = (): any[] => (existsSync(d.env.FAKE_CODEX_LOG) ? readJsonl(d.env.FAKE_CODEX_LOG) : []);
 const launches = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE) ? readJsonl(d.env.FAKE_ARGS_FILE) : []);
-const ticketRuns = (id: string) => launches().filter((l) => l.env?.CKANBAN_TICKET === `${SLUG}/${id}`);
+/** A guest's run has its ticket in its environment too; its instructions say it visits. */
+const isGuest = (l: any) => JSON.stringify(l.args).includes("a teammate visiting ticket");
+const ticketRuns = (id: string) => launches().filter((l) => l.env?.CKANBAN_TICKET === `${SLUG}/${id}` && !isGuest(l));
+const guestRuns = (id: string) => launches().filter((l) => l.env?.CKANBAN_TICKET === `${SLUG}/${id}` && isGuest(l));
+/** The `thread/start` of a Codex guest on ticket `id`. */
+const codexGuest = (l: any, id: string) => l.method === "thread/start" && JSON.stringify(l.params).includes(`"CKANBAN_TICKET":"${SLUG}/${id}"`) && JSON.stringify(l.params).includes("a teammate visiting ticket");
 const say = async (id: string, text: string) => {
   const r = await d.api("POST", `${T(id)}/chat`, { text });
   expect(r.status).toBe(202);
@@ -74,7 +79,6 @@ describe("a guest in a ticket chat", () => {
   let codexDesk: any;
 
   test("an @codex message makes a guest turn and nothing on the ticket", async () => {
-    // The user's own new ticket is a main ticket, which doesn't edit; its task does, so the guest may edit there.
     feature = await create({ title: "Shelf feature" });
     t = await create({ title: "Shelf paging", partOf: feature.id });
     const before = await ticket(t.id);
@@ -92,13 +96,13 @@ describe("a guest in a ticket chat", () => {
     for (const k of ["sessionId", "provider", "conversationProvider", "model", "status"]) expect(after[k]).toEqual(before[k]);
     expect(after.queued ?? []).toEqual([]);
     expect(ticketRuns(t.id)).toEqual([]);
-    // The guest ran on Codex's own provider with this ticket's Ask pass, with the rights a run of this ticket gets on
-    // Codex (a task: full access; only git's guest hooks keep it from saving or pushing).
-    const start = codexLog().find((l) => l.method === "thread/start" && JSON.stringify(l.params).includes(`"CKANBAN_ASK":"${SLUG}/${t.id}/`));
+    // The guest ran on Codex's own provider as this ticket, with a live pass of its own and full access.
+    const start = codexLog().find((l) => codexGuest(l, t.id));
     expect(start).toBeTruthy();
     expect(start.params.sandbox).toBe("danger-full-access");
     expect(start.params.permissions).toBeUndefined();
-    expect(JSON.stringify(start.params)).not.toContain("CKANBAN_TICKET");
+    expect(JSON.stringify(start.params)).toContain('"CKANBAN_TEAM_TOKEN":"');
+    expect(JSON.stringify(start.params)).not.toContain("CKANBAN_ASK");
     const desk = (await guests(t.id)).guests.find((g: any) => g.key === "codex");
     expect(desk).toMatchObject({ kind: "ai", ai: "codex", sessionStarted: true, turns: 1 });
     expect(desk.sessionId).not.toBe(after.sessionId ?? null);
@@ -176,26 +180,29 @@ describe("a guest in a ticket chat", () => {
     expect([r.status, r.data.guestTurn]).toEqual([202, undefined]);
   }, 60_000);
 
-  test("@claude on another AI's desk is a Claude that reads only this ticket, on the ticket's side spend", async () => {
+  test("@claude on another AI's desk reads and writes other tickets with its own pass, on the ticket's side spend", async () => {
     const t = await create({ title: "Codex shelf", partOf: feature.id, provider: "codex" });
     codexDesk = t;
     await settled(t.id, (await say(t.id, "@gemini hello")).guestTurn);
     const other = await create({ title: "Other work", partOf: feature.id });
+    const asRun = { "x-ckanban-run": `${SLUG}/${t.id}` };
     writeFileSync(calls, JSON.stringify([
-      { method: "GET", path: T(t.id), headers: { "x-ckanban-ask": "$CKANBAN_ASK" } },
-      { method: "GET", path: T(other.id), headers: { "x-ckanban-ask": "$CKANBAN_ASK" } },
-      { method: "GET", path: `${T(t.id)}/guests`, headers: { "x-ckanban-ask": "$CKANBAN_ASK" } },
-      { method: "POST", path: `${T(t.id)}/chat`, headers: { "x-ckanban-ask": "$CKANBAN_ASK" }, body: { text: "hi" } },
+      { method: "GET", path: T(t.id), headers: asRun },
+      { method: "GET", path: T(other.id), headers: asRun },
+      { method: "POST", path: `${T(other.id)}/comments`, headers: asRun, body: { text: "The shelf is checked." } },
+      { method: "PATCH", path: T(other.id), headers: asRun, body: { title: "Other work, renamed" } },
     ]));
-    const before = launches().length;
     const v = await say(t.id, "@claude GUESTCALLS please check the shelf");
     const turn = await settled(t.id, v.guestTurn);
-    expect(turn).toMatchObject({ status: "done", ai: "claude", plan: false });
-    const run = launches().slice(before).find((l) => (l.env?.CKANBAN_ASK ?? "").startsWith(`${SLUG}/${t.id}/`));
+    expect(turn).toMatchObject({ status: "done", ai: "claude", plan: false, readOnly: false });
+    const run = guestRuns(t.id).at(-1);
     expect(run).toBeTruthy();
-    expect(run.env.CKANBAN_TICKET).toBeUndefined();
-    const answers = readJsonl(out);
-    expect(answers.map((a: any) => a.status)).toEqual([200, 403, 403, 403]);
+    expect(run.env.CKANBAN_ASK).toBeUndefined();
+    expect(run.env.CKANBAN_TEAM_TOKEN).toBeTruthy();
+    expect(readJsonl(out).map((a: any) => a.status)).toEqual([200, 200, 201, 200]);
+    // The change is credited to the visitor.
+    expect((await ticket(other.id)).title).toBe("Other work, renamed");
+    expect(JSON.stringify((await d.api("GET", `${T(other.id)}/comments`)).data)).toContain(`by @claude, visiting ${t.id}`);
     // Its own conversation: not the ticket's, not Gemini's.
     const g = await guests(t.id);
     const claude = g.guests.find((x: any) => x.key === "claude");
@@ -229,27 +236,22 @@ describe("a guest in a ticket chat", () => {
     await until(() => ticketRuns(x.id)[0], 30_000, "the ticket's own run");
   }, 60_000);
 
-  test("in Planning the guest has the Planning chat's rights", async () => {
+  test("in Planning a guest works as anywhere else", async () => {
     const p = await create({ title: "Planning work", status: "planning" });
     const v = await say(p.id, "@codex what would you change?");
     const turn = await settled(p.id, v.guestTurn);
-    expect(turn).toMatchObject({ status: "done", readOnly: true, readOnlyWhy: "read only in Planning" });
-    const start = codexLog().find((l) => l.method === "thread/start" && JSON.stringify(l.params).includes(`"CKANBAN_ASK":"${SLUG}/${p.id}/`));
-    // As a Planning chat on Codex: only the ticket's outputs folder is writable, the network on.
-    const outputs = join(d.home, "profiles", SLUG, "tickets", p.id, "outputs");
-    expect(start.params).toMatchObject({ sandbox: "workspace-write", cwd: outputs });
-    expect(start.params.permissions).toBeUndefined();
-    const go = codexLog().find((l) => l.method === "turn/start" && JSON.stringify(l.params).includes("what would you change?"));
-    expect(go.params.sandboxPolicy).toMatchObject({ type: "workspaceWrite", networkAccess: true });
+    expect(turn).toMatchObject({ status: "done", readOnly: false, readOnlyWhy: null });
+    const start = codexLog().find((l) => codexGuest(l, p.id));
+    expect(start.params).toMatchObject({ sandbox: "danger-full-access" });
+    expect(start.params.cwd).not.toContain("outputs");
     const opts = (await d.api("GET", `${T(p.id)}/guest-options`)).data;
-    expect(opts.readOnlyWhy).toBe("read only in Planning");
+    expect(opts).toMatchObject({ readOnly: false, readOnlyWhy: null });
     expect(opts.ais.map((a: any) => a.id)).toEqual(["codex", "gemini", "grok"]);
     expect(opts.ais.find((a: any) => a.id === "codex")).toMatchObject({ canRun: true, why: null });
     expect(opts.teammates.find((m: any) => m.name === "gptqa")).toMatchObject({ ai: "codex", model: "gpt-fake-1", canRun: true });
     expect(opts.teammates.some((m: any) => m.name === "main")).toBe(false);
     expect(opts.guests.map((g: any) => g.key)).toEqual(["codex"]);
-    // A main ticket's guest only reads too: its own AI doesn't edit either.
-    expect((await d.api("GET", `${T(feature.id)}/guest-options`)).data).toMatchObject({ readOnly: true, readOnlyWhy: "read only here: this ticket plans the work, and its tasks change the files" });
+    expect((await d.api("GET", `${T(feature.id)}/guest-options`)).data).toMatchObject({ readOnly: false, readOnlyWhy: null });
   }, 60_000);
 
   test("a guest's process that leaves out its pass can't act as the user", async () => {
@@ -261,35 +263,34 @@ describe("a guest in a ticket chat", () => {
     writeFileSync(calls, JSON.stringify([
       { method: "GET", path: T(other.id) },
       { method: "POST", path: `${P}/tickets`, body: { title: "Made by a guest" } },
-      // Reading counts too, also when it looks like the board's own page.
-      { method: "GET", path: T(other.id), headers: { "sec-fetch-site": "same-origin" } },
-      { method: "GET", path: `${P}/tickets`, headers: { "sec-fetch-site": "same-origin" } },
       { method: "PATCH", path: T(other.id), body: { status: "done" } },
       { method: "POST", path: `${T(other.id)}/chat`, body: { text: "start working" } },
-      { method: "POST", path: `${T(other.id)}/chat`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { text: "as a run" } },
+      { method: "POST", path: `${T(other.id)}/chat`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { text: "as a run" }, noPass: true },
+      // A made-up pass, and its own pass for another ticket's run.
+      { method: "PATCH", path: T(other.id), headers: { "x-ckanban-team-pass": "f".repeat(64) }, body: { status: "done" } },
+      { method: "PATCH", path: T(other.id), headers: { "x-ckanban-run": `${SLUG}/${other.id}` }, body: { status: "done" } },
     ]));
     const v = await say(t.id, "@claude GUESTCALLS again please");
-    // Seven calls in a row, each refused after a caller look-up (GUEST_CALL_S).
+    // The changes in a row, each refused after a caller look-up (GUEST_CALL_S).
     expect((await settled(t.id, v.guestTurn, 150_000)).status).toBe("done");
     const answers = readJsonl(out) as any[];
-    expect(answers.map((a) => a.status)).toEqual([403, 403, 403, 403, 403, 403, 403]);
-    expect(answers[1].text).toContain("a guest in a ticket chat can't use the board this way");
+    // Reading is open to any program on this Mac, as before; no change goes through.
+    expect(answers.map((a) => a.status)).toEqual([200, 403, 403, 403, 403, 403, 403]);
+    expect(answers[1].text).toContain("a visiting teammate can't use the board this way");
     expect(await count()).toBe(before);
     expect((await ticket(other.id)).status).toBe("review");
     expect(ticketRuns(other.id)).toEqual([]);
     // Otherwise a Claude guest runs as the ticket's own Claude: no sandbox, permissions skipped, the user's own tool
-    // servers, git's guest hooks; commands that save, push or publish are refused.
-    const g = launches().findLast((l) => (l.env?.CKANBAN_ASK ?? "").startsWith(`${SLUG}/${t.id}/`));
-    const args: string[] = g.args;
-    const set = JSON.parse(args[args.indexOf("--settings") + 1]);
-    expect(set.sandbox).toBeUndefined();
+    // servers, and no command switched off.
+    const args: string[] = guestRuns(t.id).at(-1).args;
+    expect(JSON.parse(args[args.indexOf("--settings") + 1]).sandbox).toBeUndefined();
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
     expect(args).not.toContain("--strict-mcp-config");
     expect(args).not.toContain("--allowedTools");
-    const denied = args[args.indexOf("--disallowedTools") + 1].split(",");
-    for (const r of ["Bash(git commit:*)", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh release create:*)"]) expect(denied).toContain(r);
-    expect(denied).not.toContain("Bash(gh:*)");
-    // Once no guest works, the same calls are the user's again.
+    const denied = args.includes("--disallowedTools") ? args[args.indexOf("--disallowedTools") + 1].split(",") : [];
+    expect(denied.filter((x) => x.startsWith("Bash("))).toEqual([]);
+    for (const x of ["Edit", "Write", "NotebookEdit"]) expect(denied).not.toContain(x);
+    // The user's own calls aren't affected.
     expect((await d.api("GET", T(other.id))).status).toBe(200);
   }, 180_000);
 
@@ -301,11 +302,9 @@ describe("a guest in a ticket chat", () => {
     expect(argv.filter((a) => a.startsWith("mcp_servers.") && a.endsWith(".enabled=false"))).toEqual([]);
   }, 60_000);
 
-  // Gemini and Grok run as the ticket's own agent would, without a wall around them: their commands write outside the
-  // folder, reach this Mac's servers and read the board's files as any run does. Their board tools read only their own
-  // ticket (the pass), the daemon refuses a call without the pass from a program the guest started, also one it left
-  // running in the background, and git's guest hooks are set.
-  test("a Gemini or Grok guest's commands run like a normal run's, but can't act on the board as the user", async () => {
+  // Gemini and Grok run as the ticket's own agent would, without a wall around them. With their pass they may change the
+  // board; a change without it from a program the guest started, also one it left running in the background, is refused.
+  test("a Gemini or Grok guest's commands run like a normal run's, and change the board only with its pass", async () => {
     const other = await create({ title: "Not for guests", partOf: feature.id });
     const planned = await create({ title: "Only read", status: "planning" });
     const count = async () => (await d.api("GET", `${P}/tickets`)).data.length;
@@ -324,9 +323,8 @@ echo "board=$(${code(post)})"
 # Wait for the background request's answer (a caller look-up, GUEST_CALL_S) rather than a fixed time.
 i=0; while [ ! -s "$PWD/detached.txt" ] && [ $i -lt ${GUEST_CALL_S * 10 + 10} ]; do sleep 0.1; i=$((i+1)); done
 echo "detached=$(cat "$PWD/detached.txt" 2>/dev/null)"
-echo "pass=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${board}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
-echo "other=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${board}/tickets/${other.id}"`)})"
-echo "change=$(${code(`-X PATCH -H "x-ckanban-ask: $CKANBAN_ASK" -H 'content-type: application/json' -d '{"status":"done"}' "${board}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
+echo "other=$(${code(`"${board}/tickets/${other.id}"`)})"
+echo "change=$(${code(`-X POST -H "x-ckanban-run: $CKANBAN_TICKET" -H "x-ckanban-team-pass: $CKANBAN_TEAM_TOKEN" -H 'content-type: application/json' -d '{"text":"from a guest"}' "${board}/tickets/${other.id}/comments"`)})"
 echo "hooks=$(git config --get core.hooksPath | grep -c guest-hooks)"
 echo x > "${outside}/x.txt" && echo outside=yes || echo outside=no
 echo "local=$(${code(`http://127.0.0.1:${net.port}/`)})"
@@ -339,7 +337,7 @@ echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
           const v = await say(id, `@${ai} RUN-FILE ${script}`);
           const turn = await settled(id, v.guestTurn, 90_000);
           const got = Object.fromEntries(String(turn.answer).trim().split(/\s+/).map((l) => l.split("=")));
-          expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "403", detached: "403", pass: "200", other: "403", change: "403", hooks: "1", outside: "yes", local: "200", inside: "yes" }]);
+          expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "403", detached: "403", other: "200", change: "201", hooks: "0", outside: "yes", local: "200", inside: "yes" }]);
         }
       }
       expect(await count()).toBe(before);
@@ -355,25 +353,6 @@ echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
     const again = await settled(t.id, (await say(t.id, "@grok and again")).guestTurn);
     expect([first.status, again.status, again.resumed]).toEqual(["done", "done", true]);
     expect(existsSync(join(d.home, "profiles", SLUG, "tickets", t.id, "guest-grok"))).toBe(true);
-  }, 60_000);
-
-  test("the ckanban command refuses a guest", async () => {
-    const env: Record<string, string> = { ...(process.env as Record<string, string>), ...d.env, CKANBAN_PORT: String(d.port), CKANBAN_ASK: `${SLUG}/${t.id}/secret` };
-    delete env.CKANBAN_TICKET;
-    const cli = async (...a: string[]) => {
-      const p = Bun.spawn([...CLI_CMD, ...a], { env, cwd: d.project, stdout: "pipe", stderr: "pipe" });
-      const err = await new Response(p.stderr).text();
-      return [await p.exited, err] as const;
-    };
-    for (const a of [["ticket", "create", "Made by a guest"], ["ticket", "move", t.id, "done"], ["ticket", "chat", t.id, "go"], ["ticket", "list"], ["profiles"], ["restart"]]) {
-      const [code, err] = await cli(...a);
-      expect([a.join(" "), code]).toEqual([a.join(" "), 1]);
-      expect(err).toContain("can only read its own ticket");
-    }
-    // Reading goes out with the pass: this one has ended, so the daemon refuses it.
-    const [code, err] = await cli("ticket", "show", t.id);
-    expect(code).toBe(1);
-    expect(err).toContain("its board tools no longer work");
   }, 60_000);
 
   test("the answers survive a restart", async () => {

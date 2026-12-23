@@ -1,7 +1,8 @@
 //! The huddle routes of board mode (`huddleApi` in `src/api/huddles.ts`): `/api/profiles/:p/huddles...`, with Bun's
 //! checks, answers and statuses. The sender of a message is never taken from the body: a request from a board run is
-//! that run's participant (its token for agents), anything else is the user (@you). Stop, resume, close and stopping
-//! one participant are the user's alone.
+//! that run's participant (its token for agents), anything else is the user (@you). Starting, stopping, resuming and
+//! closing a huddle are for the user and for every run or chat that works now (`rust/src/identify.rs`), also one that
+//! takes no part in the huddle; each such change is noted on the huddle's ticket and on the caller's.
 //!
 //! Auto huddles (`POST /huddles/auto`) and a participant's own session go to the `HuddleRunner` (R11c).
 //!
@@ -25,6 +26,8 @@ pub struct Req<'a> {
     /// The extra caller check of a user-only route: on the phone access port, whether the request really came through
     /// Tailscale from another device (`guard::phone_user`); None on the board's own port (the headers only, as before).
     pub user: Option<&'a (dyn Fn() -> bool + Sync)>,
+    /// The run or chat the caller was proven to be.
+    pub live: Option<crate::runloop::live_pass::Live>,
 }
 
 /// `/profiles/:p/tickets/:id/meeting/options`.
@@ -90,6 +93,12 @@ fn quotes_job(v: &Value, job: &str) -> bool {
         }),
         _ => false,
     }
+}
+
+/// The seat of a run or chat that takes no part in the huddle: it manages as the user may, under its own name.
+fn outsider(r: &Req) -> Obj {
+    let handle = r.live.as_ref().map(|l| if l.beside() { l.by().split_whitespace().nth(1).unwrap_or("").trim_start_matches('@').to_string() } else { l.id.clone() }).unwrap_or_default();
+    [("handle", Value::from(handle)), ("kind", "human".into()), ("outside", true.into())].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 fn no_token(p: &Obj) -> Value {
@@ -168,24 +177,47 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     let rest = &r.parts[3..];
     let m = r.method;
     let who = Caller { run: r.run.clone(), agent: r.agent.clone() };
-    let user_only = |what: &str| -> Result<(), Fail> {
-        if who.run.is_some() || who.agent.is_some() || r.user.is_some_and(|user| !user()) {
-            return Err(Fail::new(403, format!("only the user can {what}; ask them in the huddle (tag @you)")));
+    let named = who.run.is_some() || who.agent.is_some();
+    // The user, or a run or chat that works now.
+    let allowed = |what: &str| -> Result<(), Fail> {
+        if r.live.is_none() && (named || r.user.is_some_and(|user| !user())) {
+            return Err(Fail::new(403, format!("only the user, or a run or chat that works now, can {what}")));
         }
         Ok(())
     };
-    if rest.len() == 1 && rest[0] == "auto" && m == "POST" {
-        let run = who.run.clone().unwrap_or_default();
-        let mut it = run.split('/');
-        let (run_slug, ticket) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-        if who.run.is_none() || who.agent.is_some() || run_slug != slug || ticket.is_empty() {
-            return Err(Fail::new(403, "only a board run of the huddle's ticket can start a huddle from chat; propose a roster with propose_huddle instead"));
+    // Who did it, on the huddle's ticket and on the caller's own.
+    let noted = |host: &str, what: &str| {
+        let (Some(l), Some(tickets)) = (&r.live, hs.tickets()) else { return };
+        let by = crate::tickets::rights::Who { tickets: &tickets, hooks: tickets.hooks() }.by(l, slug);
+        tickets.note(slug, host, &format!("{what} {by}."));
+        if l.board != slug || l.id != host {
+            tickets.log_change(Some(l), &format!("{what} (ticket {host}, board {slug})"));
         }
+    };
+    // A huddle puts AIs to work on its ticket: a start like any other, through the same guard (never for the user).
+    let start = |host: &str, act: &mut dyn FnMut() -> Result<Obj, Fail>| -> Result<Obj, Fail> {
+        let (Some(live), Some(tickets)) = (&r.live, hs.tickets()) else { return act() };
+        if live.board == slug && live.id == host {
+            return act();
+        }
+        let who = crate::tickets::rights::Who { tickets: &tickets, hooks: tickets.hooks() };
+        let caller = crate::tickets::rights::Caller { live: Some(live), ..Default::default() };
+        // `act`'s own answer comes back as it was; the pair is only for the guard.
+        let mut failed = None;
+        who.starting(caller, slug, host, false, || act().map_err(|e| { let pair = (e.status, e.message.clone()); failed = Some(e); pair }))
+            .map_err(|(status, message)| failed.take().unwrap_or_else(|| Fail::new(status, message)))
+    };
+    if rest.len() == 1 && rest[0] == "auto" && m == "POST" {
+        let Some(live) = r.live.as_ref().filter(|l| l.proven()) else {
+            return Err(Fail::new(403, "only a run or chat that works now starts a huddle this way"));
+        };
         let b = body(r)?;
         let str_of = |k: &str| get(&b, k).and_then(Value::as_str).map(str::to_string);
         let template = [str_of("squad"), str_of("template")].into_iter().flatten().find(|v| !crate::prompts::js::trim(v).is_empty()).map(|v| crate::prompts::js::trim(&v).to_string());
+        let by = hs.tickets().map(|t| crate::tickets::rights::Who { tickets: &t, hooks: t.hooks() }.by(live, slug)).unwrap_or_else(|| live.by());
         let input = super::service::AutoInput {
             reason: str_of("reason").unwrap_or_default(),
+            by,
             trigger: str_of("trigger"),
             template,
             roster: get(&b, "roster").and_then(Value::as_array).cloned(),
@@ -196,7 +228,21 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
             topic: str_of("topic"),
             ais: ais.to_vec(),
         };
-        let (h, template) = hs.runner.read().clone().start_auto(hs, slug, ticket, &input)?;
+        let ticket = match str_of("ticketId").filter(|t| !t.trim().is_empty()).or_else(|| live.ticket().filter(|_| live.board == slug).map(str::to_string)) {
+            Some(t) => t,
+            None => return Err(Fail::new(400, "ticketId is required: the ticket the huddle works on")),
+        };
+        let mut template = None;
+        let h = start(&ticket, &mut || {
+            let (h, t) = hs.runner.read().clone().start_auto(hs, slug, &ticket, &input)?;
+            template = Some(t);
+            Ok(h)
+        })?;
+        if (live.board.as_str(), live.id.as_str()) != (slug, ticket.as_str())
+            && let Some(tickets) = hs.tickets()
+        {
+            tickets.log_change(Some(live), &format!("Started a huddle on {ticket} (board {slug})"));
+        }
         return Ok((201, json!({ "waiting": false, "template": template, "huddle": hs.view(slug, &h) })));
     }
     if rest.is_empty() {
@@ -205,7 +251,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
             return Ok((200, Value::Array(hs.list(slug, ticket.as_deref(), query(r.query, "open").as_deref() == Some("1"), query(r.query, "limit").and_then(|n| n.parse().ok())))));
         }
         if m == "POST" {
-            user_only("start a huddle (propose a roster with propose_huddle instead)")?;
+            allowed("start a huddle")?;
             let b = body(r)?;
             let ticket = match get(&b, "ticketId") {
                 None | Some(Value::Null) => String::new(),
@@ -229,16 +275,26 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
             // `question` is what the meeting should answer: the huddle's topic.
             let question = get(&b, "question").filter(|q| !q.is_null()).or(get(&b, "topic"));
             let origin = super::service::Origin { how: meeting_start(&b)?, ..Default::default() };
-            let h = hs.create_by(slug, &ticket, roster, max_p, max_c, squad.as_deref(), question, &origin, ais)?;
+            let h = start(&ticket, &mut || hs.create_by(slug, &ticket, roster.clone(), max_p, max_c, squad.as_deref(), question, &origin, ais))?;
+            noted(&ticket, "Huddle started");
             return Ok((201, hs.view(slug, &h)));
         }
         return Err(Fail::new(404, "not found"));
     }
-    let (h, me) = hs.identify(slug, &rest[0], &who)?;
+    let (h, me) = match hs.identify(slug, &rest[0], &who) {
+        // A run or chat that takes no part in this huddle reads and manages it by its own name, as the user would; it
+        // speaks there only once it was invited.
+        Err(e) if e.status == 403 && r.live.is_some() && rest[0] != "current" => (hs.get(slug, &rest[0])?, outsider(r)),
+        Ok(x) if !named && r.live.is_some() => (x.0, outsider(r)),
+        x => x?,
+    };
     let hid = s(&h, "id").to_string();
     let at = |i: usize| rest.get(i).map(String::as_str);
     let (action, handle, sub, part, part_id) = (at(1), at(2), at(3), at(4), at(5));
     let view = |hs: &Huddles| -> Result<Value, Fail> { Ok(hs.view(slug, &hs.get(slug, &hid)?)) };
+    if m == "POST" && s(&me, "kind") == "human" && me.contains_key("outside") && matches!(action, Some("messages" | "status" | "close-request" | "teammates" | "squads" | "findings" | "hand-ins")) && sub.is_none() || (m == "PUT" && me.contains_key("outside")) {
+        return Err(Fail::new(403, format!("you take no part in huddle {hid}: write to its ticket {} with chat_ticket, or invite your ticket first", s(&h, "hostTicket"))));
+    }
     let submission = || -> Result<Value, Fail> {
         let v = body(r)?;
         let job = s(&me, "prompt").trim();
@@ -308,12 +364,13 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
                 return Ok((200, view(hs)?));
             }
             if m == "POST" && sub == Some("stop") {
-                user_only("stop a participant")?;
+                allowed("stop a participant")?;
                 hs.stop_participant(slug, &hid, handle)?;
+                noted(s(&h, "hostTicket"), &format!("@{handle} stopped in the huddle"));
                 return Ok((200, view(hs)?));
             }
             if sub == Some("session") {
-                user_only("read a participant's session")?;
+                allowed("read a participant's session")?;
                 let runner = hs.runner.read().clone();
                 if m == "GET" && part.is_none() {
                     let q = super::service::SessionQuery { before: qnum(r.query, "before"), since: qnum(r.query, "since"), limit: qnum(r.query, "limit") };
@@ -330,15 +387,16 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
                 }
             }
             if m == "POST" && sub == Some("restart") {
-                user_only("restart a participant")?;
+                allowed("restart a participant")?;
                 hs.restart_participant(slug, &hid, handle)?;
+                noted(s(&h, "hostTicket"), &format!("@{handle} started again in the huddle"));
                 return Ok((200, view(hs)?));
             }
         }
     }
     if m == "POST" && handle.is_none() && matches!(action, Some("stop" | "resume" | "close" | "keep-open")) {
         let a = action.unwrap_or("");
-        user_only(&format!("{a} the huddle"))?;
+        allowed(&format!("{a} the huddle"))?;
         let out = match a {
             "stop" => hs.stop_all(slug, &hid)?,
             "resume" => {
@@ -352,10 +410,16 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
             "keep-open" => hs.keep_open(slug, &hid)?,
             _ => hs.close_by_user(slug, &hid)?,
         };
+        noted(s(&h, "hostTicket"), match a {
+            "stop" => "Huddle stopped",
+            "resume" => "Huddle resumed",
+            "keep-open" => "Huddle kept open",
+            _ => "Huddle closed",
+        });
         return Ok((200, hs.view(slug, &out)));
     }
     if m == "POST" && action == Some("seen") && handle.is_none() {
-        user_only("mark the huddle seen")?;
+        allowed("mark the huddle seen")?;
         let b = submission()?;
         let seq = number(get(&b, "seq")).or(Some(f64::NAN));
         let h = hs.mark_seen(slug, &hid, seq)?;
@@ -370,7 +434,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         return Ok((201, Value::Object(hs.propose_squad(slug, &hid, &me, &b)?)));
     }
     if m == "POST" && action == Some("generic-squad") && handle.is_none() {
-        user_only("make a squad from a huddle")?;
+        allowed("make a squad from a huddle")?;
         use crate::team::squad;
         let templates = hs.team.templates(slug);
         let template = templates.iter().find(|t| s(t,"name") == s(&h,"template"));
@@ -388,7 +452,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     if action == Some("learnings")
         && let Some(id) = handle
     {
-        user_only("save, edit or discard learnings")?;
+        allowed("save, edit or discard learnings")?;
         if m == "POST" && sub == Some("discard") {
             return Ok((200, hs.discard_learning(slug, &hid, id)?));
         }

@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { defaultId, fixtureBot } from "./huddle-bots";
 import { type Daemon, until } from "./daemon";
+import { notLive } from "./files";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { type Mcp, startMcp } from "./mcp";
 
@@ -106,8 +107,8 @@ describe("tools/list", () => {
   test("names, argument schemas and read-only hints match contracts/cli.md", async () => {
     const doc = docTools();
     const names = (r: any) => r.result.tools.map((t: any) => t.name);
-    // Only a reply in a board chat (its pass) has the tool that changes the memory.
-    expect(names(await outside.request("tools/list"))).toEqual(doc.map((t) => t.name).filter((n) => n !== "change_memory"));
+    // The same tools everywhere: the daemon checks who is calling, not the list.
+    expect(names(await outside.request("tools/list"))).toEqual(doc.map((t) => t.name));
     const chat = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/${host}`, CKANBAN_TEAM_TOKEN: "not-a-live-pass" } });
     const r = await chat.request("tools/list").finally(() => chat.close());
     const tools: any[] = r.result.tools;
@@ -208,7 +209,7 @@ describe("tickets group", () => {
     expect((await user.call("create_ticket", { title: "" })).text).toBe("title is required");
   });
 
-  test("update_ticket sets model and effort for the user's own AI, not from a board run", async () => {
+  test("update_ticket sets model and effort for the user's own AI, not from a run that ended", async () => {
     const id = await newTicket("Model pick");
     expect((await user.call("update_ticket", { id, model: "sonnet", effort: "low" })).isError).toBe(false);
     expect(await ticket(id)).toMatchObject({ model: "sonnet", effort: "low" });
@@ -294,7 +295,7 @@ describe("workflow group", () => {
 
     const plan = await user.call("plan_control", { id: top, action: "start" });
     expect(plan).toMatchObject({ isError: true, text: "can't start the plan: this ticket has no tool tickets to run" });
-    expect((await user.call("plan_control", { id: top, action: "pause" })).text).toBe("action must be start or resume");
+    expect((await user.call("plan_control", { id: top, action: "pause" })).text).toBe("this ticket has no plan");
   });
 
   test("follow_up, cancel_follow_up, notify_user and devices work on the run's own ticket", async () => {
@@ -345,7 +346,7 @@ describe("workflow group", () => {
     expect((await user.call("cancel_follow_up", { reason: "x" })).text).toBe("cancel_follow_up works inside a board run or ticket chat, on its own ticket");
     expect((await user.call("notify_user", { message: "x" })).text).toBe("notify_user works inside a board run or ticket chat, on its own ticket");
     const take = await user.call("take_devices", { names: ["contract-dev"] });
-    expect(take).toMatchObject({ isError: true, text: "take_devices works inside a board run or ticket chat, for its own ticket (not from a huddle)" });
+    expect(take).toMatchObject({ isError: true, text: "take_devices works inside a board run or ticket chat, for its own ticket" });
   });
 });
 
@@ -430,16 +431,13 @@ describe("family group", () => {
     expect((await run.call("merge_into_main")).text).toBe("only a tool ticket merges into its main ticket's copy");
   });
 
-  test("a board run can't change other tickets", async () => {
+  test("a run that isn't working can't change other tickets", async () => {
     const other = await newTicket("Not yours");
-    // delete_ticket is refused by the MCP server itself, before any HTTP.
-    const del = await run.call("delete_ticket", { id: other });
-    expect(del).toMatchObject({ isError: true, text: `changing the board is disabled inside a board run (CKANBAN_TICKET=${SLUG}/${host}), so runs can't create or start other runs. Reading tickets still works; ask the user to make this change on the board.` });
-    // create_ticket and comment_ticket are left to the daemon, which refuses a run that isn't working right now.
-    for (const [tool, args] of [["create_ticket", { title: "From a run" }], ["comment_ticket", { id: other, text: "x" }]] as const) {
+    // The daemon decides: `host` has no run now, so naming it proves nothing (a working one may: ai-rights.test.ts).
+    for (const [tool, args] of [["delete_ticket", { id: other }], ["create_ticket", { title: "From a run" }], ["comment_ticket", { id: other, text: "x" }]] as const) {
       const r = await run.call(tool, args);
       expect(r.isError).toBe(true);
-      expect(r.text).toStartWith("changing the board is disabled inside a board run that isn't working right now");
+      expect(r.text).toContain(notLive(host));
     }
     expect((await ticket(other)).title).toBe("Not yours");
     expect((await d.api("GET", `${P}/tickets/${other}/comments`)).data).toEqual([]);
@@ -541,7 +539,7 @@ describe("connections group", () => {
 });
 
 describe("huddles group", () => {
-  test("presets: list, save, delete; a run is told to propose instead", async () => {
+  test("presets: list, save, delete; not from a run that ended", async () => {
     const list = await user.call("list_huddle_presets");
     expect(list.text).toStartWith(`Teammates (huddle presets) on board ${SLUG}:`);
     expect(list.text).toContain('"roleId":"reviewer"');
@@ -554,7 +552,7 @@ describe("huddles group", () => {
     expect(JSON.stringify(presets)).toContain("Check the contract.");
 
     const inRun = await run.call("save_huddle_preset", { name: "run-role", prompt: "x" });
-    expect(inRun.text).toStartWith("Nothing was saved: inside a board or huddle run only the user saves teammates.");
+    expect(inRun.isError).toBe(true);
     expect(JSON.stringify((await d.api("GET", `${P}/huddle-presets`)).data)).not.toContain("run-role");
 
     expect((await user.call("delete_huddle_preset", { name: "contract-role" })).text).toBe('Deleted preset "contract-role".');
@@ -647,9 +645,9 @@ describe("huddles group", () => {
     expect((await user.call("huddle_read")).text).toBe("huddle is required outside a board run");
     expect((await run.call("huddle_read")).text).toBe(`ticket ${host} is in no open huddle`);
     const start = await user.call("start_huddle", { trigger: "security", reason: "r" });
-    expect(start.text).toStartWith("start_huddle requires a user request");
+    expect(start).toMatchObject({ isError: true, text: "ticket is required outside a ticket's run or chat: the ticket the huddle works on" });
     for (const trigger of ["asked", "important", "security", "data", "payments"]) {
-      expect((await run.call("start_huddle", { trigger, reason: "r" })).text).toContain("requires trigger user");
+      expect((await run.call("start_huddle", { trigger, reason: "r" })).text).toStartWith("trigger can only be user (or left out)");
     }
     expect((await user.call("propose_huddle", { template: "auto-review" })).text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
     expect((await user.call("propose_squad", { name: "pair", roster: [{ preset: "reviewer" }], why: "w" })).text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
@@ -699,14 +697,14 @@ describe("schedules group", () => {
     const made = ran.text.match(/created ticket (t_\d{8}_\w+)/)![1];
     expect((await ticket(made)).title).toStartWith("Nightly ");
 
-    // In a board run, delete_schedule only shows the user a card: nothing is deleted.
+    // From a ticket that isn't working now nothing is deleted.
     const asked = await run.call("delete_schedule", { id, reason: "not needed" });
-    expect(asked.text).toStartWith('Nothing is deleted yet: the board shows the user a card in this ticket\'s chat for schedule "Nightly" (Every day at 03:00)');
+    expect(asked).toMatchObject({ isError: true, text: notLive(host) });
     expect((await d.api("GET", `${P}/schedules`)).data.some((s: any) => s.id === id)).toBe(true);
     expect((await run.call("delete_schedule", { id: "nope" })).text).toBe(`no schedule nope on board ${SLUG}. Check list_schedules.`);
 
     const del = await user.call("delete_schedule", { id });
-    expect(del.text).toBe(`Deleted schedule ${id}.`);
+    expect(del.text).toBe(`Deleted schedule ${id} "Nightly" (Every day at 03:00). The tickets it created stay.`);
     expect((await d.api("GET", `${P}/schedules`)).data.some((s: any) => s.id === id)).toBe(false);
   });
 

@@ -63,7 +63,7 @@
     ]
   },
   {
-    "label": "huddle helper that can't edit, its board browser in place of Claude in Chrome",
+    "label": "huddle helper, its board browser in place of Claude in Chrome",
     "value": [
       "-p",
       "--input-format",
@@ -76,7 +76,7 @@
       "--permission-mode",
       "bypassPermissions",
       "--disallowedTools",
-      "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+      "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
       "--session-id",
       "s-helper",
       "--model",
@@ -134,7 +134,7 @@
       "--permission-mode",
       "bypassPermissions",
       "--disallowedTools",
-      "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+      "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
       "--resume",
       "s-chat",
       "--model",
@@ -164,7 +164,7 @@
       "--permission-mode",
       "bypassPermissions",
       "--disallowedTools",
-      "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+      "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
       "--model",
       "opus",
       "--effort",

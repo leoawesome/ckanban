@@ -5078,7 +5078,17 @@
    "expect": {
     "parsed": {
      "title": null,
-     "entries": [],
+     "entries": [
+      {
+       "uuid": "a2026-10-10T01:00:00Z",
+       "at": "2026-10-10T01:00:00Z",
+       "role": "assistant",
+       "kind": "tool",
+       "text": "mcp__ckanban__delete_schedule",
+       "toolUseId": "toolu_x",
+       "error": true
+      }
+     ],
      "artifacts": [],
      "lastMessage": null,
      "openQuestions": 0,
@@ -5113,23 +5123,16 @@
      "title": null,
      "entries": [
       {
-       "uuid": "toolu_s",
+       "uuid": "a2026-10-10T01:00:00Z",
        "at": "2026-10-10T01:00:00Z",
        "role": "assistant",
-       "kind": "text",
-       "text": "",
-       "scheduleDeletion": {
-        "id": "s1",
-        "reason": "replaced"
-       }
+       "kind": "tool",
+       "text": "mcp__ckanban__delete_schedule",
+       "toolUseId": "toolu_s"
       }
      ],
      "artifacts": [],
-     "lastMessage": {
-      "role": "assistant",
-      "text": "Asked to delete a schedule",
-      "at": "2026-10-10T01:00:00Z"
-     },
+     "lastMessage": null,
      "openQuestions": 0,
      "openForm": [],
      "pendingProposal": null,
@@ -5137,22 +5140,13 @@
      "pendingSquads": [],
      "pendingAutomations": [],
      "pendingKeys": [],
-     "pendingScheduleDeletes": [
-      {
-       "uuid": "toolu_s",
-       "id": "s1"
-      }
-     ],
+     "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
      "cache": null
     },
     "summary": {
      "title": null,
-     "lastMessage": {
-      "role": "assistant",
-      "text": "Asked to delete a schedule",
-      "at": "2026-10-10T01:00:00Z"
-     },
+     "lastMessage": null,
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
@@ -5160,12 +5154,6 @@
      "pendingTeammates": [],
      "pendingSquads": [],
      "pendingAutomations": [],
-     "pendingScheduleDeletes": [
-      {
-       "uuid": "toolu_s",
-       "id": "s1"
-      }
-     ],
      "cache": null
     }
    }
@@ -15082,6 +15070,15 @@
        }
       },
       {
+       "uuid": "a10:3",
+       "at": "2026-11-11T10:20:00.010Z",
+       "role": "assistant",
+       "kind": "tool",
+       "text": "mcp__ckanban__delete_schedule",
+       "toolUseId": "c4",
+       "error": true
+      },
+      {
        "uuid": "c5",
        "at": "2026-11-11T10:20:00.010Z",
        "role": "assistant",
@@ -15972,6 +15969,15 @@
         "text": "Tell me about deploys",
         "reason": "asked"
        }
+      },
+      {
+       "uuid": "a10:3",
+       "at": "2026-11-11T10:20:00.010Z",
+       "role": "assistant",
+       "kind": "tool",
+       "text": "mcp__ckanban__delete_schedule",
+       "toolUseId": "c4",
+       "error": true
       },
       {
        "uuid": "c5",

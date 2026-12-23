@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
+import { notLive } from "./files";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { Scripts, scriptDir } from "./runs";
 
@@ -149,7 +150,7 @@ describe("create, change, cancel", () => {
 
     const huddle = await d.api("POST", `${P}/jobs`, { name: "x", at: inAnHour(), action: ticketJob() }, { [HUDDLE]: "1", ...h });
     expect(huddle.status).toBe(403);
-    expect(huddle.data.error).toBe("huddle participants can't schedule or change jobs; ask @main");
+    expect(huddle.data.error).toBe(notLive(src.id));
     const gone = await d.api("POST", `${P}/jobs`, { name: "x", at: inAnHour(), action: ticketJob() }, { [RUN]: `${SLUG}/t_gone` });
     expect(gone.status).toBe(404);
     expect(gone.data.error).toBe("ticket t_gone not found");
@@ -403,12 +404,13 @@ describe("deleting the ticket that scheduled a job", () => {
     const jd = await jobOf(drop.id, "Dropped post");
     const mainRun = { [RUN]: `${SLUG}/${main.id}` };
 
-    // Another ticket's run may not delete it.
+    // Another ticket's run that ended may not delete it.
     const other = await newTicket("Bystander");
     expect((await d.api("DELETE", `${P}/tickets/${drop.id}`, { cancelJobs: true }, { [RUN]: `${SLUG}/${other.id}` })).status).toBe(403);
     expect((await getJob(jd.id)).state).toBe("scheduled");
 
-    const r = await d.api("DELETE", `${P}/tickets/${drop.id}`, { cancelJobs: true }, mainRun);
+    // `force`: a tool ticket that has started holds work, which an AI's first try only lists.
+    const r = await d.api("DELETE", `${P}/tickets/${drop.id}`, { cancelJobs: true, force: true }, mainRun);
     expect(r.status).toBe(200);
     expect(r.data.cancelledJobs.map((x: any) => x.id)).toEqual([jd.id]);
     const c = await getJob(jd.id);
@@ -419,7 +421,7 @@ describe("deleting the ticket that scheduled a job", () => {
 
     // Without cancelJobs the main run's delete keeps the job.
     const jk2 = await jobOf(keep.id, "Kept post 2");
-    expect((await d.api("DELETE", `${P}/tickets/${keep.id}`, undefined, mainRun)).status).toBe(204);
+    expect((await d.api("DELETE", `${P}/tickets/${keep.id}`, { force: true }, mainRun)).status).toBeLessThan(300);
     for (const j of [jk, jk2]) expect(await getJob(j.id)).toMatchObject({ state: "scheduled", sourceGone: true });
     release();
   }, 45_000);

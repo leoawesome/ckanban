@@ -233,8 +233,9 @@ export const hiddenCard = (t: BoardFlags | null | undefined): boolean =>
  */
 export const onBoard = (t: BoardFlags | null | undefined): boolean => !!t && (t.tool ? !!t.showOnBoard : !hiddenCard(t));
 
-/** A "with you" tool ticket: a step that needs the user live; it may ask and notify the user (in its main ticket's chat). */
-export const withYouTool = (t: { tool?: boolean; kind?: string | null } | null | undefined): boolean => !!t?.tool && t?.kind === "with_you";
+/** A tool ticket that talks to the user in its main ticket's chat: a "with you" step, or one that asked them something itself (askedUserAt). */
+export const withYouTool = (t: { tool?: boolean; kind?: string | null; askedUserAt?: string | null } | null | undefined): boolean =>
+  !!t?.tool && (t?.kind === "with_you" || !!t?.askedUserAt);
 
 /**
  * A ticket whose plan runs its tasks: a main ticket, or a tool ticket that groups others (the server's isManager in

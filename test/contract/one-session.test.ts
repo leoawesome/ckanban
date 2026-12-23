@@ -4,7 +4,8 @@
 //   continues the same session, in the same folder, with edit tools on and the one-session line in its prompt;
 // - Planning path: the chat can ask directly, or the user's start (status ready + oneSession) switches it before the first work run;
 // - a main ticket with a task is refused on both paths and stays a main ticket;
-// - a tool ticket's own run gets 409, another ticket's run or a huddle gets 403.
+// - a tool ticket's own run gets 409, a made-up huddle seat 403; another ticket's run may only start it that way (400
+//   without status ready).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,11 +21,11 @@ let root: string;
 const SLUG = "one";
 const T = `/api/profiles/${SLUG}/tickets`;
 const NOTE = "This ticket will run in one session without separate tasks.";
-const LINE = "This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
-// The split rule (agreed 22 Dec 2026): parallel work only as tasks, the rest in order in one session; extra agents only
-// search and read. Every rendered prompt that can lead to work carries it.
-const PARALLEL = "Parts of the work run at the same time only as tasks the user can follow, and only a main ticket creates them; a session doing the work itself does its parts one after the other.";
-const HELPERS = "Extra agents you start yourself (subagents, such as the Agent tool) only search and read: never use them to edit files, build or run tests.";
+const LINE = "This ticket now runs as one session: the earlier advice to hand larger work to tasks no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
+// The advice on splitting work (23 Dec 2026): parallel work preferably as tasks, the rest in order in one session; extra
+// agents may write code too, a task is easier to follow. Every rendered prompt that can lead to work carries it.
+const PARALLEL = "Prefer tasks for parts of the work that run at the same time; a session doing the work itself usually does its parts one after the other.";
+const HELPERS = "Extra agents you start yourself (subagents, such as the Agent tool) may search, write code, build and test. For writing code prefer a task ticket";
 const hasSplitRule = (text: string | null | undefined) => {
   expect(text).toContain(PARALLEL);
   expect(text).toContain(HELPERS);
@@ -76,9 +77,8 @@ describe("one session by default", () => {
     hasSplitRule(flag(first.args, "--append-system-prompt"));
     expect(first.prompt).toContain("only this ticket's id and oneSession: true");
     expect(first.prompt).not.toContain("hand this to one task");
-    // The main ticket's run couldn't edit; the run after the switch can.
-    expect(disallowed(first.args)).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
-    for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(disallowed(second.args)).not.toContain(tool);
+    // Both can edit files.
+    for (const r of [first, second]) for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(disallowed(r.args)).not.toContain(tool);
     // Same Claude session, same folder.
     expect(second.args).toContain("--resume");
     expect(sessionOf(second.args)).toBe(sessionOf(first.args));
@@ -173,7 +173,8 @@ describe("one session by default", () => {
     const [run] = s.runs("big");
     expect(flag(run.args, "--append-system-prompt")).not.toContain("Default to one session");
     expect(run.prompt).not.toContain("oneSession: true");
-    expect(disallowed(run.args)).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
+    // A main ticket's own run has its edit tools too (it's advised to give code to its tasks).
+    for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(disallowed(run.args)).not.toContain(tool);
     await Bun.sleep(500);
     expect((await view(d, SLUG, main.id)).main).toBe(true);
     expect(meta(main.id).main).toBe(true);
@@ -193,7 +194,7 @@ describe("one session by default", () => {
     const [own, another] = s.out("toolos");
     expect(own.status).toBe(409);
     expect(JSON.stringify(own.data)).toContain("not a main ticket");
-    expect(another.status).toBe(403);
+    expect(another.status).toBe(400);
     // A huddle participant, with or without a run header.
     const huddle = { "x-ckanban-huddle-agent": "qa" };
     expect((await d.api("PATCH", `${T}/${other.id}`, { oneSession: true }, huddle)).status).toBe(403);

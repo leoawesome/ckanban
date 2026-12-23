@@ -24,11 +24,7 @@ pub fn huddle(argv: &[String], c: &Client) -> R<()> {
         _ => return Err(usage.into()),
     };
     let body = raw.map(|v|serde_json::from_str::<Value>(v)).transpose().map_err(|e|e.to_string())?;
-    let mut headers = vec![];
-    for (key,header) in [(RUN_ENV,"x-ckanban-run"),("CKANBAN_HUDDLE_AGENT","x-ckanban-huddle-agent")] {
-        if let Some(v) = env(key) { headers.push((header,v)); }
-    }
-    out(&pretty(&c.req(method,&path,body.as_ref(),&headers,false)?));
+    out(&pretty(&c.req(method,&path,body.as_ref(),&[],false)?));
     Ok(())
 }
 
@@ -50,23 +46,14 @@ fn run_profile() -> Option<String> {
     env(RUN_ENV).and_then(|v| v.split('/').next().map(str::to_string)).filter(|s| !s.is_empty())
 }
 
-/// The Ask pass of a chat guest or an ask_ticket answer (`CKANBAN_ASK` = "<board>/<ticket>/<secret>"), sent with every
+/// The Ask pass of an ask_ticket answer (`CKANBAN_ASK` = "<board>/<ticket>/<secret>"), sent with every
 /// request (`http::Client`): the daemon lets it read that one ticket only.
 fn ask_pass() -> Option<String> {
     env(ckanban_board::runloop::ask::ASK_ENV).filter(|v| !v.is_empty())
 }
 
-/// What a chat guest hears from every command but `ticket show`.
-pub const GUEST_READS: &str = "a guest in a ticket chat can only read its own ticket (ckanban ticket show <id>); ask the user to make this change on the board.";
-
-fn assert_can_change() -> R<()> {
-    match env(RUN_ENV).filter(|v| !v.is_empty()) {
-        Some(v) => Err(format!(
-            "changing the board is disabled inside a board run ({RUN_ENV}={v}), so runs can't create or start other runs. Reading tickets still works; ask the user to make this change on the board."
-        )),
-        None => Ok(()),
-    }
-}
+/// What an ask_ticket answer hears from every command but `ticket show`: it only reads the ticket it is asked about.
+pub const ASK_READS: &str = "an ask_ticket answer can only read its own ticket (ckanban ticket show <id>).";
 
 fn need<'a>(v: Option<&'a str>, usage: &str) -> R<&'a str> {
     v.filter(|s| !s.is_empty()).ok_or_else(|| format!("usage: ckanban {usage}"))
@@ -284,10 +271,6 @@ fn t(slug: &str, id: Option<&str>) -> String {
     }
 }
 
-fn run_header() -> Vec<(&'static str, String)> {
-    env(RUN_ENV).filter(|v| !v.is_empty()).map(|v| vec![("x-ckanban-run", v)]).unwrap_or_default()
-}
-
 // --- commands ---------------------------------------------------------------------------------------------------
 
 pub fn profiles(argv: &[String], c: &Client) -> R<()> {
@@ -305,7 +288,7 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
     let json = p.on("json");
     let print = |data: &Value, text: String| out(&if json { pretty(data) } else { text });
     if ask_pass().is_some() && action != "show" {
-        return Err(GUEST_READS.into());
+        return Err(ASK_READS.into());
     }
     const KNOWN: [&str; 15] =
         ["routines", "bots", "list", "show", "create", "update", "move", "chat", "comment", "stop", "delete", "report-bug", "setup", "take-device", "release-device"];
@@ -319,8 +302,7 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             let names: Vec<String> = p.positional.iter().skip(1).filter(|s| !s.is_empty()).cloned().collect();
             return devices(action, &p, names, c);
         }
-        "bots" | "list" | "show" => {}
-        _ => assert_can_change()?,
+        _ => {}
     }
     let slug = board(c, &p, None)?;
 
@@ -513,7 +495,8 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
         }
         "delete" => {
             let tid = need(id, "ticket delete <id>")?;
-            c.req("DELETE", &t(&slug, Some(tid)), None, &[], false)?;
+            let force = p.on("force").then(|| json!({ "force": true }));
+            c.req("DELETE", &t(&slug, Some(tid)), force.as_ref(), &[], false)?;
             print(&json!({ "deleted": tid }), format!("Deleted {tid}."));
         }
         _ => unreachable!(),
@@ -529,16 +512,15 @@ fn devices(action: &str, p: &Parsed, names: Vec<String>, c: &Client) -> R<()> {
         return Err(format!("ckanban ticket {action} works inside a board run, for its own ticket"));
     }
     let path = format!("{}/devices", t(slug, Some(tid)));
-    let hdr = run_header();
     if action == "take-device" {
         if names.is_empty() {
             need(None, "ticket take-device <name> [<name>...]")?;
         }
-        let r = c.req("POST", &path, Some(&json!({ "action": "take", "names": names })), &hdr, true)?;
+        let r = c.req("POST", &path, Some(&json!({ "action": "take", "names": names })), &[], true)?;
         out(&if p.on("json") { pretty(&r) } else { text::device_take_text(&r) });
         return Ok(());
     }
-    let r = c.req("POST", &path, Some(&json!({ "action": "release", "names": names })), &hdr, false)?;
+    let r = c.req("POST", &path, Some(&json!({ "action": "release", "names": names })), &[], false)?;
     let released = r.get("released").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     out(&if p.on("json") {
         pretty(&r)
@@ -581,9 +563,9 @@ fn setup_with_progress(c: &Client, path: &str) -> R<Value> {
         }
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    let (port, path2, hdr) = (c.port, path.to_string(), run_header());
+    let (port, path2) = (c.port, path.to_string());
     std::thread::spawn(move || {
-        let _ = tx.send(Client { port }.req("POST", &path2, Some(&json!({})), &hdr, true));
+        let _ = tx.send(Client { port }.req("POST", &path2, Some(&json!({})), &[], true));
     });
     let tick = setup_tick();
     loop {
@@ -607,7 +589,7 @@ fn setup(p: &Parsed, target: Option<&str>, c: &Client) -> R<()> {
     let slug = board(c, p, explicit)?;
     let tid = need(Some(tid), "ticket setup [<board>/]<id>")?;
     let path = format!("{}/setup", t(&slug, Some(tid)));
-    let r = if p.on("json") { c.req("POST", &path, Some(&json!({})), &run_header(), true)? } else { setup_with_progress(c, &path)? };
+    let r = if p.on("json") { c.req("POST", &path, Some(&json!({})), &[], true)? } else { setup_with_progress(c, &path)? };
     out(&if p.on("json") { pretty(&r) } else { text::setup_text(&r) });
     if r.get("status").and_then(Value::as_str) == Some("ran") {
         let x = r.get("result").cloned().unwrap_or(Value::Null);

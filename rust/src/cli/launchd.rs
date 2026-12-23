@@ -482,7 +482,8 @@ pub fn ensure_watchdog_at_start() {
 /// now, or None when it can't be asked.
 pub(super) fn graceful_restart() -> Option<u32> {
     let port = board_port();
-    let headers = [("content-type".to_string(), "application/json".to_string())];
+    let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+    headers.extend(super::http::identity());
     let res = super::http::send(port, &format!("localhost:{port}"), "POST", "/api/restart", &headers, Some("{}".into()), Some(Duration::from_secs(5)))?;
     if !(200..300).contains(&res.status) {
         return None;

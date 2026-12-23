@@ -3183,12 +3183,7 @@
         }
       },
       "expect": {
-        "value": {
-          "scheduleDeletion": {
-            "id": "s_1",
-            "reason": "old"
-          }
-        }
+        "value": null
       }
     },
     {

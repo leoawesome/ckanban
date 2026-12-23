@@ -27,7 +27,7 @@
 // many assistant text events of about 1 KB each, for a long run log), files?: {rel: text}
 // (written in cwd), tryIt?: string (the result line's tryIt), ideas?: unknown[] (the result line's ideas), way?: string (the result line's way), shape?: object (the result line's shape), writes?: {rel: text} (as files, each also named in a Write tool call), sh?: string[] (each run with sh -c in cwd), outputs?: {rel: text} (in CKANBAN_OUTPUT_DIR),
 // tools?: [{name, input, error?}] (each emitted as a tool call and its result, an error result when error is set; nothing is run),
-// calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET, `{ticket}` standing for its id; each answer appended to
+// calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET and its live pass, `{ticket}` standing for its id; each answer appended to
 // <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends) }.
 // Side calls (`--output-format json`) never take a step. Every run that takes a step appends {name, cwd, ticket, args, prompt} to <dir>/<name>.runs.jsonl.
 // FAKE_CONTEXT_GATE=<path>: the board's check of how full a chat is (`-p /context`, started by itself after a run) waits
@@ -335,7 +335,8 @@ if (step) {
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       // Always a JSON body on writes, like the MCP tools (the board answers 415 without one).
-      headers: { "x-ckanban-run": process.env.CKANBAN_TICKET!, ...(c.method === "GET" ? {} : { "content-type": "application/json" }) },
+      // As the board's own tools send it: which run this is, and its live pass.
+      headers: { "x-ckanban-run": process.env.CKANBAN_TICKET!, "x-ckanban-team-pass": process.env.CKANBAN_TEAM_TOKEN ?? "", ...(c.method === "GET" ? {} : { "content-type": "application/json" }) },
       body: c.method === "GET" ? undefined : JSON.stringify(c.body ?? {}),
     }).catch((e) => new Response(JSON.stringify({ error: String(e) }), { status: 599 }));
     const text = await res.text();
@@ -437,16 +438,16 @@ if (process.env.FAKE_ASK_CONNECTION) {
 planTools();
 
 // Calls the board's API the way a run's shell could: no run header, at CKANBAN_PORT as the run got it. FAKE_CALLS_FILE
-// holds [{method, path, headers?, body?, waitFile?}] (waitFile: the call waits until that file exists; a header value "$CKANBAN_ASK" is this run's ask_ticket pass); each answer {method, path, status, text} is appended to FAKE_CALL_OUT (JSON lines).
+// holds [{method, path, headers?, body?, waitFile?}] (waitFile: the call waits until that file exists; a header value "$CKANBAN_ASK" is this run's ask_ticket pass; a call that names its run (x-ckanban-run) also sends the run's live pass, as the board's tools do, unless it has `noPass`); each answer {method, path, status, text} is appended to FAKE_CALL_OUT (JSON lines).
 if (mode === "call" && process.env.FAKE_CALLS_FILE && process.env.FAKE_CALL_OUT) {
   const { readFileSync } = await import("node:fs");
-  const calls: { method: string; path: string; headers?: Record<string, string>; body?: unknown; waitFile?: string }[] = JSON.parse(readFileSync(process.env.FAKE_CALLS_FILE, "utf8"));
+  const calls: { method: string; path: string; headers?: Record<string, string>; body?: unknown; waitFile?: string; noPass?: boolean }[] = JSON.parse(readFileSync(process.env.FAKE_CALLS_FILE, "utf8"));
   for (const c of calls) {
     if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       // A header value "$CKANBAN_ASK" stands for this run's ask_ticket pass.
-      headers: { ...(c.body === undefined ? {} : { "content-type": "application/json" }), ...Object.fromEntries(Object.entries(c.headers ?? {}).map(([k, v]) => [k, v === "$CKANBAN_ASK" ? process.env.CKANBAN_ASK ?? "" : v])) },
+      headers: { ...(c.body === undefined ? {} : { "content-type": "application/json" }), ...(c.headers?.["x-ckanban-run"] && !c.noPass ? { "x-ckanban-team-pass": process.env.CKANBAN_TEAM_TOKEN ?? "" } : {}), ...Object.fromEntries(Object.entries(c.headers ?? {}).map(([k, v]) => [k, v === "$CKANBAN_ASK" ? process.env.CKANBAN_ASK ?? "" : v])) },
       body: c.body === undefined ? undefined : JSON.stringify(c.body),
     }).catch((e) => new Response(String(e), { status: 599 }));
     appendFileSync(process.env.FAKE_CALL_OUT, JSON.stringify({ method: c.method, path: c.path, status: res.status, text: await res.text() }) + "\n");

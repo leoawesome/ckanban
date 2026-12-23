@@ -101,28 +101,13 @@ monitor mode), `Identity::quick_chat`, and `Identity::ask` (`CKANBAN_ASK=<board>
 reader of a non-Claude chat; its board tools list only search_chat, read_chat, get_ticket and get_family, and the
 daemon's gate, `runloop::ask::ask_gate`, lets a request with the pass only read that one ticket, while its run lives).
 
-`guest` (every chat guest, `guest.rs`; Leo, 2026-12-16): a guest is a full teammate and runs as its AI would run as
-the ticket's own AI. Its `RunSetup` is the ticket's own (`runloop::guest::guest_setup` over `run_setup`): the same
-limits by column (`planning` in Planning and Backlog, `no_edit` on a main ticket), the board's tool servers (the user's
-own load as in any run), the board's saved keys and settings, and each provider gives it the same rights, sandbox
-setting and network as that run (Claude: bypass permissions; Codex: its full-access or outputs sandbox; Gemini and
-Grok: the same `Rights`). Only board browsers and Claude in Chrome stay out (they wait in the board's line for a
-browser, which a guest's pass can't use). On top, two rules:
-
-- Never saves to version history and never pushes, on every AI: `guest::run_env` adds git settings from the
-  environment (`GIT_CONFIG_COUNT`: `core.hooksPath` = `<data folder>/guest-hooks`, whose `reference-transaction` hook
-  refuses a change to a branch, the stash or HEAD, and a tag unless a remote branch already has its commit, in any
-  repository that has a branch (so `git clone`, `git init` and `git fetch` work), and whose `pre-push`
-  hook refuses every push; `url.a-chat-guest-cant-push::.pushInsteadOf` sends every push address, `--no-verify`
-  included, to a transport git doesn't have). Claude also gets `guest::claude_denied` in `--disallowedTools`; Gemini's
-  permission asks are answered by `acp::rpc::answer_as` (`guest::refused_command`: git saves and pushes, git setting
-  switches, `git send-pack`, `gh pr create`, `gh pr merge`, `gh release create`), so a Gemini or Grok guest starts without the
-  skip-permissions switch and gets "allow once" answers; Grok asks only before edits, so for its commands the hooks
-  hold. Codex has the hooks only. `git -c core.hooksPath=...`, `GIT_CONFIG_COUNT=0` or a remote with its own `pushurl`
-  plus `--no-verify`, `git send-pack` on Codex and Grok, and a commit kept under `refs/remotes` slip past; the guest run's check of HEAD after its turn reports a save.
-- Its board tools touch only its own ticket: `Identity::ask` (the Ask pass, as ask_ticket's reader), the daemon
-  refusing a request without the pass from a program a guest started (`rust/src/guard.rs` `from_guest`), and the
-  `ckanban` command refusing a guest.
+A chat guest (`guest.rs`) is a full teammate and runs as its AI would run as the ticket's own AI (Leo, 2026-12-16 and
+2026-12-23). Its `RunSetup` is the ticket's own (`runloop::guest::guest_setup` over `run_setup`): the board's tool servers
+(the user's own load as in any run), the board's saved keys and settings, and the same rights, sandbox setting and network
+on every AI. Its `Identity` names the ticket it visits with a live pass of its own (`live_pass::Seat::Visitor`), so its
+board tools and the `ckanban` command do what the ticket's own run may, credited to the visitor; it may save to version
+history and push. Only board browsers and Claude in Chrome stay out (they wait in the board's line for a browser under
+the ticket's own run). What a guest usually leaves to the ticket's own AI is advice in its prompt.
 
 A Grok guest keeps its conversation in a Grok home of its own in its ticket's folder (`guest-grok`, about 15 MB, with
 the shared sign-in; `Dialect::guest_env`), so the user's Grok settings don't apply to it.

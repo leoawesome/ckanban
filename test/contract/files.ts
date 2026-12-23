@@ -42,3 +42,8 @@ export function filesUnder(dir: string): string[] {
     .filter((e) => e.isFile())
     .map((e) => relative(dir, join(e.parentPath ?? e.path, e.name)));
 }
+
+/** The 403 for a caller that names a run or huddle without being one that works now (contracts/api.md "Who is calling"). */
+export const notWorking = (what: string) => `${what} is for the user and for this board's runs and chats that are working right now; this caller isn't one of them`;
+/** The same, where the route names the run. */
+export const notLive = (id: string) => `${id} has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board`;

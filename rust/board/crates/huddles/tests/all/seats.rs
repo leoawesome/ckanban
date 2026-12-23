@@ -162,7 +162,7 @@ impl AiSource for SlowAis {
 fn call(hs: &Huddles, method: &str, path: &str, body: Value) -> (u16, Value) {
     let parts: Vec<String> = path.split('/').map(String::from).collect();
     let bytes = body.to_string().into_bytes();
-    let r = ckanban_board_huddles::huddles::routes::Req { method, parts: &parts, query: "", run: None, agent: None, source: Some("ui".into()), body: &bytes, user: None };
+    let r = ckanban_board_huddles::huddles::routes::Req { method, parts: &parts, query: "", run: None, agent: None, source: Some("ui".into()), body: &bytes, user: None, live: None };
     ckanban_board_huddles::huddles::routes::answer(hs, &r)
 }
 

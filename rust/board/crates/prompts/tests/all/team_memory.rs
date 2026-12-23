@@ -42,12 +42,12 @@ impl World {
     fn facts(&self, scope: Scope) -> Vec<facts::Fact> {
         facts::read(&facts::file(&self.dir, "b", scope)).unwrap()
     }
-    /// `chat`: None is the page, Some(None) a run nobody talks to, Some(Some(ticket)) a reply to what the user typed.
+    /// `chat`: None is the page, Some(None) a quick chat, Some(Some(ticket)) a ticket's run or chat.
     fn call_as(&self, method: &str, path: &str, body: Value, chat: Option<Option<&str>>) -> (u16, Value) {
         let parts: Vec<String> = format!("profiles/b/memory{path}").split('/').map(String::from).collect();
         assert!(routes::claims(method, &parts));
         let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
-        let a = routes::answer(&self.team, &routes::Call { method, parts: &parts, scope: None, from_run: chat.is_some(), by_ai: chat.is_some(), chat: chat.flatten().map(String::from), body: &body });
+        let a = routes::answer(&self.team, &routes::Call { method, parts: &parts, scope: None, by_ai: chat.is_some(), ticket: chat.flatten().map(String::from), body: &body });
         (a.status, a.value)
     }
     fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -210,12 +210,9 @@ fn the_memory_routes_list_add_edit_and_forget_rules() {
     assert_eq!((&last["id"], &last["old"], &last["by"], &last["slug"]), (&gone["changeId"], &json!(["Better words"]), &json!("you"), &json!("b")));
     assert_eq!(last["edits"][0]["before"], json!(before));
 
-    // Refusals: a run nobody talks to, bad input, a name that walks out.
+    // Refusals: bad input, a name that walks out.
     let id = w.call("GET", "", Value::Null).1["rules"][0]["id"].as_str().unwrap().to_string();
     let as_is = w.get(RULES);
-    for (m, p, b) in [("POST", String::new(), json!({ "text": "x" })), ("PUT", format!("/{id}"), json!({ "text": "x" })), ("DELETE", format!("/{id}"), Value::Null)] {
-        assert_eq!(w.call_as(m, &p, b, Some(None)).0, 403, "{m} {p}");
-    }
     assert_eq!(w.call_as("GET", "", Value::Null, Some(None)).0, 200);
     for b in [json!({}), json!({ "text": " " }), json!({ "text": 3 }), json!({ "text": "a".repeat(201) }), json!({ "text": "x", "scope": "everywhere" }), json!({ "text": "x", "scope": 3 }), json!({ "text": "x", "kind": "note" }), json!({ "text": "a".repeat(4001), "kind": "fact" })] {
         assert_eq!(w.call("POST", "", b.clone()).0, 400, "{b}");
@@ -224,7 +221,7 @@ fn the_memory_routes_list_add_edit_and_forget_rules() {
     assert_eq!(w.call("PUT", &format!("/{id}"), json!({})).0, 400);
     for p in ["..", "../../learned-rules.md", "Bad Name", ""] {
         let parts: Vec<String> = ["profiles", "b", "memory", p].map(String::from).to_vec();
-        let a = routes::answer(&w.team, &routes::Call { method: "GET", parts: &parts, scope: None, from_run: false, by_ai: false, chat: None, body: b"" });
+        let a = routes::answer(&w.team, &routes::Call { method: "GET", parts: &parts, scope: None, by_ai: false, ticket: None, body: b"" });
         assert_eq!(a.status, 404, "{p}");
     }
     assert_eq!(w.call("PATCH", "", json!({})).0, 404);

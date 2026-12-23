@@ -64,7 +64,7 @@ pub fn mcp_config(tools: &BoardTools) -> String {
     js::stringify(&json!({ "mcpServers": m }))
 }
 
-/// `chatArgs`: a run's flags. Its own limits first (Planning, no edits, no commands), then the claude.ai connectors
+/// `chatArgs`: a run's flags. Its own limits first (a run that only reads), then the claude.ai connectors
 /// the board turned off, then a narrowed run's (ask_ticket's chat reader).
 pub fn launch_options(s: &RunSetup) -> (Vec<String>, BTreeMap<String, String>) {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
@@ -74,20 +74,9 @@ pub fn launch_options(s: &RunSetup) -> (Vec<String>, BTreeMap<String, String>) {
 
 fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) -> Vec<String> {
     let mut disallowed = Vec::new();
-    if s.planning {
-        disallowed.extend(runner::planning_disallowed_tools());
-    }
-    if s.no_edit {
-        disallowed.extend(NO_EDIT_TOOLS.split(',').map(str::to_string));
-    }
     if s.no_commands {
+        disallowed.extend(NO_EDIT_TOOLS.split(',').map(str::to_string));
         disallowed.push("Bash".into());
-    }
-    // A chat guest runs as the ticket's own Claude would, but never saves to version history, pushes or publishes
-    // with `gh`. Prefix rules are one layer, not a wall (`sh -c`, a script file): the git hooks of `guest::run_env`
-    // and the guest run's own check after its turn are the others.
-    if s.guest {
-        disallowed.extend(super::guest::claude_denied());
     }
     disallowed.extend(denied);
     for t in &s.hide_tools {
@@ -137,9 +126,8 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
 
 /// `chatEnv`: a run's environment added to the daemon's: the saved keys, the connectors switch, then its
 /// identity (the board's variables win). The artifacts switch is added by `start` only (the context check has none).
-/// A chat guest gets git's guest hooks on top (`guest::run_env`).
 fn run_env(s: &RunSetup, switches: BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let mut env = super::guest::run_env(s);
+    let mut env = s.env.clone();
     env.extend(switches);
     for (k, v) in s.identity.vars() {
         env.insert(k.into(), v);
@@ -232,7 +220,6 @@ impl Provider for ClaudeProvider {
         let mut o = RunOptions::new(self.bin.clone(), setup.cwd.clone(), args, watch.on_event);
         o.input = setup.prompt.clone();
         o.input_local = setup.prompt_is_command;
-        o.planning = setup.planning;
         o.env = env;
         runner::artifact_env(&mut o.env, setup.features.artifacts);
         o.idle_ms = setup.keep_open_ms;
@@ -337,7 +324,7 @@ mod tests {
     fn setup() -> RunSetup {
         RunSetup {
             conversation: Some(Conversation::Resume("s1".into())),
-            no_edit: true,
+            no_commands: true,
             tools: Some(BoardTools { servers: serde_json::Map::from_iter([("ckanban".to_string(), json!({ "command": "x" })), ("b".to_string(), json!({ "command": "b" }))]), ckanban: vec!["/bin/ck".into(), "mcp".into()] }),
             identity: crate::provider::Identity { ticket: Some("b/t_1".into()), output_dir: Some("/o".into()), ..Default::default() },
             env: BTreeMap::from([("CKANBAN_TICKET".to_string(), "old".to_string()), ("KEY".to_string(), "v".to_string())]),
@@ -386,7 +373,7 @@ mod tests {
     fn a_ticket_runs_flags_and_environment() {
         let a = launch_options(&setup()).0;
         assert_eq!(&a[12..14], ["--resume", "s1"]);
-        assert!(a[11].starts_with("Edit,Write,NotebookEdit,Workflow"));
+        assert!(a[11].starts_with("Edit,Write,NotebookEdit,Bash,Workflow"));
         let i = a.iter().position(|x| x == "--mcp-config").unwrap();
         assert_eq!(a[i + 1], r#"{"mcpServers":{"b":{"command":"b"},"ckanban":{"command":"/bin/ck","args":["mcp"]}}}"#);
         assert!(a.contains(&"--chrome".to_string()));
@@ -425,38 +412,18 @@ mod tests {
         assert_eq!(model(Conversation::New("s1".into()), None), None);
     }
 
+    /// A run edits files and runs every command, git's too; a visiting teammate's launch is the same (Leo, 2026-12-23).
     #[test]
-    fn a_guest_never_saves_pushes_or_publishes() {
-        let s = RunSetup { no_edit: false, guest: true, ..setup() };
-        let a = launch_options(&s).0;
-        let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
-        let denied: Vec<&str> = a[i + 1].split(',').collect();
-        for r in ["Bash(git commit:*)", "Bash(git push:*)", "Bash(git -c:*)", "Bash(gh pr create:*)", "Bash(git branch:*)", "Bash(git stash:*)"] {
-            assert!(denied.contains(&r), "{r} in {denied:?}");
+    fn only_a_reading_run_has_its_edits_and_commands_off() {
+        let run = RunSetup { no_commands: false, ..setup() };
+        let (args, env) = launch_options(&run);
+        let off = |a: &[String]| a[a.iter().position(|x| x == "--disallowedTools").unwrap() + 1].clone();
+        for t in off(&args).split(',') {
+            assert!(!["Edit", "Write", "NotebookEdit", "Bash"].contains(&t) && !t.contains("git") && !t.starts_with("mcp__ckanban"), "{t}");
         }
-        assert!(!denied.contains(&"Edit") && !denied.contains(&"Write") && !denied.contains(&"Bash"), "{denied:?}");
-        // Not a guest: none of it.
-        let a = launch_options(&RunSetup { no_edit: false, ..setup() }).0;
-        assert!(!a.iter().any(|x| x.contains("git commit")));
-    }
-
-    /// Leo, 2026-12-16: a chat guest runs as the ticket's own AI would on Claude: no sandbox, the same permission mode,
-    /// tool servers (the user's own too) and settings; only the commands that save, push or publish are refused.
-    #[test]
-    fn a_guest_runs_like_a_normal_run_of_its_ticket() {
-        for normal in [RunSetup { no_edit: false, ..setup() }, RunSetup { no_edit: false, planning: true, ..setup() }, setup()] {
-            let n = launch_options(&normal).0;
-            let g = launch_options(&RunSetup { guest: true, ..normal.clone() }).0;
-            let after = |a: &[String], f: &str| a.iter().position(|x| x == f).map(|i| a[i + 1].clone());
-            for f in ["--permission-mode", "--settings", "--allowedTools", "--mcp-config", "--model"] {
-                assert_eq!(after(&g, f), after(&n, f), "{f}");
-            }
-            assert_eq!(g.contains(&"--strict-mcp-config".to_string()), n.contains(&"--strict-mcp-config".to_string()));
-            let denied = after(&g, "--disallowedTools").unwrap();
-            for r in after(&n, "--disallowedTools").unwrap().split(',') {
-                assert!(denied.split(',').any(|d| d == r), "{r}");
-            }
-        }
+        let guest = launch_options(&RunSetup { guest: true, ..run });
+        assert_eq!((guest.0, &guest.1), (args, &env));
+        assert!(!env.contains_key("GIT_CONFIG_COUNT"));
     }
 
     #[test]

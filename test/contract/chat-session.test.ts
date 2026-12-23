@@ -211,9 +211,9 @@ describe("rewind and fork", () => {
     const t = await twoTurns("Rewound");
     const all = await conversation(t.id);
     const second = all.entries.find((e: any) => e.role === "user" && e.text === "second");
-    // Refused to a run, even the GETs (a quirk); unknown uuids answer 404.
+    // A ticket that isn't working gets no preview of a rewind (a quirk); unknown uuids answer 404.
     expect((await d.api("GET", tp(t.id, `/rewind?uuid=${second.uuid}`), undefined, RUN(t.id))).status).toBe(403);
-    expect((await d.api("GET", tp(t.id, "/rewind-undo"), undefined, RUN(t.id))).status).toBe(403);
+    expect((await d.api("GET", tp(t.id, "/rewind-undo"), undefined, RUN(t.id))).status).toBe(200);
     expect((await d.api("GET", tp(t.id, "/rewind?uuid=nope"))).status).toBe(404);
     const preview = await d.api("GET", tp(t.id, `/rewind?uuid=${second.uuid}`));
     expect(preview.status).toBe(200);
@@ -244,7 +244,7 @@ describe("rewind and fork", () => {
     const undoable = (await d.api("GET", tp(t.id, "/rewind-undo"))).data;
     expect(undoable).toMatchObject({ available: true, blocked: null });
 
-    // Undo is user only.
+    // Undo: the user or a working run, not a program that is neither.
     expect((await d.api("POST", tp(t.id, "/rewind-undo"), {})).status).toBe(403);
     const u = await phone(d, "POST", tp(t.id, "/rewind-undo"), {});
     expect(u.status).toBe(200);

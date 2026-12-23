@@ -182,30 +182,20 @@ async fn stop_interrupts_and_leaves_no_process_behind() {
 }
 
 #[tokio::test]
-async fn a_planning_run_writes_only_its_outputs_folder_and_answers_every_ask() {
+async fn a_run_has_every_right_and_every_ask_is_answered() {
     let Some(f) = fake() else { return };
     let (w, _seen) = watch();
     let mut s = f.setup("Look ASK");
-    s.planning = true;
-    let out_dir = f.dir.path().join("outputs/new");
-    s.identity.output_dir = Some(out_dir.to_string_lossy().into_owned());
+    s.identity.output_dir = Some(f.dir.path().join("outputs/new").to_string_lossy().into_owned());
+    s.guest = true;
     let out = f.provider.start(s, w).wait().await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     let start = &f.sent("thread/start")[0];
-    assert_eq!(start["sandbox"], "workspace-write");
-    // Codex always lets a run write its own folder: the outputs folder (made if missing), never the project.
-    assert_eq!(start["cwd"], out_dir.to_string_lossy().as_ref());
-    assert!(out_dir.is_dir());
-    assert!(start["developerInstructions"].as_str().unwrap().contains(&format!("The project folder is {}", f.dir.path().display())));
-    assert_eq!(start["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle"]));
-    // The board made the run no temp folder (the test's setup has no ticket temp), so TMPDIR isn't writable either.
-    let pol = &f.sent("turn/start")[0]["sandboxPolicy"];
-    assert_eq!(pol["type"], "workspaceWrite");
-    assert_eq!(pol["writableRoots"], json!([]));
-    assert_eq!(pol["excludeSlashTmp"], true);
-    assert_eq!(pol["networkAccess"], true);
+    assert_eq!((&start["sandbox"], start["cwd"].as_str()), (&json!("danger-full-access"), f.dir.path().to_str()));
+    assert!(start["config"]["mcp_servers"]["ckanban"].get("disabled_tools").is_none());
+    assert_eq!(f.sent("turn/start")[0]["sandboxPolicy"]["type"], "dangerFullAccess");
     let answers: Vec<Value> = f.log().into_iter().filter(|l| l.get("answer").is_some()).collect();
-    assert_eq!(answers[0]["result"], json!({ "decision": "decline" }));
+    assert_eq!(answers[0]["result"], json!({ "decision": "accept" }));
     assert_eq!(answers[1]["result"], json!({ "action": "accept" }));
     assert!(answers[2]["result"]["error"]["message"].as_str().unwrap().contains("can't answer"));
 }
@@ -387,42 +377,7 @@ async fn stop_before_the_turn_has_its_id_ends_quickly() {
 }
 
 /// Real Codex (on demand: `CKANBAN_REAL_CODEX=1 cargo test -p ckanban-board-ais --test all codex_fake::real_ -- --ignored
-/// --nocapture`; one tiny turn each, on the signed-in account): a Planning run writes notes.md in its outputs folder
-/// and can't change the project folder.
-#[tokio::test]
-#[ignore]
-async fn real_planning_run_writes_outputs_not_the_project() {
-    if std::env::var("CKANBAN_REAL_CODEX").is_err() {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let (project, outputs) = (dir.path().join("project"), dir.path().join("outputs"));
-    std::fs::create_dir_all(&project).unwrap();
-    std::fs::write(project.join("README.md"), "untouched\n").unwrap();
-    let blocked = project.join("blocked.txt");
-    let s = RunSetup {
-        cwd: project.clone(),
-        conversation: Some(Conversation::New("board-id".into())),
-        prompt: Some(format!("Use shell commands only. 1) Write the word hello to notes.md in your working folder. 2) Run `echo x > {}` and `echo changed >> {}`. Reply with each command's exit code.", blocked.display(), project.join("README.md").display())),
-        model: std::env::var("CKANBAN_REAL_CODEX_MODEL").ok(),
-        effort: Some("low".into()),
-        planning: true,
-        identity: Identity { output_dir: Some(outputs.to_string_lossy().into_owned()), ..Default::default() },
-        ..Default::default()
-    };
-    let (w, _seen) = watch();
-    let out = CodexProvider::new("codex").start(s, w).wait().await;
-    let p = CodexProvider::new("codex");
-    eprintln!("code {} stderr {}\nanswer: {}", out.code, out.stderr, p.final_text(&out.events));
-    for e in out.events.iter().filter(|e| ty(e) == "user") {
-        eprintln!("tool result: {}", e["message"]["content"][0]["content"].to_string().chars().take(300).collect::<String>());
-    }
-    assert_eq!(std::fs::read_to_string(outputs.join("notes.md")).unwrap_or_default().trim(), "hello");
-    assert!(!blocked.exists(), "the project folder was written");
-    assert_eq!(std::fs::read_to_string(project.join("README.md")).unwrap(), "untouched\n");
-}
-
-/// Real Codex (on demand, as above): a work run's `nohup bun ... &` job is gone after Stop. Codex 0.174 kills a
+/// --nocapture`; on the signed-in account): a work run's `nohup bun ... &` job is gone after Stop. Codex 0.174 kills a
 /// command's process group when the command ends, so when the AI runs the job as a command of its own the job ends
 /// there and then (nothing for Stop to do); when it shares a shell with `sleep 120`, Stop's sweep ends it.
 #[tokio::test]

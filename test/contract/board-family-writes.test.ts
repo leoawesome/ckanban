@@ -111,7 +111,7 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   want(await call("family view", "GET", `${T(top.id)}/family-view`), 200, "family view");
 
   // Landing rules without a run: who may call, a main ticket only, a summary; a plain folder only records it.
-  want(await call("merge from the user", "POST", `${T(a.id)}/merge-into-main`, {}), 403, "merge user");
+  want(await call("merge from the user", "POST", `${T(a.id)}/merge-into-main`, {}), 409, "merge user");
   want(await call("merge from a huddle", "POST", `${T(a.id)}/merge-into-main`, {}, { "x-ckanban-run": `${SLUG}/${a.id}`, "x-ckanban-huddle-agent": "qa" }), 403, "merge huddle");
   want(await call("merge not a tool", "POST", `${T(a.id)}/merge-into-main`, {}, { "x-ckanban-run": `${SLUG}/${a.id}` }), 409, "merge not tool");
   want(await call("land another run", "POST", `${T(top.id)}/land`, { summary: "x" }, { "x-ckanban-run": `${SLUG}/${a.id}` }), 403, "land other");

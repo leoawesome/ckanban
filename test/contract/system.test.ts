@@ -170,7 +170,7 @@ test("from the phone: refused while phone access is off, answered with the liste
     expect((await phone(d, "POST", `/api/profiles/${SLUG}/find-links`, {}, { "x-ckanban-run": `${SLUG}/t_x` })).status).toBe(403);
     const bare = await phone(d, "POST", `/api/profiles/${SLUG}/find-links`, {}, { origin: "" });
     expect(bare.status).toBe(403);
-    expect(bare.data.error).toMatch(/for the user only/);
+    expect(bare.data.error).toMatch(/^Finding links is for the user in the board, and for a run or chat that works now: this caller is neither/);
     // The same from this Mac with no browser behind it: refused by the user check.
     expect((await d.api("POST", `/api/profiles/${SLUG}/find-links`, {}, { origin: d.url })).status).toBe(403);
     // The terminal's WebSocket from the phone needs the tailnet page as its Origin (isAllowedSocket).

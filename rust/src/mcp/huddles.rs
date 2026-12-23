@@ -239,7 +239,23 @@ async fn huddle_status(a: &Value, cx: &Ctx) -> R<String> {
 
 async fn huddle_close(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    let hid = huddle_id(a, cx)?;
+    let mut hid = huddle_id(a, cx)?;
+    let action = opt_str(a, "action").unwrap_or("ask");
+    if action != "ask" {
+        let done = match action {
+            "close" => "Closed",
+            "stop" => "Stopped everyone in",
+            "resume" => "Resumed",
+            "keep_open" => "Kept open",
+            _ => return err("action must be ask, close, stop, resume or keep_open"),
+        };
+        if hid == "current" {
+            let page = cx.client.huddle_read(&slug, &hid, None, Some(1), &cx.caller()).await?;
+            hid = get(&page, "huddle").map(|h| sh(h, "id")).unwrap_or(hid);
+        }
+        cx.client.huddle_control(&slug, &hid, &action.replace('_', "-"), &cx.caller()).await?;
+        return Ok(format!("{done} huddle {hid}."));
+    }
     let h = cx.client.huddle_close_request(&slug, &hid, req_str(a, "reason")?, &cx.caller()).await?;
     if s(&h, "status") == Some("closed") {
         return Ok("Closed the huddle.".into());
@@ -247,7 +263,7 @@ async fn huddle_close(a: &Value, cx: &Ctx) -> R<String> {
     if h.get("closeRequest").and_then(|c| c.get("closeAt")).is_some_and(|v| !v.is_null()) {
         return Ok("Asked to close the huddle. It closes by itself in a few minutes once nothing waits for the user (a hand-in, an open finding, a learning to review, an unread message for them), unless the user keeps it open; they can also close it now.".into());
     }
-    Ok("Asked the user to close the huddle. Only they close it; until then the huddle stays open.".into())
+    Ok("Asked the user to close the huddle. It stays open until they do, or until huddle_close with action close.".into())
 }
 
 async fn huddle_read(a: &Value, cx: &Ctx) -> R<String> {
@@ -372,13 +388,14 @@ fn preset_name(s: &str) -> String {
 const OPEN_SHOWN: usize = 40;
 
 async fn delete_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
-    if floating_chat(cx) {
-        return Ok(TEAM_TAB_INSTEAD.replace("{what}", "deleted"));
-    }
     let slug = cx.slug(a).await?;
     let name = js::trim(req_str(a, "name")?).to_string();
     let scope = s(a, "scope").filter(|x| *x == "global" || *x == "board");
     let caller = cx.caller();
+    if js::is_true(a, "squad") {
+        cx.client.delete_squad(&slug, &name, scope, &caller).await?;
+        return Ok(format!("Deleted squad \"{name}\"."));
+    }
     let (takers, default) = (get(a, "takers").filter(|t| t.as_object().is_some_and(|t| !t.is_empty())), opt_str(a, "default"));
     if takers.is_none() && default.is_none() {
         let r = match cx.client.delete_huddle_preset(&slug, &name, &caller, scope).await {
@@ -409,10 +426,6 @@ async fn delete_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
 /// A deletion turned down: the reason, and who could take each job and desk that `given` names nobody for.
 async fn still_open(cx: &Ctx, slug: &str, name: &str, scope: Option<&str>, given: Option<&Value>, e: super::client::Fail) -> R<String> {
     let caller = cx.caller();
-    // A run isn't asked to name anyone: it can't delete at all.
-    if caller.run.is_some() || caller.agent.is_some() {
-        return Err(e);
-    }
     let Ok(h) = cx.client.teammate_handover(slug, name, scope, &caller).await else { return Err(e) };
     let super::client::Fail::Msg(why) = &e;
     let mut lines: Vec<String> = Vec::new();
@@ -433,7 +446,7 @@ async fn still_open(cx: &Ctx, slug: &str, name: &str, scope: Option<&str>, given
     if open.len() > OPEN_SHOWN {
         lines.push(format!("- and {} more", open.len() - OPEN_SHOWN));
     }
-    err(format!("{why}\nAsk the user who takes over, then call delete_huddle_preset again with all of takers: {{ \"<key>\": \"<teammate>\" }}{}. Still open:\n{}", if h["default"].is_object() { " and default" } else { "" }, lines.join("\n")))
+    err(format!("{why}\nPick who takes over (or ask the user), then call delete_huddle_preset again with all of takers: {{ \"<key>\": \"<teammate>\" }}{}. Still open:\n{}", if h["default"].is_object() { " and default" } else { "" }, lines.join("\n")))
 }
 
 // ---- Starting huddles, teammates and squads (P3: were on Bun) ----
@@ -445,26 +458,8 @@ const PLAN_REVIEW: &str = "plan-review";
 
 /// BACKLOG_HUDDLE in src/mcp/shared.ts.
 fn backlog_huddle() -> String {
-    format!(
-        "This ticket is in Backlog. The user can request a {PLAN_REVIEW} huddle in Planning or ask for a huddle after starting work."
-    )
+    format!("This ticket is in Backlog: move it to Planning first for a {PLAN_REVIEW} huddle, or to Ready to start its work.")
 }
-
-/// PROPOSE_INSTEAD in src/mcp/form-tools.ts.
-const PROPOSE_INSTEAD: &str = "Nothing was saved: inside a board or huddle run only the user saves teammates. Call propose_teammate with the same fields and a one-line why; \
-the user saves it with one click (in a ticket chat it shows as a card, in a huddle under Learnings).";
-
-/// A floating chat (`CKANBAN_QUICK_CHAT`, no board run): the board started it, so the daemon refuses its changes to the
-/// teammates (only the user makes them), and it shows no cards, so propose_teammate can't help either.
-fn floating_chat(cx: &Ctx) -> bool {
-    cx.env.get(super::client::QUICK_CHAT_ENV).is_some() && cx.env.get(RUN_ENV).is_none() && cx.env.get(HUDDLE_AGENT_ENV).is_none()
-}
-
-/// What save_huddle_preset, delete_huddle_preset and propose_teammate answer in a floating chat ({what}: saved or
-/// deleted).
-const TEAM_TAB_INSTEAD: &str = "Nothing was {what}: only the user saves, changes or deletes teammates, and a floating chat can't show them a card for it. \
-Tell the user in plain words what to do instead: open the Team tab at the top of the board, then Teammates, and make the change there. \
-Give them what to fill in (name, what the teammate does, which AI runs it, its instructions), or offer to put it in a ticket chat, where you can show it as a card they save with one tap.";
 
 /// `const { a: _, b: _, ...rest } = args ?? {}`: the arguments without those keys (an object, in their order).
 fn without(a: &Value, keys: &[&str]) -> Value {
@@ -594,11 +589,13 @@ async fn propose_huddle(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn start_huddle(a: &Value, cx: &Ctx) -> R<String> {
-    if cx.env.get(RUN_ENV).is_none() {
-        return err("start_huddle requires a user request in this ticket's chat");
+    // The ticket it works on: another one, or this run's own.
+    let ticket = opt_str(a, "ticket").map(js::trim);
+    if ticket.is_none() && cx.run_ticket().is_none() {
+        return err("ticket is required outside a ticket's run or chat: the ticket the huddle works on");
     }
-    if s(a, "trigger") != Some(USER_HUDDLE_TRIGGER) {
-        return err("start_huddle requires trigger user and a direct request in this ticket's chat");
+    if let Some(t) = opt_str(a, "trigger").filter(|t| *t != USER_HUDDLE_TRIGGER) {
+        return err(format!("trigger can only be {USER_HUDDLE_TRIGGER} (or left out), not {t}"));
     }
     let reason = req_str(a, "reason")?;
     let (_, template) = squad_arg(a);
@@ -617,6 +614,9 @@ async fn start_huddle(a: &Value, cx: &Ctx) -> R<String> {
     let mut body = Map::new();
     body.insert("reason".into(), json!(reason));
     body.insert("trigger".into(), json!(USER_HUDDLE_TRIGGER));
+    if let Some(t) = ticket {
+        body.insert("ticketId".into(), json!(t));
+    }
     if let Some(t) = &template {
         body.insert("template".into(), json!(t));
     }
@@ -646,8 +646,12 @@ async fn start_huddle(a: &Value, cx: &Ctx) -> R<String> {
         String::new()
     };
     let template = sh(&r, "template");
+    // On another ticket this session takes no part: that ticket's own session is @main.
+    if let Some(t) = ticket.filter(|t| cx.run_ticket() != Some(*t) || cx.run_profile() != Some(slug.as_str())) {
+        return Ok(format!("Huddle {} started on {t} ({template}{budget}) with {who}; that ticket's own session is @main. Read it with huddle_read.", sh(&h, "id")));
+    }
     Ok(format!(
-        "Huddle {} started as the user asked ({template}{budget}) with {who}; you are @main. {host}\
+        "Huddle {} started ({template}{budget}) with {who}; you are @main. {host}\
 Tell the user in one or two sentences that it started, who is in it and its budget; they follow it in the ticket's Huddle tab. The board wakes you in this chat with huddle messages.",
         sh(&h, "id")
     ))
@@ -749,18 +753,8 @@ async fn list_bots(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn teammate_action(manage: bool, a: &Value, cx: &Ctx) -> R<String> {
-    if !cx.can_create_teammate() {
-        return err("Only a user chat or standalone local MCP session can create teammates.");
-    }
-    let slug = if let Some(board) = cx.run_profile().or_else(|| cx.quick_chat().map(|q| q.0)) {
-        if a.get("profile").is_some_and(|p| p != board) {
-            return err("Create teammates only on this chat's board.");
-        }
-        board.to_owned()
-    } else {
-        cx.slug(a).await?
-    };
-    let result = cx.client.teammate_action(manage, &slug, &without(a, &["profile"]), &cx.caller(), cx.env.get("CKANBAN_TEAM_TOKEN")).await?;
+    let slug = cx.slug(a).await?;
+    let result = cx.client.teammate_action(manage, &slug, &without(a, &["profile"]), &cx.caller()).await?;
     if manage { return Ok(result.to_string()); }
     let verb = if result["created"] == true { "Created" } else { "Reused" };
     let p = &result["teammate"];
@@ -770,17 +764,17 @@ async fn teammate_action(manage: bool, a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
-    if cx.can_create_teammate() && cx.outside_source().is_none() {
-        return Ok("Nothing was saved. Use create_teammate for an approved new teammate. Use manage_teammate for explicitly requested changes.".into());
-    }
-    if cx.env.get(RUN_ENV).is_some() || cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return Ok(PROPOSE_INSTEAD.into());
-    }
-    if floating_chat(cx) {
-        return Ok(TEAM_TAB_INSTEAD.replace("{what}", "saved"));
-    }
-    let input = without(a, &["profile"]);
     let slug = cx.slug(a).await?;
+    // A roster makes it a squad (a saved huddle setup); without one it is a teammate.
+    if get(a, "roster").is_some_and(|r| !r.is_null()) {
+        let squad = without(a, &["profile", "scope", "replace"]);
+        let body = json!({ "squad": squad, "scope": opt_str(a, "scope").unwrap_or("board"), "replace": js::is_true(a, "replace") });
+        let r = cx.client.save_squad(&slug, &body, &cx.caller()).await?;
+        let sq = get(&r, "squad").cloned().unwrap_or(r);
+        let place = if opt_str(a, "scope") == Some("global") { "for all boards".to_string() } else { format!("on board {slug}") };
+        return Ok(format!("Saved squad \"{}\" {place}. Start it with start_huddle and squad \"{}\".", js::s(&sq, "label").unwrap_or(&sh(&sq, "name")), sh(&sq, "name")));
+    }
+    let input = without(a, &["profile", "replace"]);
     let p = cx.client.save_huddle_preset(&slug, &input, &cx.caller()).await?;
     let place = if s(&p, "source") == Some("global") { "for all boards".to_string() } else { format!("on board {slug}") };
     // A built-in's name makes the user's own teammate (built-ins are the gallery); only a board one over an all-boards
@@ -790,8 +784,9 @@ async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
-    if floating_chat(cx) && cx.can_create_teammate() {
-        return Ok("Nothing was saved. Suggest in words. Use create_teammate for an approved new teammate. Use manage_teammate for explicitly requested changes.".into());
+    // A quick chat shows no cards.
+    if cx.quick_chat().is_some() {
+        return Ok("Nothing was saved and no card was shown: a quick chat can't show one. Save it with create_teammate, or suggest it in words.".into());
     }
     let input = without(a, &["profile"]);
     if let Err(e) = proposal::teammate_proposal(Some(&input)) {
@@ -813,9 +808,6 @@ async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
         if let Err(e) = checked {
             return err(format!("{} Fix it and call propose_teammate again.", if e.ends_with('.') { e } else { format!("{e}.") }));
         }
-    }
-    if floating_chat(cx) {
-        return Ok(TEAM_TAB_INSTEAD.replace("{what}", "saved"));
     }
     if cx.env.get(HUDDLE_AGENT_ENV).is_none() {
         return Ok(SHOWN.into());
@@ -865,22 +857,14 @@ async fn propose_squad(a: &Value, cx: &Ctx) -> R<String> {
 mod tests {
     use super::*;
 
-    /// In a floating chat the daemon refuses teammate changes and no card can show: the tools say where the user does it.
+    /// A quick chat can't show a card, so a proposal there says how to save it instead.
     #[tokio::test]
-    async fn a_floating_chat_points_to_the_team_tab() {
-        let ctx = |env: &[(&str, &str)]| {
-            let env = super::super::Env(env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
-            Ctx { client: super::super::client::Client::new(1, &env), cwd: Default::default(), env, client_name: Default::default(), remote: None, resolved: Default::default() }
-        };
-        let chat = ctx(&[(super::super::client::QUICK_CHAT_ENV, "kanban/abc123")]);
+    async fn a_quick_chat_shows_no_teammate_card() {
+        let env = super::super::Env([(super::super::client::QUICK_CHAT_ENV.to_string(), "kanban/abc123".to_string())].into_iter().collect());
+        let chat = Ctx { client: super::super::client::Client::new(1, &env), cwd: Default::default(), env, client_name: Default::default(), remote: None, resolved: Default::default() };
         let mate = json!({ "name": "painter", "prompt": "You paint.", "why": "Nobody paints." });
-        for answer in [save_huddle_preset(&mate, &chat).await, delete_huddle_preset(&json!({ "name": "painter" }), &chat).await, propose_teammate(&mate, &chat).await] {
-            let text = answer.map_err(|e| e.text().to_string()).unwrap();
-            assert!(text.starts_with("Nothing was ") && text.contains("Team tab"), "{text}");
-        }
-        // A ticket's run still proposes instead.
-        let run = ctx(&[(RUN_ENV, "kanban/t_1"), (super::super::client::QUICK_CHAT_ENV, "kanban/abc123")]);
-        assert_eq!(save_huddle_preset(&mate, &run).await.map_err(|e| e.text().to_string()).unwrap(), PROPOSE_INSTEAD);
+        let text = propose_teammate(&mate, &chat).await.map_err(|e| e.text().to_string()).unwrap();
+        assert!(text.contains("no card") && text.contains("create_teammate"), "{text}");
     }
 
     #[test]

@@ -379,8 +379,8 @@
   "label": "step merge from the user",
   "value": {
    "what": "merge from the user",
-   "status": 403,
-   "data": "{\"error\":\"merge_into_main works only from the tool ticket's own run\"}"
+   "status": 409,
+   "data": "{\"error\":\"only a tool ticket merges into its main ticket's copy\"}"
   }
  },
  {
@@ -388,7 +388,7 @@
   "value": {
    "what": "merge from a huddle",
    "status": 403,
-   "data": "{\"error\":\"merge_into_main works only from the tool ticket's own run\"}"
+   "data": "{\"error\":\"Merging a task into its main ticket's copy is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
   }
  },
  {
@@ -404,7 +404,7 @@
   "value": {
    "what": "land another run",
    "status": 403,
-   "data": "{\"error\":\"land_milestone works only from the main ticket's own run\"}"
+   "data": "{\"error\":\"Landing a feature is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
   }
  },
  {
@@ -412,7 +412,7 @@
   "value": {
    "what": "land other board",
    "status": 403,
-   "data": "{\"error\":\"tickets can only talk to tickets on their own board (elsewhere)\"}"
+   "data": "{\"error\":\"Landing a feature is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
   }
  },
  {

@@ -141,7 +141,7 @@ fn run_case(group: &str, c: &Value) -> Value {
             };
             json!(runner::build_args(&o))
         }
-        "controlResponse" => runner::control_response(&c["event"], c["planning"].as_bool().unwrap()),
+        "controlResponse" => runner::control_response(&c["event"]),
         "sideCallArgs" => {
             let i = &c["input"];
             let input = side_call::SideCallInput {

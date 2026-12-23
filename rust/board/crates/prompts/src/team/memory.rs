@@ -691,7 +691,7 @@ pub fn view(dir: &DataDir, slug: &str) -> Result<Value, Fail> {
     }))
 }
 
-/// Who changes the memory: the user on the page, or a teammate in a reply to what the user typed.
+/// Who changes the memory: the user on the page, or a teammate in a run or chat.
 #[derive(Clone, Debug, Default)]
 pub struct Author {
     pub chat: bool,
@@ -699,7 +699,7 @@ pub struct Author {
     pub ticket: Option<String>,
 }
 
-/// `Note::by` of a line a teammate saved in a chat, because the user said so.
+/// `Note::by` of a line a teammate saved from a run or chat.
 pub const CHAT: &str = "chat";
 
 impl Author {

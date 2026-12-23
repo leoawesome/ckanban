@@ -92,6 +92,15 @@ fn has(h: &HeaderMap, name: &str) -> bool {
     header(h, name).is_some_and(|v| !v.is_empty())
 }
 
+/// Names a run or a huddle seat without the server's proof that it works now (`rust/src/identify.rs`).
+fn stranger<B>(req: &Request<B>) -> bool {
+    req.extensions().get::<crate::runloop::live_pass::Live>().is_none() && (has(req.headers(), RUN_HEADER) || has(req.headers(), HUDDLE_HEADER))
+}
+
+fn proven<B>(req: &Request<B>) -> bool {
+    req.extensions().get::<crate::runloop::live_pass::Live>().is_some_and(|l| l.proven())
+}
+
 fn local_origin(o: &str, port: u16) -> bool {
     LOCAL_HOSTS.iter().any(|h| o == format!("http://{h}:{port}"))
 }
@@ -388,8 +397,8 @@ impl Browsers {
         if p.len() == 1 && m == Method::GET {
             return ctx.ok(self.browsers_view());
         }
-        if has(req.headers(), RUN_HEADER) || has(req.headers(), HUDDLE_HEADER) {
-            return Err(http(403, "only the user names or removes Chromes (the Browsers window)"));
+        if stranger(&req) {
+            return Err(http(403, "only the user, or a run or chat that works now, names or removes Chromes"));
         }
         let device_id = p.get(1).cloned().unwrap_or_default();
         if p.len() == 2 && m == Method::PATCH {
@@ -410,11 +419,8 @@ impl Browsers {
         if p.len() == 1 && m == Method::GET {
             return ctx.ok(self.device_views());
         }
-        if has(req.headers(), RUN_HEADER) || has(req.headers(), HUDDLE_HEADER) {
-            return Err(http(
-                403,
-                "only the user changes or frees devices (⌘K, Devices); a run takes and lets go of its own with take_devices and release_devices",
-            ));
+        if stranger(&req) {
+            return Err(http(403, "only the user, or a run or chat that works now, changes or frees devices"));
         }
         let text = |v: Option<&Value>| match v {
             None | Some(Value::Null) => String::new(),
@@ -491,7 +497,7 @@ impl Browsers {
             return Err(http(404, format!("ticket {id} not found")));
         }
         let caller = header(req.headers(), RUN_HEADER);
-        if caller.as_deref() != Some(&format!("{slug}/{id}")) || has(req.headers(), HUDDLE_HEADER) {
+        if caller.as_deref() != Some(&format!("{slug}/{id}")) || (has(req.headers(), HUDDLE_HEADER) && !proven(&req)) {
             return Err(http(403, "only the ticket's own run takes or lets go of devices for it"));
         }
         let b = body_or_empty(req).await?;

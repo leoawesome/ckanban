@@ -503,7 +503,7 @@ describe("carry on", () => {
     expect(meta(t.id).teammateAt).toBe(at);
   }, 60_000);
 
-  test("only the user: a board run can't", async () => {
+  test("a board run that ended can't", async () => {
     const t = (await d.api("POST", `${P}/tickets`, { title: "From a run", body: "x" })).data;
     for (const what of ["carry", "undo", "wait", "try-now"]) {
       expect((await d.api("POST", `${T(t.id)}/desk/${what}`, { who: "codex" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
@@ -511,7 +511,7 @@ describe("carry on", () => {
   });
 });
 
-describe("only the user changes who works, what waits and the teammates", () => {
+describe("a caller that proves nothing can't change who works, what waits or the teammates", () => {
   test("a program the board started can't by leaving its header out; the user's browser, phone and terminal can", async () => {
     const t = (await d.api("POST", `${P}/tickets`, { title: "Sneaky", body: "x" })).data;
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
@@ -801,7 +801,7 @@ test("ticket settings stay locked during work and resume only this ticket on the
   try {
     await d.api("PATCH", path, { status: "ready" });
     await until(async () => (await view(d, SLUG, t.id)).desk.steps || null, 30_000, "first plan");
-    expect((await d.api("POST", `${path}/desk/pause`, {}, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
+    expect((await d.api("POST", `${path}/desk/pause`, {}, { "x-ckanban-run": `${SLUG}/${other.id}` })).status).toBe(403);
     expect((await d.api("PATCH", path, { effort: "low" })).status).toBe(409);
     expect((await post("settings", defaults)).status).toBe(409);
     expect((await post("pause")).status).toBe(202);

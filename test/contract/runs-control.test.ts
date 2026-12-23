@@ -318,7 +318,7 @@ describe("a stalled run", () => {
     await running(d, SLUG, t.id);
     expect((await d.api("POST", `${T}/${t.id}/stall`, { action: "restart" })).status).toBe(409);
     expect((await d.api("POST", `${T}/${t.id}/stall`, { action: "bogus" })).status).toBe(400);
-    expect((await d.api("POST", `${T}/${t.id}/stall`, { action: "wait" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
+    expect((await d.api("POST", `${T}/${t.id}/stall`, { action: "wait" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(409);
     const stalled = await until(async () => {
       const x = await view(d, SLUG, t.id);
       return x.stalled ? x : null;

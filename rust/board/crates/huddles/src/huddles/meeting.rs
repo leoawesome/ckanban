@@ -264,7 +264,7 @@ impl Huddles {
         let (mut inside, mut out, mut taken, mut found) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut expanded = vec![];
         for e in roster {
-            for p in self.expand(e.as_object().unwrap(), &taken, presets, true, true, ais) {
+            for p in self.expand(e.as_object().unwrap(), &taken, presets, true, ais) {
                 taken.push(s(&p, "handle").to_string());
                 expanded.push((e.clone(), p));
             }
@@ -307,7 +307,7 @@ impl Huddles {
         let presets = catalogue.as_ref().map(|c| c.agents()).unwrap_or_default();
         let seats = |e: &Value, taken: &[String]| {
             let row = catalogue.as_ref()?.resolve(e).ok()?;
-            Some(self.expand(row.as_object()?, taken, &presets, true, true, &now.ais))
+            Some(self.expand(row.as_object()?, taken, &presets, true, &now.ais))
         };
         // Its share before; Some(None): on Claude with no history; None: its AI has no such credit.
         let share = |p: &Obj| -> Option<Option<f64>> { (seat_ai::saved_of(p, &now.ais).provider == CLAUDE).then(|| costs.get(s(p, "preset")).zip(rate).map(|(c, r)| c * r)) };

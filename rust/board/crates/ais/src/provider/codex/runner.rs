@@ -361,7 +361,7 @@ impl Run {
         match (method, id) {
             (Some(m), Some(id)) => {
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                let reply = match rpc::answer(&m, &params, !self.rights.may_edit(), self.s.planning, &self.board_servers) {
+                let reply = match rpc::answer(&m, &params, !self.rights.may_edit(), &self.board_servers) {
                     Ok(result) => json!({ "id": id, "result": result }),
                     Err((code, message)) => json!({ "id": id, "error": { "code": code, "message": message } }),
                 };
@@ -784,8 +784,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         _ => None,
     };
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, super::path_for_runs(&v)) } else { (k, v) }));
-    // A chat guest gets git's guest hooks on top (`guest::run_env`).
-    cmd.arg("app-server").args(plugins_off()).current_dir(&s.cwd).env_clear().envs(env).envs(crate::provider::guest::run_env(&s));
+    cmd.arg("app-server").args(plugins_off()).current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", super::path_for_runs(""));
     }
@@ -799,12 +798,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
     }
     let tag = new_tag();
     cmd.env(RUN_TAG_ENV, &tag);
-    let rights = rpc::rights(&s, temp.is_some());
-    // The outputs folder is the thread's folder for an outputs-only run: it must exist (else nothing is writable).
-    let rights = match &rights {
-        rpc::Rights::Outputs { dir, .. } if std::fs::create_dir_all(dir).is_err() => rpc::Rights::ReadOnly { network: true },
-        _ => rights,
-    };
+    let rights = rpc::rights(&s);
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).kill_on_drop(false);
     let mut child = match cmd.spawn() {
         Ok(c) => c,

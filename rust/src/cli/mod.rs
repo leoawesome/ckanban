@@ -38,7 +38,7 @@ pub const TICKET_USAGE: &str = "  ckanban profiles     List boards (profiles) an
   ckanban ticket chat <id> <message>
   ckanban ticket comment <id> <text>
   ckanban ticket stop <id>
-  ckanban ticket delete <id>
+  ckanban ticket delete <id> [--force]
   ckanban ticket setup [<board>/]<id>
                        Install a ticket's project dependencies (the board's setup command)
                        in its copy of the folder; waits until done. Runs ask for this.
@@ -146,11 +146,11 @@ pub fn run(argv: &[String]) -> Option<u8> {
     let cmd = argv.first().map(String::as_str);
     let rest = argv.get(1..).unwrap_or(&[]);
     let client = || http::Client { port: board_port() };
-    // A chat guest's shell (its Ask pass in the environment): reading its ticket and the version, nothing else. Without
-    // this `ckanban restart` or `update` would go around the daemon, which refuses the guest's requests itself.
-    let guest = std::env::var(ckanban_board::runloop::ask::ASK_ENV).is_ok_and(|v| !v.is_empty());
-    if guest && !matches!(cmd, Some("ticket" | "tickets" | "--version" | "-v" | "version")) {
-        eprintln!("{}", board::GUEST_READS);
+    // An ask_ticket answer's shell (its Ask pass in the environment): reading its ticket and the version, nothing else. Without
+    // this `ckanban restart` or `update` would go around the daemon, which refuses its requests itself.
+    let answering = std::env::var(ckanban_board::runloop::ask::ASK_ENV).is_ok_and(|v| !v.is_empty());
+    if answering && !matches!(cmd, Some("ticket" | "tickets" | "--version" | "-v" | "version")) {
+        eprintln!("{}", board::ASK_READS);
         return Some(1);
     }
     Some(match cmd {

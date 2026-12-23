@@ -85,10 +85,11 @@ masked (`***`) before `gh issue create` or the fallback link. Other ticket.md fi
 
 | Header | Value | Effect |
 |---|---|---|
-| `x-ckanban-run` (`RUN_HEADER`) | `<board slug>/<ticket id>` | The caller is a board run or chat of that ticket (sent by the MCP tools inside runs). Many user-only actions refuse it (403). For ticket changes, "run rights" decide what it may touch (see below). Schedule and job edits are credited to that ticket. |
-| `x-ckanban-huddle-agent` (`HUDDLE_HEADER`) | the agent's huddle token | The caller is a huddle participant. Used by huddle routes to identify the sender; most board changes refuse it. |
+| `x-ckanban-run` (`RUN_HEADER`) | `<board slug>/<ticket id>` | The caller says it is a board run or chat of that ticket (sent by the MCP tools and the `ckanban` command inside runs). It is only the caller's word: the live pass below proves it (see [Who is calling](#who-is-calling)). Changes are credited to that ticket. |
+| `x-ckanban-huddle-agent` (`HUDDLE_HEADER`) | `<huddle>/<handle>/<token>` | The caller is a huddle participant. Huddle routes check its token; elsewhere it counts only with its live pass. |
+| `x-ckanban-team-pass` (`PASS_HEADER`) | 64 hex characters | The live pass of a run, chat, visiting teammate or huddle seat, from its environment (`CKANBAN_TEAM_TOKEN`). See [Who is calling](#who-is-calling). |
 | `x-ckanban-source` (`SOURCE_HEADER`) | `ui`, `mcp`, `outside` or `outside:<MCP client name>` | Where the request comes from. `ui` turns on the "work at the same time" 409 (with `confirm`) on ticket PATCH and huddle start. Recorded on huddle posts (`HuddleSource`; anything else is `none`). `outside...` is sent by the MCP server's `chat_ticket` when no board run, quick chat, huddle agent or ask_ticket fork (`CKANBAN_OUTPUT_DIR`) started it (a Claude session outside the board); on ticket `POST .../chat` without `x-ckanban-run` or `x-ckanban-huddle-agent` it adds a mark to the ticket's `outsideIn` (name `Claude Code` for `claude-code`, `Claude desktop` for `claude-ai`, else `Claude`) and the queued message's `outside: {host}` (the mark's `qid` is that message's id; discarding it removes the mark, sending it again after a Stop sets the mark's `at` to then, and once it leaves the queue the mark gets `out`, when it did). The text Claude gets is unchanged. |
-| `x-ckanban-quick-chat` (`QUICK_CHAT_HEADER`) | `<board>/<chat id>` | Sent by tools inside a quick chat run. Only used to refuse schedule deletes. |
+| `x-ckanban-quick-chat` (`QUICK_CHAT_HEADER`) | `<board>/<chat id>` | Sent by tools inside a quick chat run. Proven by its live pass, like a run. |
 | `tailscale-user-login` | Tailscale login | Remote listener only: must match the allowed login. |
 | `x-file-name` | percent-encoded file name | Attachment upload: the original file name. |
 | `origin` | page origin | Needed by user-only actions and the WebSocket (see below). |
@@ -98,7 +99,8 @@ masked (`***`) before `gh issue create` or the fallback link. Other ticket.md fi
 `x-ckanban-frontdesk` (from an older `ckanban` client) is handled exactly as one without it: the header means nothing.
 
 **User-only check (`userOnly`).** Actions marked "user only" are refused with 403 when the request has
-`x-ckanban-run` or `x-ckanban-huddle-agent`, or has no `Origin` header. On the remote listener the caller's end of the
+`x-ckanban-run` or `x-ckanban-huddle-agent`, or has no `Origin` header. Actions marked "user or live run" take the same
+check from the user, and also a proven run or chat ([Who is calling](#who-is-calling)). On the remote listener the caller's end of the
 TCP connection must belong to Tailscale's own forwarder, a root process that is the standalone app's system extension
 or `tailscaled` (found with `/usr/sbin/netstat -anv` and `/bin/ps`); `tailscale serve status --json` must show no raw
 TCP forward (`TCPForward`) at all, since one can reach the phone port under any spelling (unreadable settings refuse); and `X-Forwarded-For` (which Tailscale's HTTPS
@@ -120,12 +122,53 @@ front mode, satellite and shadow mode (and their `x-ckanban-front*` headers and 
 deleted ticket's copy of the folder, like a Done one's, is removed when it is clean (with `CKANBAN_RUST_DELETE=0` it
 is only reported in `rust-board-dryrun.log`). `rust-board-status.json` records each start and whether it stopped cleanly (`data-files.md`).
 
-**Run rights (`runRights`).** Ticket changes sent with `x-ckanban-run` are allowed only for: a Planning chat answering
-the user's typed message (any ticket of its board but its own: "requester"); a main ticket or tool group on its own
-family ("planner"); an active work run or chat reply on other tickets of its board ("runner"); a chat on another board
-answering the user's typed message ("guest"). Everything else is 403. Changes made this way get an `ai` comment on
-the changed ticket naming who made them. An active run or chat can edit and stop its own ticket without a user message.
-Direct deletion of its own ticket is refused. See ticket PATCH for moves.
+<a id="who-is-calling"></a>**Who is calling (`rust/src/identify.rs`).** The board's own AIs may do on the board what the user can do (Leo,
+23 Dec 2026), without a message from the user first; nobody else gained anything. A change is allowed for the user, or
+for a caller proven to be a run or chat of this board that is working right now:
+
+- The board makes one live pass (32 random bytes) per run: a ticket's work run, Planning chat, chat reply, scheduled run,
+  follow-up or task, a visiting teammate's turn, a huddle seat's run and a quick chat's reply, on Claude, Codex, Gemini
+  and Grok. It is in the run's environment and its ckanban tools' (`CKANBAN_TEAM_TOKEN`), is sent as
+  `x-ckanban-team-pass` with every request, and is forgotten when the run's process ends.
+- A valid pass decides who is calling: the identity headers are written from it. A change with a wrong, ended or empty
+  pass, with a pass and headers that name someone else, with a pass beside `x-ckanban-agent` or `x-ckanban-ask`, or with a
+  pass on the phone or Cloudflare listener is 403.
+- A run named without a pass counts only from a program the board did not start (the user's own terminal), and only while
+  that run works (or a main ticket's plan goes on). The name says who to credit and which run a start counts against. It
+  proves nothing: what is "user only" or "user or live run" is 403 with the name as it is without it. From a program the
+  board started, or through the phone, it is 403.
+- A program on this Mac that names nobody is treated as before: some changes are open to it, and what is marked "user
+  only" or "user or live run" asks for the user. A visiting teammate's or `ask_ticket` answer's program that leaves its
+  pass out can't change anything (403).
+- `ask_ticket` answers (`x-ckanban-ask`) read one ticket only. Remote agents have their own rights (below), unchanged.
+
+Refusals read "`<id>` has no active run or chat reply: only the user, and a run or chat that is working right now, may
+change the board" or "`<action>` is for the user and for this board's runs and chats that are working right now; this
+caller isn't one of them". A ticket's own run may still do its own ticket's small things just after it ended (its note,
+checklist, follow-up, files, questions) when the user's own terminal names it.
+
+What stays the user's alone: phone and Cloudflare access, remote agents' keys, passes, connections, sign-ins and tool
+servers, key and connect boxes, notification, alert and push settings, an alert rule's Add, board browsers' own settings
+and live picture, reading Chrome profiles, private home chats, saving automations, and marking things seen.
+
+**Written down.** A change of another ticket gets an `ai` comment there naming who made it ("by @maya, visiting t_1"). A
+deletion (with the title), a board setting, a teammate, the memory, a schedule or a restart is noted on the ticket whose
+run did it; a quick chat has no ticket, so its line goes to the board's `ai-changes.jsonl` (`data-files.md`). A deletion
+is written before anything goes, with the title of every ticket that goes along; when the caller's own ticket goes too
+the line is in the board's `ai-changes.jsonl`, and a deleted board's (with all its titles) in `<data>/ai-changes.jsonl`.
+When it can't be written nothing is deleted (500). Saved keys are left out of these lines, as in comments.
+
+**An AI deletes.** Deleting a ticket that works right now (its run, a visiting teammate, a huddle), has tasks, or has a
+copy of the folder with changes that aren't saved, or a board with tickets or a quick chat replying, is first 409
+`Nothing was deleted yet. ...`: it lists what would end or be lost and where the copies are. The same call with
+`force: true` (body or query) goes ahead. The user's own delete asks nothing here.
+
+**Runs that start runs.** Every route by which a run or chat starts or restarts another ticket (create, a move, chat,
+hand-over, desk, stalled, limit, waiting message, done check, pull request fixes, follow-up, follow-up work, fresh
+session, take over, plan, huddle, and a message to a quick chat) goes through one guard (`Who::start_by`): the ticket
+gets `startedBy: { ticketId | quickChat, depth, chain, slug? }`, and a ticket that is twice in the chain's last 20
+links is 409 `... keep starting each other ...`. Between tickets of one family (a main ticket and everything under it)
+it is 409 only at 30 times, or at twice once the chain is full (100 links are kept). The user's start ends the chain. A run on its own ticket isn't counted there.
 
 ### TicketView
 
@@ -202,7 +245,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/debug/profile` | query `seconds` (default 15, 1 to 120) | 200 `{file, hot: [{fn, where, selfMs, totalMs}]}`: the report in `<data>/debug/` (Bun: a `.cpuprofile`; the Rust board: a macOS `sample` report, `totalMs` = `selfMs`) | 403 with `x-ckanban-run`, Host not localhost/127.0.0.1, Host on the remote port or the phone access listener; 500 a profile is already being taken |
 | GET | `/api/events` | | event stream (above) | |
 | GET | `/api/version` | | 200 `{version, latest, updateAvailable, url, install, justUpdated, host}` (update.ts): GitHub's latest release, asked at most every 6 hours. `install` is Update now's state (`UpdateInstall`, below); `justUpdated` is `{from, to, at}` (`at` ISO) when this daemon is the version the last update installed (from the board or `ckanban update`, `last-update.json`) at most 7 days ago, else null: the page shows "You're on v`to`" once per `at`. `host` is `"mac"` or `"linux"`, the computer the board runs on (the page calls it "Mac" or "computer"). **Test hook:** `CKANBAN_RELEASES_URL` replaces GitHub's releases address | |
-| POST | `/api/update` | body ignored; the user only (as `/api/restart/now`: the user's browser on this Mac or their phone through phone access) | 202 `UpdateInstall` with `state: "downloading"`, `alreadyRunning: false`: Update now started in the background (`rust/src/self_update.rs`, the same steps as `ckanban update`): the latest release's binary for this Mac's chip is downloaded and checked against the release's `SHA256SUMS`, its signature and that it starts and reports the release's version, then swapped in for the running binary, and a quiet restart is asked for (as `POST /api/restart`). Progress: `install` of `GET /api/version` and the `update.updated` event. 200 `UpdateInstall` with `alreadyRunning: true` when one is downloading or checking, or is installed and waits for the restart (single flight: nothing new starts) | 403 `{error}` not the user (a run, script or other program); 409 `{error}` a build from source ("dev"): `This board runs from source, so it can't update itself from the board. …` |
+| POST | `/api/update` | body ignored; user or live run (as `/api/restart/now`: the user's browser on this Mac or their phone through phone access) | 202 `UpdateInstall` with `state: "downloading"`, `alreadyRunning: false`: Update now started in the background (`rust/src/self_update.rs`, the same steps as `ckanban update`): the latest release's binary for this Mac's chip is downloaded and checked against the release's `SHA256SUMS`, its signature and that it starts and reports the release's version, then swapped in for the running binary, and a quiet restart is asked for (as `POST /api/restart`). Progress: `install` of `GET /api/version` and the `update.updated` event. 200 `UpdateInstall` with `alreadyRunning: true` when one is downloading or checking, or is installed and waits for the restart (single flight: nothing new starts) | 403 `{error}` not the user (a run, script or other program); 409 `{error}` a build from source ("dev"): `This board runs from source, so it can't update itself from the board. …` |
 | GET | `/api/usage` | query `fresh=1` asks Anthropic now (still at most one call a minute) | 200 `UsageView` (usage-cache.ts), see "Plan usage" below | |
 | GET | `/api/spend` | | 200 `SpendIndex.recent()` (spend.ts): `{ day, costUsd, boards }`, see "Today's spend" below | |
 | GET | `/api/plan` | | 200 `{plans: {claude: {fiveHour, week}}, working, fetchedAt, error?, stale?}`, each window `{utilization, resetsAt, pctPerUsd}`, see "Plan %" below | |
@@ -213,14 +256,14 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/disk/free-up` | body ignored (`{}`) | 202 `FreeUp` with `state: "running"`, `alreadyRunning: false`: started in the background: clean copies of Done and deleted tickets removed (the start-up sweep), then every kept Done copy's packages removed without the 3-day wait (`git/trim.rs`). `bytesFreed` adds up the sizes of what was removed; `reportOnly` true (with `CKANBAN_RUST_DELETE=0`) removes nothing and frees 0 (`foldersRemoved`/`foldersTrimmed` then count what would go). `error` is set when it stopped early. Progress: `GET` or the `disk.freeup` event | 200 `FreeUp` with `alreadyRunning: true` when one is running |
 | GET | `/api/restart` | | 200 `{pending, waiting, mode, since, holdAt}` (see Runs below) | |
 | POST | `/api/restart` | body ignored | 200 `{running, alreadyPending}`: restart once no run is active (quiet), merged into a restart already wanted (`alreadyPending: true`) | 501 not running as the daemon |
-| POST | `/api/restart/now` | body ignored; the user only | 200 `{running}`: holds new work and restarts at once (a moment after answering); wins over a quiet wait. Runs cut off carry on after the restart | 403 `{error}` not the user (a run, script or other program) |
+| POST | `/api/restart/now` | `{again?: true}`; user or live run | 200 `{running, cutOff}` (`cutOff`: everything it cuts off, `{kind, board, id, title, who?, carriesOn}[]`, `kind` `run`, `visitor`, `question` (an ask_ticket answer), `quickChat` or `huddle`): holds new work and restarts at once (a moment after answering); wins over a quiet wait. What has `carriesOn: true` goes on after the restart. The run or chat that asked is told once, in its next prompt, that the restart is done | 403 `{error}` neither the user nor a live run; 409 the same ticket or chat restarted less than 10 minutes ago (says when and what it cut off) and `again` isn't true |
 | GET | `/api/claude/projects` | | 200 list of Claude Code projects (`listClaudeProjects`) each with `hasProfile` | |
 | GET | `/api/claude/defaults` | | 200 `{model, effort, efforts}` plus `versions` (learned model versions) and `versionsSince` (family → when its current version was first seen in a run). `model`: the one Claude Code's settings pick for a new chat (null: its own pick). `effort`: what Claude Code uses with no model or effort picked; `efforts`: model name → what it uses for that model (see "Claude's default effort"). `?profile=<slug>`: the Claude settings in that board's folder count too | |
 | GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex, gemini, grok: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean, defaultEffort?: string \| null, resolved?: string, older?: true}[], newModels: string[], capabilities: {contextPanel, rewind, branch, terminal, connections, usageMeter, artifacts, slashCommands, contextTotal, browser, steer}, usage}` (`rewind`: Rewind and Fork from here, Claude and Codex; `branch`: Branch, every AI). Never an email. Claude's models are the ones the installed Claude Code lists itself (the `initialize` answer of `claude -p` in stream-json mode, no AI turn and no hooks; read at start, after an update and when its file changes, kept in `claude-models.json`): `id` is what a ticket saves (an alias such as `opus`, or a full name), `resolved` the full name behind it, `older: true` one Claude Code lists as an older version. Until that list was read once, the built-in aliases. `newModels` are the labels of models first seen in the last 7 days (`ai-models-seen.json`; the first list ever read for an AI is never new). Claude's `signedIn` is the board's own sign-in check (see "Claude's sign-in") as last seen, read at each request: `false` only when Claude Code reports it is signed out, `null` while that isn't known (not checked yet, or the last check failed or timed out), which counts as able to run. The hand-off, the teammate gallery and huddle seats use the same state. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic). Codex's is its plan windows as last kept (from its runs' reports, else a background poll of `account/rateLimits/read` every 5 minutes while signed in; never asked on the request): `{kind: "plan", plan, windows: {id: "primary" \| "secondary", label: "5 hour" \| "weekly" \| ..., windowMinutes, usedPercent, resetsAt: ISO \| null, warn: usedPercent >= warnAt, full}[], warnAt: 80, warn, limitReached, limitType: string \| null, checkedAt: ISO, from: "run" \| "poll"}` (a window whose reset has passed shows 0%); signed in with an API key: `{kind: "apiKey", windows: [], ...}`; null when not found, signed out or not asked yet. A Codex run that hits its limit waits with `outcome: "limit"` and `limit.resetAt` from its full window (`limit.provider: "codex"`), and continues like Claude's. Codex's models and efforts come from its own `model/list` (`ultra` left out), `plan` from its `account/read`; not found: `installed: false` with no models; found but signed out: `signedIn: false`. Gemini (agy over ACP): models from `agy models`, one per model with the efforts its ids carry (`gemini-4-hydrogen` with low..xhigh, default effort high), `plan: null`, `usage` its weekly buckets from `agy usage --json` in Codex's shape (`id` the bucket's id such as "gemini-weekly", `label: "weekly"` (with more than one model group, the group's name first), `windowMinutes: 10080`, `usedPercent` = 100 x (1 - remaining_fraction), `plan: null`, `from: "poll"`, `limitType: null`), polled in the background every 5 minutes (30 when it fails or is signed out) and right away when a run hits the quota, null until the first answer or when signed out; a run that hits its quota waits with `limit.provider: "gemini"` and the reset agy names ("Resets in 2h30m0s"). Grok (`grok agent stdio` over ACP): signed in from `grok whoami`, models from `grok models` (only Grok's own `grok-*`, each with efforts low..xhigh, default high), `plan: null`, `usage` its monthly window from `grok usage --json` in Codex's shape (`id`/`label` the period, "monthly", `windowMinutes: null`, `usedPercent` as Grok gives it, `plan` Grok's plan name such as "Team", `from: "poll"`), polled like Gemini's; a run signs in with Grok's cached sign-in (`authenticate`, `cached_token`) and a run that hits its plan limit waits with `limit.provider: "grok"` | |
 | POST | `/api/providers/refresh` | `{}` | 200, the same list after probing every AI again now ("Check again" after installing or signing in); also checks for newer versions of every AI tool (`GET /api/ai-tools`); waits for the probe and for a new check of Claude Code's sign-in | |
 | GET | `/api/ai-tools` | | 200 `AiTool[]`, one per AI in the order claude, codex, gemini, grok, from what is kept (never waits on a tool or the internet): `{id, name, installed, version, latest, updateAvailable, checkedAt, managedBy: "own" \| "npm" \| "homebrew" \| "app" \| null, app: string \| null, update}`. `version` is what the copy the board runs reports; `latest` is null when it couldn't be found out (offline, or a copy inside an app), so a page never says "up to date" then; `checkedAt` ISO, when the newest version was last found out. `app` names the Mac app a copy belongs to ("ChatGPT"), which updates it. `update` is null or the last update since the daemon started: `{state: "waiting" \| "updating" \| "done" \| "failed", from, to, waiting, error, newModels: string[], startedAt, finishedAt}` (`waiting`: runs of the board using that AI). Checked at start, every 6 hours and by `POST /api/providers/refresh`; a tool updated elsewhere is noticed within about a minute. Each change is sent as `ai-tools.updated`. **Test hooks:** `CKANBAN_AI_VERSIONS_URL` replaces every address new versions are read from; `CKANBAN_AI_TOOLS=off` turns checks and updates off; `CKANBAN_OPEN_BIN` replaces macOS's `open` | |
-| POST | `/api/ai-tools/:id/update` | body ignored; the user only (as `/api/update`) | 202 `AiTool[]`: the update started in the background, with the tool's own `update` command on the copy the board runs (Homebrew's `upgrade` for a copy Homebrew installed). 200 the same list when that AI's update already waits or runs. An npm or Homebrew copy, and any Codex, first waits until no run of the board uses that AI (`state: "waiting"`), and runs that start during the replacement wait for it. `done` only when the tool then reports another version; its output is in `<data>/ai-update-<id>.log` | 403 not the user; 404 no such AI; 409 `{error}` not installed, nothing newer, or updated by its app |
-| POST | `/api/ai-tools/:id/open` | body ignored; the user only | 200 `{opened: "ChatGPT"}`: opens the app that updates this AI, on the board's Mac | 403 not the user; 409 not part of an app; 500 it didn't open |
+| POST | `/api/ai-tools/:id/update` | body ignored; user or live run (as `/api/update`) | 202 `AiTool[]`: the update started in the background, with the tool's own `update` command on the copy the board runs (Homebrew's `upgrade` for a copy Homebrew installed). 200 the same list when that AI's update already waits or runs. An npm or Homebrew copy, and any Codex, first waits until no run of the board uses that AI (`state: "waiting"`), and runs that start during the replacement wait for it. `done` only when the tool then reports another version; its output is in `<data>/ai-update-<id>.log` | 403 not the user; 404 no such AI; 409 `{error}` not installed, nothing newer, or updated by its app |
+| POST | `/api/ai-tools/:id/open` | body ignored; user or live run | 200 `{opened: "ChatGPT"}`: opens the app that updates this AI, on the board's Mac | 403 not the user; 409 not part of an app; 500 it didn't open |
 | POST | `/api/pick-folder` | body ignored | 200 `{path, error?}` from the native folder picker: `path` null on Cancel; `error` (osascript's message) only when the picker couldn't open | |
 | GET | `/api/version-history` | query `path` (absolute) | 200 `{git, repo}`: `git` true when git is installed (else false); `repo` is `repoKind()` (`plain`, `empty`, `local` or `remote`) or null when git is missing or the folder doesn't exist | 400 path missing or not absolute |
 | POST | `/api/version-history` | `{path}` (absolute), or `{path, cancel: true}` | 200 `enableVersionHistory()` result plus `repo`; 202 `{pending: true}` while runs edit that folder in place: the request is saved in `version-history-pending.json` and the board turns it on by itself (same checks again) once the last of them ends, then drops it (a failure is a comment on the newest of those tickets); `cancel: true` drops the request, 200 `{pending: false}`. From the hold until it is on, tickets that would edit that folder in place wait (a direct start is refused with a plain message) | 400 path, 400 git not installed, 404 folder missing, 409 version history is being turned on there right now, 500 git failed |
@@ -710,8 +753,8 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 A board's browser list is a hard limit (`allowed_browsers`, one function every path calls). A board with a list may use
 exactly what it lists (board browsers removed since are left out, never replaced); a board with no list (or only an
 old `any`) may use the default board browser alone, never the user's own Chromes. A board's old single `chrome` field
-(a deviceId or `ask`, from before lists) counts as its list when it has no `browsers`. Only the user sets a board's or
-a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle helper or a program that isn't the user).
+(a deviceId or `ask`, from before lists) counts as its list when it has no `browsers`. The user or a live run sets a
+board's or a ticket's list, by `browsers` or by `chrome` (both 403 for anyone else).
 - Saving a ticket's or schedule's picks (web API, MCP `create_schedule`/`update_schedule`, `chrome` too) refuses any
   pick outside its board's list with 400 and the same words on every path: `"<browser>" isn't on the <board> board's
   browser list (it can use: <names, or "no browsers">). Change the list in the Browsers window, under Browsers each board uses.`
@@ -760,10 +803,10 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
 | GET | `/api/chrome-profiles` | user only (read) | 200 `{profiles: [{folder, name}]}` | 403 |
 | GET | `/api/chrome-profiles/:folder/sites` | user only (read) | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |
 | GET | `/api/browsers` | | 200 `BrowsersView` | |
-| PATCH | `/api/browsers/:deviceId` | `{name: string}` | 200 `BrowsersView` | 403 run/huddle header, 400 name not text, `ChromeError` |
-| DELETE | `/api/browsers/:deviceId` | | 200 `BrowsersView` | 403 run/huddle header, `ChromeError` |
+| PATCH | `/api/browsers/:deviceId` | `{name: string}` | 200 `BrowsersView` | 403 not the user or a live run, 400 name not text, `ChromeError` |
+| DELETE | `/api/browsers/:deviceId` | | 200 `BrowsersView` | 403 not the user or a live run, `ChromeError` |
 | GET | `/api/devices` | | 200 `DeviceView[]` (devices.ts), `using` and `waiting` entries with `title` and `board` | |
-| POST | `/api/devices` | `{name, description?, capacity?}` (upsert) | 200 device list | 403 run/huddle header, `DeviceError` |
+| POST | `/api/devices` | `{name, description?, capacity?}` (upsert) | 200 device list | 403 not the user or a live run, `DeviceError` |
 | DELETE | `/api/devices/:name` | | 200 device list | 403, `DeviceError` |
 | POST | `/api/devices/:name/free` | `{profile, id}` | 200 device list | 403, `DeviceError` |
 
@@ -861,7 +904,7 @@ alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/avatars` | | 200 the saved avatar set: name -> `{animal?, tile?, name?}` | |
-| PUT | `/api/avatars/:name` | `{animal?, tile?, expectedFace?: null, origin?, expectedSource?}` | 200 the new set | 409 copy would overwrite a saved face, 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
+| PUT | `/api/avatars/:name` | `{animal?, tile?, expectedFace?: null, origin?, expectedSource?}` | 200 the new set | 409 copy would overwrite a saved face, 403 not the user or a live run, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
 | DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
 | PUT | `/api/avatars/claude/name`, `/api/avatars/codex/name`, `/api/avatars/gemini/name`, `/api/avatars/grok/name` | `{name: string \| null}` ("" or the AI's own name, "Claude", "Codex", "Gemini" or "Grok", resets) | 200 the new set | 400 body not `{name}`, 403 (not the user, for a changed name), 400 over 500 avatars |
 
@@ -889,8 +932,8 @@ come from the kept provider probe and Claude Code's normal sign-in check.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/floating-ais` | query `profile?`: the board whose teammates are listed (missing or unknown returns an empty list) | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
-| PUT | `/api/floating-ais` | query `profile?` as GET; `{expected: [string, boolean][], off?: string[], on?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` (no list: each page asks for its own board's) | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of ids, over 200 ids; 415 not JSON |
+| GET | `/api/floating-ais` | query `profile?`: the board whose teammates are listed (missing or unknown returns an empty list) | 200 `{ais: FloatingAi[]}` | 403 a remote agent, or a run or huddle header without its live pass |
+| PUT | `/api/floating-ais` | query `profile?` as GET; `{expected: [string, boolean][], off?: string[], on?: string[], order?: string[]}`; user or live run | 200 `{ais}` as GET; event `floating-ais.updated` (no list: each page asks for its own board's) | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of ids, over 200 ids; 415 not JSON |
 
 `FloatingAi`: `{id, kind, teammate, name, does, installed, signedIn, canWork, restsTill, why, floating}`.
 - `id` is `teammate:<permanent ID>`. `teammate` is the ID, `name` the display name and `does` the description.
@@ -1029,7 +1072,7 @@ for an unknown board.
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
 | PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, keepAwake, folderTurns, lessUsed, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `doneCheck` from a run (an old `runCapUsd` is ignored like any unknown field); a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 a changed `helperProvider` `"gemini"` |
-| DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
+| DELETE | `/api/profiles/:slug` | a run or chat: `force` (query or body) | 204 | 409 board has running tickets (the user); 409 what would be lost (a run or chat without `force`) |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
 | GET | `/api/profiles/:slug/commands` | | 200 skills and commands in the board folder | |
@@ -1066,9 +1109,10 @@ unsent. The view exposes one held message at a time through `accountBlock` with 
 Ticket drafting and conversion return 409 while recovery is pending or the current conversation
 belongs to a different teammate or agent. Get a reply from the selected teammate first.
 
-Prefix `/api/profiles/:slug/chats`. "User only" here is the `userOnly` check. A route with `:cid` answers
+Prefix `/api/profiles/:slug/chats`. "User only" here is the `userOnly` check, which a
+live run or chat passes too, but not for key and connect boxes and private home chats. A route with `:cid` answers
 `404 chat not found` first for an unknown chat. `QuickChatView` is in quickchat.ts. A huddle helper
-(`x-ckanban-huddle-agent`) is refused like a run; the refusal reads `Quick chats is for the user only, from the board in
+(`x-ckanban-huddle-agent`) needs its live pass like a run; the refusal of others reads `Quick chats is for the user only, from the board in
 a browser: ...`.
 
 | Method | Path | Request | Success | Errors |
@@ -1214,9 +1258,9 @@ says which Chrome a run uses if it needs one: it doesn't make a ticket need Chro
 | GET | `/schedules?offset=<n>` | also `selected`, `listOnly=1`, `finished=1`; `/loops` and `/jobs` take `offset` too | 200 one page: `{rows, total, offset, finished, detail}` with 20 rows; job rows also carry `tickets: {<id>: <title>}` for the tickets they name | 500 when the board's folder can't be read |
 | POST | `/schedules` | `ScheduleInput` | 201 view | `ScheduleError` |
 | PATCH | `/schedules/:sid` | partial `ScheduleInput` | 200 view | `ScheduleError` |
-| DELETE | `/schedules/:sid` | | 204 | 403 from a run, huddle agent, quick chat, the remote listener without Origin, or a program the daemon started; `ScheduleError` |
+| DELETE | `/schedules/:sid` | | 204 | 403 a run, huddle seat or quick chat without its live pass, the remote listener without Origin, or a program the daemon started; `ScheduleError` |
 | GET | `/schedules/:sid/history` | | 200 `ScheduleHistoryEntry[]` | `ScheduleError` |
-| POST | `/schedules/:sid/run` | body ignored | 200 `{entry, schedule}` | 403 huddle agent, 403 run from another board, 404 run ticket, `ScheduleError` |
+| POST | `/schedules/:sid/run` | body ignored | 200 `{entry, schedule}` | 403 huddle seat without its live pass, 404 run ticket, `ScheduleError` |
 
 `GET /api/routines?kind=schedules|loops|jobs` (no board in the path) lists one kind on every board, in the board
 picker's order (Less used boards last), 20 rows a page. Query: `offset`, `board` and `selected` (open the page holding
@@ -1225,8 +1269,8 @@ error?}], total, offset, rows, detail, finished}`; every row and the detail carr
 read has `error` and no rows; the others still answer. With `counts=1` the answer is only `{boards, total}`. Another
 `kind` is 400. It only reads: change an item through its own board's routes.
 
-Who may delete a schedule: with an `Origin`, the user-only check; without
-one, a program on this Mac the daemon did not start (the user's own terminal or Claude).
+Who may delete a schedule: the user (with an `Origin`, the user-only check; without one, a program on this Mac the
+daemon did not start), or a live run or chat, whose ticket gets a note with the schedule's name.
 
 Firing by itself (see "Work the board starts by itself" for when the daemon looks): a due one first gets its next `nextRunAt` saved, then fires: a ticket in `in_progress` (title with `{date}`/`{time}` filled
 in, local time) and a `fired` history line with `trigger: "schedule"`, or `"missed"` when it was due over 90 s ago
@@ -1283,7 +1327,7 @@ Changes from `x-ckanban-run` are credited to that ticket.
 | GET | `/jobs` | query `ticketId?`, `finishedDays?` (1..365) | 200 job views | |
 | GET | `/jobs?scheduledBy=<id>,<id>` | ticket ids | 200 job views: only the jobs still `scheduled` that those tickets scheduled (a main ticket counts with its tool tickets, which a delete takes with it), oldest due first | |
 | GET | `/jobs/:jid` | | 200 job view | `JobError` |
-| POST | `/jobs` | `JobInput` | 201 job view | 403 huddle agent, 403 run from another board, 404 run ticket, `JobError` |
+| POST | `/jobs` | `JobInput` | 201 job view | 403 huddle seat without its live pass, 404 run ticket, `JobError` |
 | PATCH | `/jobs/:jid` | partial `JobInput` | 200 job view | same |
 | POST | `/jobs/:jid/cancel` | body ignored | 200 job view | same |
 | POST | `/jobs/:jid/run` | body ignored | 200 job view once it started: a ticket job is `done` with `result.ticketId`; a command job may still be `running` | same |
@@ -1318,7 +1362,7 @@ minute away, and an automation is still checked at most every `everyMinutes`. Th
 
 ## Team: presets, templates, squads, learned, notes
 
-Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-huddle-agent` with 403. `scope` is
+Prefix `/api/profiles/:slug`. Writes here are for the user or a live run ([Who is calling](#who-is-calling)), else 403. `scope` is
 `"board"` (default) or `"global"`.
 
 | Method | Path | Request | Success | Errors |
@@ -1328,18 +1372,18 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | POST | `/teammates/create` | name, prompt and optional role settings, board or global, user, live chat pass or keyed MCP | 201 created or 200 identical, `{created, teammate}` | 400 invalid, 403 caller, 409 conflicting or reserved name |
 | POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved teammate (as the list shows it) | 403, 400 bad field or a model or effort its AI would refuse, 409 the name is an AI's own teammate (edit that one with PUT) |
 | PUT | `/huddle-presets/:name` | preset fields plus `scope?` (name from the path) | 200 saved teammate | 403, 400 as POST |
-| POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads, schedules}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed; schedules on those boards that run as it follow too, `schedules` lists `<board>:<id>` changed. Its notes files move with it, every line kept (onto a file under the new name, the lines it lacks are added; the all-boards file is copied, not moved, while a board keeps its own teammate of the old name); `notesNotMoved` (only when some file couldn't be written) lists the files left whole under the old name | 403 run/huddle header, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
+| POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads, schedules}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed; schedules on those boards that run as it follow too, `schedules` lists `<board>:<id>` changed. Its notes files move with it, every line kept (onto a file under the new name, the lines it lacks are added; the all-boards file is copied, not moved, while a board keeps its own teammate of the old name); `notesNotMoved` (only when some file couldn't be written) lists the files left whole under the old name | 403 not the user or a live run, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
 | DELETE | `/huddle-presets/:name` | query `scope?` | 200 `{reset, presets}` (`presets`: the Team list; `reset: true` when the user's own one for all boards shows again). The same deletion as `POST /teammates/:name/delete` with nobody named, so it only goes through for a teammate with no job, no desk and not the default | 403, 404 not at this level, 409 a built-in, 409 `{error, missing, handover}` something needs somebody first (see "Deleting a teammate") |
 | GET | `/teammates` | | 200 `{default, needsFirst, teammates, jobs}`: the one list of teammates (see "One list of teammates") | 404 board |
 | POST | `/teammates/default` | `{name, scope?}` (`name` with or without `@`, optional for `inherit`) | 200 the new `GET /teammates` answer | 403, 400 no name, or `scope: "global"` for a teammate only this board has, 404 no such teammate or board, 409 the board isn't moved to the one list yet (a file of it can't be read) |
-| POST | `/teammates/first` | `{ai, name?, also?}` (setup): `ai` the AI its first teammate runs on, `name` what the nameplate says (at most 24 characters; empty: the AI's name), `also` other AIs that join | 201 the new `GET /teammates` answer. The teammate is that AI's own (`aiOf`), for all boards, the default everywhere and with the jobs (`alerts`, `small`); its handle is made from the name. A board that picked another AI gets that AI's teammate as its default | 403 run/huddle header, 400 unknown AI, a reserved or too long name, 404 board, 409 the board has a first teammate already (a second tap), the name is taken or another AI's, or the board isn't moved yet |
+| POST | `/teammates/first` | `{ai, name?, also?}` (setup): `ai` the AI its first teammate runs on, `name` what the nameplate says (at most 24 characters; empty: the AI's name), `also` other AIs that join | 201 the new `GET /teammates` answer. The teammate is that AI's own (`aiOf`), for all boards, the default everywhere and with the jobs (`alerts`, `small`); its handle is made from the name. A board that picked another AI gets that AI's teammate as its default | 403 not the user or a live run, 400 unknown AI, a reserved or too long name, 404 board, 409 the board has a first teammate already (a second tap), the name is taken or another AI's, or the board isn't moved yet |
 | PUT | `/jobs` | `{jobs: {"<job id>": "<teammate>"}, scope?}` (ids `alerts`, `small`, `schedule:<id>`; `scope` is for `small`: this board's own, or `global`) | 200 the new `GET /teammates` answer. All are checked before any is changed | 403, 400 no jobs or not a job, 400 `alerts` or `scope: "global"` for a teammate only this board has, 404 no such teammate or schedule, 409 it can't do the job (text from outside) or the board isn't moved yet |
 | GET | `/teammates/:name/now` | | 200 where it is right now on this board (see "Right now") | 404 |
 | GET | `/teammates/:name/handover` | query `scope?` | 200 what deleting it needs (see "Deleting a teammate") | 404 |
 | POST | `/teammates/:name/delete` | `{takers: {"<key>": "<teammate>"}, default?, scope?}` | 200 the new `GET /teammates` answer plus `deleted: {id, name, label, scope, at, moved: {desks, jobs}}` | 403, 404, 409 `{error, missing, handover}` |
 | POST | `/teammates/undo-delete` | `{id}` (from `deleted`), or `{name}`: its newest deletion | 200 the new `GET /teammates` answer plus `restored: {id, name, label, desksKept: [{board, ticketId, title, who}]}` | 403, 400 neither, 404 nothing to undo, 409 the name is taken again |
 | GET | `/teammate-gallery` | | 200 `{default, ais, entries}` (below) | 404 board |
-| POST | `/teammate-gallery/:name` | `{scope?}` or no body | 201 `{teammate, scope, where}`: the teammate made from entry `:name` | 403 run/huddle header, 404 no such entry (`main` included), 400 bad scope |
+| POST | `/teammate-gallery/:name` | `{scope?}` or no body | 201 `{teammate, scope, where}`: the teammate made from entry `:name` | 403 not the user or a live run, 404 no such entry (`main` included), 400 bad scope |
 | GET | `/huddle-roles` | | 200 available bots and roles (Personal bot seats and squads) | 409 unavailable store |
 | GET | `/huddle-templates` | | 200 squads with resolved seats or `unavailable:true` | |
 | POST | `/huddle-templates` | template fields plus `scope?` | 201 | 403, `HuddleError` |
@@ -1522,7 +1566,7 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
   for 30 days, while nobody new has the name. A message a deleted teammate hadn't read goes to whoever takes the desk
   (or to it again after Undo). One that waits for a visitor who was deleted stays held with a line that says so (its stub
   has `gone: true`, Send now is 409) and waits as before after Undo. What the board remembers is shared, so nothing of it goes with a deleted teammate.
-- User only, like every write here; nothing the board started may, with or without its run header.
+- User or live run, like every write here; a program the board started may not without its live pass.
 
 ### Memory
 
@@ -1556,8 +1600,8 @@ chats, schedules, visitors in a ticket chat, meeting seats and floating chats. M
 without the `withUser` rules; a schedule's ticket gets them, as it reports to the user. A teammate that isn't Claude also
 gets the titles of Claude's own memory; Claude has them already. Small background calls (titles, notes, learning) get none.
 
-**Who may change it.** The user (as below). A teammate only in a reply to a message the user typed (its chat pass, MCP
-`change_memory`); a run nobody talks to, a meeting seat, a schedule, a job or a program from outside gets a 403.
+**Who may change it.** The user (as below), and every run, chat or meeting seat that works now (its live pass, MCP
+`change_memory`). A run that ended, a job's command, a check script or a remote agent gets a 403.
 
 #### Changes and the clean-up
 
@@ -1581,9 +1625,8 @@ didn't start (the user's own terminal). Anything the board started (a run, a job
 chat, the board's Terminal panel) gets a 403, with or without its run header. The same check guards every change of the teammates and squads
 (`/huddle-presets`, `/huddle-templates`, `/squads`, `/teammates/default`, `/teammate-gallery/:name`, a huddle's `learnings/:id`, `/learned/clean`, `/learned/changes/...`) and, on a ticket,
 `POST desk/...`, `POST limit`, `POST handoff` and `POST`/`PATCH`/`DELETE queued/:id`; and a `PATCH` that changes the board's AI
-(`PATCH /api/profiles/:p` with a `provider` other than the one it has: 403 "only the user can change the board's AI (who works
-its new tickets)", also with a run's or huddle helper's header) or sends a ticket's `provider` (403 "only the user can change
-which AI works a ticket", as with a run's header). A program in the process group or session of a live run or job counts as the
+(`PATCH /api/profiles/:p` with a `provider` other than the one it has) or sends a ticket's `provider`. A live run or chat passes each of
+them with its pass ([Who is calling](#who-is-calling)). A program in the process group or session of a live run or job counts as the
 board's too, also after it detached itself (its parent gone); one that started a session of its own, or outlives every
 process of the run's group and session, isn't found. The board's own group and session count when the daemon leads them
 (under launchd); started from a terminal, they are the terminal's and stay the user's.
@@ -1703,8 +1746,8 @@ Historical combined prompts stay in the old room. Re-enter any custom instructio
 
 Prefix `/api/profiles/:slug/huddles`. The caller is never taken from the body: `x-ckanban-run` plus
 `x-ckanban-huddle-agent` identify a participant, no header means the user (`@you`). `:hid` is resolved by
-`Huddles.identify` (`HuddleError` 404/403 when unknown or not allowed). "User only" in this table means: refused with
-403 when `x-ckanban-run` or `x-ckanban-huddle-agent` is present (no Origin or browser check here). A remote agent's
+`Huddles.identify` (`HuddleError` 404/403 when unknown or not allowed). "User only" in this table means: the user, or a
+live run or chat ([Who is calling](#who-is-calling)); a named caller without a pass that works is 403. A remote agent's
 board call (`x-ckanban-agent`) is refused on every huddle route (403), so it never speaks as `@you`. Returned huddles
 are `HuddleView` (huddle.ts); participant objects never include their `token`.
 
@@ -1979,7 +2022,7 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
 | POST | `/tickets` | see below | 201 `TicketView` plus `gather?`, `planPaused?`, `note?` | 400, 403, 409 |
 | GET | `/tickets/:id` | | 200 `TicketView` | 404 |
 | PATCH | `/tickets/:id` | see below | 200 `TicketView` (plus `selfMove` for a self move) | 400, 403, 409 (with `confirm` for UI source) |
-| DELETE | `/tickets/:id` | optional `cancelJobs` (query, or JSON body `{ "cancelJobs": ... }`) | 204; with `cancelJobs`: 200 `{ cancelledJobs: [job view] }` | 400 bad `cancelJobs`, a job id that is no job on the board, or `cancelJobs` in both the query and the body (nothing deleted), 403 from a run (except a main ticket deleting its own tool ticket), 409 merge running or delete failed |
+| DELETE | `/tickets/:id` | optional `cancelJobs` (query, or JSON body `{ "cancelJobs": ... }`) | 204; with `cancelJobs`: 200 `{ cancelledJobs: [job view] }`; a run or chat also gets 200 `keptCopies` (folders kept for their unsaved changes) | 400 bad `cancelJobs`, a job id that is no job on the board, or `cancelJobs` in both the query and the body (nothing deleted), 403 a remote agent, 409 merge running or delete failed, 409 what would be lost (a run or chat without `force: true`) |
 
 **GET scopes.**
 - none: every ticket as a JSON array of `TicketView` (old clients).
@@ -2009,8 +2052,8 @@ up the waiting jobs itself and only the user's click cancels anything.
 **POST body.** `title` (required), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
 `partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `fromLink` (a web link; the user only, without `partOf`, `parentId` or `sessionId`, else 400: the ticket is only this link, so it is a plain ticket in interview mode and its teammate reads the link, names the ticket and suggests the next step; `body` should hold the link too), `gather: {id, group}[]` (only with
-`main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a run
-needs a run answering the user's typed message (else 403) and refuses `parentId` and `sessionId` (400). A main
+`main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a live run
+needs no message from the user and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). A plain ticket's own
 active work run or chat reply (in no feature) that makes a ticket `partOf` its own ticket makes that ticket a main
 ticket first (`main: true`, a note on it), so the new one is its tool ticket too; at start-up, unfinished cards made that
@@ -2034,11 +2077,11 @@ AI once a conversation exists (setting `provider`, or null when the inherited AI
 while it runs, 409 when the new AI isn't set up or is at its limit (the words of `POST /handoff`). A settings
 save leaves the ticket idle even after a usage limit. A running or stopping ticket also refuses model, effort
 and ultracode changes with 409. Setting the same AI
-again is fine. From a run or huddle `provider` is 403 (a run never changes its own AI). A ticket whose AI the board has
+again is fine. From a caller that is neither the user nor a live run `provider` is 403. A ticket whose AI the board has
 no code for yet ends its run at once as `failed` with `Codex is not available on this board yet. ...`.
 
 **Hand-off to another AI.** One AI can't carry on another's chat, so a ticket whose chat is with one AI goes on with
-another in a new chat, and the old chat stays on the ticket. `POST /handoff {provider}` (user only) or a PATCH of
+another in a new chat, and the old chat stays on the ticket. `POST /handoff {provider}` (user or live run) or a PATCH of
 `provider` (above) does it in one write: `provider` and `conversationProvider` become the new AI; a new `sessionId`
 with `sessionStarted: false`, `refineStarted: false`, `freshSession: true`; the old session appended to
 `earlierSessions` as `{sessionId, endedAt, provider: <old AI>, handoff: {from, to, at, reason: "limit"|"choice",
@@ -2190,14 +2233,14 @@ shows `stepsNote` in its session view instead of steps, and the model it runs on
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
-`showOnBoard`, `pinned`, `tracking` (true or false, else 400), `skipDoneCheck` (user only), `provider` (user only, see "Which AI"), `model`, `effort`, `ultracode` (user only), `chrome`,
-`browsers` (user only), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
+`showOnBoard`, `pinned`, `tracking` (true or false, else 400), `skipDoneCheck` (user or live run), `provider` (user or live run, see "Which AI"), `model`, `effort`, `ultracode` (user or live run), `chrome`,
+`browsers` (user or live run), `confirmParallel`, `closeHuddle` (user or live run; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
 - `tracking` (Tracking only; the user or a run): `true` stores `tracking: {on: true, since}` (kept when it is already on, unless a follow-up's request is showing: then `since` is renewed and the ticket goes quiet again); `false` removes it. Nothing else clears it: edits, messages, runs, outcomes and moves (Done included, and the move by hand that clears `snooze`) keep it. A tracked ticket has no `attention` (Need me, counts, badge, Alerts) and the helper sends it no alert, reminder or `notify_user` message (`reason: "tracking"`), except a follow-up: when one wakes it the board writes `tracking.wokeAt` (a missed one counts by `followUp.missedAt`), and the ticket asks as usual until the user opens it (`POST .../seen` without `auto` writes `tracking.seenAt`). Turning it off shows what it waits on now in Need me without a sound or push for it.
 - A ticket's saved `ultracode` is kept and returned but runs ignore it: every run uses the board's `ultracode` (and the board's old `effort: "ultracode"`). `/effort ultracode` in a ticket's chat changes nothing and says it is a board setting.
 - There is no spending cap any more (removed 2026-12-22): `runCapUsd` in a PATCH body is ignored like any unknown field, and an old ticket's `runCapUsd`, `capHit` or `capNextUsd` is dropped when it is read (never returned, never an error; a run never stops at a cap).
 - While a run is working or stopping, PATCH with `provider`, `model`, `effort`, `ultracode`, `chrome` or `browsers` returns 409. Wait for the run to finish pausing before editing.
-- `review` and `reviewAnswers` each go alone in the body (else 400). `review` (user only, else 403) is the Changes
+- `review` and `reviewAnswers` each go alone in the body (else 400). `review` (user or live run, else 403) is the Changes
   tab's whole list of sent line comments, `{id, path, line, code, text, state, note?}[]` with `state` one of `sent`,
   `fixed`, `open`; at most 50, `id` 1-40 characters and unique, `path` 1-500, `line` a whole number from 1, `code` up to
   500, `text` 1-4000, `note` up to 1000 (else 400); unknown fields are dropped, `[]` or `null` clears it. It is saved
@@ -2274,7 +2317,7 @@ Notes:
   - Huddles are closed only once the move's other checks pass (field types, a run's start limits), just before the
     ticket is written; a refused move closes nothing.
   - From a run or a huddle helper: the same 409 body with an `error` for Claude ("Not moved: huddle <id> on this ticket
-    is still open (…). …, then move the ticket again."); `confirmParallel` doesn't pass it, `closeHuddle` is 403. The
+    is still open (…). …, then move the ticket again."); `confirmParallel` and `closeHuddle` pass it as from the user, from a live run. The
     ticket's own move to `ready` is checked when asked (the same 409) and again after the reply: a finished huddle is
     closed then; one that still holds the start keeps the card and writes "Couldn't move it to ready as asked in the
     chat: …".
@@ -2286,47 +2329,47 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?, typed?, restartEligible?, requestId?}` | Verified teammate requests during automatic work wait for a user reply with Team access. Other callers wait for a verified user reply to finish. 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
-| POST | `/queued/:msgId` (all three: not a run, a huddle helper or a remote agent, 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
+| POST | `/chat` | `{text, fresh?, keep?, typed?, restartEligible?, requestId?}` | 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 not the user or a live run, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/queued/:msgId` (all three: user or live run; a remote agent 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 |
-| POST | `/stop` | body ignored | 200 `{stopped}`; the user's Stop on a main ticket gives `{stopped, tools}` | 403 run rights |
+| POST | `/stop` | body ignored | 200 `{stopped}`; the user's Stop on a main ticket gives `{stopped, tools}` | 403 not the user or a live run |
 | GET | `/context` | | 200 cached context usage. Claude: its `/context` report with categories. Codex, Gemini, Grok (`contextTotal`): the run log's last `system`/`context_usage` event as `{report: {model, used, window, percent, categories: [], mcpServers: [], builtinTools: [], memoryFiles: [], skills: [], provider}, checkedAt}` | 409 an AI with neither `contextPanel` nor `contextTotal` |
-| POST | `/context` | user only | 200 fresh context usage (another AI: its last reported numbers again, nothing started; none yet: `error` says so) | 403, 409 |
+| POST | `/context` | user or live run | 200 fresh context usage (another AI: its last reported numbers again, nothing started; none yet: `error` says so) | 403, 409 |
 | GET | `/activity` | query `before` (byte offset) | 200 `{entries: ActivityEntry[], before}` | 400 bad offset |
 | GET | `/conversation` | query `limit` (1..500, default 100), `before`, `earlier` | 200 `{entries: SessionEntry[], start, total, title}`. Earlier sessions come first, each followed by a board note; a chat left behind by a hand-off is not listed message by message: one entry `{uuid: "handoff-<sessionId>", at, role: "assistant", kind: "board", text: "Handed off from Claude to Codex: ...", handoff: {from, to, at, reason, summaryFile, summary, earlier, messages}}` stands for it (`summary`: the text sent; `earlier`: its index in `earlierSessions`; `messages`: its entry count, null when it can't be read). A turn the user undid (`POST /desk/undo`) is one entry `{uuid: "undone-<sessionId>", kind: "board", text, undone: {who, provider, earlier}}` at the time of the undo, between the messages of the chat that went on. `?earlier=<n>`: only earlier session `n`'s entries (no `rewind`), paged the same way. A user message sent while the run worked (a steer: Claude's queued message, a Codex message inside a running turn) has `steer: true`; it closes the questions form above it only when it is the form's answers ("My answers:"), so that form stays open, in the page and in the session's `openForm`. A questions form entry's questions may carry `images: string[]`, each `/api/attachments/<name>` of an image (markdown and full board URLs reduced to that path, local paths swapped for the copy the tool's `Photo saved:` lines name, anything else left out; no key when none is left) | 404 no earlier session `n` |
 | GET | `/tool/:toolUseId` | | 200 tool call detail (current and earlier sessions) | 404 |
 | GET | `/agent/:toolUseId` | | 200 subagent detail | 404 |
 | GET | `/workflow/:toolUseId/script` | | 200 `{script}` | 404 |
 | GET | `/workflow/:toolUseId/agent/:agentId` | | 200 helper agent detail | 404 |
-| POST | `/workflow/:toolUseId/stop` | | 200 `stopWorkflow()` result | 403 run header, 400 not started or not running |
+| POST | `/workflow/:toolUseId/stop` | | 200 `stopWorkflow()` result | 403 not the user or a live run, 400 not started or not running |
 | GET | `/comments` | query `last?`, `before?` | no `last`: 200 `Comment[]`; with `last`: 200 `{comments, earlier, total}` (max 500) | |
-| POST | `/comments` | `{text}` | 201 the new `Comment` | 400, 403 run rights |
+| POST | `/comments` | `{text}` | 201 the new `Comment` | 400, 403 not the user or a live run |
 | GET | `/commands` | | 200 the `/` commands available in this ticket's chat: `{name, kind, source, description}` (built-ins, the project's `.claude/commands`, skills); `local` and `hidden` are not sent | |
-| GET | `/rewind` | query `uuid` | 200 `{blocked, ...previewRewind()}` | 403 run header, 404 not rewindable |
+| GET | `/rewind` | query `uuid` | 200 `{blocked, ...previewRewind()}` | 403 not the user or a live run, 404 not rewindable |
 | POST | `/rewind` | `{uuid, files?}` (files default true) | 200 `{text, restored, messages, files, undo: true, filesSaved}`. Codex: the ticket goes on in a copy of its thread made before the message's turn (`sessionId` changes; `rewindUndo.switch: "codex"`), Undo switches back | 400 the ticket's AI can't rewind (no `rewind` capability; GET too), 403, 404, 409 blocked, 500 the copy failed |
-| GET | `/rewind-undo` | query `files=0` | 200 `{available, blocked, messages, files, filesSaved}` | 403 run header |
-| POST | `/rewind-undo` | `{files?}`; user only | 200 `undoRewind()` result | 403, 409 |
+| GET | `/rewind-undo` | query `files=0` | 200 `{available, blocked, messages, files, filesSaved}` | 403 not the user or a live run |
+| POST | `/rewind-undo` | `{files?}`; user or live run | 200 `undoRewind()` result | 403, 409 |
 | GET | `/run-steps` | | 200 `{runs}`: what the ticket's last 10 runs that used a tool did, newest first (see "What a run did" below) | |
 | GET | `/guests` | | 200 `{guests: GuestDesk[], turns: GuestTurn[] (each with `answer`: string or null), readOnly, readOnlyWhy}`: this ticket's chat guests and its last 30 guest turns (see "Chat guests" below). A turn left `working` or `queued` by an earlier daemon shows as `cut`. Reads only this ticket | 404 |
 | GET | `/guest-options` | | 200 `{ais: [{id, handle, name, canRun, why, resetAt, model, effort, modelLabel}], teammates: [{name, handle, ai, aiName, model, effort, modelLabel, canRun, why, about, avatar, builtin}], guests: GuestDesk[], readOnly, readOnlyWhy}`: who the @ picker offers on this ticket (`why`: "Codex is not signed in", "Codex is at its limit till 16:00"; `readOnlyWhy`: "read only in Planning", "read only in Backlog", "read only here: this ticket plans the work, and its tasks change the files") | 404 |
 | POST | `/run-steps/seen` | `{}`; user only (no run or huddle header, and the browser check or the phone gate passes) | 200 the ticket's view, with `runSteps.unseen` 0 | 403 not the user, 404 unknown ticket |
 | GET | `/run-undo` | | 200 `{runs}`: the ticket's runs that edited a plain folder in place, oldest first (see "Undo a run" below) | |
-| POST | `/run-undo/:undoId/undo` | `{}`; user only (no run or huddle header, and the browser check or the phone gate passes) | 200 `{run, done: string[], kept: [{path, why}]}` | 403 not the user, 404 unknown run, 410 too old (pruned), 409 a run edits the folder now, already undone, or the folder is held |
-| POST | `/run-undo/:undoId/redo` | `{}`; user only | 200 same as undo | 403, 404, 410, 409 not undone or already redone |
-| POST | `/fork` | `{uuid}`; user only | 201 `{id, text, ticket: TicketView, warning}`; the copy keeps the source's AI | 403, 404, 400 (also: the ticket's AI can't rewind), 409 |
-| POST | `/fresh-chat` | | 200 `TicketView` | 403 run header, 400, 409 |
-| POST | `/fresh-session` | | 200 `{ticket, external: false}` | 403 run header, 400, 409 |
-| POST | `/take-over` | | 200 `{ticket, external}` | 403 run header, 400, 409 |
+| POST | `/run-undo/:undoId/undo` | `{}`; user or live run | 200 `{run, done: string[], kept: [{path, why}]}` | 403 not the user, 404 unknown run, 410 too old (pruned), 409 a run edits the folder now, already undone, or the folder is held |
+| POST | `/run-undo/:undoId/redo` | `{}`; user or live run | 200 same as undo | 403, 404, 410, 409 not undone or already redone |
+| POST | `/fork` | `{uuid}`; user or live run | 201 `{id, text, ticket: TicketView, warning}`; the copy keeps the source's AI | 403, 404, 400 (also: the ticket's AI can't rewind), 409 |
+| POST | `/fresh-chat` | | 200 `TicketView` | 403 not the user or a live run, 400, 409 |
+| POST | `/fresh-session` | | 200 `{ticket, external: false}` | 403 not the user or a live run, 400, 409 |
+| POST | `/take-over` | | 200 `{ticket, external}` | 403 not the user or a live run, 400, 409 |
 | POST | `/link-session` | `{sessionId}` (falsy unlinks) | 200 `TicketView` | 400 |
 | GET | `/setup` | | 200 `{running, runningMs, needed}`: a setup runs for this ticket now (for `runningMs`), and whether a POST would start one; no command runs | |
 | POST | `/setup` | | 200 `Board.runSetup()` result | 403 run of another ticket |
 | POST | `/planning-command` | | 200 `{command}` | 400 |
 | GET | `/simplified` | query `by=1` | 200 saved simplified replies `{uuid: text}`; with `by=1` `{uuid: {text, by}}` (who wrote it, see "Jobs"; null on older ones) | |
-| POST | `/simplify` | `{uuid}` | 200 `{text, cached, by?}` | 403 run header, 404, `SimplifyError` |
+| POST | `/simplify` | `{uuid}` | 200 `{text, cached, by?}` | 403 not the user or a live run, 404, `SimplifyError` |
 | GET | `/help` | | 200 `{cards, busy, recap}` | |
-| POST | `/help` | `{kind}` (one of `HELP_KINDS`) | 200 `Helper.ask()` result | 403 run header, 400 kind or nothing to explain, `HelpError` |
-| POST | `/done-check` | `{action: "retry"\|"override"}`; user only | `retry`: 202 `TicketView` (resumes the session for another round of up to 2 checks); `override`: 200 `TicketView` (Mark done anyway: outcome `done`, a task also moves to `done`) | 403 run or huddle, 400 action, 409 running or the check isn't waiting on the user |
+| POST | `/help` | `{kind}` (one of `HELP_KINDS`) | 200 `Helper.ask()` result | 403 not the user or a live run, 400 kind or nothing to explain, `HelpError` |
+| POST | `/done-check` | `{action: "retry"\|"override"}`; user or live run | `retry`: 202 `TicketView` (resumes the session for another round of up to 2 checks); `override`: 200 `TicketView` (Mark done anyway: outcome `done`, a task also moves to `done`) | 403 neither the user nor a live run, 400 action, 409 running or the check isn't waiting on the user |
 | GET | `/usage` | | 200 `ticketUsage()` result (runs, windows, teammates, side spend, `plans`, `family`; see "Plan %") | |
 
 Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
@@ -2383,21 +2426,17 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   lastTurnEndMs, lastChatAt, lastTitle, lastStatus, headAtEnd, turns}`), resumed on its next mention when its AI is the
   same and still has it, else started fresh (one status line says so); a resume the AI no longer has is retried once
   fresh. A second mention of a working guest waits (`queued`) and runs next; a fourth waiting one is refused (429).
-  The guest runs with its teammate's AI, model, effort and prompt, with an Ask pass on this ticket (`CKANBAN_ASK`), for at most 30 minutes. The ticket's AI gets each new answer
+  The guest runs with its teammate's AI, model, effort and prompt, as this ticket (`CKANBAN_TICKET`) with a live pass of its own, for at most 30 minutes. The ticket's AI gets each new answer
   (up to 1500 characters) and the guest's changed files once, as a `<ckanban-context note="Guests">` block with the
   user's next message (a steer, a new run's prompt, or the prompt of a work run), never with a message the board or
   another ticket sends (a huddle's wake, a follow-up). `notePending` turns false when the ticket's AI has read that
   message: a run that dies before, a Stop or a restart keeps it for the next one. A guest's answer never wakes it.
   A guest runs as its AI would run as the ticket's own AI (Leo, 2026-12-16): the same rights, sandbox setting,
-  network, folders, saved keys and tool servers (the user's own too) as a run of that ticket, and where the ticket's
-  own AI may not edit (Planning, Backlog, a main ticket) the guest may not either. Board browsers and Claude in Chrome
-  stay out. Two rules on top: it never saves to version history or pushes (git hooks in `<data folder>/guest-hooks`
-  refuse branch, tag, stash and HEAD changes and every push, while `git fetch` and `git clone` work; Claude and Gemini
-  are also refused git saves and `gh pr create`, `gh pr merge` and `gh release create` before they run), and its board
-  tools read only its own ticket: a request without the pass from a program a guest (or an `ask_ticket` answer)
-  started, such as `curl` in its shell, is refused with 403 while it works (`guard::from_guest`), reads included,
-  whatever headers it carries, and the `ckanban` command refuses a guest everything but
-  `ticket show` of its own ticket. A Claude guest's cost is a
+  network, folders, saved keys and tool servers (the user's own too) as a run of that ticket, in every column. It may
+  save to version history, push, use the `ckanban` command and change other tickets, credited as "by @codex, visiting
+  <id>" (Leo, 23 Dec 2026; its prompt says when that makes sense). Board browsers and Claude in Chrome stay out (they
+  wait in the board's line for a browser under the ticket's own run). A change from a program a guest (or an `ask_ticket`
+  answer) started, such as `curl` in its shell, that leaves the pass out is refused with 403. A Claude guest's cost is a
   `kind: "guest"` line of the ticket's `side-spend.jsonl`.
 - What a run did (`test/contract/run-steps.test.ts`, `rust/board/crates/base/src/runs/run_steps.rs`): when a run ends, the board
   reads that run's own tool calls (never the whole log) and, if it used any tool, saves to the ticket's
@@ -2484,8 +2523,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | PUT | `/automation-cards/:uuid` | `{loopId}`; user only | 200 `TicketView` | 403, 400 unknown loop |
 | POST | `/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `TicketView` with `connectCards[uuid] = {state, service, at}`; the ticket goes on in a new run with a message saying the service is connected or skipped, sent as a hidden board message (queued with `boardResume: true`; see the quick chat boxes) | 403, 400 bad state, 409 in flight or already answered (`...: you carried on in the chat` when a message closed it), 404 box gone |
 | POST | `/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `TicketView`; the resume message is a hidden board message as for `/connect-cards` | 403, 409 in flight or already answered or saved but not delivered, 404 box gone, 400 no key |
-| PUT | `/squad-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
-| PUT | `/teammate-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
+| PUT | `/squad-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 not the user or a live run, 400 |
+| PUT | `/teammate-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 not the user or a live run, 400 |
 | PUT | `/closed-forms/:uuid` | body ignored; user only | 200 `TicketView` with `closedForms[uuid] = {at, by: "user", run, sessionId}`; closing it again answers 200 unchanged. A closed form stays closed after later runs of the same conversation (`sessionId`), though the conversation never answers it | 403, 400 bad id, 409 a run works or the id isn't the open form, 404 unknown ticket |
 | PUT | `/schedule-delete-cards/:uuid` | `{state: "deleted"\|"kept", scheduleId?}`; user only | 200 `TicketView` | 403, 400, 409 already answered, 404 schedule gone |
 | PUT | `/helper-rule-cards/:uuid` | `{state: "added"\|"dismissed", text?}`; user only | 200 `TicketView` | 403, 400, 404, 409 text changed or already answered or list full, 503 helper |
@@ -2497,30 +2536,30 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | GET | `/family-view` | | 200 rows `{id, depth, parent, subFeature?, tasks?, model, effort, costUsd, needsYou, summary, finishedAt, report}` | |
 | GET | `/status` | | 200 `{topId, title, feature, saved, facts, sections, path}` | |
 | POST | `/status` | any `STATUS_FIELDS` (text or null), `prNotes: {url: note}`, `prs: string[]` (GitHub PR URLs) | 200 same plus `markdown` | 403 huddle or not in the family, 400 nothing to update or bad values |
-| POST | `/status/notes` | `{text}` | 200 status shape | 403 run/huddle header, 400 |
-| POST | `/own-work` | | 200 `TicketView` | 403 run without the user's message, 400 |
+| POST | `/status/notes` | `{text}` | 200 status shape | 403 not the user or a live run, 400 |
+| POST | `/own-work` | | 200 `TicketView` | 403 not the user or a live run, 400 |
 | POST | `/gather` | `{tickets: {id, group?}[], newGroup?, hide?}` | 200 `{gathered, movedUp, skipped, group, kept}` | 403, 400 |
-| POST | `/plan` | `{action: "start"\|"pause"\|"resume"\|"done"}` | 200 `TicketView` | 403 run rules, 400 (start/resume on a ticket that is neither a main ticket nor a tool group) |
+| POST | `/plan` | `{action: "start"\|"pause"\|"resume"\|"done"}` | 200 `TicketView` | 403 not the user or a live run, 400 (start/resume on a ticket that is neither a main ticket nor a tool group) |
 | POST | `/ask` | `{target, question}`; only the run of this ticket | 202 `{message}` | 403, 404 target, 400 |
-| POST | `/merge-into-main` | only the tool ticket's own run | 200 `{message}` | 403, 409 |
+| POST | `/merge-into-main` | the tool ticket's own run, another live run or the user | 200 `{message}` | 403, 409 |
 | POST | `/land` | `{summary}`; the main ticket's own run or the user | 200 `{message}` | 403, 409 |
 | POST | `/note` | `{text}`: one line, at most 120 characters (spaces squeezed; empty clears it); only the ticket's own run or chat | 200 `{note, planReminder}`; sets `runNote` and `runNoteAt`. `planReminder` is a line for the run (or null): `Your plan still shows "<step>" as the step on now|the next step (updated <age>); call set_plan if a step changed.`, given only for a non-empty note when the ticket's `runPlan` belongs to this run (same `runStartedAt`), has a step todo or doing, and its `at` is not after this run's previous note (`runNoteAt`, at or after `runStartedAt`) | 403, 400 too long or not text |
 | POST | `/run-plan` | `{items: [{text, state}]}`: the whole list each call (replaces the saved one); at most 20 steps, each text one line (spaces squeezed) of 1 to 120 characters, `state` one of `todo`, `doing`, `done`, `dropped` (`todo` when left out); only the ticket's own run or chat, not a huddle helper | 200 `{runPlan}`; sets `runPlan` `{items: [{text, state, added?: true}], at, runStartedAt}` (`added` on steps whose text wasn't in this run's first list; `runStartedAt` is the ticket's when written, null when none). Step times, by the server's clock: `startedAt` when a step first turns `doing` (a step ticked `done` without being `doing` starts at the plan's `mark.at`, where the last ended step ended, else at `runStartedAt`), `endedAt` when it turns `done` or `dropped` (a step dropped before it started gets none; back to `todo` clears them; back to `doing` keeps its start). When the ticket's `runTools` belongs to this run, `toolsAt` copies `runTools.ms` at the step's start and `tools` holds what its tools took by kind once it ends. When the saved list's `runStartedAt` differs from the ticket's now (a new run), the saved list first moves to the front of `runPlanHistory` (at most 10, newest first). A list is never cleared when its run ends | 403, 400 not a list, empty, too many, empty or too long text, unknown state (each with a short example) |
-| POST | `/branch` | | 201 `{ticket: TicketView, warning}`; the copy keeps the source's AI (`provider`, `conversationProvider`); for Gemini and Grok its `earlierSessions` holds `{sessionId, endedAt, copied: true, carried, upTo}` so the chat shows the source's messages above its own | 403 run header, 400 (also: the AI has no `branch` capability, or no conversation yet), 409 |
-| POST | `/move` | `{board}` | 201 `TicketView` on the target board | 403 run header, 404 board, 400 |
-| POST | `/follow-up-work` | `{title, body, start?, teammate?}` | 201 `TicketView` of the new work, done by `teammate` (see "Who does tasks") | 403 run header, 404 unknown teammate, 400 (also on a main ticket: its own plan adds steps) |
+| POST | `/branch` | | 201 `{ticket: TicketView, warning}`; the copy keeps the source's AI (`provider`, `conversationProvider`); for Gemini and Grok its `earlierSessions` holds `{sessionId, endedAt, copied: true, carried, upTo}` so the chat shows the source's messages above its own | 403 not the user or a live run, 400 (also: the AI has no `branch` capability, or no conversation yet), 409 |
+| POST | `/move` | `{board}` | 201 `TicketView` on the target board | 403 not the user or a live run, 404 board, 400 |
+| POST | `/follow-up-work` | `{title, body, start?, teammate?}` | 201 `TicketView` of the new work, done by `teammate` (see "Who does tasks") | 403 not the user or a live run, 404 unknown teammate, 400 (also on a main ticket: its own plan adds steps) |
 | POST | `/send-file` | `{path}`: an absolute path inside the ticket's outputs folder or its working folder (`workdir`, else `worktree`, else the board's folder) after links are resolved, not hidden (no part starting with `.`), an attachment kind, at most 25 MB; only the ticket's own run or chat (not the user, a huddle helper, a remote agent or another ticket's run) | 201 `{name, url, bytes, image}`: the file copied into the attachments (`url` is `/api/attachments/<file>`) | 403 not the ticket's own run, or outside its folders or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB. Each refusal names where the file is and what to do instead |
 | POST | `/follow-up` | `{after?, at?, note?, cancelOnReply?}` | 201 `TicketView` | 403 run of another ticket, 400 |
 | POST | `/follow-up/now` | body ignored; user only (no run header) | 202 `TicketView` | 403, 400 |
 | DELETE | `/follow-up` | `{reason?}` (optional body) | 200 `TicketView` | 403, 400 |
-| POST | `/snooze` | `{hours?}` (default `SNOOZE_MS`, 0..720) or `{forever: true}` | 200 `TicketView` | 403 run header, 400 hours, 409 nothing to snooze |
-| DELETE | `/snooze` | | 200 `TicketView` | 403 run header |
+| POST | `/snooze` | `{hours?}` (default `SNOOZE_MS`, 0..720) or `{forever: true}` | 200 `TicketView` | 403 not the user or a live run, 400 hours, 409 nothing to snooze |
+| DELETE | `/snooze` | | 200 `TicketView` | 403 not the user or a live run |
 | POST | `/seen` | body ignored | 200 `TicketView` | 403 run header |
 | GET | `/live-tab` | user only (read: no Origin needed; a run, helper, agent or other program gets 403) | 200 `image/jpeg` (about 640 px wide, quality 50) of the tab this ticket's own run reported last (`/api/board-browsers/:id/tab`), taken on this request and never kept; `cache-control: no-store`; headers `x-browser-id`, `x-browser-name`, `x-page-url`, `x-page-title`, each percent-encoded. 204 when the run has no such tab now (no run, no browser call yet, its hold on the browser ended, a huddle helper's tab only, the browser stopped or the tab closed) | 403, 404 unknown board or ticket, 504 the browser didn't send a picture within 5 s |
 | POST | `/devices` | `{action: "take"\|"release", names, waitMs?}`; only this ticket's own run | 200 take result (with `usedBy` titles when not ok) or `{released}` | 403, 400, `DeviceError` |
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |
-| POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
-| POST | `/limit` | `{action: "continue"}` or `{auto: boolean}` | 202 `TicketView` for continue, 200 `TicketView` for auto | 403 run header, 400, 409 |
+| POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 not the user or a live run, 400, 409 |
+| POST | `/limit` | `{action: "continue"}` or `{auto: boolean}` | 202 `TicketView` for continue, 200 `TicketView` for auto | 403 not the user or a live run, 400, 409 |
 | GET | `/desk/options` | | 200 `{who, running, options: [{who, kind: "teammate"\|"ai", ai, aiName, modelLabel, canWork, why, restsTill, knows: "started"\|"worked"\|"visited"\|null, lastHere, visiting, desks, free, sameAi, loses: ["chrome"\|"connections"]}], resting: [{credit, name, restsTill, who: []}], likely, uses: {chrome, connections}}`: who can carry on here and why (knows this desk, at `desks` other open desks, `free`), what each would do without, who rests till when grouped by shared credit (one AI), and the likely one (one who knows the desk, else the board's default teammate, else the first who can; another AI first). Options that can work and know the desk come first | 404 |
 | POST | `/desk/settings` | user only, `{who, model, effort, expected?}`. Use a handle without @ or an AI id. The picker sends the opening `expected: {updatedAt, who, ai, sessionRevision, model, effort, ultracode}` (desk handle, effective AI, lowercase SHA-256 hex of the UTF-8 session id or null and raw overrides or null). A mismatch returns 409 without writing. Omit only for legacy callers. Null selects the teammate default. Unsupported inherited effort uses the model’s supported default or first offered effort. Claude edits and Claude teammate switches preserve legacy Ultracode. | 200 `TicketView` directly. No start. Changing teammates with a chat saves a summary and keeps the earlier chat, even on the same AI. Changing just model or effort keeps the current chat. | 400 missing field or incompatible choice, 403, 404 unknown teammate or ticket, 409 running, stopping, stale, linked chat switch or unavailable teammate |
 | POST | `/desk/pause` | user only, `{}` | 202 `TicketView`. Only this run stops. For an In Progress reply waiting for the folder, clears `slotWait` and holds its queued input until Resume. Wait for `running: false` and `outcome: "stopped"` before editing or resuming. | 403, 404, 409 no run or queued folder reply |
@@ -2533,7 +2572,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |
 | POST | `/pr/refresh` | `{force?}` | 200 `{pr, ticket}` | `PrError`, 502 |
-| POST | `/pr/send-failures` | | 202 `TicketView`; records `prAutoFix.sentHead`/`sentAt` (not a try; see data-files.md, PR status and auto-fix) | 403 run header, `PrError`, 409, 502 |
+| POST | `/pr/send-failures` | | 202 `TicketView`; records `prAutoFix.sentHead`/`sentAt` (not a try; see data-files.md, PR status and auto-fix) | 403 not the user or a live run, `PrError`, 409, 502 |
 | POST | `/pr/resolve-conflicts` | | 202 `TicketView` | same |
 | POST | `/pr/merge` | | 200 `TicketView` | same |
 
@@ -2545,7 +2584,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 |---|---|---|---|---|
 | GET | `/outputs` | | 200 `OutputFile[]` | |
 | GET | `/outputs/:path*` | query `download=1` | 200 file bytes: raster images with their type, everything else `text/plain`; `nosniff`, `content-security-policy: sandbox` | 404 |
-| POST | `/outputs/:path*` | query `action=reveal\|copy\|publish`, body ignored | 200 `{ok: true}`; publish 202 share job `{file, state, error?, at}` | 403 run header, 404, 400 action, 409 already publishing, `ShareError` |
+| POST | `/outputs/:path*` | query `action=reveal\|copy\|publish`, body ignored | 200 `{ok: true}`; publish 202 share job `{file, state, error?, at}` | 403 not the user or a live run, 404, 400 action, 409 already publishing, `ShareError` |
 | POST | `/find-files` | `{paths: string[]}` (max 200) | 200 `{found: {path: {root, rel}}}` | |
 | GET | `/file` | query `path`, `raw=1`, `download=1` | 200 `{...readFileForView(), root, dir}`, or raw bytes as for outputs | 404, `FileError` |
 | GET | `/diff` | query `w=1` (ignore whitespace) | 200 `TicketDiff` (diff.ts) | 404 no version history, `DiffError` |

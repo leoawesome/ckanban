@@ -34,6 +34,8 @@ pub struct Req {
     pub huddle: bool,
     /// `x-ckanban-ask`, when sent: an ask_ticket answer's pass (`runloop::ask`), which may read one ticket's chat.
     pub ask: Option<String>,
+    /// It was proven to be a run or chat that works now (`rust/src/identify.rs`).
+    pub live: bool,
 }
 
 /// An answer: status and JSON body (`{"error": ...}` for errors, as Bun's `HttpError`).
@@ -412,11 +414,11 @@ impl Sessions {
         }
     }
 
-    /// `chatReach`: who may search or read a ticket's chat. A run reads its own ticket's chat, and a main ticket its
-    /// family's; a chat answering the user's typed message any ticket's, on any board; the user's own Claude any.
+    /// `chatReach`: who may search or read a ticket's chat: the user's own Claude and every live run or chat any
+    /// ticket's, on any board; a run named without proof its own ticket's, and a main ticket its family's.
     /// Some(Err(reply)) refuses.
     fn reach(&self, req: &Req, slug: &str, target: &str) -> Option<Result<(), Reply>> {
-        use crate::tickets::rights::{Who, is_manager, other_board, split_run};
+        use crate::tickets::rights::{Who, is_manager, split_run};
         // An ask_ticket answer reads exactly its one ticket's chat, whatever else it sent (the daemon's gate already
         // refused a pass sent with another identity).
         if let Some(pass) = &req.ask {
@@ -426,8 +428,13 @@ impl Sessions {
                 None => Err(Reply { status: 403, body: json!({ "error": "this ask_ticket answer has ended; its board tools no longer work" }) }),
             });
         }
+        // A run or chat that proved it works now reads any chat, as the user does.
+        if req.live {
+            return Some(Ok(()));
+        }
+        let refuse = |status: u16, msg: String| Some(Err(Reply { status, body: json!({ "error": msg }) }));
         if req.huddle {
-            return Some(Err(Reply { status: 403, body: json!({ "error": "search_chat and read_chat work in a ticket's own runs, not for teammates in a huddle" }) }));
+            return refuse(403, "a teammate in a huddle reads chats while its run works".into());
         }
         let Some(run) = &req.run else { return Some(Ok(())) };
         let (run_slug, run_id) = split_run(run);
@@ -435,7 +442,6 @@ impl Sessions {
         if caller == Some(target) {
             return Some(Ok(()));
         }
-        let refuse = |status: u16, msg: String| Some(Err(Reply { status, body: json!({ "error": msg }) }));
         let Some(tickets) = self.board.get() else {
             return refuse(503, "the board is still starting; try again in a moment".into());
         };
@@ -444,21 +450,7 @@ impl Sessions {
         if manager && who.in_family(slug, caller.unwrap_or(""), target) {
             return Some(Ok(()));
         }
-        // `askedBy`: a chat answering the user's typed message there (its ticket must exist).
-        if !run_slug.is_empty() && !run_id.is_empty() && who.user_asked_run(&run_slug, &run_id) && tickets.get(&run_slug, &run_id).is_some() {
-            return Some(Ok(()));
-        }
-        let Some(caller) = caller else {
-            let (status, msg) = other_board("reading chats", slug, &run_slug);
-            return refuse(status, msg);
-        };
-        refuse(
-            403,
-            format!(
-                "{target} is out of reach: from this run you may search the chat of your own ticket ({caller}){}; other tickets' chats only in a reply to a message the user typed in this chat.",
-                if manager { " and of its tool tickets (get_family lists them)" } else { "" }
-            ),
-        )
+        refuse(403, format!("{target} is out of reach: {run} has no run or chat reply that works now, so it reads only its own ticket's chat"))
     }
 
     /// `chatSources`: a ticket's chat, oldest session first, with tool outputs for the sessions `tools` names. A
@@ -509,10 +501,9 @@ impl Sessions {
         }
     }
 
-    /// `/api/chat-search?q=&limit=`: messages on every board's tickets that have every word (⌘K's "In chats"). For the
-    /// page only: a run or huddle helper looks things up with search_chat, which keeps to the chats it may read.
+    /// `/api/chat-search?q=&limit=`: messages on every board's tickets that have every word (⌘K's "In chats").
     fn chat_search_route(&self, req: &Req) -> Option<Reply> {
-        if req.run.is_some() || req.huddle {
+        if !req.live && (req.run.is_some() || req.huddle) {
             return err(403, "chat search across boards is for the board's page; in a run, use search_chat");
         }
         let q = req.query.as_deref();

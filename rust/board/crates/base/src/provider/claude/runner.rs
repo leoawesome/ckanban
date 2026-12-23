@@ -37,7 +37,7 @@ const KILL_AFTER: Duration = Duration::from_secs(5);
 const TASK_DONE: [&str; 4] = ["completed", "failed", "killed", "stopped"];
 const STDERR_TAIL: usize = 2048;
 
-/// The huddle helpers' "can't edit" list (`NO_EDIT_TOOLS` in `src/huddle/huddle-roster.ts`).
+/// The file edit tools, off in a run that only reads.
 pub const NO_EDIT_TOOLS: &str = "Edit,Write,NotebookEdit";
 
 /// Everything `buildArgs` takes; `Default` is a fresh session with nothing extra.
@@ -46,7 +46,7 @@ pub struct BuildArgs {
     pub session_id: String,
     pub resume: bool,
     pub model: Option<String>,
-    /// Tools this run can't use (`NO_EDIT_TOOLS`, `planning_disallowed_tools()`); the unused tools are always added.
+    /// Tools this run can't use (`NO_EDIT_TOOLS`); the unused tools are always added.
     pub disallowed: Vec<String>,
     /// Inline MCP config so every run has the board's tools.
     pub mcp: Option<String>,
@@ -124,29 +124,12 @@ fn artifact_tool(tool: &str) -> bool {
     ARTIFACT_TOOLS.contains(&tool) || tool.strip_prefix(ARTIFACT_MCP).is_some_and(|t| !t.starts_with("delete_"))
 }
 
-/// Backlog/Planning chats can't edit files or start a huddle (`PLANNING_DISALLOWED_TOOLS`).
-pub fn planning_disallowed_tools() -> Vec<String> {
-    NO_EDIT_TOOLS.split(',').map(str::to_string).chain(["mcp__ckanban__start_huddle".to_string()]).collect()
-}
-
-/// The board's schedule and one-time job tools: every run may use them (the daemon checks each call).
-pub const SCHEDULE_JOB_TOOLS: [&str; 11] =
-    ["list_schedules", "create_schedule", "update_schedule", "delete_schedule", "run_schedule", "schedule_history", "schedule_job", "list_jobs", "update_job", "run_job_now", "cancel_job"];
-const HUDDLE_TOOLS: [&str; 11] = [
-    "huddle_post", "huddle_read", "huddle_mode", "huddle_findings", "huddle_add_participant", "huddle_status", "huddle_close", "huddle_brief",
-    "huddle_hand_in", "huddle_review_changes", "huddle_allow_changes",
-];
-const PLANNING_BOARD_TOOLS: [&str; 10] =
-    ["move_ticket", "update_ticket", "comment_ticket", "create_ticket", "chat_ticket", "stop_ticket", "plan_control", "suggest_tags", "update_status", "gather_tickets"];
-
-fn board_tool(tool: &str, list: &[&str]) -> bool {
-    tool.strip_prefix("mcp__ckanban__").is_some_and(|t| list.contains(&t))
-}
+/// The board's own tools: every run may use them (the daemon checks who calls).
+const BOARD_TOOLS: &str = "mcp__ckanban__";
 
 /// `controlResponse`: the board's answer to a control request from Claude. Permission asks for Claude in Chrome,
-/// Claude Code's artifact tools, the huddle tools and the schedule and job tools are allowed, in a Planning run the board tools too; every other ask is
-/// denied; anything else gets an error so Claude never waits on the board.
-pub fn control_response(ev: &Value, planning: bool) -> Value {
+/// Claude Code's artifact tools and the board's own tools are allowed; every other ask is denied; anything else gets an error so Claude never waits on the board.
+pub fn control_response(ev: &Value) -> Value {
     let req = ev.get("request");
     let id = ev.get("request_id");
     let mut response = Map::new();
@@ -164,9 +147,7 @@ pub fn control_response(ev: &Value, planning: bool) -> Value {
     let tool = req.get("tool_name").and_then(Value::as_str).unwrap_or("");
     let allow = tool.starts_with(CHROME_TOOL)
         || artifact_tool(tool)
-        || board_tool(tool, &HUDDLE_TOOLS)
-        || board_tool(tool, &SCHEDULE_JOB_TOOLS)
-        || (planning && board_tool(tool, &PLANNING_BOARD_TOOLS));
+        || tool.starts_with(BOARD_TOOLS);
     response.insert("subtype".into(), "success".into());
     if let Some(id) = id {
         response.insert("request_id".into(), id.clone());
@@ -220,8 +201,6 @@ pub struct RunOptions {
     pub input: Option<String>,
     /// The first message is a local slash command (see `RunHandle::send`).
     pub input_local: bool,
-    /// A Planning chat: its permission asks for the board tools are allowed.
-    pub planning: bool,
     pub on_event: OnEvent,
     /// Claude ended its turn but background tasks it waits on are still running; None once it works or is done again.
     pub on_waiting: Option<OnWaiting>,
@@ -248,7 +227,6 @@ impl RunOptions {
             env: BTreeMap::new(),
             input: None,
             input_local: false,
-            planning: false,
             on_event,
             on_waiting: None,
             on_tasks: None,
@@ -506,7 +484,7 @@ impl Run {
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         // Permission asks and other requests to the host: answer them, they aren't part of the conversation.
         if ty == "control_request" {
-            let answer = js::stringify(&control_response(&ev, self.opts.planning)) + "\n";
+            let answer = js::stringify(&control_response(&ev)) + "\n";
             self.write_line(answer);
             return;
         }
@@ -799,18 +777,18 @@ mod tests {
         let a = build_args(&BuildArgs { session_id: "u1".into(), model: Some("sonnet".into()), ..Default::default() });
         assert_eq!(a[11], "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList");
         assert_eq!(&a[12..16], ["--session-id", "u1", "--model", "sonnet"]);
-        let ask = |tool: &str, planning: bool| {
+        let ask = |tool: &str| {
             let ev = json!({ "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": { "id": "t_1" } } });
-            control_response(&ev, planning)["response"]["response"]["behavior"].as_str().unwrap_or("").to_string()
+            control_response(&ev)["response"]["response"]["behavior"].as_str().unwrap_or("").to_string()
         };
-        assert_eq!(ask("mcp__ckanban__move_ticket", true), "allow");
-        assert_eq!(ask("mcp__ckanban__move_ticket", false), "deny");
-        assert_eq!(ask("mcp__ckanban__cancel_job", false), "allow");
-        assert_eq!(ask("Bash", true), "deny");
-        assert_eq!(ask("mcp__claude-artifacts__publish_files", false), "allow");
-        assert_eq!(ask("Artifact", false), "allow");
-        assert_eq!(ask("mcp__claude-artifacts__delete_artifact", false), "deny");
-        assert_eq!(ask("mcp__claude-artifactsX__publish_files", false), "deny");
+        assert_eq!(ask("mcp__ckanban__move_ticket"), "allow");
+        assert_eq!(ask("mcp__ckanban__delete_ticket"), "allow");
+        assert_eq!(ask("mcp__ckanbanX__move_ticket"), "deny");
+        assert_eq!(ask("Bash"), "deny");
+        assert_eq!(ask("mcp__claude-artifacts__publish_files"), "allow");
+        assert_eq!(ask("Artifact"), "allow");
+        assert_eq!(ask("mcp__claude-artifacts__delete_artifact"), "deny");
+        assert_eq!(ask("mcp__claude-artifactsX__publish_files"), "deny");
         let mut env = BTreeMap::new();
         artifact_env(&mut env, true);
         assert_eq!(env.get(ARTIFACT_ENV).map(String::as_str), Some("1"));

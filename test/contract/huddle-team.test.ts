@@ -116,11 +116,10 @@ describe("huddle room", () => {
     expect(["idle", "working"]).toContain(part(restarted.data, "qa").status);
     expect(messages(h.id).some((m: any) => m.text === "@qa was restarted by @you." && m.mentions.includes("qa"))).toBe(true);
 
-    // Invite another ticket's own session (the user or @main).
+    // Invite another ticket's own session: anyone in the room may.
     expect((await d.api("POST", `${base}/huddles/${h.id}/invite`, {})).status).toBe(400);
-    expect((await d.api("POST", `${base}/huddles/${h.id}/invite`, { ticketId: other.id }, reviewer)).status).toBe(403);
     expect((await d.api("POST", `${base}/huddles/${h.id}/invite`, { ticketId: "t_missing" })).status).toBe(404);
-    const inv = await d.api("POST", `${base}/huddles/${h.id}/invite`, { ticketId: other.id });
+    const inv = await d.api("POST", `${base}/huddles/${h.id}/invite`, { ticketId: other.id }, reviewer);
     expect(inv.status).toBe(201);
     expect(inv.data).toMatchObject({ handle: "api-main", kind: "ticket-main", ticketId: other.id, role: `Ticket ${other.id} "Api side"`, mode: "tagged" });
     expect("token" in inv.data).toBe(false);
@@ -139,7 +138,7 @@ describe("huddle room", () => {
     expect(seen.data.forYou).toBe(0);
     expect(part(readJson(huddleFile(d, SLUG, h.id)), "you").cursor).toBe(seen.data.seq);
 
-    // Close request: @main or a lead, once the summary file is in the host's outputs; only the user closes.
+    // Close request: @main or a lead, once the summary file is in the host's outputs; here the user closes.
     expect((await d.api("POST", `${base}/huddles/${h.id}/close-request`, { reason: "done" }, reviewer)).status).toBe(403);
     const early = await d.api("POST", `${base}/huddles/${h.id}/close-request`, { reason: "done" }, mainRun);
     expect(early.status).toBe(409);
@@ -315,24 +314,21 @@ describe("huddle start tool", () => {
     const { meta, body } = parseTicketFile(readFileSync(file, "utf8"));
     writeFileSync(file, `---\n${YAML.stringify({ ...meta, important: true })}---\n${body}`);
     await a.respawn();
-    const triggers = ["asked", "important", "security", "data", "payments", "user", "nope"];
+    const triggers = ["asked", "important", "security", "data", "payments", "nope"];
     const out = await capture(t.id, triggers.map(trigger => ({ ...request, trigger })), () =>
       a.api("PATCH", `${root}/tickets/${t.id}`, { status: "ready" }));
-    expect(out.map(o => o.status)).toEqual(triggers.map(() => 403));
+    expect(out.map(o => o.status)).toEqual(triggers.map(() => 400));
     expect((await a.api("GET", `${root}/tickets/${t.id}`)).data.autoHuddle).toBeFalsy();
     expect((await a.api("GET", `${root}/huddles?ticket=${t.id}`)).data).toEqual([]);
   }, 90_000);
 
-  test("only a user chat can ask for a start, once with the usual budget cap", async () => {
+  test("a working chat starts one, also in Planning, once with the usual budget cap; a caller that proves nothing can't", async () => {
     const t = (await a.api("POST", `${root}/tickets`, { title: "Add login", body: "Build it." })).data;
     const run = { [RUN]: `${A}/${t.id}` };
     for (const headers of [{}, { [RUN]: `other/${t.id}` }, { ...run, [AGENT]: "h_x/qa/tok" }, run]) {
       expect((await a.api("POST", path, request, headers)).status).toBe(403);
     }
     const chat = () => a.api("POST", `${root}/tickets/${t.id}/chat`, { text: "HUDDLECALL Start a huddle" });
-    expect((await capture(t.id, [request], chat))[0].status).toBe(403);
-    await until(async () => !(await a.api("GET", `${root}/tickets/${t.id}`)).data.running, 30_000, "chat end");
-    expect((await a.api("PATCH", `${root}/tickets/${t.id}`, { status: "review" })).status).toBe(200);
     const out = await capture(t.id, [{ ...request, reason: "" }, { ...request, maxCostUsd: -1 }, request, request], chat);
     expect(out.map(o => o.status)).toEqual([400, 400, 201, 409]);
     const started = JSON.parse(out[2].text);
@@ -343,7 +339,7 @@ describe("huddle start tool", () => {
     expect(h.participants.map((p: any) => p.handle)).toEqual(["you", "main", "checker"]);
     expect(JSON.stringify(started)).not.toContain("token");
     const first = readJsonl(join(a.home, "profiles", A, "huddles", `${h.id}.messages.jsonl`))[0];
-    expect(first.text).toContain("because the user asked in the chat (New login form)");
+    expect(first.text).toContain("(New login form)");
     expect(first.text).toContain("Budget $100.00 (asked $500.00, capped at $100.00).");
     expect((await a.api("POST", `${root}/huddles/${h.id}/close`, {})).data.status).toBe("closed");
   }, 90_000);

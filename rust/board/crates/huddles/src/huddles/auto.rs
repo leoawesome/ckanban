@@ -1,4 +1,4 @@
-//! Chat-requested starts on the existing /auto endpoint and completion of legacy reviews.
+//! Starts by a run or chat on the existing /auto endpoint and completion of legacy reviews.
 //! Everything here runs under the room's lock (`Huddles::op`).
 
 use serde_json::Value;
@@ -25,13 +25,6 @@ fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
 }
 
 impl Agents {
-    /// `userAskedRun`: the run answers a message the user typed (not a slash command), or one handed to it.
-    fn user_asked_run(&self, slug: &str, id: &str) -> bool {
-        let Some(r) = self.board.run_of(slug, id) else { return false };
-        let st = r.st.lock();
-        !st.stop_requested && (st.chat.as_ref().is_some_and(|c| c.user && c.slash.is_none()) || st.user_steered)
-    }
-
     /// `setAutoHuddle`: the ticket's auto huddle state, with `extra` fields.
     fn set_auto_huddle(&self, h: &Huddles, slug: &str, id: &str, auto: Value, extra: Obj) {
         if h.ticket(slug, id).is_none() {
@@ -51,40 +44,36 @@ impl Agents {
         let reason: String = crate::prompts::js::trim(&input.reason).split_whitespace().collect::<Vec<_>>().join(" ");
         let reason = crate::prompts::js::slice16(&reason, 200).to_string();
         if reason.is_empty() {
-            return fail(400, "reason is required: one line on why the user requested a huddle");
+            return fail(400, "reason is required: one line on why a huddle helps here");
         }
         if let Some(m) = input.max_cost_usd
             && !(m.is_finite() && m > 0.0)
         {
             return fail(400, "maxCostUsd must be a positive amount");
         }
-        if input.trigger.as_deref().map(crate::prompts::js::trim) != Some(USER_HUDDLE_TRIGGER) {
-            return fail(403, "Automatic huddles are disabled. Only a user request in chat can start a huddle here.");
+        // `user`: a start from a chat or run, the only kind there is (the user or the AI decided on it).
+        if input.trigger.as_deref().map(crate::prompts::js::trim).is_some_and(|t| t != USER_HUDDLE_TRIGGER) {
+            return fail(400, format!("trigger must be {USER_HUDDLE_TRIGGER}, or left out"));
         }
         self.start_for_user(h, slug, host_id, &host.status, input, &reason)
     }
 
-    /// `startForUser`: trigger "user": the user typed in the ticket's chat that a huddle should start now.
+    /// `startForUser`: a huddle its ticket's run (or another run or chat that works now) starts at once.
     fn start_for_user(&self, h: &Huddles, slug: &str, host_id: &str, status: &str, input: &AutoInput, reason: &str) -> R<(Obj, String)> {
-        let propose = "; call propose_huddle instead so the user can press Start on the card";
-        if status == "planning" || status == "backlog" {
-            let col = if status == "planning" { "Planning" } else { "Backlog" };
-            return fail(403, format!("in {col} a huddle only starts when the user presses Start on a proposal card{propose}"));
-        }
-        if !self.user_asked_run(slug, host_id) {
-            return fail(403, format!("trigger {USER_HUDDLE_TRIGGER} only works while this ticket's run answers a message the user typed in its chat{propose}"));
+        if status == "backlog" {
+            return fail(409, "a ticket in Backlog hosts no huddle: move it to Planning first (move_ticket), then start it");
         }
         let template = input.template.as_deref().map(crate::prompts::js::trim).filter(|t| !t.is_empty()).map(str::to_string);
         let roster = input.roster.clone().unwrap_or_default();
         if roster.is_empty() && template.is_none() {
-            return fail(400, "pass a template or a roster: the roles the user asked for, each prompt saying what to do, plus a lead (e.g. qa-lead) when there are 2 or more");
+            return fail(400, "pass a template or a roster: the roles, each prompt saying what to do, plus a lead (e.g. qa-lead) when there are 2 or more");
         }
         let max_cost = input.max_cost_usd.map(|m| m.min(MAX_CHAT_COST_USD));
-        let origin = Origin { auto: None, by_user: Some(UserStart { reason: reason.to_string(), asked: input.max_cost_usd }), how: Default::default() };
+        let origin = Origin { auto: None, by_user: Some(UserStart { reason: reason.to_string(), by: input.by.clone(), asked: input.max_cost_usd }), how: Default::default() };
         let topic = input.topic.as_ref().map(|t| Value::from(t.clone()));
         let huddle = h.create_by(slug, host_id, roster, None, max_cost, template.as_deref(), topic.as_ref(), &origin, &input.ais)?;
         let what = template.as_deref().unwrap_or("custom roster");
-        self.board.note(slug, host_id, &format!("Huddle started because the user asked in the chat ({what}): {reason}"));
+        self.board.note(slug, host_id, &format!("Huddle started {} ({what}): {reason}", input.by));
         Ok((huddle, template.unwrap_or_else(|| "custom".into())))
     }
 

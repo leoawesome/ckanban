@@ -51,7 +51,7 @@ impl RunLoop {
     /// `followUpWork`. `teammate`: who does it (None: as for any task, or the board's default on a ticket of its own).
     /// Blocking.
     #[allow(clippy::too_many_arguments)]
-    pub fn follow_up_work(&self, slug: &str, id: &str, title: &str, body: &str, start: bool, important: bool, teammate: Option<&str>) -> Result<Arc<Tk>, RunError> {
+    pub fn follow_up_work(&self, slug: &str, id: &str, title: &str, body: &str, start: bool, started_by: Option<Value>, important: bool, teammate: Option<&str>) -> Result<Arc<Tk>, RunError> {
         let src = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let title = crate::runs::js::trim(title).to_string();
         if title.is_empty() {
@@ -138,6 +138,10 @@ impl RunLoop {
             p.insert("status".into(), r.get("status").cloned().unwrap_or(Value::Null));
             self.tickets.update(slug, id, &p, false)?;
             self.patch(slug, id, obj(json!({ "outcome": r.get("outcome").cloned().unwrap_or(Value::Null) })))?;
+        }
+        // Before it starts (a step starts by its plan): its run may start others at once.
+        if (start || manager.is_some()) && started_by.is_some() {
+            self.tickets.mark_started_by(slug, &created.id, started_by);
         }
         if let Some(mgr) = manager {
             if self.get(slug, &mgr.id).is_some_and(|m| m.main) {

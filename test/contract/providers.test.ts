@@ -201,12 +201,10 @@ describe("a ticket's provider", () => {
     expect(done.resumeCommand.endsWith(` resume ${done.sessionId}`)).toBe(true);
     expect((await d.api("POST", `${T(t.id)}/planning-command`, {})).status).toBe(400);
     const start = log().find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${t.id}`)!;
-    // The user's new ticket is a main ticket, which never edits the project: Codex works in its outputs folder, the
-    // only folder it may write (notes, reports), and is told where the project is.
+    // The user's new ticket is a main ticket; it may change files too, so Codex works in the project with full access.
     expect(done.main).toBe(true);
-    const outputs = join(d.home, "profiles", SLUG, "tickets", t.id, "outputs");
-    expect(start.params).toMatchObject({ model: "gpt-fake-1", approvalPolicy: "never", sandbox: "workspace-write", ephemeral: false, cwd: outputs });
-    expect(start.params.developerInstructions).toContain("The project folder is ");
+    expect(start.params).toMatchObject({ model: "gpt-fake-1", approvalPolicy: "never", sandbox: "danger-full-access", ephemeral: false });
+    expect(start.params.cwd).not.toContain(join("tickets", t.id, "outputs"));
     expect(start.params.config.mcp_servers.ckanban.default_tools_approval_mode).toBe("approve");
     const servers = start.params.config.mcp_servers;
     expect(servers.ckanban.env.CKANBAN_TICKET).toBe(`${SLUG}/${t.id}`);
@@ -214,7 +212,7 @@ describe("a ticket's provider", () => {
     for (const [name, s] of Object.entries<any>(servers)) if (name !== "ckanban") expect(s.env?.CKANBAN_TICKET).toBeUndefined();
     const turn = log().find((l) => l.method === "turn/start" && l.params.input[0].text.includes("CALL-TOOL"))!;
     expect(turn.params.effort).toBe("low");
-    expect(turn.params.sandboxPolicy).toMatchObject({ type: "workspaceWrite", writableRoots: [], networkAccess: true, excludeSlashTmp: true });
+    expect(turn.params.sandboxPolicy).toMatchObject({ type: "dangerFullAccess" });
     // The thread id Codex picked is the ticket's conversation now.
     expect(done.sessionId).toBe(turn.params.threadId);
     const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
@@ -345,12 +343,11 @@ describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
     const own = started.params.mcpServers.find((s: any) => s.name === "ckanban");
     expect(own.env.find((e: any) => e.name === "CKANBAN_HOME").value).toBe(d.home);
     for (const s of started.params.mcpServers) if (s.name !== "ckanban") expect((s.env ?? []).some((e: any) => e.name === "CKANBAN_TICKET")).toBe(false);
-    // The user's new ticket is a main ticket, which never edits the project: agy asks, and the board allows the
-    // command but not a change outside the ticket's outputs folder.
+    // The user's new ticket is a main ticket, which may change the project like any other: agy asks nothing.
     expect(done.main).toBe(true);
-    expect(started.argv).toEqual(["acp"]);
+    expect(started.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
     const answers = log().filter((l) => l.answer === "session/request_permission").map((l) => [l.tool, l.result.outcome.optionId]);
-    expect(answers).toEqual([["call_mcp_tool", "allow"], ["run_command", "allow"], ["write_file", "deny"]]);
+    expect(answers).toEqual([]);
     // The model with its effort, then the prompt with the board's instructions after the message.
     expect(log().find((l) => l.method === "session/set_model")!.params.modelId).toBe("gemini-fake-low");
     const prompt = log().find((l) => l.method === "session/prompt")!;
@@ -430,13 +427,13 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     // Under names of their own: Grok skips a passed server whose name is also in the user's ~/.claude.json.
     expect(started.params.mcpServers.every((s: any) => s.name.startsWith("board-"))).toBe(true);
     expect(started.params.mcpServers.find((s: any) => s.name === "board-ckanban").env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)).toBe(true);
-    // A main ticket: no --always-approve; Grok asks only before the edit, and the board refuses it outside outputs.
+    // A main ticket may change the project like any other: Grok asks nothing.
     expect(done.main).toBe(true);
-    expect(started.argv).toEqual(["--no-auto-update", "agent", "stdio"]);
+    expect(started.argv).toEqual(["--no-auto-update", "agent", "--always-approve", "stdio"]);
     // Only the board's tool servers: Grok's own imports of the user's Cursor and Claude servers are off.
     expect(started.mcpImports).toEqual({ cursor: "false", claude: "false" });
     const answers = log().filter((l) => l.answer === "session/request_permission").map((l) => [l.tool, l.result.outcome.optionId]);
-    expect(answers).toEqual([["write", "deny"]]);
+    expect(answers).toEqual([]);
     expect(log().find((l) => l.method === "session/set_model")!.params.modelId).toBe("grok-fake-low");
     const prompt = log().find((l) => l.method === "session/prompt")!;
     expect(done.sessionId).toBe(prompt.params.sessionId);

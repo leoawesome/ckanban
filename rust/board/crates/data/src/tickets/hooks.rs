@@ -91,6 +91,10 @@ pub trait BoardHooks: Send + Sync {
         Vec::new()
     }
     /// The ticket's run, if any (R7a).
+    /// Everything that works on board `slug` now (`RunLoop::active_list`): runs, visitors, quick chats, huddles.
+    fn working(&self, _slug: &str) -> Vec<Value> {
+        Vec::new()
+    }
     fn run_state(&self, _slug: &str, _id: &str) -> RunState {
         RunState::default()
     }

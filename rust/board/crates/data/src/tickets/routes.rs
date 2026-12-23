@@ -18,7 +18,7 @@ use super::hooks::{BoardHooks, SelfMove};
 use super::huddle_gate;
 use super::norm::{STATUSES, TICKET_KINDS, effort_help_for, model_help_for, strings, valid_effort_for, valid_model_for};
 use crate::provider::{conversation_provider, known_provider, provider_help, provider_name, resolve_provider};
-use super::rights::{Rights, Who, is_manager, split_run};
+use super::rights::{Caller, Rights, Who, is_manager, split_run};
 use super::writer::{Refusal, Tickets, bad, block, now};
 use crate::api::SessionInfo;
 use crate::index::Reads;
@@ -28,6 +28,7 @@ use crate::index::routes::{param, path_parts};
 use crate::index::text::js_trim;
 use crate::index::ticket::Tk;
 use crate::index::view::schedule_ids;
+use crate::runloop::live_pass::Live;
 
 /// Huddles a start closes once the move's checks pass, and the note they close with.
 type HuddleCloses = (Vec<String>, Option<&'static str>);
@@ -50,8 +51,10 @@ pub struct Req {
     pub query: String,
     /// `x-ckanban-run` when sent and not empty.
     pub run: Option<String>,
-    /// `x-ckanban-huddle-agent` sent (not empty).
+    /// A teammate beside the ticket's own run: in its huddle (`x-ckanban-huddle-agent` sent) or visiting its chat.
     pub huddle: bool,
+    /// The run or chat of this board the caller was proven to be (`rust/src/board_mode.rs`, `identify`).
+    pub live: Option<Live>,
     pub source: Option<String>,
     /// A remote agent's name (`AGENT_HEADER`, decoded) when one of its tool calls sent this request.
     pub agent: Option<String>,
@@ -73,6 +76,45 @@ impl Req {
     /// Every "the user's call, not a run's" check tests this, so a remote agent's key never has rights a run lacks.
     pub fn not_user(&self) -> bool {
         self.run.is_some() || self.agent.is_some()
+    }
+
+    /// Who is asking, for `Who::rights`.
+    pub fn caller(&self) -> Caller<'_> {
+        Caller { run: self.run.as_deref(), agent: self.agent.as_deref(), huddle: self.huddle, live: self.live.as_ref() }
+    }
+
+    /// Never the user and not a working run or chat of this board: a remote agent, or somebody who only says it is a
+    /// run or a huddle teammate.
+    pub fn stranger(&self) -> bool {
+        self.agent.is_some() || (self.live.is_none() && (self.run.is_some() || self.huddle))
+    }
+
+    /// Refuses a stranger; the user (from anywhere) and every working run or chat of this board pass.
+    pub fn no_strangers(&self, what: &str) -> Result<(), Refusal> {
+        if self.stranger() { Err(stranger_refusal(what)) } else { Ok(()) }
+    }
+
+    /// A run or chat that showed its pass.
+    pub fn proven(&self) -> bool {
+        self.live.as_ref().is_some_and(Live::proven)
+    }
+
+    /// A working run or chat of this board, or the user as `check` finds them (blocking). A caller that only names a run
+    /// is checked like the same program without the name.
+    pub fn live_or(&self, what: &str, check: &dyn Fn() -> bool) -> Result<(), Refusal> {
+        if !self.stranger() && (self.proven() || check()) { Ok(()) } else { Err(stranger_refusal(what)) }
+    }
+
+    /// What a run does to its own ticket (its note, checklist, follow-up, files): the ticket's own run passes also just
+    /// after it ended. `identify` let such an unproven name through only from the user's own terminal, so this gives it
+    /// nothing the user lacks.
+    pub fn own_or_live(&self, slug: &str, id: &str, what: &str) -> Result<(), Refusal> {
+        if self.agent.is_none() && self.own_run(slug, id) { Ok(()) } else { self.no_strangers(what) }
+    }
+
+    /// The ticket's own run (not a teammate beside it).
+    pub fn own_run(&self, slug: &str, id: &str) -> bool {
+        !self.huddle && self.run.as_deref() == Some(format!("{slug}/{id}").as_str())
     }
 }
 
@@ -99,6 +141,11 @@ pub fn user_only_refusal(what: &str) -> Refusal {
             "{what} is for the user only, from the board in a browser: a board run, a check script or another program can't do it. Ask the user to do it in the board."
         ),
     )
+}
+
+/// The refusal for a caller that is neither the user nor a working run or chat of this board.
+pub fn stranger_refusal(what: &str) -> Refusal {
+    (403, format!("{what} is for the user and for this board's runs and chats that are working right now; this caller isn't one of them"))
 }
 
 /// Whether the write routes answer this request (method and path only); the rest goes on (to Bun).
@@ -202,7 +249,7 @@ impl Writes {
 
     /// A move that starts the ticket's work while it hosts a live huddle (`huddle_gate`): Err(409) holds it, Ok is
     /// the huddles to close (and why) once the move's other checks pass (`close_for_start`, just before the update).
-    /// `closeHuddle: true` (the user only) closes every live huddle, unless a hand-in waits; `confirmParallel: true`
+    /// `closeHuddle: true` closes every live huddle, unless a hand-in waits; `confirmParallel: true`
     /// starts anyway.
     fn huddle_gate(&self, req: &Req, slug: &str, id: &str, b: &Map<String, Value>) -> Result<Result<HuddleCloses, Reply>, Refusal> {
         let by_claude = req.not_user() || req.huddle;
@@ -211,8 +258,8 @@ impl Writes {
             Some(Value::Bool(true)) => true,
             Some(_) => return Err(bad("closeHuddle must be true or false")),
         };
-        if close_all && by_claude {
-            return Err((403, "only the user can close a huddle to start the work; use huddle_close".into()));
+        if close_all {
+            req.no_strangers("Closing a huddle to start the work")?;
         }
         let hooks = self.hooks();
         if close_all {
@@ -223,7 +270,7 @@ impl Writes {
             }
             return Ok(Ok((live.into_iter().map(|h| h.id).collect(), None)));
         }
-        if !by_claude && b.get("confirmParallel") == Some(&Value::Bool(true)) {
+        if !req.stranger() && b.get("confirmParallel") == Some(&Value::Bool(true)) {
             return Ok(Ok(Default::default()));
         }
         let h = match huddle_gate::finished_ids(&*hooks, slug, id) {
@@ -385,10 +432,9 @@ impl Writes {
             return Err(bad("main must be true or false"));
         }
         let who = self.who();
-        // A remote agent makes tickets like a board run's work run: never a main ticket (that needs the user's own
-        // message in a chat).
+        // A remote agent never makes a main ticket.
         if want_main && req.agent.is_some() && from_run.is_none() {
-            return Err((403, "main: true needs a message the user typed in a ticket's chat: a remote agent can't create main tickets (leave out main)".into()));
+            return Err((403, "a remote agent can't create main tickets (leave out main)".into()));
         }
         if want_main {
             if truthy(b.get("parentId")) {
@@ -396,14 +442,6 @@ impl Writes {
             }
             if truthy(b.get("sessionId")) {
                 return Err(bad("a main ticket can't be made from a linked session: leave out sessionId"));
-            }
-            if let Some((rs, rid)) = &from_run
-                && (req.huddle || rid.is_empty() || !who.user_asked_run(rs, rid))
-            {
-                return Err((
-                    403,
-                    "main: true needs a message the user typed in this chat: work runs, follow-ups, plan wake-ups, replies to other tickets and teammates in a huddle can't create main tickets".into(),
-                ));
             }
         } else if !matches!(b.get("gather"), None | Some(Value::Null)) {
             return Err(bad("gather only works with main: true (use gather_tickets to add tickets to an existing feature)"));
@@ -422,7 +460,7 @@ impl Writes {
             let text = |v: Option<&Value>| v.and_then(Value::as_str).map(js_trim).filter(|s| !s.is_empty()).map(str::to_string);
             gather = Some(items.iter().filter_map(|x| text(x.get("id")).map(|id| (id, text(x.get("group"))))).collect());
         }
-        let rights = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, None)?;
+        let rights = who.rights(req.caller(), slug, None)?;
         let mut part_of = b.get("partOf").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         if let Some(po) = &part_of
             && self.tickets.get(slug, po).is_none()
@@ -471,11 +509,12 @@ impl Writes {
         // becomes a main ticket, so the card is its task like any main ticket's (hidden from the board, its questions
         // and result in this chat). Only a ticket in no feature: one inside a feature already hands its cards to that
         // feature's main ticket below. A partOf the run can't use lands here too (it went under the run's own ticket).
-        // Planning chats, huddles, remote agents and other boards never get here. Only decided here: `main: true` is
+        // Planning chats, teammates beside the run, remote agents and other boards never get here. Only decided here: `main: true` is
         // written right before the card is made, once every check below passed.
         let mut promote: Option<Arc<Tk>> = None;
         if !want_main
             && part_of_via == Some("chat")
+            && from_run.as_ref().is_some_and(|(rs, rid)| self.hooks().run_state(rs, rid).chat_mode.as_deref() != Some("refine"))
             && let (Some(o), Some(r)) = (&own_run, &rights.runner)
             && r.id == o.id
             && part_of.as_deref() == Some(o.id.as_str())
@@ -645,12 +684,7 @@ impl Writes {
             r.get("scheduleId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| json!({ "scheduleId": s, "ticketId": r.id }))
         });
         let starts = starts_run(Some(&status));
-        let started_by = match (&runner, &rights.guest, &rights.agent) {
-            (Some(r), _, _) if starts => Some(who.run_start(slug, r, None)?),
-            (None, Some(g), _) if starts => Some(who.guest_start(g, None)?),
-            (None, None, Some(a)) if starts => Some(Who::agent_start(a, req.agent_id.as_deref())),
-            _ => None,
-        };
+        let started_by = if starts { who.start_by(req.caller(), slug, None, req.agent_id.as_deref())? } else { None };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
         let main = want_main || (link.is_none() && from_run.is_none() && rights.agent.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
         let main_ticket = promote.clone().or_else(|| planner.as_ref().and_then(|pl| self.tickets.main_of(slug, pl)));
@@ -750,26 +784,16 @@ impl Writes {
             plan_paused = self.tickets.get(slug, &top.id).and_then(|x| x.get("plan").and_then(|p| p.get("state")).and_then(Value::as_str).map(|s| s == "paused")).unwrap_or(false);
             plan_paused = self.hooks().new_step(slug, &pl.id, pl.main) || plan_paused;
         }
-        if let Some(r) = &rights.requester {
-            self.tickets.note(slug, &tid, &format!("Created {}.", Who::by_request(r)));
-        }
-        if let Some(r) = &runner {
+        if !rights.by.is_empty() {
+            self.tickets.note(slug, &tid, &format!("Created {}.", rights.by));
+        } else if let Some(r) = &runner {
             self.tickets.note(slug, &tid, &format!("Created {}.", Who::by_run(r)));
-        }
-        if let Some(g) = &rights.guest {
-            self.tickets.note(slug, &tid, &format!("Created {}.", who.by_guest(g)));
-        }
-        if let (Some(name), None, None, None) = (&rights.agent, &rights.requester, &runner, &rights.guest) {
-            self.tickets.note(slug, &tid, &format!("Created {}.", Who::by_agent(name)));
         }
         if let (Some(via), Some(po)) = (part_of_via, &part_of)
             && via == "chat"
         {
             let ptitle = self.tickets.get(slug, po).map(|p| p.title.clone()).unwrap_or_default();
             self.tickets.note(slug, &tid, &format!("Linked as part of {po} (\"{ptitle}\"), the ticket whose chat created it."));
-        }
-        if want_main && from_run.is_some() {
-            self.tickets.note(slug, &tid, "Created as a main ticket at the user's request.");
         }
         let mut gathered: Option<Value> = None;
         if let Some(items) = gather.filter(|g| !g.is_empty()) {
@@ -820,23 +844,19 @@ impl Writes {
     /// `PATCH /api/profiles/:p/tickets/:id`.
     /// The Changes tab's sent line comments (`review`, the user's whole list) and Claude's or the user's answers to
     /// them (`reviewAnswers`, from the ticket's own run or the user). Each goes alone in the body.
-    fn patch_review(&self, req: &Req, slug: &str, id: &str, own: bool, b: &Map<String, Value>) -> Result<Reply, Refusal> {
+    fn patch_review(&self, req: &Req, slug: &str, id: &str, b: &Map<String, Value>) -> Result<Reply, Refusal> {
         if b.len() != 1 {
             return Err(bad("send review or reviewAnswers on its own"));
         }
         let mut unknown = Vec::new();
         let t = if let Some(list) = b.get("review") {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user changes the sent line comments; a run answers them with reviewAnswers".into()));
-            }
+            req.no_strangers("Changing the sent line comments")?;
             let list = super::review::clean_review(list).map_err(bad)?;
             let mut p = Map::new();
             p.insert("review".into(), list);
             self.tickets.patch(slug, id, p)?
         } else {
-            if !own && (req.not_user() || req.huddle) {
-                return Err((403, "only the ticket's own run or the user can answer its line comments".into()));
-            }
+            req.own_or_live(slug, id, "Answering a ticket's line comments")?;
             let answers = super::review::parse_answers(&b["reviewAnswers"]).map_err(bad)?;
             self.tickets.update_with(slug, id, |fm| {
                 let (list, miss) = super::review::apply_answers(fm.get("review"), &answers);
@@ -864,9 +884,17 @@ impl Writes {
             return Err(bad(format!("invalid status {}", js_string(Some(st), ""))));
         }
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
-        let own = req.run.as_deref() == Some(format!("{slug}/{id}").as_str()) && !req.huddle;
+        let own = req.own_run(slug, id);
         if b.contains_key("review") || b.contains_key("reviewAnswers") {
-            return self.patch_review(req, slug, id, own, &b);
+            return self.patch_review(req, slug, id, &b);
+        }
+        // The run's ask_questions: from now the user answers this ticket itself (`Tk::with_you`).
+        if b.get("askedUser") == Some(&Value::Bool(true)) {
+            if !own || b.len() != 1 {
+                return Err(bad("askedUser comes alone, from the ticket's own run"));
+            }
+            let t = self.tickets.update_with(slug, id, |_| Ok(Map::from_iter([("askedUserAt".to_string(), now().into())])))?;
+            return Ok(Reply::Json(200, self.view(slug, &t)));
         }
         let only_own = !b.is_empty() && b.keys().all(|k| k == "suggestedTags");
         let status_in = b.get("status").and_then(Value::as_str);
@@ -889,8 +917,8 @@ impl Writes {
             v.insert("oneSession".into(), "requested".into());
             return Ok(Reply::Json(200, Value::Object(v)));
         }
-        if one_session && (req.not_user() || req.huddle) {
-            return Err((403, "only the ticket's own run or the user can make it run as one session".into()));
+        if one_session {
+            req.no_strangers("Making a ticket run as one session")?;
         }
         if one_session && status_in != Some("ready") {
             return Err(bad("oneSession goes with status \"ready\" (starting the work)"));
@@ -926,7 +954,7 @@ impl Writes {
             }
         }
         let who = self.who();
-        let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))? };
+        let rights = if own && only_own { Rights::default() } else { who.rights(req.caller(), slug, Some(&target))? };
         let mut patch = Map::new();
         for k in ["dependsOn", "needs", "tags", "suggestedTags"] {
             if let Some(v) = strings(b.get(k)) {
@@ -969,11 +997,8 @@ impl Writes {
         }
         if patch.contains_key("title") && super::from_link::on(&target.json) {
             // Its own run: the message came when the run started. Another ticket's: the user asked there just now.
-            let at = if own && who.user_asked_run(slug, id) {
-                target.get("runStartedAt").cloned()
-            } else {
-                rights.requester.is_some().then(|| now().into())
-            };
+            let asked = req.live.as_ref().is_some_and(|l| who.user_asked_run(&l.board, &l.id));
+            let at = if own && asked { target.get("runStartedAt").cloned() } else { asked.then(|| now().into()) };
             if let Some(at) = at {
                 patch.insert(super::writer::TITLE_ASKED.into(), at);
             }
@@ -1018,36 +1043,29 @@ impl Writes {
             patch.insert("tracking".into(), v.clone());
         }
         if let Some(v) = b.get("skipDoneCheck") {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user can skip a ticket's done check".into()));
-            }
+            req.no_strangers("Skipping a ticket's done check")?;
             if !v.is_boolean() {
                 return Err(bad("skipDoneCheck must be true or false"));
             }
             patch.insert("skipDoneCheck".into(), v.clone());
         }
         if let Some(v) = b.get("shapeCheck") {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user can switch a ticket's shape check".into()));
-            }
+            req.no_strangers("Switching a ticket's shape check")?;
             if !v.is_boolean() {
                 return Err(bad("shapeCheck must be true or false"));
             }
             patch.insert("shapeCheck".into(), v.clone());
         }
-        if (b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode")) && req.not_user() {
-            return Err((403, "only the user can change a ticket's model or effort".into()));
+        if b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode") {
+            req.no_strangers("Changing a ticket's model or effort")?;
         }
         // The AI. Once the ticket has a conversation (a Planning chat counts) one AI can't carry on another's chat, so
         // a change hands the ticket off (`runloop/handoff.rs`): a new chat with a summary, the old one kept.
         let mut ai = None;
         let mut hand_to: Option<String> = None;
         if b.contains_key("provider") {
-            // A run's header, or a program a run or job started without it (`from_user`): it would hand the ticket to
-            // another teammate.
-            if req.not_user() || req.huddle || !(req.from_user)() {
-                return Err((403, "only the user can change which AI works a ticket".into()));
-            }
+            // A program a run or job started that can't say which run it is (`from_user`) stays refused.
+            req.live_or("Changing which AI works a ticket", &*req.from_user)?;
             let asked = provider_param(&b)?;
             let profile = self.profile(slug);
             let next = asked.clone().unwrap_or_else(|| self.tickets.inherited_provider(slug, &target, profile.as_ref()));
@@ -1077,11 +1095,8 @@ impl Writes {
         }
         let picks_browser = b.contains_key("chrome") || b.contains_key("browsers");
         if picks_browser {
-            if req.not_user() || req.huddle {
-                return Err((403, "only the user picks a ticket's browsers".into()));
-            }
-            // The old `chrome` field rewrites the ticket's list too: both need the user's own request.
-            self.user_only(req, "Choosing a ticket's browsers")?;
+            // The old `chrome` field rewrites the ticket's list too: both need the same check.
+            req.live_or("Choosing a ticket's browsers", &*req.user)?;
         }
         if Tickets::RUN_SETTINGS.iter().any(|k| b.contains_key(*k)) {
             self.tickets.require_idle_settings(slug, id)?;
@@ -1129,34 +1144,22 @@ impl Writes {
             patch.shift_remove("notice");
         }
         // A remote agent gets a working run's checks too: it never closes a running ticket or one with unsaved changes.
-        let run_or_guest = rights.runner.is_some() || rights.guest.is_some() || rights.agent.is_some();
-        if run_or_guest && new_status.as_deref() == Some("done") && target.status != "done" {
+        // The same for a quick chat and a main ticket: whoever isn't the user.
+        if rights.any() && new_status.as_deref() == Some("done") && target.status != "done" {
             if self.tickets.runs.is_running(slug, id) {
-                return Err((409, format!("{id} is working right now: stop it first with stop_ticket, or leave closing it to the user")));
+                return Err((409, format!("{id} is working right now: stop it first with stop_ticket")));
             }
             if !truthy(target.get("workdir"))
                 && let Some(wt) = target.get("worktree").and_then(Value::as_str).filter(|s| !s.is_empty())
                 && has_uncommitted_changes(wt)
             {
-                return Err((
-                    409,
-                    format!(
-                        "{id} has changes in its copy of the folder that aren't saved in its version history yet; moving it to done could lose them, so only the user can close it (on the board)"
-                    ),
-                ));
+                let how = if rights.agent.is_some() { "so only the user can close it (on the board)" } else { "so save them there first, or have its run do it" };
+                return Err((409, format!("{id} has changes in its copy of the folder that aren't saved in its version history yet; moving it to done could lose them, {how}")));
             }
         }
         let mut started_by: Option<Option<Value>> = None;
         if starts_run(new_status.as_deref()) && new_status.as_deref() != Some(target.status.as_str()) {
-            if let Some(r) = &rights.runner {
-                started_by = Some(Some(who.run_start(slug, r, Some(id))?));
-            } else if let Some(g) = &rights.guest {
-                started_by = Some(Some(who.guest_start(g, Some(id))?));
-            } else if let Some(a) = &rights.agent {
-                started_by = Some(Some(Who::agent_start(a, req.agent_id.as_deref())));
-            } else if rights.planner.is_none() {
-                started_by = Some(None);
-            }
+            started_by = Some(who.start_by(req.caller(), slug, Some(id), req.agent_id.as_deref())?);
         }
         if let Some(pl) = &rights.planner
             && new_status.as_deref() == Some("ready")
@@ -1221,17 +1224,7 @@ impl Writes {
                 })
                 .collect();
             let what = what.join(", ");
-            let by = if rights.planner.is_some() {
-                String::new()
-            } else if let Some(r) = &rights.requester {
-                Who::by_request(r)
-            } else if let Some(r) = &rights.runner {
-                Who::by_run(r)
-            } else if let Some(a) = &rights.agent {
-                Who::by_agent(a)
-            } else {
-                rights.guest.as_ref().map(|g| who.by_guest(g)).unwrap_or_default()
-            };
+            let by = &rights.by;
             let was = target.parent_link().map(|(p, _)| p.to_string());
             let linked = match b.get("partOf") {
                 None => String::new(),
@@ -1334,13 +1327,7 @@ impl Writes {
         if req.agent.is_some() {
             return Err((403, "a remote agent can't delete tickets; ask the user to delete it on the board".into()));
         }
-        if req.not_user() {
-            // A main ticket may delete its own tool tickets; every other delete stays the user's.
-            let rights = if doomed.tool { self.who().rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&doomed))? } else { Rights::default() };
-            if !rights.planner.as_ref().is_some_and(|p| is_manager(p)) {
-                return Err((403, "deleting tickets is disabled inside a board run".into()));
-            }
-        }
+        let rights = self.who().rights(req.caller(), slug, Some(&doomed))?;
         let hooks = self.hooks();
         let main = if doomed.main { Some(doomed.clone()) } else if doomed.tool { self.tickets.main_of(slug, &doomed) } else { None };
         if let Some(m) = main
@@ -1364,26 +1351,82 @@ impl Writes {
         let tools = if doomed.main { self.tickets.tool_tickets(slug, id) } else { Vec::new() };
         let titles: std::collections::HashMap<String, String> =
             std::iter::once(&doomed).chain(tools.iter()).map(|t| (t.id.clone(), t.title.clone())).collect();
+        let going: Vec<Arc<Tk>> = std::iter::once(doomed.clone()).chain(tools.iter().cloned()).collect();
+        if rights.any() && !forced(req)? {
+            let mut lost = self.would_lose(slug, &going);
+            if !tools.is_empty() {
+                lost.insert(0, format!("its {}: {}", count(tools.len(), "task"), names(tools.iter().map(|t| (t.id.as_str(), t.title.as_str())))));
+            }
+            if !lost.is_empty() {
+                return Err(ask_force(&format!("{id} (\"{}\")", doomed.title), &lost));
+            }
+        }
         let ids: Vec<String> = std::iter::once(id.to_string()).chain(tools.iter().map(|t| t.id.clone())).collect();
         let cancel = hooks.jobs_to_cancel(slug, &ids, &pick)?;
+        // Written before anything goes: a deletion that takes the caller along, or stops partway, still leaves a trace.
+        let gone: Vec<(String, String)> = going.iter().map(|t| (t.id.clone(), t.title.clone())).collect();
+        if let Some(live) = &req.live {
+            let on = if live.board != slug { format!(" on {}", self.who().board_name(slug)) } else { String::new() };
+            let with = if tools.is_empty() { String::new() } else { format!(", with its {}: {}", count(tools.len(), "task"), names(tools.iter().map(|t| (t.id.as_str(), t.title.as_str())))) };
+            self.tickets.log_deletion(live, slug, false, &format!("Deleted {id} (\"{}\"){on}{with}", doomed.title), &gone)?;
+        }
         for o in &tools {
             hooks.close_huddles(slug, &o.id);
         }
         hooks.close_huddles(slug, id);
-        self.tickets.delete(slug, id).map_err(|(_, e)| (409, e))?;
+        if let Err((_, e)) = self.tickets.delete(slug, id) {
+            if let Some(live) = &req.live {
+                let left = names(going.iter().filter(|t| self.tickets.get(slug, &t.id).is_some()).map(|t| (t.id.as_str(), t.title.as_str())));
+                let _ = self.tickets.log_deletion(live, slug, false, &format!("That deletion stopped partway ({e}); still there: {left}"), &gone);
+            }
+            return Err((409, e));
+        }
+        // A copy with changes that aren't saved stays in place (`remove_ticket_worktree`): the caller hears where.
+        let kept: Vec<&str> = if rights.any() { going.iter().filter_map(|t| copy_of(t)).filter(|p| std::path::Path::new(p).exists()).collect() } else { Vec::new() };
         if pick == super::hooks::CancelJobs::None {
-            return Ok(Reply::Empty(204));
+            return Ok(if kept.is_empty() { Reply::Empty(204) } else { Reply::Json(200, json!({ "keptCopies": kept })) });
         }
         let by = req.run.as_deref().and_then(|h| h.split('/').nth(1)).filter(|x| !x.is_empty());
         let cancelled = hooks.cancel_jobs(slug, &cancel, &titles, by);
-        Ok(Reply::Json(200, json!({ "cancelledJobs": cancelled })))
+        let mut out = json!({ "cancelledJobs": cancelled });
+        if !kept.is_empty() {
+            out["keptCopies"] = json!(kept);
+        }
+        Ok(Reply::Json(200, out))
+    }
+
+    /// What deleting `going` would end or lose, one line each: work going on now, open huddles, copies of the folder
+    /// with changes that aren't saved.
+    pub(super) fn would_lose(&self, slug: &str, going: &[Arc<Tk>]) -> Vec<String> {
+        let hooks = self.hooks();
+        let has = |id: &str| going.iter().any(|t| t.id == id);
+        let working: Vec<Value> = hooks.working(slug).into_iter().filter(|w| w["kind"] != "quickChat" && w["id"].as_str().is_some_and(has)).collect();
+        let mut out: Vec<String> = working
+            .iter()
+            .map(|w| {
+                let (id, title, who) = (w["id"].as_str().unwrap_or(""), w["title"].as_str().unwrap_or(""), w["who"].as_str().unwrap_or(""));
+                match w["kind"].as_str() {
+                    Some("visitor") => format!("{who} is answering in the chat of {id} (\"{title}\")"),
+                    Some("huddle") => format!("@{} is working in a huddle of {id} (\"{title}\")", who.trim_start_matches('@')),
+                    Some("question") => format!("a question about {id} (\"{title}\") is being answered"),
+                    _ => format!("{id} (\"{title}\") is working right now"),
+                }
+            })
+            .collect();
+        for t in going {
+            if !working.iter().any(|w| w["kind"] == "huddle" && w["id"] == t.id.as_str()) && !hooks.live_huddles(slug, &t.id).is_empty() {
+                out.push(format!("{} (\"{}\") has an open huddle", t.id, t.title));
+            }
+            if let Some(dir) = copy_of(t).filter(|d| has_uncommitted_changes(d)) {
+                out.push(format!("{} (\"{}\") has changes in its copy of the folder that aren't saved in its version history: {dir}", t.id, t.title));
+            }
+        }
+        out
     }
 
     /// `POST .../move`: a Backlog ticket to another board.
     fn move_to(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-        if req.not_user() {
-            return Err((403, "moving tickets is the user's call, not a run's".into()));
-        }
+        req.no_strangers("Moving a ticket to another board")?;
         let b = body_obj(req)?;
         let target = js_string(b.get("board"), "");
         if target.is_empty() || target == "." || target == ".." || target.contains('/') || self.profile(&target).is_none() {
@@ -1391,6 +1434,9 @@ impl Writes {
         }
         let t = self.tickets.move_to(slug, id, &target).map_err(|(_, e)| bad(e))?;
         self.hooks().close_huddles(slug, id);
+        if let Some(live) = &req.live {
+            self.tickets.note(&target, &t.id, &format!("Moved here from {} {}.", self.who().board_name(slug), self.who().by(live, &target)));
+        }
         Ok(Reply::Json(201, self.view(&target, &t)))
     }
 
@@ -1423,19 +1469,17 @@ impl Writes {
         }
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         let who = self.who();
-        let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
-        if let Some(runner) = &r.runner {
+        let r = who.rights(req.caller(), slug, Some(&target))?;
+        if let Some(runner) = r.runner.as_ref().filter(|_| !req.huddle) {
             let c = self.tickets.add_comment(slug, id, &format!("Note from ticket {} (\"{}\"): {text}", runner.id, runner.title), Some(&runner.id))?;
             return Ok(Reply::Json(201, c));
         }
         let by = if r.planner.is_some() {
             "Planner: ".to_string()
-        } else if let Some(q) = &r.requester {
-            format!("From the Planning chat of {} (user request): ", q.id)
-        } else if let Some(g) = &r.guest {
-            format!("From the chat of {} on {} (user request): ", g.ticket.id, who.board_name(&g.slug))
         } else if let Some(name) = &req.agent {
             format!("From the remote agent \"{name}\": ")
+        } else if let Some(who) = r.by.strip_prefix("by ") {
+            format!("From {who}: ")
         } else {
             String::new()
         };
@@ -1445,9 +1489,7 @@ impl Writes {
 
     /// `POST`/`DELETE .../snooze`: the Inbox's snooze.
     fn snooze(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-        if req.not_user() {
-            return Err((403, "snoozing is the user's, not a board run's".into()));
-        }
+        req.no_strangers("Snoozing")?;
         let one = |v: Value| {
             let mut p = Map::new();
             p.insert("snooze".into(), v);
@@ -1487,6 +1529,7 @@ impl Writes {
     /// `POST .../seen`: the user opened the ticket (`markSeen`, at most every 5 minutes). Opening it stops its
     /// helper reminders (`notifier.opened`); a pending reminder skips the 5-minute throttle.
     fn seen(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
+        // Not a permission: a run that reads a ticket hasn't shown it to the user.
         if req.not_user() {
             return Err((403, "only the user's board marks a ticket seen".into()));
         }
@@ -1541,10 +1584,7 @@ impl Writes {
                 put(current()?.as_ref(), "automationCards", json!({ "loopId": loop_id, "at": now() }))
             }
             "squad-cards" | "teammate-cards" => {
-                if req.not_user() || req.huddle {
-                    let what = if card == "squad-cards" { "squad" } else { "teammate" };
-                    return Err((403, format!("only the user answers {what} cards")));
-                }
+                req.no_strangers("Answering a squad or teammate card")?;
                 let b = body_obj(req)?;
                 let state = b.get("state").and_then(Value::as_str);
                 if !matches!(state, Some("saved" | "dismissed")) {
@@ -1569,7 +1609,7 @@ impl Writes {
                 put(current()?.as_ref(), field, Value::Object(c))
             }
             "closed-forms" => {
-                self.user_only(req, "Closing a question")?;
+                req.live_or("Closing a question", &*req.user)?;
                 if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
                     return Err(bad("the question's id is missing"));
                 }
@@ -1579,7 +1619,7 @@ impl Writes {
                 Ok(Reply::Json(200, self.view(slug, &t)))
             }
             "schedule-delete-cards" => {
-                self.user_only(req, "Deleting a schedule")?;
+                req.live_or("Deleting a schedule", &*req.user)?;
                 if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
                     return Err(bad("the card's id is missing"));
                 }
@@ -1652,7 +1692,7 @@ impl Writes {
                 // "Ideas I didn't act on": Make a ticket (a new Backlog ticket from the idea), Dismiss, or Check and do
                 // it here (doing: the page then sends the ticket's Claude a chat message about it, the way the user's
                 // typed message goes). open: back to unanswered, only from doing (that message couldn't be sent).
-                self.user_only(req, "Answering an idea")?;
+                req.live_or("Answering an idea", &*req.user)?;
                 let b = body_obj(req)?;
                 let state = b.get("state").and_then(Value::as_str);
                 if !matches!(state, Some("ticket" | "dismissed" | "doing" | "open")) {
@@ -1719,7 +1759,7 @@ impl Writes {
             "proposal-cards" => {
                 // The proposal card's "Update ticket" (action write, with the card's proposal), Start work's write (auto),
                 // Undo and Restore original (`tickets::proposal_write`; the card writes by itself in the run loop).
-                self.user_only(req, "Updating the ticket from a proposal card")?;
+                req.live_or("Updating the ticket from a proposal card", &*req.user)?;
                 if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
                     return Err(bad("the card's id is missing"));
                 }
@@ -1943,8 +1983,8 @@ impl Writes {
         if req.method == "GET" {
             return match files::list_avatars(&root) { Ok(map) => Reply::Json(200, Value::Object(map)), Err(e) => err(e) };
         }
-        if req.not_user() || req.huddle {
-            return err((403, "a board or huddle run can't change avatars; ask the user".into()));
+        if req.stranger() {
+            return err(stranger_refusal("Changing a face"));
         }
         if self.tickets.team().is_some_and(|team| team.personal_enabled()) && crate::provider::known_provider(p[1]) {
             return err((409, "Change the face or name on the teammate instead.".into()));
@@ -1979,9 +2019,9 @@ impl Writes {
         if req.source.as_deref() == Some("ui") && param(&req.query, "faces").as_deref() != Some("2") {
             return err((409, "Refresh this page before changing a face.".into()));
         }
-        // An AI's name is its teammate's: the user's own change, as on the Team screen.
-        if p.len() == 3 && !(req.from_user)() {
-            return err((403, "only the user can name a teammate".into()));
+        // An AI's name is its teammate's: the user, or a run or chat that works now, as on the Team screen.
+        if p.len() == 3 && req.live.is_none() && !(req.from_user)() {
+            return err(stranger_refusal("Naming a teammate"));
         }
         let r = (|| {
             let sent = if req.method == "PUT" { Some(body(req)?) } else { None };
@@ -2111,6 +2151,32 @@ pub fn js_to_number(v: &Value) -> f64 {
 }
 
 /// `hasUncommittedChanges`: the folder has changes its version history doesn't hold (or git can't say).
+/// `force: true` of a deletion, in the query or the JSON body.
+pub(super) fn forced(req: &Req) -> Result<bool, Refusal> {
+    let sent = param(&req.query, "force").is_some_and(|v| v == "true" || v == "1");
+    Ok(sent || (req.body.iter().any(|b| !b.is_ascii_whitespace()) && body_obj(req)?.get("force") == Some(&Value::Bool(true))))
+}
+
+/// An AI's first call to delete work in progress: what would go, and how to go on.
+pub(super) fn ask_force(what: &str, lost: &[String]) -> Refusal {
+    let lines: Vec<String> = lost.iter().map(|l| format!("- {l}")).collect();
+    (409, format!("Nothing was deleted yet. Deleting {what} would also end or lose:\n{}\nSave or stop what should stay first. To delete it anyway, make the same call again with force: true", lines.join("\n")))
+}
+
+pub(super) fn count(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `t_1 ("Title"), t_2 ("Other")`.
+pub(super) fn names<'a>(list: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    list.map(|(id, title)| format!("{id} (\"{title}\")")).collect::<Vec<_>>().join(", ")
+}
+
+/// The ticket's own copy of the folder (never a folder it only shares).
+pub(super) fn copy_of(t: &Tk) -> Option<&str> {
+    if truthy(t.get("workdir")) { None } else { t.get("worktree").and_then(Value::as_str).filter(|s| !s.is_empty()) }
+}
+
 pub fn has_uncommitted_changes(dir: &str) -> bool {
     if !std::path::Path::new(dir).exists() {
         return false;
@@ -2244,7 +2310,7 @@ mod connect_card_tests {
                     query: String::new(), run: None, huddle: false, source: Some("ui".into()),
                     agent: None, agent_id: None, content_type: "application/json".into(), file_name: None,
                     body: json!({"addTags":[tag],"chrome":null}).to_string().into_bytes(),
-                    user: Arc::new(|| true), from_user: Arc::new(|| true),
+                    user: Arc::new(|| true), from_user: Arc::new(|| true), live: None,
                 };
                 let (w, id) = (&w, &id);
                 scope.spawn(move || { w.patch(&req, "b", id).unwrap(); });
@@ -2271,6 +2337,7 @@ mod connect_card_tests {
             body: body.to_string().into_bytes(),
             user: Arc::new(|| true),
             from_user: Arc::new(|| true),
+            live: None,
         };
         match w.answer(&req) {
             Some(Reply::Json(st, v)) => (st, v),
@@ -2415,6 +2482,8 @@ mod huddle_gate_route_tests {
             body: body.to_string().into_bytes(),
             user: Arc::new(|| true),
             from_user: Arc::new(|| true),
+            // As `identify` proves it: the ticket's own run works, any other name is forged.
+            live: run.filter(|r| *r == format!("b/{id}")).map(|_| Live { board: "b".into(), id: id.into(), seat: crate::runloop::live_pass::Seat::Run, named: false }),
         };
         match b.writes.answer(&req) {
             Some(Reply::Json(st, v)) => (st, v),
@@ -2450,6 +2519,7 @@ mod huddle_gate_route_tests {
             body: body.to_string().into_bytes(),
             user: Arc::new(|| true),
             from_user: Arc::new(|| true),
+            live: run.map(|r| split_run(r)).map(|(board, id)| Live { board, id, seat: crate::runloop::live_pass::Seat::Run, named: false }),
         };
         match b.writes.answer(&req) {
             Some(Reply::Json(st, v)) => (st, v),
@@ -2563,7 +2633,10 @@ mod huddle_gate_route_tests {
         assert_eq!(st, 409);
         assert!(v["error"].as_str().unwrap().starts_with("Not moved: huddle h1"), "{v}");
         assert_eq!(v["huddleState"], "quiet");
-        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true }), Some(&run), None).0, 403);
+        let (st, v) = patch(&b, &id, json!({ "status": "ready", "closeHuddle": true }), Some(&run), None);
+        // Past the huddle's gate: a working run may close it. Its own move waits for the run's end, and no run works in
+        // this test's board, so the move goes no further and the huddle stays open.
+        assert_eq!((st, v["error"].as_str()), (409, Some("The run ended before the move could be queued.")), "{v}");
         assert_eq!(status(&b, &id), "backlog");
         assert!(b.hooks.closed.lock().is_empty());
     }
@@ -2654,6 +2727,7 @@ mod naming_tests {
             body: json!({ "title": "For goner", "body": "", "status": "backlog", "teammate": "goner" }).to_string().into_bytes(),
             user: Arc::new(|| true),
             from_user: Arc::new(|| true),
+            live: None,
         };
         let Some(Reply::Json(st, v)) = writes.answer(&req) else { panic!("no JSON answer") };
         assert!(t0.elapsed() >= std::time::Duration::from_millis(250), "it waited for the deletion");

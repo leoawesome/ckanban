@@ -18,7 +18,8 @@ const SLUG = "link";
 const T = `/api/profiles/${SLUG}/tickets`;
 const URL = "https://example.slack.com/archives/D01/p1797843187834489";
 const RULES = "# This ticket started from a link";
-const GO = "Design approval, skipping mockups and vague replies";
+/** A normal Planning chat's advice on when work starts; a link ticket has its own (the picked step). */
+const GO = "A plain go-ahead about the plan ('go ahead', 'do it', 'yes') starts the work";
 const own = (body: object) => ({ method: "PATCH", path: `${T}/{ticket}`, body });
 
 beforeAll(async () => {
@@ -98,6 +99,9 @@ test("a typed title with a link in the description is planned as before", async 
   expect(r.data.fromLink).toBeUndefined();
   await quiet(r.data.id, "typed", 1);
   expect(s.runs("typed")[0].prompt).not.toContain(RULES);
+  // A main ticket: when work begins is in its instructions, not in the first message.
+  const { args } = s.runs("typed")[0];
+  expect(args[args.indexOf("--append-system-prompt") + 1]).toContain(GO);
   for (const bad of ["not a link", "ftp://a.b"]) expect((await d.api("POST", T, { title: "x", fromLink: bad })).status).toBe(400);
 }, 60_000);
 

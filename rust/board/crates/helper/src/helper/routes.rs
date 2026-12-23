@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 
 use super::Helper;
 use super::messages::{Cursor, as_tab, near_of, needs_shown, page_of, to_row};
-use super::watch::TOOL_NO_NOTIFY;
 use crate::runs::js;
 
 pub struct Req {
@@ -20,6 +19,8 @@ pub struct Req {
     /// `x-ckanban-run` (the run's "<board>/<ticket>"), when a board run calls.
     pub run: Option<String>,
     pub huddle: bool,
+    /// The run or chat the caller was proven to be (`rust/src/identify.rs`).
+    pub live: Option<crate::runloop::live_pass::Live>,
     pub body: Vec<u8>,
     /// Came in on this Mac's listener (not phone access).
     pub local: bool,
@@ -302,14 +303,8 @@ async fn notify(h: &Helper, r: &Req) -> Answer {
     if h.core.board.ticket(&slug, &id).is_none() {
         return Err((404, format!("ticket {id} not found")));
     }
-    if r.run.as_deref() != Some(format!("{slug}/{id}").as_str()) || r.huddle {
-        return Err((403, "only the ticket's own teammate sends it a notification, from its run or chat".into()));
-    }
-    if let Some(t) = h.core.board.ticket(&slug, &id)
-        && t.hidden_tool()
-        && !(t.tool && t.kind.as_deref() == Some("with_you"))
-    {
-        return Err((403, TOOL_NO_NOTIFY.into()));
+    if r.live.is_none() && (r.run.as_deref() != Some(format!("{slug}/{id}").as_str()) || r.huddle) {
+        return Err((403, "a notification about a ticket comes from its own run or chat, or from another one that works now".into()));
     }
     let b = js::parse(&String::from_utf8_lossy(&r.body)).ok_or((400, "invalid JSON body".to_string()))?;
     let b = if b.is_null() { json!({}) } else { b };
