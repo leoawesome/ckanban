@@ -118,6 +118,76 @@ test("its own main ticket's message answers for the user, also while a run works
   expect(s.runs("task")[4].prompt).not.toContain("pressed Skip");
 }, 90_000);
 
+test("an AI takes back its own question while it works: its own form only, recorded as by the AI, and the user can still type an answer", async () => {
+  const back = (id: string, why: string | null = "The build passed, so the restart isn't needed."): NonNullable<Step["calls"]>[number] => ({ method: "POST", path: `${P}/tickets/${id}/close-question`, body: { why } });
+  const gate = s.gate("settled");
+  const asker = await make("Settled", "settled", [ask, { ...done, calls: [back("{ticket}")], waitFile: gate.file }, done, done]);
+  await say(asker, "Plan it");
+  const form = (await after(asker, "settled", 1)).session.openFormId;
+
+  // Another ticket's AI can't, and neither can the user's page: they have Skip.
+  const other = await make("Meddler", "meddler", [{ ...done, calls: [back(asker), back("{ticket}")] }]);
+  await say(other, "Close it");
+  await after(other, "meddler", 1);
+  expect(s.out("meddler").map((c) => c.status)).toEqual([403, 409]);
+  expect((await d.api("POST", `${P}/tickets/${asker}/close-question`, { why: "x" })).status).toBe(403);
+  expect((await view(d, SLUG, asker)).attention).toMatchObject({ kind: "questions" });
+
+  // Woken by the board, it settles the question in the middle of its run.
+  expect((await d.api("POST", `${P}/tickets/${asker}/follow-up`, { after: "2h", note: "Check the build" })).status).toBe(201);
+  expect((await d.api("POST", `${P}/tickets/${asker}/follow-up/now`, {})).status).toBe(202);
+  const working = await until(async () => { const t = await view(d, SLUG, asker); return t.closedForms?.[form] ? t : null; }, 20_000, "the form to close");
+  expect(working.running).toBe(true);
+  expect(working.closedForms[form]).toEqual({ at: expect.any(String), by: "ai", why: "The build passed, so the restart isn't needed.", run: expect.any(String), sessionId: expect.any(String) });
+  gate.release();
+  const end = await after(asker, "settled", 2);
+  expect(end.closedForms[form].by).toBe("ai");
+  expect(end.attention?.kind).not.toBe("questions");
+
+  // An answer typed anyway is a plain message: nobody is told that the user pressed Skip or left the form.
+  await say(asker, "Restart it all the same");
+  await after(asker, "settled", 3);
+  expect(s.runs("settled")[2].prompt).toContain("Restart it all the same");
+  expect(s.runs("settled")[2].prompt).not.toMatch(/pressed Skip|Questions form not answered/);
+}, 60_000);
+
+test("a reply that leaves the card where it was doesn't put back a question the AI took back in it", async () => {
+  for (const settles of [true, false]) {
+    const name = settles ? "stay-settled" : "stay-open";
+    const id = await make(name, name, [ask, { ...done, text: "Nothing to do.\n<ckanban-stay/>", calls: settles ? [{ method: "POST", path: `${P}/tickets/{ticket}/close-question`, body: { why: "The shop picked red." } }] : [] }], { status: "ready", mode: "auto" });
+    expect(await after(id, name, 1)).toMatchObject({ status: "review", outcome: "needs_input" });
+    const other = await make(`${name} news`, `${name}-news`, [messageTo(id, "The shop picked red.")]);
+    await say(other, "Tell it");
+    const end = await after(id, name, 2);
+    expect({ status: end.status, outcome: end.outcome, kind: end.attention?.kind }).toEqual(settles ? { status: "review", outcome: null, kind: "review" } : { status: "review", outcome: "needs_input", kind: "questions" });
+  }
+}, 60_000);
+
+test("a question the AI didn't take back stays when its later runs end, and a reason is needed", async () => {
+  const back = (why?: unknown) => ({ method: "POST", path: `${P}/tickets/{ticket}/close-question`, body: { why } });
+  // The stand-in's form ids are its tool calls' places in a run: each form gets its own.
+  const pad = (n: number) => Array.from({ length: n }, () => ({ name: "Bash", input: { command: "true" } }));
+  const id = await make("Valid", "valid", [ask, { ...done, calls: [back(), back("  "), back("x".repeat(201))] },
+    { ...ask, status: "done", tools: [...pad(1), ...ask.tools!], calls: [back("Settled by the build.")] }, { ...ask, tools: [...pad(2), ...ask.tools!] }]);
+  await say(id, "Plan it");
+  const form = (await after(id, "valid", 1)).session.openFormId;
+  expect((await d.api("POST", `${P}/tickets/${id}/follow-up`, { after: "2h", note: "Look again" })).status).toBe(201);
+  expect((await d.api("POST", `${P}/tickets/${id}/follow-up/now`, {})).status).toBe(202);
+  const later = await after(id, "valid", 2);
+  expect(s.out("valid").map((c) => c.status)).toEqual([400, 400, 400]);
+  expect(later).toMatchObject({ outcome: "done", attention: { kind: "questions", label: "Answer 1 question" }, session: { openQuestions: 1, openFormId: form } });
+  expect(later.closedForms ?? {}).toEqual({});
+
+  // One asked in this very run can be taken back too; the next question asks as ever.
+  await say(id, "Go on");
+  const same = await after(id, "valid", 3);
+  expect(s.out("valid").at(-1)!.status).toBe(200);
+  expect(Object.keys(same.closedForms)).toEqual([same.session.openFormId]);
+  expect(same.attention?.kind).not.toBe("questions");
+  await say(id, "And then?");
+  expect((await after(id, "valid", 4)).attention).toMatchObject({ kind: "questions", label: "Answer 1 question" });
+}, 60_000);
+
 test("a schedule's task tells its main ticket about a fault: that wakes it in Review and in Done, and its form stays open", async () => {
   const FAULT = "New messages stopped arriving on Tuesday; restart the watcher.";
   const RULE = "Ending done doesn't tell your main ticket anything.";

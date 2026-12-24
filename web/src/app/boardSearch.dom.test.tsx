@@ -52,7 +52,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     requests[0].reply(Response.json({ error: "Unavailable" }, { status: 503 }));
     await settled(30);
     expect(has("No matching tickets")).toBe(false);
-    expect(has("0 of 1")).toBe(false);
+    expect(has("0 tickets match")).toBe(false);
     expect(has("Couldn’t search Done")).toBe(true);
     retry()!.click();
     await wait(() => requests.length === 2);
@@ -64,7 +64,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     await wait(() => requests.length === 3);
     requests[2].reply(page([]));
     await wait(() => has("No matching tickets"));
-    expect(has("0 of 2")).toBe(true);
+    expect(has("0 tickets match")).toBe(true);
     type("#gem");
     await wait(() => requests.length === 4);
     expect(requests[3].url.searchParams.get("tags")).toBe("gem");
@@ -389,4 +389,131 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
     window.happyDOM.setInnerWidth(1280);
     globalThis.fetch = original;
   }
+});
+
+const names = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.textContent!.trim());
+const listed = () => names(".search-box .tag-option");
+const chips = () => names(".search .search-tag");
+const press = (el: Element, key: string) => el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+
+/** East: a loaded card tagged ui and one tagged post; 147 finished cards tagged post and 2 poster on the server only. */
+async function taggedBoard(width: number, run: (box: HTMLInputElement, type: (text: string) => Promise<void>, asked: URLSearchParams[]) => Promise<void>, old = false) {
+  const original = globalThis.fetch;
+  window.happyDOM.setInnerWidth(width);
+  location.hash = "#/east";
+  const asked: URLSearchParams[] = [];
+  const open = [ticket("t_menu", { tags: ["ui"], order: 1 }), ticket("t_post", { tags: ["post"], order: 2 })];
+  const done = [...Array.from({ length: 146 }, (_, i) => ticket(`t_p${i}`, { status: "done", tags: ["post"], order: i })), ...["a", "b"].map((x) => ticket(`t_q${x}`, { status: "done", tags: ["poster"], order: 200 }))];
+  const tags = [{ name: "post", count: 147 }, { name: "poster", count: 2 }, { name: "ui", count: 1 }];
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/east" }]);
+    if (url.pathname === "/api/tickets") return Response.json([]);
+    if (url.pathname.endsWith("/tickets")) {
+      const p = url.searchParams;
+      if (p.get("scope") !== "search") return Response.json({ tickets: open, doneTotal: 148, ...(old ? {} : { tags }) });
+      asked.push(p);
+      const wanted = (p.get("tags") ?? "").split(",");
+      const found = done.filter((t: any) => t.tags.some((g: string) => wanted.includes(g)));
+      const from = Number(p.get("skip") ?? 0);
+      return Response.json({ tickets: found.slice(from, from + 100), doneTotal: 148, ...(old ? {} : { tags, matched: found.length }) });
+    }
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    root.render(createElement(App));
+    await find(".sortable-card");
+    if (width < 720) (await find(".board-search-btn")).click();
+    const box = await find(".search input") as HTMLInputElement;
+    box.focus();
+    await run(box, async (text) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      await settled(400);
+    }, asked);
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
+    globalThis.fetch = original;
+  }
+}
+
+for (const width of [1280, 390]) test(`# lists all the board's tags with their counts, and one is picked (${width}px)`, async () => {
+  await taggedBoard(width, async (box, type, asked) => {
+    await type("#");
+    expect(listed()).toEqual(["post147", "poster2", "ui1"]);
+    // Half a tag: the list narrows and the board, Done's search too, shows the tags that start with it.
+    await type("kitchen #po");
+    expect(listed()).toEqual(["post147", "poster2"]);
+    expect(asked.at(-1)!.get("tags")).toBe("post,poster");
+    await type("#po");
+    expect(cardsIn("review")).toEqual(["t_post"]);
+    // Esc closes the list, then clears the search.
+    press(box, "Escape");
+    await until(() => !listed().length);
+    expect(box.value).toBe("#po");
+    press(box, "Escape");
+    await until(() => box.value === "");
+    // Arrows and Enter; a tap.
+    await type("#po");
+    press(box, "ArrowDown");
+    await until(() => document.querySelector(".search-box .tag-option.on")!.textContent === "poster2");
+    press(box, "Enter");
+    await until(() => chips().length === 1);
+    expect([chips(), box.value, listed()]).toEqual([["#poster"], "", []]);
+    await type("cake #u");
+    document.querySelector<HTMLButtonElement>(".search-box .tag-option")!.click();
+    await until(() => chips().length === 2);
+    expect(box.value).toBe("cake ");
+  });
+});
+
+test("the number beside a tag is the number of cards picking it shows, and all of them load", async () => {
+  await taggedBoard(1280, async (_box, type, asked) => {
+    await type("#post");
+    // One open card and 146 finished ones: 100 came, the rest are counted.
+    const count = () => document.querySelector(".col-done .tile-count")!.textContent;
+    expect([cardsIn("review").length, count()]).toEqual([1, "146"]);
+    // Done is folded to its newest few: "See all" opens it.
+    expect(document.querySelector(".tile-more")!.textContent).toBe("See all 146");
+    document.querySelector<HTMLButtonElement>(".tile-more")!.click();
+    (await find(".done-more .show-all")).click();
+    await until(() => !document.querySelector(".done-more"));
+    expect(asked.at(-1)!.get("skip")).toBe("100");
+    expect(count()).toBe("146");
+    expect(document.body.textContent).toContain("147 tickets match");
+  });
+});
+
+test("an older server without the list: the loaded cards' tags", async () => {
+  await taggedBoard(1280, async (_box, type) => {
+    await type("#");
+    expect(listed()).toEqual(["post1", "ui1"]);
+  }, true);
+});
+
+test("a click on a card's tag shows only that tag on a computer; on a phone the tag is plain", async () => {
+  await taggedBoard(1280, async (_box, type) => {
+    await type("t_ #ui");
+    const tag = document.querySelector<HTMLButtonElement>('[data-ticket="t_menu"] button.tag-chip')!;
+    tag.click();
+    await until(() => chips().length === 1);
+    expect([chips(), cardsIn("review"), location.hash]).toEqual([["#ui"], ["t_menu"], "#/east"]);
+    document.querySelector<HTMLElement>('[data-ticket="t_menu"] .card')!.click();
+    await until(() => location.hash.includes("t_menu"));
+  });
+  await taggedBoard(390, async () => {
+    expect(document.querySelector('[data-ticket="t_menu"] .tag-chip')!.tagName).toBe("SPAN");
+  });
+});
+
+test("All boards with only a tag typed opens an empty command bar, not one that finds nothing", async () => {
+  await taggedBoard(390, async (_box, type) => {
+    await type("#menu");
+    [...document.querySelectorAll<HTMLButtonElement>(".silver-header button")].find((b) => b.textContent === "All boards")!.click();
+    const input = await find(".cmdbar input") as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(document.querySelector(".cmdbar")!.textContent).not.toContain("Nothing matches");
+  });
 });

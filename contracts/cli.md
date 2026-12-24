@@ -791,6 +791,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `run_job_now` | POST `{p}/jobs/{id}/run` | run a job now |
 | `propose_helper_rule` | GET `{t}/{own}` (in a run) | card: suggest a line for the helper's notes; refused outside a run |
 | `ask_questions` | GET `{t}/{own}` (in a run); PATCH `{t}/{own}` `{askedUser: true}` from a task, so the user sees the question on the board and can answer there; GET `/api/attachments/{name}/info` per board photo link, POST `/api/attachments` per local photo | form: ask the user questions in the ticket chat; a question's `images` (at most 8: board image links, or absolute paths of png/jpg/gif/webp files, which are checked and copied into the attachments before the answer) add one `Photo saved: <path> -> /api/attachments/<name>` line each to the answer |
+| `close_question` | in a ticket's run or chat POST `{t}/{own}/close-question` `{why}` | the AI takes its own open question form back because something settled it |
 | `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs, in a ticket's chat (GET `{t}/{own}` there) or a quick chat |
 | `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools, in a ticket's chat or a quick chat; no box when it is connected, unknown or has no sign-in |
 | `propose_ticket` | none | card: improved title and description for this ticket (`oneSession`: start the work in one session, recommended by default for eligible tickets) |
@@ -840,7 +841,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `restart_board` | POST `/api/restart`, or `/api/restart/now` with `now: true` | restart the board when it is quiet, or at once; the answer then lists everything it cut off and what does not carry on; asked again within 10 minutes it needs `again: true` |
 | `run_control` | by `action`, all under `{t}/{id}`: POST `/done-check`, `/pr/merge`, `/pr/resolve-conflicts`, `/pr/send-failures`, `/run-undo/{run}/undo` or `/redo`, `/stall`, `/limit`, `/desk/carry`, `/desk/undo`, `/fresh-chat`; GET, PATCH, POST, DELETE of a waiting message `/queued/{message}` | what the board's buttons on a ticket do: done anyway, retry the done check, merge a pull request, undo a run, handle a quiet run, continue after the usage limit, hand over, waiting messages |
 
-94 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+95 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -885,6 +886,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `delete_ticket` | `profile` string, `id`* string, `force` boolean, `cancelJobs` boolean\|array |  |
 | `report_bug` | `title`* string, `description`* string, `ticketId` string, `includeLogs` boolean, `profile` string |  |
 | `ask_questions` | `questions`* object[], `urgent` boolean, `why` string, `about` string[] | yes |
+| `close_question` | `why`* string |  |
 | `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |
 | `ask_connection` | `service`* string, `reason`* string | yes |
 | `backup_file` | `path`* string, `profile` string |  |

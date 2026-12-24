@@ -79,3 +79,24 @@ test("phone Back restores the browser button and list position on every visit", 
     globalThis.fetch = original;
   }
 });
+
+test("on the phone the hint under Sign in to a site says that the window opens on the computer", async () => {
+  const state = { boardBrowsers: [{ name: "Sim", id: "sim", sharing: "single", default: true, state: "hidden", note: "", signIn: "Not checked", signedInByHand: [], holders: [], inUse: 0 }],
+    chrome: { installed: true }, browsers: [], boards: [], connected: [] };
+  const original = globalThis.fetch, width = window.innerWidth;
+  globalThis.fetch = (async (url: string) => Response.json(url.endsWith("/browsers") ? state : { sites: [] })) as unknown as typeof fetch;
+  try {
+    for (const [w, hint] of [[390, "Opens on your Mac. Tasks wait until you close the window."], [1280, "Tasks wait until you close the window."]] as const) {
+      window.happyDOM.setWindowSize({ width: w, height: 844 });
+      const root = createRoot(document.body.appendChild(document.createElement("div")));
+      await act(async () => root.render(createElement(BrowsersDialog, { board: "qa", onClose() {} })));
+      if (w === 390) await act(async () => document.querySelector<HTMLButtonElement>(".auto-list button")!.click());
+      expect(document.querySelector("[id$=signin-hint]")!.textContent).toBe(hint);
+      expect(document.querySelector("[id$=look-hint]")!.textContent).toBe(hint.replace("Tasks wait until you close the window.", "Tasks keep working while it's open."));
+      act(() => root.unmount());
+    }
+  } finally {
+    window.happyDOM.setWindowSize({ width });
+    globalThis.fetch = original;
+  }
+});

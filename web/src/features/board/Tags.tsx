@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CheckIcon, CloseIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
-import { MenuSheet } from "../../components/MenuSheet";
-import { usePhone } from "../../hooks/usePhone";
-import { boardTags, normalizeTag, tagStyle } from "./tagText";
+import { normalizeTag, tagStyle, type TagCount } from "./tagText";
 
 /** One tag as a colored `#name` chip; with onClick it filters the board (cards) instead of opening the ticket. */
 export function TagChip({ name, onClick }: { name: string; onClick?: () => void }) {
@@ -18,15 +16,53 @@ export function TagChip({ name, onClick }: { name: string; onClick?: () => void 
   );
 }
 
+type TagOption = TagCount & { create?: boolean };
+/** At most this many tags in the "+ tag" list: the most used ones. Typing narrows among all of them. */
+const LISTED = 50;
+
+/** The list of tags under a field that keeps the focus: "+ tag" and the board's search. The arrows move `on`. */
+export function TagMenu({ id, label, options, on, onHover, onPick }: {
+  id?: string; label: string; options: TagOption[]; on: number; onHover: (i: number) => void; onPick: (name: string) => void;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  // Inside what it would be cut off by (the ticket panel, a dialog, the window): it moves left as far as it must.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    el.style.translate = "";
+    let box = el.parentElement;
+    while (box && getComputedStyle(box).overflowX === "visible") box = box.parentElement;
+    const at = el.getBoundingClientRect();
+    const edge = box?.getBoundingClientRect() ?? { left: 0, right: innerWidth };
+    const over = Math.min(at.right + EDGE - Math.min(edge.right, innerWidth), at.left - edge.left - EDGE);
+    if (over > 0) el.style.translate = `${-over}px 0`;
+  });
+  useEffect(() => { ref.current?.children[on]?.scrollIntoView?.({ block: "nearest" }); }, [on]);
+  return (
+    <span ref={ref} className="tag-menu" role="listbox" id={id} aria-label={label}>
+      {options.map((o, i) => (
+        <button type="button" key={o.name} id={id && `${id}-${i}`} role="option" tabIndex={-1} aria-selected={i === on} className={`tag-option${i === on ? " on" : ""}`}
+          // Keep the field focused (no blur) so the pick lands.
+          onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (i !== on) onHover(i); }} onClick={() => onPick(o.name)}>
+          <span className="tag-dot" style={tagStyle(o.name)} />
+          {o.create ? <>Create “{o.name}”</> : o.name}
+          {!!o.count && <span className="tag-count">{o.count}</span>}
+        </button>
+      ))}
+    </span>
+  );
+}
+/** Space kept between the list and that edge. */
+const EDGE = 8;
+
 /**
- * Tag editor (ticket panel, new-ticket dialog): chips with ✕, Claude's suggestions dashed with ✓ / ✕, and "+ tag",
+ * Tag editor (ticket panel, New schedule): chips with ✕, Claude's suggestions dashed with ✓ / ✕, and "+ tag",
  * an input that offers the board's tags (most used first) and "Create …" for a new name.
  */
 export function TagEditor({ tags, suggested = [], known, onChange, onSuggested, disabled, openSignal = 0, onOpenChange }: {
   tags: string[];
   suggested?: string[];
   /** This board's tags with how many tickets have each. */
-  known: { name: string; count: number }[];
+  known: TagCount[];
   onChange: (tags: string[]) => void;
   /** Keep or drop Claude's suggestions: the new suggestion list (kept ones also go through onChange). */
   onSuggested?: (suggested: string[]) => void;
@@ -64,8 +100,8 @@ export function TagEditor({ tags, suggested = [], known, onChange, onSuggested, 
   const exact = known.find((k) => k.name === typed);
   const options = [
     ...(typed && !list.includes(typed) ? [exact ?? { name: typed, count: 0, create: true }] : []),
-    ...known.filter((k) => !list.includes(k.name) && k.name !== typed && (!typed || k.name.includes(typed))).slice(0, 8),
-  ] as { name: string; count: number; create?: boolean }[];
+    ...known.filter((k) => !list.includes(k.name) && k.name !== typed && (!typed || k.name.includes(typed))).slice(0, LISTED),
+  ] as TagOption[];
   const pick = Math.min(sel, Math.max(options.length - 1, 0));
 
   const add = (name: string) => {
@@ -123,95 +159,11 @@ export function TagEditor({ tags, suggested = [], known, onChange, onSuggested, 
               } else if (e.key === "Backspace" && !draft && list.length) change(list.slice(0, -1));
             }} />
           {options.length > 0 && (
-            <span className="tag-menu" role="listbox">
-              {options.map((o, i) => (
-                <button type="button" key={o.name} role="option" aria-selected={i === pick} className={`tag-option${i === pick ? " on" : ""}`}
-                  // Keep the input focused (no blur) so the pick lands.
-                  onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setSel(i)} onClick={() => { add(o.name); inputRef.current?.focus(); }}>
-                  <span className="tag-dot" style={tagStyle(o.name)} />
-                  {o.create ? <>Create “{o.name}”</> : o.name}
-                  {!!o.count && <span className="tag-count">{o.count}</span>}
-                </button>
-              ))}
-            </span>
+            <TagMenu label="Tags" options={options} on={pick} onHover={setSel} onPick={(name) => { add(name); inputRef.current?.focus(); }} />
           )}
         </span>
       ) : (
         <button type="button" className="tag-add" disabled={disabled} onClick={start}>+ tag</button>
-      )}
-    </div>
-  );
-}
-
-/** Above this many tags the Tags list gets a find box. */
-const TAG_FIND_FROM = 8;
-
-/**
- * "Tags ▾" filter chip in the board bar: a list of the board's tags (in their colors, with counts) to tick.
- * Ticked tags are the board's tag filter, the same one the search box shows as chips. A bottom sheet on a phone.
- */
-export function TagFilter({ tickets, picked, onChange }: {
-  tickets: { tags?: string[] }[];
-  picked: string[];
-  onChange: (tags: string[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [find, setFind] = useState("");
-  // No keyboard popping up over the sheet on a phone.
-  const phone = usePhone();
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const close = (focusButton = true) => {
-    setOpen(false);
-    setFind("");
-    if (focusButton) button.current?.focus();
-  };
-  useLayer(() => close(), { active: open });
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) close(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
-  const known = boardTags(tickets);
-  // A picked tag no ticket has any more stays in the list, so it can be unticked.
-  const all = [...known, ...picked.filter((g) => !known.some((k) => k.name === g)).map((name) => ({ name, count: 0 }))];
-  if (!all.length) return null;
-  const needle = normalizeTag(find);
-  const shown = needle ? all.filter((k) => k.name.includes(needle)) : all;
-  const toggle = (name: string) => onChange(picked.includes(name) ? picked.filter((g) => g !== name) : [...picked, name]);
-
-  return (
-    <div className="tag-filter" ref={root}>
-      <button ref={button} type="button" className={`chip${picked.length ? " on" : ""}`} aria-haspopup="dialog" aria-expanded={open}
-        title="Show only tickets with these tags" onClick={() => (open ? close() : setOpen(true))}>
-        Tags{picked.length > 0 && <span className="chip-count">· {picked.length}</span>} <span aria-hidden>▾</span>
-      </button>
-      {open && (
-        <MenuSheet onClose={() => close(false)}>
-          <div className="tag-filter-menu" role="dialog" aria-label="Filter by tag">
-            {all.length > TAG_FIND_FROM && (
-              <input className="tag-filter-find" autoFocus={!phone} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a tag" aria-label="Find a tag" />
-            )}
-            <div className="tag-filter-list">
-              {shown.map((k) => (
-                <label key={k.name} className="tag-filter-item">
-                  <input type="checkbox" checked={picked.includes(k.name)} onChange={() => toggle(k.name)}
-                    autoFocus={!phone && all.length <= TAG_FIND_FROM && k === shown[0]} />
-                  <span className="tag-chip" style={tagStyle(k.name)}>#{k.name}</span>
-                  <span className="tag-count">{k.count}</span>
-                </label>
-              ))}
-              {!shown.length && <p className="muted small tag-filter-none">No tag matches “{find}”.</p>}
-            </div>
-            {picked.length > 0 && (
-              <button type="button" className="link-btn small tag-filter-clear" onClick={() => onChange([])}>Clear tags</button>
-            )}
-          </div>
-        </MenuSheet>
       )}
     </div>
   );

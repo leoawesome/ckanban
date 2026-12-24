@@ -447,3 +447,40 @@ test("a form that is off because its teammate works doesn't change ticket either
   expect(at()).toBe("form");
   expect(seen).toEqual([]);
 });
+
+// Round 27 B: the AI took its question back (close_question).
+async function settled(props: Record<string, unknown> = {}) {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => {
+    root.render(createElement(QuestionsForm, { questions, answered: false, closed: true, why: "The build passed at 14:20", disabled: false, onSubmit() {}, onClose() {}, ...props }));
+  });
+}
+
+test("a question the AI took back folds to why, with its questions and options still readable", async () => {
+  await settled();
+  const card = find("details.qcard") as HTMLDetailsElement;
+  expect(card.open).toBe(false);
+  expect(card.querySelector("summary")!.textContent).toBe("No longer needed: The build passed at 14:20");
+  for (const words of ["A color?", "Blue", "Red", "Where?", "Office", "Home"]) expect(card.textContent).toContain(words);
+  expect(card.textContent).not.toContain("not sent");
+  expect(card.querySelector("button")).toBeNull();
+});
+
+test("Skip, and a close without a reason (an older board), still read Skipped", async () => {
+  await settled({ why: undefined });
+  expect(find(".qcard").textContent).toBe("Skipped");
+});
+
+test("what the user had picked and typed when the AI took it back stays on screen", async () => {
+  const storageKey = "ckanban.qform.b.t_1.f";
+  const props = { questions, answered: false, disabled: false, onSubmit() {}, onClose() {}, storageKey };
+  window.happyDOM.setInnerWidth(1280);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(QuestionsForm, props)));
+  click(".qopt");
+  await act(async () => root.render(createElement(QuestionsForm, { ...props, closed: true, why: "Painted already" })));
+  const card = find("details.qcard") as HTMLDetailsElement;
+  expect(card.open).toBe(true);
+  expect(card.textContent).toContain("Your answer, not sent: Blue");
+  localStorage.clear();
+});

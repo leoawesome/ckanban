@@ -19,7 +19,6 @@ import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { afterPendingBack, useBackEntry } from "../../app/backEntry";
 import { ModeToggle } from "../../components/ModeToggle";
 import { TagChip, TagEditor } from "../board/Tags";
-import { boardTags } from "../board/tagText";
 import { scheduleGroup, type ScheduleGroup } from "./scheduleGroups";
 import { timeAgo, timeUntil } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
@@ -187,7 +186,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   const listBoard = all ? home : scope;
   const itemBoard = editing ? form!.board : special ? listBoard : selected?.board ?? listBoard;
   const whoData = useWhoData(itemBoard);
-  const formTickets = useBoardTickets(editing ? itemBoard : null, home, tickets);
+  const { tickets: formTickets, tags: formTags } = useBoardTickets(editing ? itemBoard : null, home, tickets);
   const { pickBoard, askBoard } = useAskBoard(scope, home, boards);
   // Return focus once, after the confirm dialog restores its opener. A later
   // page refresh must never pull focus back from another control.
@@ -328,7 +327,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
         className={phone ? "auto-modal sched-form-modal" : "sched-form-modal"}>
         {phone && <PhoneBar title={formTitle} onBack={closeForm} />}
         <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
-          <ScheduleForm key={editingSchedule ? itemKey(editingSchedule) : "new"} slug={itemBoard} initial={editingSchedule ?? undefined} knownTags={boardTags(formTickets)} tickets={formTickets}
+          <ScheduleForm key={editingSchedule ? itemKey(editingSchedule) : "new"} slug={itemBoard} initial={editingSchedule ?? undefined} knownTags={formTags} tickets={formTickets}
             browserState={browserState} boardPicks={ownPicks(boards.find(b => b.slug === itemBoard) ?? profile)} whoData={whoData}
             onDirty={setFormDirty} onCancel={closeForm} onSaved={open => { if (open) { setForm(null); setFormDirty(false); } scheduleRead.refresh(); }} />
         </div>

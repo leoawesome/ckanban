@@ -53,13 +53,15 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
  * Keys: 1-9 pick an option, ↑/↓ move between the answers without picking, Enter goes next, Backspace/← goes back when
  * not typing.
  */
-export function QuestionsForm({ questions, answered, answer, replaced, closed, replied, disabled: off, onSubmit, onClose, storageKey, onPreview, loadMockup }: {
+export function QuestionsForm({ questions, answered, answer, replaced, closed, why, replied, disabled: off, onSubmit, onClose, storageKey, onPreview, loadMockup }: {
   questions: Question[];
   answered: boolean;
   /** The message that answered it (its "My answers:" list pairs each question with its answer), when known. */
   answer?: string;
   /** Closed without answering (Skip, or answered in its task's chat). */
   closed?: boolean;
+  /** Closed by the AI that asked (close_question): why, shown as "No longer needed: <why>" with the questions folded under it. */
+  why?: string;
   /** The user typed a chat message instead of answering: shown as "Replied in chat instead", with the questions. */
   replied?: boolean;
   /** Asked again further down (after a board update); same: with the same questions. Its progress lives on there. */
@@ -100,8 +102,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   const progressKey = useRef(key);
   useEffect(() => {
     if (key) progressKey.current = key;
-    if ((answered || closed || replied) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
-  }, [answered, closed, replied, storageKey, key]);
+    // Picks and words not sent yet stay when the AI took the form back: the folded form shows them.
+    if ((answered || (closed && !why) || replied) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
+  }, [answered, closed, why, replied, storageKey, key]);
   const root = useRef<HTMLDivElement>(null);
   const total = questions.length;
   // Phone, two or more questions: one question per step with a progress bar, then "Check your answers".
@@ -195,6 +198,10 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     );
   }
 
+  if (closed && why) {
+    const kept = loadSaved<Progress>(browserStore(), progressKey.current ?? storageKey ?? "");
+    return <SettledCard questions={questions} why={why} unsent={kept ? startProgress(questions, kept) : undefined} />;
+  }
   if (closed) {
     return (
       <div className="qcard answered replaced closed">
@@ -374,6 +381,33 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
           onUse={(label) => { setMockAt(null); pick(label); }} />
       )}
     </div>
+  );
+}
+
+/**
+ * A form its AI took back: one line with why, which opens to the questions as they stood, so an answer can still be typed.
+ * unsent: what the user had picked or typed in it and not sent. It is shown then, and the card starts open.
+ */
+function SettledCard({ questions, why, unsent }: { questions: Question[]; why: string; unsent?: Progress }) {
+  const given = (a?: Answer) => !!a && (a.picked.length > 0 || !!a.other.trim());
+  return (
+    <details className="qcard answered closed settled" open={(!!unsent && (unsent.answers.some(given) || !!unsent.note.trim())) || undefined}>
+      <summary className="qcard-head"><span className="qcard-title">No longer needed: {why}</span></summary>
+      <ol className="qanswered">
+        {questions.map((q, i) => (
+          <li key={i}>
+            <div className="qa-q"><QuestionText as="span" text={q.question} /></div>
+            <QuestionPhotos photos={questionPhotos(q.images)} />
+            <ul className="qa-opts">{q.options.map((o) => <li key={o.label}>{plainMarkdown(o.label)}</li>)}</ul>
+            {given(unsent?.answers[i]) && <div className="qa-unsent">Your answer, not sent: {answerText(unsent!.answers[i])}</div>}
+            {q.context?.trim() && (
+              <details className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
+            )}
+          </li>
+        ))}
+      </ol>
+      {unsent?.note.trim() && <div className="qa-note"><span className="muted">Your note, not sent: </span>{unsent.note.trim()}</div>}
+    </details>
   );
 }
 

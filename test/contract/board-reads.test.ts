@@ -202,6 +202,21 @@ describe("read routes on a board written as files", () => {
     expect((await d.api("GET", `${T}?scope=nope`)).data).toEqual({ error: "scope must be board, done, search, ids, list or count" });
   });
 
+  test("every page carries all the board's tags with true counts, and a search by tag alone pages through Done", async () => {
+    const tags = [{ name: "ship", count: 9 }, { name: "ui", count: 2 }, { name: "api", count: 1 }];
+    for (const scope of ["board", "done&limit=1", "search&q=", "search&tags=ship", "ids&ids=t_20261101_revw"]) {
+      expect((await d.api("GET", `${T}?scope=${scope}`)).data.tags).toEqual(tags);
+    }
+    // In Done's own order, so a next page's cards go below the first's. A text search stays as it was.
+    const all = await d.api("GET", `${T}?scope=search&tags=ship`);
+    expect(ids(all)).toHaveLength(9);
+    expect(all.data.matched).toBe(9);
+    const rest = await d.api("GET", `${T}?scope=search&tags=ship&skip=7`);
+    expect(ids(rest)).toEqual(["t_20261102_d035", "t_20261102_d040"]);
+    expect(rest.data.matched).toBe(9);
+    expect((await d.api("GET", `${T}?scope=search&q=fox`)).data.matched).toBeUndefined();
+  });
+
   test("one ticket, the command bar and the Inbox", async () => {
     const f = await d.api("GET", `${T}/t_20261101_fald`);
     expect(f.data).toMatchObject({ recovery: "session_missing", attention: { kind: "failed", label: "Run failed" } });

@@ -2160,13 +2160,17 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
 - `scope=board`: query `done` (how many Done), `ids` (comma list), `after`.
 - `scope=done`: query `offset`, `limit` (default `DONE_PAGE`), `after`.
 - `scope=search`: query `q`, `tags`; searches Done tickets only, in the title, description and id. The ticket whose id is exactly `q` always comes along, also past the newest 100 matches.
+  Without `q`: the Done cards with any of the `tags`, in the column's order, 100 at a time after the first `skip`, with
+  `matched` (how many there are in all). Tags match whole; the page turns a half-typed `#po` into the tags that start with it.
 - `scope=ids`: query `ids`.
 - `scope=routine`: query `kind` (`schedule` or `loop`), `id`, `offset`; the tickets a schedule or an automation made,
   newest first, 20 a page: `{total, tickets: [{id, title, status, createdAt, outcome, running, result}]}`. `outcome` is
   the ticket's own (`done`, `blocked`, `needs_input`, `failed`, `stopped`, `limit` or null). `result` is what the run
   last said, as one plain line of at most 300 characters, without the board's own lines ("Follow-up set…", "Moved
   it to…"); null while the run works or when it said nothing. It comes from an AI: show it as text, never as HTML.
-- board, done, search and ids answer `{tickets: TicketView[], doneTotal, doneHead?}`.
+- board, done, search and ids answer `{tickets: TicketView[], doneTotal, tags, doneHead?, matched?}`. `tags`:
+  `[{name, count}]`, all of the board's tags, most used first (ties by name), each with the number of cards that have it
+  (tasks without a card and suggested tags don't count). Counted in memory once per listing. Older servers don't send it.
 
 **DELETE and waiting jobs.** A delete (one ticket, a bulk delete of many, a main ticket with its tool tickets, the
 confirm of a `propose_delete` card) leaves the one-time jobs those tickets scheduled `scheduled`: they run at their
@@ -2637,6 +2641,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | PUT | `/squad-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 not the user or a live run, 400 |
 | PUT | `/teammate-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 not the user or a live run, 400 |
 | PUT | `/closed-forms/:uuid` | body ignored; user only | 200 `TicketView` with `closedForms[uuid] = {at, by: "user", run, sessionId}`; closing it again answers 200 unchanged. A closed form stays closed after later runs of the same conversation (`sessionId`), though the conversation never answers it | 403, 400 bad id, 409 a run works or the id isn't the open form, 404 unknown ticket |
+| POST | `/close-question` | `{why}` (one line, 1..200 characters); the ticket's own run only (`close_question`), also while it works | 200 `TicketView` with `closedForms[uuid] = {at, by: "ai", why, run, sessionId}` for the form open in its chat; it stays closed as after Skip, and the AI isn't told that the user skipped it. The board never closes a form this way by itself | 403 not the ticket's own run, 400 no why or too long, 409 no open form or the user's answers are on their way, 404 unknown ticket |
 | PUT | `/schedule-delete-cards/:uuid` | `{state: "deleted"\|"kept", scheduleId?}`; user only | 200 `TicketView` | 403, 400, 409 already answered, 404 schedule gone |
 | PUT | `/helper-rule-cards/:uuid` | `{state: "added"\|"dismissed", text?}`; user only | 200 `TicketView` | 403, 400, 404, 409 text changed or already answered or list full, 503 helper |
 | PUT | `/idea-cards/:ideaId` | `{state: "ticket"\|"dismissed"\|"doing"\|"open"}`; user only. ticket makes a Backlog ticket from the idea (title, why and where it came from; madeFrom this ticket, in its feature if any). doing: "Check and do it here", checked and written under the board's lock so two taps mark it once; the page then sends its chat message (`POST .../chat`). open: removes a doing answer (that message couldn't be sent) | 200 `TicketView` (`ideaCards[ideaId]`) | 403, 400, 404 no such idea, 409 already answered (open: answered other than doing) |

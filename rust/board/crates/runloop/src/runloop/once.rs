@@ -10,7 +10,7 @@ use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-use super::board::{ActiveRun, RunLoop, RunSpend, now_iso, obj, ts};
+use super::board::{ActiveRun, RunError, RunLoop, RunSpend, now_iso, obj, ts};
 use super::prompt::{RunBrowsers, comment, follow_up_place, prompt_ticket};
 use super::rules;
 use super::done_check;
@@ -129,6 +129,17 @@ pub(super) fn continue_now(t: &Map<String, Value>, now_ms: f64) -> Option<Value>
 /// The outcome a chat reply that leaves the card where it was puts back: not a limit pause, as the reply itself worked.
 fn outcome_after_reply(before: &Value) -> Value {
     if before.as_str() == Some("limit") { Value::Null } else { before.clone() }
+}
+
+/// The longest `why` of `close_question` (UTF-16 units): one line on the folded form, also on a phone.
+const MAX_WHY: usize = 200;
+
+/// The AI took its own question back in the run that began at `started` (`take_back_question`): a "needs your answer"
+/// this run would put back or leave is settled with it.
+fn took_back(t: &Tk, started: &str) -> bool {
+    t.get("closedForms").and_then(Value::as_object).is_some_and(|m| {
+        m.values().any(|c| c.get("by").and_then(Value::as_str) == Some("ai") && c.get("at").and_then(Value::as_str).is_some_and(|at| at >= started))
+    })
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -1486,6 +1497,8 @@ impl RunLoop {
                 p.extend(obj(json!({ "outcome": null, "limit": null })));
             } else if let Some(l) = continue_now(&current.json, self.now()) {
                 p.insert("limit".into(), l);
+            } else if current.outcome_is("needs_input") && took_back(&current, started_at) {
+                p.insert("outcome".into(), Value::Null);
             }
             self.patch_quiet(slug, id, p);
             return Next::Done;
@@ -1518,6 +1531,7 @@ impl RunLoop {
             && super::text::stays(&final_text)
             && !self.huddle_open(slug, id)
         {
+            let oc = if oc.as_str() == Some("needs_input") && took_back(&current, started_at) { &Value::Null } else { oc };
             self.patch_quiet(slug, id, with(json!({ "status": st, "outcome": outcome_after_reply(oc), "badEndAt": current.get("badEndAt"), "error": null, "lastActivity": null })));
             return Next::Done;
         }
@@ -1747,6 +1761,43 @@ impl RunLoop {
             c.insert(form, json!({ "at": now_iso(), "by": "main", "ticketId": who, "run": run, "sessionId": sid }));
             Ok(obj(json!({ "closedForms": c })))
         });
+    }
+
+    /// `close_question`: the ticket's AI takes its own open form back because something settled it, with why in one
+    /// line. By "ai", never "user" (the AI would hear that the user pressed Skip). By the form's own id, as a form asked
+    /// later in the same run can be taken back too. The questions stay in the chat, and the user can still answer by typing.
+    pub(super) fn take_back_question(&self, slug: &str, id: &str, why: &str) -> Result<Arc<Tk>, RunError> {
+        let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+        if why.is_empty() {
+            return Err(RunError { status: 400, message: "why is required: one line for the user, what settled the question".into() });
+        }
+        if js::len16(&why) > MAX_WHY {
+            return Err(RunError { status: 400, message: format!("why must be one line of at most {MAX_WHY} characters (it has {})", js::len16(&why)) });
+        }
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let none = || RunError::conflict("no question form of yours is open in this ticket's chat: it was answered, skipped, replaced or taken back already");
+        let sid = ts(&t, "sessionId").filter(|s| !s.is_empty()).ok_or_else(none)?.to_string();
+        // Its form may be from this very run.
+        self.sessions.refresh(slug, id, &sid);
+        let s = self.sessions.summary(&sid).ok_or_else(none)?;
+        let form = s.get("openFormId").and_then(Value::as_str).filter(|_| js::truthy(s.get("openQuestions"))).ok_or_else(none)?.to_string();
+        // Their answers are waiting for this AI to read them.
+        if t.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(|x| x.get("text").and_then(Value::as_str).is_some_and(|m| m.trim_start().starts_with(rules::ANSWER_PREFIX)))) {
+            return Err(RunError::conflict("the user has just answered this question; their answer reaches you as a message"));
+        }
+        let run = t.get("runEndedAt").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!(""));
+        self.tickets
+            .update_with(slug, id, move |meta| {
+                let mut c = meta.get("closedForms").and_then(Value::as_object).cloned().unwrap_or_default();
+                // Skipped or taken back meanwhile, in this conversation (an older board kept no conversation with it).
+                if c.get(&form).is_some_and(|c| c.get("sessionId").is_none_or(|s| s.as_str() == Some(sid.as_str()))) {
+                    let e = none();
+                    return Err((e.status, e.message));
+                }
+                c.insert(form, json!({ "at": now_iso(), "by": "ai", "why": why, "run": run, "sessionId": sid }));
+                Ok(obj(json!({ "closedForms": c })))
+            })
+            .map_err(|(status, message)| RunError { status, message })
     }
 
     /// How many questions the last run's form had when the user skipped it (Skip: `closedForms[id].by == "user"`

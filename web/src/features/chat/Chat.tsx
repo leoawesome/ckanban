@@ -736,7 +736,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    answerOf, answeredAfter, applyProposal, canStart, closeForm, counts, dismissTeammate,
+    answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate,
     familyNote, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
     restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo,
   } = useChatForms({
@@ -948,7 +948,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {b.card && <>
               {e.questions && (
                 <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
-                  replaced={replacedBy(b.index)} closed={form?.state === "closed"} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
+                  replaced={replacedBy(b.index)} closed={form?.state === "closed"} why={closedWhy(e.uuid)} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
                   disabled={running} onSubmit={(text) => send(text, { draft: false, form: true })}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
                   loadMockup={loadMockup}

@@ -154,7 +154,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
     </>}>{INTRO}</EmptyState>;
   const editor = creating ? null : loop;
   const editBoard = creating ?? loop?.board ?? home;
-  const editTickets = useBoardTickets(editing ? editBoard : null, home, tickets);
+  const { tickets: editTickets } = useBoardTickets(editing ? editBoard : null, home, tickets);
   const openHere = (id: string) => { if (loop) onOpenTicket(id, loop.board); };
   const deleted = async () => {
     closeEditor();

@@ -362,6 +362,9 @@ impl Client {
     pub async fn send_ticket_file(&self, slug: &str, id: &str, path: &str, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/send-file", Self::t(slug, Some(id))), Some(&json!({ "path": path })), Self::by(run)).await
     }
+    pub async fn close_question(&self, slug: &str, id: &str, why: &str, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/close-question", Self::t(slug, Some(id))), Some(&json!({ "why": why })), Self::by(run)).await
+    }
     /// offer_message, and the Slack check of a Claude run (`runloop/send_cards.rs`).
     pub async fn offer_message(&self, slug: &str, id: &str, input: &Value, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/send-cards", Self::t(slug, Some(id))), Some(input), Self::by(run)).await

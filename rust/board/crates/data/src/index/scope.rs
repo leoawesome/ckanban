@@ -19,11 +19,14 @@ pub struct ScopeIndex {
     pub keys: Vec<String>,
     /// The Done column, in its order (indices).
     pub column: Vec<usize>,
+    /// Every tag with how many cards have it, most used first: what a search by it shows (tasks without a card and
+    /// suggested tags don't count). From memory, once per listing.
+    pub tags: Vec<(String, usize)>,
 }
 
 impl ScopeIndex {
     pub fn build(list: &BoardList) -> ScopeIndex {
-        ScopeIndex { keys: family_keys(list), column: done_column(list) }
+        ScopeIndex { keys: family_keys(list), column: done_column(list), tags: tag_counts(list) }
     }
 }
 
@@ -98,6 +101,18 @@ pub fn column_of(t: &Tk) -> &str {
     let family_busy = t.main
         && ((t.is("familyWorking") && (t.status == "review" || t.status == "planning")) || (t.is("stepsRunning") && (t.status == "done" || t.status == "backlog")));
     if family_busy { "in_progress" } else { &t.status }
+}
+
+fn tag_counts(list: &BoardList) -> Vec<(String, usize)> {
+    let mut counts = HashMap::<&str, usize>::new();
+    for t in list.tickets.iter().filter(|t| !t.tags.is_empty() && t.on_board()) {
+        for tag in t.tags.iter().map(String::as_str).collect::<HashSet<_>>() {
+            *counts.entry(tag).or_default() += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = counts.into_iter().map(|(tag, n)| (tag.to_string(), n)).collect();
+    out.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
 }
 
 /// `doneColumn`: finished tickets with a card, in the column's order.
@@ -186,13 +201,13 @@ pub fn done_page(list: &BoardList, offset: f64, limit: f64, after: Option<&str>)
     Picked { tickets, done_total: column.len(), done_head: None }
 }
 
-/// The Done search (`doneSearch`): text in the title or description, or in the id; any of the tags. The newest
+/// The Done search (`doneSearch`): text in the title or description, or in the id; with any of the tags. The newest
 /// `SEARCH_LIMIT` text matches, then matches on part of the id in the room they leave; a ticket whose id is exactly the
 /// text always comes along, however old. The page puts that one first (`toolTickets.ts`).
 pub fn done_search(list: &BoardList, text: &str, tags: &[String]) -> Picked {
     let q = crate::index::text::js_trim(text).to_lowercase();
     let column = &list.scope().column;
-    if q.is_empty() && tags.is_empty() {
+    if q.is_empty() {
         return Picked { tickets: vec![], done_total: column.len(), done_head: None };
     }
     let (mut found, mut by_id, mut exact) = (Vec::new(), Vec::new(), None);
@@ -202,9 +217,9 @@ pub fn done_search(list: &BoardList, text: &str, tags: &[String]) -> Picked {
             continue;
         }
         let id = t.id.to_lowercase();
-        if !q.is_empty() && id == q {
+        if id == q {
             exact = Some(i);
-        } else if q.is_empty() || format!("{}\n{}", t.title, t.body).to_lowercase().contains(&q) {
+        } else if format!("{}\n{}", t.title, t.body).to_lowercase().contains(&q) {
             found.push(i);
         } else if id.contains(&q) {
             by_id.push(i);
@@ -218,6 +233,15 @@ pub fn done_search(list: &BoardList, text: &str, tags: &[String]) -> Picked {
     let shown: HashSet<usize> = found.iter().copied().filter(|&i| list.at(i).on_board()).collect();
     let families: HashSet<usize> = if hidden.is_empty() { HashSet::new() } else { with_families(list, hidden.into_iter()).into_iter().collect() };
     Picked { tickets: (0..list.tickets.len()).filter(|i| shown.contains(i) || families.contains(i)).collect(), done_total: column.len(), done_head: None }
+}
+
+/// The Done cards with any of these tags, in the column's order: `SEARCH_LIMIT` at a time after the first `skip`, and how
+/// many there are in all. A tag can be on more cards than one text search answers with.
+pub fn done_tagged(list: &BoardList, tags: &[String], skip: f64) -> (Picked, usize) {
+    let column = &list.scope().column;
+    let found: Vec<usize> = column.iter().copied().filter(|&i| !tags.is_empty() && list.at(i).has_tags(tags)).collect();
+    let tickets = found.iter().skip(skip.max(0.0) as usize).take(SEARCH_LIMIT).copied().collect();
+    (Picked { tickets, done_total: column.len(), done_head: None }, found.len())
 }
 
 /// These tickets with their families (`idsScope`).
@@ -343,6 +367,27 @@ mod tests {
         assert_eq!(ids(&page.tickets), ["t_1"]);
         assert_eq!(page.done_left, 31);
         assert_eq!(count_scope(&l), (33, 1, 31));
+    }
+
+    #[test]
+    fn tags_count_the_cards_a_search_by_them_shows() {
+        let mut v = vec![
+            json!({"id": "t_open", "status": "review", "createdAt": "1", "main": true, "tags": ["ui", "ui"], "suggestedTags": ["maybe"]}),
+            json!({"id": "t_task", "status": "done", "createdAt": "2", "parentId": "t_open", "tool": true, "tags": ["post", "inner"]}),
+            json!({"id": "t_card", "status": "done", "createdAt": "2", "parentId": "t_open", "tool": true, "showOnBoard": true, "tags": ["ui"]}),
+            json!({"id": "t_away", "status": "done", "createdAt": "2", "partOf": "t_open", "showOnBoard": false, "tags": ["post"]}),
+        ];
+        for i in 0..147 {
+            v.push(json!({"id": format!("t_p{i:03}"), "status": "done", "order": i, "createdAt": "3", "tags": ["post"]}));
+        }
+        let l = board(v);
+        assert_eq!(l.scope().tags, [("post".to_string(), 147), ("ui".to_string(), 2)]);
+        let post = ["post".to_string()];
+        let (first, all) = done_tagged(&l, &post, 0.0);
+        let (rest, _) = done_tagged(&l, &post, 100.0);
+        assert_eq!((first.tickets.len(), rest.tickets.len(), all), (100, 47, 147));
+        assert_eq!((l.at(first.tickets[0]).id.as_str(), l.at(rest.tickets[0]).id.as_str()), ("t_p000", "t_p100"));
+        assert_eq!(done_tagged(&l, &[], 0.0).1, 0);
     }
 
     #[test]

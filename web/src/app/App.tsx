@@ -20,7 +20,9 @@ import { automationInHash } from "../features/schedules/automations";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
 import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
-import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
+import { allTags, hasTags, parseSearch, typedTags, unseenTagged, type TagCount } from "../features/board/tagText";
+import { KnownTags } from "../features/board/knownTags";
+import { BoardSearch } from "../features/board/BoardSearch";
 
 import { BoardIcon, MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
@@ -93,7 +95,7 @@ import { BoardPicker } from "./BoardPicker";
 import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
 import { ChatLine, CommandBar, type CommandAction } from "./CommandBar";
 import { requestChatJump } from "../features/chatsearch/chatJump";
-import { HintLegend, KeyHint, useHintReveal } from "../components/KeyHint";
+import { HintLegend, useHintReveal } from "../components/KeyHint";
 import { huddlesLive } from "../features/huddle/huddleText";
 import { TicketDrawer } from "../features/ticket/TicketDrawer";
 import { pageCover, panelPlace, type PanelId } from "./panelState";
@@ -209,7 +211,7 @@ export function App() {
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [query, setQuery] = useState("");
-  // Tags picked by clicking a card's tag chip, shown as chips in the search box (typed #tags stay in the query).
+  // Tags picked on a card (computers) or in the # list, shown as chips in the search box (typed #tags stay in the query).
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   useEffect(() => setTagFilter([]), [slug]);
   const clearSearch = () => { setQuery(""); setTagFilter([]); };
@@ -520,7 +522,7 @@ export function App() {
   slugRef.current = slug;
   const {
     doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, jobs, schedules, jobTick, scheduleTick, loadJobs, loadMoreDone, loadSchedules, loadTickets,
-    refreshSchedulesSoon, setDoneUnseen, takeExtra, ticketsRef,
+    recountSoon, refreshSchedulesSoon, setDoneUnseen, setTagsUnseen, tagsUnseen, takeExtra, ticketsRef,
   } = useBoardData({
     setLoadedSlug, setTickets, slugRef, tickets,
   });
@@ -883,6 +885,7 @@ export function App() {
     } catch {}
     setTickets([]);
     setDoneUnseen(0);
+    setTagsUnseen([]);
     doneUnseenRef.current = 0;
     ticketsRef.current = [];
     donePaged.current = new Set();
@@ -952,6 +955,7 @@ export function App() {
         }
         if (e.type === "ticket.updated" && e.profile === slug && e.ticket.scheduleId) refreshSchedulesSoon(slug);
         if (e.type === "ticket.updated" && e.profile === slug) {
+          if (e.ticket.status === "done" && !ticketsRef.current.some((t) => t.id === e.ticket.id)) recountSoon(slug);
           setTickets((ts) => {
             const i = ts.findIndex((t) => t.id === e.ticket.id);
             const merged = { ...ts[i], ...e.ticket };
@@ -974,10 +978,11 @@ export function App() {
           setTickets((ts) => ts.map((t) => (t.id === e.id ? { ...t, session: e.session } : t)));
         }
         if (e.type === "ticket.deleted" && e.profile === slug) {
+          if (!ticketsRef.current.some((t) => t.id === e.id)) recountSoon(slug);
           setTickets((ts) => ts.filter((t) => t.id !== e.id));
         }
       }),
-    [slug, loadProfiles, refreshInboxSoon, refreshSchedulesSoon, loadJobs],
+    [slug, loadProfiles, refreshInboxSoon, refreshSchedulesSoon, loadJobs, recountSoon],
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
@@ -1079,13 +1084,20 @@ export function App() {
   const q = search.text;
   // What is typed, as typed and without its #tags (chats have none): the chat line and "All boards" take it to ⌘K.
   const typedWords = query.trim().split(/\s+/).filter((w) => !w.startsWith("#")).join(" ");
-  const tagsWanted = [...new Set([...tagFilter, ...search.tags])];
+  // The same list while its content is the same, so what shows it (every "+ tag") isn't drawn again with each change.
+  const knownRef = useRef<TagCount[]>([]);
+  const knownTags = useMemo(() => {
+    const next = allTags(tagsUnseen, tickets);
+    return JSON.stringify(next) === JSON.stringify(knownRef.current) ? knownRef.current : (knownRef.current = next);
+  }, [tagsUnseen, tickets]);
+  const tagsWanted = [...new Set([...tagFilter, ...typedTags(search.tags, knownTags)])];
+  const tagKey = tagsWanted.join(",");
   const activeFilters = FILTERS.filter((f) => filters.has(f.id));
   // Tasks have no card unless shown on the board: a search that finds a hidden one shows its main ticket's card, "via" the task.
   const visibleTickets = runTickets;
   const { shown: shownTickets, via: viaNow, lead } = useMemo(() => searchBoard(tickets, (t) => !q || textMatch(t, q),
     (t) => hasTags(t, tagsWanted) && (!activeFilters.length || activeFilters.some((f) => f.test(t))), !!q, q),
-  [tickets, query, tagFilter, filters]);
+  [tickets, query, tagKey, filters]);
   // The same Map while its content is the same (one shared empty Map without a search): a new one would redraw every card.
   const viaRef = useRef<Map<string, string>>(NO_VIA);
   if (!q || !viaNow.size) viaRef.current = NO_VIA;
@@ -1098,29 +1110,47 @@ export function App() {
   const doneWaiting = useMemo(() => (!filtering && doneUnseen > 0 ? doneNotDrawn(tickets, donePaged.current) : null), [tickets, filtering, doneUnseen]);
   const boardTickets = useMemo(() => (doneWaiting?.size ? shownTickets.filter((t) => !doneWaiting.has(t.id)) : shownTickets), [shownTickets, doneWaiting]);
   // The search also finds finished tickets Done hasn't loaded (the server looks through all of them).
-  const tagKey = tagsWanted.join(",");
   const [attempt, retryDone] = useState(0);
   // A new request is pending even during debounce, including when retyping a cleared query.
   const lookup = useMemo(() => slug && (q || tagKey) ? { board: slug, q, tagKey } : null,
     [slug, q, tagKey, attempt, ticketsLoaded]);
-  const [result, setResult] = useState<{ request: NonNullable<typeof lookup>; failed: boolean }>();
+  // got: how many finished cards a search by tags alone brought so far; more: how many it still has.
+  const [result, setResult] = useState<{ request: NonNullable<typeof lookup>; failed: boolean; got: number; more: number }>();
   const doneStatus = !lookup ? "" : result?.request !== lookup ? "Searching Done…"
     : result.failed ? "Couldn’t search Done" : "";
   useEffect(() => {
     if (!lookup || !ticketsLoaded) return;
     const { board, q, tagKey } = lookup;
+    const tags = tagKey ? tagKey.split(",") : [];
     let current = true;
     const timer = setTimeout(() => {
-      api.searchDone(board, q, tagKey ? tagKey.split(",") : []).then((page) => {
+      api.searchDone(board, q, tags).then((page) => {
         if (!current) return;
+        const more = unseenTagged(page, ticketsRef.current, tags);
         takeExtra(board, page);
-        setResult({ request: lookup, failed: false });
+        setResult({ request: lookup, failed: false, got: page.tickets.length, more });
       }).catch(() => {
-        if (current) setResult({ request: lookup, failed: true });
+        if (current) setResult({ request: lookup, failed: true, got: 0, more: 0 });
       });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
   }, [lookup, ticketsLoaded, takeExtra]);
+  // Tags alone can match more finished cards than one answer holds: Done counts the rest and loads them as it does its own.
+  const taggedMore = lookup && result?.request === lookup && !q && !activeFilters.length ? result.more : 0;
+  const [taggedLoading, setTaggedLoading] = useState(false);
+  const loadMoreTagged = useCallback(() => {
+    if (!result || taggedLoading) return;
+    const { request, got } = result;
+    const tags = request.tagKey.split(",");
+    setTaggedLoading(true);
+    api.searchDone(request.board, "", tags, got).then((page) => {
+      const more = page.tickets.length ? unseenTagged(page, ticketsRef.current, tags) : 0;
+      takeExtra(request.board, page);
+      setResult((r) => (r?.request === request ? { ...r, got: got + page.tickets.length, more } : r));
+    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error" })).finally(() => setTaggedLoading(false));
+  }, [result, taggedLoading, takeExtra]);
+  // A click on a card's tag: only that tag, with the words typed beside it kept.
+  const showTag = (tag: string) => { setTagFilter([tag]); setQuery(typedWords); };
   // Prev/next walk the visible tickets of the column the drawer opened in, in its order at that time, so
   // moving the open ticket (e.g. Planning to Done) keeps Next in Planning, and the ends of the column stop
   // there. Stepping keeps that order; deleted tickets are skipped.
@@ -1209,7 +1239,6 @@ export function App() {
     });
   }, [slug]);
   const queued = useMemo(() => visibleTickets.filter((t) => t.status === "ready" || waitsForSlot(t)).length, [visibleTickets]);
-  const knownTags = useMemo(() => boardTags(tickets), [tickets]);
 
   const updateKey = `update:${version?.latest}`;
   const pill = !boardDown && !phone && version?.install.state !== "installed" && restartPill(restart);
@@ -1489,6 +1518,7 @@ export function App() {
     <SetupNavigation.Provider value={setupVisit}>
     <TicketLinkContext.Provider value={ticketLinks}>
     <PageTakesBack.Provider value={paged}>
+    <KnownTags.Provider value={knownTags}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
@@ -1507,30 +1537,10 @@ export function App() {
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
         {pill && <RestartNote note={pill} />}
         {profile && !msgRoute && !routine && (phoneTab === "board" && (!phone || compactSearch)) && (
-            <div className={`search${tagFilter.length ? " has-tags" : ""}`}>
-              <SearchIcon className="icon search-icon" />
-              {tagFilter.map((g) => (
-                <button key={g} className="tag-chip search-tag" style={tagStyle(g)} title={`Stop filtering by ${g}`} aria-label={`Remove tag filter ${g}`}
-                  onClick={() => setTagFilter((f) => f.filter((x) => x !== g))}>
-                  #{g} <CloseIcon size={12} />
-                </button>
-              ))}
-              <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tagFilter.length ? "Search" : phone ? "Search this board" : "Search tickets · #tag"}
-                aria-label="Search tickets on this board (#tag filters by tag)" aria-keyshortcuts="/"
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") { e.preventDefault(); if (query || tagFilter.length) clearSearch(); else { e.currentTarget.blur(); setPhoneSearch(false); } }
-                  else if (e.key === "Backspace" && !query && tagFilter.length) setTagFilter((f) => f.slice(0, -1));
-                }} />
-              {query || tagFilter.length ? (
-                <button className="search-clear" aria-label="Clear search" title="Clear (Esc)"
-                  onMouseDown={(e) => e.preventDefault()} onClick={() => { clearSearch(); searchRef.current?.focus(); }}>
-                  <CloseIcon size={12} />
-                </button>
-              ) : <kbd className="search-kbd" aria-hidden>/</kbd>}
-              <KeyHint keys="/" />
-            </div>
+            <BoardSearch inputRef={searchRef} query={query} setQuery={setQuery} tags={tagFilter} setTags={setTagFilter} known={knownTags}
+              onClear={clearSearch} onLeave={() => setPhoneSearch(false)} phone={phone} />
         )}
-        {compactSearch && <button className="link-btn board-search-done" onClick={() => setCommandBar(typedWords || query.trim() || true)}>All boards</button>}
+        {compactSearch && <button className="link-btn board-search-done" onClick={() => setCommandBar(typedWords || true)}>All boards</button>}
         {compactSearch && <button className="link-btn board-search-done" onClick={() => setPhoneSearch(false)}>Done</button>}
         {phone && !compactSearch && <>
           {!msgRoute && !routine && phoneTab === "board" && profile ? (
@@ -1682,15 +1692,18 @@ export function App() {
             </Suspense>
           </main>
         ) : <>
-          {!phone && filtering && <div className="silver-results">
-            {(!doneStatus || activeFilters.length > 0) && <span>{activeFilters.length > 0 && <b>{activeFilters.map((f) => f.label).join(", ")}</b>}{activeFilters.length > 0 && !doneStatus && ": "}{!doneStatus && <>{shownTickets.length} of {visibleTickets.length} ticket{visibleTickets.length === 1 ? "" : "s"}</>}</span>}
-            <button className="link-btn" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
+          {!phone && (activeFilters.length > 0 || !!typedWords) && <div className="silver-results">
+            {/* The tiles count the matches; the field's x takes a search off. */}
+            {activeFilters.length > 0 && <>
+              <span><b>{activeFilters.map((f) => f.label).join(", ")}</b></span>
+              <button className="link-btn" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
+            </>}
             <ChatLine text={typedWords} className="silver-results-chats" onOpen={() => setCommandBar(typedWords)} />
           </div>}
           {phone && <ChatLine text={typedWords} className="board-search-status" onOpen={() => setCommandBar(typedWords)} />}
           {/* Keep feedback available when phone search is folded. */}
           <div className={doneStatus ? "board-search-status" : "sr-only"}>
-            <span role="status">{doneStatus || (filtering ? `${shownTickets.length} of ${visibleTickets.length} ticket${visibleTickets.length === 1 ? "" : "s"} match` : "")}</span>
+            <span role="status">{doneStatus || (filtering ? matchLine(shownTickets.length + taggedMore) : "")}</span>
             {lookup && result?.request === lookup && result.failed && (
               <button className="btn" aria-label="Retry Done search" onClick={() => {
                 if (phone && !phoneSearch) phoneSearchButton.current?.focus();
@@ -1699,7 +1712,7 @@ export function App() {
               }}>Retry</button>
             )}
           </div>
-          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onAnswer={answerCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)}
+          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={filtering ? { more: taggedMore, loading: taggedLoading, loadMore: loadMoreTagged } : { more: doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onAnswer={answerCard} onMove={move} onPin={pin} onTag={showTag} onAdd={() => setNewTicket(true)}
             onTrack={(id, on) => {
               // Bring back pressed with the keyboard: the card keeps the focus in its new place.
               const keys = focusedCardId() === id && !!document.activeElement?.matches(":focus-visible");
@@ -1954,6 +1967,7 @@ export function App() {
       <AvatarEditorHost slug={slug} />
       <Toaster />
     </div>
+    </KnownTags.Provider>
     </PageTakesBack.Provider>
     </TicketLinkContext.Provider>
     </SetupNavigation.Provider>
@@ -1961,6 +1975,9 @@ export function App() {
     </BotNavigation.Provider>
   );
 }
+
+/** What a screen reader hears when a search settles; the tiles show it as their counts. */
+const matchLine = (n: number) => `${n} ${n === 1 ? "ticket matches" : "tickets match"}`;
 
 // A linked Done ticket and its family may be outside the loaded pages. Keep one
 // request per opening, including when its own result turns an absent card into Done.

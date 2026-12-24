@@ -134,7 +134,7 @@ pub fn open_questions_rule(open: &[Question]) -> String {
     cat!(
         "\n\n# Questions still open\nYou asked the user ",
         if open.len() == 1 { "this question" } else { "these questions" },
-        " with ask_questions and they haven't answered yet: this message is from the board, not their answer. Handle the update as asked above, then, in the same turn, call ask_questions again with exactly the same questions and options, so the form shows again below the update (the user's half-typed answers carry over). If this run ends with a result line, use status \"questions\".\n",
+        " with ask_questions and they haven't answered yet: this message is from the board, not their answer. Handle the update as asked above, then, in the same turn, call ask_questions again with exactly the same questions and options, so the form shows again below the update (the user's half-typed answers carry over). Only when something has settled a question for certain, leave that one out, or call close_question with why when all of them are settled. If this run ends with a result line and you asked again, use status \"questions\".\n",
         serde_json::to_string(&qs).expect("questions to JSON"),
     )
 }

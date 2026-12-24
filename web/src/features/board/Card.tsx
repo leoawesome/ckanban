@@ -212,7 +212,9 @@ export function cardOwnWorking(ticket: Ticket) {
  * (Backlog, when it isn't the board's usual teammate) or the time (Done). Chips that ask for attention add a line.
  * Memoised: a live update redraws only the cards whose ticket (or props) changed.
  */
-export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket, need, onBack, usual }: {
+export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket, need, onBack, onTag, usual }: {
+  /** Board cards on a computer: a click on a tag shows only that tag. */
+  onTag?: (tag: string) => void;
   /** In the Tracking row: its one button, Bring back (Tracking only off). */
   onBack?: () => void;
   /** In Need me: the card's one button (open: Answer/Open, done: Mark done). */
@@ -450,7 +452,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           </div>
           {!!ticket.tags?.length && (
             <div className="card-tags">
-              {ticket.tags.map(name => <TagChip key={name} name={name} />)}
+              {ticket.tags.map(name => <TagChip key={name} name={name} onClick={onTag && (() => onTag(name))} />)}
             </div>
           )}
         </div>

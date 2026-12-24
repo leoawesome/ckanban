@@ -310,6 +310,15 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
             Ok(Reply::Json(200, out))
         }
         ["send-cards", rest @ ..] => super::send_cards::answer(runs, w, req, slug, id, rest),
+        ["close-question"] => {
+            // The user has Skip; this is for the AI that asked, also while its run goes.
+            if req.agent.is_some() || !req.own_run(slug, id) {
+                return Err((403, "close_question works only from the ticket's own run or chat, on its own question".into()));
+            }
+            let b = body_obj(req)?;
+            let t = runs.take_back_question(slug, id, b.get("why").and_then(Value::as_str).unwrap_or("")).map_err(err)?;
+            Ok(Reply::Json(200, w.view_pub(slug, &t)))
+        }
         ["send-file"] => {
             // It posts into the caller's own chat: the user attaches files themselves, and a file for another ticket goes
             // with a message there.

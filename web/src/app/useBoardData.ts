@@ -2,6 +2,7 @@ import { useMemo, useLayoutEffect, useCallback, useRef, useState, type Dispatch,
 import { flushSync } from "react-dom";
 import { api, type TicketPage, type Ticket } from "../lib/api";
 import { doneCursor, doneDrifted, heldDoneHead, mergeTickets, reloadAsk, takeReload, unseenDone } from "../features/board/donePaging";
+import { unseenTags, type TagCount } from "../features/board/tagText";
 import { toast } from "../components/toast";
 
 import { badgeReader } from "../features/schedules/jobBadges";
@@ -17,6 +18,8 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
   // tickets also come in from the search and when opened directly (donePaging.ts, server ticketScope.ts).
   // Done cards the server has that aren't loaded: the Done count adds them, and while some are left Done can load more.
   const [doneUnseen, setDoneUnseen] = useState(0);
+  // The same for tags: how many cards that aren't loaded have each.
+  const [tagsUnseen, setTagsUnseen] = useState<TagCount[]>([]);
   // Ids of the Done cards that came by page (the next page starts after the last of them: donePaging.ts doneCursor),
   // and finished tickets fetched by id or search: a reload asks for them again so they stay.
   const donePaged = useRef(new Set<string>());
@@ -48,6 +51,7 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
       // Counted against the list it lands in (events may have changed it since the request went out).
       doneUnseenRef.current = unseenDone(page.doneTotal, next);
       setDoneUnseen(doneUnseenRef.current);
+      setTagsUnseen(unseenTags(page.tags, next));
       ticketsRef.current = next;
       return next;
     }));
@@ -91,6 +95,14 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
     if (!takeTickets(board, page)) return;
     for (const t of page.tickets) if (t.status === "done") extraIds.current.add(t.id);
   }, [takeTickets]);
+  // A finished ticket that isn't loaded changed or went: only the counts are asked again (a search for nothing carries them).
+  const countTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recountSoon = useCallback((board: string) => {
+    countTimer.current ??= setTimeout(() => {
+      countTimer.current = null;
+      api.searchDone(board, "", []).then((page) => takeTickets(board, page), () => {}); // The next page brings them too.
+    }, 1000);
+  }, [takeTickets]);
   const [schedules, setSchedules] = useState<Awaited<ReturnType<typeof api.scheduleSummary>> | null>(null);
   const [jobTick, setJobTick] = useState(0);
   const [scheduleTick, setScheduleTick] = useState(0);
@@ -123,5 +135,5 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
       loadSchedules(board);
     }, 300);
   }, [loadSchedules]);
-  return { jobs, schedules, jobTick, scheduleTick, doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets, refreshSchedulesSoon, setDoneUnseen, takeExtra, ticketsRef };
+  return { jobs, schedules, jobTick, scheduleTick, doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets, recountSoon, refreshSchedulesSoon, setDoneUnseen, setTagsUnseen, tagsUnseen, takeExtra, ticketsRef };
 }

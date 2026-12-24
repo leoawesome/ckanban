@@ -59,6 +59,8 @@ export function useChatForms({
     if (f.state !== "answered") return undefined;
     return f.by !== undefined ? entries[f.by]?.text : pending.find((p) => !p.steer)?.text;
   };
+  /** Why the AI took form uuid back (close_question); undefined for any other close. */
+  const closedWhy = (uuid: string) => { const c = ticket.closedForms?.[uuid]; return c?.by === "ai" ? c.why : undefined; };
   const closeForm = (uuid: string) => api.closeForm(slug, ticket.id, uuid).catch((err: Error) => onError(err.message));
   const formState = (index: number): FormState => forms.get(index) ?? { state: "answered" };
   const replacedBy = (index: number) => { const f = formState(index); return f.state === "replaced" ? f : undefined; };
@@ -206,5 +208,5 @@ export function useChatForms({
     } : null);
   }, [pendingProposal?.uuid, offersStart, startKeeps]);
   useEffect(() => () => onPendingProposal?.(null), []);
-  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, counts, dismissTeammate, familyNote, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
+  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, familyNote, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
 }

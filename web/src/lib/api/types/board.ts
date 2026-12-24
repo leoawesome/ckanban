@@ -206,4 +206,11 @@ export interface TicketRow {
 }
 
 /** Some of a board's tickets and how many cards the Done column has in all. */
-export interface TicketPage { tickets: Ticket[]; doneTotal: number; /** Asked with after: Done's fingerprint down to it (null: not in Done). */ doneHead?: string | null }
+export interface TicketPage {
+  tickets: Ticket[]; doneTotal: number;
+  /** All of the board's tags, most used first, with how many cards have each (older servers: missing). */
+  tags?: { name: string; count: number }[];
+  /** A search by tags alone: how many Done cards have one of them; `tickets` is one page of those. */
+  matched?: number;
+  /** Asked with after: Done's fingerprint down to it (null: not in Done). */ doneHead?: string | null;
+}

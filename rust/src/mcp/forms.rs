@@ -1,5 +1,5 @@
 //! Chat cards and automation setup (src/mcp/form-tools.ts, src/mcp/connection-tools.ts): ask_questions,
-//! propose_ticket, propose_branch, propose_delete, list_connections, connection_tools, test_automation_script.
+//! close_question, propose_ticket, propose_branch, propose_delete, list_connections, connection_tools, test_automation_script.
 //! The other tools of those files run on Bun (`ON_BUN` in mod.rs).
 
 use std::collections::HashSet;
@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use ckanban_board::tickets::files::{ImageRef, MAX_ATTACHMENT_BYTES, attachment_photo_at, attachments_dir, unwrap_image, MAX_QUESTION_IMAGES, image_ext, image_ref, image_type_of, looks_like_image, photo_saved_line};
 
-use super::client::{R, err};
+use super::client::{HUDDLE_AGENT_ENV, R, err};
 use super::js::{self, arr, get, s, sh, t, trim, utf16_len};
 use super::workflow::urgency_error;
-use super::{Ctx, SHOWN, hidden_tool, with_you_tool};
+use super::{Ctx, SHOWN, hidden_tool, req_str, with_you_tool};
 
 const MAX_TITLE: usize = 80;
 const MAX_BARE_QUESTION: usize = 200;
@@ -20,6 +20,7 @@ const MAX_BARE_QUESTION: usize = 200;
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
         "ask_questions" => ask_questions(a, cx).await,
+        "close_question" => close_question(a, cx).await,
         "propose_ticket" => propose_ticket(a),
         "propose_branch" => propose_branch(a),
         "propose_delete" => propose_delete(a, cx).await,
@@ -277,6 +278,16 @@ async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
     }
     let shown = SHOWN.replacen("a card", "a form", 1);
     Ok(if photos.is_empty() { shown } else { format!("{shown}\n{}", photos.join("\n")) })
+}
+
+/// The AI takes its own open question form back (`runloop/once.rs`, `take_back_question`).
+async fn close_question(a: &Value, cx: &Ctx) -> R<String> {
+    let why = req_str(a, "why")?;
+    let (Some(slug), Some(id), None) = (cx.run_profile(), cx.run_ticket(), cx.env.get(HUDDLE_AGENT_ENV)) else {
+        return err("close_question works only for the teammate whose own ticket asked, in that ticket's run or chat");
+    };
+    cx.client.close_question(slug, id, why, cx.run_env()).await?;
+    Ok("Taken back: the form now says \"No longer needed\" with your reason, and the user isn't asked for it any more. If they still answer, it comes as a message.".into())
 }
 
 /// proposalError.

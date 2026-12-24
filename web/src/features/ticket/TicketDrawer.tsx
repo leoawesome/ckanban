@@ -7,7 +7,7 @@ import { hashIsTicket, readTabLink } from "./tabLink";
 import { useChatJump } from "../chatsearch/chatJump";
 import { useCardAsk } from "../chat/sendCards";
 import { READ_TAKEN } from "../helper/helper";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
@@ -67,7 +67,7 @@ import { Markdown } from "../chat/Transcript";
 import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
 import { useTicketSettings, useRunChoices } from "./RunSettings";
-import { boardTags } from "../board/tagText";
+import { KnownTags } from "../board/knownTags";
 import { useMeetingResult } from "../huddle/meetingPeople";
 import { useHuddle, members } from "../huddle/huddle";
 import { HuddlePanel } from "../huddle/HuddlePanel";
@@ -690,8 +690,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     : ticket.status === "ready" && !ticket.running ? "Waiting to start" : null;
   const doing = ps.own ? <span className="ts-live">{ticket.runStartedAt ? <>Working for <Elapsed since={ticket.runStartedAt} sep={false} /></> : "Working"}{nowStep && <>: {nowStep}</>}</span>
     : doingWords ?? <>Idle{ticket.runEndedAt && <> · last ran {timeAgo(ticket.runEndedAt)}</>}</>;
+  const knownTags = useContext(KnownTags);
   const tagEditor = (
-    <TagEditor tags={ticket.tags ?? []} suggested={ticket.suggestedTags ?? []} known={boardTags(tickets)}
+    <TagEditor tags={ticket.tags ?? []} suggested={ticket.suggestedTags ?? []} known={knownTags}
       onChange={(tags) => api.updateTicket(slug, ticket.id, { tags }).catch((e) => onError(`Tags not saved: ${e.message}`))}
       onSuggested={(suggestedTags) => api.updateTicket(slug, ticket.id, { suggestedTags }).catch((e) => onError(`Tags not saved: ${e.message}`))} />
   );

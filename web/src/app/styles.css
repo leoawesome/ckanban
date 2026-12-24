@@ -2746,6 +2746,17 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* Narrow screens: with Skip in the footer, the keyboard hint has no room. */
 @media (max-width: 560px) { .qfoot .qclose + .qhint { display: none; } .qfoot .qclose { margin-right: auto; } }
 .qcard.closed .qcard-title { color: var(--muted); font-weight: 600; }
+/* A form its AI took back ("No longer needed: ..."): one line that opens to the questions. */
+.panel-main .qcard.settled > .qcard-head { justify-content: flex-start; align-items: baseline; gap: var(--sp-3); background: none; cursor: pointer; }
+.qcard.settled > summary::-webkit-details-marker { display: none; }
+.qcard.settled > summary::before { content: "›"; flex: none; color: var(--muted); font-size: var(--fs-lg); line-height: 1; font-weight: 600; transition: transform var(--dur-base); }
+.qcard.settled[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .qcard.settled > summary::before { transition: none; } }
+.qcard.settled > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.qcard.settled .qcard-title { min-width: 0; overflow-wrap: anywhere; }
+.qa-unsent { margin-top: var(--sp-1); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.qa-opts { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); color: var(--muted); }
+@media (max-width: 720px) { .panel-main .qcard.settled > .qcard-head { min-height: var(--tap); align-items: center; } }
 /* Closed by a typed chat message ("Replied in chat instead"): muted title, the questions stay readable. */
 .qcard.replied .qcard-title { color: var(--muted); font-weight: 600; }
 /* Phone, two or more questions (QuestionsForm `stepped`): a segmented progress bar under the head, one question per
@@ -5236,12 +5247,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .board-bar .search { flex: 1; }
   .board-bar .search input { width: 100%; }
   .board-bar .search-kbd { display: none; }
-  .menu-sheet .tag-filter-list { max-height: none; }
-  .menu-sheet .tag-filter-item { min-height: 44px; font-size: var(--fs-lg); padding: var(--sp-2h) var(--sp-3h); }
-  .menu-sheet .tag-filter-item input { width: 18px; height: 18px; }
-  .menu-sheet .tag-filter-item .tag-chip { font-size: var(--fs-md); padding: var(--sp-1) var(--sp-3h); }
-  .menu-sheet .tag-filter-find { font-size: var(--fs-lg); padding: var(--sp-3h) var(--sp-4); }
-  .menu-sheet .tag-filter-clear { margin: var(--sp-2h) var(--sp-3h); font-size: var(--fs-md); }
   .board { gap: var(--sp-3h); padding: var(--sp-3h) var(--sp-4) var(--sp-4); scroll-padding-inline: 12px; scrollbar-width: none; }
   .column { flex: 0 0 88%; min-width: 0; }
 
@@ -5777,20 +5782,6 @@ button.tag-chip:hover { border-color: currentColor; }
 .tag-option.on { background: var(--surface-2); }
 .tag-dot { --tag-fg: hsl(var(--tag-h, 30) 55% 45%); width: 7px; height: 7px; border-radius: 50%; background: var(--tag-fg); flex: none; }
 .tag-count { margin-left: auto; font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-/* Tags ▾ chip in the board bar and its list */
-.tag-filter { position: relative; display: inline-flex; }
-.tag-filter-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-menu); width: 230px; padding: var(--sp-2h); display: flex; flex-direction: column; gap: var(--sp-2);
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
-}
-.tag-filter-find { width: 100%; box-sizing: border-box; font-size: var(--fs-sm); padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-sm); }
-.tag-filter-list { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; }
-.tag-filter-item { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2h) var(--sp-2h); border-radius: var(--r-sm); font-size: var(--fs-sm); cursor: pointer; }
-.tag-filter-item:hover, .tag-filter-item:focus-within { background: var(--surface-2); }
-.tag-filter-item input { width: auto; flex: none; margin: 0; accent-color: var(--accent); }
-.tag-filter-item .tag-chip { font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.tag-filter-none { margin: var(--sp-2) var(--sp-2h); }
-.tag-filter-clear { align-self: flex-start; margin: var(--sp-1) var(--sp-2h) var(--sp-1); }
 /* tag filters sit inside the search pill, before the input */
 .search.has-tags {
   gap: var(--sp-2); padding: 0 var(--sp-7) 0 var(--sp-7); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface);
@@ -5799,7 +5790,6 @@ button.tag-chip:hover { border-color: currentColor; }
 .search.has-tags input { width: 150px; padding: var(--sp-2h) 0; border: 0; box-shadow: none; background: transparent; }
 .search-tag { flex: none; }
 @media (max-width: 720px) {
-  .board-bar .search.has-tags input { width: auto; flex: 1; min-width: 60px; }
   /* Bigger touch targets for removing and picking tags. */
   .tag-x { padding: var(--sp-1) var(--sp-2); }
   .tag-option { padding: var(--sp-3h) var(--sp-3h); }
@@ -5824,7 +5814,7 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-blocked { font-size: var(--fs-md); color: var(--warn); }
 
 /* "Get alerts on this phone?" (PushPrompt.tsx): a card above the bottom edge on phones, a banner on computers.
-   A window or a Save bar has that place first. */
+   A window, a Save bar or the results of the phone's open search have that place first. */
 .push-prompt {
   position: fixed; left: var(--sp-3); right: var(--sp-3); bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); z-index: var(--z-panel);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop);
@@ -5834,7 +5824,7 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-prompt p { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
 .push-prompt-acts { display: flex; gap: var(--sp-3); }
 .push-prompt-acts .btn { flex: 1; min-height: 44px; font-size: var(--fs-lg); }
-body:has(.overlay, .bset-foot) .push-prompt { display: none; }
+body:has(.overlay, .bset-foot, .board-search-done) .push-prompt { display: none; }
 @media (prefers-reduced-motion: reduce) { .push-prompt { animation: none; } }
 
 /* "Say it simpler" under Claude's replies (Simpler.tsx). */
@@ -6625,7 +6615,7 @@ label.bset-row.disabled { cursor: default; }
 /* Touch: the rest of the small controls the phone test found, at least 40px tall. Inline text links get padding with
    an equal negative margin, so the tap area grows and the text stays where it was. Later than the sections above. */
 @media (pointer: coarse) {
-  .tag-add, .segmented button, .hd-seg button, .act-btn, .board-bar .tag-filter .chip { min-height: var(--tap); }
+  .tag-add, .segmented button, .hd-seg button, .act-btn { min-height: var(--tap); }
   .board-bar .search input, .file-filter input { min-height: var(--tap); }
   .huddle-closed .link-btn, .link-btn.chat-more-files, .mini-link.run-settings-more,
   .link-btn.more-options, .link-btn.proposal-more {
@@ -9381,15 +9371,21 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .silver-header { min-height: var(--shell-height); padding: var(--sp-3) var(--sp-6); border: 0; }
 .silver-header strong { font-size: var(--fs-xl); font-weight: 600; }
 .silver-crumb { min-width: var(--sp-6); min-height: var(--sp-7); color: var(--muted); max-width: 20%; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.silver-header .search { flex-shrink: 1; min-width: 0; max-width: 32%; }
+/* The board's search (BoardSearch.tsx): the field and, under it, the list of tags while a # is typed. */
+.search-box { position: relative; flex-shrink: 1; min-width: 0; max-width: 32%; }
+.search-box .tag-menu { right: 0; }
 .silver-header .search input { width: 100%; min-width: 0; background: var(--surface-2); border-color: transparent; border-radius: var(--r-md); }
+.silver-header .search-clear { background: transparent; }
 /* Every control in the bar is at least 40px to click (phones: 44px, below). The usage pill keeps its slim look: the
    extra height is a clear border. */
 .silver-header :is(.select-trigger, .search input) { min-height: var(--tap-desk); }
 .silver-header .more-btn { width: var(--tap-desk); height: var(--tap-desk); }
 .silver-header .usage-pill { min-width: var(--tap-desk); min-height: var(--tap-desk); border-block: var(--sp-3) solid transparent; background-clip: padding-box; }
-.silver-header .search.has-tags { overflow-x: auto; flex-wrap: nowrap; }
-.silver-header .search.has-tags input { min-width: calc(var(--tap) + var(--sp-7)); }
+/* With a tag in it the frame is the row's; the input inside has none, also while it has the focus. */
+.silver-header .search.has-tags { height: var(--tap-desk); overflow-x: auto; flex-wrap: nowrap; gap: var(--sp-3); border-color: transparent; border-radius: var(--r-md); background: var(--surface-2); }
+.silver-header .search.has-tags:focus-within { border-color: var(--accent); }
+.silver-header .search.has-tags input { min-width: calc(var(--tap) + var(--sp-7)); min-height: 0; padding: 0; background: transparent; outline: none; box-shadow: none; }
+.silver-results:empty { display: none; }
 .silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-5); color: var(--muted); }
 .silver-header button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
 :is(.silver-header,.phone-nav,.dock) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -9432,11 +9428,15 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 @media (max-width: 720px) {
   .silver-header { min-height: calc(var(--shell-phone) + env(safe-area-inset-top)); padding-block: calc(var(--sp-2h) + env(safe-area-inset-top)) var(--sp-2h); }
   .silver-header.searching > :is(svg,.profile-select,.topbar-icon,.spacer) { display: none; }
-  .silver-header .search { flex: 1; max-width: none; }
+  .search-box { flex: 1; max-width: none; }
+  .search-box .tag-option { min-height: var(--tap); font-size: var(--fs-md); }
   .silver-header .search-clear { width: var(--tap); height: var(--tap); right: 0; }
-  .silver-header .search.has-tags { padding-right: var(--tap); }
+  .silver-header .search.has-tags { height: var(--tap); padding-right: var(--tap); }
   .silver-header .search:not(.has-tags) input { padding-right: var(--tap); }
   .silver-header .search input { min-height: var(--tap); font-size: var(--fs-lg); }
+  /* Room for "#tag" at the end, beside All boards and Done: no x stands there yet. */
+  .silver-header .search input::placeholder { font-size: var(--fs-md); }
+  .silver-header .search:not(.has-tags) input:placeholder-shown { padding-right: var(--sp-2); }
   .silver-header .search-kbd { display: none; }
   .silver-results button, .board-search-done { min-height: var(--tap); }
 }

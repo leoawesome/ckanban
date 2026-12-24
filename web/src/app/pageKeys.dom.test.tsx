@@ -118,7 +118,7 @@ test("another key, G again, Esc or a click outside only closes the Go to list", 
 test("V filters the board to what needs you and says so, V again shows everything", async () => {
   press("v");
   await wait(() => get(".silver-results"));
-  expect(get(".silver-results span")!.textContent).toBe("Needs you: 0 of 1 ticket");
+  expect(get(".silver-results span")!.textContent).toBe("Needs you");
   press("v");
   await wait(() => !get(".silver-results"));
 });

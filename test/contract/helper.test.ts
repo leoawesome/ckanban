@@ -13,7 +13,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Scripts, scriptDir } from "./runs";
 import { type Daemon, until } from "./daemon";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { phone, writeRemoteJson } from "./phone";
@@ -85,7 +86,7 @@ beforeAll(async () => {
   const logDir = mkdtempSync(join(tmpdir(), "ck-contract-banner-"));
   bannerLog = join(logDir, "osascript.jsonl");
   d = await startDaemon({
-    env: { NODE_TLS_REJECT_UNAUTHORIZED: "0", FAKE_PLAN_FILE: join(logDir, "plan.json") },
+    env: { NODE_TLS_REJECT_UNAUTHORIZED: "0", FAKE_PLAN_FILE: join(logDir, "plan.json"), FAKE_SCRIPT_DIR: scriptDir(logDir) },
     // The Mac banner: osascript -e 'display notification ...'; written down, never shown.
     stubs: { osascript: `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(bannerLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n` },
     before: ({ home }) => {
@@ -346,6 +347,24 @@ describe("alerts", () => {
     expect(after.open).toBe(0);
     expect(after.handled.find((h: any) => h.ticketId === t.id)).toMatchObject({ id: card.id, how: "opened" });
     expect((await d.api("GET", "/api/messages/alerts?count=1")).data).toEqual({ open: 0 });
+  }, 60_000);
+
+  test("an urgent alert is over once the AI took its question back, also after its run ended", async () => {
+    const { t, card } = await urgentTicket("Pay the baker");
+    // Its next run settles the question (a step of the stand-in AI, tied to this ticket by name).
+    const s = new Scripts(join(dirname(bannerLog), "fake-scripts"));
+    s.set("settle", [{ status: "done", summary: "Paid already.", calls: [{ method: "POST", path: p("/tickets/{ticket}/close-question"), body: { why: "The baker was paid in cash this morning." } }] }]);
+    writeFileSync(join(s.dir, `${SLUG}--${t.id}.name`), "settle");
+    ok(await d.api("POST", p(`/tickets/${t.id}/follow-up`), { after: "2h", note: "Look again" }), 201, "follow-up");
+    ok(await d.api("POST", p(`/tickets/${t.id}/follow-up/now`), {}), 202, "follow up now");
+    await until(async () => (await d.api("GET", p(`/tickets/${t.id}`))).data.outcome === "done", 20_000, "its run to end");
+    expect(s.out("settle").map((c) => c.status)).toEqual([200]);
+    const alerts = async () => (await d.api("GET", "/api/messages/alerts")).data;
+    await until(async () => !(await alerts()).waiting.some((c: any) => c.ticketId === t.id), 10_000, "the alert to be over");
+    await Bun.sleep(1500);
+    const later = await alerts();
+    expect(later.waiting.some((c: any) => c.ticketId === t.id)).toBe(false);
+    expect(later.handled.find((h: any) => h.ticketId === t.id)).toMatchObject({ id: card.id });
   }, 60_000);
 
   test("a real urgent alert clears with an event when its ticket is deleted", async () => {

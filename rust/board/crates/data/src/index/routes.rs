@@ -13,7 +13,7 @@ use super::cmdbar::{CMD_SEARCH_LIMIT, CmdRow, DoneSearch, with_main, with_place}
 use super::family::{feature_root, main_of};
 use super::links::Comments;
 use super::run_result::RunResults;
-use super::scope::{DONE_PAGE, ListQuery, board_scope, count_scope, done_page, done_search, ids_scope, list_scope};
+use super::scope::{DONE_PAGE, ListQuery, board_scope, count_scope, done_page, done_search, done_tagged, ids_scope, list_scope};
 use super::store::{BoardList, Index};
 use super::text::js_trim;
 use super::ticket::Tk;
@@ -274,18 +274,32 @@ impl Reads {
             }
             "board" | "done" | "search" | "ids" => {
                 let after = param(query, "after");
+                let mut matched = None;
                 let picked = match scope.as_str() {
                     "board" => board_scope(&list, num("done"), &list_param(query, "ids"), after.as_deref().filter(|a| !a.is_empty())),
                     "done" => {
                         let limit = num("limit");
                         done_page(&list, num("offset"), if limit == 0.0 { DONE_PAGE as f64 } else { limit }, after.as_deref().filter(|a| !a.is_empty()))
                     }
-                    "search" => done_search(&list, &param(query, "q").unwrap_or_default(), &list_param(query, "tags")),
+                    "search" => {
+                        let (q, tags) = (param(query, "q").unwrap_or_default(), list_param(query, "tags"));
+                        if js_trim(&q).is_empty() {
+                            let (picked, all) = done_tagged(&list, &tags, num("skip"));
+                            matched = Some(all);
+                            picked
+                        } else {
+                            done_search(&list, &q, &tags)
+                        }
+                    }
                     _ => ids_scope(&list, &list_param(query, "ids")),
                 };
                 let mut m = Map::new();
                 m.insert("tickets".into(), self.rows(slug, p, &list, &picked.tickets));
                 m.insert("doneTotal".into(), picked.done_total.into());
+                m.insert("tags".into(), list.scope().tags.iter().map(|(name, count)| json!({ "name": name, "count": count })).collect());
+                if let Some(n) = matched {
+                    m.insert("matched".into(), n.into());
+                }
                 if let Some(h) = picked.done_head {
                     m.insert("doneHead".into(), h.map(Value::String).unwrap_or(Value::Null));
                 }

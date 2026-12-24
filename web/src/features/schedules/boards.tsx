@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { api, onReconnect, subscribe, type BoardCount, type BoardItem, type Profile, type Ticket } from "../../lib/api";
+import { KnownTags } from "../board/knownTags";
+import { boardTags, type TagCount } from "../board/tagText";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { Select } from "../../components/Select";
@@ -119,15 +121,16 @@ export function useBoardCounts(kind: "schedules" | "loops" | null) {
 }
 
 /** A board's tickets for a form's pickers: the page's own list for the top bar's board, else read once when needed. */
-export function useBoardTickets(board: string | null, home: string, tickets: Ticket[]): Ticket[] {
-  const [got, setGot] = useState<{ board: string; tickets: Ticket[] } | null>(null);
+export function useBoardTickets(board: string | null, home: string, tickets: Ticket[]): { tickets: Ticket[]; tags: TagCount[] } {
+  const tags = useContext(KnownTags);
+  const [got, setGot] = useState<{ board: string; tickets: Ticket[]; tags: TagCount[] } | null>(null);
   useEffect(() => {
     if (!board || board === home) return;
     let live = true;
     // The board's unfinished work, as the top bar's board loads it: never every Done ticket.
-    api.boardTickets(board).then(p => { if (live) setGot({ board, tickets: p.tickets }); }, () => {});
+    api.boardTickets(board).then(p => { if (live) setGot({ board, tickets: p.tickets, tags: p.tags ?? boardTags(p.tickets) }); }, () => {});
     return () => { live = false; };
   }, [board, home]);
-  return !board || board === home ? tickets : got?.board === board ? got.tickets : [];
+  return !board || board === home ? { tickets, tags } : got?.board === board ? got : { tickets: [], tags: [] };
 }
 

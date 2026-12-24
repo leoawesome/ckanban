@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
-        assert_eq!(list.len(), 94);
+        assert_eq!(list.len(), 95);
         assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
         let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list(true))).unwrap();
         assert_eq!(own, list, "a run sees every tool");

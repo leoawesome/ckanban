@@ -1192,13 +1192,16 @@ mod tests {
     }
 
     /// `auth status` says what `.state` in the account's folder holds ("in <email>", "out", else no answer; the main
-    /// account's is in `home/.claude`), `auth logout` writes "out" there.
+    /// account's is in `home/.claude`), `auth logout` writes "out" there. The main account is asked with the
+    /// `CLAUDE_CONFIG_DIR` these tests were started with (a run on an added account has one): that one means it too.
     fn fake(d: &Path) -> String {
         let bin = d.join("claude");
         let home = d.join("home/.claude");
+        let ours = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default().replace('\'', r"'\''");
         std::fs::write(&bin, format!(r#"#!/bin/sh
-dir=${{CLAUDE_CONFIG_DIR:-{}}}
-echo "$2 $dir" >> "{}/calls"
+dir=${{CLAUDE_CONFIG_DIR:-{0}}}
+[ "$dir" = '{ours}' ] && dir={0}
+echo "$2 $dir" >> "{1}/calls"
 [ "$2" = logout ] && {{ echo out > "$dir/.state"; exit 0; }}
 read s who < "$dir/.state"
 case "$s" in

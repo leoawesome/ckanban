@@ -388,11 +388,11 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
         <div className="bw-two">
           <div>
             <button className="btn primary" aria-describedby={`${ids}-signin-hint`} disabled={!chromeInstalled || !!busy} onClick={() => signIn(signInAt)}>{busy === "signin" ? "Opening…" : "Sign in to a site"}</button>
-            <span className="muted small" id={`${ids}-signin-hint`}>Tasks wait until you close the window.</span>
+            <span className="muted small" id={`${ids}-signin-hint`}>{phone && `Opens on your ${machine()}. `}Tasks wait until you close the window.</span>
           </div>
           <div>
             <button className="btn" aria-describedby={`${ids}-look-hint`} disabled={!chromeInstalled || !!busy} onClick={look}>{busy === "look" ? "Opening…" : "Look around"}</button>
-            <span className="muted small" id={`${ids}-look-hint`}>Tasks keep working while it's open.</span>
+            <span className="muted small" id={`${ids}-look-hint`}>{phone && `Opens on your ${machine()}. `}Tasks keep working while it's open.</span>
           </div>
         </div>
       )}

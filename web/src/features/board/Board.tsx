@@ -96,6 +96,8 @@ interface Props {
   filter?: { incomplete?: boolean; lead?: string | null; key: string; all: Ticket[]; doneMore: number; clear: () => void };
   /** 📌 Pin (true) or unpin a ticket (the card's pin button). */
   onPin?: (id: string, on: boolean) => void;
+  /** Show only this tag. */
+  onTag?: (tag: string) => void;
   /** Done loads in pages: `more` cards aren't loaded yet (counted in its badge), loadMore fetches the next page. */
   done?: DonePaging;
   /** Drawn at the top of Backlog's list, above its cards (a new board's Get started checklist). */
@@ -114,6 +116,8 @@ interface CardCtx {
   /** Need me's Mark done button: move the ticket to the top of Done. */
   onDone?: (id: string) => void;
   onAnswer: (id: string) => void;
+  /** A click on a card's tag shows only that tag (computers: on a phone a missed tap would filter instead of open). */
+  onTag?: (tag: string) => void;
   /** The Tracking row's Bring back button: Tracking only off. */
   onBack?: (id: string) => void;
 }
@@ -182,7 +186,7 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
     >
       <Card a11yId={a11y} ticket={ticket} onClick={open} queued={queued} held={held}
         limit={ctx.limit} jobs={ctx.jobs} onOpenJobs={ctx.onOpenJobs} via={ctx.via?.get(ticket.id)} onOpenTicket={onOpen}
-        onPin={pin} need={act} onBack={back} usual={ctx.usual} />
+        onPin={pin} need={act} onBack={back} onTag={ctx.onTag} usual={ctx.usual} />
     </div>
   );
 });
@@ -635,7 +639,11 @@ const onMinis = (p: { x: number; y: number }) => {
   return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
 };
 
-export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAdd, onTrack, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop, usual }: Props) {
+export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAdd, onTrack, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, onTag, done, backlogTop, usual }: Props) {
+  const phone = usePhone();
+  const tagRef = useRef(onTag);
+  tagRef.current = onTag;
+  const canTag = !!onTag;
   // The latest onPin and onMove, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
@@ -659,9 +667,9 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     onPin: canPin ? (id: string, on: boolean) => pinRef.current?.(id, on) : undefined,
     onDone: (id: string) => doneRef.current?.(id),
     onAnswer: (id: string) => answerRef.current(id),
+    onTag: phone || !canTag ? undefined : (tag: string) => tagRef.current?.(tag),
     onBack: (id: string) => trackRef.current?.(id, false),
-  }), [slug, jobs, onOpenJobs, via, canPin, usual]);
-  const phone = usePhone();
+  }), [slug, jobs, onOpenJobs, via, canPin, usual, phone, canTag]);
   // Options kept the same object between draws: new ones would give dnd-kit new sensors, and every card would redraw.
   const sensors = useSensors(
     // Phones: long-press picks a card up, so a swipe still scrolls the board.
