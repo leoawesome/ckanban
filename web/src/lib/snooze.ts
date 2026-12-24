@@ -28,9 +28,27 @@ export const snoozeWords = (len: SnoozeLength) => (len === "forever" ? "until yo
 export function snoozeEndText(until: string, now = Date.now()): string {
   if (snoozeForever(until)) return "until you unsnooze";
   const t = Date.parse(until);
-  if (t - now > DAY_MS) {
+  // A minute of room: the page's clock (useNow) can be half a minute behind, and a day's snooze says "back in 24h" at once.
+  if (t - now > DAY_MS + 60_000) {
     const d = new Date(t);
     return `until ${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
   }
-  return `back ${timeUntil(until)}`;
+  return t - Date.now() >= DAY_MS - 60_000 ? "back in 24h" : `back ${timeUntil(until)}`;
+}
+
+/** What a snoozed ticket says of itself: "Snoozed · back in 24h". */
+export const snoozedText = (until: string, now = Date.now()): string => `Snoozed · ${snoozeEndText(until, now)}`;
+
+/** The request body that snoozes a ticket again until the same end (Undo); null once that end has passed. */
+export function snoozeAgainBody(until: string, now = Date.now()): Record<string, unknown> | null {
+  if (snoozeForever(until)) return { forever: true };
+  const hours = (Date.parse(until) - now) / 3600_000;
+  return hours > 0 ? { hours } : null;
+}
+type Snoozable = { attention?: { kind: string; label: string; since: string } | null; snoozed?: { attention: { kind: string; label: string; since: string } } | null };
+/** Whether all that changed between these two is the snooze itself (switched on or off, or run out): nobody moved the card. */
+export function onlySnoozed(a: Snoozable, b: Snoozable): boolean {
+  if (!!a.snoozed === !!b.snoozed) return false;
+  const x = a.snoozed?.attention ?? a.attention, y = b.snoozed?.attention ?? b.attention;
+  return !!x && !!y && x.kind === y.kind && x.label === y.label && x.since === y.since;
 }

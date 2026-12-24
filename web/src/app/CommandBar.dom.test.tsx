@@ -215,7 +215,7 @@ test("on a phone two tickets come before the chat messages, so they stay above t
 });
 
 /** Each found ticket's title and place, as "Title: Place". */
-async function places(words: string, { tickets = [], inbox = [], rows = [] }: { tickets?: object[]; inbox?: object[]; rows?: object[] }) {
+async function places(words: string, { tickets = [], inbox = [], snoozed = [], rows = [] }: { tickets?: object[]; inbox?: object[]; snoozed?: object[]; rows?: object[] }) {
   const original = globalThis.fetch;
   let loaded = false;
   globalThis.fetch = (async (url: string) => {
@@ -227,7 +227,7 @@ async function places(words: string, { tickets = [], inbox = [], rows = [] }: { 
   const root = createRoot(host);
   const noop = () => {};
   try {
-    root.render(createElement(CommandBar, { profiles: [{ slug: "east", name: "East" }, { slug: "west", name: "West" }] as any, current: "east", tickets: tickets as any, inbox: inbox as any,
+    root.render(createElement(CommandBar, { profiles: [{ slug: "east", name: "East" }, { slug: "west", name: "West" }] as any, current: "east", tickets: tickets as any, inbox: inbox as any, snoozed: snoozed as any,
       needYou: new Map(), actions: [], initial: words, onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
     await wait(() => loaded && !host.textContent!.includes("Searching"));
     return Object.fromEntries([...host.querySelectorAll('[role="option"]')].filter((o) => o.querySelector(".cmdbar-status"))
@@ -261,7 +261,7 @@ test("this board's tickets say the place their card sits in", async () => {
     t("finished runs", "done", { running: true }),
   ] })).toEqual({
     "Opal tracked": "Tracking", "Opal tracked due": "Need me", "Opal tracked queued": "Queued", "Opal check": "Need me", "Opal planning waits": "Need me",
-    "Opal planning snoozed": "Planning", "Opal planning runs": "Running", "Opal works": "In Progress", "Opal queued": "Queued", "Opal idea": "Backlog",
+    "Opal planning snoozed": "Tracking", "Opal planning runs": "Running", "Opal works": "In Progress", "Opal queued": "Queued", "Opal idea": "Backlog",
     "Opal family": "In Progress", "Opal family tracked": "In Progress", "Opal family check": "Need me", "Opal finished": "Done", "Opal finished runs": "Done",
   });
 });
@@ -272,6 +272,7 @@ test("another board's tickets say it too, from the Inbox list and the row", asyn
   expect(await places("beryl", {
     // The same id waiting on another board says nothing about this one.
     inbox: [i("tracked due"), i("check"), i("planning waits"), i("planning runs"), i("idea", "north")],
+    snoozed: [{ ...i("planning snoozed"), snoozedUntil: "2026-12-30T00:00:00.000Z" }],
     rows: [
       r("tracked", "review", { tracking: true }), r("tracked due", "review", { tracking: true }), r("tracked queued", "ready", { tracking: true }),
       r("tracked works", "in_progress", { tracking: true }), r("check", "review"), r("planning waits", "planning"), r("planning snoozed", "planning"),
@@ -280,7 +281,7 @@ test("another board's tickets say it too, from the Inbox list and the row", asyn
     ],
   })).toEqual({
     "Beryl tracked": "Tracking", "Beryl tracked due": "Need me", "Beryl tracked queued": "Queued", "Beryl tracked works": "In Progress", "Beryl check": "Need me",
-    "Beryl planning waits": "Need me", "Beryl planning snoozed": "Planning", "Beryl planning runs": "Running", "Beryl queued": "Queued", "Beryl idea": "Backlog",
+    "Beryl planning waits": "Need me", "Beryl planning snoozed": "Tracking", "Beryl planning runs": "Running", "Beryl queued": "Queued", "Beryl idea": "Backlog",
     "Beryl family": "In Progress", "Beryl family tracked": "In Progress", "Beryl family check": "Need me",
   });
 });

@@ -1,4 +1,5 @@
 import { useDeskName } from "../ticket/DeskName";
+import { afterBackSteps } from "../../app/backEntry";
 import type { Ticket } from "../../lib/api";
 import { BulbIcon } from "../../components/icons";
 import { ChipPopover } from "../board/ChipPopover";
@@ -45,14 +46,14 @@ function Content({ slug, ticket, disabled, onOpenTicket, onError }: Props) {
             <div className="idea-why">
               Delivery unconfirmed for {verify.map(i => i.title).join(", ")}. Check the ticket chat before taking action.
               {onOpenTicket && <button type="button" className="btn small idea-check-all idea-verify"
-                onClick={() => { close(); onOpenTicket(ticket.id); }}>Open ticket chat</button>}
+                onClick={() => { close(); afterBackSteps(() => onOpenTicket(ticket.id)); }}>Open ticket chat</button>}
             </div>
           )}
           <CheckAll check={check} onDone={close} />
           <ul className="idea-list">
             {open.map((i) => (
               <IdeaRow key={i.id} slug={slug} ticketId={ticket.id} idea={i} onCheck={check.single} boxBusy={check.busy} onError={onError}
-                onOpenTicket={onOpenTicket && ((id) => { close(); onOpenTicket(id); })} />
+                onOpenTicket={onOpenTicket && ((id) => { close(); afterBackSteps(() => onOpenTicket(id)); })} />
             ))}
           </ul>
         </>

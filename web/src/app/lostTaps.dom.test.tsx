@@ -13,6 +13,7 @@ const { flushSync } = await import("react-dom");
 const { Toaster, dismissToast, toast } = await import("../components/toast");
 const { useTracking } = await import("./useTracking");
 const { useCardMoves } = await import("./useCardMoves");
+const { useSnooze } = await import("./useSnooze");
 const { useInboxActions } = await import("./useInboxActions");
 const { boardDown } = await import("../lib/boardDown");
 const { until } = await import("../lib/pageWait");
@@ -28,7 +29,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 const ticket = (id: string, title: string) => ({ id, title, status: "review", order: 1, attention: { kind: "review", label: "l", since: "x" }, tracking: null }) as unknown as Ticket;
 let tickets: Ticket[] = [];
 let shown: Ticket[] = [];
-let hooks: ReturnType<typeof useCardMoves> & ReturnType<typeof useInboxActions> & { track: ReturnType<typeof useTracking> };
+let hooks: ReturnType<typeof useCardMoves> & ReturnType<typeof useInboxActions> & ReturnType<typeof useSnooze> & { sleep: (id: string) => void } & { track: ReturnType<typeof useTracking> };
 function Page() {
   const [list, setTickets] = useState(tickets);
   const slugRef = useRef<string | null>("b");
@@ -36,8 +37,10 @@ function Page() {
   live.current = { tickets: list };
   const base = { loadInbox() {}, loadTickets: async () => { throw new Error("no answer"); }, setTickets, slugRef, slug: "b" };
   const track = useTracking({ ...base, inbox: [], tickets: list });
-  const moves = useCardMoves({ ...base, live: live as any, tickets: list, track });
-  hooks = { ...moves, ...useInboxActions({ ...base, move: moves.move, openTicket() {}, setInbox() {}, setSlug() {}, setSnoozed() {}, track }), track };
+  const snooze = useSnooze({ ...base, profileName: "B", setInbox() {}, setSnoozed() {}, snoozed: [], tickets: list, track });
+  const moves = useCardMoves({ ...base, live: live as any, tickets: list, bringBack: snooze.bringBack });
+  const sleep = (id: string) => setTickets((l) => l.map((t) => (t.id === id ? { ...t, attention: null, snoozed: { attention: t.attention!, until: "9999-12-31T23:59:59.000Z" } } : t)));
+  hooks = { sleep, ...moves, ...snooze, ...useInboxActions({ ...base, move: moves.move, openTicket() {}, setInbox() {}, setSlug() {}, setSnoozed() {}, track }), track };
   shown = list;
   return createElement(Toaster);
 }
@@ -66,6 +69,7 @@ const taps: [string, () => unknown, string][] = [
   ["Mark done in the Inbox, another board", () => hooks.inboxDone(item("t1", "c")), `Couldn't mark Refund done: ${GONE}`],
   ["snooze", () => hooks.inboxSnooze(item("t1"), true), `Couldn't snooze Refund: ${GONE}`],
   ["unsnooze", () => hooks.inboxSnooze(item("t1"), false), `Couldn't unsnooze Refund: ${GONE}`],
+  ["Unsnooze on the board", () => { flushSync(() => hooks.sleep("t1")); return hooks.bringBack("b", "t1"); }, `Couldn't unsnooze Refund: ${GONE}`],
   ["snooze all", () => hooks.inboxSnoozeAll([item("t1"), item("t2")]), `Couldn't snooze 2 of 2 tickets: ${GONE}`],
 ];
 for (const [name, tap, says] of taps) {
@@ -80,7 +84,7 @@ for (const [name, tap, says] of taps) {
     // The page doesn't keep showing what didn't happen.
     const as = shown[0];
     expect([as.status, as.pinnedAt ?? null, as.tracking ?? null]).toEqual(["review", null, null]);
-    expect([!!as.attention, !!as.snoozed]).toEqual(name === "unsnooze" ? [false, true] : [true, false]);
+    expect([!!as.attention, !!as.snoozed]).toEqual(name.toLowerCase().startsWith("unsnooze") ? [false, true] : [true, false]);
   });
 }
 

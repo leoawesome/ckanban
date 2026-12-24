@@ -400,18 +400,19 @@ request until a clear answer, and gives up on a save after 30 s (`web/src/featur
 
 ### Activity for the menu bar
 
-`GET /api/activity` (contract test `test/contract/activity.test.ts`) answers from memory and the Inbox's own rows,
+`GET /api/activity` (contract tests `test/contract/activity.test.ts` and, for a stalled run, `runs-control.test.ts`) answers from memory and the Inbox's own rows,
 never by reading every ticket, chat or log, so the Mac menu bar app can ask every few seconds. `items`, in this order:
 
-- `state: "needs_you"`, `kind: "ticket"`: the Inbox's rows that aren't snoozed (oldest first), with `reason` (the
-  attention's `label`) and `since`; `startedAt` and `lastOutputAt` are null.
+- `state: "needs_you"`, `kind: "ticket"`: the Inbox's rows that aren't snoozed or a stalled run (oldest first), with
+  `reason` (the attention's `label`) and `since`; `startedAt` and `lastOutputAt` are null.
 - `state: "stuck"` or `"working"`: the work going on now, one row per ticket (a run and its huddle helpers share
   one), oldest start first, skipping tickets already listed as needing the user. `kind` is `run` (work, a follow-up, a
   scheduled ticket), `chat` (a chat reply or Planning chat), `huddle` (only huddle helpers are working on the ticket)
   or `job` (a scheduled command; `id` is the ticket that set it up or null, `title` the job's name; never stuck).
   `startedAt` and `lastOutputAt` are ISO times. Stuck: no output for `stuckAfterMs` (10 minutes), or
   `commandStuckAfterMs` (30 minutes) while a command or background task the run started is still going, or the
-  board's own watchdog marked the run `stalled`. A session waiting between turns is not listed.
+  board's own watchdog marked the run `stalled` (the Inbox lists such a run too; here it is only "stuck", and
+  `startedAt` and `lastOutputAt` are null when its work is no longer known). A session waiting between turns is not listed.
   `CKANBAN_STUCK_MS` in the daemon's environment sets both thresholds (tests).
 
 Each item also has `profile`, `profileName`, `id` and `title`; a click opens `<board>/#/<profile>/<id>`.

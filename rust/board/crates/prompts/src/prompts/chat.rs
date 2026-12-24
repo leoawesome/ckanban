@@ -142,7 +142,7 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
             SELF_MOVE_RULE, "\n\n",
-            RESULT_RULE,
+            result_rule_for(t, RESULT_RULE),
         ),
         &[],
     )
@@ -212,7 +212,7 @@ pub fn resume_prompt(
             artifact_rule_for(t, artifacts),
             "\n\n",
             SELF_MOVE_RULE, "\n\n",
-            RESULT_RULE,
+            result_rule_for(t, RESULT_RULE),
         ),
         &[],
     )
@@ -487,7 +487,7 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
             deliverable_rule(&ctx.output_dir),
             artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
-            RESULT_RULE,
+            result_rule_for(t, RESULT_RULE),
         ),
         &[],
     )
@@ -754,7 +754,7 @@ pub fn chat_prompt(
                 *QUESTIONS_FORMAT,
                 artifact_rule_for(t, artifacts),
                 "\n\n",
-                RESULT_RULE,
+                result_rule_for(t, RESULT_RULE),
                 "\n\n",
                 *REPLY_RULE,
             ),
@@ -788,7 +788,7 @@ pub fn chat_brief_prompt(t: &Ticket, text: &str, mode: &str, output_dir: &str) -
         if refine {
             cat!(" You are still shaping this ticket: agree on larger work before building it.\n\nCurrent ticket description:\n", body_or(t, "(empty)"))
         } else {
-            cat!(" Save research/writing deliverables in ", output_dir, ".\n\n", BRIEF_RESULT_RULE)
+            cat!(" Save research/writing deliverables in ", output_dir, ".\n\n", result_rule_for(t, BRIEF_RESULT_RULE))
         },
         "\n\n",
         *REPLY_RULE,
@@ -927,7 +927,7 @@ pub fn follow_up_wake_prompt(t: &Ticket, now_ms: f64, manual: bool, w: &Waited) 
             "\n\n",
             browser_rule(t),
             "\n\n",
-            RESULT_RULE,
+            result_rule_for(t, RESULT_RULE),
         ),
         &[],
     )
@@ -1058,6 +1058,42 @@ mod tests {
         for words in ["If one can't do it, try another", "browsers you may use here", "say what you tried", "needs their yes", "no permission to send, pay, delete or change live data", "signing in stays with them"] {
             assert!(TRY_FIRST_RULE.contains(words), "{words}");
         }
+    }
+
+    /// A scheduled run found the step that works and only listed it as an idea, so the next runs failed the same way.
+    #[test]
+    fn a_schedules_ticket_alone_is_told_once_to_correct_its_own_instructions() {
+        use super::{RunRole, Ticket, Waited};
+        use crate::prompts::main_role::{MainWake, ToolContext, main_wake_prompt, tool_first_prompt};
+        use crate::prompts::types::{FreshContext, MainRole, PromptContext, ToolRole};
+        let tool = RunRole::Tool(ToolRole::default());
+        let main = RunRole::Main(MainRole::default());
+        let prompts = |t: &Ticket| {
+            let mut all = vec![
+                ("work", super::first_run_prompt(t, &PromptContext::default())),
+                ("fresh", super::fresh_session_prompt(t, &FreshContext::default())),
+                ("follow-up", super::follow_up_wake_prompt(t, 0.0, false, &Waited::default())),
+                ("task", tool_first_prompt(t, &ToolRole::default(), &ToolContext::default())),
+                ("brief chat", super::chat_brief_prompt(t, "Go on", "act", "/o")),
+                ("wake", main_wake_prompt(t, &MainWake::default())),
+                ("group's wake", main_wake_prompt(t, &MainWake { group: Some(true), ..Default::default() })),
+            ];
+            for role in [None, Some(&main), Some(&tool)] {
+                all.push(("sent back", super::resume_prompt(t, &[], "/o", false, false, "none", false, None, role)));
+                all.push(("chat", super::chat_prompt(t, "Go on", "act", "/o", false, "none", false, "", role, None)));
+            }
+            all
+        };
+        let t = |id: &str| serde_json::from_value::<Ticket>(serde_json::json!({ "scheduleId": id })).unwrap();
+        let words = " Leave \"ideas\" out when there are none. This ticket comes from a schedule, so the instructions and notes its runs read are part of its job: when this run proved a line in them wrong or found the step that works, correct that line now in a few words and say so in the summary, instead of listing it as an idea. Never change a rule the user set; list that as an idea.\n";
+        for (name, p) in prompts(&t("s1")) {
+            assert_eq!(p.matches(words).count(), 1, "{name}: {p}");
+        }
+        for (name, p) in prompts(&Ticket::default()).into_iter().chain(prompts(&t(""))) {
+            assert!(!p.contains("comes from a schedule"), "{name}: {p}");
+        }
+        // Shaping a ticket changes no files.
+        assert!(!super::chat_prompt(&t("s1"), "Hi", "refine", "/o", false, "none", false, "", None, None).contains("comes from a schedule"));
     }
 
     /// An AI sent a message under a colleague's name after the Claude account had changed: every prompt it can send from

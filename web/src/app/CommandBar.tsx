@@ -56,9 +56,9 @@ const rowOf = (p: Profile, t: Ticket, summary: string, mainTicket?: { id: string
   body: t.body, summary, prUrl: t.prUrl, place: placeOf(t), waits: !!t.attention && t.attention.kind !== "review", ...(mainTicket ? { mainTicket } : {}),
 });
 
-/** Where another board's ticket sits, by the board's own rule: `waits` is its Inbox row (snoozed ones left out). */
-const rowPlace = (r: TicketRow, waits: InboxItem | undefined): Place => placeOf({
-  id: r.id, status: r.status, order: 0, running: r.running, attention: waits?.attention, tracking: r.tracking ? { on: true } : null,
+/** Where another board's ticket sits, by the board's own rule: `waits` is its Inbox row, `rests` its row there while snoozed. */
+const rowPlace = (r: TicketRow, waits: InboxItem | undefined, rests: InboxItem | undefined): Place => placeOf({
+  id: r.id, status: r.status, order: 0, running: r.running, attention: waits?.attention, snoozed: rests?.snoozedUntil ? { attention: rests.attention, until: rests.snoozedUntil } : null, tracking: r.tracking ? { on: true } : null,
   // The server already said that the family's work counts for this ticket.
   ...(r.familyWorks ? { main: true, familyWorking: 1, stepsRunning: 1 } : {}),
 });
@@ -159,12 +159,14 @@ export function ChatLine({ text, className = "", onOpen }: { text: string; class
  * Tickets on the shown board come from the live list; other boards' open tickets load when the bar opens (kept for
  * the session), and Done tickets on every board come from a search on the daemon a moment after typing.
  */
-export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYou, actions, initial = "", onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
+export function CommandBar({ profiles, current, tickets, inbox = noInbox, snoozed = noInbox, needYou, actions, initial = "", onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
   profiles: Profile[];
   current: string | null;
   tickets: Ticket[];
   /** Every board's tickets that wait on the user, without the snoozed ones: other boards' rows take Need me from it. */
   inbox?: InboxItem[];
+  /** The snoozed ones: other boards' rows take Tracking from it. */
+  snoozed?: InboxItem[];
   needYou: Map<string, number>;
   actions: CommandAction[];
   /** Words typed before it opened (the board's search). */
@@ -220,6 +222,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
     const held = new Set(tickets.map((t) => t.id));
     const listed = new Set<string>();
     const waiting = new Map(inbox.map((i) => [`${i.profile}/${i.id}`, i]));
+    const resting = new Map(snoozed.map((i) => [`${i.profile}/${i.id}`, i]));
     return [
       ...(here ? tickets.map((t) => {
         // A hidden task stands for its main ticket's card; one shown on the board is its own card.
@@ -235,10 +238,10 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
         return true;
       }).map((r) => {
         const asks = waiting.get(`${r.profile}/${r.id}`);
-        return { ...r, place: rowPlace(r, asks), waits: !!asks && asks.attention?.kind !== "review" };
+        return { ...r, place: rowPlace(r, asks, resting.get(`${r.profile}/${r.id}`)), waits: !!asks && asks.attention?.kind !== "review" };
       }),
     ];
-  }, [here, tickets, others, found, current, inbox]);
+  }, [here, tickets, others, found, current, inbox, snoozed]);
 
   const items = useMemo<Item[]>(() => {
     // Tool tickets are found by query only and open over their main ticket; a tool ticket without one isn't listed.

@@ -4,7 +4,7 @@ use super::deps::{self, LAND_ON_MAIN_HEADING, task_models_text};
 use super::js::{self, plural, some_text};
 use super::planning::open_questions_rule;
 use super::rules::{
-    BOARD_RULE, CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE, SENDER_RULE, TOOL_RESULT_RULE, TRY_FIRST_RULE,
+    BOARD_RULE, CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE, SENDER_RULE, TOOL_RESULT_RULE, TRY_FIRST_RULE, result_rule_for,
     SELF_MOVE_RULE, artifact_rule_for, browser_rule, bug_report_rule, can_commit, context, notes_section, recall_section,
     remote_agent_note, review_file_rule, wake_summary, where_rule, REVIEW_RULE, TEST_ONCE,
 };
@@ -259,7 +259,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
             SELF_MOVE_RULE, "\n\n",
-            TOOL_RESULT_RULE,
+            result_rule_for(t, TOOL_RESULT_RULE),
         ),
         &[],
     )
@@ -286,7 +286,7 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
     cat!(
         js::trim(text),
         "\n\n",
-        context("", &cat!("(", who, ") Continue your work with it. The same rules hold:\n", tool_rules(r), "\n- ", SENDER_RULE, "\n\n", TOOL_RESULT_RULE), &[]),
+        context("", &cat!("(", who, ") Continue your work with it. The same rules hold:\n", tool_rules(r), "\n- ", SENDER_RULE, "\n\n", result_rule_for(t, TOOL_RESULT_RULE)), &[]),
     )
 }
 
@@ -373,7 +373,7 @@ pub fn main_wake_prompt(t: &Ticket, o: &MainWake) -> String {
                 "\n\nEnd with status \"blocked\" (or \"questions\" after asking with ask_questions) only when the user must decide or fix something; otherwise \"done\".",
                 open_questions_rule(o.open.as_ref().unwrap_or(&empty)),
                 "\n\n",
-                if group { TOOL_RESULT_RULE } else { RESULT_RULE },
+                result_rule_for(t, if group { TOOL_RESULT_RULE } else { RESULT_RULE }),
                 "\n\n",
                 *REPLY_RULE,
             ),

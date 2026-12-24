@@ -28,7 +28,9 @@ export function useTracking({ inbox, loadInbox, loadTickets, setTickets, slugRef
     // On shows at once. Off waits for the server: only it knows whether the ticket asks for the user (Need me) or not.
     if (on) put({ attention: null, tracking: { on: true, since: new Date().toISOString() } });
     try {
-      const saved = await api.updateTicket(board, id, { tracking: on });
+      let saved = await api.updateTicket(board, id, { tracking: on });
+      // Brought back while a snooze still runs underneath: that ends too, or the card would stay in the row.
+      if (!on && undo && saved.snoozed) saved = await api.unsnooze(board, id);
       put(saved);
       clearArrival(id);
       const at = placeLabel(boardColumnOf(saved));

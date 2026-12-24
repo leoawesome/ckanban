@@ -1,5 +1,6 @@
 import type { Status, Ticket } from "../lib/api";
 import { boardColumnOf, menuPick, placeLabel, STATUS_MENU, type Place } from "../features/board/columns";
+import { restText } from "../features/ticket/phoneStatus";
 import { CheckIcon } from "./icons";
 import { Select } from "./Select";
 
@@ -13,7 +14,7 @@ const hintOf = (id: Status, hint: string) => (id === "done" ? "Finished, then on
  */
 export function StatusPill({ ticket, onPick, paused, details }: { details?: boolean; ticket: Ticket; paused?: boolean; onPick: (status: Status) => void }) {
   const here = boardColumnOf(ticket);
-  const label = paused ? "Paused" : placeLabel(here);
+  const label = paused ? "Paused" : (!details && restText(ticket)) || placeLabel(here);
   const pick = (id: Status) => {
     if (id !== here) onPick(menuPick(ticket, id));
   };

@@ -672,11 +672,16 @@ fn a_stored_message_with_a_code_shows_the_label() {
     assert_eq!(line(Value::Null), "Your teammate can't run right now, so you get each wait directly");
 }
 
+/// An urgent wait of this ticket, already told.
+fn wait_on(rig: &Rig, id: &str, identity: &str) -> Map<String, Value> {
+    let w = NewWait { board: "p".into(), ticket_id: id.into(), kind: "review".into(), identity: identity.into(), question: String::new(), label: String::new(), since: String::new(), urgent: true, why: None };
+    rig.h.core.lock().waits.add(&w, false, Some("helper"))
+}
+
 /// One alert about t2 and t3, both waiting. Its id and the two keys.
 fn shared_alert(rig: &Rig) -> (String, String, String) {
     use ckanban_board_helper::helper::messages::NewMessage;
-    let wait = |id: &str| NewWait { board: "p".into(), ticket_id: id.into(), kind: "review".into(), identity: "review".into(), question: String::new(), label: String::new(), since: String::new(), urgent: true, why: None };
-    let recs: Vec<_> = ["t2", "t3"].iter().map(|id| rig.h.core.lock().waits.add(&wait(id), false, Some("helper"))).collect();
+    let recs: Vec<_> = ["t2", "t3"].iter().map(|id| wait_on(rig, id, "review")).collect();
     let mut m = NewMessage::new("urgent", "Two things wait", "Two things wait");
     m.items = recs.iter().map(|r| rig.h.core.item(r)).collect();
     let id = rs(&rig.h.core.add_message(m), "id").to_string();
@@ -743,4 +748,74 @@ async fn a_ticket_the_newest_reminder_leaves_out_can_be_stopped_too() {
     rig.h.core.lock().waits.close(&[k2], "answered");
     assert_eq!(rig.h.core.alerts().open, 0);
     assert_eq!(rig.h.core.with_states(&rig.h.core.message(&id).unwrap())["tapped"]["how"], json!("got-it"));
+}
+
+/// A message about these waits, as the helper sends one.
+fn message_about(rig: &Rig, level: &str, keys: &[&str]) -> String {
+    use ckanban_board_helper::helper::messages::NewMessage;
+    let recs: Vec<_> = keys.iter().map(|k| rig.h.core.lock().waits.get(k).cloned().unwrap()).collect();
+    let mut m = NewMessage::new(level, "Again", "Again");
+    m.items = recs.iter().map(|r| rig.h.core.item(r)).collect();
+    rs(&rig.h.core.add_message(m), "id").to_string()
+}
+
+/// A sent alert and a reminder still to come at `due` (hours and minutes).
+fn reminder_due(alert: &str, due: &str) -> Value {
+    json!([{ "channel": "push", "dueAt": START, "sentAt": START, "messageId": alert }, { "channel": "push", "dueAt": format!("2026-11-29T{due}:00.000Z") }])
+}
+
+#[tokio::test]
+async fn stopping_on_a_reminders_own_page_leaves_a_ticket_it_does_not_name() {
+    let rig = Rig::new("shared-reminder-page", true, None);
+    let (id, _, k3) = shared_alert(&rig);
+    // t3's reminder comes later, so the first one is about t2 alone.
+    rig.h.core.lock().waits.update(&k3, vec![("reminders", reminder_due(&id, "04:06"))]);
+    rig.advance(10 * MIN);
+    rig.tick().await;
+    let newest = rig.h.core.alerts().waiting[0]["id"].as_str().unwrap().to_string();
+    assert_ne!(newest, id);
+    rig.h.runner.got_it(&newest, None).unwrap();
+    assert_eq!(still_waiting(&rig), ["t3"]);
+    // The alert's own page names both: it stops the rest.
+    rig.advance(MIN);
+    rig.h.runner.got_it(&id, None).unwrap();
+    assert_eq!(rig.h.core.alerts().open, 0);
+}
+
+#[tokio::test]
+async fn stopping_a_second_alert_about_one_ticket_leaves_the_first_ones_other_ticket() {
+    let rig = Rig::new("shared-second", true, None);
+    let (first, k2, _) = shared_alert(&rig);
+    rig.advance(MIN);
+    let second = message_about(&rig, "urgent", &[&k2]);
+    let at = "2026-11-29T03:37:00.000Z";
+    rig.h.core.lock().waits.update(&k2, vec![("messageId", second.clone().into()), ("reminders", json!([{ "channel": "push", "dueAt": START, "sentAt": START, "messageId": first }, { "channel": "push", "dueAt": at, "sentAt": at, "messageId": second }]))]);
+    rig.advance(MIN);
+    rig.h.runner.got_it(&second, Some(&k2)).unwrap();
+    assert_eq!(still_waiting(&rig), ["t3"]);
+}
+
+#[tokio::test]
+async fn stopping_a_tickets_row_stops_every_wait_of_that_ticket() {
+    for urgent in [true, false] {
+        for from_reminder in [false, true] {
+            let rig = Rig::new(&format!("shared-two-waits-{urgent}-{from_reminder}"), true, None);
+            let [k2, k2b, k3] = [("t2", "review"), ("t2", "other"), ("t3", "review")].map(|(t, what)| rs(&wait_on(&rig, t, what), "key").to_string());
+            let id = message_about(&rig, "urgent", &[&k2, &k2b, &k3]);
+            // With `from_reminder` the newest message is a reminder about t3 alone.
+            for (k, due) in [(&k2, "04:06"), (&k2b, "04:06"), (&k3, if from_reminder { "03:46" } else { "04:06" })] {
+                rig.h.core.lock().waits.update(k, vec![("messageId", id.clone().into()), ("remindUntil", "2026-11-29T05:36:00.000Z".into()), ("reminders", reminder_due(&id, due))]);
+            }
+            rig.advance(10 * MIN);
+            rig.tick().await;
+            let newest = rig.h.core.alerts().waiting[0]["id"].as_str().unwrap().to_string();
+            assert_eq!(newest != id, from_reminder);
+            let a = if urgent { rig.h.runner.got_it(&newest, Some(&k2b)) } else { rig.h.runner.not_urgent(&newest, Some(&k2b)) }.unwrap();
+            let pending = |k: &str| ckanban_board_helper::helper::waits::pending(rig.h.core.lock().waits.get(k).unwrap());
+            assert!(!pending(&k2) && !pending(&k2b), "no reminder of this ticket is left");
+            assert_eq!(a["text"].as_str().unwrap().matches("Kitchen").count(), 1, "names the ticket once: {a}");
+            assert_eq!(pending(&k3), !from_reminder, "the other ticket's stay");
+            assert_eq!(still_waiting(&rig), ["t3"]);
+        }
+    }
 }

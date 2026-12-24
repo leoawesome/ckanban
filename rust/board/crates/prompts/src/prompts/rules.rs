@@ -110,6 +110,17 @@ pub const TOOL_RESULT_RULE: &str = result_rule!([check_rule!()] [] "your parent 
 /// `RESULT_RULE` without the check rule, for the brief chat note that follows the full rules in one conversation.
 pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!([] [brief_way_rule!()] card_ideas!());
 
+/// The end of the ideas rule in every result rule.
+const IDEAS_END: &str = "Leave \"ideas\" out when there are none.";
+/// For a schedule's ticket, right after the ideas rule. That rule keeps a run to what its ticket asked, so a run that found
+/// out why a step of its instructions fails only listed the cure, and the next runs failed the same way.
+const OWN_INSTRUCTIONS_RULE: &str = " This ticket comes from a schedule, so the instructions and notes its runs read are part of its job: when this run proved a line in them wrong or found the step that works, correct that line now in a few words and say so in the summary, instead of listing it as an idea. Never change a rule the user set; list that as an idea.";
+
+/// A result rule (`RESULT_RULE`, `TOOL_RESULT_RULE`, `BRIEF_RESULT_RULE`) for this ticket.
+pub(crate) fn result_rule_for(t: &Ticket, rule: &str) -> String {
+    if t.schedule_id.as_deref().is_some_and(|s| !s.is_empty()) { rule.replacen(IDEAS_END, &cat!(IDEAS_END, OWN_INSTRUCTIONS_RULE), 1) } else { rule.to_string() }
+}
+
 /// Keeps fallback blocks readable: the board parses the JSON right after the opening tag.
 const BLOCK_RULE: &str = "End the block with its own closing tag exactly as shown, and never write a board tag (like the closing tag) inside the JSON text.";
 

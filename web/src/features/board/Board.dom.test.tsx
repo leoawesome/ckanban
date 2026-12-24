@@ -399,3 +399,27 @@ test("folded Done asks for its first cards once per board: after a switch, back 
   expect(go("empty", 0)).toEqual([]);
   expect(go("bakery", 30)).toEqual(["bakery"]);
 });
+
+const nap = (id: string, kind: string, until: string, over: Partial<Ticket> = {}) => card({ id, title: id, attention: null, snoozed: { attention: { kind, label: "Blocked", since: "2026-12-22T00:00:00.000Z" }, until } as Ticket["snoozed"], ...over } as Partial<Ticket>);
+const inHours = (n: number) => new Date(Date.now() + n * 3600_000 + 60_000).toISOString();
+
+test("snoozed cards rest in the Tracking row, say until when, and Unsnooze is their one button", () => {
+  localStorage.setItem("ckanban.trackingOpen", "1");
+  const sent: unknown[] = [];
+  const over = { onTrack: (id: string, on: boolean) => sent.push([id, on]) };
+  draw([nap("ask", "blocked", inHours(5), { outcome: "blocked" })], over);
+  expect(trackHead()?.textContent).toBe("Tracking11 snoozed, back in 5h");
+  expect(document.querySelector(".col-review .sortable-card")).toBeNull();
+  const one = document.querySelector<HTMLElement>('.col-tracking [data-ticket="ask"]')!;
+  expect(one.querySelector(".card-state")?.textContent).toBe("Snoozed · back in 5h");
+  expect(one.querySelector(".need-kind, .card-meta")).toBeNull();
+  expect([...one.querySelectorAll(".card-act")].map((b) => b.textContent)).toEqual(["Unsnooze"]);
+  flushSync(() => one.querySelector<HTMLButtonElement>(".card-act")!.click());
+  expect(sent).toEqual([["ask", false]]);
+  // On Tracking only too: Tracking's own text and button.
+  draw([nap("ask", "blocked", inHours(5)), nap("both", "review", "9999-12-31T23:59:59.000Z", { tracking: { on: true, since: "2026-12-22T00:00:00.000Z" }, followUp: { dueAt: inDays(1), note: "n" } as Ticket["followUp"] })], over);
+  expect(trackHead()?.textContent).toBe("Tracking21 snoozed · next check tomorrow 10:00");
+  const both = document.querySelector<HTMLElement>('[data-ticket="both"]')!;
+  expect(both.querySelector(".card-act")?.textContent).toBe("Bring back");
+  expect(both.textContent).not.toContain("Snoozed");
+});

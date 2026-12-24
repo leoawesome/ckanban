@@ -34,19 +34,22 @@ pub struct ScriptRun {
     pub duration_ms: f64,
 }
 
-/// `ckanbanShim`: the `ckanban` command scripts call, in `<data>/automation-bin` (first on their PATH). Bun's
-/// satellite writes it at its start with its own command; Rust writes it (with this program, also the `ckanban`
-/// CLI) only when it isn't there, so the two don't take turns rewriting it.
+/// `ckanbanShim`: the `ckanban` command scripts call, in `<data>/automation-bin` (first on their PATH): this program,
+/// also the `ckanban` CLI. Written whenever it says anything else, such as an older board's program that is gone now;
+/// beside it and then renamed, since a script may be reading it.
 pub fn ckanban_shim(root: &Path) -> PathBuf {
     let dir = root.join("automation-bin");
     let file = dir.join("ckanban");
-    if !file.exists() {
+    let exe = ckanban_core::this_program_text();
+    let line = format!("#!/bin/sh\nexec '{}' \"$@\"\n", exe.replace('\'', "'\\''"));
+    if std::fs::read(&file).ok().as_deref() != Some(line.as_bytes()) {
+        use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::create_dir_all(&dir);
-        let exe = ckanban_core::this_program_text();
-        let line = format!("#!/bin/sh\nexec '{}' \"$@\"\n", exe.replace('\'', "'\\''"));
-        if std::fs::write(&file, line).is_ok() {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755));
+        let new = dir.join(format!(".ckanban-{}.tmp", std::process::id()));
+        let wrote = std::fs::write(&new, line).and_then(|()| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))).and_then(|()| std::fs::rename(&new, &file));
+        if let Err(e) = wrote {
+            eprintln!("automations: couldn't write {}: {e}", file.display());
+            let _ = std::fs::remove_file(&new);
         }
     }
     dir
@@ -313,6 +316,32 @@ pub fn run_command(command: &str, cwd: &Path, env: &[(String, String)], timeout_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scripts_ckanban_file_names_this_program() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("automation-bin/ckanban");
+        let right = format!("#!/bin/sh\nexec '{}' \"$@\"\n", ckanban_core::this_program_text());
+        let check = |why: &str| {
+            assert_eq!(ckanban_shim(d.path()), d.path().join("automation-bin"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), right, "{why}");
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755, "{why}");
+            assert_eq!(std::fs::read_dir(d.path().join("automation-bin")).unwrap().count(), 1, "{why}: nothing left beside it");
+            std::fs::metadata(&file).unwrap().ino()
+        };
+        let id = check("missing");
+        assert_eq!(check("right already"), id, "the right file is left alone");
+        for wrong in ["#!/bin/sh\nexec '/opt/bun/1.3.1/bin/bun' '/old/src/cli.ts' \"$@\"\n", "#!/bin/sh\nexec '/usr/bin/ckanban (deleted)' \"$@\"\n", ""] {
+            std::fs::write(&file, wrong).unwrap();
+            // A script reading the old file goes on reading it whole: the new one takes its name.
+            let mut reading = std::fs::File::open(&file).unwrap();
+            check(wrong);
+            let mut old = String::new();
+            reading.read_to_string(&mut old).unwrap();
+            assert_eq!(old, wrong);
+        }
+    }
 
     #[test]
     fn scripts_print_items() {

@@ -17,6 +17,8 @@ pub struct Ticket {
     pub branch: Option<String>,
     pub run_count: f64,
     pub source: Option<TicketSource>,
+    /// The schedule that made the ticket.
+    pub schedule_id: Option<String>,
     pub tags: Option<Vec<String>>,
     pub reopened_from: Option<ReopenedFrom>,
     pub main: Option<bool>,

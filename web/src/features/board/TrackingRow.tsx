@@ -5,7 +5,9 @@ import { ChevronDownIcon, EyeIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
 import type { Ticket } from "../../lib/api";
 import { followUpWhen } from "../ticket/followUpText";
-import { nextCheck } from "./columns";
+import { snoozeEndText, snoozeForever } from "../../lib/snooze";
+import { usePhone } from "../../hooks/usePhone";
+import { nextCheck, saysSnoozed } from "./columns";
 
 const OPEN_KEY = "ckanban.trackingOpen";
 
@@ -33,27 +35,39 @@ const DROP_LABEL = { take: "Drop here: Tracking only", here: "Already in Trackin
 /** The row keeps its own order (soonest check first), so its cards don't make room for a dragged one. */
 const stay = () => null;
 
+/** The line's hint: "1 snoozed, back in 24h", "2 snoozed", "next check Sat 10:00", or both; a phone has room for the snoozed ones only. */
+function rowHint(tickets: Ticket[], now: Date, phone: boolean): string {
+  const snoozed = tickets.filter(saysSnoozed);
+  const check = nextCheck(tickets);
+  const checks = check && `next check ${followUpWhen(check, now)}`;
+  if (!snoozed.length) return checks || "";
+  const says = `${snoozed.length} snoozed`;
+  if (phone) return says;
+  const until = snoozed[0].snoozed.until;
+  return checks ? `${says} · ${checks}` : snoozed.length === 1 && !snoozeForever(until) ? `${says}, ${snoozeEndText(until, +now)}` : says;
+}
+
 /**
- * Tickets on Tracking only, under In Progress: one calm line with the count and the next check, that opens to their
- * cards (`children`). The board draws it only while there is such a card.
+ * Tickets on Tracking only and snoozed ones, under In Progress: one calm line with the count and what comes next, that
+ * opens to their cards (`children`). The board draws it only while there is such a card.
  */
 export function TrackingRow({ tickets, open, onToggle, drop, children }: {
   tickets: Ticket[]; open: boolean; onToggle: () => void; drop: TrackDrop; children: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: "col:tracking", data: { column: "tracking" } });
   const list = useId();
-  const check = nextCheck(tickets);
-  const now = new Date(useNow(!!check));
+  const timed = tickets.some((t) => t.followUp || t.snoozed);
+  const hint = rowHint(tickets, new Date(useNow(timed)), usePhone());
   const n = tickets.length;
   return (
     <section ref={setNodeRef} className={`column tile col-tracking${open ? "" : " calm-clear"}${isOver && drop === "take" ? " over" : ""}${drop ? " drag-on" : ""}`} aria-label="Tracking">
       <h2 className="track-title">
         <button type="button" className="track-head" aria-expanded={open} aria-controls={open ? list : undefined} onClick={onToggle}
-          title="Tickets on Tracking only: they never ask for you. Follow-ups still come.">
+          title="Tickets on Tracking only: they never ask for you. Follow-ups still come. Snoozed tickets rest here too, until the snooze ends or something changes.">
           <span className="need-clear-ok track-eye" aria-hidden><EyeIcon size={16} /></span>
           <span className="need-clear-title">Tracking</span>
           <span className="track-count" aria-label={`${n} ${n === 1 ? "ticket" : "tickets"}`}>{n}</span>
-          {check && <span className="need-clear-hint">next check {followUpWhen(check, now)}</span>}
+          {hint && <span className="need-clear-hint">{hint}</span>}
           <span className="track-chev" aria-hidden><ChevronDownIcon size={16} /></span>
         </button>
       </h2>

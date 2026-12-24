@@ -201,3 +201,44 @@ test("moving a tracked card by hand to another place turns Tracking only off; a 
   expect(leavesTracking(tk("t", "planning", 0), "done")).toBe(false);
   expect(menuPick(card, "planning")).toBe("planning");
 });
+
+const zzz = (kind = "questions", until = "2026-12-24T09:00:00.000Z") => ({ attention: null, snoozed: { attention: { kind, since: "2026-12-23T00:00:00.000Z" }, until } });
+const rests = (status: Status, extra: object = {}) => boardColumnOf({ ...tk("t", status, 0), ...zzz(), ...extra });
+
+test("a snoozed question, blocked ticket, stuck main ticket and Planning ticket rest in the Tracking row", () => {
+  expect(rests("review")).toBe("tracking");
+  expect(rests("review", zzz("blocked"))).toBe("tracking");
+  expect(rests("review", zzz("review"))).toBe("tracking");
+  expect(rests("in_progress", { ...zzz("blocked"), main: true })).toBe("tracking");
+  expect(rests("planning")).toBe("tracking");
+  expect(rests("backlog")).toBe("tracking");
+  // A ticket the user added to the family works: the main ticket itself still rests.
+  expect(rests("planning", { main: true, familyWorking: 1 })).toBe("tracking");
+});
+
+test("a snoozed ticket that works stays in In Progress, a queued one in the queue, Done in Done; an ended snooze is back in Need me", () => {
+  expect(rests("in_progress", { running: true })).toBe("in_progress");
+  expect(rests("review", { running: true })).toBe("in_progress");
+  expect(rests("review", { main: true, stepsRunning: 1, familyWorking: 1 })).toBe("in_progress");
+  expect(rests("ready")).toBe("in_progress");
+  expect(rests("in_progress", { slotWait: { at: "2026-12-23T00:00:00.000Z" } })).toBe("in_progress");
+  expect(rests("done")).toBe("done");
+  expect(rests("planning", { attention: zzz().snoozed.attention, snoozed: null })).toBe("review");
+  expect(rests("review", { snoozed: null })).toBe("review");
+});
+
+test("the row's order takes the snooze's end or the check, whichever is first; without an end last", () => {
+  const list = [
+    { ...tk("never", "review", 0), ...zzz("questions", "9999-12-31T23:59:59.000Z") },
+    { ...tk("check", "review", 1), ...eye, followUp: { dueAt: "2026-12-26T10:00:00.000Z" } },
+    { ...tk("week", "review", 2), ...zzz("questions", "2026-12-31T09:00:00.000Z") },
+    { ...tk("day", "planning", 3), ...zzz(), followUp: { dueAt: "2026-12-27T10:00:00.000Z" } },
+  ];
+  expect(columnOrder(list, "tracking")).toEqual(["day", "check", "week", "never"]);
+  expect(nextCheck(list)).toBe("2026-12-26T10:00:00.000Z");
+});
+
+test("moving a snoozed card by hand ends its rest, also onto the tile of its own status", () => {
+  const card = { ...tk("t", "planning", 0), ...zzz() };
+  for (const to of ["planning", "backlog", "ready", "done"] as Status[]) expect(leavesTracking(card, to)).toBe(true);
+});

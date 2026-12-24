@@ -118,7 +118,7 @@ interface CardCtx {
   onAnswer: (id: string) => void;
   /** A click on a card's tag shows only that tag (computers: on a phone a missed tap would filter instead of open). */
   onTag?: (tag: string) => void;
-  /** The Tracking row's Bring back button: Tracking only off. */
+  /** The Tracking row's Bring back or Unsnooze button. */
   onBack?: (id: string) => void;
 }
 
@@ -334,7 +334,7 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack = false, top, traces, noMatch = false, lead, slug }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, noMatch = false, lead, slug }: {
   /** The board shown: folded Done asks for its first cards once per board. */
   slug?: string;
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
@@ -350,8 +350,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   match?: { total: number; clear: () => void };
   /** The card being dragged: a windowed column keeps it drawn, and every tile shows its drop label. */
   dragId?: string | null;
-  /** Need me only: the dragged card is on Tracking only, so a drop here brings it back. */
-  takesBack?: boolean;
+  /** Need me only: a drop here brings the dragged card back from Tracking; what then ends ("The snooze ends"). */
+  takesBack?: string;
   /** Drawn at the top of the list, above the cards. */
   top?: ReactNode;
   /** Need me only: cards that just left it on their own. */
@@ -453,7 +453,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const drop = dragging && (
     <div className={`tile-drop${noDrop ? " no-drop" : ""}`} aria-hidden>
       {/* Sticks to the tile's visible top, so a tall tile scrolled under the header still says what a drop does. */}
-      <div className="tile-drop-label"><b>{noDrop ? "Not a drop spot" : takesBack ? "Drop here: back in Need me" : `Move to ${label}`}</b><span>{takesBack ? "Tracking only goes off" : DROP_SAYS[id]}</span></div>
+      <div className="tile-drop-label"><b>{noDrop ? "Not a drop spot" : takesBack ? "Drop here: back in Need me" : `Move to ${label}`}</b><span>{takesBack ?? DROP_SAYS[id]}</span></div>
     </div>
   );
   if (calm.clear && id === "in_progress") {
@@ -622,8 +622,8 @@ const tileAt = (p: { x: number; y: number }): string | null => {
   const tile = document.elementsFromPoint?.(p.x, p.y).map((e) => e.closest(".board .column, .board .bento-mini")).find(Boolean);
   return (tile && /\bcol-(\w+)/.exec(tile.className)?.[1]) ?? null;
 };
-/** A drop on Need me brings this card back: it is on Tracking only and isn't there already. */
-const comesBack = (t: Ticket): boolean => !!t.tracking?.on && t.status !== "done" && boardColumnOf(t) !== "review";
+/** A drop on Need me brings this card back: it is on Tracking only or snoozed and isn't there already. */
+const comesBack = (t: Ticket): boolean => (!!t.tracking?.on || !!t.snoozed) && t.status !== "done" && boardColumnOf(t) !== "review";
 /**
  * What the Tracking row does with a dragged card: takes it, unless it is there, is Done (Done cards stay in Done), is a
  * task (its menu has no Tracking only either) or is tracked already and only works in In Progress now.
@@ -798,7 +798,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     const ticket = tickets.find((t) => t.id === active.id);
     if (!ticket) return;
     const data = over.data.current as { status?: Status; column?: Place } | undefined;
-    // The Tracking row turns Tracking only on; Need me takes only a tracked card, whose Tracking only goes off (its cards
+    // The Tracking row turns Tracking only on; Need me takes only a tracked or snoozed card, which comes back (its cards
     // have other statuses; there is no status to give one).
     if (data?.column === "tracking") {
       if (trackDrop(ticket) === "take") onTrack?.(ticket.id, true);
@@ -809,8 +809,8 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
       return;
     }
     const from = boardColumnOf(ticket);
-    // A tracked card that works in In Progress keeps its status there, so a drop in the same tile changes nothing.
-    if (ticket.tracking?.on && from === data?.column && ticket.status !== data.status) return;
+    // A tracked or snoozed card that works in In Progress keeps its status there, so a drop in the same tile changes nothing.
+    if ((ticket.tracking?.on || ticket.snoozed) && from === data?.column && ticket.status !== data.status) return;
     let targetStatus = data?.status ?? ticket.status;
     // A card shown in another tile than its status (a busy feature in In Progress): the tile wins.
     if (data?.column && data.column !== targetStatus && targetStatus !== "ready") targetStatus = data.column;
@@ -830,7 +830,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
       }
     }
     // Pinned cards keep the top of the column: the order is worked out among the unpinned ones (columns.ts).
-    // A tracked card dropped on its own status's tile still leaves the Tracking row, also when its order stays.
+    // A tracked or snoozed card dropped on its own status's tile still leaves the Tracking row, also when its order stays.
     const leaves = leavesTracking(ticket, targetStatus);
     const order = dropOrder(ticket, targetStatus, list, index) ?? (leaves ? ticket.order : null);
     if (order === null) return;
@@ -948,7 +948,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     const here = (byColumn.get(id)?.length ?? 0) + (id === "in_progress" ? byColumn.get("ready")?.length ?? 0 : 0) + (id === "done" ? done?.more ?? 0 : 0);
     return (
       <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
-        done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && !!dragging && comesBack(dragging)} top={c.id === "backlog" ? backlogTop : undefined}
+        done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && dragging && comesBack(dragging) ? (dragging.tracking?.on ? "Tracking only goes off" : "The snooze ends") : undefined} top={c.id === "backlog" ? backlogTop : undefined}
         traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
         collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />

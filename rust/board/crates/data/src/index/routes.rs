@@ -354,8 +354,9 @@ impl Reads {
 
     /// `GET /api/activity`: what the Mac menu bar shows. Every board's tickets that need the user (the Inbox's rows,
     /// snoozed ones left out), then the work going on now (`crate::activity`, in memory), one row per ticket: "stuck"
-    /// when it has been quiet past its threshold or the board's watchdog marked it stalled, else "working". Reads no
-    /// ticket, chat or log file beyond what the Inbox already reads.
+    /// when it has been quiet past its threshold or the board's watchdog marked it stalled (the Inbox's "stalled" rows
+    /// are listed here, not as needing the user), else "working". Reads no ticket, chat or log file beyond what the
+    /// Inbox already reads.
     pub fn activity(&self) -> Answer {
         use crate::activity::{self as act, Kind};
         let now = act::now_ms();
@@ -369,14 +370,31 @@ impl Reads {
         }
         let mut items: Vec<Value> = Vec::new();
         let mut needs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        // Stalled runs as the Inbox names them, for one the live list no longer has.
+        let mut stalled_rows: Vec<Value> = Vec::new();
         if let (_, Value::Array(rows)) = self.inbox() {
             for r in rows {
                 if r.get("snoozedUntil").is_some_and(|v| !v.is_null()) {
                     continue;
                 }
                 let (Some(slug), Some(id)) = (r.get("profile").and_then(Value::as_str), r.get("id").and_then(Value::as_str)) else { continue };
-                needs.insert((slug.to_string(), id.to_string()));
                 let a = r.get("attention");
+                if a.and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("stalled") {
+                    stalled_rows.push(json!({
+                        "state": "stuck",
+                        "kind": "run",
+                        "profile": slug,
+                        "profileName": r.get("profileName").cloned().unwrap_or(Value::Null),
+                        "id": id,
+                        "title": r.get("title").cloned().unwrap_or(Value::Null),
+                        "reason": Value::Null,
+                        "since": Value::Null,
+                        "startedAt": Value::Null,
+                        "lastOutputAt": Value::Null,
+                    }));
+                    continue;
+                }
+                needs.insert((slug.to_string(), id.to_string()));
                 items.push(json!({
                     "state": "needs_you",
                     "kind": "ticket",
@@ -448,6 +466,11 @@ impl Reads {
                 "startedAt": iso(r.started),
                 "lastOutputAt": iso(r.last),
             }));
+        }
+        for r in stalled_rows {
+            if !items.iter().any(|i| i.get("profile") == r.get("profile") && i.get("id") == r.get("id")) {
+                items.push(r);
+            }
         }
         let count = |s: &str| items.iter().filter(|i| i.get("state").and_then(Value::as_str) == Some(s)).count();
         let counts = json!({ "needsYou": count("needs_you"), "stuck": count("stuck"), "working": count("working") });
@@ -685,5 +708,29 @@ pub(super) mod tests {
         assert_eq!(page("kind=schedule&id=daily&offset=20")["tickets"].as_array().unwrap().len(), 2);
         assert_eq!(reads.results.files_read(), 21);
         assert_eq!(page("kind=loop&id=watch")["tickets"][0]["result"], "Did 54.");
+    }
+
+    #[test]
+    fn a_stalled_run_is_stuck_once_with_its_last_output() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("profiles/activity-stall/tickets/t_1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(d.path().join("profiles/activity-stall/profile.json"), json!({ "slug": "activity-stall", "name": "Stall", "path": d.path() }).to_string()).unwrap();
+        std::fs::write(dir.join("ticket.md"), "---\nid: t_1\ntitle: Quiet\nstatus: in_progress\nstalled: {at: '2026-12-25T01:00:00.000Z', minutes: 20}\n---\n").unwrap();
+        let reads = Reads::new(Index::new(d.path()), Arc::new(OneRuns("t_1")));
+        let mine = || {
+            let v = reads.activity().1;
+            let mut rows: Vec<Value> = v["items"].as_array().unwrap().iter().filter(|i| i["profile"] == "activity-stall").cloned().collect();
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            rows.remove(0)
+        };
+        assert_eq!(reads.inbox().1[0]["attention"]["kind"], "stalled", "the Inbox still lists it");
+        // The live list no longer has it: still stuck, without a time.
+        let gone = mine();
+        assert_eq!((&gone["state"], &gone["title"], &gone["profileName"], &gone["lastOutputAt"]), (&json!("stuck"), &json!("Quiet"), &json!("Stall"), &Value::Null));
+        let _run = crate::activity::start(crate::activity::Kind::Run, "activity-stall", Some("t_1"), None);
+        let row = mine();
+        assert_eq!((&row["state"], &row["kind"], &row["id"], &row["reason"]), (&json!("stuck"), &json!("run"), &json!("t_1"), &Value::Null));
+        assert!(row["lastOutputAt"].is_string() && row["startedAt"].is_string());
     }
 }

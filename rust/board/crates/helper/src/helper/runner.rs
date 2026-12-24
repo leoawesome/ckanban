@@ -128,6 +128,17 @@ fn put(mut m: Map<String, Value>, k: &str, v: impl Into<Value>) -> Map<String, V
     m
 }
 
+/// The `<board>/<ticket>` part of a wait's key.
+fn ticket_of(key: &str) -> &str {
+    key.split('|').next().unwrap_or("")
+}
+
+/// The messages a wait went out in: its alert and its reminders.
+fn sent_in(r: &Rec) -> Vec<String> {
+    let steps = reminders(r).iter().filter_map(|x| x.get("messageId").and_then(Value::as_str)).filter(|s| !s.is_empty());
+    ro(r, "messageId").into_iter().chain(steps).map(str::to_string).collect()
+}
+
 impl HelperRunner {
     pub fn new(core: Arc<HelperCore>, side: SideFn, emit: Emit, snoozed_until: SnoozedUntil) -> Arc<Self> {
         let now = core.now.clone();
@@ -1531,44 +1542,59 @@ impl HelperRunner {
             Some(k) => vec![k],
             None => messages::items(&message).iter().filter_map(|i| i.get("key").and_then(Value::as_str).filter(|k| !k.is_empty())).collect(),
         };
-        let recs: Vec<Rec> = keys
+        let mut recs: Vec<Rec> = keys
             .into_iter()
             .filter_map(|k| st.waits.for_message(k, rs(&message, "id"), rs(&message, "at")))
             .collect();
+        // A row stands for its ticket: the tap also takes the ticket's other waits in the alert.
+        if let Some(key) = key {
+            let mut ids = vec![rs(&message, "id").to_string()];
+            ids.extend(recs.iter().flat_map(sent_in));
+            let sent: Vec<Msg> = ids.iter().filter_map(|id| st.messages.get(id)).collect();
+            let mut more = Vec::new();
+            for m in sent {
+                let same = messages::items(&m).iter().filter_map(|i| i.get("key").and_then(Value::as_str)).filter(|k| ticket_of(k) == ticket_of(key));
+                more.extend(same.filter_map(|k| st.waits.for_message(k, rs(&m, "id"), rs(&m, "at"))).filter(is_open));
+            }
+            for r in more {
+                if !recs.iter().any(|x| rs(x, "key") == rs(&r, "key")) {
+                    recs.push(r);
+                }
+            }
+        }
         st.messages.mark_read(rs(&message, "id"));
         Ok((message, recs))
     }
 
-    /// Marks the alert's messages tapped, which ends the whole alert. `key`: the tap was on one ticket's row; while another
-    /// ticket of the alert still waits, only that ticket's wait record is marked (`alerts.rs` settles it alone).
+    /// Marks the alert's messages tapped, which ends the whole alert. While a ticket of the alert that the tap wasn't about
+    /// still waits (`key`: it was on one ticket's row), only the wait records of `recs` are marked (`alerts.rs` settles
+    /// those alone).
     fn mark_tapped(&self, message: &Msg, recs: &[Rec], key: Option<&str>, how: &str) {
         let mut ids: Vec<String> = vec![rs(message, "id").to_string()];
-        for r in recs {
-            if let Some(m) = ro(r, "messageId") {
-                ids.push(m.into());
-            }
-            for x in reminders(r) {
-                if let Some(m) = x.get("messageId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    ids.push(m.into());
-                }
-            }
-        }
+        ids.extend(recs.iter().flat_map(sent_in));
         let mut seen = HashSet::new();
         let mut st = self.core.lock();
-        if let Some(key) = key {
-            // The alert itself names all its tickets, a reminder perhaps not.
-            let alert = ids.iter().filter_map(|id| st.messages.get(id)).filter(|m| rs(m, "level") == "urgent").max_by(|a, b| rs(a, "at").cmp(rs(b, "at"))).unwrap_or_else(|| message.clone());
-            let at = rs(&alert, "at");
-            let ticket = |k: &str| k.split('|').next().unwrap_or("").to_string();
-            let others = messages::items(&alert).iter().filter_map(|i| i.get("key").and_then(Value::as_str)).filter(|k| ticket(k) != ticket(key));
-            let waits = others.filter_map(|k| st.waits.for_message(k, rs(&alert, "id"), at)).any(|r| is_open(&r) && waits::opened_after(&r, at).is_none() && waits::tapped_since(&r, at).is_none());
-            if waits {
-                let tap = json!({ "how": how, "at": iso(self.now()) });
-                for r in recs {
-                    st.waits.update(rs(r, "key"), vec![("tapped", tap.clone())]);
-                }
-                return;
+        // The tickets the tap was about: its row's, or all the message names (a reminder may leave some out).
+        let mine: HashSet<&str> = match key {
+            Some(k) => HashSet::from([ticket_of(k)]),
+            None => messages::items(message).iter().filter_map(|i| i.get("key").and_then(Value::as_str)).map(ticket_of).collect(),
+        };
+        let mut alerts: Vec<Msg> = ids.iter().filter_map(|id| st.messages.get(id)).filter(|m| rs(m, "level") == "urgent").collect();
+        if alerts.is_empty() {
+            alerts.push(message.clone());
+        }
+        // Whether another ticket of any of these alerts still waits.
+        let waits = alerts.iter().any(|a| {
+            let at = rs(a, "at");
+            let others = messages::items(a).iter().filter_map(|i| i.get("key").and_then(Value::as_str)).filter(|k| !mine.contains(ticket_of(k)));
+            others.filter_map(|k| st.waits.for_message(k, rs(a, "id"), at)).any(|r| is_open(&r) && waits::opened_after(&r, at).is_none() && waits::tapped_since(&r, at).is_none())
+        });
+        if waits {
+            let tap = json!({ "how": how, "at": iso(self.now()) });
+            for r in recs {
+                st.waits.update(rs(r, "key"), vec![("tapped", tap.clone())]);
             }
+            return;
         }
         for id in ids {
             if seen.insert(id.clone()) {
@@ -1634,7 +1660,9 @@ impl HelperRunner {
     }
 
     fn names(&self, recs: &[Rec]) -> String {
-        let n = recs.iter().map(|r| text::s(&self.core.item(r), "title").to_string()).collect::<Vec<_>>().join(", ");
+        // Two waits of one ticket name it once.
+        let mut seen = HashSet::new();
+        let n = recs.iter().filter(|r| seen.insert(ticket_of(rs(r, "key")))).map(|r| text::s(&self.core.item(r), "title").to_string()).collect::<Vec<_>>().join(", ");
         if n.is_empty() { "this".into() } else { n }
     }
 

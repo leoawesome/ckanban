@@ -27,7 +27,8 @@ import { sameFilesOthers } from "./sameFiles";
 import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, featureUnderWay, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
-import { boardColumnOf } from "./columns";
+import { snoozedText } from "../../lib/snooze";
+import { boardColumnOf, saysSnoozed } from "./columns";
 import { ASKED_IN_WORDS, runFailed } from "./attentionGoal";
 import { askLine } from "../../lib/askLine";
 import { failedLine } from "../../lib/failedLine";
@@ -197,7 +198,7 @@ function NeedButton({ ticket, need }: { ticket: Ticket; need: { open: () => void
 
 /** Its own run works. A main ticket stays "in_progress" while only its tasks work, so there the live run decides. */
 export function cardOwnWorking(ticket: Ticket) {
-  return (ticket.status === "in_progress" && !ticket.main && !waitsForSlot(ticket) && !waitsForHuddle(ticket)) || !!ticket.running;
+  return (ticket.status === "in_progress" && !ticket.main && !ticket.snoozed && !waitsForSlot(ticket) && !waitsForHuddle(ticket)) || !!ticket.running;
 }
 
 /**
@@ -215,7 +216,7 @@ export function cardOwnWorking(ticket: Ticket) {
 export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket, need, onBack, onTag, usual }: {
   /** Board cards on a computer: a click on a tag shows only that tag. */
   onTag?: (tag: string) => void;
-  /** In the Tracking row: its one button, Bring back (Tracking only off). */
+  /** In the Tracking row: its one button, Bring back (Tracking only off) or Unsnooze. */
   onBack?: () => void;
   /** In Need me: the card's one button (open: Answer/Open, done: Mark done). */
   need?: { open: () => void; done?: () => void };
@@ -291,7 +292,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Older ones read "3d ago" and change at most once a day: the shared hourly ticker keeps them moving.
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);
   const timed = working && !!(ticket.finishTime?.by || fc?.finish || fc?.finishAll);
-  const now = useNow(att || timed || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
+  const now = useNow(att || timed || ticket.snoozed || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
   // The desk: who sits here, one word, the count of its steps (a main ticket's tasks while it has none of its own).
   const desk = cardDesk(ticket, ai, { now, works: !ownWorking && familyWorks && !att ? (fc?.line ? familyLineText(fc.line, fc) : "its tasks work") : null, tasks: fc ? taskCount(fc) : null });
   const bar = timed ? timeBar(ticket, Date.now(), !!att) : null;
@@ -374,11 +375,12 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // The card's one status, in the bottom line: Sign-in needed, the end-of-run mark, what the teammate does now, Need me's
   // kind chip, a badge ("Queued · #2"), else the desk's own word ("Waiting"). A row has no bottom line unless its
   // teammate is at work or rests.
-  // In the Tracking row nothing asks for the user: no status but work under way (a meeting), only the follow-up.
+  // In the Tracking row nothing asks for the user: no status but work under way (a meeting) or until when it is snoozed, only the follow-up.
   const quietRow = column === "tracking";
   const atWork = desk.state === "working" || desk.state === "meeting" || (desk.state === "resting" && !att);
   const kind = column === "review" ? needKind(ticket) : null;
-  const status = quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork ? null
+  const rests = quietRow && saysSnoozed(ticket) ? ticket.snoozed : null;
+  const status = rests ? <span className="badge stopped">{snoozedText(rests.until, now)}</span> : quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork ? null
     : kind ? <><span className={`need-kind ${kind.tone}`}>{kind.text}</span>{(desk.state === "choose" || desk.state === "resting") && desk.note && <span> {desk.note}</span>}</>
     : badge) || null;
   const foot = !row || (column === "backlog" && atWork);
@@ -423,7 +425,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const footDesk = tasks ? { ...desk, state: "working" as const, word: "Working", note: taskProgress!, edge: { steps: tasks.total, done: tasks.done, kind: "working" as const } } : desk;
   const stalled = !!limit && !dragging && stallWait(ticket);
   const action = dragging ? null
-    : onBack ? <button type="button" className="btn small card-act" onClick={(e) => { e.stopPropagation(); onBack(); }} onPointerDown={stop} onKeyDown={stop}>Bring back</button>
+    : onBack ? <button type="button" className="btn small card-act" onClick={(e) => { e.stopPropagation(); onBack(); }} onPointerDown={stop} onKeyDown={stop}>{rests ? "Unsnooze" : "Bring back"}</button>
     : limit && desk.pick ? <button type="button" className="btn small primary card-act" onClick={(e) => { e.stopPropagation(); setPicking(true); }} onPointerDown={stop} onKeyDown={stop}>Pick</button>
     : need ? <NeedButton ticket={ticket} need={need} />
     : stalled && foot ? <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} /> : null;
@@ -489,8 +491,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       ) : note && !att ? <div className="card-note" title={note.text}>{note.text}</div> : null)}
 
       {foot && (
-        <CardFoot desk={footDesk} quiet={quietRow && !atWork} ai={ai} bar={bar} status={status} action={action} onDelivered={onDelivered} id={a11yId && `${a11yId}-turn`}
-          title={kind?.text === "Stopped" ? undefined : att ? attWhy : taskProgress ? workingNames.join(", ") : undefined}>
+        <CardFoot desk={footDesk} quiet={quietRow && !atWork && !rests} ai={ai} bar={bar} status={status} action={action} onDelivered={onDelivered} id={a11yId && `${a11yId}-turn`}
+          title={rests ? rests.attention.label : kind?.text === "Stopped" ? undefined : att ? attWhy : taskProgress ? workingNames.join(", ") : undefined}>
           {followUp}
           {factsLine}
         </CardFoot>

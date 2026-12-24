@@ -29,7 +29,7 @@ import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import { useInboxRows } from "../features/helper/inboxRows";
 import { useAlertsView } from "../features/chat/Alerts";
-import type { SnoozeLength } from "../lib/snooze";
+import { onlySnoozed, type SnoozeLength } from "../lib/snooze";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
 import { RecapDialog } from "../features/recap/RecapDialog";
 import { useRecap } from "../features/recap/useRecap";
@@ -128,6 +128,7 @@ import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FIL
 import { focusedCardId, parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
+import { useSnooze } from "./useSnooze";
 import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
 import { goKeys, type GoPage } from "./keynav";
@@ -965,7 +966,8 @@ export function App() {
             if (boardColumnOf(ts[i]) !== boardColumnOf(merged)) {
               // Tracking only that the user just switched has its own message, so the card isn't marked as moved by a teammate.
               const mine = !!ts[i].tracking?.on !== !!merged.tracking?.on && isOwnAction(`${slug}/${merged.id}`);
-              if (!mine) noteServerMove(merged.id, boardColumnOf(merged));
+              // Nor is a snooze that starts or ends (another page, or a tool): nobody moved the card.
+              if (!mine && !onlySnoozed(ts[i], merged)) noteServerMove(merged.id, boardColumnOf(merged));
               // Reaching Done: its card is copied as it leaves, for the shipping moment (ship/).
               if (boardColumnOf(merged) === "done") markLeaving([merged.id]);
             }
@@ -1192,10 +1194,13 @@ export function App() {
   }), [profiles, slug]);
 
   const track = useTracking({ inbox, loadInbox, loadTickets, setTickets, slugRef, tickets });
+  const { bringBack, inboxSnooze } = useSnooze({ loadInbox, loadTickets, profileName: profile?.name ?? "", setInbox, setSnoozed, setTickets, slug, slugRef, snoozed, tickets, track });
+  /** The board's and the ticket's switch: off is Bring back, which also ends a snooze. */
+  const trackHere = (board: string, id: string, on: boolean) => (on ? track(board, id, true) : bringBack(board, id));
   const {
     markDone, move, parkAsk, pin, setParkAsk, togglePin,
   } = useCardMoves({
-    live, loadTickets, setTickets, slug, slugRef, tickets, track,
+    bringBack, live, loadTickets, setTickets, slug, slugRef, tickets,
   });
   live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"), openTeam: () => openTeam(),
     goPage: (page) => goPage(page), addNew: () => addNew(), needsYou: () => { if (boardShown) toggleFilter("you"); },
@@ -1289,12 +1294,23 @@ export function App() {
   const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Board settings"].includes(it.label));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
-    inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
+    inboxDone, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
   } = useInboxActions({
     loadInbox, loadTickets, move, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
     openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox"), !phone && !msgRoute && paged),
   });
 
+  /**
+   * A dialog's link to a ticket on any board: the dialog closes, and the ticket opens once its Back steps are
+   * gone, or a phone's Back would do nothing first (backEntry.ts).
+   */
+  const openFromDialog = (close: () => void) => (board: string, id: string) => {
+    close();
+    afterBackSteps(() => {
+      if (board !== slug && !switchBoard(board)) return;
+      openTicket(id, board);
+    });
+  };
   const openFrom = (board: string, id: string) => {
     if (board === slug || leaveSetup()) openInboxTicket(board, id);
   };
@@ -1716,7 +1732,7 @@ export function App() {
             onTrack={(id, on) => {
               // Bring back pressed with the keyboard: the card keeps the focus in its new place.
               const keys = focusedCardId() === id && !!document.activeElement?.matches(":focus-visible");
-              void track(slug!, id, on).then(() => { if (keys) refocusCard(id); });
+              void trackHere(slug!, id, on).then(() => { if (keys) refocusCard(id); });
             }} restartPending={restart.pending}
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
@@ -1748,19 +1764,11 @@ export function App() {
         usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
       {phoneAccess && (
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
-          onOpenTicket={(board, id) => {
-            setPhoneAccess(false);
-            if (board !== slug && !switchBoard(board)) return;
-            openTicket(id, board);
-          }} />
+          onOpenTicket={openFromDialog(() => setPhoneAccess(false))} />
       )}
       {devicesOpen && (
         <DevicesDialog board={profile?.slug ?? null} onClose={() => setDevicesOpen(false)}
-          onOpenTicket={(board, id) => {
-            setDevicesOpen(false);
-            if (board !== slug && !switchBoard(board)) return;
-            openTicket(id, board);
-          }} />
+          onOpenTicket={openFromDialog(() => setDevicesOpen(false))} />
       )}
       {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)}
         onOpenTeam={profile ? (name) => { setNotifications(false); openTeam({ action: "open", name }); } : undefined} />}
@@ -1832,7 +1840,7 @@ export function App() {
           }} />
       )}
       {commandBar && (
-        <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} inbox={inbox} needYou={perBoard} actions={commandActions}
+        <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} inbox={inbox} snoozed={snoozed} needYou={perBoard} actions={commandActions}
           initial={typeof commandBar === "string" ? commandBar : ""}
           onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
           onOpenTicket={(board, id, task) => {
@@ -1849,21 +1857,13 @@ export function App() {
       )}
       {sentOpen && (
         <SentMessagesDialog onClose={() => setSentOpen(false)}
-          onOpenTicket={(board, id) => {
-            if (board !== slug && !switchBoard(board)) return;
-            setSentOpen(false);
-            openTicket(id, board);
-          }} />
+          onOpenTicket={openFromDialog(() => setSentOpen(false))} />
       )}
       {snippetsOpen && profile && <SnippetsDialog profile={profile} onClose={() => setSnippetsOpen(false)} />}
       {/* After Schedules: the schedule form's "Browsers" link opens this on top of the form, which stays open below. */}
       {browsersOpen && (
         <BrowsersDialog onClose={() => setBrowsersOpen(false)}
-          onOpenTicket={(board, id) => {
-            setBrowsersOpen(false);
-            if (board !== slug && !switchBoard(board)) return;
-            openTicket(id, board);
-          }} />
+          onOpenTicket={openFromDialog(() => setBrowsersOpen(false))} />
       )}
       {parkAsk && (() => {
         const t = tickets.find((x) => x.id === parkAsk.id);
@@ -1907,7 +1907,7 @@ export function App() {
         onDirty={onTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
-        onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void track(profile.slug, open.id, on)}
+        onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void trackHere(profile.slug, open.id, on)}
         onLeaveTracking={(status) => void move(open.id, status, undefined, true, true)} />}
       {profileDialog === "new" && (
         <ProfileDialog

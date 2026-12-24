@@ -124,3 +124,19 @@ test("the phone header drops its status row while the ticket's own run replies, 
   expect(phoneStatusRow(phoneStatus(t(), null, null, 2), false)).toBe(true);
   expect(phoneStatusRow(phoneStatus(t({ running: true }), { label: "Done", tone: "ok", icon: "✓" } as never, null), false)).toBe(true);
 });
+
+const snoozed = (kind: string, until = "9999-12-31T23:59:59.000Z") => ({ snoozed: { attention: { kind, label: "l", since: "x" }, until } });
+test("a snoozed ticket says so and until when, whatever its status; one that works says that", () => {
+  const in5h = new Date(Date.now() + 5 * 3600_000 + 60_000).toISOString();
+  expect(phoneStatus(t({ status: "review", outcome: "needs_input", ...snoozed("questions", in5h) }), null, null)).toEqual({ label: "Snoozed · back in 5h", tone: "neutral" });
+  expect(phoneStatus(t({ status: "in_progress", main: true, ...snoozed("blocked") }), null, null)).toEqual({ label: "Snoozed · until you unsnooze", tone: "neutral" });
+  expect(phoneStatus(t({ status: "planning", running: true, ...snoozed("reply") }), null, null).label).toBe("Replying");
+  // Both: Tracking's own word.
+  expect(phoneStatus(t({ status: "review", tracking: { on: true }, ...snoozed("review") }), null, null).label).toBe("Tracking");
+});
+
+test("turn bar: a snoozed question offers no Mark done or Start work; snoozed finished work keeps Mark done", () => {
+  expect(ts({ status: "review", snoozed: "questions" })).toBeNull();
+  expect(ts({ status: "planning", snoozed: "proposal" })).toBeNull();
+  expect(ts({ status: "review", snoozed: "review" })?.label).toBe("Mark done");
+});

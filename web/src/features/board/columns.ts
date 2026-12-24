@@ -1,6 +1,8 @@
+import { snoozeForever } from "../../lib/snooze";
+
 export type Status = "backlog" | "planning" | "ready" | "in_progress" | "review" | "done";
 
-/** Where a card shows: a column, or the Tracking row under In Progress (Tracking only is on and nothing asks or works). */
+/** Where a card shows: a column, or the Tracking row under In Progress (Tracking only is on, or it is snoozed, and nothing asks or works). */
 export type Place = Status | "tracking";
 
 /** The ticket fields that place a card on the board (kept apart from api.ts so tests can load this file). */
@@ -11,7 +13,12 @@ interface Placed {
   /** Tracking only: it never asks for the user, except when a follow-up comes due (the server then sends `attention`). */
   tracking?: { on: boolean } | null;
   followUp?: { dueAt: string; missedAt?: string | null } | null;
+  /** Snoozed: what it waits for and until when (`attention` is null meanwhile, server-computed). */
+  snoozed?: { attention: { kind: string }; until: string } | null;
 }
+
+/** Snoozed and not on Tracking only: the row, the card and the open ticket say "Snoozed"; with both, Tracking's own text shows. */
+export const saysSnoozed = <T extends Pick<Placed, "snoozed" | "tracking">>(t: T): t is T & { snoozed: NonNullable<T["snoozed"]> } => !!t.snoozed && !t.tracking?.on;
 
 /** Kinds that stop the AI until the user acts: they lead Need me (inboxOrder.ts WAITING_KINDS, kept in step). */
 const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle"]);
@@ -86,6 +93,8 @@ export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Place,
 /** The list a ticket joins: the queue, Tracking, Need me, In Progress for a busy feature, else its status. */
 export function placeOf(t: Placed): Place {
   if (waitsForSlot(t)) return "ready";
+  // Snoozed, it rests in the Tracking row whatever its status, unless its own run or a step of its own works.
+  if (t.snoozed && t.status !== "done" && t.status !== "ready") return t.running || t.stepsRunning ? "in_progress" : "tracking";
   if (t.tracking?.on && t.status !== "done") {
     if (t.attention && !t.running) return "review";
     if (t.status === "ready") return "ready";
@@ -101,9 +110,15 @@ const checkAt = (t: Placed): string | null => (t.followUp && !t.followUp.missedA
 export const nextCheck = (list: Placed[]): string | null =>
   list.reduce<string | null>((first, t) => { const at = checkAt(t); return at && (!first || at < first) ? at : first; }, null);
 
-/** Tracking's order: the soonest check first, cards without one last. */
+/** When a card of the row comes up next by itself: its snooze's end or its check, whichever is first. */
+const nextAt = (t: Placed): string | null => {
+  const check = checkAt(t), end = t.snoozed && !snoozeForever(t.snoozed.until) ? t.snoozed.until : null;
+  return check && end ? (check < end ? check : end) : check ?? end;
+};
+
+/** Tracking's order: what comes up soonest first, cards without a time last. */
 function byCheck(a: Placed, b: Placed): number {
-  const x = checkAt(a), y = checkAt(b);
+  const x = nextAt(a), y = nextAt(b);
   return x && y ? x.localeCompare(y) || a.order - b.order : x ? -1 : y ? 1 : a.order - b.order;
 }
 
@@ -167,8 +182,8 @@ export const boardColumnOf = (t: Placed): Place => {
 /** A place's name on the board. */
 export const placeLabel = (p: Place): string => (p === "tracking" ? "Tracking" : BOARD_COLUMNS.find((c) => c.id === (p === "ready" ? "in_progress" : p))!.label);
 
-/** Whether the user moving this card to a status takes it off Tracking only (else it would jump back to the row). */
-export const leavesTracking = (t: Placed, to: Status): boolean => !!t.tracking?.on && boardColumnOf(t) !== (to === "ready" ? "in_progress" : to);
+/** Whether the user moving this card to a status takes it off Tracking only or ends its snooze (else it would jump back to the row). */
+export const leavesTracking = (t: Placed, to: Status): boolean => (!!t.tracking?.on || !!t.snoozed) && boardColumnOf(t) !== (to === "ready" ? "in_progress" : to);
 
 /** Ids of the tickets in one board column, top to bottom (`lead`: the search's exact match, see leadFirst). */
 export const columnOrder = (tickets: Placed[], column: Place, lead?: string | null): string[] =>

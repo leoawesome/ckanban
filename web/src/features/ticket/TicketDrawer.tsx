@@ -51,7 +51,7 @@ import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { MoveBoardDialog, type MoveTo } from "./MoveBoardDialog";
-import { phoneStatus, phoneStatusRow, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
+import { phoneStatus, phoneStatusRow, restText, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { DeskName } from "./DeskName";
 import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
@@ -385,6 +385,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const { stopping, stop } = useStop(slug, ticket, working, (m) => setPanelError(m));
   const { pending, locked, pause, resume, changeRun } = useDeskRun(slug, ticket, stopping, setPanelError);
   const review = !resume && ticket.status === "review";
+  // Snoozed in the Tracking row: until when. What waits there unfinished (a question, a block) offers no Mark done.
+  const rests = restText(ticket);
+  const unfinished = !!rests && ticket.snoozed!.attention.kind !== "review";
+  const asksDone = review && !unfinished;
   // Chat unmounts on other tabs. A submitted form can disappear before the board clears its attention.
   const since = ticket.attention?.since;
   const [form, setForm] = useState<{ id: string; since?: string; count: number | null }>();
@@ -406,7 +410,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     ? { kind: "questions", label: "Needs your answer" } : att;
   const ps = phoneStatus(ticket, finish, headerRequest, activeTasks);
   // When it is probably finished: the header's bottom edge and the words beside its status. What needs the user wins.
-  useNow(!!(ticket.finishTime?.by || ticket.familyCard?.finish || ticket.familyCard?.finishAll));
+  useNow(!!(rests || ticket.finishTime?.by || ticket.familyCard?.finish || ticket.familyCard?.finishAll));
   const timed = timeBar(ticket, Date.now(), resume || !!finish || !!questionLink || (!!headerRequest && headerRequest.kind !== "review"));
   const bodyRef = useRef<HTMLDivElement>(null);
   const side = useSidebarWidth(bodyRef);
@@ -513,8 +517,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [confirmPark, setConfirmPark] = useState<"backlog" | "done" | null>(null);
   const setStatus = (status: Status, confirmed = false) => {
     if (!confirmed && parkNeedsConfirm(ticket, status)) return setConfirmPark(status as "backlog" | "done");
-    // A tracked ticket: Need me brings it back, another column takes it off Tracking only with the move.
-    if (status === "review" && ticket.tracking?.on) return onTrack(false);
+    // A tracked or snoozed ticket: Need me brings it back, another column takes it out of the Tracking row with the move.
+    if (status === "review" && (ticket.tracking?.on || ticket.snoozed)) return onTrack(false);
     const leaves = leavesTracking(ticket, status);
     if (leaves) onLeaveTracking(status);
     if (leaves && status !== "done") return;
@@ -568,7 +572,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (next === "resume") void changeRun();
     else if (next === "apply" || next === "apply-start") applyProposalRef.current?.(next === "apply-start");
     else if (next === "start" && offersStart) startWork();
-    else if (next === "done") setStatus("done");
+    else if (next === "done" && !unfinished) setStatus("done");
   };
   useEffect(() => {
     // ⌘⇧Enter / Ctrl+Shift+Enter: the ticket's next step (apply proposal & start work, Start work, Mark done), also while typing.
@@ -656,7 +660,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (goal && !working) add("goal", "Go to what needs you", goTo, ["A"], att?.label ?? "this ticket");
     add("message", `Write a message to ${claude}`, focusComposer, ["/"]);
     if (next === "resume") add("resume", "Resume", changeRun, [MOD, "Shift", "Enter"]);
-    if (!resume && ticket.status !== "done" && (finished || review)) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
+    if (!resume && ticket.status !== "done" && (finished || asksDone)) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
     if (offersStart) add("start", isTask ? "Start this task" : "Start work", startWork, next === "start" ? [MOD, "Shift", "Enter"] : undefined);
     if (!working && !editing && !isTask && ticket.status === "backlog") add("refine", `Refine with ${aiName}`, () => setStatus("planning"), ["R"]);
     if (canPin) add("pin", pinned ? "Unpin" : "Pin to top", togglePin, ["P"]);
@@ -674,7 +678,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const usagePlan = usagePlanOf(ai.id);
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
-  const colHelp = !resume && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
+  const colHelp = !resume && !rests && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
   // What the ticket waits on, for the status pill's tooltip (the pill itself only says "Your turn").
   const attLabel = att ? (att.kind === "limit" ? limitLabel(ticket) : att.label) : "";
   // Someone rests here: the desk's bar says that and what to do, so the header and the phone's turn bar don't.
@@ -764,7 +768,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           Refine with {aiName}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
         </button>
       )}
-      {review && (
+      {asksDone && (
         <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={() => setStatus("done")} title={next === "done" ? `Mark done (${MOD}⇧Enter)` : "Mark done"}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Update ticket" : "⌘⇧↵"} />}</button>
       )}
     </div>
@@ -972,7 +976,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   );
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.
   const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
-    taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun });
+    taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun, snoozed: rests ? ticket.snoozed!.attention.kind : undefined });
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
   const turnBar = !resume && !(questionLabel && formAttention) && turn && (phone || turn.kind === "done") && !restsHere && !inMeeting && !need?.found ? {
@@ -1087,13 +1091,15 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {questionLink && <>· {questionLink}</>}
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
                   {!questionLink && !ps.count && headerRequest && headerRequest.kind !== "review" && !finish && !resume && <span title={attLabel}>{activity}</span>}
+                  {/* The pill says it too, but isn't here while the details show. */}
+                  {rests && detailsShown && !editing && !resume && <span>· {rests}</span>}
                   {(!detailsShown || editing) && <StatusPill ticket={ticket} paused={resume} onPick={setStatus} />}
                   {finish ? finishBadge(finish) : !questionLink && !ps.count && headerRequest?.kind === "review" && (
                     <span className={`your-turn inline att-${headerRequest.kind}`} title={attLabel}>
                       <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
                     </span>
                   )}
-                  {!ps.count && !resume && !finish && !headerRequest && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
+                  {!ps.count && !resume && !finish && !rests && !headerRequest && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {timed && <TimeWords bar={timed} />}
                   {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />

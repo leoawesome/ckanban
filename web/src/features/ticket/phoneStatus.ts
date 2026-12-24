@@ -1,5 +1,6 @@
 import { canResume } from "./deskLock";
-import { boardColumnOf, COLUMNS, familyBusy, placeLabel, waitsForSlot, type Status } from "../board/columns";
+import { snoozedText } from "../../lib/snooze";
+import { boardColumnOf, COLUMNS, familyBusy, placeLabel, saysSnoozed, waitsForSlot, type Status } from "../board/columns";
 import { HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, type FinishMark } from "../board/cardState";
 
 /** The colour of the phone header's status button. */
@@ -33,7 +34,12 @@ interface StatusTicket {
   familyWorking?: number;
   stepsRunning?: number;
   tracking?: { on: boolean } | null;
+  snoozed?: { attention: { kind: string }; until: string } | null;
 }
+
+/** "Snoozed · back in 24h" while a snoozed ticket rests in the Tracking row; null while it works, or for one on Tracking only. */
+export const restText = (t: StatusTicket): string | null =>
+  saysSnoozed(t) && boardColumnOf({ id: "", order: 0, ...t }) === "tracking" ? snoozedText(t.snoozed.until) : null;
 
 const columnLabel = (s: Status) => COLUMNS.find((c) => c.id === (s === "ready" ? "in_progress" : s))?.label ?? s;
 
@@ -50,6 +56,8 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   if (activeTasks && (!att || att.kind === "review")) {
     return { label: `${activeTasks} task${activeTasks === 1 ? "" : "s"} running`, tone: "info", count: true };
   }
+  const rests = att ? null : restText(t);
+  if (rests) return { label: rests, tone: "neutral" };
   // A main ticket whose tasks still run sits in In Progress on the board: say so, not "Ready for review" (questions still lead).
   if ((!att || att.kind === "review") && familyBusy({ id: "", order: 0, ...t })) return { label: "Working on tasks", tone: "info", busy: true };
   if (att) return { label: att.kind === "limit" ? "Limit hit" : att.label, tone: attTone(att.kind) };
@@ -120,7 +128,7 @@ export type TurnStep = { kind: "goal" | "start" | "done"; text: string; label: s
  * The phone Chat tab's one-line bar above the message box, so a phone never needs the Ticket tab for the next step.
  * "Your turn" (the attention, with its own button) wins; else Start work in Backlog/Planning (not while the chat's
  * newest proposal card waits to be written or shows its own Start work, nor for a task its main ticket starts, nor for a
- * main ticket whose tasks already run), else Mark done in Review or
+ * main ticket whose tasks already run), else Mark done in Review (a snoozed question offers neither) or
  * Mark done once every task of a main ticket's plan is done (the board moves it to Review then). Nothing while Claude works.
  */
 export function turnStep(o: {
@@ -130,8 +138,10 @@ export function turnStep(o: {
   cardOffersStart?: boolean;
   /** A main ticket whose tasks already run or wait in its plan (tasksUnderWay): no Start work. */
   tasksRun?: boolean;
+  /** What it waits for while it is snoozed (its kind): only finished work still offers its button, Mark done. */
+  snoozed?: string;
 }): TurnStep | null {
-  if (o.working) return null;
+  if (o.working || (o.snoozed && o.snoozed !== "review")) return null;
   if (o.att && o.goalLabel) return { kind: "goal", text: o.reason, label: o.goalLabel, tone: attTone(o.att.kind) };
   if (o.status === "done") return null;
   if (o.finished) return { kind: "done", text: o.reason || "every task is done", label: "Mark done", tone: "ok" };

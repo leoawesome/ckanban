@@ -16,15 +16,35 @@ pub fn idea_id(at: &str, n: usize) -> String {
     format!("i{t}-{n}")
 }
 
-/// The fields to write on the ticket as a run ends, None when the run left no ideas.
+/// An idea's title without case, spacing and punctuation, to tell a repeat. A title of signs alone stays as it is.
+fn same_title(title: &str) -> String {
+    let words: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() || "+#".contains(c) { c } else { ' ' }).collect();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() { title.trim().to_string() } else { words }
+}
+
+/// The fields to write on the ticket as a run ends, None when the run left no ideas, or only ones the user answered
+/// before. A repeat of one still open takes its place.
 pub fn patch(ticket: &Map<String, Value>, result: Option<&RunResult>, at: &str) -> Option<Map<String, Value>> {
     let ideas = &result?.ideas;
     if ideas.is_empty() {
         return None;
     }
     let mut list = ticket.get("ideas").and_then(Value::as_array).cloned().unwrap_or_default();
+    let answered = |i: &Value| i.get("id").and_then(Value::as_str).and_then(|id| ticket.get("ideaCards")?.get(id)).is_some_and(|c| !c.is_null());
+    let title_of = |i: &Value| same_title(i.get("title").and_then(Value::as_str).unwrap_or(""));
+    let mut new = false;
     for (n, i) in ideas.iter().enumerate() {
+        let title = same_title(&i.title);
+        if list.iter().any(|x| answered(x) && title_of(x) == title) {
+            continue;
+        }
+        new = true;
+        list.retain(|x| title_of(x) != title);
         list.push(json!({ "id": idea_id(at, n), "at": at, "title": i.title, "why": i.why }));
+    }
+    if !new {
+        return None;
     }
     let cut = list.len().saturating_sub(MAX_KEPT);
     let mut p = Map::new();
@@ -76,6 +96,37 @@ mod tests {
     fn no_ideas_writes_nothing() {
         assert!(patch(&Map::new(), Some(&res(&[])), "a").is_none());
         assert!(patch(&Map::new(), None, "a").is_none());
+    }
+
+    #[test]
+    fn an_answered_idea_does_not_come_back_and_an_open_one_is_replaced() {
+        let first = patch(&Map::new(), Some(&res(&[("Rename `foo`", "old"), ("Split bar", ""), ("Drop baz.", ""), ("Move qux", "old")])), "1").unwrap();
+        let mut t = first.clone();
+        t.insert("ideaCards".into(), json!({ "i1-0": { "state": "dismissed" }, "i1-1": { "state": "ticket" }, "i1-2": { "state": "doing" } }));
+        // Every kind of answer counts, whatever the case and punctuation; nothing left: nothing is written.
+        assert!(patch(&t, Some(&res(&[("rename foo", "again"), ("Split: bar!", ""), ("DROP  baz", "")])), "2").is_none());
+        let p = patch(&t, Some(&res(&[("Rename foo", "again"), ("move qux.", "new"), ("Rename foo 2", "")])), "2").unwrap();
+        let got: Vec<_> = p["ideas"].as_array().unwrap().iter().map(|i| (i["id"].as_str().unwrap(), i["title"].as_str().unwrap(), i["why"].as_str().unwrap())).collect();
+        assert_eq!(got, [("i1-0", "Rename `foo`", "old"), ("i1-1", "Split bar", ""), ("i1-2", "Drop baz.", ""), ("i2-1", "move qux.", "new"), ("i2-2", "Rename foo 2", "")]);
+    }
+
+    #[test]
+    fn titles_that_differ_only_in_a_sign_or_script_stay_apart() {
+        let t = patch(&Map::new(), Some(&res(&[("🚀", ""), ("改名", ""), ("Support C++", "")])), "1").unwrap();
+        let p = patch(&t, Some(&res(&[("🔥", ""), ("改字", ""), ("Support C#", "")])), "2").unwrap();
+        assert_eq!(p["ideas"].as_array().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn a_list_saved_with_repeats_stays_until_that_idea_comes_again() {
+        let old = |id: &str, title: &str| json!({ "id": id, "at": "0", "title": title, "why": "" });
+        let mut t = Map::new();
+        t.insert("ideas".into(), json!([old("a", "Same"), old("b", "same"), old("c", "Other"), old("d", "Other")]));
+        t.insert("ideaCards".into(), json!({ "a": { "state": "dismissed" } }));
+        let ids = |p: Map<String, Value>| p["ideas"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(patch(&t, Some(&res(&[("Same", "")])), "9").is_none());
+        assert_eq!(ids(patch(&t, Some(&res(&[("New", "")])), "9").unwrap()), ["a", "b", "c", "d", "i9-0"]);
+        assert_eq!(ids(patch(&t, Some(&res(&[("Other", "")])), "9").unwrap()), ["a", "b", "i9-0"]);
     }
 
     #[test]

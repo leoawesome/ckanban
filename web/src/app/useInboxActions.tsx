@@ -3,7 +3,6 @@ import { api, COLUMNS, type InboxItem, type Status, type Ticket } from "../lib/a
 import { toast } from "../components/toast";
 import { tapFailed } from "../components/tapFailed";
 import { noteOwnAction } from "../features/helper/sounds";
-import { snoozeBody, snoozeUntil, snoozeWords, type SnoozeLength } from "../lib/snooze";
 
 /** One line for a tap on several tickets, with the first one's reason. */
 function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
@@ -11,7 +10,7 @@ function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
   if (failed.length) tapFailed(failed[0].reason, `${what} ${failed.length} of ${all.length} tickets`);
 }
 
-/** Inbox triage on any board: Done, snooze, snooze all, Tracking only and open (moved from App.tsx). */
+/** Inbox triage on any board: Done, snooze all, Tracking only and open (moved from App.tsx). One snooze: useSnooze.tsx. */
 export function useInboxActions({
   loadInbox, loadTickets, move, openTicket, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
 }: {
@@ -48,32 +47,6 @@ export function useInboxActions({
       tapFailed(e, "mark", i.title, " done");
       loadInbox();
     }
-  };
-  const inboxSnooze = async (i: InboxItem, on: boolean, len: SnoozeLength = "day") => {
-    const until = snoozeUntil(len);
-    // Your own action: the row coming back (Unsnooze, Undo) plays no "needs you" sound.
-    noteOwnAction(`${i.profile}/${i.id}`);
-    if (on) {
-      setInbox((l) => l.filter((x) => x !== i));
-      setSnoozed((l) => [...l, { ...i, snoozedUntil: until }]);
-    } else {
-      setSnoozed((l) => l.filter((x) => x !== i));
-      setInbox((l) => [...l, { ...i, snoozedUntil: undefined }]);
-    }
-    if (i.profile === slug) setTickets((ts) => ts.map((t) => (t.id === i.id ? { ...t, attention: on ? null : i.attention, snoozed: on ? { attention: i.attention, until } : null } : t)));
-    try {
-      const t = await (on ? api.snooze(i.profile, i.id, snoozeBody(len)) : api.unsnooze(i.profile, i.id));
-      const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
-      if (on) toast(<>Snoozed {snoozeWords(len)}: <b>{i.title}</b></>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, (e) => tapFailed(e, "unsnooze", i.title)); } } });
-      merge(t);
-    } catch (e: any) {
-      tapFailed(e, on ? "snooze" : "unsnooze", i.title);
-      if (i.profile === slugRef.current) {
-        setTickets((ts) => ts.map((t) => (t.id === i.id ? { ...t, attention: on ? i.attention : null, snoozed: on ? null : { attention: i.attention, until: i.snoozedUntil ?? until } } : t)));
-        loadTickets(i.profile).catch(() => {});
-      }
-    }
-    loadInbox();
   };
   /** Tracking only (a Need me row's ⋯): the row leaves at once; the message's Undo brings it back, with no alert. */
   const inboxTrack = (i: InboxItem) => {
@@ -122,5 +95,5 @@ export function useInboxActions({
     if (board !== slug) setSlug(board);
     openTicket(id, board);
   };
-  return { inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom };
+  return { inboxDone, inboxSnoozeAll, inboxTrack, openFrom };
 }

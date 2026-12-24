@@ -344,7 +344,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
               : group
               ? <span className="ft-sum">{groupSummary(inside.filter((k) => taskIds.has(k.id)).map((k) => ({ kind: k.kind, state: stateOf(k) })))}</span>
               : <span className="ft-model">{[t.kind ? KIND_WORDS[t.kind] : null, runLabel(t)].filter(Boolean).join(" · ")}</span>}
-            <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState)}</span>
+            <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState, group && !subRow(r) ? undefined : t)}</span>
             {share}
           </span>}
         </button>

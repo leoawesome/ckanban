@@ -1,7 +1,7 @@
 // Ticket families: "part of" links, the family tree and the New ticket feature choice.
 // The server side (parent suggestions, linking over HTTP, get_family) is the Rust binary now and is tested there.
 import { expect, test } from "bun:test";
-import { familyNearby, needsFirst, newestFirst, partOfFor, familyOf, parentLink, wouldLoop, type FamilyTicket } from "./family";
+import { familyNearby, needsFirst, newestFirst, partOfFor, familyOf, parentLink, wouldLoop, familyState, shownState, tallyOf, type FamilyTicket } from "./family";
 
 const at = (n: number) => `2026-10-${String(n).padStart(2, "0")}T00:00:00.000Z`;
 const tk = (id: string, n: number, links: Partial<FamilyTicket> = {}): FamilyTicket => ({ id, title: id.toUpperCase(), status: "backlog", createdAt: at(n), ...links });
@@ -81,4 +81,16 @@ test("needsFirst: needs you, working, waiting, done under each parent; children 
   expect(needsFirst(rows as any, (x) => states[x.ticket.id]).map((x) => x.ticket.id))
     .toEqual(["r", "a", "g", "g3", "g4", "g2", "g1", "k", "w1", "w2", "p"]);
   expect(needsFirst([], () => "done")).toEqual([]);
+});
+
+test("a task stopped by hand says Stopped; its state and the count stay as they were", () => {
+  const stopped = { id: "a", status: "review", outcome: "stopped" } as any;
+  const ready = { id: "b", status: "review", outcome: "done" } as any;
+  expect(shownState(familyState(stopped), stopped)).toBe("Stopped");
+  expect(shownState(familyState(ready), ready)).toBe("Ready for review");
+  // Its question or a later run says more than the old stop.
+  expect(shownState("needs_you", stopped)).toBe("Needs you");
+  expect(shownState("working", stopped)).toBe("Working");
+  expect(familyState(stopped)).toBe("in_review");
+  expect(tallyOf([stopped, ready, { id: "c", status: "done" } as any])).toEqual({ done: 1, total: 3 });
 });

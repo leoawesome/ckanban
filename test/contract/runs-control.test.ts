@@ -325,6 +325,14 @@ describe("a stalled run", () => {
     }, 150_000, "the stall flag");
     expect(stalled.running).toBe(true);
     expect(meta(t.id).stalled).toBeTruthy();
+    // The menu bar's list (activity.test.ts): stuck, once, not also as needing the user; the Inbox does list it.
+    expect((await d.api("GET", "/api/inbox")).data.find((x: any) => x.id === t.id).attention.kind).toBe("stalled");
+    const activity = (await d.api("GET", "/api/activity")).data;
+    const rows = activity.items.filter((x: any) => x.id === t.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: "stuck", kind: "run", title: "Goes quiet", reason: null });
+    expect(Date.parse(activity.now) - Date.parse(rows[0].lastOutputAt)).toBeGreaterThan(50_000);
+    expect(activity.counts).toMatchObject({ needsYou: activity.items.filter((x: any) => x.state === "needs_you").length, stuck: 1 });
     const session = stalled.sessionId;
     const r = await d.api("POST", `${T}/${t.id}/stall`, { action: "restart" });
     expect(r.status).toBe(200);

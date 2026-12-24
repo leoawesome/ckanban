@@ -1,4 +1,5 @@
 import type { useAppKeys } from "./useAppKeys";
+import { snoozeAgainBody } from "../lib/snooze";
 import { useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { api, COLUMNS, NotStarted, type Status, type Ticket } from "../lib/api";
 import { parkNeedsConfirm } from "../features/family/familyActions";
@@ -11,24 +12,25 @@ import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
 /** Moving, marking done, starring and pinning cards, with the feature park confirm (moved from App.tsx). */
-export function useCardMoves({ live, loadTickets, setTickets, slug, slugRef, tickets, track }: {
+export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, slugRef, tickets }: {
   live: ReturnType<typeof useAppKeys>["live"];
   loadTickets: (board: string, touched?: string[], full?: boolean) => Promise<void>;
   setTickets: Dispatch<SetStateAction<Ticket[]>>;
   slug: string | null;
   slugRef: MutableRefObject<string | null>;
   tickets: Ticket[];
-  /** Tracking only on or off (useTracking.tsx). */
-  track: (board: string, id: string, on: boolean) => Promise<void>;
+  /** Out of the Tracking row: Tracking only off, or the snooze ended (useSnooze.tsx). */
+  bringBack: (board: string, id: string) => Promise<void>;
 }) {
   // A feature card (main ticket with tool tickets) dragged to Backlog or Done: one confirm first (familyActions.ts).
   const [parkAsk, setParkAsk] = useState<{ id: string; status: "backlog" | "done"; order?: number } | null>(null);
-  // tracking: Undo of a move that turned Tracking only off turns it on again in the same save.
-  const move = async (id: string, status: Status, order?: number, undo = true, confirmed = false, tracking?: true) => {
+  // rests: Undo of a move out of the Tracking row puts it back there: Tracking only on again, or snoozed until the same end.
+  const move = async (id: string, status: Status, order?: number, undo = true, confirmed = false, rests?: Pick<Ticket, "tracking" | "snoozed">) => {
+    const tracking = !!rests?.tracking;
     const board = slug!;
     const before = tickets.find((t) => t.id === id);
-    // Need me picked for a tracked card: the same as Bring back.
-    if (status === "review" && !tracking && before?.tracking?.on) return track(board, id, false);
+    // Need me picked for a tracked or snoozed card: the same as Bring back.
+    if (status === "review" && !rests && (before?.tracking?.on || before?.snoozed)) return bringBack(board, id);
     if (!confirmed && before && parkNeedsConfirm(before, status)) {
       setParkAsk({ id, status: status as "backlog" | "done", order });
       return;
@@ -38,24 +40,34 @@ export function useCardMoves({ live, loadTickets, setTickets, slug, slugRef, tic
     noteOwnAction(`${board}/${id}`);
     // Into Done: its card is copied as it leaves, for the shipping moment (ship/).
     if (status === "done") markLeaving([id]);
-    // A tracked card moved by hand leaves Tracking only, in the same save: else it would jump back to the Tracking row.
-    const leaves = !tracking && !!before && leavesTracking(before, status);
+    // A tracked card moved by hand leaves Tracking only, in the same save, and a snoozed one is snoozed no more: else it
+    // would jump back to the Tracking row.
+    const leaves = !rests && !!before && leavesTracking(before, status);
+    const untrack = leaves && !!before.tracking?.on;
+    // The server ends a snooze when the status changes; dropped on its own status's tile, it takes a call of its own.
+    const wakes = leaves && !!before.snoozed && before.status === status;
     setTickets((ts) => ts.map((t) => (t.id === id ? {
       ...t, status, ...(order === undefined ? {} : { order }),
-      ...(leaves ? { tracking: null } : tracking ? { attention: null, tracking: { on: true, since: new Date().toISOString() } } : {}),
+      ...(untrack ? { tracking: null } : tracking ? { attention: null, tracking: { on: true, since: new Date().toISOString() } } : {}),
+      ...(leaves && before.snoozed ? { snoozed: null, ...(wakes ? { attention: before.snoozed.attention } : {}) } : rests?.snoozed ? { attention: null, snoozed: rests.snoozed } : {}),
     } : t)));
     try {
-      const saved = await api.updateTicket(board, id, { status, ...(order === undefined ? {} : { order }), ...(leaves ? { tracking: false } : tracking ? { tracking } : {}) });
-      if ((leaves || tracking) && slugRef.current === board) {
+      if (wakes) await api.unsnooze(board, id);
+      let saved = await api.updateTicket(board, id, { status, ...(order === undefined ? {} : { order }), ...(untrack ? { tracking: false } : tracking ? { tracking } : {}) });
+      // Tracking only hid a snooze that still runs.
+      if (leaves && saved.snoozed) saved = await api.unsnooze(board, id);
+      const again = rests?.snoozed && !tracking ? snoozeAgainBody(rests.snoozed.until) : null;
+      if (again) saved = await api.snooze(board, id, again);
+      if ((leaves || rests) && slugRef.current === board) {
         setTickets((ts) => ts.map((t) => (t.id === id ? { ...t, ...saved } : t)));
         clearArrival(id);
       }
       if (undo && before && (leaves || before.status !== status)) {
-        // Off Tracking only, a card that asks for the user shows in Need me whatever column was picked: name that place.
+        // Out of the Tracking row, a card that asks for the user shows in Need me whatever column was picked: name that place.
         const label = leaves ? placeLabel(boardColumnOf(saved)) : COLUMNS.find((c) => c.id === status)?.label ?? status;
         // Done is a shipping moment (ship/ShipMoment.tsx): this toast is its "Shipped", with Undo.
         toast(status === "done" ? <>Shipped: <b>{before.title}</b></> : <>Moved to {label}: <b>{before.title}</b></>, {
-          action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false, false, leaves || undefined); } },
+          action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false, false, leaves ? { tracking: before.tracking, snoozed: before.snoozed } : undefined); } },
         });
       }
     } catch (e: any) {
@@ -66,7 +78,7 @@ export function useCardMoves({ live, loadTickets, setTickets, slug, slugRef, tic
       }
       // Back at once: without a connection the reload below fails too, and the card would stay where it isn't.
       if (before && slugRef.current === board) setTickets((ts) => ts.map((t) => (t.id === id
-        ? { ...t, status: before.status, order: before.order, tracking: before.tracking, attention: before.attention } : t)));
+        ? { ...t, status: before.status, order: before.order, tracking: before.tracking, attention: before.attention, snoozed: before.snoozed } : t)));
       // Its id goes along: a Done card beyond the first page comes back where it was.
       loadTickets(board, [id]).catch(() => {});
     }
