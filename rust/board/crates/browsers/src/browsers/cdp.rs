@@ -258,6 +258,15 @@ pub struct Cdp {
     closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Takes a call out of the waiting list when its wait ends, also when the caller stops waiting and drops `send`.
+struct Waiting<'a>(&'a Waiters, u64);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.lock().expect("pending").remove(&self.1);
+    }
+}
+
 impl Cdp {
     /// `Cdp.connect(port, path)`: the browser's own WebSocket on 127.0.0.1, within 5 seconds.
     pub async fn connect(port: u16, path: &str) -> Result<(std::sync::Arc<Cdp>, tokio::sync::mpsc::UnboundedReceiver<CdpEvent>), CdpError> {
@@ -323,17 +332,14 @@ impl Cdp {
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.pending.lock().expect("pending").insert(id, tx);
+        let _waiting = Waiting(&self.pending, id);
         if self.out.send(Message::text(msg.to_string())).is_err() {
-            self.pending.lock().expect("pending").remove(&id);
             return Err(CdpError("the browser closed the connection".into()));
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err(CdpError("the browser closed the connection".into())),
-            Err(_) => {
-                self.pending.lock().expect("pending").remove(&id);
-                Err(CdpError(format!("the browser didn't answer {method} in time")))
-            }
+            Err(_) => Err(CdpError(format!("the browser didn't answer {method} in time"))),
         }
     }
 
@@ -366,5 +372,38 @@ mod tests {
         drop(l);
         assert!(!port_matches(&PortFile { port, path: "/devtools/browser/abcdefgh".into() }, Duration::from_millis(500)).await);
         assert_eq!(list_pages(port, Duration::from_millis(500)).await, None);
+    }
+
+    /// `browser_click` stops waiting for a mouse move's answer: the entry goes at once, and an answer that still comes
+    /// is ignored.
+    #[tokio::test]
+    async fn a_dropped_wait_leaves_nothing_behind() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            // The first call is answered only once the second has come, the third never.
+            let mut held = None;
+            while let Some(Ok(Message::Text(t))) = ws.next().await {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                match v["method"].as_str() {
+                    Some("late") => held = Some(v["id"].clone()),
+                    Some("now") => {
+                        for id in held.take().into_iter().chain([v["id"].clone()]) {
+                            ws.send(Message::text(json!({ "id": id, "result": { "id": id } }).to_string())).await.unwrap();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let (cdp, _events) = Cdp::connect(port, "/").await.unwrap();
+        let (short, long) = (Duration::from_millis(50), Duration::from_secs(10));
+        for method in ["late", "never"] {
+            assert!(tokio::time::timeout(short, cdp.send(method, json!({}), None, long)).await.is_err());
+            assert_eq!(cdp.pending.lock().unwrap().len(), 0, "{method}");
+        }
+        assert_eq!(cdp.send("now", json!({}), None, long).await, Ok(json!({ "id": 3 })));
+        assert_eq!(cdp.pending.lock().unwrap().len(), 0);
     }
 }

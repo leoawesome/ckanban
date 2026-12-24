@@ -410,17 +410,36 @@ function channelLine(s: Message["sends"][number]): string {
 }
 
 /**
- * The one-time notice after a teammate starts watching the alerts (upgrade or fresh install): what changed, my night, the awake rule.
+ * What the one-time notice says: who tells the user what, their night, the awake rule. The top bar's and the Inbox's.
+ * With nobody watching the alerts it keeps its older words.
+ */
+export function NoticeWords({ status }: { status: HelperStatus }) {
+  const { Who } = alertsMateWords(status.by);
+  const night = `Your night is ${status.night.start} to ${status.night.end}.`;
+  if (!status.on) {
+    return (
+      <span>
+        <b>Notifications now come grouped.</b> {Who} sends routine waits together in a summary and interrupts you only when
+        something is urgent, reminding you until you act. {night}
+        {" "}Alerts need this {machine()} on and awake; a closed lid means no alerts.
+      </span>
+    );
+  }
+  return (
+    <span>
+      <b>{Who} tells you when something needs you.</b> Urgent things come at once, the rest in a summary. {night} This {machine()} must be on and awake.
+    </span>
+  );
+}
+
+/**
+ * The one-time notice about alerts, once the board has something to tell about (`noticeDue` in helper/helper.ts).
  * Got it (or Settings) tells the board it was seen, on every screen.
  */
 export function HelperNotice({ status, onSettings, onSeen, inline }: { status: HelperStatus; onSettings: () => void; onSeen: () => void; inline?: boolean }) {
   return (
     <div className={`banner info helper-notice${inline ? " inline" : ""}`} role="status">
-      <span>
-        <b>Notifications now come grouped.</b> {alertsMateWords(status.by).Who} sends routine waits together in a summary and interrupts you only when
-        something is urgent, reminding you until you act. Your night is {status.night.start} to {status.night.end}.
-        {" "}Alerts need this {machine()} on and awake; a closed lid means no alerts.
-      </span>
+      <NoticeWords status={status} />
       <button className="btn small" onClick={() => { onSeen(); onSettings(); }}>Settings</button>
       <button className="btn small primary" onClick={onSeen}>Got it</button>
     </div>

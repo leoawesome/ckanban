@@ -37,9 +37,17 @@ export interface HelperStatus {
   today?: { checks: number; costUsd: number };
 }
 
+import { boardColumnOf } from "../board/columns";
 import { takeCardFromHash } from "../chat/sendCards";
 import { readFromHash, type Message } from "./helperText";
 export type { Message, MessageItem, MessageLevel, MessageSend } from "./helperText";
+
+/**
+ * Whether the one-time notice about alerts has something to be about: this board has a ticket that finished or needs the
+ * user. Unfinished tickets are always all loaded; Done comes a page at a time, so its unloaded ones count as a number.
+ */
+export const noticeDue = (tickets: Parameters<typeof boardColumnOf>[0][], doneUnseen: number): boolean =>
+  doneUnseen > 0 || tickets.some((t) => t.status === "done" || boardColumnOf(t) === "review");
 
 export interface FeedbackLine {
   id: string;

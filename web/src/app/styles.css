@@ -4008,8 +4008,9 @@ button.device-ticket { min-height: var(--sp-6); }
    when even it doesn't fit, its middle goes and its end and type stay ("a31de…46701.jpg"). */
 .cut-path { display: flex; flex: 0 1 auto; min-width: 0; }
 .cut-file { display: flex; flex: none; max-width: 100%; }
-.cut-stem { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cut-tail { flex: none; }
+/* pre: each part is a box of its own, and a space at a box's edge is dropped otherwise ("seating plan.csv"). */
+.cut-stem { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cut-tail { flex: none; white-space: pre; }
 .tool-row:not([open]) > summary > .tool-out { flex-basis: 100%; }
 .tool-row > summary::-webkit-details-marker { display: none; }
 .tool-row > summary::before { content: "▸ "; color: var(--muted); }

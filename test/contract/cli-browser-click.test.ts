@@ -75,10 +75,6 @@ describe.skipIf(!CHROME)("browser_click says when the click missed", () => {
       return (await answer).result.content.map((c: any) => c.text ?? "").join("\n");
     };
     expect(await call("browser_navigate", { url: `http://127.0.0.1:${site.port}/` })).toContain("Page: Click trial");
-    // In front, a click takes half a second; Chrome takes five seconds over the first mouse move in a background tab.
-    const port = readFileSync(join(dir, "DevToolsActivePort"), "utf8").split("\n")[0];
-    const tabs = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { id: string; title: string }[];
-    await fetch(`http://127.0.0.1:${port}/json/activate/${tabs.find((t) => t.title === "Click trial")!.id}`);
   });
 
   afterAll(async () => {
@@ -87,6 +83,23 @@ describe.skipIf(!CHROME)("browser_click says when the click missed", () => {
     await chrome?.exited;
     site?.stop(true);
     sb?.cleanup();
+  });
+
+  // A tab in the background draws no frames, and Chrome keeps the answer to a mouse move back for 5 seconds there.
+  test("a click in a background tab answers within 2 seconds", async () => {
+    expect(await call("browser_evaluate", { function: "() => document.visibilityState" })).toBe('"hidden"');
+    for (const doubleClick of [false, true]) {
+      const start = performance.now();
+      expect(await call("browser_click", { selector: "#plain", doubleClick })).toStartWith("Clicked.");
+      expect(performance.now() - start).toBeLessThan(2000);
+    }
+  });
+
+  test("a menu that opens on hover, at once or after 200 ms: the next click reaches its item", async () => {
+    for (const id of ["menu", "slow-menu"]) {
+      expect(await click({ selector: `#${id}` })).toEqual({ answer: "Clicked.", hits: [`${id} ${id}-box`] });
+      expect(await click({ selector: `#${id}-item` })).toEqual({ answer: "Clicked.", hits: [`${id}-item ${id}-list ${id}-box`] });
+    }
   });
 
   test("a hit is a plain Clicked.", async () => {

@@ -208,6 +208,22 @@ test("Done says 20+ today while every loaded card finished today and more pages 
   expect(document.querySelector(".col-done .tile-hint")?.textContent).toBe("20 today");
 });
 
+test("Done's count for today leaves out a ticket finished earlier and only changed today", () => {
+  localStorage.setItem("ckanban.collapsedColumns", "[]");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const now = new Date().toISOString();
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+  const done = (id: string, doneAt?: string | null, updatedAt = now) => ({ status: "done", order: 0, id, title: id, body: "", createdAt: yesterday, updatedAt, doneAt } as Ticket);
+  const hint = (tickets: Ticket[]) => {
+    flushSync(() => root!.render(createElement(Board, {
+      tickets, collapsed: new Set<Status>(), temporary: null, setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {}, onMove() {},
+    })));
+    return document.querySelector(".col-done .tile-hint")?.textContent;
+  };
+  expect(hint([done("today", now), done("edited", yesterday), done("no date"), done("old", null, yesterday)])).toBe("2 today");
+  expect(hint([done("edited", yesterday)])).toBe("Finished");
+});
+
 test("a search folds tiles with no match to their header and brings the first match into view, focus staying in the field", async () => {
   const field = document.body.appendChild(document.createElement("input"));
   field.focus();

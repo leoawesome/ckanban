@@ -818,8 +818,13 @@ impl BrowserMcp {
                 let p = self.point(a, &s.1).await?;
                 let (x, y) = (p.get("x").cloned().unwrap_or(Value::Null), p.get("y").cloned().unwrap_or(Value::Null));
                 let count = if truthy(a.get("doubleClick")) { 2 } else { 1 };
+                // A tab in the background draws no frames, and Chrome keeps the answer to a mouse move back for the next
+                // one (5 seconds at most). The press hands the move to the page first, so don't wait long for its answer.
+                let moved = cdp.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y }), Some(&s.1), ms(30_000));
+                if let Ok(r) = tokio::time::timeout(ms(50), moved).await {
+                    r.map_err(cdp_err)?;
+                }
                 for params in [
-                    json!({ "type": "mouseMoved", "x": x, "y": y }),
                     json!({ "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": count }),
                     json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": count }),
                 ] {

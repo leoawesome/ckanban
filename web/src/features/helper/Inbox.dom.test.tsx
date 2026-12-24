@@ -33,3 +33,22 @@ test("a Need me row's ⋯ offers Tracking only below the Snooze items, and it cl
     host.remove();
   }
 });
+
+test("the Inbox shows the notice about alerts only when the board says so", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const text = (notice: boolean) => {
+    act(() => root.render(createElement(InboxList, {
+      inboxState: "ready", retryInbox: () => {}, items: [], onPick: () => {}, onMarkDone: () => {}, onSnooze: () => {}, onSnoozeAll: () => {},
+      helper: { status: { on: true, by: { name: "claude", label: "claude" }, notice: true, line: "", night: { start: "23:00", end: "07:00" }, lines: {}, lineMsg: {} }, notice, onShouldHavePinged() {}, onNoticeSeen() {} },
+    } as any)));
+    return host.querySelector(".inbox-notice > span")?.textContent ?? null;
+  };
+  try {
+    expect(text(false)).toBeNull();
+    expect(text(true)).toStartWith("@claude tells you when something needs you. Urgent things come at once, the rest in a summary.");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

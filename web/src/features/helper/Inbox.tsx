@@ -14,11 +14,13 @@ import { MoreIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { isHeldLine, rowLine, type HelperStatus } from "./helper";
 import { alertsMateWords } from "./alertsMateText";
-import { HelperStatusLine } from "../chat/Messages";
+import { HelperStatusLine, NoticeWords } from "../chat/Messages";
 
 /** What the Inbox shows of the helper: its status line, the line per row, the one-time notice (Alerts is the bell). */
 export interface InboxHelper {
   status: HelperStatus | null;
+  /** The one-time notice is due (`noticeDue` in helper.ts). */
+  notice: boolean;
   onShouldHavePinged: (i: InboxItem) => void;
   onNoticeSeen: () => void;
 }
@@ -346,9 +348,9 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
           <div className={`inbox-menu${onPage ? " inbox-page-list" : ""}`} role="menu" aria-label="Tickets that need you" ref={menu} onKeyDown={onMenuKey}>
             {helper && !onPage && (
               <div className="inbox-helper">
-                {helper.status?.notice && (
+                {helper.status && helper.notice && (
                   <div className="inbox-notice small">
-                    <span>Notifications now come grouped: routine waits arrive together in a summary, urgent ones interrupt you.</span>
+                    <NoticeWords status={helper.status} />
                     <button className="btn small ghost" onClick={helper.onNoticeSeen}>Got it</button>
                   </div>
                 )}

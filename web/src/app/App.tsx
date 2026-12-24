@@ -111,7 +111,7 @@ import { runCounts } from "../features/board/boardStats";
 import { ParallelConfirm } from "../features/ticket/ParallelConfirm";
 import { AvatarEditorHost } from "../features/avatar/AvatarEditor";
 import { closeSteps, openDepth } from "../features/board/ticketHistory";
-import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
+import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, noticeDue, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
 import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
@@ -1211,9 +1211,12 @@ export function App() {
     if (board === slug || leaveSetup()) openInboxTicket(board, id);
   };
 
+  // The one-time notice about alerts waits for this board's first ticket that finished or needs the user (noticeDue).
+  const noticeShown = !!helper.status?.notice && ticketsLoaded && noticeDue(tickets, doneUnseen);
   // The helper's part of the Inbox (helper.ts): its status line, Should have pinged me.
   const inboxHelper: InboxHelper | undefined = helper.status ? {
     status: helper.status,
+    notice: noticeShown,
     onShouldHavePinged: (i) => void helperApi.shouldHavePinged(i.profile, i.id).then(
       () => toast("Thanks. I noted that you want to hear about these sooner.", { tone: "ok" }),
       (e) => toast((e as Error).message, { tone: "error" }),
@@ -1532,7 +1535,7 @@ export function App() {
           takeExtra={takeExtra} close={closeTicket} />
       )}
 
-      {helper.status?.notice && !msgRoute && (
+      {helper.status && noticeShown && !msgRoute && (
         <HelperNotice status={helper.status} onSettings={() => setNotifications(true)}
           onSeen={() => void helperApi.noticeSeen().then(setHelperStatus, () => {})} />
       )}
