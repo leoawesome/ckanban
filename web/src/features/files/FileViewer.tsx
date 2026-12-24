@@ -168,8 +168,8 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
         {kind === "html" && text !== null && (
           <button className="link-btn small" onClick={() => openInTab(name, text)}>Open in new tab</button>
         )}
-        {/* On a phone Copy is in Share; a file without Share keeps it. */}
-        {text !== null && !(phone && shared) && (
+        {/* On a phone Copy is in Share; a file without Share keeps it. A PDF's text is raw data, no use pasted. */}
+        {text !== null && kind !== "pdf" && !(phone && shared) && (
           <button className="btn small" onClick={() => void copy(text).then((ok) => { setCopied(ok); setTimeout(() => setCopied(false), 1500); })}>
             {copied ? <><CheckIcon size={12} /> Copied</> : <><CopyIcon size={12} /> Copy</>}
           </button>

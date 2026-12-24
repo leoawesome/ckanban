@@ -110,6 +110,14 @@ export function startKeepsText(s: ProposalState): boolean {
   return s.kind === "written" || s.kind === "applied" || (s.kind === "pending" && (s.why === "edited" || s.why === "changed" || s.why === "undone" || s.why === "restored"));
 }
 
+/**
+ * An earlier plan shows as one line once a newer card stands below it. Not when the ticket still says its description
+ * (saysText: the newer card changed only the title or the family, so this text is still the plan), and not a follow-up card.
+ */
+export function foldsEarlier(c: { state: ProposalState; newest: boolean; followUp: boolean; saysText: boolean }): boolean {
+  return c.state.kind === "pending" && !c.newest && !c.followUp && !c.saysText;
+}
+
 /** ⌘⇧Enter acts on the newest card only: when it is unwritten, or written and the ticket can start. */
 export function keyActsOnNewest(s: ProposalState | undefined, canStart: boolean): boolean {
   return s?.kind === "pending" || (s?.kind === "written" && canStart);

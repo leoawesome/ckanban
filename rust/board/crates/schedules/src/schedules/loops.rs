@@ -36,6 +36,10 @@ const FAILING_COUNT: u64 = 3;
 const FAILING_MS: f64 = 30.0 * 60_000.0;
 /// A check this much later than planned: the computer slept or the board was off in between.
 const LATE_MS: f64 = 10.0 * 60_000.0;
+/// An automation that can't check at all counts as failed this often (the third time is after `FAILING_MS`).
+const STOPPED_EVERY_MS: f64 = 15.0 * 60_000.0;
+/// And not sooner than this after a check that ran.
+const STOPPED_AFTER_CHECK_MS: f64 = 10.0 * 60_000.0;
 const COLUMNS: [&str; 3] = ["backlog", "planning", "ready"];
 pub const DEFAULT_INSTRUCTIONS: &str = "Look at this item from {{service}} and do what it needs.\n\nLink: {{link}}";
 
@@ -79,6 +83,31 @@ fn check_failed_again(prev: Option<&Value>, now: f64, planned: f64) -> (Value, b
     };
     let tell = !told && count >= FAILING_COUNT && now - since >= FAILING_MS;
     (json!({ "count": count, "since": ckanban_core::time::iso(since), "told": told || tell }), tell)
+}
+
+/// The same for an automation that is due but can't check at all (a connection is signed out, its script changed).
+/// The board looks every minute and nothing is written down about a look, so `since` and `count` say when the next one
+/// counts. None: not yet, or the user was told already.
+fn stopped_again(prev: Option<&Value>, now: f64, last_checked: Option<f64>, planned: f64) -> Option<(Value, bool)> {
+    let get = |k: &str| prev.and_then(|p| p.get(k));
+    if get("told") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let count = get("count").and_then(Value::as_u64).unwrap_or(0);
+    let Some(since) = get("since").and_then(Value::as_str).map(iso_ms).filter(|s| s.is_finite() && *s <= now && count > 0) else {
+        return Some(check_failed_again(None, now, now));
+    };
+    // More failures than this in the first half hour: the next one is what makes the half hour full.
+    let steps = count.min(FAILING_COUNT - 1) as f64 * STOPPED_EVERY_MS;
+    let next = (since + steps).max(last_checked.map_or(0.0, |t| t + STOPPED_AFTER_CHECK_MS));
+    if now < next {
+        return None;
+    }
+    // Never checked: `planned` is just now, which would hide that the computer slept.
+    let planned = if last_checked.is_some() { planned.max(next) } else { next };
+    // Moved up when this one came later than `next`, so the one after it is a full step away again.
+    let since = since.max(now - steps);
+    Some(check_failed_again(Some(&json!({ "count": count, "since": ckanban_core::time::iso(since), "told": false })), now, planned))
 }
 
 /// What went wrong in a check.
@@ -625,19 +654,34 @@ impl Schedules {
             }
         }
         let vstate = st(&v, "state");
-        if vstate == "unsupported" || vstate == "needs_connection" {
+        if vstate == "unsupported" {
             return Ok(());
         }
-        if vstate == "script_changed" {
+        let name = st(&lp, "name").to_string();
+        let every_ms = lp.get("everyMinutes").and_then(Value::as_f64).unwrap_or(DEFAULT_EVERY) * 60_000.0;
+        let at = |v: Option<&Value>| v.and_then(Value::as_str).map(iso_ms).filter(|t| t.is_finite());
+        let last_checked = at(lp.get("lastCheckedAt"));
+        let planned = last_checked.map_or(now, |t| t + every_ms).max(at(state.get("backoffUntil")).unwrap_or(0.0));
+        if vstate == "needs_connection" || vstate == "script_changed" {
             let first = v.get("problems").and_then(|p| p.get(0)).cloned().unwrap_or(Value::Null);
-            if lp.get("lastError") != Some(&first) {
+            if vstate == "script_changed" && lp.get("lastError") != Some(&first) {
                 self.save_check(slug, id, obj(json!({ "lastError": first })), Map::new());
+            }
+            // Counted without `fail_with`: nothing was checked, so `lastCheckedAt` stays, and no wait is set, so it goes
+            // on at once when the user has put it right.
+            if let Some((fails, tell)) = stopped_again(state.get("checkFails"), now, last_checked, planned) {
+                let count = fails["count"].as_u64().unwrap_or(0);
+                let mut stt = state;
+                stt.insert("checkFails".into(), fails);
+                // Told only when that is saved: else it would be told again at every look.
+                self.files.save_loop_state(slug, id, &stt)?;
+                if tell {
+                    self.tell_loop(slug, id, &name, LoopNews::Failing { count, error: self.d.passes.mask(first.as_str().unwrap_or("")) });
+                }
             }
             return Ok(());
         }
         let failures = state.get("failures").and_then(Value::as_f64).unwrap_or(0.0);
-        let name = st(&lp, "name").to_string();
-        let every_ms = lp.get("everyMinutes").and_then(Value::as_f64).unwrap_or(DEFAULT_EVERY) * 60_000.0;
         let fail_with = |message: &str, wait_ms: f64, broke: Broke| {
             // Masked here, before it is saved, shown or sent: a service's refusal can hold the key it refused.
             let message = self.d.passes.mask(message);
@@ -649,8 +693,6 @@ impl Schedules {
                 // A service that asks to slow down is no fault: it neither counts nor ends a row of failures.
                 Broke::Check if wait_ms > 0.0 => {}
                 Broke::Check => {
-                    let at = |v: Option<&Value>| v.and_then(Value::as_str).map(iso_ms).filter(|t| t.is_finite());
-                    let planned = at(lp.get("lastCheckedAt")).map_or(now, |t| t + every_ms).max(at(state.get("backoffUntil")).unwrap_or(0.0));
                     let (fails, tell) = check_failed_again(state.get("checkFails"), now, planned);
                     if tell {
                         news.push(LoopNews::Failing { count: fails["count"].as_u64().unwrap_or(0), error: message.clone() });
@@ -942,6 +984,55 @@ mod tests {
         assert_eq!(told_at(&[0.0, 60.0, 120.0, 180.0, 240.0], 15.0), [0.0; 0]);
         // Told already: a sleep in between doesn't tell it again.
         assert_eq!(told_at(&[0.0, 15.0, 30.0, 300.0, 315.0, 330.0], 15.0), [30.0]);
+    }
+
+    /// An automation that can't check, looked at in these minutes: when it counted, and when the user was told.
+    /// `row`: the failed checks before (count, minute of the first, of the last), checked every `every` minutes.
+    fn stopped_at(row: Option<(u64, f64, f64)>, every: f64, looks: impl IntoIterator<Item = f64>) -> (Vec<f64>, Vec<f64>) {
+        let start = iso_ms("2026-12-19T21:50:00.000Z");
+        let mut fails = row.map(|(n, since, _)| json!({ "count": n, "since": ckanban_core::time::iso(start + since * MIN), "told": false }));
+        let checked = row.map(|r| start + r.2 * MIN);
+        let (mut counted, mut told) = (Vec::new(), Vec::new());
+        for m in looks {
+            let now = start + m * MIN;
+            if let Some((next, tell)) = stopped_again(fails.as_ref(), now, checked, checked.map_or(now, |c| c + every * MIN)) {
+                counted.push(m);
+                if tell {
+                    told.push(m);
+                }
+                fails = Some(next);
+            }
+        }
+        (counted, told)
+    }
+
+    fn minutes(from: u32, to: u32) -> impl Iterator<Item = f64> {
+        (from..=to).map(f64::from)
+    }
+
+    #[test]
+    fn an_automation_that_cannot_check_is_told_once_after_half_an_hour() {
+        assert_eq!(stopped_at(None, 5.0, minutes(0, 300)), (vec![0.0, 15.0, 30.0], vec![30.0]));
+        // Looks that come a little late keep their distance.
+        assert_eq!(stopped_at(None, 5.0, [0.0, 17.0, 18.0, 30.0, 31.0, 32.0, 33.0]), (vec![0.0, 17.0, 32.0], vec![32.0]));
+    }
+
+    #[test]
+    fn an_automation_that_cannot_check_goes_on_from_the_checks_that_failed() {
+        // One refusal, then due again after its usual time.
+        assert_eq!(stopped_at(Some((1, 0.0, 0.0)), 5.0, minutes(5, 100)), (vec![15.0, 30.0], vec![30.0]));
+        assert_eq!(stopped_at(Some((1, 0.0, 0.0)), 60.0, minutes(60, 200)), (vec![60.0, 75.0], vec![75.0]));
+        // Many quick failures: at the half hour, but not right after the last one.
+        assert_eq!(stopped_at(Some((4, 0.0, 14.0)), 1.0, minutes(15, 100)), (vec![30.0], vec![30.0]));
+        assert_eq!(stopped_at(Some((4, 0.0, 25.0)), 1.0, minutes(26, 100)), (vec![35.0], vec![35.0]));
+    }
+
+    #[test]
+    fn a_sleep_starts_the_count_of_an_automation_that_cannot_check_again() {
+        let looks = minutes(0, 20).chain(minutes(600, 700));
+        assert_eq!(stopped_at(None, 5.0, looks), (vec![0.0, 15.0, 600.0, 615.0, 630.0], vec![630.0]));
+        // Two failures from before the sleep don't count for what is found after it.
+        assert_eq!(stopped_at(Some((2, 0.0, 5.0)), 5.0, minutes(600, 700)), (vec![600.0, 615.0, 630.0], vec![630.0]));
     }
 
     #[test]

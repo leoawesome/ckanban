@@ -19,7 +19,7 @@ mock.module("../../lib/api", () => ({
     ...actual.api, openFile,
     ticketFile: async (_slug: string, _id: string, path: string) => path.startsWith("/out/")
       ? { path: path.slice("/out/sample/outputs/".length), root: "outputs", dir: "/out/sample/outputs", size: 9, tooLarge: path.endsWith("big.html"), content: path.endsWith("big.html") ? null : "words" }
-      : path === "src/a.html" ? { path, root: "project", dir: "/p", size: 9, tooLarge: false, content: "words" }
+      : path === "src/a.html" || path === "src/prices.pdf" ? { path, root: "project", dir: "/p", size: 9, tooLarge: false, content: "words" }
       : ({ path, root: "project", size: 9000000, tooLarge: path === "large.txt", content: null }),
     outputText: async (_slug: string, _id: string, name: string) => `whole ${name}`,
   },
@@ -111,6 +111,11 @@ test("a file of Outputs has Back to the chat, Share and a page's new tab; Copy s
     expect(await show("/out/sample/outputs/sub/page.html", 390)).toEqual(["Chat", "Open in new tab", "Share"]);
     expect(await show("/out/sample/outputs/notes.md", 390)).toEqual(["Chat", "Share"]);
     expect(await show("src/a.html", 390)).toEqual(["Chat", "Open in new tab", "Copy"]);
+    // A PDF's text is raw data: no Copy, with or without Share, at any width.
+    expect(await show("/out/sample/outputs/prices.pdf", 1200)).toEqual(["Chat", "Share"]);
+    expect(await show("/out/sample/outputs/prices.pdf", 390)).toEqual(["Chat", "Share"]);
+    expect(await show("src/prices.pdf", 1200)).toEqual(["Chat"]);
+    expect(await show("src/prices.pdf", 390)).toEqual(["Chat"]);
     // Bigger than what a project file may be: whole, as the Outputs tab shows it.
     await show("/out/sample/outputs/big.html", 1200);
     expect(document.querySelector("iframe")!.getAttribute("srcdoc")).toContain("whole big.html");

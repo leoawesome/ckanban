@@ -43,10 +43,15 @@ function ProposalBody({ text }: { text: string }) {
  * Claude's proposed title/description. In Backlog and Planning the server already wrote it into the ticket ("Ticket
  * updated", with Undo here); otherwise, or when it was skipped (a hand edit, a family move), "Update ticket" writes it.
  * Start work moves the ticket to Ready (writing the text first when it isn't yet), shown in the In Progress column.
+ * A plan that a newer one replaced folds to one line; once opened it stays open while the chat is.
  */
-export function ProposalCard({ proposal, state, onUpdate, onStart, onUndo, onRestore, keyHint, followUp, family }: {
+export function ProposalCard({ proposal, state, earlier, folded, onUpdate, onStart, onUndo, onRestore, keyHint, followUp, family }: {
   proposal: Proposal;
   state: ProposalState;
+  /** A newer card stands below: "Update ticket" is a plain button here. */
+  earlier?: boolean;
+  /** Shows as one line until "Show this one" (foldsEarlier in proposalState.ts). */
+  folded?: boolean;
   /** "Update ticket": writes the card's text into the ticket. */
   onUpdate: () => Promise<void>;
   /** Set on the newest card when the ticket can start from here (Backlog/Planning, Claude idle). */
@@ -64,6 +69,21 @@ export function ProposalCard({ proposal, state, onUpdate, onStart, onUndo, onRes
   family?: string;
 }) {
   const [busy, setBusy] = useState<Busy>(null);
+  const [shown, setShown] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  // The line and its button are gone: the keyboard goes along to the card.
+  useLayoutEffect(() => { if (shown) card.current?.focus({ preventScroll: true }); }, [shown]);
+  const line = !!folded && !shown;
+  // Folding (or opening again) above what the user reads: Safari doesn't hold the place by itself, the other browsers do.
+  const wasLine = useRef(line);
+  const heightBefore = wasLine.current !== line ? card.current?.offsetHeight ?? 0 : 0;
+  useLayoutEffect(() => {
+    if (wasLine.current === line) return;
+    wasLine.current = line;
+    const el = card.current, log = el?.closest<HTMLElement>(".chat-log");
+    if (!el || !log || !heightBefore || CSS.supports("overflow-anchor", "auto")) return;
+    if (el.getBoundingClientRect().top < log.getBoundingClientRect().top) log.scrollTop += el.offsetHeight - heightBefore;
+  });
   const run = (kind: NonNullable<Busy>, fn: () => Promise<void>) => async () => {
     setBusy(kind);
     try { await fn(); } finally { setBusy(null); }
@@ -71,10 +91,17 @@ export function ProposalCard({ proposal, state, onUpdate, onStart, onUndo, onRes
   const hint = keyHint ? `${MOD}⇧Enter` : null;
   const pending = state.kind === "pending";
   if (followUp && pending) return <FollowUpCard {...{ proposal, followUp, busy, run, onApply: onUpdate, keyHint, hint }} />;
+  if (line) {
+    return (
+      <div ref={card} className="earlier-plan">
+        <span className="earlier-plan-tag">Earlier plan.</span> A newer plan is below. <button className="link-btn" onClick={() => setShown(true)}>Show this one</button>
+      </div>
+    );
+  }
   const done = state.kind !== "pending";
   const tag = state.kind === "started" ? startedTag(state.stage) : done ? "Ticket updated" : "Proposed ticket";
   return (
-    <div className={`proposal ticket-proposal ${done ? "applied" : ""}`}>
+    <div ref={card} tabIndex={shown ? -1 : undefined} className={`proposal ticket-proposal ${done ? "applied" : ""}`}>
       <div className="proposal-head">
         <span className={done ? "badge ok" : "proposal-tag"}>{tag}</span>
       </div>
@@ -88,7 +115,7 @@ export function ProposalCard({ proposal, state, onUpdate, onStart, onUndo, onRes
           </button>
         )}
         {pending && (
-          <button className={`btn small ${onStart ? "" : "primary"}`} disabled={!!busy} title={!onStart && hint ? `Update ticket (${hint})` : undefined}
+          <button className={`btn small ${onStart || earlier ? "" : "primary"}`} disabled={!!busy} title={!onStart && hint ? `Update ticket (${hint})` : undefined}
             onClick={run("apply", onUpdate)}>
             {busy === "apply" ? "Updating…" : "Update ticket"}{!onStart && keyHint && <KeyHint keys="⌘⇧↵" />}
           </button>

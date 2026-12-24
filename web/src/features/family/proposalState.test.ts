@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cardOffersStart, keyActsOnNewest, offersRestore, proposalNote, proposalState, startKeepsText, startedTag } from "./proposalState";
+import { cardOffersStart, foldsEarlier, keyActsOnNewest, offersRestore, proposalNote, proposalState, startKeepsText, startedTag } from "./proposalState";
 
 const base = { uuid: "u1", applied: false, started: false, family: false };
 
@@ -54,6 +54,16 @@ describe("proposal card state", () => {
     const back = proposalState({ ...base, cardWrite: { undone: "u1", restored: true } });
     expect(back).toEqual({ kind: "pending", why: "restored" });
     expect(startKeepsText(back)).toBe(true);
+  });
+
+  test("an earlier plan folds only when a newer one stands below, it isn't in the ticket, and it is no follow-up", () => {
+    const c = { state: { kind: "pending", why: null } as const, newest: false, followUp: false, saysText: false };
+    expect(foldsEarlier(c)).toBe(true);
+    for (const why of ["edited", "changed", "family", "undone", "restored"] as const) expect(foldsEarlier({ ...c, state: { kind: "pending", why } })).toBe(true);
+    expect(foldsEarlier({ ...c, newest: true })).toBe(false);
+    expect(foldsEarlier({ ...c, followUp: true })).toBe(false);
+    expect(foldsEarlier({ ...c, saysText: true })).toBe(false);
+    for (const state of [{ kind: "written" }, { kind: "applied" }, { kind: "started", stage: "working" }] as const) expect(foldsEarlier({ ...c, state })).toBe(false);
   });
 
   test("started wins", () => {

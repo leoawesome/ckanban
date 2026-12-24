@@ -13,7 +13,7 @@
     "checkFails": {
       "type": ["object", "null"],
       "additionalProperties": true,
-      "description": "The check itself failing in a row (not a service's slow down): how often, since when, and whether the user was told. Null or missing: it works.",
+      "description": "The check itself failing in a row, or not running at all since a connection is signed out or removed or the script was changed (not a service's slow down): how often, since when (moved up when a count came late), and whether the user was told. Null or missing: it works.",
       "properties": { "count": { "type": "integer" }, "since": { "type": "string", "format": "date-time" }, "told": { "type": "boolean" } }
     },
     "ticketAlertAt": { "type": ["string", "null"], "format": "date-time", "description": "When the user was alerted that a ticket could not be made. Null or missing: no such alert since a ticket was made or the automation was saved." },

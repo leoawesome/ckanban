@@ -1,6 +1,6 @@
 // Outside-in contract: the user hears when an automation breaks. It found something but its ticket could not be made:
 // one urgent alert at once. Its check itself keeps failing: one ordinary notice after 3 failures in a row over at least
-// 30 minutes. The last failure stays readable after a good check, and no saved key is ever in what is kept or sent.
+// 30 minutes; the same when it can't check at all (signed out, script changed). The last failure stays readable after a good check, and no saved key is ever in what is kept or sent.
 // See contracts/api.md (Automations, Alerts) and data-files.md.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -221,4 +221,155 @@ test("a script that prints a refusal instead of JSON: no part of the key in the 
   await until(() => toldBy(id).length === 1, 5_000, "the notice");
   expect(toldBy(id)[0].text).toContain("the key ***");
   for (const f of [file(id, ".json"), file(id, ".state.json"), join(d.home, "messages.json")]) expect(readFileSync(f, "utf8")).not.toContain("made-up-key");
+}, 60_000);
+
+// ---- An automation that can't check at all: its connection is signed out or removed, or its script was changed ----
+
+const passesFile = (x: Daemon) => join(x.home, "automation-passes.json");
+/** What a refused sign-in leaves (`mark_needs_reconnect`), and what signing in again puts back. */
+const passStatus = (x: Daemon, passId: string, status: string) => {
+  const f = JSON.parse(readFileSync(passesFile(x), "utf8"));
+  f.passes.find((p: any) => p.id === passId).status = status;
+  writeFileSync(passesFile(x), `${JSON.stringify(f, null, 2)}\n`);
+};
+const readState = (id: string) => JSON.parse(readFileSync(file(id, ".state.json"), "utf8"));
+const readLoop = (id: string) => JSON.parse(readFileSync(file(id, ".json"), "utf8"));
+/** As if these minutes had passed. */
+const pass = (id: string, minutes: number) => {
+  const back = (t: string | null | undefined) => t && new Date(Date.parse(t) - minutes * 60_000).toISOString();
+  const [l, s] = [readLoop(id), readState(id)];
+  l.lastCheckedAt = back(l.lastCheckedAt);
+  s.backoffUntil = back(s.backoffUntil) ?? null;
+  if (s.checkFails) s.checkFails.since = back(s.checkFails.since);
+  writeFileSync(file(id, ".json"), JSON.stringify(l));
+  writeFileSync(file(id, ".state.json"), JSON.stringify(s));
+};
+const connection = async (name: string) => {
+  const p = await asUser("POST", "/api/passes", { kind: "key", name, envName: `${name.toUpperCase().replaceAll(" ", "_")}_KEY`, secret: `made-up-${name}-12345678` });
+  expect(p.status).toBe(201);
+  return p.data.id as string;
+};
+/** Stopped since now: silent for 30 minutes however often the board looks, then one notice, and never a second. */
+async function toldOnce(id: string, error: string) {
+  const [l, s] = [readLoop(id), readState(id)];
+  for (const minutes of [0, 15, 14]) {
+    pass(id, minutes);
+    for (let i = 0; i < 4; i++) await check(id);
+  }
+  await settle();
+  expect(toldBy(id)).toHaveLength(0);
+  pass(id, 1);
+  await check(id);
+  await until(() => toldBy(id).length === 1, 5_000, "the notice");
+  for (const minutes of [10, 15, 600]) {
+    pass(id, minutes);
+    await check(id);
+  }
+  await settle();
+  expect(toldBy(id)).toHaveLength(1);
+  expect(toldBy(id)[0]).toMatchObject({ level: "message", automation: { board: SLUG, loopId: id } });
+  expect(toldBy(id)[0].text).toEndWith(`Its last 3 checks failed. The last error: ${error}`);
+  // Nothing was checked: no new "checked" time, no wait and no found items.
+  const after = readLoop(id);
+  expect(Date.parse(l.lastCheckedAt) - Date.parse(after.lastCheckedAt)).toBe(655 * 60_000);
+  expect(after.lastFailure).toEqual(l.lastFailure);
+  const { checkFails: _, ...rest } = readState(id);
+  const { checkFails: __, ...before } = s;
+  expect(rest).toEqual(before);
+}
+
+test("a signed-out connection: one notice after 30 minutes, never a second", async () => {
+  const key = await connection("Shop mail");
+  const id = await automation("Mail", { passes: [key] });
+  passStatus(d, key, "needs_reconnect");
+  expect((await view(id)).state).toBe("needs_connection");
+  await toldOnce(id, "Shop mail needs to be connected again (Connections).");
+  // Signed in again: a good check ends the row, so the next sign-out is told anew.
+  passStatus(d, key, "connected");
+  expect(await check(id)).toMatchObject({ state: "ok", lastError: null });
+  expect(readState(id).checkFails).toBeNull();
+}, 60_000);
+
+test("a removed connection is told the same way", async () => {
+  const key = await connection("Old desk");
+  const id = await automation("Desk", { passes: [key] });
+  const f = JSON.parse(readFileSync(passesFile(d), "utf8"));
+  writeFileSync(passesFile(d), `${JSON.stringify({ ...f, passes: f.passes.filter((p: any) => p.id !== key) }, null, 2)}\n`);
+  await toldOnce(id, "One of its connections was removed. Pick it again or connect it in Connections.");
+}, 60_000);
+
+test("a script changed outside the board is told the same way", async () => {
+  const id = await automation("Stock");
+  writeFileSync(file(id, ".sh"), "#!/bin/bash\necho changed\n");
+  await toldOnce(id, "Script changed, review it: it doesn't run until you save it again.");
+}, 60_000);
+
+test("signed in again within 30 minutes: nobody is told; paused or not supported: silent", async () => {
+  const key = await connection("Short one");
+  const id = await automation("Short", { passes: [key] });
+  passStatus(d, key, "needs_reconnect");
+  await check(id);
+  pass(id, 15);
+  await check(id);
+  expect(readState(id).checkFails).toMatchObject({ count: 2, told: false });
+  passStatus(d, key, "connected");
+  pass(id, 14);
+  await check(id);
+  expect(readState(id).checkFails).toBeNull();
+  await settle();
+  expect(toldBy(id)).toHaveLength(0);
+
+  expect((await asUser("PATCH", `${P}/loops/${id}`, { enabled: false })).status).toBe(200);
+  passStatus(d, key, "needs_reconnect");
+  await check(id);
+  expect(readState(id).checkFails ?? null).toBeNull();
+  const newer = await automation("From a newer one");
+  writeFileSync(file(newer, ".json"), JSON.stringify({ ...readLoop(newer), version: 99 }));
+  await check(newer);
+  expect(readState(newer).checkFails ?? null).toBeNull();
+}, 60_000);
+
+test("a real refusal counts as the first of the three", async () => {
+  const key = await connection("Refuses");
+  const id = await automation("Refusing", { passes: [key], everyMinutes: 15, script: "[ -f refuse ] && exit 1\ntrue\n" });
+  writeFileSync(join(d.project, "refuse"), "");
+  await check(id);
+  expect(readState(id).checkFails).toMatchObject({ count: 1 });
+  passStatus(d, key, "needs_reconnect");
+  for (let i = 0; i < 3; i++) await check(id);
+  expect(readState(id).checkFails.count).toBe(1);
+  pass(id, 15);
+  await check(id);
+  pass(id, 15);
+  await check(id);
+  await until(() => toldBy(id).length === 1, 5_000, "the notice");
+  expect(toldBy(id)[0].text).toContain("Its last 3 checks failed. The last error: Refuses needs to be connected again (Connections).");
+}, 60_000);
+
+test("the board's own timer: it counts by itself, and the check after signing in isn't delayed", async () => {
+  const x = await startDaemon({ before: ({ home }) => writeRemoteJson(home, true), env: { CKANBAN_TICK_MS: "200" } });
+  try {
+    expect((await x.api("POST", "/api/profiles", { name: "Auto", path: x.project })).status).toBe(201);
+    const p = await phone(x, "POST", "/api/passes", { kind: "key", name: "Clock", envName: "CLOCK_KEY", secret: "made-up-clock-1234" });
+    const made = await phone(x, "POST", `${P}/loops`, { name: "Clock", script: SCRIPT.replace("cat items.jsonl", "true"), everyMinutes: 60, passes: [p.data.id] });
+    const id = made.data.id;
+    const at = (ext: string) => join(x.home, "profiles", SLUG, "loops", `${id}${ext}`);
+    const read = (ext: string) => JSON.parse(readFileSync(at(ext), "utf8"));
+    await until(() => read(".json").lastCheckedAt, 20_000, "the first check");
+    passStatus(x, p.data.id, "needs_reconnect");
+    // Not due yet: the timer doesn't count.
+    await Bun.sleep(1_000);
+    expect(read(".state.json").checkFails ?? null).toBeNull();
+    const old = new Date(Date.now() - 61 * 60_000).toISOString();
+    writeFileSync(at(".json"), JSON.stringify({ ...read(".json"), lastCheckedAt: old }));
+    await until(() => read(".state.json").checkFails?.count === 1, 10_000, "the count");
+    await Bun.sleep(1_000);
+    expect(read(".state.json").checkFails.count).toBe(1);
+    expect(read(".json").lastCheckedAt).toBe(old);
+    passStatus(x, p.data.id, "connected");
+    await until(() => read(".json").lastCheckedAt !== old, 5_000, "the check right after signing in");
+    expect(read(".state.json").checkFails).toBeNull();
+  } finally {
+    await x.stop();
+  }
 }, 60_000);

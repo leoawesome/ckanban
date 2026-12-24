@@ -752,7 +752,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   const {
     answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate,
-    familyNote, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
+    familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
     restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo,
   } = useChatForms({
     entries, onError, onOpenTicket, onPendingProposal, pending, running, slug, ticket, tickets,
@@ -976,6 +976,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               )}
               {e.proposal && (
                 <ProposalCard proposal={e.proposal} state={stateOf(e.uuid, e.proposal)}
+                  earlier={e.uuid !== newestProposal} folded={foldedPlan(e.uuid, e.proposal)}
                   onUpdate={() => applyProposal(e.proposal!, { uuid: e.uuid })}
                   onStart={canStart && e.uuid === newestProposal ? () => applyProposal(e.proposal!, { uuid: e.uuid, start: true }) : undefined}
                   onUndo={canUndo ? () => undoProposal(e.uuid) : undefined} onRestore={restoreOf(e.uuid)}

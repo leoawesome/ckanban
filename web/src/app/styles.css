@@ -1718,6 +1718,11 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
   .ticket-proposal .proposal-actions .btn, .ticket-proposal .proposal-undo { min-height: var(--tap); padding: 0 var(--sp-5); font-size: var(--fs-sm); }
   .ticket-proposal .proposal-undo { padding: 0 var(--sp-2); }
 }
+/* An earlier plan with a newer one below: one quiet line, its link a full tap target. */
+.earlier-plan { padding-left: var(--sp-4); border-left: 2px solid var(--border-strong); font-size: var(--fs-xs); color: var(--muted); }
+.earlier-plan-tag { font-weight: 600; }
+.earlier-plan .link-btn { display: inline-flex; align-items: center; min-height: var(--tap-desk); padding: 0 var(--sp-1); font-size: inherit; }
+@media (pointer: coarse), (max-width: 720px) { .earlier-plan .link-btn { min-height: var(--tap); } }
 /* propose_delete: the user confirms deleting tickets */
 .delete-card { border-color: var(--err); }
 .delete-card .proposal-tag { color: var(--err); display: inline-flex; align-items: center; gap: var(--sp-2); }

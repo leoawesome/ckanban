@@ -148,6 +148,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
   const [panelError, setPanelError] = useState<string | null>(null);
   const onError = (msg: string) => setPanelError(msg);
+  // Once the ticket starts, "Still in Planning" and the like are over. At no other change: a run that ends by itself
+  // would take away an error he hasn't read.
+  const statusWas = useRef(ticket.status);
+  useEffect(() => {
+    const was = statusWas.current;
+    statusWas.current = ticket.status;
+    if ((was === "backlog" || was === "planning") && (ticket.status === "ready" || ticket.status === "in_progress")) setPanelError(null);
+  }, [ticket.status]);
   const slug = profile.slug;
   const children = tickets.filter((t) => t.parentId === ticket.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const branchedFrom = ticket.branchedFrom ? tickets.find((t) => t.id === ticket.branchedFrom) : undefined;

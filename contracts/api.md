@@ -1422,7 +1422,10 @@ teammate first failed): an urgent alert at once, and no second one until the cas
 through (at least one new one became a ticket or was skipped, none is left for the next check) or the automation is
 saved. That also ends the alert, as deleting it does. The check itself fails: one ordinary message (off with the "failed"
 alerts) after 3 failures in a row over at least 30 minutes, once until a good check or a save. A service's "slow down"
-doesn't count, and a check over 10 minutes later than planned (the computer slept) starts the count again.
+doesn't count, and a check over 10 minutes later than planned (the computer slept) starts the count again. A switched-on
+automation in state `needs_connection` or `script_changed` doesn't check, but once due it counts as a failure too (every
+15 minutes, not within 10 minutes of a real check), with `problems[0]` as the error: the same one message after 30
+minutes. `lastCheckedAt`, `lastFailure` and `backoffUntil` stay as they were, so it goes on at once when put right.
 
 ## Jobs (one-time)
 

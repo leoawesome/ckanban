@@ -12,7 +12,7 @@ import { toast } from "../../components/toast";
 import { laterCounts } from "./chatMemo";
 import { freshDefault, proposalPatch } from "../family/freshChat";
 import { applySteps, familyBack } from "./applySteps";
-import { cardOffersStart, keyActsOnNewest, offersRestore, proposalState, startKeepsText } from "../family/proposalState";
+import { cardOffersStart, foldsEarlier, keyActsOnNewest, offersRestore, proposalState, startKeepsText } from "../family/proposalState";
 
 /**
  * What the chat's newest proposal card offers the ticket panel. apply: ⌘⇧Enter writes it (and starts when it can).
@@ -139,6 +139,10 @@ export function useChatForms({
     proposalState({ uuid, applied: isApplied(p), appliedText: isAppliedText(p), started: startedProposals.has(uuid), family: !!familyNote(p), cardWrite: ticket.cardWrite,
       status: ticket.status, newest: uuid === newestUuid });
 
+  /** The card of an earlier plan, with a newer one below: whether it shows as one line. */
+  const foldedPlan = (uuid: string, p: Proposal) => foldsEarlier({ state: stateOf(uuid, p), newest: uuid === newestUuid,
+    followUp: !!followUpOf(p), saysText: !!p.description && p.description.trim() === ticket.body.trim() });
+
   // Teammate cards: the board's teammates tell a new one from a change; reloaded after each save.
   const [presetsVersion, setPresetsVersion] = useState(0);
   const presets = usePresets(slug, presetsVersion);
@@ -208,5 +212,5 @@ export function useChatForms({
     } : null);
   }, [pendingProposal?.uuid, offersStart, startKeeps]);
   useEffect(() => () => onPendingProposal?.(null), []);
-  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, familyNote, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
+  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
 }
