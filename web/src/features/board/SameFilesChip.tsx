@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Ticket } from "../../lib/api";
+import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 import { columnName, moreFilesText, sameFilesChipText, sameFilesHint, sameFilesOthers, sameFilesTitle, sameFilesWhy } from "./sameFiles";
@@ -69,7 +70,7 @@ export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
   const openOther = (id: string) => (e: React.MouseEvent) => {
     e.stopPropagation();
     close();
-    onOpenTicket?.(id);
+    afterBackSteps(() => onOpenTicket?.(id));
   };
   return (
     <>

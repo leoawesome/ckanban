@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, symlinkSync, lstatSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-function install(mode: string, os = "Darwin", port = "7790", menu = "") {
+function install(mode: string, os = "Darwin", port = "7790", menu = "", more: { root?: boolean; ssh?: boolean; noService?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), "website-install-"));
   const board = "http://localhost:" + port;
   function stub(name: string, body: string) {
@@ -12,11 +12,12 @@ function install(mode: string, os = "Darwin", port = "7790", menu = "") {
   try {
     stub("uname", 'if [ "$1" = -s ]; then echo "$OS"; else echo arm64; fi');
     stub("sleep", "exit 0");
+    stub("id", more.root ? "echo 0" : "echo 501");
     // The real xattr removing com.apple.quarantine sets off the Mac's security alerts, so it is never run here. Its
     // calls go to a file of their own: the tests compare `events` exactly.
     stub("xattr", 'echo "$*" >> "$HOME/xattr-calls"');
     writeFileSync(join(home, "xattr-calls"), "");
-    stub("asset", 'if [ "$1" = install ]; then echo "Board: $EXPECTED"; else echo test; fi');
+    stub("asset", 'if [ "$1" = install ]; then [ -n "$NO_SERVICE" ] && echo "No service." || echo "Board: $EXPECTED"; else echo test; fi');
     const hash = new Bun.CryptoHasher("sha256").update(readFileSync(join(home, "asset"))).digest("hex");
     const app = join(home, "Applications", "ckanban status.app");
     let sums = hash + "  ckanban-" + os.toLowerCase() + "-arm64\n";
@@ -59,6 +60,7 @@ echo "$url" >> "$HOME/events"`);
     writeFileSync(join(home, "events"), "");
     const result = Bun.spawnSync(["bash", "install.sh"], {
       env: { HOME: home, PATH: home + ":/usr/bin:/bin", OS: os, MODE: mode, EXPECTED: board,
+        NO_SERVICE: more.noService ? "1" : "", ...(more.ssh ? { SSH_CONNECTION: "10.0.0.1 5 10.0.0.2 22" } : {}),
         CKANBAN_NO_MENUBAR: !menu || menu === "skip" ? "1" : "", CKANBAN_DOWNLOAD_URL: "file://" + join(home, "asset") },
     });
     return { kept: existsSync(join(app, "keep")), linked: lstatSync(app, { throwIfNoEntry: false })?.isSymbolicLink(),
@@ -105,6 +107,30 @@ test("Linux still opens the configured address", () => {
   const result = install("slow", "Linux");
   expect(result.events.at(-1)).toBe("open http://localhost:7790");
   expect(result.xattr).toEqual([]);
+});
+
+test("Linux as root: says that Claude refuses, with the two commands, before installing, and goes on", () => {
+  const { code, output } = install("slow", "Linux", "7790", "", { root: true });
+  expect(code).toBe(0);
+  expect(output).toContain("Done. Board: ");
+  const commands = "    useradd -m -s /bin/bash ckanban\n    su - ckanban -c 'curl -fsSL https://ckanban.dev/install | bash'\n";
+  expect(output.slice(0, output.indexOf("Installing ckanban"))).toContain(commands);
+  expect(output).toContain("You are root. Claude refuses to work as root. Make a normal user and install there:");
+  for (const quiet of [install("slow", "Linux"), install("slow", "Darwin", "7790", "", { root: true })]) expect(quiet.output).not.toContain("root");
+});
+
+test("over ssh: one line after the address, with the board's own port", () => {
+  const line = "From your own computer: ssh -L 7790:localhost:7790 you@server, then open http://localhost:7790";
+  expect(install("slow", "Linux", "7790", "", { ssh: true }).output).toMatch(new RegExp("Done\\. Board: http://localhost:7790\\S*\\n" + line + "\\n"));
+  expect(install("slow", "Linux").output).not.toContain("ssh");
+});
+
+test("Linux without a service and without an AI: both closing lines say ckanban start", () => {
+  const without = install("slow", "Linux", "7790", "", { noService: true }).output;
+  expect(without).toMatch(/Done\. Start the board with: \S*ckanban start /);
+  expect(without).toMatch(/Install one of the AIs above and sign in, then run: \S*ckanban start/);
+  expect(without).not.toContain("ckanban restart");
+  expect(install("slow", "Linux").output).toMatch(/then run: \S*ckanban restart/);
 });
 
 for (const menu of ["folder", "link", "nested", "skip", "fresh", "upgrade"]) {

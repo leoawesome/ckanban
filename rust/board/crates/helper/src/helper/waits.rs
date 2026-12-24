@@ -72,6 +72,22 @@ pub fn direct_urgent(r: &Rec) -> bool {
 pub fn is_open(r: &Rec) -> bool {
     ro(r, "closedAt").is_none()
 }
+/// The Stop reminders or Not urgent tap saved on a message or a wait record: how and when.
+pub fn tap_of(m: &Rec) -> Option<(&'static str, f64)> {
+    let t = m.get("tapped")?;
+    let how = match t.get("how").and_then(Value::as_str) {
+        Some("got-it") => "got-it",
+        Some("not-urgent") => "not-urgent",
+        _ => return None,
+    };
+    Some((how, t.get("at").and_then(Value::as_str).and_then(parse_date).unwrap_or(f64::NAN)))
+}
+
+/// The tap on this ticket alone, of an alert about several (`mark_tapped` in runner.rs), since the alert went out at `at`.
+pub fn tapped_since(r: &Rec, at: &str) -> Option<(&'static str, f64)> {
+    let sent = parse_date(at)?;
+    tap_of(r).filter(|(_, t)| *t >= sent)
+}
 /// When the user opened the ticket after `at` (a message's time), the open: that message is settled for this wait,
 /// since opening the ticket is the user seeing what it was about. None when not opened, or opened before `at`.
 pub fn opened_after<'a>(r: &'a Rec, at: &str) -> Option<&'a str> {

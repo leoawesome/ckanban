@@ -63,9 +63,9 @@ export function markLeft(store: Store | null, now = Date.now()) {
 /** Tickets that only kept working are no news. */
 export const isNews = (a: Pick<RecapAnswer, "counts">) => a.counts.needs > 0 || a.counts.finished > 0;
 
-/** The open ticket has news itself: it is in the list under Needs you or Finished. */
+/** The open ticket has news itself: it is in the list under Needs you or Finished, or is the task a main ticket's row is about. */
 export const hasNews = (a: Pick<RecapAnswer, "tickets">, open: { board: string; id: string } | null) =>
-  !!open && a.tickets.some((r) => r.group !== "working" && r.profile === open.board && r.id === open.id);
+  !!open && a.tickets.some((r) => r.group !== "working" && r.profile === open.board && (r.id === open.id || r.via?.id === open.id));
 
 /**
  * The page is on screen now (opened, or shown again). Back within AWAY_MS, on a first visit (no seen time yet) or with

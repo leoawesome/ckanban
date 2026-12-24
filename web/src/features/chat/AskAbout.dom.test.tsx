@@ -20,10 +20,10 @@ afterAll(() => {
 });
 
 const LOG = `
-  <div class="reply-text" id="a"><div class="md"><p>The oven is broken.</p><p>Call the shop.</p><div class="code-block"><pre>npm test</pre><button>Copy text</button></div><p>After the code.</p></div></div>
+  <div class="reply-text" id="a"><div class="md"><p>The oven is broken.</p><p>Call the shop.</p><div class="code-block"><pre>npm test</pre><button class="code-copy">Copy text</button></div><p>After the code.</p></div></div>
   <div class="reply-text" id="b"><div class="md"><p>Second answer here.</p></div></div>
   <div class="conv-msg user" id="me"><div class="md"><p>My own words.</p></div></div>
-  <div class="reply-text" id="c"><div class="md"><div class="draft-card"><blockquote><p>Dear shop, hello.</p></blockquote></div></div></div>
+  <div class="reply-text" id="c"><div class="md"><p>Send this:</p><div class="draft-card"><div class="draft-head"><span>Draft</span><button>Copy</button></div><blockquote><p>Dear shop, hello.</p><p>Bye now.</p></blockquote></div></div></div>
   <div class="reply-text writing" id="w"><div class="md"><p>Still being written.</p></div></div>
   <div class="guest-bubble" id="g"><div class="md"><p>A visitor answered.</p></div></div>`;
 
@@ -73,7 +73,7 @@ test("Ask quotes the words under what is typed, puts the cursor under the quote,
   expect(draftNow).toBe("Hello\n\n> oven is broken\n\n> Second answer\n\n");
 });
 
-test("only words of one finished answer, outside boxes with their own Copy, and three letters or more", async () => {
+test("only words of one finished answer, inside one box or outside all, and three letters or more", async () => {
   const p = (s: string, n = 0) => document.querySelectorAll(`${s} p`)[n].firstChild!;
   await select(p("#a"), 0, p("#a", 1), 8);
   expect(ask()).not.toBeNull(); // over several paragraphs
@@ -84,11 +84,19 @@ test("only words of one finished answer, outside boxes with their own Copy, and 
   await select(p("#me"), 0, p("#me"), 8);
   expect(ask()).toBeNull(); // the person's own message
   await select(words("#a pre"), 0, words("#a pre"), 8);
-  expect(ask()).toBeNull(); // a code box
+  expect(ask()).not.toBeNull(); // in a code box
+  await select(words("#a pre"), 0, words("#a button"), 4);
+  expect(ask()).toBeNull(); // with its Copy button
+  await select(words("#a pre"), 0, p("#a", 2), 5);
+  expect(ask()).toBeNull(); // from a code box into the answer
   await select(p("#a", 1), 0, p("#a", 2), 5);
   expect(ask()).toBeNull(); // over a code box
-  await select(p("#c"), 0, p("#c"), 9);
-  expect(ask()).toBeNull(); // a drafted message
+  await select(p("#c", 1), 0, p("#c", 2), 3);
+  expect(ask()).not.toBeNull(); // in a drafted message, over its paragraphs
+  await select(p("#c"), 0, p("#c", 1), 4);
+  expect(ask()).toBeNull(); // from the answer into the draft
+  await select(words("#c .draft-head span"), 0, p("#c", 1), 4);
+  expect(ask()).toBeNull(); // with the draft's head
   await select(p("#w"), 0, p("#w"), 9);
   expect(ask()).toBeNull(); // still being written
   await select(p("#a"), 3, p("#a"), 6);

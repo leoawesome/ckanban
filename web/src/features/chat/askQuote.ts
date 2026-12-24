@@ -5,8 +5,10 @@ export const MIN_LETTERS = 3;
 
 /** An answer's own words, in the ticket chat, the floating chats and a visitor's answer. Not one still being written: its text is replaced as it grows. */
 const ANSWER = ".reply-text:not(.writing), .guest-bubble > .md";
-/** Boxes with their own Copy button: code, a drafted message, a diagram. */
-const OWN_COPY = ".code-block, .draft-card, .diagram";
+/** Words that are never the answer's own: a draft's head, a code box's Copy button, a diagram. */
+const LEFT_OUT = ".draft-head, .code-copy, .diagram";
+/** A drafted message or a code box: words picked inside one count, words that run into or out of it don't. */
+const BOX = ".draft-card, .code-block";
 
 /** "> " in front of every line, with single empty lines kept as ">" so it stays one quote. */
 export function quoteOf(text: string): string {
@@ -41,13 +43,17 @@ export function pickedIn(log: HTMLElement, sel: Selection | null): { text: strin
   const top = range.commonAncestorContainer;
   const texts: Text[] = [];
   let answer: Element | null = null;
+  let box: Element | null | undefined;
   const take = (n: Text) => {
     const from = n === range.startContainer ? range.startOffset : 0;
     const to = n === range.endContainer ? range.endOffset : n.length;
     if (!n.data.slice(from, to).trim()) return true;
     const at = n.parentElement;
     const mine = at?.closest(ANSWER);
-    if (!mine || !log.contains(mine) || at!.closest(OWN_COPY) || (answer && mine !== answer)) return false;
+    if (!mine || !log.contains(mine) || at!.closest(LEFT_OUT) || (answer && mine !== answer)) return false;
+    const inBox = at!.closest(BOX);
+    if (box !== undefined && inBox !== box) return false;
+    box = inBox;
     answer = mine;
     texts.push(n);
     return true;

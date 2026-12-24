@@ -2083,7 +2083,7 @@ impl BoardMode {
     /// tells the UI of a change to the passes file.
     pub fn connect_outside(self: &Arc<Self>, notify: passes::Notify) {
         use crate::outside::{self, routes::Outside};
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ckanban-rs"));
+        let exe = ckanban_core::this_program().unwrap_or_else(|_| PathBuf::from("ckanban-rs"));
         let _ = self.publish_run.set(outside::edge::publish_run(exe.clone()));
         let bus = self.core.bus.clone();
         let emit: outside::Emit = Arc::new(move |v: Value| bus.emit_json(v));

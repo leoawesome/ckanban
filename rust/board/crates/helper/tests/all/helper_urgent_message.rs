@@ -671,3 +671,76 @@ fn a_stored_message_with_a_code_shows_the_label() {
     assert_eq!(line(json!({ "name": "owl", "label": "Owl" })), "@owl can't run right now, so you get each wait directly");
     assert_eq!(line(Value::Null), "Your teammate can't run right now, so you get each wait directly");
 }
+
+/// One alert about t2 and t3, both waiting. Its id and the two keys.
+fn shared_alert(rig: &Rig) -> (String, String, String) {
+    use ckanban_board_helper::helper::messages::NewMessage;
+    let wait = |id: &str| NewWait { board: "p".into(), ticket_id: id.into(), kind: "review".into(), identity: "review".into(), question: String::new(), label: String::new(), since: String::new(), urgent: true, why: None };
+    let recs: Vec<_> = ["t2", "t3"].iter().map(|id| rig.h.core.lock().waits.add(&wait(id), false, Some("helper"))).collect();
+    let mut m = NewMessage::new("urgent", "Two things wait", "Two things wait");
+    m.items = recs.iter().map(|r| rig.h.core.item(r)).collect();
+    let id = rs(&rig.h.core.add_message(m), "id").to_string();
+    let plan = json!([{ "channel": "push", "dueAt": START, "sentAt": START, "messageId": id }, { "channel": "push", "dueAt": "2026-11-29T03:46:00.000Z" }]);
+    for r in &recs {
+        rig.h.core.lock().waits.update(rs(r, "key"), vec![("messageId", id.clone().into()), ("remindUntil", "2026-11-29T05:36:00.000Z".into()), ("reminders", plan.clone())]);
+    }
+    (id, rs(&recs[0], "key").into(), rs(&recs[1], "key").into())
+}
+
+fn still_waiting(rig: &Rig) -> Vec<String> {
+    let a = rig.h.core.alerts();
+    assert_eq!(a.open, rig.h.core.open_alerts(), "the bell counts the same");
+    a.waiting.iter().flat_map(|c| c["each"].as_array().cloned().unwrap_or_default()).map(|e| e["ticketId"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn stopping_one_ticket_of_a_shared_alert_leaves_the_other_waiting() {
+    for urgent in [true, false] {
+        let rig = Rig::new(if urgent { "shared-stop" } else { "shared-calm" }, true, None);
+        let (id, k2, k3) = shared_alert(&rig);
+        let stop = |id: &str, key: Option<&str>| if urgent { rig.h.runner.got_it(id, key) } else { rig.h.runner.not_urgent(id, key) }.unwrap();
+        assert_eq!(still_waiting(&rig), ["t2", "t3"]);
+        rig.advance(MIN);
+        assert_eq!(stop(&id, Some(&k2))["stopped"], json!(1));
+        assert_eq!(still_waiting(&rig), ["t3"], "the tapped one settles, the other stays");
+        // Its reminder still comes, about that ticket alone.
+        rig.advance(10 * MIN);
+        rig.tick().await;
+        assert_eq!(rig.sends("reminder").len(), 1);
+        assert_eq!(still_waiting(&rig), ["t3"]);
+        // The page sends the alert's newest message, here that reminder. The last tap ends the whole alert.
+        let newest = rig.h.core.alerts().waiting[0]["id"].as_str().unwrap().to_string();
+        assert_ne!(newest, id);
+        assert_eq!(stop(&newest, Some(&k3))["text"].as_str().unwrap().contains("Cabinet"), true);
+        let a = rig.h.core.alerts();
+        assert_eq!((a.open, a.handled.len(), a.handled[0]["how"].clone()), (0, 1, json!(if urgent { "got-it" } else { "not-urgent" })));
+        assert!(rig.h.core.message(&id).unwrap()["tapped"].is_object(), "the alert's own page has no buttons left");
+    }
+}
+
+#[tokio::test]
+async fn a_shared_alerts_own_page_still_stops_all_of_it() {
+    let rig = Rig::new("shared-all", true, None);
+    let (id, ..) = shared_alert(&rig);
+    assert_eq!(rig.h.runner.got_it(&id, None).unwrap()["stopped"], json!(2));
+    assert_eq!(rig.h.core.alerts().open, 0);
+}
+
+#[tokio::test]
+async fn a_ticket_the_newest_reminder_leaves_out_can_be_stopped_too() {
+    let rig = Rig::new("shared-late", true, None);
+    let (id, k2, k3) = shared_alert(&rig);
+    // Only t2 still had a reminder to come: the newest message is about it alone, and t3 still shows its own row.
+    rig.h.core.lock().waits.update(&k3, vec![("reminders", json!([]))]);
+    rig.advance(10 * MIN);
+    rig.tick().await;
+    let newest = rig.h.core.alerts().waiting[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(still_waiting(&rig), ["t2", "t3"]);
+    rig.h.runner.got_it(&newest, Some(&k3)).unwrap();
+    assert_eq!(still_waiting(&rig), ["t2"]);
+    assert_eq!(rig.h.core.lock().waits.get(&k2).unwrap()["remindersStopped"], json!("expired"), "ended by its last reminder, not by the tap");
+    // The other one is answered later: the alert is over, and its own page has no buttons left either.
+    rig.h.core.lock().waits.close(&[k2], "answered");
+    assert_eq!(rig.h.core.alerts().open, 0);
+    assert_eq!(rig.h.core.with_states(&rig.h.core.message(&id).unwrap())["tapped"]["how"], json!("got-it"));
+}

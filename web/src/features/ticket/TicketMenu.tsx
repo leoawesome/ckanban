@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
 import { AtIcon, BoardIcon, BranchIcon, CheckIcon, ChevronRightIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
+import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
 import { KeyHint } from "../../components/KeyHint";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -83,7 +84,9 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
     setCopied(key);
     closeTimer.current = setTimeout(() => close(), 700);
   };
-  const pick = (fn: () => void) => () => { close(false); onPick?.(); fn(); };
+  // With onPick the details sheet under this menu closes too: two Back steps go, and a window opened at once would take
+  // over only one of them, leaving a Back that does nothing.
+  const pick = (fn: () => void) => () => { close(false); if (onPick) { onPick(); afterBackSteps(fn); } else fn(); };
   const copyLabel = (key: string, label: string) => copied === key ? "Copied ✓" : copied === key + "-failed" ? "Copy failed" : label;
 
   const { who: ai } = useDeskName();
@@ -191,7 +194,7 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
                 <button role="menuitem" className="menu-item" disabled={working}
                   title={working ? wait : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard!)}>
                   <Tile tone="mute"><BoardIcon size={16} /></Tile>
-                  <span className="menu-label">Move to another board…<small className="menu-sub">{working ? wait : "Title, description, tags"}</small></span>
+                  <span className="menu-label">Move to another board…<small className="menu-sub">{working ? wait : "Title, description, tags, how it starts"}</small></span>
                 </button>
               )}
               {checkPr && (

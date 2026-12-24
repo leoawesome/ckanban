@@ -125,7 +125,7 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
             hooks["PreToolUse"] = json!([]);
         }
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        let command = std::env::current_exe().ok().and_then(|p| p.to_str().map(quote))
+        let command = ckanban_core::this_program().ok().and_then(|p| p.to_str().map(quote))
             .map(|exe| format!("{exe} --check-connector {} || exit 2", quote(&json!(names).to_string())))
             .unwrap_or_else(|| "exit 2".into());
         hooks["PreToolUse"].as_array_mut().expect("board PreToolUse hooks").push(json!({
@@ -135,7 +135,7 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
     // A ticket's own run: a Slack message is looked at right before it goes out, in case the user approved another text
     // for that very place (`tickets::send_cards::check`). A check that can't run lets the message go.
     if s.identity.ticket.is_some() && s.tools.is_some() && !s.no_commands {
-        if let Some(exe) = std::env::current_exe().ok().and_then(|p| p.to_str().map(|p| format!("'{}'", p.replace('\'', "'\\''")))) {
+        if let Some(exe) = ckanban_core::this_program().ok().and_then(|p| p.to_str().map(|p| format!("'{}'", p.replace('\'', "'\\''")))) {
             let settings = narrow.settings.get_or_insert_default();
             let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
             if hooks["PreToolUse"].is_null() {

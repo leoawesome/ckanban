@@ -20,6 +20,7 @@ import { Group, HeadAction, Row } from "./settingsParts";
 import type { useBoardTeammates } from "./TasksGroup";
 import { jobOff } from "../team/teamPageText";
 import { smallJob } from "./WhoRows";
+import { rowWho } from "./taskWho";
 import type { BoardForm } from "./useBoardForm";
 
 /** Every AI but Claude, in the server's order: the ones with their own board model and effort. */
@@ -94,7 +95,7 @@ function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | 
   );
 }
 
-export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: job, sharedSmall, setSmall }: {
+export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: savedJob, sharedSmall, setSmall }: {
   shared: boolean; defaults: Partial<Profile>; small: string; sharedSmall: string | null; setSmall: (s: string) => void;
   core: string; local: string; onCore: (name: string) => void;
   starter?: string | null; onStarter: (name: string) => void;
@@ -102,6 +103,8 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
 
 }) {
   const small = smallJob(team.list);
+  // Saved under a teammate's older name: the teammate it means now, as in "Who does tasks".
+  const job = rowWho({ teammate: savedJob, model: "", effort: "" }, team.list).value;
   const list = useProviders();
   const tools = useAiTools();
   const checkedAt = tools?.map((t) => t.checkedAt ?? "").sort().at(-1);
@@ -147,7 +150,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
             ]} />
         </Row>
         <Row label="Small jobs" help={(!shared && small?.off) || savedOff || undefined}>
-          <Select ariaLabel="Small jobs" value={job} onChange={setSmall}
+          <Select ariaLabel="Small jobs" value={job} onChange={v => { if (v !== job) setSmall(v); }}
             renderValue={option => option?.label ?? `@${handle(job)} (unavailable)`}
             options={[{ value: "", label: inherit(sharedSmall && `@${handle(sharedSmall)}`, "Default teammate") },
               ...smallMates.map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: smallOff(m) ?? m.runsOn.aiName, disabled: !!smallOff(m) }))]} />

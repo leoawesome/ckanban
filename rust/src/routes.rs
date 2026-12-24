@@ -58,7 +58,7 @@ impl Native {
             usage,
             spend: Arc::new(SpendIndex::new(dir)),
             passes: Arc::new(Passes::new(root.clone(), notify)),
-            agents: Some(Arc::new(Agents::new(&std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ckanban-rs"))))),
+            agents: Some(Arc::new(Agents::new(&ckanban_core::this_program().unwrap_or_else(|_| PathBuf::from("ckanban-rs"))))),
             root,
         })
     }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MoreIcon } from "../../components/icons";
 import { MenuSheet } from "../../components/MenuSheet";
+import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
 import { STOP_HINT } from "../helper/helper";
 
@@ -53,7 +54,7 @@ export function CardMenu({ disabled, onStop, onNotUrgent, onDetails, onDone, onS
               </button>
             )}
             <button role="menuitem" className="menu-item" onClick={pick(onNotUrgent)}><span className="menu-label">Not urgent</span></button>
-            {onDetails && <button role="menuitem" className="menu-item" onClick={pick(onDetails)}><span className="menu-label">Details</span></button>}
+            {onDetails && <button role="menuitem" className="menu-item" onClick={pick(() => afterBackSteps(onDetails))}><span className="menu-label">Details</span></button>}
           </div>
         </MenuSheet>
       )}

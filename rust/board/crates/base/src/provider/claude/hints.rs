@@ -70,6 +70,7 @@ pub fn failed_line(error: &str) -> String {
     let first = error.trim().split('\n').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
     let code = code.captures(&first).map(|c| c[1].to_string());
     let plain = match code.as_deref() {
+        _ if first.contains("cannot be used with root/sudo privileges") => "Claude refuses to work as root. Install ckanban under a normal user.",
         _ if long.is_match(&first) => "This chat is too long for the AI.",
         Some("401" | "403") => "The AI's service didn't accept the sign-in. Sign in again first.",
         Some(c) if c == "429" || c.starts_with('5') => "The AI's service is busy or down. Try again in a few minutes.",

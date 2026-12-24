@@ -35,6 +35,12 @@ describe("who a saved row means", () => {
     expect(who(row)).toEqual({ value: "ghost", mate: null, gone: "ghost" });
     expect(who(row, null).gone).toBeNull();
   });
+  test("a name an older version saved means the teammate the server says; without its word, as before", () => {
+    const row = { teammate: "scout", model: "", effort: "" };
+    const old = { name: "scout", label: "Scout", hidden: false };
+    expect(who(row, { ...list, legacyOwners: [{ ...old, now: "qa" }] })).toEqual({ value: "qa", mate: "qa", gone: null });
+    for (const l of [{ ...old, now: null }, old, { ...old, now: "left" }]) expect(who(row, { ...list, legacyOwners: [l] })).toEqual({ value: "scout", mate: null, gone: "scout" });
+  });
   test("an effort step is -1 or 1; anything else is the teammate's", () => {
     expect(rowStep({ model: "", effort: "", effortStep: 1 })).toBe(1);
     expect(rowStep({ model: "", effort: "", effortStep: 7 as any })).toBe(0);
@@ -65,6 +71,15 @@ describe("what a change saves", () => {
     expect(setWho(tasks, "build", FOLLOW, list)).toEqual({});
     expect(setStep({}, "build", 1, list)).toEqual({ build: { model: "", effort: "", effortStep: 1 } });
     expect(setStep(setStep({}, "build", 1, list), "build", 0, list)).toEqual({});
+  });
+  test("an older version's name: looking and picking the same teammate change nothing, a step there and back neither", () => {
+    const l: BoardTeammates = { ...list, legacyOwners: [{ name: "scout", label: "Scout", hidden: false, now: "qa" }] };
+    const tasks: TaskModels = { build: { teammate: "scout", provider: "claude", model: "", effort: "" } };
+    expect(setWho(tasks, "build", "qa", l)).toBe(tasks);
+    const up = setStep(tasks, "build", 1, l);
+    expect(up.build).toMatchObject({ teammate: "scout", provider: "claude", effortStep: 1 });
+    expect(rowKey(setStep(up, "build", 0, l).build)).toEqual(rowKey(tasks.build));
+    expect(setWho(tasks, "build", "hoot", l).build).toMatchObject({ teammate: "hoot", provider: "codex" });
   });
   test("an old row and its cleaned copy compare equal", () => {
     expect(rowKey({ model: "fable", effort: "high" })).toEqual(rowKey({ model: "", effort: "" }));

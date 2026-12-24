@@ -199,3 +199,19 @@ test("Defaults: the heading that repeats Settings for is for screen readers, and
     if (!scope) { root.unmount(); document.body.innerHTML = ""; }
   }
 });
+
+test("Small jobs saved under a teammate's older name shows that teammate, and picking the same one changes nothing", async () => {
+  board.teammateJobs = { small: "momo-old" };
+  team.legacyOwners = [{ name: "momo-old", label: "Momo", hidden: false, now: "cody" }];
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root.render(createElement(TeamDefaults, { slug: "shop", scope: "shop", onScope() {}, reload() {}, onDirty() {} }));
+  const row = () => document.querySelector<HTMLElement>('[aria-label="Small jobs"]');
+  await wait(() => !!row());
+  expect(row()!.textContent).toContain("@cody");
+  expect(document.body.textContent).not.toContain("(unavailable)");
+  row()!.click();
+  await wait(() => all('[role="option"]').length > 0);
+  all('[role="option"]').find((o) => o.textContent!.includes("@cody"))!.click();
+  await settled(20);
+  expect(all("button").some((b) => b.textContent === "Save" && !(b as HTMLButtonElement).disabled)).toBe(false);
+});

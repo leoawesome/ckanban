@@ -25,7 +25,8 @@ export interface BoardTeammate {
 /** `default`: who new tickets start with; null before the board has teammates. */
 export interface BoardTeammates {
   defaultProblem?: string | null;
-  legacyOwners?: { name: string; label: string; hidden: boolean }[];
+  /** `now`: the teammate a setting saved under this name means; null: nobody any more. An older server doesn't say. */
+  legacyOwners?: { name: string; label: string; hidden: boolean; now?: string | null }[];
   coreAgent?: string | null;
   coreRevision?: number;
   boardOverride?: string | null;

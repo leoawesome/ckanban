@@ -8,7 +8,8 @@
 //!
 //! An alert is open while the user hasn't tapped Stop reminders or Not urgent on any of its messages and at least one of its
 //! tickets still waits: the ticket exists, its wait record is open, and it wasn't opened after the newest urgent
-//! message. A practice alert is open until its tap, a newer practice alert, or a day after it was sent. An urgent
+//! message. A tap on one ticket's row of an alert about several settles that ticket only (`tapped` on its wait record).
+//! A practice alert is open until its tap, a newer practice alert, or a day after it was sent. An urgent
 //! alert about no ticket (like "Browser logged out") is open until its tap, until what it is about is over (`endedAt`:
 //! the browser is signed in again, the automation makes tickets again) or a day after its newest message; the same one
 //! line sent again while it is open joins it as a reminder.
@@ -190,15 +191,7 @@ fn groups<'a>(newest: &'a [Msg], recs: &Records) -> Vec<Group<'a>> {
 fn tap(g: &Group) -> Option<(&'static str, f64)> {
     g.msgs
         .iter()
-        .filter_map(|m| m.get("tapped"))
-        .filter_map(|t| {
-            let how = match t.get("how").and_then(Value::as_str) {
-                Some("got-it") => "got-it",
-                Some("not-urgent") => "not-urgent",
-                _ => return None,
-            };
-            Some((how, t.get("at").and_then(Value::as_str).and_then(parse_date).unwrap_or(f64::NAN)))
-        })
+        .filter_map(|m| waits::tap_of(m))
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
@@ -232,6 +225,9 @@ fn ticket_state(rec: Option<&Rec>, exists: bool, alert_at: &str) -> State {
     }
     if let Some(o) = waits::opened_after(r, alert_at) {
         return State::Settled("opened", parse_date(o));
+    }
+    if let Some((how, at)) = waits::tapped_since(r, alert_at) {
+        return State::Settled(how, Some(at));
     }
     State::Open
 }

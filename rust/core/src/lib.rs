@@ -19,6 +19,7 @@ pub mod layout;
 pub mod record;
 pub mod spend;
 pub mod ticket;
+pub mod this_program;
 pub mod time;
 pub mod usage;
 pub mod usage_cache;
@@ -27,6 +28,7 @@ pub mod yaml_read;
 pub mod yaml_write;
 
 pub use home::DataDir;
+pub use this_program::{this_program, this_program_text};
 pub use spend::{SpendIndex, TodaySpend};
 pub use usage::{UsageClient, UsageResult, UsageWindow};
 pub use usage_cache::UsageCache;

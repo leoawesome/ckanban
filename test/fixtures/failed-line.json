@@ -17,6 +17,7 @@
     ["bare data", "{\"error\":\"x\"}", "The AI stopped with a technical error."],
     ["a program's own error", "TypeError: undefined is not a function", "The AI stopped with a technical error."],
     ["words that only mention an API", "The API key for the shop is missing.", "The API key for the shop is missing."],
+    ["Claude refusing to work as root", "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons", "Claude refuses to work as root. Install ckanban under a normal user."],
     ["nothing", " \n ", ""]
   ]
 }

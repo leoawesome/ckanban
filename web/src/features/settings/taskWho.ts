@@ -18,7 +18,8 @@ export const STEPS: { step: EffortStep; label: string }[] = [
   { step: 1, label: "Higher" },
 ];
 
-/** Who a row means. `value`: FOLLOW, a teammate ID or a legacy ai: value. `mate`: that teammate, when the board has it. */
+/** Who a row means. `value`: FOLLOW, a teammate ID (also for a row saved under its older name) or a legacy ai: value.
+ *  `mate`: that teammate, when the board has it. */
 export interface TaskWho {
   value: string;
   mate: BoardTeammate | null;
@@ -29,8 +30,9 @@ export interface TaskWho {
 /** A provider-only row stays unresolved until the user chooses a teammate or Follow. */
 export function rowWho(row: ModelPick | undefined, list: BoardTeammates | null): TaskWho {
   if (row?.teammate) {
-    const mate = list?.teammates.find((m) => m.name === row.teammate) ?? null;
-    return { value: row.teammate, mate, gone: list && !mate ? row.teammate : null };
+    const find = (name: string | null | undefined) => list?.teammates.find((m) => m.name === name);
+    const mate = find(row.teammate) ?? find(list?.legacyOwners?.find((o) => o.name === row.teammate)?.now) ?? null;
+    return { value: mate?.name ?? row.teammate, mate, gone: list && !mate ? row.teammate : null };
   }
   if (isProviderId(row?.provider)) {
     return { value: `ai:${row.provider}`, mate: null, gone: null };
@@ -59,7 +61,7 @@ function put(tasks: TaskModels, kind: TicketKind, who: string, step: EffortStep,
   if (!who && !step) return rest;
   const row: ModelPick = { model: "", effort: "" };
   if (who) {
-    const mate = list?.teammates.find((m) => m.name === who);
+    const mate = rowWho({ ...row, teammate: who }, list).mate;
     row.teammate = who;
     if (mate) row.provider = mate.runsOn.ai;
   }
@@ -77,7 +79,8 @@ export function setWho(tasks: TaskModels, kind: TicketKind, value: string, list:
 /** Another effort step; who stays. */
 export function setStep(tasks: TaskModels, kind: TicketKind, step: EffortStep, list: BoardTeammates | null): TaskModels {
   if (rowWho(tasks[kind], list).value.startsWith("ai:") || rowStep(tasks[kind]) === step) return tasks;
-  return put(tasks, kind, rowWho(tasks[kind], list).value, step, list);
+  // The name as saved stays, so a step there and back is no change.
+  return put(tasks, kind, tasks[kind]?.teammate ?? FOLLOW, step, list);
 }
 
 /** A row as the unsaved count compares it: the same keys in the same order; null: nothing picked. */

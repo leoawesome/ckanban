@@ -1452,7 +1452,7 @@ impl QuickChats {
                 }
             }
         }
-        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
+        let exe = ckanban_core::this_program_text();
         BoardTools { servers, ckanban: vec![exe, "mcp".into()] }
     }
 

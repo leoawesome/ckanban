@@ -1,4 +1,6 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { MenuSheet } from "../../components/MenuSheet";
 import type { FloatingAi, Profile } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { useSavedAvatars } from "../avatar/AvatarFace";
@@ -115,12 +117,14 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
   }, []);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
+  const moreWrap = useRef<HTMLDivElement>(null);
   useLayer(() => setMoreOpen(false), { active: moreOpen });
   useEffect(() => {
     if (!moreOpen) return;
     requestAnimationFrame(() => moreRef.current?.querySelector<HTMLElement>("button")?.focus());
     const onDown = (e: MouseEvent) => {
-      if (!moreRef.current?.parentElement?.contains(e.target as Node)) setMoreOpen(false);
+      const at = e.target as Node;
+      if (!moreWrap.current?.contains(at) && !moreRef.current?.contains(at)) setMoreOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
@@ -188,13 +192,26 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
     const news = faceNews(a.id, thinking, fresh);
     return [cantLine(a), news === "thinking" ? "thinking…" : news].filter(Boolean).join(" · ");
   };
+  // On a phone it is a sheet over the whole page, outside the faces' own layer (they sit under the bottom bar's).
+  const moreMenu = (
+    <MenuSheet onClose={() => setMoreOpen(false)}>
+      <div className="inbox-menu ai-more-menu" role="menu" aria-label="More teammates" ref={moreRef}>
+        {folded.map((a) => (
+          <button key={a.id} role="menuitem" className="menu-item ai-menu-row" onClick={() => toggle(a.id)}>
+            <ChatFace ai={a} size={28} unread={faceNews(a.id, thinking, fresh) === "new reply"} />
+            <span className="ai-row-text"><b>{aiName(a, saved)}</b>{rowLine(a) && <small>{rowLine(a)}</small>}</span>
+          </button>
+        ))}
+      </div>
+    </MenuSheet>
+  );
   const place = chatPlace({ width, height, cover: rightCover, faces: floating.length > 0, big, box });
   return (
     <>
       <div ref={stack} className={`ai-stack${chooser ? " editing" : ""}${open ? " chatting" : ""}`} aria-label="Chats with teammates" role="group">
         {!phone && <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>}
         {folded.length > 0 && (
-          <div className="ai-more-wrap">
+          <div className="ai-more-wrap" ref={moreWrap}>
             <button className={`ai-fab ai-more${foldedOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-haspopup="menu"
               aria-label={[`${folded.length} more teammates`, foldedThinking ? "thinking" : null, foldedNew ? "new reply" : null].filter(Boolean).join(", ")}>
               +{folded.length}
@@ -202,16 +219,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
               {foldedNew && <span className="ai-dot" aria-hidden />}
               <span className="ai-tip" aria-hidden>{folded.length} more</span>
             </button>
-            {moreOpen && (
-              <div className="inbox-menu ai-more-menu" role="menu" aria-label="More teammates" ref={moreRef}>
-                {folded.map((a) => (
-                  <button key={a.id} role="menuitem" className="menu-item ai-menu-row" onClick={() => toggle(a.id)}>
-                    <ChatFace ai={a} size={28} unread={faceNews(a.id, thinking, fresh) === "new reply"} />
-                    <span className="ai-row-text"><b>{aiName(a, saved)}</b>{rowLine(a) && <small>{rowLine(a)}</small>}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {moreOpen && (phone ? createPortal(moreMenu, document.body) : moreMenu)}
           </div>
         )}
         {/* The first one sits lowest, nearest the corner. */}

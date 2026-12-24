@@ -578,6 +578,11 @@ fn defaults_and_jobs_follow_to_the_new_ids() -> io::Result<()> {
     // "Who does tasks" keeps the names it was saved with: they mean the same teammates.
     let saved = |n: &str| red.saved_choice(n).map(|r| r["name"].clone());
     assert_eq!((saved("gardener"), saved("momo"), saved("visionary")), (Some(json!(id("gardener"))), Some(json!(id("momo"))), None));
+    // The page gets the same answer with the board's teammates.
+    let list = team.people("red").map_err(|e| io::Error::other(e.message))?;
+    let now = |n: &str| list["legacyOwners"].as_array().unwrap().iter().find(|r| r["name"] == n).map(|r| r["now"].clone());
+    assert_eq!((now("gardener"), now("momo"), now("visionary")), (Some(json!(id("gardener"))), Some(json!(id("momo"))), Some(Value::Null)));
+    assert!(list["teammates"].as_array().unwrap().iter().any(|r| r["name"] == json!(id("gardener"))), "one of those the page can pick");
     // An older version of the board still finds its own words.
     assert_eq!(fs::read(root.join("profiles/red/profile.json"))?, before);
     Ok(())

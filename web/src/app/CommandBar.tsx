@@ -12,6 +12,7 @@ import { Keys } from "../components/KeyHint";
 import { usePhone } from "../hooks/usePhone";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
+import { afterBackSteps, useBackEntry } from "./backEntry";
 import { namesAction } from "./commandOrder";
 
 export interface CommandAction {
@@ -192,6 +193,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
   }, []);
   const backdrop = useBackdropClose(onClose);
   const phone = usePhone();
+  useBackEntry(phone, onClose);
 
   const query = q.trim();
   const open = useSearchSource("open tickets", openRows, "all", api.openTickets);
@@ -304,14 +306,16 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
     }
     if (query && (item.kind === "ticket" || item.kind === "chat")) keptWords = { text: q, at: Date.now() };
     onClose();
+    // On a phone the pick runs once this window's Back step is gone, or that step would stay behind under the ticket or
+    // page it opens.
+    const open = (go: () => void) => (phone ? afterBackSteps(go) : go());
     if (item.kind === "ticket") {
       const { profile, id, mainTicket } = item.row;
-      if (mainTicket) onOpenTicket(profile, mainTicket.id, id);
-      else onOpenTicket(profile, id);
+      open(() => (mainTicket ? onOpenTicket(profile, mainTicket.id, id) : onOpenTicket(profile, id)));
     }
-    else if (item.kind === "chat") onOpenChat(item.hit, chatQuery);
-    else if (item.kind === "action") item.action.run();
-    else onSwitchBoard(item.profile.slug);
+    else if (item.kind === "chat") open(() => onOpenChat(item.hit, chatQuery));
+    else if (item.kind === "action") open(item.action.run);
+    else open(() => onSwitchBoard(item.profile.slug));
   };
 
   const onKey = (e: React.KeyboardEvent) => {

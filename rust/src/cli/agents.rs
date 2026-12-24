@@ -70,7 +70,7 @@ pub fn which(bin: &str) -> Option<PathBuf> {
 impl Registry {
     pub fn new() -> Self {
         let env = |k: &str| std::env::var(k).ok();
-        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
+        let exe = ckanban_core::this_program_text();
         Registry {
             claude_bin: env("CKANBAN_CLAUDE_BIN").unwrap_or_else(|| "claude".into()),
             codex_bin: "codex".into(),

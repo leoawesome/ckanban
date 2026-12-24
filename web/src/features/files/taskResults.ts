@@ -79,7 +79,10 @@ export function authorOf(at: string, ticket?: AuthorTicket): string | null {
 
 type Finished = ResultCard & { ticketId: string; at: string; title: string; summary: string; report: string | null };
 type Update = { kind: string; wake?: string; text?: string; at?: string; copied?: boolean };
-export type Delivery = { at: string; wake: string; summary: string };
+export type Delivery = { at: string; wake: string; summary: string; /** What the task noticed but left alone, as its update lists it. */ ideas?: string };
+
+/** Between an update's report and the task's ideas (`left_alone`, rust/board/crates/data/src/families/plan.rs). */
+const NOTICED = "; noticed but left alone: ";
 
 /** Match only complete main_wake_prompt batches of finished_line events against visible cards.
  * No time/title guesses. A repeated task or repeated delivery is ambiguous. */
@@ -106,13 +109,22 @@ export function matchUpdates<T extends Finished, U extends Update>(cards: T[], e
       const verdict = r.kind === "test" && r.verdict ? "; verdict " + r.verdict : "";
       const prefix = '- finished: ' + id + ' "' + r.title + '"; outcome ' + outcome + verdict + '; summary: ';
       const suffix = "; report: " + (r.report || "no report");
-      if (!line.startsWith(prefix) || !line.endsWith(suffix)) break;
-      const summary = line.slice(prefix.length, -suffix.length);
+      if (!line.startsWith(prefix)) break;
       const short = r.summary?.trim().replace(/\s+/g, " ") || "(none)";
       // The server clips cards at 600 UTF-16 units, but sends up to 1200 in updates.
-      const longer = r.summary?.length === 600 && short.endsWith("…") && summary.startsWith(short.slice(0, -1));
-      if (summary !== short && !longer) break;
-      batch.set(r, { at: e.at, wake: e.wake, summary: longer ? summary : r.summary });
+      const clipped = r.summary?.length === 600 && short.endsWith("…");
+      // The report ends the line or the task's ideas follow it. A line that can be read two ways isn't folded.
+      const rest = line.slice(prefix.length);
+      const reads: Delivery[] = [];
+      for (let i = rest.indexOf(suffix); i >= 0; i = rest.indexOf(suffix, i + 1)) {
+        const summary = rest.slice(0, i), after = rest.slice(i + suffix.length);
+        const longer = clipped && summary.startsWith(short.slice(0, -1));
+        if ((summary !== short && !longer) || (after && !after.startsWith(NOTICED))) continue;
+        reads.push({ at: e.at, wake: e.wake, summary: longer ? summary : r.summary, ...(after ? { ideas: after.slice(NOTICED.length) } : {}) });
+      }
+      // Ideas that end like the line itself belong to another summary than this card's.
+      if (reads.length !== 1 || reads[0].ideas?.endsWith(suffix)) break;
+      batch.set(r, reads[0]);
     }
     if (batch.size !== n) continue;
     for (const r of batch.keys()) {

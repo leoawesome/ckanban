@@ -11,7 +11,7 @@ afterAll(() => { globalThis.fetch = original; return GlobalRegistrator.unregiste
 const sources: { onopen?: () => void; onerror?: (e: unknown) => void; readyState: number }[] = [];
 Object.assign(globalThis, { EventSource: class { readyState = 1; constructor() { sources.push(this as never); } close() {} } });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
-const { createElement } = await import("react");
+const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 const { askedUpdate, notQuiet, pageScript, RETRY_MS, STILL_MS } = await import("./newVersion");
@@ -247,6 +247,27 @@ test("what isn't quiet", () => {
     "<div class=panel-huddle-start></div>", "<button class=toast-action></button>", '<div class="file-viewer beside"></div>', '<div class=drawer-wrap><aside class=panel role=dialog><div role=dialog></div></aside></div>']) {
     expect([html, at(html)]).toEqual([html, "a window or form is open"]);
   }
+});
+
+test("a message about a tap that was lost waits to be read; other errors don't hold the page", async () => {
+  const { Toaster, toast, dismissToast } = await import("../components/toast");
+  const { tapFailed } = await import("../components/tapFailed");
+  const { boardDown } = await import("../lib/boardDown");
+  expect(boardDown.state()).toBe("up");
+  const host = document.body.appendChild(document.createElement("div"));
+  const at = createRoot(host);
+  const why = () => notQuiet(realNow() + 10 * STILL_MS);
+  await act(async () => at.render(createElement(Toaster)));
+  await act(async () => { toast("Couldn't load more", { tone: "error" }); });
+  expect(host.querySelectorAll(".toast")).toHaveLength(1);
+  expect(why()).toBeNull();
+  await act(async () => { tapFailed(new Error("no"), "mark", "Oven", " done"); });
+  expect(why()).toBe("a window or form is open");
+  await act(async () => { host.querySelectorAll<HTMLElement>(".toast").forEach((t) => dismissToast(Number(t.dataset.id))); });
+  await act(() => new Promise<void>((r) => setTimeout(r, 200)));
+  expect(why()).toBeNull();
+  await act(async () => at.unmount());
+  host.remove();
 });
 
 test("keys, the mouse and a held pointer count for a while", () => {

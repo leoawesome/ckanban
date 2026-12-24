@@ -48,7 +48,7 @@ export function MoveBoardDialog({ slug, ticket, moveTo, onCancel, onMoved }: {
         setAttempt(n => n + 1);
       }}>Retry</button>}
       {canMove && <>
-        <p>Sends <b>{ticket.title}</b> to the Backlog of another board. Only the title, description and tags come along; chat and comments stay behind, and it leaves this board.</p>
+        <p>Sends <b>{ticket.title}</b> to the Backlog of another board. The title, description, tags and how it starts come along; chat and comments stay behind, and it leaves this board.</p>
         <Select ariaLabel="Board to move to" value={target.slug} onChange={setBoard}
           className="block move-board" menuClassName="ticket-options"
           options={moveTo.boards.map((b) => ({ value: b.slug, label: b.name }))} />

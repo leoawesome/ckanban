@@ -1670,7 +1670,7 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .me-wrap { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: 80%; }
 .me-wrap > .conv-msg.user { max-width: 100%; }
 .me-meta { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--sp-1); text-align: right; }
-.queued-edit { background: var(--surface); width: 100%; min-width: min(380px, 70vw); font: inherit; font-size: var(--fs-md); resize: vertical; }
+.queued-edit { background: var(--surface); width: min(380px, 70vw); max-width: 100%; font: inherit; font-size: var(--fs-md); resize: vertical; }
 .composer { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); padding: var(--sp-3) var(--sp-3h); display: flex; flex-direction: column; gap: var(--sp-2h); }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .composer textarea { border: 0; background: transparent; padding: var(--sp-1); resize: none; box-shadow: none !important; min-height: 44px; }
@@ -3375,9 +3375,8 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   .topbar :is(.inbox-pill, .panel-icon, .more-btn, .desktop-only, .select-trigger, .usage-pill) {
     min-height: var(--tap); min-width: var(--tap);
   }
-  /* Inbox and alerts now open from the left edge, usage from the right. */
+  /* Inbox and alerts now open from the left edge. */
   .topbar .inbox .inbox-menu { left: 0; right: auto; }
-  .topbar .usage-pop, .topbar .plan-tip { left: auto; right: 0; }
   .topbar .header-menu-list, .topbar .usage-pop { max-height: 60dvh; }
 }
 
@@ -3937,6 +3936,11 @@ button.device-ticket { min-height: var(--sp-6); }
 .slash-item b .slash-name { flex-shrink: 0; color: var(--text); font-size: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .slash-item > span { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .slash-item em { font-style: normal; }
+@media (max-width: 720px) {
+  /* The description gets the whole width under the name: beside it, two or three words fit. */
+  .slash-item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; min-height: var(--tap); }
+  .slash-item > span { grid-column: 1 / -1; grid-row: 2; }
+}
 .cmd-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2h); }
 .cmd-chip { font-family: var(--mono); font-size: var(--fs-sm); font-weight: 600; color: var(--accent-text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-1) var(--sp-2h); }
 .cmd-args { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -5189,7 +5193,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
     transition: none;
   }
   .ai-stack .ai-tip { display: none; }
-  .ai-stack .ai-more-menu { max-height: 45dvh; overflow-y: auto; max-width: calc(100vw - var(--ai-face) - var(--sp-6) - var(--sp-5)); }
   .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }
   /* The alerts card sits left of the faces: the dot alone says "new reply" while it shows. */
   .app:has(.push-prompt) .ai-new { display: none; }
@@ -6926,6 +6929,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .team-row .result-body { padding-inline: calc(var(--tap) + var(--sp-1)) 0; overflow-wrap: anywhere; }
 .result-body .wake-note { color: var(--muted); font-size: var(--fs-sm); }
 .result-body .wake-note summary { display: flex; align-items: center; gap: var(--sp-1); min-height: var(--tap); }
+.result-ideas { padding-bottom: var(--sp-3); overflow-wrap: anywhere; }
 .team-row .result-acts { margin-left: 0; gap: var(--sp-2); }
 .team-row .result-acts .act-btn { border: 1px solid var(--border); border-radius: var(--r-md); padding-inline: var(--sp-3); }
 .result-body .result-acts .act-btn { min-height: var(--tap); }

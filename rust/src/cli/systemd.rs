@@ -138,7 +138,7 @@ pub fn install() -> u8 {
         return 1;
     }
     let h = home();
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = ckanban_core::this_program().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let log = root.join("daemon.log").to_string_lossy().into_owned();
     if let Err(e) = std::fs::write(&file, unit_text(&exe, &daemon_path_dirs(&h).join(":"), &log, &h)) {
         eprintln!("{e}");

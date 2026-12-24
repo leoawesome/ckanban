@@ -40,7 +40,7 @@ pub fn helper_command() -> String {
     if let Some(h) = HELPER.read().expect("helper lock").clone() {
         return h;
     }
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
+    let exe = ckanban_core::this_program_text();
     shell_quote(&exe)
 }
 

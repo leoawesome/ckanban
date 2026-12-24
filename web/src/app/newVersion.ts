@@ -59,8 +59,9 @@ function listen() {
   on(["pointerup", "pointercancel", "touchend", "touchcancel"], () => { touchedAt = Date.now(); held = false; });
 }
 
-/** Open windows, panels and forms, also those that keep no place in lib/layers.ts. `.qfoot`: a questions form not sent yet. */
-const OPEN = "[role=dialog], [role=alertdialog], dialog[open], .overlay, .side-panels:not([hidden]), form, .qfoot, .panel-huddle-start, .toast-action, .file-viewer, .sortable-card[aria-pressed=true]";
+/** Open windows, panels and forms, also those that keep no place in lib/layers.ts. `.qfoot`: a questions form not sent yet.
+ *  `data-always`: a message about a tap that was lost; other errors must not hold an old page. */
+const OPEN = "[role=dialog], [role=alertdialog], dialog[open], .overlay, .side-panels:not([hidden]), form, .qfoot, .panel-huddle-start, .toast-action, .toast[data-always], .file-viewer, .sortable-card[aria-pressed=true]";
 /** The open ticket itself, which the address keeps, and a phone's offer to turn on notifications, which comes again. */
 const KEPT = ".drawer-wrap > .panel, .push-prompt";
 

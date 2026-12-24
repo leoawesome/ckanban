@@ -1526,17 +1526,22 @@ impl HelperRunner {
     fn tapped(&self, message_id: &str, key: Option<&str>) -> Result<(Msg, Vec<Rec>), HelperError> {
         let message = self.core.message(message_id).ok_or((404, "message not found".to_string()))?;
         let mut st = self.core.lock();
-        let recs: Vec<Rec> = messages::items(&message)
-            .iter()
-            .filter_map(|i| i.get("key").and_then(Value::as_str).filter(|k| !k.is_empty()))
-            .filter(|k| key.is_none_or(|x| x == *k))
+        // The alert's newest message can be a reminder that leaves out a ticket of the alert: its key counts all the same.
+        let keys: Vec<&str> = match key {
+            Some(k) => vec![k],
+            None => messages::items(&message).iter().filter_map(|i| i.get("key").and_then(Value::as_str).filter(|k| !k.is_empty())).collect(),
+        };
+        let recs: Vec<Rec> = keys
+            .into_iter()
             .filter_map(|k| st.waits.for_message(k, rs(&message, "id"), rs(&message, "at")))
             .collect();
         st.messages.mark_read(rs(&message, "id"));
         Ok((message, recs))
     }
 
-    fn mark_tapped(&self, message: &Msg, recs: &[Rec], how: &str) {
+    /// Marks the alert's messages tapped, which ends the whole alert. `key`: the tap was on one ticket's row; while another
+    /// ticket of the alert still waits, only that ticket's wait record is marked (`alerts.rs` settles it alone).
+    fn mark_tapped(&self, message: &Msg, recs: &[Rec], key: Option<&str>, how: &str) {
         let mut ids: Vec<String> = vec![rs(message, "id").to_string()];
         for r in recs {
             if let Some(m) = ro(r, "messageId") {
@@ -1550,6 +1555,21 @@ impl HelperRunner {
         }
         let mut seen = HashSet::new();
         let mut st = self.core.lock();
+        if let Some(key) = key {
+            // The alert itself names all its tickets, a reminder perhaps not.
+            let alert = ids.iter().filter_map(|id| st.messages.get(id)).filter(|m| rs(m, "level") == "urgent").max_by(|a, b| rs(a, "at").cmp(rs(b, "at"))).unwrap_or_else(|| message.clone());
+            let at = rs(&alert, "at");
+            let ticket = |k: &str| k.split('|').next().unwrap_or("").to_string();
+            let others = messages::items(&alert).iter().filter_map(|i| i.get("key").and_then(Value::as_str)).filter(|k| ticket(k) != ticket(key));
+            let waits = others.filter_map(|k| st.waits.for_message(k, rs(&alert, "id"), at)).any(|r| is_open(&r) && waits::opened_after(&r, at).is_none() && waits::tapped_since(&r, at).is_none());
+            if waits {
+                let tap = json!({ "how": how, "at": iso(self.now()) });
+                for r in recs {
+                    st.waits.update(rs(r, "key"), vec![("tapped", tap.clone())]);
+                }
+                return;
+            }
+        }
         for id in ids {
             if seen.insert(id.clone()) {
                 st.messages.mark_tapped(&id, how);
@@ -1575,7 +1595,7 @@ impl HelperRunner {
             return Ok(self.practice_tap(&p, "got-it"));
         }
         let (message, recs) = self.tapped(message_id, key)?;
-        self.mark_tapped(&message, &recs, "got-it");
+        self.mark_tapped(&message, &recs, key, "got-it");
         let before: Vec<Option<String>> = recs
             .iter()
             .map(|r| {
@@ -1624,7 +1644,7 @@ impl HelperRunner {
             return Ok(self.practice_tap(&p, "not-urgent"));
         }
         let (message, recs) = self.tapped(message_id, key)?;
-        self.mark_tapped(&message, &recs, "not-urgent");
+        self.mark_tapped(&message, &recs, key, "not-urgent");
         let mut stopped = 0;
         {
             let mut st = self.core.lock();

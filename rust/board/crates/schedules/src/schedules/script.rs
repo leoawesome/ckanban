@@ -42,7 +42,7 @@ pub fn ckanban_shim(root: &Path) -> PathBuf {
     let file = dir.join("ckanban");
     if !file.exists() {
         let _ = std::fs::create_dir_all(&dir);
-        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
+        let exe = ckanban_core::this_program_text();
         let line = format!("#!/bin/sh\nexec '{}' \"$@\"\n", exe.replace('\'', "'\\''"));
         if std::fs::write(&file, line).is_ok() {
             use std::os::unix::fs::PermissionsExt;

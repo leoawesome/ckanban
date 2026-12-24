@@ -8,6 +8,7 @@ const MAX = 200;
 export function failedLine(error: string | null | undefined): string {
   const first = ((error ?? "").trim().split("\n")[0] ?? "").replace(/\s+/g, " ").trim();
   const code = /API Error:? ?\(?(\d{3})\b/.exec(first)?.[1];
+  if (first.includes("cannot be used with root/sudo privileges")) return "Claude refuses to work as root. Install ckanban under a normal user.";
   if (/prompt is too long/i.test(first)) return "This chat is too long for the AI.";
   if (code === "401" || code === "403") return "The AI's service didn't accept the sign-in. Sign in again first.";
   if (code === "429" || code?.startsWith("5") || /API Error.*overloaded/i.test(first)) return "The AI's service is busy or down. Try again in a few minutes.";

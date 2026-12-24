@@ -101,10 +101,7 @@ fn start_again_program() -> Option<PathBuf> {
     if !cfg!(target_os = "linux") || cli::systemd::under_service() {
         return None;
     }
-    std::env::current_exe().ok().map(|p| {
-        let s = p.to_string_lossy();
-        s.strip_suffix(" (deleted)").map(PathBuf::from).unwrap_or(p)
-    })
+    ckanban_core::this_program().ok()
 }
 
 /// Replaces this process with a fresh start of `exe` with the same arguments; returns only when that fails.
@@ -132,7 +129,7 @@ async fn dev(parent: Option<i32>) -> u8 {
     let remote_port = settings::remote_port(public_port, std::env::var("CKANBAN_REMOTE_PORT").ok().as_deref(), config.as_deref());
     let cf_port = settings::cloudflare_port(public_port, std::env::var("CKANBAN_CF_PORT").ok().as_deref(), config.as_deref());
 
-    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = ckanban_core::this_program().unwrap_or_default();
     let env_repo = std::env::var_os("CKANBAN_REPO").filter(|s| !s.is_empty()).map(PathBuf::from);
     // A release build carries the web page (web.rs); a build from source serves the source folder's `web/dist`, and
     // without one the board still runs (the page says how to build it).

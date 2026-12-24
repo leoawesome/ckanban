@@ -37,6 +37,12 @@ fi
 
 URL="${CKANBAN_DOWNLOAD_URL:-$URL}"
 SUMS_URL="${CKANBAN_SUMS_URL:-${URL%/*}/SHA256SUMS}"
+# Claude Code refuses to run as root. Another AI may work, so this only says so.
+if [ "$OS" = "linux" ] && [ "$(id -u)" = "0" ]; then
+  warn "You are root. Claude refuses to work as root. Make a normal user and install there:"
+  echo "    useradd -m -s /bin/bash ckanban"
+  echo "    su - ckanban -c 'curl -fsSL https://ckanban.dev/install | bash'"
+fi
 bold "Installing ckanban (${VERSION}, ${OS}-${ARCH})"
 mkdir -p "$BIN_DIR"
 TMP="$(mktemp "${TMPDIR:-/tmp}/ckanban.XXXXXX")"
@@ -167,6 +173,10 @@ elif [ "$STARTED" = 0 ]; then
   bold "Done. Start the board with: $CKANBAN start (keep that terminal open), then open $BOARD"
 else
   bold "Done. Board: $BOARD"
+  if [ -n "${SSH_CONNECTION:-}" ]; then
+    PORT="${BOARD##*:}"
+    echo "From your own computer: ssh -L $PORT:localhost:$PORT you@server, then open $BOARD"
+  fi
 fi
 echo "Update later with: $CKANBAN update"
-[ "$missing" = 0 ] || [ -n "${CKANBAN_NO_DAEMON:-}" ] || warn "Install one of the AIs above and sign in, then run: $CKANBAN restart"
+[ "$missing" = 0 ] || [ -n "${CKANBAN_NO_DAEMON:-}" ] || warn "Install one of the AIs above and sign in, then run: $CKANBAN $([ "$STARTED" = 0 ] && echo start || echo restart)"

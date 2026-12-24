@@ -386,7 +386,7 @@ impl SignIn {
             claims: OnceLock::new(),
             claude_list: OnceLock::new(),
             ai_list: OnceLock::new(),
-            exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into()),
+            exe: ckanban_core::this_program_text(),
         })
     }
 

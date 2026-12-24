@@ -482,7 +482,7 @@ impl ClaudeSignIn {
             "warning": warning,
             // For the help sheet's fallback when `ckanban` isn't on the Terminal's PATH (a source install has no
             // ~/.local/bin/ckanban): this daemon's own program, which takes every `ckanban` command.
-            "ckanbanPath": (warning == Some("missing")).then(|| std::env::current_exe().ok()).flatten().map(|p| p.to_string_lossy().into_owned()),
+            "ckanbanPath": (warning == Some("missing")).then(|| ckanban_core::this_program().ok()).flatten().map(|p| p.to_string_lossy().into_owned()),
         })
     }
 

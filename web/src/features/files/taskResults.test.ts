@@ -78,6 +78,39 @@ test("only exact, unambiguous finished updates for visible results are folded", 
   }
 });
 
+test("ideas after the report still fold, and stay readable on the card", () => {
+  const ideas = "1) Tidy the menu: it is long 2) Say why";
+  const end = "; noticed but left alone: " + ideas;
+  const told = { ...notice, text: notice.text + end };
+  const { merged, deliveries } = matchUpdates([card], [told]);
+  expect(merged.has(told)).toBe(true);
+  expect(deliveries.get(card)).toEqual({ at: notice.at, wake: notice.wake, summary: "Works", ideas });
+  // One of two has ideas.
+  const other = { ...card, ticketId: "b" };
+  const line = notice.text.split("\n")[1]!;
+  const both = { ...notice, wake: "2 updates from tool tickets", text: "2 updates from your tool tickets.\n" + line + "\n" + line.replace(": a ", ": b ") + end };
+  const two = matchUpdates([card, other], [both]).deliveries;
+  expect([two.get(card)?.ideas, two.get(other)?.ideas]).toEqual([undefined, ideas]);
+  // Any other words after the report are no ideas.
+  expect(matchUpdates([card], [{ ...notice, text: notice.text + "; something else" }]).merged.size).toBe(0);
+});
+
+test("a summary that holds the words of the ideas is read as itself or not folded", () => {
+  const said = "Works; report: /a/report.md; noticed but left alone: 1) Not an idea";
+  const own = { ...card, summary: said };
+  const text = notice.text.replace("Works", said);
+  expect(matchUpdates([own], [{ ...notice, text }]).deliveries.get(own)).toEqual({ at: notice.at, wake: notice.wake, summary: said });
+  expect(matchUpdates([own], [{ ...notice, text: text + "; noticed but left alone: 1) Real" }]).deliveries.get(own)?.ideas).toBe("1) Real");
+  // The same line against a card that only says "Works": another run's words.
+  expect(matchUpdates([card], [{ ...notice, text }]).merged.size).toBe(0);
+  // A clipped summary whose end can be read two ways stays in the chat.
+  const long = "a".repeat(599);
+  const clipped = { ...card, summary: long + "…" };
+  expect(matchUpdates([clipped], [{ ...notice, text: notice.text.replace("Works", long + said) }]).merged.size).toBe(0);
+  expect(matchUpdates([clipped], [{ ...notice, text: notice.text.replace("Works", long + " more") + "; noticed but left alone: 1) Real" }]).deliveries.get(clipped))
+    .toEqual({ at: notice.at, wake: notice.wake, summary: long + " more", ideas: "1) Real" });
+});
+
 test("a group update keeps all results or stays visible in full", () => {
   const other = { ...card, ticketId: "b", outcome: "needs_input", summary: "", report: null };
   const batch = { ...notice, wake: "2 updates from tickets in this group",

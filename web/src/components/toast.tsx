@@ -16,6 +16,8 @@ interface Toast {
   ms: number;
   /** A newer message with the same `same` takes this one's place (for a text with markup; plain text compares itself). */
   same?: string;
+  /** About a tap or an edit that was lost: a new version waits until it is read (app/newVersion.ts). */
+  always?: boolean;
   /** Fading out; removed after LEAVE_MS. */
   leaving?: boolean;
 }
@@ -115,7 +117,7 @@ export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["acti
   const same = opts.same ?? (typeof text === "string" ? text : undefined);
   const replaced = toasts.filter((t) => same !== undefined && t.same === same);
   for (const t of replaced) forget(t.id);
-  toasts = [...toasts.filter((t) => !replaced.includes(t)), { id, text, tone, action: opts.action, ms, same }];
+  toasts = [...toasts.filter((t) => !replaced.includes(t)), { id, text, tone, action: opts.action, ms, same, always: opts.always }];
   // Three at most. The oldest one with a clock makes room first: one that stays until closed must not vanish unread.
   while (toasts.length > 3) {
     const out = toasts.find((t) => t.ms > 0 && t.id !== id) ?? toasts[0];
@@ -211,7 +213,7 @@ export function Toaster() {
         {/* "+N more": hidden oldest messages wait here with their clocks stopped; fitStack fills it in. */}
         <div className="toast-more" hidden />
         {list.map((t) => (
-          <div key={t.id} data-id={t.id} className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
+          <div key={t.id} data-id={t.id} data-always={t.always && !t.leaving ? "" : undefined} className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
             onMouseEnter={() => pause(t.id)} onMouseLeave={(e) => { if (!e.currentTarget.contains(document.activeElement)) resume(t.id); }}
             onFocus={() => pause(t.id)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resume(t.id); }}
             // Phone: swipe it up (or sideways) to dismiss.

@@ -14,6 +14,10 @@ Then the run works in the folder itself and lists every file it changed when it 
 
 The board runs at http://localhost:7777 and listens on `127.0.0.1` only, so other computers on your Wi-Fi can't reach it. It also turns away requests that don't use a localhost address or that come from another website, so a web page you visit can't drive it.
 
+### I installed it on a server over ssh. How do I open the board?
+
+On your own computer run `ssh -L 7777:localhost:7777 you@server` (your own login and the server's address), keep it open, and go to http://localhost:7777 there. If the board uses another port, put that number in all three places.
+
 ### How does phone access work, and who else can get in?
 
 Phone access is off until you turn it on with `ckanban remote on` (or **⋯ → Phone access**) on the Mac. It uses `tailscale serve`, which only devices signed in to your own Tailscale network can reach (never Tailscale Funnel, never the public internet), and the board only accepts the Tailscale login that turned it on. `ckanban remote off` turns it off again. The board's button refuses Claude's runs, but runs can run any command on your Mac, so they could turn it on from the terminal; even then only your own Tailscale login gets in.

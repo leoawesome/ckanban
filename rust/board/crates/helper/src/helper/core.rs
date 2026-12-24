@@ -625,7 +625,7 @@ impl HelperCore {
             let base = key.split('#').next().unwrap_or("");
             let list = by_base.get(base)?;
             let rec = waits::record_for_message(list.iter().copied(), key, rs(m, "id"), rs(m, "at"))?;
-            if !is_open(rec) || waits::opened_after(rec, rs(m, "at")).is_some() || board.ticket(rs(rec, "board"), rs(rec, "ticketId")).is_none() {
+            if !is_open(rec) || waits::opened_after(rec, rs(m, "at")).is_some() || waits::tapped_since(rec, rs(m, "at")).is_some() || board.ticket(rs(rec, "board"), rs(rec, "ticketId")).is_none() {
                 return None;
             }
             Some(rs(rec, "key").to_string())
@@ -635,7 +635,24 @@ impl HelperCore {
     /// A message with its tickets' states.
     pub fn with_states(&self, m: &Msg) -> Value {
         let mut v = m.clone();
-        v.insert("itemState".into(), Value::Object(self.item_states(m)));
+        let states = self.item_states(m);
+        // Its tickets stopped one by one: the last tap, once none of them waits any more.
+        if m.get("tapped").is_none_or(Value::is_null) {
+            let st = self.lock();
+            let mut last: Option<(&str, f64)> = None;
+            let mut waits = false;
+            for i in messages::items(m).iter().filter(|i| states.get(&super::text::item_state_key(i)).is_some_and(|s| s["state"] == "open")) {
+                let rec = i.get("key").and_then(Value::as_str).and_then(|k| st.waits.for_message(k, rs(m, "id"), rs(m, "at")));
+                match rec.as_ref().and_then(|r| waits::tapped_since(r, rs(m, "at"))) {
+                    Some(t) => last = Some(last.filter(|l| l.1 >= t.1).unwrap_or(t)),
+                    None => waits = true,
+                }
+            }
+            if let Some((how, at)) = last.filter(|_| !waits) {
+                v.insert("tapped".into(), json!({ "how": how, "at": iso(at) }));
+            }
+        }
+        v.insert("itemState".into(), Value::Object(states));
         Value::Object(v)
     }
 

@@ -5,6 +5,9 @@ Building blocks used by several features: `Modal.tsx`, `Select.tsx`, `MenuSheet.
 Component files are PascalCase; files that export many small parts (`icons.tsx`, `toast.tsx`, `formParts.tsx`) keep
 their lower-case name.
 
+`MenuSheet.tsx` gives a menu its phone sheet and its Back step: Back closes the menu and nothing else, so a menu adds no
+`useBackEntry` of its own. An item that opens a page or a ticket does it in `afterBackSteps` (`app/backEntry.ts`).
+
 `AttachmentChips.tsx` draws what is attached under every message box, in the order the lines appear in the text: a square
 tile for each photo (`![image](/api/attachments/…)`, read by `draftAttachments` in `lib/attachText.ts`) and a chip for each
 other file; ✕ removes the line or cancels the upload. A photo the board found incomplete (`incompletePhotos` in

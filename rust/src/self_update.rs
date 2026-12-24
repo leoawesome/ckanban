@@ -211,7 +211,7 @@ pub async fn fetch_verified(http: &reqwest::Client, url: &str, allow_http: bool,
 
 /// This program's file, links resolved (the file a swap replaces).
 pub fn this_exe() -> Result<PathBuf, String> {
-    std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| format!("Can't find this app's file ({e}). {NOTHING_CHANGED}"))
+    ckanban_core::this_program().and_then(|p| p.canonicalize()).map_err(|e| format!("Can't find this app's file ({e}). {NOTHING_CHANGED}"))
 }
 
 /// Who signed a binary, as `codesign -dv` tells it.

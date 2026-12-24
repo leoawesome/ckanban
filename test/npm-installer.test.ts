@@ -140,3 +140,36 @@ exit 0
     }
   });
 }
+
+/** What `npx ckanban` prints on a pretend Linux computer; the board answers on port 7791 when there is a service. */
+function onLinux(more: { root?: boolean; ssh?: boolean; noService?: boolean }) {
+  const home = mkdtempSync(join(tmpdir(), "npm-linux-"));
+  try {
+    writeFileSync(join(home, "board"), `#!/bin/sh\n[ "$1" = install ] && ${more.noService ? "echo No service." : "echo Board: http://localhost:7791"}\nexit 0\n`);
+    const { SSH_CONNECTION: _, ...env } = process.env;
+    const r = Bun.spawnSync(["node", "--input-type=module", "-e", `
+      import { readFileSync } from "node:fs";
+      Object.defineProperty(process, "platform", { value: "linux" });
+      Object.defineProperty(process, "arch", { value: "x64" });
+      process.getuid = () => ${more.root ? 0 : 501};
+      const { sha256 } = await import("./npm/lib/install.js");
+      const app = readFileSync(process.env.HOME + "/board");
+      globalThis.fetch = async (url) => new Response(url.endsWith("SHA256SUMS") ? sha256(app) + "  ckanban-linux-x64" : app);
+      await import("./npm/bin/ckanban.js");
+    `], { env: { ...env, HOME: home, CKANBAN_BIN_DIR: join(home, "bin"), CKANBAN_NO_DAEMON: "", ...(more.ssh ? { SSH_CONNECTION: "10.0.0.1 5 10.0.0.2 22" } : {}) } });
+    expect(r.exitCode).toBe(0);
+    return { out: r.stdout.toString(), err: r.stderr.toString() };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("npx ckanban on Linux: says root and ssh only when they are so", () => {
+  const root = onLinux({ root: true });
+  expect(root.err).toContain("! You are root. Claude refuses to work as root. Make a normal user and install there:\n    useradd -m -s /bin/bash ckanban\n    su - ckanban -c 'curl -fsSL https://ckanban.dev/install | bash'\n");
+  expect(root.out).toContain("Done. Board: http://localhost:7791\nUpdate later");
+  const ssh = onLinux({ ssh: true });
+  expect(ssh.err).not.toContain("root");
+  expect(ssh.out).toContain("Done. Board: http://localhost:7791\nFrom your own computer: ssh -L 7791:localhost:7791 you@server, then open http://localhost:7791\nUpdate later");
+  expect(onLinux({ ssh: true, noService: true }).out).toContain("Done. Start the board with: ckanban start");
+});

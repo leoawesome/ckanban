@@ -42,7 +42,7 @@ export function usePickerPosition(ref: RefObject<HTMLTextAreaElement | null>, op
       const rect = el.getBoundingClientRect();
       const left = (viewport?.offsetLeft ?? 0) + inset;
       const available = (viewport?.width || window.innerWidth) - 2 * inset;
-      const wide = kind === "guest" && available + 2 * inset < 720;
+      const wide = kind !== "snippet" && available + 2 * inset < 720;
       const width = wide ? available : Math.min(slash ? 560 : 420, available, Math.max(minWidth, rect.width - 24));
       menu.style.width = width + "px";
       menu.style.left = Math.max(left, Math.min(rect.left + 12, left + available - width)) + "px";

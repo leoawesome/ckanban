@@ -223,7 +223,7 @@ pub fn install() -> u8 {
     }
     let h = home();
     let dirs = daemon_path_dirs(&h);
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = ckanban_core::this_program().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let log = root.join("daemon.log").to_string_lossy().into_owned();
     if let Err(e) = std::fs::write(&plist, plist_xml(&label(), std::slice::from_ref(&exe), &dirs.join(":"), &log, &h)) {
         eprintln!("{e}");
@@ -434,7 +434,7 @@ pub fn ensure_watchdog() -> Result<Ensured, String> {
         .map(str::to_string);
     let exe = match program {
         Some(p) => p,
-        None => std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned(),
+        None => ckanban_core::this_program().map_err(|e| e.to_string())?.to_string_lossy().into_owned(),
     };
     let path = daemon_var(j, "PATH").unwrap_or_default();
     let h = daemon_var(j, "HOME").unwrap_or_else(home);
@@ -565,7 +565,7 @@ fn remote_active() -> bool {
 /// Turning phone access off: `ckanban remote off` (this binary, remote.rs) in a child, so the step limit can stop
 /// a Tailscale that hangs. The reason when it didn't work.
 fn remote_off() -> Option<String> {
-    let exe = match std::env::current_exe() {
+    let exe = match ckanban_core::this_program() {
         Ok(e) => e,
         Err(e) => return Some(e.to_string()),
     };

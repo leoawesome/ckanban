@@ -57,6 +57,7 @@ function ResultBody({ r, id, onOpenTicket }: { r: ResultCard; id: string; onOpen
       {r.delivery && time && <details className="wake-note">
         <summary>Board update</summary>
         {wakeLabel(r.delivery.wake)} · {r.ticketId} · <time dateTime={r.delivery.at} title={time.title}>{time.text}</time>
+        {r.delivery.ideas && <div className="result-ideas">Noticed but left alone: {r.delivery.ideas}</div>}
       </details>}
     </div>
   );

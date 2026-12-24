@@ -22,6 +22,11 @@ function check(cmd, hint) {
 }
 
 async function setup() {
+  // Claude Code refuses to run as root. Another AI may work, so this only says so.
+  if (!mac && process.getuid?.() === 0) {
+    console.warn("! You are root. Claude refuses to work as root. Make a normal user and install there:\n" +
+      "    useradd -m -s /bin/bash ckanban\n    su - ckanban -c 'curl -fsSL https://ckanban.dev/install | bash'");
+  }
   await installBinary({ version: process.env.CKANBAN_VERSION || pkg.version, dir });
   // One AI is enough. Gemini's command is `agy`.
   check("command -v claude || command -v codex || command -v agy || command -v grok",
@@ -60,9 +65,11 @@ async function setup() {
   if (!(process.env.PATH ?? "").split(":").includes(dir)) {
     console.warn(`! ${dir} is not on your PATH. Add this to ${mac ? "~/.zshrc" : "~/.bashrc"}:  export PATH="${dir}:$PATH"`);
   }
+  const port = board.split(":").pop();
+  const ssh = process.env.SSH_CONNECTION ? `\nFrom your own computer: ssh -L ${port}:localhost:${port} you@server, then open ${board}` : "";
   console.log(process.env.CKANBAN_NO_DAEMON ? "\nDone. Start the board with: ckanban install"
     : !started ? `\nDone. Start the board with: ckanban start (keep that terminal open), then open ${board}`
-    : `\nDone. Board: ${board}\nUpdate later with: ckanban update`);
+    : `\nDone. Board: ${board}${ssh}\nUpdate later with: ckanban update`);
 }
 
 const mac = process.platform === "darwin";

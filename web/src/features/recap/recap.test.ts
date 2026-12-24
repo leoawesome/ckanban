@@ -131,6 +131,12 @@ test("the open ticket has news: under Needs you or Finished, on its own board", 
   expect([news("n"), news("f"), news("w"), news("other"), news("n", "b"), hasNews(list, null)]).toEqual([true, true, false, false, false, false]);
 });
 
+test("an open task whose news stands under its main ticket has news too", () => {
+  const list = { tickets: [row({ id: "main", via: { id: "task", title: "Oven" } }), row({ id: "w", group: "working", via: { id: "busy", title: "Shop" } })] };
+  const news = (id: string, board = "a") => hasNews(list, { board, id });
+  expect([news("main"), news("task"), news("busy"), news("task", "b")]).toEqual([true, true, false, false]);
+});
+
 test("back from a ticket: its own row, else the next one that is still there, else the one above", () => {
   const n = (id: string) => row({ id, group: "needs" });
   const f = (id: string) => row({ id });

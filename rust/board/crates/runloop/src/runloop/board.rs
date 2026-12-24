@@ -242,7 +242,7 @@ pub struct RunLoopOptions {
 
 impl RunLoopOptions {
     pub fn new(claude_bin: impl Into<String>) -> Self {
-        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
+        let exe = ckanban_core::this_program_text();
         RunLoopOptions {
             claude_bin: claude_bin.into(),
             retry_delay_ms: crate::runs::retry::RETRY_DELAY_MS,

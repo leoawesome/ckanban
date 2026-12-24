@@ -2,8 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { CheckIcon, PlusIcon } from "./icons";
 import { useLayer } from "../lib/layers";
-import { openBackEntry } from "../app/backEntry";
-import { usePhone } from "../hooks/usePhone";
 import { MenuSheet } from "./MenuSheet";
 
 const GAP = 4;
@@ -59,25 +57,6 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
   const listId = useId();
   const typed = useRef({ text: "", at: 0 });
   useLayer(() => setOpen(false), { active: open });
-  const phone = usePhone();
-  useEffect(() => {
-    if (!phone || !open) return;
-    // On rotation React runs this child effect before the form's. Register after
-    // the commit so Back reaches the picker first, even when both just became active.
-    let cancelled = false;
-    let close: (() => void) | undefined;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      close = openBackEntry(() => {
-        setOpen(false);
-        triggerButton.current?.focus({ preventScroll: true });
-      });
-    });
-    return () => {
-      cancelled = true;
-      close?.();
-    };
-  }, [phone, open]);
   const shown = showOlder ? options : options.filter((o) => !o.older || o.value === value);
   const folded = options.length - shown.length;
   const items = [
@@ -205,7 +184,10 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
       </button>
       {badge}
       {open && createPortal(
-        <MenuSheet onClose={() => setOpen(false)}>
+        <MenuSheet onClose={() => setOpen(false)} onBack={() => {
+          setOpen(false);
+          triggerButton.current?.focus({ preventScroll: true });
+        }}>
           <div className={`select-menu ${menuClassName ?? ""}`} role="listbox" id={listId} aria-label={ariaLabel} ref={menu} style={pos}>
             {items.map((it, i) =>
               it.kind === "option" ? (

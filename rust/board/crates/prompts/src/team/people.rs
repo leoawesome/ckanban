@@ -155,7 +155,9 @@ impl Team {
             })
             .collect();
         if who.personal {
-            let legacy: Vec<_> = who.archive.iter().map(|r| json!({"name":r.get("name"),"label":label(r),"hidden":r.contains_key("botId"),"botId":r.get("botId"),"origin":r.get("origin")})).collect();
+            let legacy: Vec<_> = who.archive.iter().map(|r| json!({"name":r.get("name"),"label":label(r),"hidden":r.contains_key("botId"),"botId":r.get("botId"),"origin":r.get("origin"),
+                // Who a setting saved under this name means now ("Who does tasks").
+                "now":r.get("name").and_then(Value::as_str).and_then(|n| who.saved_choice(n)).map(|m| m["name"].clone())})).collect();
             let why = match default.as_deref().and_then(|n| list.iter().find(|r| r["botId"] == n)) {
                 Some(r) if r["eligibleDefault"] == true => Value::Null,
                 Some(r) => r["why"].clone(),
