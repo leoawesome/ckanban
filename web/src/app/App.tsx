@@ -646,7 +646,7 @@ export function App() {
     // The page under the ticket stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
     const state = { ckDepth, ckBoard: board, ...(origin ? { ckTicketFrom: origin } : messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
-    if (source || origin || pagedRef.current) {
+    if (source || origin || pagedRef.current || kept.length) {
       // Setting location.hash fires popstate before replaceState can preserve the page underneath.
       const previous = location.href;
       history.pushState(state, "", target);
@@ -969,6 +969,10 @@ export function App() {
   });
   // Take over More's entry even while PhonePanels loads. Switching panels keeps this same step.
   useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
+  // Back does what the search's Done does. `keep`: a ticket opened from the results carries it, so Back returns to them.
+  // A page in the board's place ends it, or the page's own Back step would no longer be the lowest.
+  useEffect(() => { if (paged) setPhoneSearch(false); }, [paged]);
+  useBackEntry(!!(phone && profile && phoneSearch && !paged), () => setPhoneSearch(false), { keep: true });
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   useEffect(() => {
@@ -1833,7 +1837,7 @@ export function App() {
         />
       )}
       {share.ask && (
-        <ConfirmDialog title="You were writing a ticket" tone="primary" confirmLabel="Add to my ticket" cancelLabel="Keep only mine" onConfirm={share.ask.add} onCancel={share.ask.keep}>
+        <ConfirmDialog title="You have an unsaved ticket" tone="primary" confirmLabel="Add to my ticket" cancelLabel="Keep only mine" onConfirm={share.ask.add} onCancel={share.ask.keep}>
           <p>{share.ask.title ? <>“{share.ask.title}” isn’t saved yet.</> : "It isn’t saved yet."} Add what you shared to it, or leave the shared things out.</p>
         </ConfirmDialog>
       )}

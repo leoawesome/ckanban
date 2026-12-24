@@ -113,7 +113,7 @@ pub fn channel_enabled(s: &Value, name: &str) -> bool {
     }
 }
 
-/// A phone's alert about a message carries Send and Edit. Off unless the file says so: on some phones it may work while
+/// A phone's alert about a message carries Send. Off unless the file says so: on some phones it may work while
 /// the phone is locked, which is the user's choice.
 pub fn send_from_alerts(s: &Value) -> bool {
     b(s, "sendFromAlerts")

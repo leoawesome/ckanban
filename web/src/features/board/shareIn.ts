@@ -119,7 +119,7 @@ export function lostWords({ photos, files }: Lost): string {
 }
 
 /** Deletes a window's draft; another window's on the same board stays. */
-function dropDraft({ profile, form }: Pick<Draft, "profile" | "form">) {
+export function dropDraft({ profile, form }: Pick<Draft, "profile" | "form">) {
   const { [profile]: d, ...others } = allDrafts();
   if (d?.form === form) setDrafts(others);
 }
@@ -174,9 +174,7 @@ export function keptDraft(profile: string): Draft | null {
   return d && (d.left || (!!d.tab && d.tab === tabId()) || (d.app && isStandalone())) ? d : null;
 }
 
-/** For a share: takes the newest draft, whichever board it is on. */
+/** For a share: the newest draft, whichever board it is on. It stays stored until the user has said what to do with it. */
 export function readDraft(): Draft | null {
-  const newest = Object.values(allDrafts()).sort((a, b) => b.at - a.at)[0] ?? null;
-  if (newest) dropDraft(newest);
-  return newest;
+  return Object.values(allDrafts()).sort((a, b) => b.at - a.at)[0] ?? null;
 }

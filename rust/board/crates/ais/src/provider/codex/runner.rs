@@ -455,6 +455,12 @@ impl Run {
     }
 
     fn notification(&mut self, method: &str, p: &Value) {
+        // A helper Codex starts itself is a conversation of its own on this same connection: its words and its end
+        // aren't this run's. A notice that names no conversation (plan limits) is for everyone.
+        let own = &self.tr.thread_id;
+        if !own.is_empty() && p.get("threadId").and_then(Value::as_str).is_some_and(|t| t != own) {
+            return;
+        }
         match method {
             "turn/started" => {
                 self.tr.turn_started();

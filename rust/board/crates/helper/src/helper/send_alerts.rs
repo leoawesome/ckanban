@@ -1,5 +1,5 @@
 //! Alerts about messages that wait for the user's Send (`tickets::send_cards`): one per message, with its whole text
-//! and, on a phone that can, Send and Edit (`web/public/sw.js`). And the short "Sent" one after a Send from an alert.
+//! and, on a phone that can, Send (`web/public/sw.js`). And the short "Sent" one after a Send from an alert.
 //!
 //! An alert names the card's version, so one that is out of date sends nothing: the board answers what happened to the
 //! message and the alert says so.

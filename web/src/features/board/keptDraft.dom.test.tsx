@@ -303,6 +303,31 @@ test("a share finds the ticket it cut off and asks; without one it opens by itse
   expect(find(".new-ticket-kept")).toBeNull();
 });
 
+test("a share's question left without an answer keeps the unsaved ticket, for the next New ticket and the next share", async () => {
+  await write();
+  await unload();
+  await shared("Buy flour");
+  expect(go.ask!.title).toBe("Bread");
+  // The app is closed over the question.
+  await unload();
+  await shared("Buy eggs");
+  expect(go.ask!.title).toBe("Bread");
+  await reload();
+  expect(go.ask).toBeNull();
+  await open();
+  expect(words()).toEqual(["Bread", "Three loaves"]);
+  expect(find(".new-ticket-kept")).toBeTruthy();
+});
+
+test("an answered question leaves nothing kept once its form is discarded", async () => {
+  await write();
+  await unload();
+  await shared("Buy flour");
+  await act(async () => go.ask!.keep());
+  expect(words()).toEqual(["Bread", "Three loaves"]);
+  expect(localStorage.getItem("ckanban.shareDraft")).toBeNull();
+});
+
 test("shared words kept over a reload still say so and wait a second in front; emptied, they don't", async () => {
   document.hasFocus = () => true;
   await shared("Buy flour");

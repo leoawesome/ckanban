@@ -923,8 +923,8 @@ ignored, and an old `telegram` part in `notify.json` is kept in the file as it w
 
 A push says `{title, body, url, tag, messageId, badge?}`. One about a message that waits for the user's Send also has
 `send: {board, ticketId, id, version, to, where, buttons}`: `buttons` is true only when `body` is the whole text with
-its attachments named and `sendFromAlerts` is on (`notify.json`). The page's service worker then shows Send and Edit on
-Android; Send posts `.../send-cards/:card/send` with that `version` and `via: "alert"`.
+its attachments named and `sendFromAlerts` is on (`notify.json`). The page's service worker then shows one button, Send, on
+Android; it posts `.../send-cards/:card/send` with that `version` and `via: "alert"`. A tap on the alert opens the card.
 
 Alerts (`GET /api/messages/alerts`, `rust/board/crates/helper/src/helper/alerts.rs`): an alert is a non-held `urgent` message or a
 practice alert; reminders fold into their alert (by wait record, else by item `key`) and an urgent message sent again

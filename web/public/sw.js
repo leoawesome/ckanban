@@ -146,6 +146,7 @@ function badgeFrom(data) {
 
 // A "needs you" message from the daemon: {title, body, url, tag, messageId, badge?}. Always show one (iOS drops
 // silent pushes).
+// `badge` is Android's small icon: only its shape is drawn, so it is the logo on a clear ground.
 self.addEventListener("push", (e) => {
   let data = {};
   try {
@@ -159,10 +160,11 @@ self.addEventListener("push", (e) => {
     tag: data.tag || undefined,
     renotify: !!data.tag,
     icon: "/icon-192.png",
-    badge: "/icon-192.png",
-    // Send and Edit only where the whole text shows above them: Android's opened alert. A Mac's cuts the text off, and
-    // an iPhone's has no buttons; there a tap opens the ticket's card.
-    ...(send && send.buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: "Send" }, { action: "edit", title: "Edit" }] } : {}),
+    badge: "/alert-icon.png",
+    // Send only where the whole text shows above it: Android's opened alert. A Mac's cuts the text off, and an iPhone's has
+    // no buttons. To change the text, tap the alert: it opens the ticket's card. Never two buttons: Chrome on Android
+    // reports a press on the first as the second, so a press on an Edit beside it could send the message.
+    ...(send && send.buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: "Send" }] } : {}),
     data: { url: data.url || "/", messageId: data.messageId || null, ...(send ? { send } : {}) },
   })));
 });
@@ -187,7 +189,7 @@ async function answerCard(send, what) {
 async function sendFromAlert(n, what) {
   const { send } = n.data;
   const show = (title, body, actions = []) => self.registration.showNotification(title, {
-    body, tag: n.tag, icon: "/icon-192.png", badge: "/icon-192.png", actions, silent: true, data: n.data,
+    body, tag: n.tag, icon: "/icon-192.png", badge: "/alert-icon.png", actions, silent: true, data: n.data,
   });
   const r = await answerCard(send, what);
   if (!r.ok) return show(`Message to ${send.to}`, r.why);

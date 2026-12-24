@@ -1038,6 +1038,10 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 /* Long links, paths and inline code wrap instead of widening the chat on phones. */
 .md { overflow-wrap: anywhere; min-width: 0; }
 .md table { display: block; max-width: 100%; overflow-x: auto; }
+/* Numbers and words in a table stay whole: a wide table scrolls in its own box. Cells with a path, id or link still break
+   anywhere, from about 8 letters on, or one long path would push the other columns out of sight. */
+.md :is(td, th) { overflow-wrap: break-word; }
+.md :is(td, th):has(code, a, .tk-id) { overflow-wrap: anywhere; min-width: 8em; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md pre { background: var(--surface-2); padding: var(--sp-3h); border-radius: var(--r-sm); overflow-x: auto; }
@@ -5884,13 +5888,16 @@ body:has(.overlay) .push-prompt { display: none; }
 }
 
 /* File paths in chat that exist in the ticket's folders: tap to open (FileViewer.tsx). */
-/* Plain accent text with a dotted underline; long paths break after a "/" (Transcript.tsx fileChips). */
+/* Plain accent text with a dotted underline; long paths break after a "/". A full address shows its file's name; its
+   folder (.path-dir) is one clear pixel that stays in the text, so copied words keep the whole address (Transcript.tsx
+   fileChips). Browsers leave text out of a copy when its box has no width or height, or display: none. */
 .md a.path-chip, .run-card-path .path-chip {
   color: var(--accent-text); text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 3px;
   overflow-wrap: break-word; cursor: pointer;
 }
 .md a.path-chip:hover, .run-card-path .path-chip:hover { text-decoration-style: solid; }
 .md a.path-chip code { background: none; padding: 0; color: inherit; font-size: var(--fs-sm); overflow-wrap: break-word; }
+.md a.path-chip .path-dir { display: inline-block; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; opacity: 0; }
 .md a.path-chip:not(:has(code)) { font-family: var(--mono); font-size: var(--fs-sm); }
 /* Ticket ids in any text (ticketChips.ts, TicketText.tsx): the id in mono before and after the board answers, so
    nothing jumps; a found one is an accent link with a dotted underline, then its title (and other board's name) muted. */

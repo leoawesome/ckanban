@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "../../components/toast";
 import { isStandalone } from "../helper/push";
 import { sharedFields, sharedInto } from "./newTicketText";
-import { dropShare, readDraft, stored, sweepDrafts, sweepShares, takeShare, type Draft, type Lost, type Shared, type SharedFiles } from "./shareIn";
+import { dropDraft, dropShare, readDraft, stored, sweepDrafts, sweepShares, takeShare, type Draft, type Lost, type Shared, type SharedFiles } from "./shareIn";
 
 const WAITING = "ckanban.share";
 const session = stored(() => sessionStorage);
@@ -65,12 +65,15 @@ export function useShareIn(ready: boolean, open: (board?: string) => void) {
       if (!shared) toast("What you shared didn't arrive. Share it again.", { tone: "error" });
       if (draft && shared) return setAsking({ draft, shared });
       if (!draft && !shared) return;
+      if (draft) dropDraft(draft);
       setForm(draft ? own(draft) : { ...sharedFields(shared!), shared: shared! });
       show.current(draft?.profile);
     });
   }, [id, ready]);
   const answer = (add: boolean) => {
     const { draft, shared } = asking!;
+    // Only now: leaving the app without an answer must keep the words (the next New ticket offers them).
+    dropDraft(draft);
     setAsking(null);
     setForm(add ? { ...draft, ...sharedInto(draft, shared), shared } : own(draft));
     show.current(draft.profile);

@@ -153,7 +153,27 @@ function foldPaths(doc: Document) {
   }
 }
 
-/** Paths of files that exist become links that open the file (FileViewer.tsx). Long paths break after a "/". */
+/** A path's last `n` parts: ("/a/b/c.md", 2) is "b/c.md". */
+const lastParts = (path: string, n: number) => path.split("/").slice(-n).join("/");
+
+/**
+ * What a link to a file shows: a full address (from "/" or "~") only its name, with as many folders as tell it apart from
+ * the message's other files of that name. A short project path stays, since its folder says something.
+ */
+function shownPath(path: string, all: Iterable<string>): string {
+  if (!/^[/~]/.test(path)) return path;
+  const twins = [...all].filter((p) => p !== path && lastParts(p, 1) === lastParts(path, 1));
+  const parts = path.split("/").length;
+  let n = 1;
+  while (n < parts && twins.some((p) => lastParts(p, n) === lastParts(path, n))) n++;
+  return lastParts(path, n);
+}
+
+/**
+ * Paths of files that exist become links that open the file (FileViewer.tsx). A full address shows its file's name; the
+ * folder before it stays in the text unseen (.path-dir), so Copy and selected words still give the whole address. Long
+ * paths break after a "/".
+ */
 function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string, string>) {
   const breakable = (text: string) => {
     const frag = doc.createDocumentFragment();
@@ -163,23 +183,42 @@ function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string
     });
     return frag;
   };
-  const chip = (path: string, content: Node) => {
+  /** The link's text: `path` as `written` or, for a full address, its unseen folder and then its short form. */
+  const chip = (path: string, written: string, code?: Element) => {
+    // A bare name ("Try this") stands for a full address, but isn't written as one.
+    const short = /^[/~]/.test(written) ? shownPath(path, inText) : written;
+    const whole = short === written || short === path;
     const a = doc.createElement("a");
     a.className = "path-chip";
     a.href = "#";
     a.dataset.path = path;
     a.title = `Open ${path}`;
-    a.append(content);
+    if (!whole) {
+      // Before the code letters' box, not in it: at the end of a line the box would leave a stray edge there.
+      const dir = doc.createElement("span");
+      dir.className = "path-dir";
+      dir.textContent = path.slice(0, -short.length);
+      a.append(dir);
+    }
+    const text = breakable(whole ? written : short);
+    if (code) code.replaceChildren(text);
+    a.append(code ?? text);
     return a;
   };
   const { codes, texts } = pathSpots(doc, !!names);
+  // The files this message links, to tell those with one name apart.
+  const inText = new Set<string>();
+  for (const c of codes) {
+    const p = codeTarget(c.textContent ?? "", names);
+    if (p && files.has(p)) inText.add(p);
+  }
+  for (const n of texts) for (const m of fileSpots(n.nodeValue ?? "", names)) if (files.has(m.path)) inText.add(m.path);
   for (const c of codes) {
     const p = codeTarget(c.textContent ?? "", names);
     if (!p || !files.has(p)) continue;
-    const a = chip(p, doc.createTextNode(""));
-    c.replaceWith(a);
-    c.replaceChildren(breakable(c.textContent ?? ""));
-    a.append(c);
+    const spot = doc.createTextNode("");
+    c.replaceWith(spot);
+    spot.replaceWith(chip(p, c.textContent ?? "", c));
   }
   for (const node of texts) {
     const text = node.nodeValue ?? "";
@@ -188,7 +227,7 @@ function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string
     const frag = doc.createDocumentFragment();
     let last = 0;
     for (const m of hits) {
-      frag.append(text.slice(last, m.at), chip(m.path, breakable(m.written)));
+      frag.append(text.slice(last, m.at), chip(m.path, m.written));
       last = m.at + m.written.length;
     }
     frag.append(text.slice(last));

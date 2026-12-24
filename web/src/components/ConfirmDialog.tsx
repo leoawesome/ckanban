@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
 import { KeyHint } from "./KeyHint";
-import { useBackEntry } from "../app/backEntry";
+import { useBackAnswer, useBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
 import { FormError } from "./formParts";
 import { NotStarted } from "../lib/api";
@@ -19,7 +19,7 @@ export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = "Ca
   tone?: "danger" | "primary";
   onConfirm: () => Promise<void> | void;
   onCancel: () => void;
-  /** On a phone, Back cancels it (its own history entry). Off for the "Discard draft?" a dialog asks on Back. */
+  /** On a phone, Back cancels it. Off for the "Discard draft?" a dialog asks on Back: it takes that dialog's Back. */
   backEntry?: boolean;
   /** The confirm button stays off (e.g. until the board name is typed). */
   confirmDisabled?: boolean;
@@ -32,7 +32,9 @@ export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = "Ca
   const box = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useLayer(onCancel);
-  useBackEntry(usePhone() && backEntry, onCancel);
+  const phone = usePhone();
+  useBackEntry(phone && backEntry, onCancel);
+  useBackAnswer(phone && !backEntry, onCancel);
   useFocusTrap(box);
   const backdrop = useBackdropClose(onCancel);
 
