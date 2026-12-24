@@ -85,6 +85,12 @@ test("a working card has the step and the finish time in one line under its bar"
   expect(el.querySelector(".time-bar")?.getAttribute("aria-valuetext")).toStartWith("usually done by ");
 });
 
+test("a ticket held by a restart says so in plain words", () => {
+  const badge = draw([card({ id: "held", status: "ready" })], { restartPending: true }).querySelector(".badge.queued");
+  expect(badge?.textContent).toBe("Waits for restart");
+  expect(badge?.getAttribute("title")).toBe("The board restarts soon; this ticket starts right after");
+});
+
 test("a card says what its follow-up waits for, and what woke it while that run goes", () => {
   const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
   const waits = draw([card({ followUp: { dueAt: at(300), setAt: at(-5), note: "n", cancelOnReply: true, wait: { kind: "restart" } } })]);

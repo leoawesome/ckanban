@@ -9,7 +9,7 @@
 //!   the user (`helper/attention.ts`), a ticket's links (`links.ts`), the command bar (`cmdbar.ts`, `fuzzy.ts`).
 //! - `ask`: the bold sentence of a reply that says what the user must do (the Inbox's `ask`).
 //! - `recap`: the "Since you left" window's rows (`GET /api/tickets?scope=since`).
-//! - `run_result`: what a schedule's or automation's run did, for its list of runs (`scope=routine`).
+//! - `run_result`: what a schedule's or automation's run did, for its list of runs (`scope=routine`), and a ticket's newest result.
 //! - `view`: `TicketView`, with live state through `Live` (board mode: the services' stand-ins until their tasks land).
 //! - `routes`: `GET /api/profiles`, `/api/profiles/:p`, `/api/profiles/:p/tickets`, `/api/profiles/:p/tickets/:id`,
 //!   `/api/tickets`, `/api/inbox`.

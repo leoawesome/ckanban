@@ -223,48 +223,6 @@ impl Extras {
     }
 
     fn last_summary(&self, ticket_dir: &Path) -> Option<String> {
-        newest_result(&self.comments.ai(ticket_dir))
-    }
-}
-
-/// `Store.lastAiSummary`: the newest Claude comment that isn't a board note, whole (its words are matched too).
-fn newest_result(ai: &[(String, String)]) -> Option<String> {
-    // Beside the board's own lines (`board_line`): what a row of runs shows, but isn't a result here.
-    const NOTES: [&str; 11] = [
-        "Run failed", "Could not start", "Run stopped", "Planner stopped", "Started a fresh session", "Started a fresh chat",
-        "Took over the session", "This ticket's chat is still open", "This ticket's Claude session is still open",
-        "Plan done: ", "Stuck: ",
-    ];
-    let note = |t: &str| NOTES.iter().any(|n| t.starts_with(n)) || crate::index::run_result::board_line(t);
-    ai.iter().rev().find(|(t, _)| !note(t.trim())).map(|(t, _)| t.clone())
-}
-
-#[cfg(test)]
-mod newest_result_tests {
-    use super::newest_result;
-
-    #[test]
-    fn an_earlier_ticket_shows_its_result_not_the_boards_lines() {
-        let of = |rows: &[&str]| newest_result(&rows.iter().map(|t| (t.to_string(), String::new())).collect::<Vec<_>>());
-        // Whole, not cut as a row of runs is: the words after the first 300 characters count for the matching.
-        let long = format!("Posted 2 replies. {}", "The price stays. ".repeat(40));
-        for line in [
-            "Moved it to done by its own run (the run ended done).",
-            "PR merged.",
-            "PR closed without merge.",
-            "Changed tags by the run of t_20261220_abcd (\"Prices\").",
-            "Follow-up set for Sat 19 Dec 09:00: look again",
-            "Plan done: All three tasks are finished.",
-            "Stuck: \"Review\" waits for an answer.",
-            "Run failed (exit 1): offline",
-            "Could not start: offline",
-        ] {
-            assert_eq!(of(&[&long, line]).as_deref(), Some(long.as_str()), "{line}");
-            assert_eq!(of(&[line, line]), None, "{line}");
-        }
-        for own in ["Created 3 mockups.", "Changed the price on the site.", "Plan for the week is ready.", "Stuck pages load again."] {
-            assert_eq!(of(&["An older result.", own]).as_deref(), Some(own));
-        }
-        assert_eq!(of(&[]), None);
+        crate::index::run_result::newest_result(&self.comments.ai(ticket_dir))
     }
 }

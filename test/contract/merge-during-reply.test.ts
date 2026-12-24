@@ -1,6 +1,6 @@
 // Outside-in contract: a pull request that turns out merged while the ticket's AI is still answering in Review. The
 // reply isn't cut off, "PR merged." is noted once, and the first check after the reply decides: Done when it ended
-// done, Review when it asks something. See contracts/api.md (`POST .../check-pr`).
+// done, Review when it asks something. A reply that waits for the usage limit to reset stays in Review too. See contracts/api.md (`POST .../check-pr`).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,3 +57,30 @@ for (const [first, reply, column] of [["done", "done", "done"], ["questions", "d
     expect(said.join("\n")).toContain("The reply's own words.");
   }, 60_000);
 }
+
+test("merged while a reply waits for the usage limit to reset: the wait stays, and the continued reply's end moves it", async () => {
+  const body = s.set("limit", [
+    { status: "done", prUrl: "https://github.com/a/b/pull/4", summary: "Ready to merge." },
+    { mode: "limit", limitResetInS: 3600 },
+    { status: "done", summary: "The column is there.", text: "The column is there." },
+  ]);
+  const id = (await d.api("POST", `${P}/tickets`, { title: "Column", body, status: "ready", mode: "auto" })).data.id;
+  const rest = (outcome: string, n: number) => until(async () => {
+    const t = await view(d, "forms", id);
+    return s.runs("limit").length >= n && !t.running && t.status === "review" && t.outcome === outcome ? t : null;
+  }, 20_000, `run ${n} to end ${outcome}`);
+  await rest("done", 1);
+  expect((await d.api("POST", `${P}/tickets/${id}/chat`, { text: "Add the column" })).status).toBe(202);
+  const { limit } = await rest("limit", 2);
+  expect(limit.auto).toBe(true);
+  for (let i = 0; i < 2; i++) {
+    expect((await d.api("POST", `${P}/tickets/${id}/check-pr`, {})).data.state).toBe("MERGED");
+    expect(await view(d, "forms", id)).toMatchObject({ status: "review", outcome: "limit", limit });
+  }
+  expect((await d.api("POST", `${P}/tickets/${id}/limit`, { action: "continue" })).status).toBeLessThan(300);
+  await rest("done", 3);
+  await d.api("POST", `${P}/tickets/${id}/check-pr`, {});
+  expect((await view(d, "forms", id)).status).toBe("done");
+  const said = ((await d.api("GET", `${P}/tickets/${id}/comments`)).data as any[]).map((c) => c.text as string);
+  expect(said.filter((t) => t === "PR merged.")).toHaveLength(1);
+}, 60_000);

@@ -62,7 +62,7 @@ import { RunUndoCard, useRunUndo } from "./RunUndoCard";
 import { byIdOf, familyOf, hiddenTool, withYouTool } from "../family/family";
 import { type StepInfo, type StepMsg, useStepMessages } from "../ticket/StepMessages";
 import { QuestionText } from "../ticket/QuestionText";
-import { LateNote } from "./LateNote";
+import { LateNote, stillLate } from "./LateNote";
 import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../ticket/TaskSheet";
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
@@ -1043,8 +1043,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string; late?: string; guess?: string | null };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
   const sideItems: (Note | { kind: "msg"; at: string; m: StepMsg })[] = [
-    // The meeting's answer card says what the board's line about it says.
-    ...(ticket.boardNotes ?? []).filter((n) => !(meetingResult && n.huddleId === huddle?.id)).map((n) => ({ kind: "note" as const, ...n })),
+    // The meeting's answer card says what the board's line about it says; a late note goes when its run ends.
+    ...(ticket.boardNotes ?? []).filter((n) => !(meetingResult && n.huddleId === huddle?.id) && stillLate(n, ticket, tickets)).map((n) => ({ kind: "note" as const, ...n })),
     ...stepTalk.messages.map((m) => ({ kind: "msg" as const, at: m.at, m })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   const sideAt = new Map<number, Side[]>();

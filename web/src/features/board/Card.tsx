@@ -247,7 +247,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     : folderWait ? <span className="badge wait" title={folderWait.title}>{folderWait.text}</span>
     : familyBusy ? null
     : queued && !working ? (held
-      ? <span className="badge queued" title="A daemon restart is pending; queued tickets start right after it">Waits for restart</span>
+      ? <span className="badge queued" title="The board restarts soon; this ticket starts right after">Waits for restart</span>
       : <span className="badge queued" title="Starts as soon as nothing else holds it back (another ticket editing the folder, or a restart)">Queued · #{queued}</span>)
     : ownWorking || underWay || (ticket.outcome === "limit" && ticket.desk) ? null : outcomeBadge(ticket);
   // What woke a follow-up's run ("The board restarted"), said before what it does now.

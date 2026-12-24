@@ -455,13 +455,15 @@ fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
 }
 
 /// The ticket's AI works now or starts by itself soon: a message waits for the folder, the board's restart or a resting
-/// teammate, or a restart cut a reply off. A move to Done would stop the reply or leave the message unsent.
+/// teammate, a restart cut a reply off, or a reply cut by the usage limit continues at the reset. A move to Done would
+/// stop the reply, leave the message unsent or drop the continue.
 fn ai_at_work(ops: &dyn BoardOps, slug: &str, id: &str) -> bool {
     // The run first: one that ends right after this may have left a message waiting on the ticket.
     ops.is_running(slug, id)
         || ops.ticket(slug, id).is_some_and(|t| {
             let waits = |m: &Value| matches!(s(m, "state"), Some("queued" | "held"));
-            truthy(&t, "slotWait") || truthy(&t, "interrupted") || t.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(waits))
+            let limit_wait = s(&t, "outcome") == Some("limit") && t.get("limit").is_some_and(|l| truthy(l, "auto"));
+            limit_wait || truthy(&t, "slotWait") || truthy(&t, "interrupted") || t.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(waits))
         })
 }
 

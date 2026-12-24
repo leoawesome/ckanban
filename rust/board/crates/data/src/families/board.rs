@@ -1132,7 +1132,7 @@ impl Families {
             && s.as_ref().and_then(|s| s.get("openQuestions").and_then(Value::as_f64)).is_some_and(|q| q > 0.0);
         let running = |id: &str| self.is_running(slug, id);
         let kid_waits = |t: &Tk| kid_waits_on_user(t, running(&t.id), self.user_wait(t));
-        let step = plan_step(plan, kids, &running, &|t| self.user_wait(t), &|t| self.last_summary(slug, &t.id), &|t| self.report_of(slug, &t.id));
+        let step = plan_step(plan, kids, &running, &|t| self.user_wait(t), &|t| self.last_summary(slug, t), &|t| self.report_of(slug, &t.id));
         let sig = family_sig(kids.iter().map(|k| &**k));
         let Some(why) = stuck_cleared(plan, planner, asks, kids, &kid_waits, &step, &sig) else { return false };
         let mut next = plan.clone();
@@ -1169,20 +1169,10 @@ impl Families {
         ticket_attention(list, t, self.session(t).as_ref(), running, host.as_ref(), &is_running, &|| schedule_ids(&root, slug))
     }
 
-    /// `lastSummary`: the ticket's newest Claude comment that isn't a board note.
-    pub fn last_summary(&self, slug: &str, id: &str) -> String {
-        const NOTES: [&str; 9] = [
-            "Run failed",
-            "Could not start",
-            "Run stopped",
-            "Planner stopped",
-            "Started a fresh session",
-            "Started a fresh chat",
-            "Took over the session",
-            "This ticket's chat is still open", "This ticket's Claude session is still open",
-        ];
-        let ai = self.reads.viewer.comments.ai(&self.tickets.ticket_dir(slug, id));
-        ai.iter().rev().find(|(t, _)| !NOTES.iter().any(|n| t.starts_with(n))).map(|(t, _)| t.clone()).unwrap_or_default()
+    /// `lastSummary`: the ticket's newest result, or why it stopped (`result_or_reason`).
+    pub fn last_summary(&self, slug: &str, t: &Tk) -> String {
+        let ai = self.reads.viewer.comments.ai(&self.tickets.ticket_dir(slug, &t.id));
+        crate::index::run_result::result_or_reason(&ai, t.s("outcome")).unwrap_or_default()
     }
 
     /// `reportOf`: the ticket's outputs/report.md, if it wrote one.
@@ -1247,7 +1237,7 @@ impl Families {
     /// `resultCard`: a tool ticket's result as a card for its parent's chat.
     pub fn result_card(&self, slug: &str, id: &str) -> Option<Value> {
         let t = self.get(slug, id)?;
-        let summary = js_trim(&self.last_summary(slug, id)).to_string();
+        let summary = js_trim(&self.last_summary(slug, &t)).to_string();
         let plain = !t.is("worktree") && !t.is("branch") && !t.is("workdir") && self.repo_plain(slug);
         let cost = (self.reads.live.cost(slug, id) * 100.0).round() / 100.0;
         let summary = if len16(&summary) > 600 { format!("{}…", slice16(&summary, 599)) } else { summary };
@@ -1528,7 +1518,7 @@ impl Families {
             kids,
             &|id| self.is_running(slug, id),
             &|t| self.user_wait(t),
-            &|t| self.last_summary(slug, &t.id),
+            &|t| self.last_summary(slug, t),
             &|t| self.report_of(slug, &t.id),
         );
         let done_main = planner.main && planner.status == "done";
@@ -2414,6 +2404,47 @@ mod done_main_tests {
         // Nothing more happens to the main ticket on a later look while the task still asks.
         assert!(!f.settle_woken("b", &main));
         assert_eq!(core.tickets.get("b", &main).unwrap().status, "review");
+    }
+
+    #[test]
+    fn a_stopped_tasks_card_and_wake_line_say_why_it_stopped() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let made = "Task of t_1 (\"Desk\"), made by the schedule \"Morning check\".";
+        let offline = "Could not start: Couldn't reach the online copy of your project.";
+        let card = |outcome: &str, rows: &[&str]| {
+            let id = task(&core, &main, "Morning check", json!({ "status": "review", "outcome": outcome }));
+            for r in rows {
+                core.tickets.note("b", &id, r);
+            }
+            (id.clone(), f.result_card("b", &id).unwrap()["summary"].as_str().unwrap().to_string())
+        };
+        let own = "Blocked: the WhatsApp tab shows the login screen.\n\nSign in there.";
+        let long = format!("Run failed (exit 1): The model is not supported.\n\n{}", "at line 1\n".repeat(90));
+        let gave_up = "The done check failed 3 times (it ended with code 1), so the ticket came back to you: bun test";
+        let limit = "Usage limit hit: 5-hour limit\nIt resets at 17:00.";
+        for (outcome, rows, want) in [
+            ("blocked", vec![made, offline], offline),
+            ("blocked", vec![made, "Posted 2 replies.", offline, "Planner moved it to review."], offline),
+            ("blocked", vec![made, "Posted 2 replies.", "Moved it to done by its own run (the run ended done)."], "Posted 2 replies."),
+            ("blocked", vec![offline, own, "Planner moved it to done."], own),
+            ("failed", vec!["Posted 2 replies.", &long], "Run failed (exit 1): The model is not supported."),
+            ("failed", vec![made, "Planner moved it to done."], ""),
+            // A finished check and a limit are reasons too.
+            ("blocked", vec!["All done.", gave_up], gave_up),
+            ("limit", vec!["Posted 2 replies.", limit], limit),
+            // Any other end: an old stop is no result.
+            ("done", vec!["Posted 2 replies.", offline, "Run failed (exit 1): x"], "Posted 2 replies."),
+            ("needs_input", vec!["Which price?", limit, gave_up, "PR merged."], "Which price?"),
+        ] {
+            assert_eq!(card(outcome, &rows).1, want, "{outcome}: {rows:?}");
+        }
+        // The line that wakes the main ticket's AI says the same.
+        let (id, _) = card("blocked", &[made, offline]);
+        f.advance_plans("b");
+        let plan = core.tickets.get("b", &main).unwrap().get("plan").cloned().unwrap();
+        let line = plan["inbox"].as_array().unwrap().iter().filter_map(Value::as_str).find(|l| l.contains(&id)).unwrap().to_string();
+        assert!(line.contains(&format!("outcome blocked; summary: {offline};")), "{line}");
     }
 
     #[test]

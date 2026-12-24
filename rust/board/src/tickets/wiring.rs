@@ -627,6 +627,7 @@ mod merged_pr_tests {
             ("waits for the board's restart", json!({ "queued": msg("queued") })),
             ("waits for a resting teammate", json!({ "queued": msg("held") })),
             ("a reply the restart cut off", json!({ "interrupted": { "at": ENDED, "mode": "refine" } })),
+            ("waits for the usage limit to reset", json!({ "outcome": "limit", "limit": { "resetAt": "2026-11-27T12:00:00.000Z", "auto": true, "at": ENDED, "message": "limit" } })),
         ] {
             let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1" }));
             b.core.tickets.patch("b", &id, about_to_start.as_object().unwrap().clone()).unwrap();
@@ -635,9 +636,10 @@ mod merged_pr_tests {
             let t = b.core.tickets.get("b", &id).unwrap();
             assert_eq!(t.status, "review", "{what}");
             assert_eq!(t.get("queued"), about_to_start.get("queued"), "{what}");
+            assert_eq!(t.get("limit").filter(|l| !l.is_null()), about_to_start.get("limit"), "{what}");
             assert_eq!(merged_said(&b, &id), 1, "{what}");
             // Read and answered: the next poll moves it.
-            b.core.tickets.patch("b", &id, json!({ "queued": [], "slotWait": null, "interrupted": null }).as_object().unwrap().clone()).unwrap();
+            b.core.tickets.patch("b", &id, json!({ "queued": [], "slotWait": null, "interrupted": null, "limit": null, "outcome": "done" }).as_object().unwrap().clone()).unwrap();
             poll(&b, &id).await;
             assert_eq!(status(&b, &id), "done", "{what}");
         }
@@ -645,6 +647,19 @@ mod merged_pr_tests {
         let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "queued": msg("unsent") }));
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "done");
+        // At the usage limit, with the automatic continue off or used up the user continues it; after a continued reply
+        // that asks something, the question holds the card.
+        for (auto, capped) in [(false, false), (false, true), (true, false)] {
+            let limit = json!({ "resetAt": ENDED, "auto": auto, "capped": capped, "at": ENDED, "message": "limit" });
+            let id = ticket(&b, json!({ "status": "review", "outcome": "limit", "prUrl": "u1", "limit": limit }));
+            poll(&b, &id).await;
+            poll(&b, &id).await;
+            let t = b.core.tickets.get("b", &id).unwrap();
+            assert_eq!((t.status.as_str(), t.get("limit")), ("review", Some(&limit)), "auto {auto}, capped {capped}");
+            b.core.tickets.patch("b", &id, json!({ "outcome": "needs_input", "limit": null, "runEndedAt": ENDED }).as_object().unwrap().clone()).unwrap();
+            poll(&b, &id).await;
+            assert_eq!((status(&b, &id).as_str(), merged_said(&b, &id)), ("review", 1), "auto {auto}, capped {capped}");
+        }
     }
 
     fn moved(b: &B, id: &str, to: &str, by_user: bool) {

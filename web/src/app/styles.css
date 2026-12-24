@@ -3756,8 +3756,8 @@ button.device-ticket { min-height: var(--sp-6); }
 }
 .menu-sheet .changes-menu { position: static; width: auto; }
 .changes-back {
-  position: sticky; left: 0; display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 40px; padding: 0 var(--sp-3h); border: 0; background: none;
-  color: var(--accent-text); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer;
+  position: sticky; top: 0; left: 0; z-index: var(--z-raised); display: flex; align-items: center; gap: var(--sp-1); width: 100%; height: var(--tap); padding: 0 var(--sp-3h);
+  border: 0; background: var(--surface); color: var(--accent-text); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer;
 }
 /* Back to the file list from Changes or Outputs: a full phone tap for any pointer, so a tap near the edge doesn't hit the heading. */
 @media (max-width: 720px) {
@@ -3807,6 +3807,9 @@ button.device-ticket { min-height: var(--sp-6); }
 .diff-st.st-D { color: var(--err); }
 .diff-st.st-R { color: var(--warn); }
 .changes-diff { flex: 1; min-width: 0; overflow: auto; }
+/* An opened file on a phone or in the side column: "Files" and under it the file's name stay on top of the scrolled lines. */
+.changes-body.reading .changes-diff { scroll-padding-top: calc(var(--tap) + var(--sp-7)); }
+.changes-body.reading .diff-file-head { top: var(--tap); }
 .diff-file-head {
   position: sticky; top: 0; z-index: var(--z-raised); display: flex; gap: var(--sp-3h); align-items: center; padding: var(--sp-2h) var(--sp-5);
   background: var(--surface-2); border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: var(--fs-xs);

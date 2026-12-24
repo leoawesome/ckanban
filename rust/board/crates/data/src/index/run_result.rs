@@ -1,6 +1,7 @@
 //! What a schedule's or automation's run did, for its row in the list of runs (`scope=routine`): the last thing the AI
 //! wrote on the ticket, past the board's own lines ("Moved it to done…", "Follow-up set for…"), which are saved the same way.
 //! Reads `comments.jsonl` from its end, and only for the rows of the page asked for.
+//! Also a ticket's newest result among its comments (`newest_result`, `result_or_reason`), past the same lines.
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -105,6 +106,38 @@ pub fn board_line(text: &str) -> bool {
         || text.contains(" ran out of usage at ")
 }
 
+/// `Store.lastAiSummary`: the newest Claude comment that isn't a board note, whole (its words are matched too).
+/// `ai`: (text, at), oldest first.
+pub fn newest_result(ai: &[(String, String)]) -> Option<String> {
+    newest(ai, &[])
+}
+
+/// What a finished or stopped task tells its main ticket: `newest_result`, but for a task that stopped the board's line
+/// saying why counts too, by its first paragraph.
+pub fn result_or_reason(ai: &[(String, String)], outcome: Option<&str>) -> Option<String> {
+    newest(ai, match outcome {
+        Some("failed" | "blocked") => &["Could not start", "Run failed", "The done check failed "],
+        Some("limit") => &["Usage limit hit: "],
+        _ => &[],
+    })
+}
+
+fn newest(ai: &[(String, String)], reasons: &[&str]) -> Option<String> {
+    // Beside the board's own lines (`board_line`): what a row of runs shows, but isn't a result here.
+    const NOTES: [&str; 11] = [
+        "Run failed", "Could not start", "Run stopped", "Planner stopped", "Started a fresh session", "Started a fresh chat",
+        "Took over the session", "This ticket's chat is still open", "This ticket's Claude session is still open",
+        "Plan done: ", "Stuck: ",
+    ];
+    ai.iter().rev().find_map(|(text, _)| {
+        let t = text.trim();
+        if reasons.iter().any(|r| t.starts_with(r)) {
+            return Some(t.split("\n\n").next().unwrap_or(t).to_string());
+        }
+        (!NOTES.iter().any(|n| t.starts_with(n)) && !board_line(t)).then(|| text.clone())
+    })
+}
+
 /// A comment as the row shows it: plain words on one line, without quotes and code blocks. None: nothing to show.
 fn shown(text: &str) -> Option<String> {
     let text = text.trim();
@@ -195,5 +228,30 @@ mod tests {
         std::fs::write(&file, format!("{end}{lines}{}\n", ai("Posted 9 replies."))).unwrap();
         assert_eq!(r.of(d.path()).as_deref(), Some("Posted 9 replies."));
         assert_eq!(r.of(&d.path().join("none")), None);
+    }
+
+    #[test]
+    fn an_earlier_ticket_shows_its_result_not_the_boards_lines() {
+        let of = |rows: &[&str]| newest_result(&rows.iter().map(|t| (t.to_string(), String::new())).collect::<Vec<_>>());
+        // Whole, not cut as a row of runs is: the words after the first 300 characters count for the matching.
+        let long = format!("Posted 2 replies. {}", "The price stays. ".repeat(40));
+        for line in [
+            "Moved it to done by its own run (the run ended done).",
+            "PR merged.",
+            "PR closed without merge.",
+            "Changed tags by the run of t_20261220_abcd (\"Prices\").",
+            "Follow-up set for Sat 19 Dec 09:00: look again",
+            "Plan done: All three tasks are finished.",
+            "Stuck: \"Review\" waits for an answer.",
+            "Run failed (exit 1): offline",
+            "Could not start: offline",
+        ] {
+            assert_eq!(of(&[&long, line]).as_deref(), Some(long.as_str()), "{line}");
+            assert_eq!(of(&[line, line]), None, "{line}");
+        }
+        for own in ["Created 3 mockups.", "Changed the price on the site.", "Plan for the week is ready.", "Stuck pages load again."] {
+            assert_eq!(of(&["An older result.", own]).as_deref(), Some(own));
+        }
+        assert_eq!(of(&[]), None);
     }
 }

@@ -6,6 +6,7 @@ import { browserStore, forget } from "../../lib/drafts";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { useLayer } from "../../lib/layers";
+import { useBackEntry } from "../../app/backEntry";
 import { MenuSheet } from "../../components/MenuSheet";
 import { TapTip } from "../../components/TapTip";
 import { TicketText } from "../../components/TicketText";
@@ -67,7 +68,8 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   const { diff, error, loading, ignoreWs, setIgnoreWs, reload } = state;
   const [comments, setComments] = usePersistentState<ReviewComment[]>(reviewKey(slug, ticket.id), () => [], (v) => !v.length, isReviewComments);
   const [picked, setPicked] = useState<string | null>(null);
-  const phone = usePhone() || compact;
+  const onPhone = usePhone();
+  const phone = onPhone || compact;
   // Phone (or compact): the diff covers the list after a tap on a file.
   const [reading, setReading] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -89,6 +91,8 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   const inFolder = !ticket.worktree;
   const diffOn = phone && reading && !!file;
   useLayer(() => setReading(false), { active: diffOn, skipInInputs: true });
+  // On a phone the Back gesture closes the file, not the ticket. Only a real phone: in the side column, browser Back stays as it was.
+  useBackEntry(diffOn && onPhone, () => setReading(false));
   useLayer(() => setMenu(false), { active: menu });
   useEffect(() => {
     if (!menu) return;
