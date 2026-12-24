@@ -105,6 +105,14 @@ impl Helper {
         Arc::new(Helper { core, runner, watch, emit, notify: std::sync::OnceLock::new() })
     }
 
+    /// `HelperCore::set_alerts_job`, and the open pages hear it when that changed: one opened right after a start asked
+    /// before anybody was known.
+    pub fn set_alerts_job(&self, by: Option<Value>, off: Option<String>) {
+        if self.core.set_alerts_job(by, off) {
+            (self.emit)(json!({ "type": "helper.updated" }));
+        }
+    }
+
     /// Follows the board (bus events), takes stock once the board is loaded (`loaded` blocks until then), then
     /// ticks. Returns what stops it.
     pub fn start(self: &Arc<Self>, bus: Arc<Bus>, timing: Timing, loaded: Arc<dyn Fn() + Send + Sync>) -> impl FnOnce() + Send + 'static {

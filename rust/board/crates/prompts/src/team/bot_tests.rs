@@ -67,7 +67,7 @@ fn two_boards_crash_replay_recovery_and_user_edit() -> io::Result<()> {
                 {"name":"fox","aiOf":"codex","provider":"codex","label":"Fox","model":"m1","effort":"high","prompt":"personal","renamedFrom":[{"name":"codex","at":"2026"}]},
                 {"name":"claude","aiOf":"claude","provider":"claude","account":"home"},
                 {"name":"agy","aiOf":"gemini","provider":"gemini"},
-                {"name":"editor","prompt":"global edit"},{"name":"codex","prompt":"role"}
+                {"name":"editor","prompt":"global edit","gallery":"qa"},{"name":"codex","prompt":"role","gallery":"qa"}
             ]),
         ),
         (
@@ -80,7 +80,7 @@ fn two_boards_crash_replay_recovery_and_user_edit() -> io::Result<()> {
             json!([
             {"name":"fox","aiOf":"codex","provider":"codex","model":"m2","effort":"low","prompt":"red only"},
             {"name":"claude","aiOf":"claude","provider":"claude","account":"away"},
-            {"name":"editor","prompt":"local edit"}]),
+            {"name":"editor","prompt":"local edit","gallery":"qa"}]),
         ),
         (
             red.join("schedules/a.json"),
@@ -176,7 +176,7 @@ const PRESETS: &str = "huddle-presets.json";
 fn races_publish_once_and_reject_stale_changes() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let s = Store::new(tmp.path());
-    save(&tmp.path().join(PRESETS), &json!([{"name":"codex","prompt":"custom"}]))?;
+    save(&tmp.path().join(PRESETS), &json!([{"name":"codex","prompt":"custom","gallery":"qa"}]))?;
     std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..4)
             .map(|_| {
@@ -448,5 +448,332 @@ fn setup_tries_again_while_boards_are_saved() -> io::Result<()> {
         assert_eq!(fs::read(Store::new(root).path().join(format!("backup/profiles/b{i}/profile.json")))?, fs::read(file(i))?);
     }
     assert!(!fs::read_dir(root)?.any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".bots-pending-")));
+    Ok(())
+}
+
+// ---- the first start on an older version's folder: the person's own teammates come along ----
+
+fn mate(name: &str, more: Value) -> Value {
+    let mut row = json!({"name":name,"prompt":format!("I am {name}."),"provider":"claude","model":null,"effort":null,"providerPicked":true,"gallery":null,"mode":"tagged","workspace":"shared","lead":false,"canEdit":false,"addedBy":null,"addedAt":null});
+    row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    row
+}
+fn momo() -> Value {
+    mate("momo", json!({"label":"Momo","aiOf":"claude","prompt":presets::AI_PROMPT}))
+}
+fn red_and_blue(root: &Path, red: Value, blue: Value) -> io::Result<()> {
+    for (slug, more) in [("red", red), ("blue", blue)] {
+        let mut p = json!({"name":slug,"slug":slug,"path":"/tmp/x","createdAt":"2026-11-01T00:00:00.000Z"});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        save(&root.join(format!("profiles/{slug}/profile.json")), &p)?;
+    }
+    Ok(())
+}
+fn board_team(root: &Path) -> super::super::store::Team {
+    let team = super::super::store::Team::new(root);
+    team.set_ais(std::sync::Arc::new(ClaudeAndCodex));
+    team
+}
+fn by<'a>(r: &'a Roster, name: &str) -> &'a Bot {
+    r.bots.iter().find(|b| b.profile.name == name).unwrap_or_else(|| panic!("no @{name} in {:?}", r.bots))
+}
+fn names(r: &Roster) -> Vec<&str> {
+    let mut n: Vec<&str> = r.bots.iter().map(|b| b.profile.name.as_str()).collect();
+    n.sort();
+    n
+}
+
+#[test]
+fn an_update_brings_the_person_s_own_teammates_and_leaves_roles() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({}), json!({}))?;
+    save(&root.join("teammates.json"), &json!({"default":"momo"}))?;
+    save(&root.join(PRESETS), &json!([
+        momo(),
+        mate("editor-eve", json!({"label":"Editor Eve","does":"Edits","model":"sonnet","effort":"high","renamedFrom":[{"name":"evie","at":"2026-11-20T00:00:00.000Z"}]})),
+        mate("my-reviewer", json!({"gallery":"reviewer"})),
+        mate("helper", json!({"addedBy":"squad"})),
+        mate("twin", json!({"twinOf":"momo"})),
+        mate("visionary", json!({})),
+    ]))?;
+    save(&root.join("profiles/red").join(PRESETS), &json!([mate("checker", json!({"provider":"codex","canEdit":true}))]))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let all = s.list(None)?;
+    assert_eq!(names(&all), ["checker", "editor-eve", "momo"]);
+    let eve = by(&all, "editor-eve");
+    assert_eq!(eve.profile, Profile { name: "editor-eve".into(), label: "Editor Eve".into(), does: "Edits".into(), agent: Agent { provider: "claude".into(), model: Some("sonnet".into()), effort: Some("high".into()) } });
+    assert_eq!(s.get(&eve.id, Page::Soul)?.text, "I am editor-eve.");
+    let checker = by(&all, "checker");
+    assert_eq!((checker.profile.agent.provider.as_str(), checker.profile.label.as_str()), ("codex", "Checker"));
+    assert_eq!(s.get(&checker.id, Page::Soul)?.text, "I am checker.");
+    assert_eq!(s.get(&by(&all, "momo").id, Page::Soul)?.revision, 0, "the built-in words are no instructions");
+    // All of them are still roles for meetings.
+    let roles: Vec<String> = s.roles("red")?.into_iter().map(|r| r.name).collect();
+    for n in ["editor-eve", "my-reviewer", "helper", "twin", "visionary", "checker"] {
+        assert!(roles.iter().any(|r| r == n), "{n}");
+    }
+    // Old work finds them by the board and the name it was saved with, also a name from before a rename.
+    let team = board_team(root);
+    let desk = |b: &str, t: Value| team.who(b).at_desk(t.as_object().unwrap(), None).map(|s| s.name).unwrap();
+    assert_eq!(desk("red", json!({"teammate":"editor-eve"})), eve.id);
+    assert_eq!(desk("blue", json!({"teammate":"evie","teammateAt":"2026-11-10T00:00:00.000Z"})), eve.id);
+    assert_eq!(desk("red", json!({"teammate":"checker"})), checker.id);
+    assert_eq!(desk("red", json!({"teammate":"visionary"})), "visionary", "a role's old tickets stay with the role");
+    // Another board never had a @checker.
+    assert!(team.who("blue").at_desk(json!({"teammate":"checker"}).as_object().unwrap(), None).unwrap().row.is_none());
+    Ok(())
+}
+
+#[test]
+fn one_name_on_two_boards_makes_two_teammates_that_never_mix() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({"defaultTeammate":"checker"}), json!({"defaultTeammate":"checker"}))?;
+    save(&root.join("teammates.json"), &json!({"default":"momo"}))?;
+    let long = "a-name-of-24-letters-abc";
+    save(&root.join(PRESETS), &json!([momo(), mate("eve", json!({"prompt":"Everywhere."}))]))?;
+    save(&root.join("profiles/blue").join(PRESETS), &json!([mate("checker", json!({"prompt":"Blue only.","provider":"codex"})), mate(long, json!({"prompt":"Blue long."}))]))?;
+    save(&root.join("profiles/red").join(PRESETS), &json!([mate("checker", json!({"prompt":"Red only."})), mate(long, json!({"prompt":"Red long."})), mate("eve", json!({"prompt":"Red Eve."}))]))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let all = s.list(None)?;
+    // Boards in the order of their names: blue's comes first.
+    assert_eq!(names(&all), ["a-name-of-24-letters-abc", "a-name-of-24-letters-red", "checker", "checker-red", "eve", "eve-red", "momo"]);
+    let team = board_team(root);
+    for (board, old, words) in [("blue", "checker", "Blue only."), ("red", "checker", "Red only."), ("blue", long, "Blue long."), ("red", long, "Red long."), ("blue", "eve", "Everywhere."), ("red", "eve", "Red Eve.")] {
+        let who = team.who(board);
+        let seat = who.at_desk(json!({"teammate":old}).as_object().unwrap(), None).unwrap();
+        assert_eq!(s.get(&seat.name, Page::Soul)?.text, words, "{board} {old}");
+    }
+    assert_eq!(s.list(Some("blue"))?.default.as_ref(), Some(&by(&all, "checker").id));
+    assert_eq!(s.list(Some("red"))?.default.as_ref(), Some(&by(&all, "checker-red").id));
+    assert_eq!(by(&all, "checker-red").profile.label, "Checker (red)");
+    Ok(())
+}
+
+#[test]
+fn defaults_and_jobs_follow_to_the_new_ids() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let jobs = json!({"build":{"teammate":"gardener"},"review":{"teammate":"momo"},"test":{"teammate":"visionary"}});
+    red_and_blue(root, json!({"defaultTeammate":"gardener","taskModels":jobs}), json!({}))?;
+    save(&root.join("teammates.json"), &json!({"default":"eve","jobs":{"alerts":"eve","small":"momo"}}))?;
+    save(&root.join(PRESETS), &json!([momo(), mate("eve", json!({})), mate("visionary", json!({}))]))?;
+    save(&root.join("profiles/red").join(PRESETS), &json!([mate("gardener", json!({}))]))?;
+    let before = fs::read(root.join("profiles/red/profile.json"))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let all = s.list(None)?;
+    let id = |n: &str| by(&all, n).id.clone();
+    assert_eq!(all.default, Some(id("eve")));
+    assert_eq!(s.list(Some("blue"))?.default, Some(id("eve")));
+    assert_eq!(s.list(Some("red"))?.default, Some(id("gardener")));
+    let team = board_team(root);
+    let (red, blue) = (team.who("red"), team.who("blue"));
+    assert_eq!((red.starter(), blue.starter()), (Some(id("gardener").as_str()), Some(id("eve").as_str())));
+    let job = |j: &str| team.job_of(None, j).map(|r| r["name"].clone());
+    assert_eq!((job("alerts"), job("small")), (Some(json!(id("eve"))), Some(json!(id("momo")))));
+    // "Who does tasks" keeps the names it was saved with: they mean the same teammates.
+    let saved = |n: &str| red.saved_choice(n).map(|r| r["name"].clone());
+    assert_eq!((saved("gardener"), saved("momo"), saved("visionary")), (Some(json!(id("gardener"))), Some(json!(id("momo"))), None));
+    // An older version of the board still finds its own words.
+    assert_eq!(fs::read(root.join("profiles/red/profile.json"))?, before);
+    Ok(())
+}
+
+#[test]
+fn a_default_that_was_a_role_or_is_gone_follows_all_boards() -> io::Result<()> {
+    for (shared, red, want_shared, want_red) in [
+        ("eve", "visionary", "eve", "eve"),
+        ("eve", "deleted", "eve", "eve"),
+        ("visionary", "gardener", "momo", "gardener"),
+        ("visionary", "visionary", "momo", "momo"),
+    ] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        red_and_blue(root, json!({"defaultTeammate":red}), json!({}))?;
+        save(&root.join("teammates.json"), &json!({"default":shared}))?;
+        save(&root.join(PRESETS), &json!([momo(), mate("eve", json!({})), mate("gardener", json!({})), mate("visionary", json!({}))]))?;
+        Store::new(root).initialize()?;
+        let team = board_team(root);
+        let start = |b: &str| {
+            let w = team.who(b);
+            w.starter().and_then(|id| w.choice(id)).map(|r| r["handle"].as_str().unwrap().to_string())
+        };
+        assert_eq!((start("blue").as_deref(), start("red").as_deref()), (Some(want_shared), Some(want_red)), "{shared} {red}");
+    }
+    Ok(())
+}
+
+#[test]
+fn bad_rows_are_skipped_and_a_row_without_an_ai_gets_the_default_one_s() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({"defaultTeammate":"dex"}), json!({}))?;
+    save(&root.join("teammates.json"), &json!({"default":"momo"}))?;
+    let no_ai = |n: &str, model: Value| mate(n, json!({"provider":null,"model":model,"effort":"high"}));
+    save(&root.join(PRESETS), &json!([
+        "text", 7, null, {"prompt":"No name."}, mate("Not A Handle!", json!({})), mate("all", json!({})),
+        momo(), mate("empty", json!({"prompt":"  "})), mate("twice", json!({"prompt":"First."})), mate("twice", json!({"prompt":"Second."})),
+        mate("odd", json!({"label":7,"does":["x"],"model":{"a":1},"effort":3})),
+        mate("dex", json!({"provider":"codex"})),
+        no_ai("plain", Value::Null),
+    ]))?;
+    save(&root.join("profiles/red").join(PRESETS), &json!([no_ai("follows", json!("gpt-6.1-sol")), no_ai("sonny", json!("sonnet")), mate("future", json!({"provider":"another-ai"}))]))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let all = s.list(None)?;
+    assert_eq!(names(&all), ["dex", "follows", "future", "momo", "odd", "plain", "sonny", "twice"]);
+    assert_eq!(s.get(&by(&all, "twice").id, Page::Soul)?.text, "First.");
+    let agent = |n: &str| {
+        let a = &by(&all, n).profile.agent;
+        (a.provider.clone(), a.model.clone(), a.effort.clone())
+    };
+    let o = |s: &str| Some(s.to_string());
+    assert_eq!(agent("plain"), ("claude".into(), None, o("high")));
+    // red's default is on Codex. A Claude model says Claude.
+    assert_eq!(agent("follows"), ("codex".into(), o("gpt-6.1-sol"), o("high")));
+    assert_eq!(agent("sonny"), ("claude".into(), o("sonnet"), o("high")));
+    assert_eq!(agent("future").0, "codex");
+    assert_eq!((agent("odd"), by(&all, "odd").profile.label.as_str()), (("claude".into(), None, None), "Odd"));
+    Ok(())
+}
+
+/// Every file under `dir` with its bytes.
+fn bytes(dir: &Path) -> io::Result<std::collections::BTreeMap<PathBuf, Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(d)? {
+            let p = e?.path();
+            if p.is_dir() { todo.push(p) } else { out.insert(p.clone(), fs::read(p)?); }
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn a_folder_that_has_its_teammates_never_changes() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({"defaultTeammate":"eve"}), json!({}))?;
+    save(&root.join("teammates.json"), &json!({"default":"eve"}))?;
+    save(&root.join(PRESETS), &json!([momo(), mate("eve", json!({}))]))?;
+    save(&root.join("profiles/red/tickets/t/ticket.md"), &json!("x"))?;
+    // As the version before this one left it: only the AI's own teammate, no word about the others.
+    let id = "ab".repeat(16);
+    let active = root.join("bots-v1/active");
+    fs::create_dir_all(active.join(&id))?;
+    fs::write(active.join("index.json"), format!(r#"{{"routing":{{"hidden":[],"core":null,"boards":{{}}}},"version":1,"revision":1,"enabled":true,"upgraded":true,"bots":[{{"id":"{id}","profile":{{"name":"momo","label":"Momo","does":"","agent":{{"provider":"claude","model":null,"effort":null}}}},"generation":0,"origin":"claude"}}]}}"#))?;
+    let scope = |rows: Value, settings: Value| json!({"rows":rows,"settings":settings,"overrides":{}});
+    save(&active.join("backup/scope.json"), &scope(json!([momo(), mate("eve", json!({}))]), json!({"default":"eve"})))?;
+    save(&active.join("backup/profiles/red/scope.json"), &scope(json!([]), json!({"defaultTeammate":"eve"})))?;
+    let before = bytes(root)?;
+    let s = Store::new(root);
+    for _ in 0..2 {
+        s.initialize()?;
+    }
+    let who = board_team(root).who("red");
+    assert_eq!(s.list(Some("red"))?.bots.len(), 1);
+    assert!(who.starter().is_none(), "a default that is gone is never replaced by itself");
+    assert_eq!(who.at_desk(json!({"teammate":"eve"}).as_object().unwrap(), None).unwrap().name, "eve");
+    assert_eq!(bytes(root)?, before);
+    // A later change of the list writes no new field about the one that is there.
+    s.enable(1, true)?;
+    assert!(!fs::read_to_string(active.join("index.json"))?.contains("\"from\""));
+    Ok(())
+}
+
+#[test]
+fn a_folder_from_0_22_gets_the_teammate_of_the_ai_its_boards_ran_on() -> io::Result<()> {
+    let old = |work: &str| -> io::Result<(tempfile::TempDir, Store)> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().to_owned();
+        red_and_blue(&root, json!({"model":"opus","effort":"high"}), json!({"provider":"codex","codexModel":"gpt-6.1-sol"}))?;
+        save(&root.join("profiles/green/profile.json"), &json!({"name":"green","slug":"green"}))?;
+        if !work.is_empty() {
+            save(&root.join("profiles/red").join(work), &json!("x"))?;
+        }
+        let s = Store::new(&root);
+        s.initialize()?;
+        Ok((tmp, s))
+    };
+    for work in ["tickets/t_1/ticket.md", "schedules/a.json", "jobs/a.json", "loops/a.json"] {
+        let (tmp, s) = old(work)?;
+        let all = s.list(None)?;
+        assert_eq!(names(&all), ["claude", "codex"], "{work}");
+        assert_eq!((by(&all, "claude").profile.label.as_str(), by(&all, "claude").origin.as_deref()), ("Claude", Some("claude")));
+        let team = board_team(tmp.path());
+        let start = |b: &str| {
+            let w = team.who(b);
+            let r = w.choice(w.starter().unwrap()).unwrap();
+            json!([r["handle"], r["model"], r["effort"]])
+        };
+        assert_eq!((start("red"), start("blue"), start("green")), (json!(["claude", "opus", "high"]), json!(["codex", "gpt-6.1-sol", null]), json!(["claude", null, null])), "{work}");
+        // Its old tickets, which name nobody, are at that desk too.
+        assert_eq!(team.who("red").at_desk(&Obj::new(), None).unwrap().name, by(&all, "claude").id);
+    }
+    // Nothing was ever worked on: Welcome asks, as for a new board.
+    for work in ["", "tickets/.trash/x", "schedules/note.txt"] {
+        assert!(old(work)?.1.list(None)?.bots.is_empty(), "{work}");
+    }
+    Ok(())
+}
+
+#[test]
+fn own_teammates_of_0_22_come_along_beside_the_ai_s() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({}), json!({}))?;
+    // One has the name the AI's own would get.
+    save(&root.join("profiles/red").join(PRESETS), &json!([mate("claude", json!({"provider":"codex","prompt":"Mine."})), mate("checker", json!({"provider":null}))]))?;
+    save(&root.join("profiles/red/tickets/t_1/ticket.md"), &json!("x"))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let all = s.list(None)?;
+    assert_eq!(names(&all), ["checker", "claude", "claude-2"]);
+    assert_eq!(s.get(&by(&all, "claude").id, Page::Soul)?.text, "Mine.");
+    assert_eq!(all.default, Some(by(&all, "claude-2").id.clone()));
+    assert_eq!(by(&all, "claude-2").origin.as_deref(), Some("claude"));
+    Ok(())
+}
+
+#[test]
+fn a_start_cut_off_anywhere_leaves_nothing_and_the_next_one_brings_everybody() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({"defaultTeammate":"gardener"}), json!({}))?;
+    save(&root.join("teammates.json"), &json!({"default":"momo"}))?;
+    save(&root.join(PRESETS), &json!([momo(), mate("eve", json!({}))]))?;
+    save(&root.join("profiles/red").join(PRESETS), &json!([mate("gardener", json!({}))]))?;
+    let s = Store::new(root);
+    for stop in ["red", "backed up", "seeded", "imported", "ready"] {
+        assert!(s.stage(|step| if step == stop { Err(bad("cut off")) } else { Ok(()) }).is_err(), "{stop}");
+        assert!(!root.join("bots-v1").exists(), "{stop}");
+    }
+    s.initialize()?;
+    assert_eq!(names(&s.list(None)?), ["eve", "gardener", "momo"]);
+    Ok(())
+}
+
+#[test]
+fn a_board_s_own_version_of_the_default_stays_its_default() -> io::Result<()> {
+    for settings in [json!({"default":"eve"}), json!({"default":"momo","coreAgent":"eve"})] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        red_and_blue(root, json!({}), json!({}))?;
+        save(&root.join("teammates.json"), &settings)?;
+        save(&root.join(PRESETS), &json!([momo(), mate("eve", json!({"prompt":"Everywhere."}))]))?;
+        save(&root.join("profiles/red").join(PRESETS), &json!([mate("eve", json!({"prompt":"Red Eve."}))]))?;
+        let s = Store::new(root);
+        s.initialize()?;
+        let team = board_team(root);
+        for (board, words) in [("red", "Red Eve."), ("blue", "Everywhere.")] {
+            let who = team.who(board);
+            assert_eq!(s.get(who.starter().unwrap(), Page::Soul)?.text, words, "{board}");
+        }
+    }
     Ok(())
 }

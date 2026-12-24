@@ -51,3 +51,9 @@ test("pages end at an open side panel, so it hides none of their buttons", () =>
   expect(css).toMatch(/\.app-col > :is\(\.routine-page, \.settings-page, \.team-page, \.messages-page\) \{ padding-right: var\(--page-cover\)/);
   expect(rule(css, ".app:has(.dock) .app-col > .phone-inbox").join()).toContain("var(--page-cover)");
 });
+
+// "Get alerts on this phone?" is fixed above the bottom bar, where a page keeps Save.
+test("the phone's alerts card hides while a window is open or a Save bar shows", () => {
+  const hides = css.split("}").filter((r) => /display: none/.test(r)).map((r) => r.split("{")[0].trim());
+  expect(hides).toContain("body:has(.overlay, .bset-foot) .push-prompt");
+});

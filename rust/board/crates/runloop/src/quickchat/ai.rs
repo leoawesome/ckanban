@@ -85,7 +85,7 @@ fn owner<'a>(c: &'a Map<String, Value>, w: &'a Who) -> Option<&'a str> {
     let origin = if let Some(name) = text(c, "teammate") {
         if w.choice(name).is_some() { return Some(name); }
         let Some(row) = mate(c, Some(w)) else { return Some(name) };
-        let Some(ai) = ai_of(row) else { return text(row, "name") };
+        let Some(ai) = ai_of(row) else { return text(w.owner_row(row)?, "name") };
         ai
     } else {
         // Missing ai historically meant Claude. provider only describes the
@@ -233,6 +233,30 @@ mod tests {
         assert_eq!(face_of(&o(json!({"teammate":"rex"})), Some(&w)), "teammate:rex");
         assert!(fields_for("claude", Some(&w), "now").is_none());
         assert_eq!(fields_for("teammate:original", Some(&w), "now").unwrap()["ai"], "codex");
+    }
+
+    /// A chat from an older version with a teammate the upgrade gave a permanent ID goes on with that one, never with
+    /// another board's of the same name.
+    #[test]
+    fn an_old_chat_goes_on_with_the_teammate_the_upgrade_brought() {
+        let d = tempfile::tempdir().unwrap();
+        let save = |f: &str, v: Value| {
+            let p = d.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, v.to_string()).unwrap();
+        };
+        for b in ["blue", "red"] {
+            save(&format!("profiles/{b}/profile.json"), json!({ "name": b, "slug": b, "path": "/tmp/x", "createdAt": "2026-11-01T00:00:00.000Z" }));
+            save(&format!("profiles/{b}/huddle-presets.json"), json!([{ "name": "eve", "label": b, "prompt": "x", "provider": "claude" }]));
+        }
+        crate::team::bots::Store::new(d.path()).initialize().unwrap();
+        let team = crate::team::Team::new(d.path());
+        for b in ["blue", "red"] {
+            let w = team.who(b);
+            let t = talk(&o(json!({ "teammate": "eve", "teammateAt": "2026-12-01T00:00:00.000Z" })), Some(&w));
+            assert!(t.gone.is_none() && t.name.to_lowercase().starts_with(b), "{b}: {t:?}");
+            assert_eq!(t.face, teammate_id(t.row.unwrap()["name"].as_str().unwrap()));
+        }
     }
 
     #[test]

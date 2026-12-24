@@ -83,6 +83,15 @@ pub struct Bot {
     pub generation: u64,
     // Only the upgrade sets this. Agent changes never change the history mapping.
     origin: Option<String>,
+    // Only the upgrade sets this too: which older teammate of the person's own this was. Left out for everybody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<From>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+struct From {
+    /// None: it was one for all boards.
+    board: Option<String>,
+    name: String,
 }
 #[derive(Serialize, Deserialize)]
 struct Index {
@@ -370,6 +379,7 @@ impl Store {
                     id: id_out.clone(),
                     profile: p,
                     origin: None,
+                    from: None,
                     generation: revision,
                 });
             }

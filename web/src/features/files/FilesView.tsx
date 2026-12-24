@@ -49,7 +49,8 @@ function CodeView({ file, scroller }: { file: FileContent; scroller: React.RefOb
   const text = file.content ?? "";
   const lines = useMemo(() => Math.max(1, text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length), [text]);
   const [shown, setShown] = useState(Math.min(lines, GUTTER_CHUNK));
-  useEffect(() => setShown(Math.min(lines, GUTTER_CHUNK)), [lines]);
+  // A refreshed file keeps its place, so also the numbers built so far.
+  useEffect(() => setShown((n) => Math.min(lines, Math.max(n, GUTTER_CHUNK))), [lines]);
   useEffect(() => {
     const el = scroller.current;
     if (!el || shown >= lines) return;
@@ -132,10 +133,11 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
 
   // Refresh can read the same path twice, so compare requests by order.
   const latestRead = useRef(0);
-  const openFile = useCallback((path: string) => {
+  const openFile = useCallback((path: string, again = false) => {
     const request = ++latestRead.current;
     setSelected(path);
-    setFile("loading");
+    // Read again: the text stays until the new one is here, or the box would jump to the top.
+    setFile((now) => (again && now && now !== "loading" && !("error" in now) ? now : "loading"));
     setCopied(false);
     api.file(slug, path, ticket).then(
       (result) => { if (request === latestRead.current) setFile(result); },
@@ -143,11 +145,15 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
     );
   }, [slug, ticket]);
 
-  // Initial load, and Refresh: reload the root and every open folder, and the open file.
+  // Initial load, and Refresh: reload the root and every open folder, and the open file. A closed folder's list is
+  // forgotten, so it is asked for anew when it opens.
   useEffect(() => {
+    const kept = (path: string) => path === "" || expanded.has(path);
+    for (const path of pending.current.keys()) if (!kept(path)) pending.current.delete(path);
+    setDirs((m) => new Map([...m].filter(([path]) => kept(path))));
     load("");
     for (const p of expanded) load(p);
-    if (selected) openFile(selected);
+    if (selected) openFile(selected, true);
   }, [refreshSignal]);
 
   const toggle = (path: string) => {
@@ -292,7 +298,8 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
             </button>
           </div>
         )}
-        <div className="file-viewer-body" ref={body}>
+        {/* A box per file: the next one starts at its first line. */}
+        <div key={selected} className="file-viewer-body" ref={body}>
           {!selected ? <div className="empty small">Pick a file to view it.</div>
             : file === "loading" || file === null ? <div className="empty small">Loading…</div>
             : "error" in file ? <div className="empty small err-text">{file.error}</div>

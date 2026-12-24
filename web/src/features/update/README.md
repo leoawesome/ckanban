@@ -2,7 +2,7 @@
 
 The update banner under the header on a released board (a build from source, version "dev", shows none):
 a new version with Update now (`POST /api/update`) and What's new, Downloading and checking, installed and waiting
-for running tickets with Restart now (`POST /api/restart/now`), Restarting, "You're on vX" (`justUpdated` of
+for running tickets with Restart now (`POST /api/restart/now`), Restarting, "You're on vX" with its What's new (`justUpdated` of
 `GET /api/version`, once per update in this browser) and a failure with its reason and Try again. Progress comes from
 `install` of `GET /api/version`, kept current by App from the `update.updated` event.
 

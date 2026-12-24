@@ -494,7 +494,8 @@ for (const state of ["doing", "undoing"]) {
       else expect(read(record).state).toBe("done");
       expect(owner()).toBe(undo ? "editor" : "fox");
       const index = read(botsFile(d));
-      expect(index.bots.map((b: any) => b.origin)).toEqual(["codex", "claude"]);
+      // Put back, it is a teammate the user made; deleted, it stays gone.
+      expect(index.bots.map((b: any) => b.origin ?? b.from.name)).toEqual(["codex", "claude", ...(undo ? ["editor"] : [])]);
       const [fox, claude] = index.bots;
       expect(fox.id).not.toBe(claude.id);
       expect(fox.profile.agent).not.toHaveProperty("account");

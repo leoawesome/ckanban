@@ -55,7 +55,7 @@ test("a board run in a terminal says to restart it yourself", () => {
 
 test("after the restart: You're on vX once", () => {
   const v = ver({ version: "0.21.0", latest: "0.21.0", updateAvailable: false, justUpdated: { from: "0.20.0", to: "0.21.0", at: "t" } });
-  expect(updateView(v, null, none, local())).toEqual({ kind: "done", version: "0.21.0" });
+  expect(updateView(v, null, none, local())).toEqual({ kind: "done", version: "0.21.0", url: v.url });
   expect(updateView(v, null, none, local({ doneHidden: true }))).toBeNull();
 });
 

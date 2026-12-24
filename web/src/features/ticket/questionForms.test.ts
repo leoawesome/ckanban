@@ -1,7 +1,7 @@
 // Question forms: small safe markdown (web/src/features/ticket/miniMarkdown.ts), the optional context, and replies that only repeat a form.
 import { expect, test } from "bun:test";
 import { inlineMarkdown, miniMarkdown, plainMarkdown } from "./miniMarkdown";
-import { answersMessage, parseAnswers, repeatsForm, signature } from "./questionForms";
+import { answersMessage, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress } from "./questionForms";
 
 test("markdown: raw HTML is escaped, never passed through", () => {
   expect(miniMarkdown(`<img src=x onerror="alert(1)"> & <script>x</script>`))
@@ -84,6 +84,22 @@ test("answersMessage says skipped and names Claude's pick when the user chose an
 test("parseAnswers reads new messages without the not-your-pick note", () => {
   const sent = answersMessage(layoutQs, [pick("b: cards"), pick(), pick("API", "UI")], "thanks");
   expect(parseAnswers(sent, layoutQs)).toEqual({ answers: ["b: cards", "skipped", "API; UI"], note: "thanks" });
+});
+
+test("a pick with own words goes out as both, and comes back without the note", () => {
+  const both = { picked: ["b: cards"], otherOn: true, other: "but wider\nand calmer", tapped: true };
+  const sent = answersMessage(layoutQs.slice(0, 1), [both]);
+  expect(sent).toBe("My answers:\n- Which layout? → b: cards; but wider\n  and calmer (not your pick: a: compact)");
+  expect(parseAnswers(sent, layoutQs.slice(0, 1)).answers).toEqual(["b: cards; but wider\nand calmer"]);
+});
+
+test("progress saved before a pick and words went together still loads; words set aside then count again", () => {
+  const saved = (a: Answer): Progress => ({ sig: signature(layoutQs), answers: [a, pick(), pick()], step: 1, note: "n" });
+  const plain = saved(pick("b: cards"));
+  expect(startProgress(layoutQs, plain)).toEqual(plain);
+  const aside = startProgress(layoutQs, saved({ picked: ["b: cards"], otherOn: false, other: "my own" }));
+  expect(aside).toMatchObject({ step: 1, note: "n" });
+  expect(aside.answers[0]).toEqual({ picked: ["b: cards"], otherOn: true, other: "my own", tapped: true });
 });
 
 test("parseAnswers still reads old messages", () => {

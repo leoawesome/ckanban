@@ -214,3 +214,8 @@ test("an error under an empty page's buttons takes its own line and wraps", () =
 test("an Inbox row's one button is as wide on touch whether it is filled or outlined", () => {
   expect(css).toMatch(/\.inbox-actions > \.btn:not\(\.ghost\) \{ flex: 1; \}/);
 });
+test("a question form's Details takes a full phone tap, and photos above and links in its text keep theirs", () => {
+  expect(phone(css)).toMatch(/\.qcontext summary::after \{[^}]*height: var\(--tap\)/);
+  expect(phone(css)).toMatch(/\.qphotos \+ \.qcontext \{ margin-top: var\(--sp-4\)/);
+  expect(phone(css)).toMatch(/\.qcontext > \.qmd \{ position: relative/);
+});

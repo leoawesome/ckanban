@@ -720,8 +720,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     writes.set_opened(Arc::new(move |slug: &str, id: &str, auto: bool| hc.opened_how(slug, id, auto)));
     let hc = helper.core.clone();
     runs.set_user_typed(Arc::new(move || hc.user_typed()));
-    let hc = helper.core.clone();
-    mates.on_alerts_job(Arc::new(move |by, off| hc.set_alerts_job(by, off)));
+    let h = helper.clone();
+    mates.on_alerts_job(Arc::new(move |by, off| h.set_alerts_job(by, off)));
     start_teammates(&core, &mates, desks);
     Ok(Arc::new(BoardMode {
         core,

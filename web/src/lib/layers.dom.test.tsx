@@ -5,9 +5,10 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => GlobalRegistrator.unregister());
-const { act, createElement, Fragment, StrictMode } = await import("react");
+const { act, createElement, Fragment, StrictMode, useRef } = await import("react");
+const { createPortal } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");
-const { useLayer } = await import("./layers");
+const { useFocusTrap, useLayer } = await import("./layers");
 
 let closed: string[] = [];
 let tops: Record<string, () => boolean> = {};
@@ -49,4 +50,26 @@ test("a layer that joins at the bottom stays there", () => {
   draw(createElement(Box, { name: "page", under: true }, createElement(Box, { name: "ticket", base: true })));
   esc();
   expect(closed).toEqual(["ticket"]);
+});
+
+/** A ticket (`base`) or a task's panel in it, which draws itself beside the ticket, as TaskSheet.tsx does. */
+function Panel({ name, base, children }: { name: string; base?: boolean; children?: React.ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const isTop = useLayer(() => {}, { base });
+  useFocusTrap(ref, true, isTop);
+  return createPortal(createElement("section", { ref, id: name, tabIndex: -1 }, children), document.body);
+}
+const focused = () => document.activeElement?.id;
+
+test("a page opened with a task's panel in its ticket: the panel has the keyboard, and the ticket once it closes", () => {
+  const ticket = (panel: boolean) => createElement(Panel, { name: "ticket", base: true }, panel && createElement(Panel, { name: "panel" }));
+  draw(ticket(true));
+  expect(focused()).toBe("panel");
+  draw(ticket(false));
+  expect(focused()).toBe("ticket");
+  // Opened later, from the ticket, it goes back and forth as before.
+  draw(ticket(true));
+  expect(focused()).toBe("panel");
+  draw(ticket(false));
+  expect(focused()).toBe("ticket");
 });

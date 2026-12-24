@@ -342,6 +342,12 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
     await gone(".ai-fab");
     (await find(".pn-item:first-child")).click();
     await find('.ai-fab[data-ai="teammate:sam"]');
+    // With the keyboard open they would lie over the search's results.
+    (await find(".board-search-btn")).click();
+    await find(".silver-header.searching");
+    await gone(".ai-fab");
+    [...document.querySelectorAll<HTMLButtonElement>(".board-search-done")].find((b) => b.textContent === "Done")!.click();
+    await find('.ai-fab[data-ai="teammate:sam"]');
     (await find(".pn-item:nth-child(2)")).click();
     await find(".phone-inbox");
     await gone(".ai-fab");

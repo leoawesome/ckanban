@@ -378,7 +378,8 @@ impl Schedules {
         Ok(self.fire_job(slug, j, false))
     }
 
-    /// `failed`: saved as failed; a command's failure also leaves a quiet comment on the ticket that scheduled it.
+    /// `failed`: saved as failed. A ticket that wasn't made is told to the user; a command's failure leaves a quiet
+    /// comment on the ticket that scheduled it.
     fn job_failed(&self, slug: &str, j: &Obj, result: Obj) -> Obj {
         let mut f = j.clone();
         f.insert("state".into(), "failed".into());
@@ -386,6 +387,11 @@ impl Schedules {
         let saved = self.save_job(slug, &f);
         let source = j.get("sourceTicketId").and_then(Value::as_str).filter(|s| !s.is_empty());
         let command = j.get("action").and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("command");
+        if !command {
+            let msg = result.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+            let msg = msg.trim_end_matches('.');
+            self.alert(&format!("Scheduled job '{}' failed", st(j, "name")), &format!("{msg}. Its ticket was not made."), slug);
+        }
         // Its ticket was deleted: no ticket to note it on, so the user gets a notification instead.
         if let Some(src) = source.filter(|s| command && self.d.tickets.get(slug, s).is_none()) {
             let by = j.get("sourceTicketTitle").and_then(Value::as_str).map(|t| format!("\"{t}\"")).unwrap_or_else(|| src.to_string());

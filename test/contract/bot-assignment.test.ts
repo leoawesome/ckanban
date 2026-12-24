@@ -111,7 +111,7 @@ test("fresh setup, cross-board edits, task creation, restart, paused manual fire
   }
 }, 90000);
 
-test("upgrade retains old names, settings and queued owners without offering them", async () => {
+test("an upgrade brings a teammate the user made along, and work saved under the old name goes on with it", async () => {
   const d = await startDaemon({
     env: { CKANBAN_TICK_MS: "300" },
     before: ({ home, project }) => {
@@ -158,7 +158,11 @@ test("upgrade retains old names, settings and queued owners without offering the
   try {
     await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 45000, "upgraded");
     const team = (await d.api("GET", p + "/teammates")).data;
-    expect(team.teammates).toMatchObject([{ origin: "claude", handle: "fox" }]);
+    expect(team.teammates).toMatchObject([
+      { origin: "claude", handle: "fox" },
+      { origin: null, handle: "editor", runsOn: { ai: "claude", model: "sonnet", effort: "high" } },
+    ]);
+    const editor = team.teammates[1].botId;
     const schedules = async () => (await d.api("GET", p + "/schedules")).data;
     await until(async () => (await schedules()).find((s: any) => s.id === "due00one")?.lastFiredAt, 20000, "due");
     expect((await schedules()).find((s: any) => s.id === "off00one").lastFiredAt).toBeFalsy();
@@ -167,11 +171,13 @@ test("upgrade retains old names, settings and queued owners without offering the
     expect(entry.kind).toBe("fired");
     const old = () => view(d, "red", entry.ticketId);
     await until(async () => (await old()).outcome, 30000, "old owner completed");
-    expect(await old()).toMatchObject({ teammate: "editor", provider: "claude", model: "sonnet", effort: "high" });
+    expect(await old()).toMatchObject({ teammate: editor, provider: "claude", model: "sonnet", effort: "high" });
+    expect(JSON.stringify(readJsonl(d.env.FAKE_ARGS_FILE))).toContain("Edit only");
     const claude = team.teammates.find((r: any) => r.runsOn.ai === "claude").botId;
     await switchAgent(d, claude, "codex");
     expect((await d.api("GET", p + "/teammates")).data.teammates).toMatchObject([
       { origin: "claude", botId: claude, runsOn: { ai: "codex" } },
+      { origin: null, botId: editor, runsOn: { ai: "claude" } },
     ]);
     for (const id of ["t_20261101_old1", "t_20261101_old2", "t_20261101_old3"]) {
       expect((await d.api("PATCH", p + "/tickets/" + id, { status: "ready" })).status).toBe(200);

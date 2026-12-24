@@ -112,6 +112,7 @@ impl Sender for FakeSender {
 
 struct Rig {
     h: Arc<Helper>,
+    bus: Arc<Bus>,
     clock: Arc<AtomicU64>,
     replies: Arc<Mutex<Vec<SideCallResult>>>,
     log: Arc<Mutex<Vec<Sent>>>,
@@ -163,8 +164,9 @@ impl Rig {
         });
         let results = Arc::new(Mutex::new(json!({ "mac": { "ok": true }, "push": { "ok": true, "devices": 1 } }).as_object().unwrap().clone()));
         let log = Arc::new(Mutex::new(Vec::new()));
-        let h = Helper::with_clock(&dir, board.clone(), Arc::new(FakeSender { results: results.clone(), log: log.clone() }), side, Arc::new(Bus::new()), None, now);
-        Rig { h, clock, replies, log, results, board, dir }
+        let bus = Arc::new(Bus::new());
+        let h = Helper::with_clock(&dir, board.clone(), Arc::new(FakeSender { results: results.clone(), log: log.clone() }), side, bus.clone(), None, now);
+        Rig { h, bus, clock, replies, log, results, board, dir }
     }
 
     fn advance(&self, ms: u64) {
@@ -625,6 +627,37 @@ async fn who_watches_the_alerts_goes_by_its_handle_never_by_its_code() {
     assert_eq!(rig.h.core.who(), "@owl");
     rig.h.core.set_alerts_job(None, None);
     assert_eq!(rig.h.core.who(), "your teammate");
+}
+
+/// A page opened right after a start asks before anybody is known: it hears about it once, not at every look.
+#[tokio::test]
+async fn pages_hear_who_watches_the_alerts_only_when_it_changed() {
+    let rig = Rig::new("told", true, None);
+    let heard = Arc::new(AtomicU64::new(0));
+    let n = heard.clone();
+    rig.bus.on(move |e| {
+        if e.ty == "helper.updated" {
+            n.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let by = |handle: &str, ai: &str| Some(json!({ "name": CODE, "label": "Claude", "face": null, "ai": ai, "handle": handle }));
+    let off = || Some("Claude isn't signed in.".to_string());
+    for (what, by, off, want) in [
+        ("nobody yet, as before", None, None, 0),
+        ("known", by("claude", "claude"), None, 1),
+        ("the same", by("claude", "claude"), None, 1),
+        ("renamed", by("scout", "claude"), None, 2),
+        ("another AI", by("scout", "codex"), None, 3),
+        ("off", by("scout", "codex"), off(), 4),
+        ("still off", by("scout", "codex"), off(), 4),
+        ("on again", by("scout", "codex"), None, 5),
+        ("nobody", None, None, 6),
+        ("still nobody", None, None, 6),
+    ] {
+        rig.h.set_alerts_job(by, off);
+        assert_eq!(heard.load(Ordering::SeqCst), want, "{what}");
+    }
+    assert_eq!(rig.h.core.job_by(), None);
 }
 
 #[test]

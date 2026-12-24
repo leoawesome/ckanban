@@ -12,7 +12,7 @@ import { useBackEntry } from "../../app/backEntry";
 import { usePhone } from "../../hooks/usePhone";
 import { PdfView } from "./PdfView";
 import { browserStore } from "../../lib/drafts";
-import { type FormPreview, isPicked, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
+import { type FormPreview, isPicked, loadProgress, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
 import { DesignPickBar } from "../ticket/DesignPickBar";
 import { findOutput } from "./outputFind";
 import { isAutoPicture, isPicture, resultFiles } from "./fileCards";
@@ -457,7 +457,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
         const picked = isPicked(browserStore(), from, formFiles[formAt].label);
         return (
           <DesignPickBar at={formAt} count={formFiles.length} onFlip={flip} picked={picked} onUse={pickShown}
-            title={picked && from.questions[from.step]?.multiSelect ? "Picked: tap to unpick it" : `Pick ${formFiles[formAt].label} in the form`} />
+            title={picked && (from.questions[from.step]?.multiSelect || loadProgress(browserStore(), from).answers[from.step]?.other.trim()) ? "Picked: tap to unpick it" : `Pick ${formFiles[formAt].label} in the form`} />
         );
       })()}
       {readerOn && !fromForm && at >= 0 && order.length > 1 && (

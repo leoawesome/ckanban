@@ -48,6 +48,9 @@ pub struct Who {
     pub personal: bool,
     /// Immutable upgrade identities, including hidden bots. Never inferred from current settings.
     pub origins: std::collections::BTreeMap<String, String>,
+    /// The person's own teammates the upgrade brought along: (a board's own?, the name then) -> the permanent ID. Only
+    /// this board's and those for all boards, so a name never finds another board's teammate.
+    pub(super) brought: std::collections::BTreeMap<(bool, String), String>,
     pub archive: Vec<Obj>,
     pub bot_error: Option<String>,
     pub unresolved_default: bool,
@@ -132,11 +135,20 @@ impl Who {
         if !self.personal || row.contains_key("botId") {
             return Some(row);
         }
-        // Explicitly named legacy teammates keep their existing assignments.
+        // One the upgrade brought along has a permanent ID. A role keeps its existing assignments under its old name.
+        let own_board = row.get("source").and_then(Value::as_str) == Some("board");
         match presets::ai_of(row) {
             Some(ai) => self.original(ai),
-            None => Some(row),
+            None => self.brought.get(&(own_board, name_of(row).to_string())).and_then(|id| self.get(id)).or(Some(row)),
         }
+    }
+    /// The teammate a board setting names: by its ID, or by the name an older version saved there. Never for a name
+    /// somebody types now, which may mean a newer teammate.
+    pub fn saved_choice(&self, name: &str) -> Option<&Obj> {
+        self.choice(name).or_else(|| {
+            let row = self.owner_row(self.get(name).filter(|_| self.personal)?)?;
+            self.choice(name_of(row)).filter(|r| r.contains_key("botId"))
+        })
     }
     pub(super) fn replace_jobs(&mut self, global: Option<&Obj>, board: Option<&Obj>) {
         self.jobs = Who::new(vec![], global, board).jobs;

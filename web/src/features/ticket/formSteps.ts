@@ -15,11 +15,11 @@ export const nextLabel = (a: Answer) => (isEmpty(a) ? "Skip" : "Next");
 
 /**
  * The step to move to on its own after a tap on an option, or null to stay. Only a pick-one question moves on, and
- * only when the tap picked the option (not on a multi-select, where the user may pick more). The last question moves to
- * the "Check your answers" step (step === total).
+ * only when the tap picked the option (not on a multi-select, where the user may pick more) and no own words stand
+ * beside it (the user may still be writing). The last question moves to the "Check your answers" step (step === total).
  */
 export function autoNext(step: number, total: number, multi: boolean | undefined, after: Answer, label: string): number | null {
-  if (multi || step >= total || !after.picked.includes(label)) return null;
+  if (multi || step >= total || !after.picked.includes(label) || after.other.trim()) return null;
   return step + 1;
 }
 
@@ -48,3 +48,10 @@ export function waitingChip(questions: number | null, formOnScreen: boolean, bar
 
 /** A form of one pick-one question with nothing typed in "Or type your own": picking an option sends it at once. */
 export const sendsOnPick = (total: number, multiSelect: boolean | undefined, other: string) => total === 1 && !multiSelect && !other.trim();
+
+/** The keys named between the footer's buttons. Enter sends from the last page and from a one-question form, which has no other page. */
+export function keyHint(total: number, multiSelect: boolean | undefined, other: string, summary: boolean): string {
+  if (summary) return "Enter to send";
+  if (sendsOnPick(total, multiSelect, other)) return "1-9 to pick and send";
+  return `1-9 to pick · ${total === 1 ? "Enter to send" : "Enter for next"}`;
+}

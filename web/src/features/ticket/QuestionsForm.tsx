@@ -3,9 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Question } from "../../lib/api";
 import { autoGrow } from "../../lib/autoGrow";
 import { browserStore, forget, loadSaved } from "../../lib/drafts";
-import { type Answer, answersMessage, answerText, fresh, parseAnswers, type Progress, signature, startProgress } from "./questionForms";
+import { type Answer, answersMessage, answerText, fresh, parseAnswers, type Progress, startProgress } from "./questionForms";
 import { CheckIcon } from "../../components/icons";
-import { mockupOptions, pickAnswer, pickButton } from "./formPreview";
+import { mockupOptions, pickAnswer, pickButton, typeAnswer } from "./formPreview";
 import { MockupViewer } from "./MockupViewer";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { enterSends } from "../../lib/enterSends";
@@ -13,7 +13,7 @@ import { QuestionText } from "./QuestionText";
 import { plainMarkdown } from "./miniMarkdown";
 import { usePhone } from "../../hooks/usePhone";
 import { reducedMotion } from "../../lib/motion";
-import { AUTO_NEXT_MS, autoNext, backStep, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
+import { AUTO_NEXT_MS, autoNext, backStep, keyHint, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
 import { QuestionPhotos } from "./QuestionPhotos";
 import { questionPhotos } from "./formPhotos";
 
@@ -21,7 +21,7 @@ import { questionPhotos } from "./formPhotos";
  * A free-text answer box: grows to about 6 lines, then scrolls. Enter runs `onEnter`, Shift+Enter adds a new
  * line, and nothing fires while an IME is composing.
  */
-function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder, label, className = "", onFocus, inputRef }: {
+function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder, label, className = "", inputRef }: {
   value: string;
   /** Its name for screen readers (the placeholder is only an example and goes away while typing). */
   label: string;
@@ -31,14 +31,13 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
   disabled?: boolean;
   placeholder: string;
   className?: string;
-  onFocus?: () => void;
   inputRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => autoGrow(ref.current, 6), [value]);
   return (
     <textarea ref={(el) => { ref.current = el; if (inputRef) inputRef.current = el; }} rows={1} autoFocus={autoFocus} disabled={disabled}
-      className={`qother ${className}`} value={value} placeholder={placeholder} aria-label={label} onFocus={onFocus}
+      className={`qother ${className}`} value={value} placeholder={placeholder} aria-label={label}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
         if (enterSends(e)) {
@@ -78,14 +77,13 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   storageKey?: string;
 }) {
   const { who, Who } = useDeskName();
-  const sig = signature(questions);
   const key = answered || replaced || closed || replied ? null : storageKey ?? null;
   // Progress saved for this form, or for the earlier form it asks again (same key), carried over question by question.
   const [progress, setProgress] = usePersistentState<Progress>(
     key,
     () => startProgress(questions, key ? loadSaved<Progress>(browserStore(), key) : null),
     (p) => JSON.stringify(p) === JSON.stringify(fresh(questions)),
-    (p) => p?.sig === sig && Array.isArray(p.answers) && p.answers.length === questions.length,
+    (p) => startProgress(questions, p) === p,
   );
   const { answers, step, note } = progress;
   // A pick-one tap on the phone moves on after a moment; any other step change cancels that.
@@ -149,18 +147,13 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     autoTimer.current = setTimeout(() => setProgress((p) => ({ ...p, step: to })), reducedMotion() ? 0 : AUTO_NEXT_MS);
   };
 
-  // "Or type your own" is a text field: typing in it (or going back into it with text) makes it the answer; on a
-  // one-answer question that clears the picked option, and picking an option sets the typed text aside.
+  // "Or type your own": the words are part of the answer while they stand there (typeAnswer, pickAnswer). Typing also
+  // stops a move to the next question that a tap just before started.
   const otherRef = useRef<HTMLTextAreaElement | null>(null);
-  const typeOther = (v: string) =>
-    update(step, (x) => ({ ...x, other: v, otherOn: !!v.trim(), picked: q.multiSelect || !v.trim() ? x.picked : [] }));
-  const pickOther = () =>
-    update(step, (x) => (x.other.trim() && !x.otherOn ? { ...x, otherOn: true, picked: q.multiSelect ? x.picked : [] } : x));
-
-  // Arrows only move: coming in with one leaves the picked option as it is, and Enter there picks the typed text first.
-  const byArrow = useRef(false);
-  const focusOther = () => { if (!byArrow.current) pickOther(); };
-  const enterOther = () => (a.other.trim() && !a.otherOn ? pickOther() : next());
+  const typeOther = (v: string) => {
+    clearTimeout(autoTimer.current);
+    update(step, (x) => typeAnswer(x, v, q.multiSelect));
+  };
 
   // A send in flight: the buttons and keys are off until it is done (the ref also stops a second tap in the same tick).
   const [sending, setSending] = useState(false);
@@ -227,9 +220,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     const to = from === e.currentTarget ? stops.at(down ? 0 : -1) : down ? stops.find(isPast) : stops.findLast(isPast);
     if (!to) return;
     e.preventDefault();
-    byArrow.current = true;
     to.focus();
-    byArrow.current = false;
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -327,7 +318,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
               ) : option;
             })}
             <AnswerBox key={step} value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""} inputRef={otherRef}
-              placeholder="Or type your own" label="Your own answer" onFocus={focusOther} onChange={typeOther} onEnter={enterOther} />
+              placeholder="Or type your own" label="Your own answer" onChange={typeOther} onEnter={next} />
           </div>
         </div>
       ) : steps ? (
@@ -362,12 +353,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
       )}
 
       <div className="qfoot">
-        <button className="btn ghost small qback" disabled={step === 0} onClick={() => setStep(backStep(step))}>Back</button>
+        {total > 1 && <button className="btn ghost small qback" disabled={step === 0} onClick={() => setStep(backStep(step))}>Back</button>}
         {onClose && (
           <button className="btn ghost small qclose" disabled={disabled} onClick={close}
             title={`Skip without answering: ${who} stops waiting on you, and is told you skipped it the next time it works`}>Skip</button>
         )}
-        <span className="muted small qhint">{summary ? "Enter to send" : sendsOnPick(total, q.multiSelect, a.other) ? "1-9 to pick and send" : "1-9 to pick · Enter for next"}</span>
+        <span className="muted small qhint">{keyHint(total, q.multiSelect, a.other, summary)}</span>
         {summary || total === 1 ? (
           <button className="btn primary small qmain" disabled={disabled} onClick={() => send()}>{sending ? "Sending…" : total === 1 ? "Send answer" : "Send answers"}</button>
         ) : steps ? (

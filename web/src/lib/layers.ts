@@ -77,11 +77,16 @@ function focusables(el: HTMLElement): HTMLElement[] {
   return [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null || x === document.activeElement);
 }
 
+/** What holds the keyboard now, in the order its focus was set up. */
+const traps: HTMLElement[] = [];
+
 /**
  * Keeps Tab inside `ref`, focuses it on open (unless something inside already has focus) and gives focus back on close.
  * `focusContainer`: focus the container itself, not its first control (e.g. so Esc still closes the panel).
+ * `isTop` (from `useLayer`): it leaves the focus with what opened together with it and lies above it, such as a task's
+ * panel opened by its link. When that closes, the focus comes here.
  */
-export function useFocusTrap(ref: RefObject<HTMLElement | null>, focusContainer = false) {
+export function useFocusTrap(ref: RefObject<HTMLElement | null>, focusContainer = false, isTop?: () => boolean) {
   // What had focus when this opened, read on the first render: by the time effects run, an autoFocus field inside
   // has already taken focus, and giving focus back to that (now gone) field would leave it nowhere.
   const opener = useRef<HTMLElement | null | undefined>(undefined);
@@ -90,7 +95,8 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, focusContainer 
     const el = ref.current;
     if (!el) return;
     const prev = opener.current && !el.contains(opener.current) ? opener.current : null;
-    if (!el.contains(document.activeElement)) {
+    traps.push(el);
+    if (!el.contains(document.activeElement) && (!isTop || isTop())) {
       const first = focusContainer ? null : focusables(el).find((x) => !x.classList.contains("icon-btn"));
       (first ?? el).focus({ preventScroll: true });
     }
@@ -112,7 +118,10 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, focusContainer 
     el.addEventListener("keydown", onKey);
     return () => {
       el.removeEventListener("keydown", onKey);
-      if (prev && prev.isConnected) prev.focus({ preventScroll: true });
+      traps.splice(traps.indexOf(el), 1);
+      // Opened by a link, nothing had focus before: it goes to what is still open below, if anything.
+      const to = prev === document.body ? traps.at(-1) : prev;
+      if (to?.isConnected) to.focus({ preventScroll: true });
     };
   }, []);
 }

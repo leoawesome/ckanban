@@ -568,8 +568,14 @@ impl RunLoop {
             };
         // A tool ticket that runs unattended reports to its main ticket, not to the user: no chat, no "with you" step.
         let with_user = chat.is_some() || !matches!(&role, Some(RunRole::Tool(r)) if !r.with_you());
-        let seat = self.at_desk(slug, &t).map(|s| s.name).or_else(|| t.s("teammate").map(str::to_string));
-        let personal = seat.as_deref().filter(|n| crate::team::memory::personal_id(n));
+        let desk = self.at_desk(slug, &t);
+        // A ticket an older version saved with its teammate's instructions on it (`teammatePrompt`) keeps those: the
+        // teammate's own page would say them twice, or something else by now.
+        let own_words = t.s("teammatePrompt").is_some_and(|p| !p.trim().is_empty())
+            && t.s("teammate").is_some_and(|n| !crate::team::memory::personal_id(n))
+            && desk.as_ref().and_then(|d| d.row.as_ref()).is_some_and(|r| r.contains_key("botId") && r.get("origin").is_none_or(Value::is_null));
+        let seat = desk.map(|s| s.name).or_else(|| t.s("teammate").map(str::to_string));
+        let personal = seat.as_deref().filter(|n| !own_words && crate::team::memory::personal_id(n));
         let recall = match (wants_recall, self.recall.get()) {
             (true, Some(f)) => f(slug, &t.json, with_user, provider.id()),
             _ => String::new(),
@@ -2164,6 +2170,31 @@ mod one_session_prompt_tests {
         store.update(&id, Page::BoardSoul("b"), 0, "Speak quietly".into()).unwrap();
         let (one, _) = prompt_of(&runs, &ticket, Some(act("Again")), true).await;
         assert!(one.contains("What you remember") && one.contains("Speak quietly"), "{one}");
+    }
+
+    /// An older version saved a teammate's instructions on each of its tickets. The upgrade gave it a permanent ID: such
+    /// a ticket keeps its own words, once, and one without any gets the teammate's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_old_ticket_of_a_brought_teammate_keeps_the_words_it_was_saved_with() {
+        let (d, core, runs) = board();
+        let rows = json!([{ "name": "eve", "label": "Eve", "prompt": "Newer words", "provider": "claude" }]);
+        std::fs::write(d.path().join("huddle-presets.json"), rows.to_string()).unwrap();
+        let store = crate::team::bots::Store::new(d.path());
+        store.initialize().unwrap();
+        let id = store.list(None).unwrap().bots[0].id.clone();
+        let old = make(&core, json!({ "status": "review", "teammate": "eve", "teammatePrompt": "First words", "runCount": 1 }));
+        let bare = make(&core, json!({ "status": "review", "teammate": "eve", "runCount": 1 }));
+        let new = make(&core, json!({ "status": "review", "teammate": id, "runCount": 1 }));
+        let team = Arc::new(crate::team::Team::new(d.path()));
+        core.tickets.set_team(team.clone());
+        runs.set_team(team);
+        assert_eq!(runs.at_desk("b", &core.tickets.get("b", &old).unwrap()).unwrap().name, id);
+        let (prompt, _) = prompt_of(&runs, &old, Some(act("Hi")), false).await;
+        assert!(!prompt.contains("Newer words"), "{prompt}");
+        let told = runs.desk_instructions("b", &core.tickets.get("b", &old).unwrap()).unwrap();
+        assert!(told.contains("You are @eve") && told.contains("First words"), "{told}");
+        assert!(prompt_of(&runs, &bare, Some(act("Hi")), false).await.0.contains("Newer words"));
+        assert!(prompt_of(&runs, &new, Some(act("Hi")), false).await.0.contains("Newer words"));
     }
 
     /// A run gets the board's memory, the same whoever works it. A chat message that starts a new conversation outside

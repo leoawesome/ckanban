@@ -7,6 +7,7 @@ import { usePersistentState } from "../../hooks/usePersistentState";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { useLayer } from "../../lib/layers";
 import { useBackEntry } from "../../app/backEntry";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MenuSheet } from "../../components/MenuSheet";
 import { TapTip } from "../../components/TapTip";
 import { TicketText } from "../../components/TicketText";
@@ -76,6 +77,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   const menuRef = useRef<HTMLDivElement>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [sending, setSending] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const files = diff?.files ?? [];
   const asTree = showTree(files.length);
   const tree = useMemo(() => buildTree(files), [files]);
@@ -244,7 +246,8 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
             </div>
           )}
           {(!phone || diffOn) && (
-            <div className="changes-diff">
+            // A box per file: the next one starts at its top.
+            <div key={file?.path} className="changes-diff">
               {diffOn && <button className="changes-back" onClick={() => setReading(false)}><ChevronLeftIcon size={14} /> Files</button>}
               {file && <FileDiff key={file.path} file={file} narrow={phone} comments={comments.filter((c) => c.path === file.path)} setComments={setComments}
                 sent={sent.filter((c) => c.path === file.path)} running={running} onMark={mark} onRemoveSent={removeSent} />}
@@ -268,11 +271,17 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
         <div className="changes-tray">
           <span><b>{comments.length} comment{comments.length === 1 ? "" : "s"}</b> waiting</span>
           <span className="spacer" />
-          <button className="btn" disabled={sending} onClick={() => setComments([])}>Discard all</button>
+          <button className="btn" disabled={sending} onClick={() => setDiscarding(true)}>Discard all</button>
           <button className="btn primary" disabled={sending} onClick={send}>
             {sending ? "Sending…" : `Send ${comments.length} comment${comments.length === 1 ? "" : "s"} to ${who}`}
           </button>
         </div>
+      )}
+      {discarding && (
+        <ConfirmDialog title={comments.length === 1 ? "Discard 1 comment?" : `Discard ${comments.length} comments?`} confirmLabel="Discard"
+          onCancel={() => setDiscarding(false)} onConfirm={() => { setComments([]); setDiscarding(false); }}>
+          <p>What you wrote on the lines isn't sent yet and will be lost.</p>
+        </ConfirmDialog>
       )}
     </div>
   );

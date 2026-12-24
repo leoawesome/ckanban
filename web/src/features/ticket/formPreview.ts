@@ -58,10 +58,22 @@ export function flipTo(list: { file: string }[], file: string, by: number): stri
   return list[(at + by + list.length * Math.abs(by)) % list.length].file;
 }
 
-/** One option picked as the form's own option buttons do it: one-answer questions take only it, many-answer ones toggle it. */
+/**
+ * One option picked as the form's own option buttons do it: many-answer questions toggle it, one-answer questions take
+ * only it. Typed words stay beside it, and while there are words a second tap takes the option off again.
+ */
 export function pickAnswer(a: Answer, label: string, multiSelect?: boolean): Answer {
   if (multiSelect) return { ...a, picked: a.picked.includes(label) ? a.picked.filter((l) => l !== label) : [...a.picked, label] };
-  return { ...a, picked: [label], otherOn: false };
+  const words = !!a.other.trim();
+  const { tapped: _, ...rest } = a;
+  if (words && a.picked.includes(label)) return { ...rest, picked: [], otherOn: true };
+  return { ...rest, picked: [label], otherOn: words, tapped: true };
+}
+
+/** Typing in "Or type your own": the words count while there are any. On a one-answer question an option the user picked stays beside them; one only filled in beforehand gives way. */
+export function typeAnswer(a: Answer, other: string, multiSelect?: boolean): Answer {
+  const words = !!other.trim();
+  return { ...a, other, otherOn: words, picked: multiSelect || !words || a.tapped ? a.picked : [] };
 }
 
 /** The form's progress as it would show now: saved, or where a new form starts. */

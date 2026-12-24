@@ -6,7 +6,7 @@
 // (`at` must be in the future), so the test writes its file straight into the jobs folder, as an outside edit; the
 // next check sees it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -447,6 +447,24 @@ describe("deleting the ticket that scheduled a job", () => {
       return (JSON.parse(readFileSync(messages, "utf8")).messages as any[]).find((x) => String(x.text).includes("Scheduled job 'Broken script' failed"));
     }, 10_000, "the failure message");
     expect(m.text).toContain('exited with code 3. It was scheduled by "Command scheduler", which has been deleted.');
+  }, 40_000);
+
+  test("a job that can't make its ticket tells the user, also one the user made", async () => {
+    // Its board's folder is gone: the one way to fail that needs no broken teammates.
+    const path = join(d.project, "gone");
+    mkdirSync(path);
+    expect((await d.api("POST", "/api/profiles", { name: "Gone", path })).status).toBe(201);
+    const made = await d.api("POST", "/api/profiles/gone/jobs", { name: "Call Anna", at: inAnHour(), action: ticketJob() });
+    expect(made.status).toBe(201);
+    rmSync(path, { recursive: true });
+    const run = await d.api("POST", `/api/profiles/gone/jobs/${made.data.id}/run`, {});
+    expect(run.data).toMatchObject({ state: "failed", result: { message: `the board folder ${path} does not exist` } });
+    const messages = join(d.home, "messages.json");
+    const m = await until(() => {
+      if (!existsSync(messages)) return null;
+      return (JSON.parse(readFileSync(messages, "utf8")).messages as any[]).find((x) => String(x.text).includes("Scheduled job 'Call Anna' failed"));
+    }, 10_000, "the failure message");
+    expect(m.text).toContain(`the board folder ${path} does not exist. Its ticket was not made.`);
   }, 40_000);
 
   test("the chain guard counts a chain through a deleted ticket (chainDepth saved on each job)", async () => {

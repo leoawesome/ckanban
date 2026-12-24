@@ -7,7 +7,7 @@ export type UpdateView =
   | { kind: "waiting"; version: string | null; running: number; phase: RestartPhase }
   | { kind: "restarting"; version: string | null }
   | { kind: "restartYourself"; version: string | null }
-  | { kind: "done"; version: string }
+  | { kind: "done"; version: string; url: string | null }
   | { kind: "upToDate"; version: string }
   | { kind: "failed"; reason: string; current: string };
 
@@ -50,7 +50,10 @@ export function updateView(v: VersionInfo | null, install: UpdateInstall | null,
     return { kind: "failed", reason: inst.error ?? "Something went wrong.", current: v.version };
   }
   if (inst?.state === "upToDate" && local.startedHere) return { kind: "upToDate", version: v.version };
-  if (v.justUpdated && v.justUpdated.to === v.version && !local.doneHidden) return { kind: "done", version: v.version };
+  if (v.justUpdated && v.justUpdated.to === v.version && !local.doneHidden) {
+    // The address is the newest release's: only this version's own notes say what's new here.
+    return { kind: "done", version: v.version, url: v.latest === v.version ? v.url : null };
+  }
   if (v.updateAvailable && v.latest && !local.newHidden) return { kind: "new", latest: v.latest, current: v.version, url: v.url };
   return null;
 }

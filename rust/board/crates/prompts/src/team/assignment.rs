@@ -30,6 +30,13 @@ impl Store {
         let mut w = Who::new(layers::merge_layers(&[], &g.rows, &b.rows), Some(&g.settings), Some(&b.settings));
         w.personal = true;
         w.origins = i.bots.iter().filter_map(|bot| Some((bot.origin.clone()?, bot.id.clone()))).collect();
+        w.brought = i
+            .bots
+            .iter()
+            .filter_map(|bot| Some((bot.from.as_ref()?, &bot.id)))
+            .filter(|(f, _)| f.board.is_none() || f.board.as_deref() == slug)
+            .map(|(f, id)| ((f.board.is_some(), f.name.clone()), id.clone()))
+            .collect();
         w.archive = std::mem::take(&mut w.rows);
         w.replace_jobs(global.as_ref(), board.as_ref());
         w.core_revision = i.revision;

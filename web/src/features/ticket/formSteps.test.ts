@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoNext, backStep, isEmpty, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped, waitingChip } from "./formSteps";
+import { autoNext, backStep, isEmpty, keyHint, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped, waitingChip } from "./formSteps";
 import { pickAnswer } from "./formPreview";
 import type { Answer } from "./questionForms";
 
@@ -23,6 +23,10 @@ describe("one question at a time (phone)", () => {
     expect(autoNext(0, 3, true, pickAnswer(none, "A", true), "A")).toBeNull();
     expect(autoNext(0, 3, true, pickAnswer({ ...none, picked: ["A"] }, "A", true), "A")).toBeNull();
     expect(autoNext(3, 3, false, pickAnswer(none, "A"), "A")).toBeNull();
+  });
+
+  test("with own words there a tap never moves on by itself", () => {
+    expect(autoNext(0, 3, false, pickAnswer({ ...none, other: "mine", otherOn: true }, "A"), "A")).toBeNull();
   });
 
   test("Skip when nothing is picked or typed, Next otherwise", () => {
@@ -71,4 +75,12 @@ test("one pick-one question with nothing typed sends on pick", () => {
   expect(sendsOnPick(1, true, "")).toBe(false);
   expect(sendsOnPick(1, false, "my own")).toBe(false);
   expect(sendsOnPick(2, false, "")).toBe(false);
+});
+
+test("the key hint says what Enter does", () => {
+  expect(keyHint(1, false, "", false)).toBe("1-9 to pick and send");
+  expect(keyHint(1, false, "my own", false)).toBe("1-9 to pick · Enter to send");
+  expect(keyHint(1, true, "", false)).toBe("1-9 to pick · Enter to send");
+  expect(keyHint(3, false, "my own", false)).toBe("1-9 to pick · Enter for next");
+  expect(keyHint(3, false, "", true)).toBe("Enter to send");
 });

@@ -25,6 +25,8 @@ export interface Answer {
   picked: string[];
   otherOn: boolean;
   other: string;
+  /** Pick-one: the user picked the option (it wasn't only filled in beforehand), so it stays when they type. Missing in older saved progress. */
+  tapped?: boolean;
 }
 
 /** Progress saved while answering; `sig` ties it to these exact questions. */
@@ -47,17 +49,23 @@ export function fresh(questions: Question[]): Progress {
   return { sig: signature(questions), answers: questions.map(initial), step: 0, note: "" };
 }
 
+/** Progress from before a pick and words went together: words set aside by a pick stood in the box but weren't sent. They count again, beside that pick. */
+const withWords = (a: Answer): Answer => (a.other.trim() && !a.otherOn ? { ...a, otherOn: true, ...(a.picked.length ? { tapped: true } : {}) } : a);
+
 const validAnswer = (a: unknown): a is Answer =>
   !!a && typeof a === "object" && Array.isArray((a as Answer).picked) && typeof (a as Answer).other === "string";
 
 /**
  * Where a form starts: its saved progress when it is for these exact questions; otherwise, progress saved for an
  * earlier form it replaced (asked again after a board update) carries over question by question (same question and
- * options), with the note; anything else starts fresh.
+ * options), with the note; anything else starts fresh. The saved object itself comes back when it can be used as it is.
  */
 export function startProgress(questions: Question[], saved: Progress | null | undefined): Progress {
   const sig = signature(questions);
-  if (saved && saved.sig === sig && Array.isArray(saved.answers) && saved.answers.length === questions.length && saved.answers.every(validAnswer)) return saved;
+  if (saved && saved.sig === sig && Array.isArray(saved.answers) && saved.answers.length === questions.length && saved.answers.every(validAnswer)) {
+    const answers = saved.answers.map(withWords);
+    return answers.every((a, i) => a === saved.answers[i]) ? saved : { ...saved, answers };
+  }
   const base = fresh(questions);
   if (!saved || typeof saved.sig !== "string" || !Array.isArray(saved.answers)) return base;
   let old: string[] = [];
@@ -68,7 +76,7 @@ export function startProgress(questions: Question[], saved: Progress | null | un
   const answers = questions.map((q, i) => {
     const j = old.indexOf(JSON.stringify(questionSig(q)));
     const a = j >= 0 ? saved.answers[j] : undefined;
-    return validAnswer(a) ? a : base.answers[i];
+    return validAnswer(a) ? withWords(a) : base.answers[i];
   });
   return { ...base, answers, note: typeof saved.note === "string" ? saved.note : "" };
 }

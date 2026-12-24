@@ -520,6 +520,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   .banner.update-banner { flex-wrap: wrap; row-gap: var(--sp-2); font-size: var(--fs-md); }
   .banner.update-banner.has-action > span:first-child { flex-basis: 100%; }
   .update-banner > .btn { min-height: var(--tap); }
+  /* What's new: a finger's height around the words, without moving the line. */
+  .update-banner a { padding-block: var(--sp-4); }
   .banner.update-banner .icon-btn { width: var(--tap); height: var(--tap); }
 }
 /* The board not answering (features/offline): amber while retrying, then red with Try again, over
@@ -2574,7 +2576,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .panel-main .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
 .panel-main .qopt { padding: var(--sp-4); min-height: var(--tap); }
 .panel-main .qopts { gap: var(--sp-3); }
-.panel-main .qopt.on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
+.panel-main .qopts :is(.qopt, .qother).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
 .qcard:focus { outline: none; }
 .qcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qcard:focus-within, .qcard:focus { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
@@ -2592,6 +2594,15 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qhead { display: flex; flex-direction: column; gap: var(--sp-2); }
 .qcontext { font-size: var(--fs-sm); color: var(--muted); }
 .qcontext summary { cursor: pointer; width: fit-content; }
+/* Phone: an invisible 44px tap area. It ends where the options start and reaches up over the question's words; photos
+   above get room of their own, and links in the open text lie on top of it. */
+@media (max-width: 720px) {
+  .qcontext summary { position: relative; }
+  .qcontext summary::after { content: ""; position: absolute; left: 0; right: 0; bottom: calc(-1 * var(--sp-3h)); height: var(--tap); }
+  .qphotos + .qcontext { margin-top: var(--sp-4); }
+  .qanswered .qphotos + .qcontext { margin-top: var(--sp-5); }
+  .qcontext > .qmd { position: relative; }
+}
 .qcontext > .qmd { margin-top: var(--sp-2h); }
 /* The live picture of the task's browser tab (LiveTabCard.tsx), at the top of the chat: picture left, browser name,
    address and "live · 3 s ago" right; a tap enlarges it in .live-tab-modal (a bottom sheet on phone). */
@@ -2716,7 +2727,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qpreview { flex: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent-text); border-radius: var(--r-md); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .qpreview:hover { border-color: var(--accent); }
 .qother { font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; }
-/* "Or type your own": a plain text field under the options; its border shows the accent while it is the answer. */
+/* "Or type your own": a plain text field under the options; it looks picked while it holds words, also beside a picked option. */
 .qopts .qother { border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
 .qopts .qother.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 @media (max-width: 720px) { .qsteps { display: none; } .qopts .qother { min-height: 44px; font-size: var(--fs-md); } }
@@ -5812,7 +5823,8 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-hint .icon-btn { color: var(--muted); }
 .push-blocked { font-size: var(--fs-md); color: var(--warn); }
 
-/* "Get alerts on this phone?" (PushPrompt.tsx): a card above the bottom edge on phones, a banner on computers. */
+/* "Get alerts on this phone?" (PushPrompt.tsx): a card above the bottom edge on phones, a banner on computers.
+   A window or a Save bar has that place first. */
 .push-prompt {
   position: fixed; left: var(--sp-3); right: var(--sp-3); bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); z-index: var(--z-panel);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop);
@@ -5822,7 +5834,7 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-prompt p { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
 .push-prompt-acts { display: flex; gap: var(--sp-3); }
 .push-prompt-acts .btn { flex: 1; min-height: 44px; font-size: var(--fs-lg); }
-body:has(.overlay) .push-prompt { display: none; }
+body:has(.overlay, .bset-foot) .push-prompt { display: none; }
 @media (prefers-reduced-motion: reduce) { .push-prompt { animation: none; } }
 
 /* "Say it simpler" under Claude's replies (Simpler.tsx). */

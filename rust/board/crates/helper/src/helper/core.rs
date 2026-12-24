@@ -261,13 +261,23 @@ impl HelperCore {
 
     /// Who does the alerts job now: `by` goes on every message (`{ name, label, face }`; an `ai` and a `handle` on it
     /// are kept apart, so the stored form never changes), `off` is why nobody can. The board looks again every few seconds and after each change of the jobs.
-    pub fn set_alerts_job(&self, mut by: Option<Value>, off: Option<String>) {
-        *self.job_off.write() = off;
-        let ai = by.as_mut().and_then(Value::as_object_mut).and_then(|b| b.shift_remove("ai"));
-        *self.job_ai.write() = ai.as_ref().and_then(Value::as_str).map(str::to_string);
-        let handle = by.as_mut().and_then(Value::as_object_mut).and_then(|b| b.shift_remove("handle"));
-        *self.job_handle.write() = handle.as_ref().and_then(Value::as_str).map(str::to_string);
-        self.lock().messages.by = by;
+    /// True when any of it is new.
+    pub fn set_alerts_job(&self, mut by: Option<Value>, off: Option<String>) -> bool {
+        let mut take = |k: &str| by.as_mut()?.as_object_mut()?.shift_remove(k)?.as_str().map(str::to_string);
+        let (ai, handle) = (take("ai"), take("handle"));
+        let put = |at: &RwLock<Option<String>>, v: Option<String>| {
+            let mut at = at.write();
+            let new = *at != v;
+            *at = v;
+            new
+        };
+        let mut new = put(&self.job_off, off);
+        new |= put(&self.job_ai, ai);
+        new |= put(&self.job_handle, handle);
+        let mut st = self.lock();
+        new |= st.messages.by != by;
+        st.messages.by = by;
+        new
     }
 
     pub fn job_off(&self) -> Option<String> {

@@ -10,6 +10,8 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { layersOf } = await import("../../app/backEntry");
 const { Changes } = await import("./Changes");
+const { reviewKey } = await import("../ticket/review");
+const { save } = await import("../../lib/drafts");
 
 const file = (path: string): DiffFile => ({
   path, status: "M", additions: 1, deletions: 0, binary: false, tooLarge: false,
@@ -71,4 +73,36 @@ test("computer: neither the side column nor the wide view adds a step to the bro
   await open();
   expect(document.querySelector(".changes-back")).toBeNull();
   expect(layersOf(history.state)).toHaveLength(0);
+});
+
+test("computer: the next file's change starts at its top, and Refresh keeps the place in the same file", async () => {
+  size(1280);
+  await show();
+  const box = () => document.querySelector(".changes-diff")!;
+  box().scrollTop = 300;
+  await show();
+  expect(box().scrollTop).toBe(300);
+  await open();
+  expect(document.querySelector(".diff-file-path")?.textContent).toBe("blue.ts");
+  expect(box().scrollTop).toBe(0);
+});
+
+test("Discard all asks before it deletes typed comments", async () => {
+  size(1280);
+  save(localStorage, reviewKey("red", "one"), [1, 2].map((n) => ({ id: `c_${n}`, path: "amber.ts", line: n, code: "one", text: `Words ${n}` })));
+  await show();
+  const button = (label: string, within: ParentNode = document) =>
+    [...within.querySelectorAll("button")].find((b) => b.textContent!.startsWith(label))!;
+  const press = (b: HTMLButtonElement) => act(async () => b.click());
+  const typed = () => document.querySelectorAll(".cbox-text").length;
+  const ask = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+  expect(typed()).toBe(2);
+  await press(button("Discard all"));
+  expect(typed()).toBe(2);
+  expect(ask()?.querySelector("h3")?.textContent).toBe("Discard 2 comments?");
+  await press(button("Cancel", ask()!));
+  expect([typed(), !!ask()]).toEqual([2, false]);
+  await press(button("Discard all"));
+  await press(button("Discard", ask()!));
+  expect([typed(), !!ask()]).toEqual([0, false]);
 });

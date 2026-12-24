@@ -265,22 +265,127 @@ test("with text in the own answer the arrows stay with the cursor", async () => 
   expect(at()).toBe("own");
 });
 
-test("arrows into a set-aside own answer keep the pick; Enter there picks it, and only then goes on", async () => {
+test("arrows into own words beside a pick keep both, and Enter there goes on", async () => {
   const { onSubmit } = await arrows({}, questions);
   await act(async () => { find("textarea").focus(); });
   await type("Green");
   click(".qopt:nth-child(2)");
-  expect(picked()).toEqual(["Red"]);
   await act(async () => { find(".qopt:nth-child(2)").focus(); });
   await key("ArrowDown");
   expect(at()).toBe("own");
   expect(picked()).toEqual(["Red"]);
-  await key("Enter");
-  expect(picked()).toEqual([]);
-  expect(find(".qquestion").textContent).toBe("A color?");
+  expect(find(".qother").classList.contains("on")).toBe(true);
   await key("Enter");
   expect(find(".qquestion").textContent).toBe("Where?");
   expect(onSubmit).not.toHaveBeenCalled();
+});
+
+const settle = (ms = 0) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+for (const width of [1280, 390]) {
+  test(`one question: words then a pick sends nothing by itself, then both (${width}px)`, async () => {
+    const { onSubmit } = await arrows({}, questions.slice(0, 1), width);
+    await type("but darker");
+    expect(picked()).toEqual([]); // the option filled in beforehand gives way
+    click(".qopt:nth-child(2)");
+    await settle();
+    expect(picked()).toEqual(["Red"]);
+    expect(find(".qother").classList.contains("on")).toBe(true);
+    expect(onSubmit).not.toHaveBeenCalled();
+    click(".qmain");
+    await settle();
+    expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Red; but darker"]]);
+  });
+
+  test(`three questions: a pick and words stay together through a reload and the check (${width}px)`, async () => {
+    const qs = [...questions, { question: "When?", multiSelect: false, options: [{ label: "Now" }, { label: "Later" }] }];
+    const storageKey = `ckanban.qform.t.${width}`;
+    const { onSubmit } = await arrows({ storageKey }, qs, width);
+    // Pick, then type. The phone moves on after a bare pick: go back.
+    click(".qopt");
+    await settle(300);
+    if (width === 390) { expect(find(".qquestion").textContent).toBe("Where?"); click(".qback"); }
+    act(() => root.unmount());
+    await arrows({ storageKey, onSubmit }, qs, width);
+    await type("but darker");
+    expect(picked()).toEqual(["Blue"]);
+    click(".qmain");
+    // Type, then pick: nothing moves on.
+    await type("at the back");
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    expect(find(".qquestion").textContent).toBe("Where?");
+    expect(picked()).toEqual(["Home"]);
+    click(".qmain");
+    click(".qmain");
+    const shown = [...document.querySelectorAll(width === 390 ? ".qcheck-a" : ".qsummary li > span")].map((e) => e.textContent);
+    expect(shown).toEqual(["Blue; but darker", "Home; at the back", "Now"]);
+    click(".qmain");
+    await settle();
+    expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Blue; but darker\n- Where? → Home; at the back\n- When? → Now"]]);
+    localStorage.clear();
+  });
+}
+
+test("typing right after a tap on the phone stops the move to the next question", async () => {
+  await arrows({}, questions, 390);
+  click(".qopt:nth-child(2)");
+  await type("but darker");
+  await settle(300);
+  expect(find(".qquestion").textContent).toBe("A color?");
+  expect(picked()).toEqual(["Red"]);
+});
+
+test("number keys follow the same rule: with words the same digit picks and takes off, and nothing is sent", async () => {
+  const { onSubmit } = await arrows();
+  await type("but darker");
+  await press(".qcard", "2");
+  expect(picked()).toEqual(["Red"]);
+  await press(".qcard", "2");
+  expect(picked()).toEqual([]);
+  await press(".qcard", "1");
+  await press("textarea", "Enter");
+  expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Blue; but darker"]]);
+});
+
+test("Use this design in the mockup pop-up keeps the words and sends nothing", async () => {
+  const { onSubmit } = await arrows({ loadMockup: async () => "<p>Mockup</p>" }, [{ ...questions[0], options: [{ label: "Blue", mockup: "a.html" }, { label: "Red", mockup: "b.html" }] }]);
+  await type("but darker");
+  await act(async () => { document.querySelectorAll<HTMLElement>(".qpreview")[1].click(); });
+  expect(find(".output-use").textContent).toBe("Use this design");
+  await act(async () => { find(".output-use").click(); });
+  expect(picked()).toEqual(["Red"]);
+  expect(onSubmit).not.toHaveBeenCalled();
+  click(".qmain");
+  await settle();
+  expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Red; but darker"]]);
+});
+
+test("a form saved by the page before this rule shows and sends the words it had set aside", async () => {
+  const { signature } = await import("./questionForms");
+  const qs = questions.slice(0, 1);
+  const storageKey = "ckanban.qform.t.old";
+  localStorage.setItem(storageKey, JSON.stringify({ v: { sig: signature(qs as Parameters<typeof signature>[0]), answers: [{ picked: ["Red"], otherOn: false, other: "but darker" }], step: 0, note: "" }, at: Date.now() }));
+  const { onSubmit } = await arrows({ storageKey }, qs);
+  expect(picked()).toEqual(["Red"]);
+  expect(find(".qother").classList.contains("on")).toBe(true);
+  click(".qmain");
+  await settle();
+  expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Red; but darker"]]);
+  localStorage.clear();
+});
+
+test("a one-question card has no Back and says Enter sends", async () => {
+  await arrows();
+  expect(document.querySelector(".qback")).toBeNull();
+  await type("but darker");
+  expect(find(".qhint").textContent).toBe("1-9 to pick · Enter to send");
+});
+
+test("a card with more questions keeps Back", async () => {
+  await arrows({}, questions);
+  expect(document.querySelector(".qback")).not.toBeNull();
+  expect(find(".qhint").textContent).toBe("1-9 to pick · Enter for next");
 });
 
 test("from a Preview button the arrows go to the answers around it", async () => {

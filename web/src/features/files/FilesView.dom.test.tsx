@@ -79,8 +79,8 @@ for (const refresh of [false, true]) {
         await settle(reads[0], fails, "Outdated");
         expect(document.querySelector(".file-viewer-path")?.textContent).toBe(approved);
         expect(document.querySelector(".file-viewer-body .code-text, .file-viewer-body .empty")?.textContent)
-          .toBe(latest === "pending" ? "Loading…" : latest === "failure" ? "Unavailable" : "Ready");
-        expect(document.querySelector(".file-viewer-head .muted")?.textContent).toBe(latest === "success" ? "5 B" : undefined);
+          .toBe(latest === "pending" ? (refresh ? "original" : "Loading…") : latest === "failure" ? "Unavailable" : "Ready");
+        expect(document.querySelector(".file-viewer-head .muted")?.textContent).toBe(latest === "success" ? "5 B" : latest === "pending" && refresh ? "8 B" : undefined);
         await click('[aria-label="Copy path"]');
         await click('[aria-label="Open in default app"]');
         expect(copy).toHaveBeenCalledWith(approved);
@@ -208,4 +208,43 @@ test("opening a file on the computer without a connection says so, also while th
   await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Open in default app"]')!.click(); });
   expect([...document.querySelectorAll(".toast.error .toast-text")].map((t) => t.textContent)).toEqual(["Couldn't open Approved.txt: the board isn't answering."]);
   boardDown.answered();
+});
+
+test("the next file opens at its first line; Refresh of the same file keeps the place and the words on screen", async () => {
+  for (const narrow of [false, true]) {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    const render = (refreshSignal: number) => act(async () => root.render(createElement(FilesView, { slug: "sample", narrow, refreshSignal })));
+    const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+    const box = () => document.querySelector(".file-viewer-body")!;
+    await render(0);
+    await click(`[data-path="${draft}"]`);
+    await settle(reads.at(-1)!, false, "one\ntwo");
+    box().scrollTop = 400;
+    await render(1);
+    // A real browser moves to the top as soon as the text is gone, so it stays until the new one is here.
+    expect([narrow, box().scrollTop, box().querySelector(".code-text")?.textContent]).toEqual([narrow, 400, "one\ntwo"]);
+    await settle(reads.at(-1)!, false, "one\ntwo\nthree");
+    expect([narrow, box().scrollTop, box().querySelector(".code-text")?.textContent]).toEqual([narrow, 400, "one\ntwo\nthree"]);
+    if (narrow) await click('[aria-label="Back to the files"]');
+    await click(`[data-path="${approved}"]`);
+    await settle(reads.at(-1)!, false, "other");
+    expect([narrow, box().scrollTop]).toEqual([narrow, 0]);
+    if (!narrow) act(() => root.unmount());
+  }
+});
+
+test("Refresh also asks again for a folder that was open before and is closed now", async () => {
+  const render = directoryView();
+  const toggle = () => act(async () => document.querySelector<HTMLButtonElement>('[data-path="A"]')!.click());
+  await render(0);
+  await listing(0, ["A"], 0, "dir");
+  await toggle();
+  await listing(1, ["Old"]);
+  await toggle();
+  await render(1);
+  await listing(2, ["A"], 0, "dir");
+  await toggle();
+  expect(folders.map((f) => f.target[1])).toEqual(["", "A", "", "A"]);
+  await listing(3, ["Old", "New"]);
+  expect(document.querySelector('[data-path="A/New"]')).toBeTruthy();
 });

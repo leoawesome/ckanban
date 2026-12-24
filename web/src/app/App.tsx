@@ -1777,8 +1777,8 @@ export function App() {
           { id: "settings", label: "Board settings", keys: goKeys("settings"), on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") },
         ]} />
       )}
-      {/* Phones: the faces float over the board only (not over a ticket, a chat or another page); a tap opens that chat full screen. */}
-      {profile && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel)) && (
+      {/* Phones: the faces float over the board only (not over a ticket, a chat, another page or the search's results); a tap opens that chat full screen. */}
+      {profile && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel && !compactSearch)) && (
         <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);

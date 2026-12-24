@@ -106,13 +106,13 @@ pub(super) fn board_ai(profile: &Map<String, Value>) -> &'static str {
 }
 
 /// The name the board shows for `ai`: the user's (`avatars.json`), else "Codex".
-fn shown_name(root: &Path, ai: &str) -> String {
+pub(super) fn shown_name(root: &Path, ai: &str) -> String {
     let v = std::fs::read_to_string(root.join("avatars.json")).ok().and_then(|t| parse_json(&t));
     let saved = v.as_ref().and_then(|v| v.get(ai)).and_then(|a| a.get("name")).and_then(Value::as_str).map(str::trim);
     saved.filter(|n| !n.is_empty() && n.chars().count() <= 24).map(str::to_string).unwrap_or_else(|| provider_name(ai).to_string())
 }
 
-fn ai_row(name: &str, ai: &str, label: &str, s: &Settings) -> Obj {
+pub(super) fn ai_row(name: &str, ai: &str, label: &str, s: &Settings) -> Obj {
     let mut out = json!({
         "name": name, "prompt": AI_PROMPT, "provider": ai, "model": null, "effort": null, "providerPicked": true, "gallery": null,
         "mode": "tagged", "workspace": "shared", "lead": false, "canEdit": false, "addedBy": null, "addedAt": null,

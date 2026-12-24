@@ -16,7 +16,7 @@ const seenAt = () => {
 
 /**
  * Under the header on a released board: a new version with Update now, its download and checks, the wait for running
- * work (Restart now), the restart, then "You're on vX", or why it failed with Try again. A build from source shows none.
+ * work (Restart now), the restart, then "You're on vX" with What's new, or why it failed with Try again. A build from source shows none.
  * With nothing to say about ckanban, the line is about the AI tools (`AiUpdateBanner`): never two update lines at once.
  * `version.install` comes with `GET /api/version` and App keeps it current from `update.updated` events.
  */
@@ -93,22 +93,24 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, phone, hi
   const hide = (title: string, onClick: () => void) => (
     <button className="icon-btn" aria-label="Dismiss" title={title} onClick={onClick}><CloseIcon size={14} /></button>
   );
+  const whatsNew = (url: string | null) => {
+    const href = safeHref(url);
+    return href && <> <a href={href} target="_blank" rel="noreferrer">What's new</a></>;
+  };
   const v = (s: string | null) => (s ? `v${s}` : "the new version");
 
   switch (view.kind) {
-    case "new": {
-      const href = safeHref(view.url);
+    case "new":
       return (
         <div className="banner update-banner has-action" role="status" aria-live="polite">
           <span>
             <b>ckanban v{view.latest} is out</b> (you have v{view.current}).
-            {href && <> <a href={href} target="_blank" rel="noreferrer">What's new</a></>}
+            {whatsNew(view.url)}
           </span>
           <button className="btn primary" onClick={() => void start()}>Update now</button>
           {hide("Hide until next time", onHideNew)}
         </div>
       );
-    }
     case "installing":
       return (
         <div className="banner update-banner" role="status" aria-live="polite">
@@ -141,7 +143,7 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, phone, hi
     case "upToDate":
       return (
         <div className="banner update-banner done" role="status" aria-live="polite">
-          <span><b>{view.kind === "done" ? `You're on v${view.version}.` : `You already have the latest version (v${view.version}).`}</b></span>
+          <span><b>{view.kind === "done" ? `You're on v${view.version}.` : `You already have the latest version (v${view.version}).`}</b>{view.kind === "done" && whatsNew(view.url)}</span>
           {hide("Hide", () => (view.kind === "done" ? setDoneHidden(true) : setStartedHere(false)))}
         </div>
       );

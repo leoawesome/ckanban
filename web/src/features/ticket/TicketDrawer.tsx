@@ -310,7 +310,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const onClose = () => description.busy ? undefined : dirtyDescription ? setDiscard("drawer") : leaveDrawer();
   // base: the board's ⌘K, ⌘B, N, ? and B may open their dialogs over the panel.
   const isTopLayer = useLayer(onClose, { skipInInputs: true, base: true });
-  useFocusTrap(panelRef, true);
+  useFocusTrap(panelRef, true, isTopLayer);
   // Esc in a text box here (the chat box, the title, a tag field) leaves the box for the panel and keeps what was typed;
   // the next Esc closes the panel. Boxes that use Esc themselves (the description editor cancels) go first.
   useEffect(() => {

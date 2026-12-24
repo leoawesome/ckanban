@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { formKey, loadSaved, save, type Store } from "../../lib/drafts";
 import { layersOf, openBackEntry, resetBackEntries } from "../../app/backEntry";
-import { closeOutput, flipTo, isPicked, loadProgress, openOutput, pickFromPreview, previewOptions, type FormPreview } from "./formPreview";
-import type { Progress } from "./questionForms";
+import { closeOutput, flipTo, isPicked, loadProgress, openOutput, pickAnswer, pickFromPreview, previewOptions, typeAnswer, type FormPreview } from "./formPreview";
+import type { Answer, Progress } from "./questionForms";
 
 function memStore(): Store & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -57,12 +57,14 @@ test("Use this design: picks the option in the form's saved progress, on that qu
   expect(isPicked(store, from(0), "c: dark")).toBe(true);
 });
 
-test("Use this design: one-answer questions drop typed text; many-answer questions toggle", () => {
+test("Use this design: one-answer questions keep typed text, a second pick takes it off; many-answer questions toggle", () => {
   const store = memStore();
   const start = loadProgress(store, from(0));
   save(store, key, { ...start, answers: [{ picked: [], otherOn: true, other: "my own" }, start.answers[1]] });
   pickFromPreview(store, from(0), "d: plain");
-  expect(loadSaved<Progress>(store, key)!.answers[0]).toEqual({ picked: ["d: plain"], otherOn: false, other: "my own" });
+  expect(loadSaved<Progress>(store, key)!.answers[0]).toEqual({ picked: ["d: plain"], otherOn: true, other: "my own", tapped: true });
+  pickFromPreview(store, from(0), "d: plain");
+  expect(loadSaved<Progress>(store, key)!.answers[0]).toEqual({ picked: [], otherOn: true, other: "my own" });
 
   pickFromPreview(store, from(1), "Prices");
   pickFromPreview(store, from(1), "FAQ");
@@ -71,10 +73,37 @@ test("Use this design: one-answer questions drop typed text; many-answer questio
   expect(loadSaved<Progress>(store, key)!.answers[1].picked).toEqual(["FAQ"]);
 });
 
-test("Use this design: a pick that leaves the form as new keeps nothing saved, as the form itself does", () => {
+test("Use this design: picking the option the form started with is remembered as his own pick", () => {
   const store = memStore();
   pickFromPreview(store, from(0), "a: warm"); // already the starting pick
-  expect(store.data.has(key)).toBe(false);
+  const a = loadProgress(store, from(0)).answers[0];
+  expect(a.tapped).toBe(true);
+  expect(typeAnswer(a, "but bigger").picked).toEqual(["a: warm"]);
+});
+
+const words = (picked: string[], other = "my own"): Answer => ({ picked, otherOn: !!other, other });
+
+test("pick-one: a tapped option stays when he types, one filled in beforehand gives way", () => {
+  const filled = words(["A"], "");
+  expect(typeAnswer(filled, "mine")).toEqual({ picked: [], otherOn: true, other: "mine" });
+  const tapped = pickAnswer(filled, "A");
+  expect(typeAnswer(tapped, "mine")).toMatchObject({ picked: ["A"], otherOn: true, other: "mine" });
+  // Taking the words out again leaves the pick, as before.
+  expect(typeAnswer(typeAnswer(tapped, "mine"), "")).toMatchObject({ picked: ["A"], otherOn: false, other: "" });
+  expect(typeAnswer(filled, "  ").picked).toEqual(["A"]);
+});
+
+test("pick-one with words there: a tap keeps both, another option takes over, a second tap takes it off", () => {
+  const both = pickAnswer(words([]), "A");
+  expect(both).toMatchObject({ picked: ["A"], otherOn: true, other: "my own" });
+  expect(pickAnswer(both, "B")).toMatchObject({ picked: ["B"], otherOn: true });
+  expect(pickAnswer(both, "A")).toMatchObject({ picked: [], otherOn: true, other: "my own" });
+  // Without words a second tap leaves it picked.
+  expect(pickAnswer(pickAnswer(words([], ""), "A"), "A").picked).toEqual(["A"]);
+});
+
+test("pick-any: typing never touches the picks", () => {
+  expect(typeAnswer(words(["A", "B"], ""), "mine", true)).toEqual(words(["A", "B"], "mine"));
 });
 
 // Back to the chat: the ticket panel's Outputs state and the reader's history entry together.

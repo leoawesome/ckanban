@@ -129,13 +129,14 @@ afterAll(async () => {
 const ids = (r: { data: any }) => (r.data.tickets ?? r.data).map((t: any) => t.id);
 
 describe("read routes on a board written as files", () => {
-  test("upgraded boards keep old tickets and comments without assigning them to software", async () => {
+  test("upgraded boards keep old tickets and comments, at the desk of the AI the board ran on", async () => {
     const id = "t_20261101_revw";
     const path = `${T}/${id}`;
     const old = (await d.api("GET", path)).data;
     expect(old.body).toBe("Body mentions the quick brown fox\n");
-    expect(old.desk.state).toBe("empty");
-    expect(old.desk.who).toBeUndefined();
+    const team = (await d.api("GET", `${BOARD}/teammates`)).data.teammates;
+    expect(team).toMatchObject([{ origin: "claude" }]);
+    expect(old.desk).toMatchObject({ state: "done", who: team[0].botId });
     expect(old.teammate).toBeUndefined();
     expect((await d.api("GET", `${path}/comments`)).data).toMatchObject([
       { id: "c50", author: "ai", text: "Made [The page](https://claude.ai/artifact/abc-1) and https://claude.ai/code/artifact/x2" },
@@ -143,8 +144,8 @@ describe("read routes on a board written as files", () => {
     ]);
     const board = (await d.api("GET", `${T}?scope=board`)).data;
     for (const card of board.tickets) {
-      expect(card.desk.state).toBe(card.status === "done" ? "done" : "empty");
-      expect(card.desk.who).toBeUndefined();
+      expect(card.desk.who).toBe(team[0].botId);
+      expect(card.teammate).toBeUndefined();
     }
   });
 

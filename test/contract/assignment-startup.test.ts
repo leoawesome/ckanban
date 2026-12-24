@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDaemon, until } from "./daemon";
 
@@ -30,6 +30,11 @@ test("no software assignment or queued message with an absent or empty registry"
     };
     const before = await attempt();
     renameSync(store + ".pending", store);
+    // The upgrade made the AI's teammate, because this board has a ticket: without it, its list is empty.
+    const index = join(store, "active/index.json");
+    const saved = JSON.parse(readFileSync(index, "utf8"));
+    expect(saved.bots.map((b: any) => b.origin)).toEqual(["claude"]);
+    writeFileSync(index, JSON.stringify({ ...saved, bots: [], routing: {} }));
     const after = await attempt();
     const refused = [409, 409, 409, [], 0];
     expect({ published, before, after }).toEqual({ published: true, before: refused, after: refused });

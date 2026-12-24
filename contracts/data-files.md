@@ -927,10 +927,16 @@ These files are local to one OS user. There is no new login, connection or exter
   present. Board copies under profiles/<slug> use profile.json in place of teammates.json. Each scope.json
   contains the archived rows, settings and execution overrides. Copies include shared notes for recovery only.
   The original files and all assignments remain in place. No ticket, schedule, log or chat walk is needed.
-- The upgrade imports only unambiguous current AI handles. Custom namesakes, old aliases and unmatched notes
-  stay in the backup. A renamed AI follows aiOf. An existing custom name gets no AI's notes. A synthetic AI
-  uses a free name. A board override stays on that board. A missing, unreadable or conflicting source causes
-  an error when required. The worker compares sources with the backup again before publication.
+- The upgrade imports the AI teammates (rows with `aiOf`) and the ones the user made: a row without `aiOf`,
+  `gallery`, `addedBy` or `twinOf`, with instructions of its own and a name that isn't built in. Such a row brings
+  its name, line, agent and instructions (as its soul.json) and also stays as a role. A row that names no AI gets the
+  one it ran on, else its default teammate's. The same name on two scopes makes two teammates; the later one gets the
+  board's name behind it. A bad row is skipped with a log line and never stops the start. When no board has an
+  `aiOf` row or a default (0.22 and older) and one of them has tickets, schedules, jobs or loops, the teammate of the
+  AI each board ran on is made. A default that was a role or is gone follows the default for all boards, else that
+  AI's own teammate. A folder that has `bots-v1` is never touched. Old aliases and unmatched notes stay in the backup. A renamed AI follows aiOf. An existing custom name gets no AI's notes. A synthetic AI
+  uses a free name. A board override stays on that board. A missing or unreadable source causes an error when
+  required. The worker compares sources with the backup again before publication.
 - The final directory rename to `bots-v1` publishes everything together. An interrupted attempt leaves at
   most an ignored private staging folder. Retry with initialize. Concurrent publishers keep the first complete
   directory. An existing incomplete or unsupported store fails closed. Repair that copy before retrying.
@@ -943,7 +949,8 @@ These files are local to one OS user. There is no new login, connection or exter
 ### Files and callers
 
 - `bots-v1/active/index.json` holds version 1, revision, enabled, upgraded and the personal bot settings list.
-  Each entry has a random 32-character lowercase hex id, optional original aiOf in origin, and profile
+  Each entry has a random 32-character lowercase hex id, optional original aiOf in origin, optional `from`
+  {board, name} (the row the upgrade brought it from; no board means all boards), and profile
   {name, label, does, agent}. Agent uses the existing provider, model and effort fields. Resolve
   availability and connections using the existing catalog at execution. Never replace a missing pin silently.
 - Read `list(None)` to edit shared settings. Only an explicit `put(revision, None, profile, ais)`
@@ -954,8 +961,9 @@ These files are local to one OS user. There is no new login, connection or exter
   Save new defaults and assignments by ID. Leave existing pins, sessions, prompts and execution snapshots intact.
 - For pre-upgrade assignments use `owner(slug, name, teammateAt or createdAt, provider)`. It resolves archived
   rows including dated aliases and board precedence. Pass neither name nor provider only for inherited work.
-  Report None as unresolved. Use `original_id` on a resolved row to find a migrated bot. Custom owners remain
-  legacy only. Jobs and alerts keep their original settings. `roles(slug)` gives built-in, global and board
+  Report None as unresolved. Use `original_id` on a resolved row to find a migrated bot. A name the user
+  gave a teammate resolves to the one brought from that board's row (`from`), never by name alone. Names of roles
+  remain legacy only. A ticket with its own `teammatePrompt` keeps those words instead of the soul. Jobs and alerts keep their original settings. `roles(slug)` gives built-in, global and board
   prompts with labels, excluding AI rows. Keep each role within its huddle session.
 - The private home is `active/<id>/`. soul.json holds {revision, text}: the instructions only this
   teammate gets, also under boards/<slug>/ for one board. Use `get` and `update` with Page::Soul or BoardSoul.
@@ -1188,4 +1196,4 @@ The same id on another board has a different session and different turn files.
 
 ### Assignment after personal bot activation
 
-`bots-v1/active/index.json` also stores `routing` with `core` (optional ID), `boards` (slug to ID or null to clear a migrated override) and `hidden` (IDs). Missing routing uses migrated defaults. The same revision guards edits and defaults. No assignment operation rewrites a historical handle. Ticket, schedule, guest, quick chat, taskModels and job teammate keys accept bot IDs. Ticket provider/model/effort capture the selected settings. Old account pins are historical only. Original preset rows stay in the backup. Only existing global aiOf rows seed the registry. The immutable origin is independent of the current agent. Missing historical links leave provider-only desks empty. Ordinary chats store the initial selection in `botSeat` and resolve the same ID’s current profile for replies. Guest turns keep their selected settings in `botSeat`. The original names and AI-only assignments resolve against the backup scopes, including rename dates. Rollback tests use the disabled index before any ID assignments.
+`bots-v1/active/index.json` also stores `routing` with `core` (optional ID), `boards` (slug to ID or null to clear a migrated override) and `hidden` (IDs). Missing routing uses migrated defaults. The same revision guards edits and defaults. No assignment operation rewrites a historical handle. Ticket, schedule, guest, quick chat, taskModels and job teammate keys accept bot IDs. Ticket provider/model/effort capture the selected settings. Old account pins are historical only. Original preset rows stay in the backup. Existing aiOf rows and the ones the user made seed the registry. The immutable origin is independent of the current agent. Missing historical links leave provider-only desks empty. Ordinary chats store the initial selection in `botSeat` and resolve the same ID’s current profile for replies. Guest turns keep their selected settings in `botSeat`. The original names and AI-only assignments resolve against the backup scopes, including rename dates. Rollback tests use the disabled index before any ID assignments.

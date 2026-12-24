@@ -24,7 +24,7 @@ beforeAll(async () => {
       mkdirSync(join(profile, "schedules"), {recursive:true});
       const createdAt = new Date().toISOString();
       writeFileSync(join(profile,"profile.json"), JSON.stringify({name:"Accounts",slug:SLUG,path:project,createdAt,baseBranch:""}));
-      // The saved global teammate migrates. The board-only reader keeps its old assignments.
+      // Both come along: the AI's own teammate and the board's reader, whose old assignments go on with it.
       writeFileSync(join(home, "huddle-presets.json"), JSON.stringify([{ name: "pip", aiOf: "claude", provider: "claude" }]));
       writeFileSync(join(profile,"huddle-presets.json"), JSON.stringify([{name:"reader",provider:"claude",model:"opus",account:"b",prompt:"Read the notes."}]));
       writeFileSync(join(profile,"schedules","read0001.json"), JSON.stringify({
@@ -52,7 +52,10 @@ beforeAll(async () => {
   });
   await until(() => existsSync(join(d.home,"bots-v1/active/index.json")),45000,"upgraded");
   const people = (await d.api("GET", `/api/profiles/${SLUG}/teammates`)).data;
-  expect(people.teammates).toMatchObject([{ handle: "pip", origin: "claude", runsOn: { ai: "claude" } }]);
+  expect(people.teammates).toMatchObject([
+    { handle: "pip", origin: "claude", runsOn: { ai: "claude" } },
+    { handle: "reader", origin: null, runsOn: { ai: "claude", model: "opus" } },
+  ]);
   const name = people.teammates[0].botId;
   expect((await d.api("POST", `/api/profiles/${SLUG}/teammates/default`, {name,scope:"board"})).status).toBe(200);
   await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the one-time browser setup");

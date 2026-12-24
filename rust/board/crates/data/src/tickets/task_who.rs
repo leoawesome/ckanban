@@ -137,7 +137,7 @@ struct Look<'a> {
 fn who_missing(w: &Who, row: Option<&Map<String, Value>>) -> bool {
     w.personal
         && row.is_some_and(|r| match text(r, "teammate") {
-            Some(n) => w.choice(&n).is_none(),
+            Some(n) => w.saved_choice(&n).is_none(),
             None => text(r, "provider").is_some(),
         })
 }
@@ -210,7 +210,7 @@ impl Tickets {
     pub(super) fn task_mate(&self, who: &Arc<Who>, name: &str) -> Option<(String, &'static str)> {
         let l = Look { slug: "", profile: None, who: who.clone() };
         let name = name.trim().trim_start_matches('@').to_lowercase();
-        self.named_doer(&l, &name).map(|d| (d.name.unwrap_or(name), d.ai))
+        self.saved_doer(&l, &name).map(|d| (d.name.unwrap_or(name), d.ai))
     }
 
     fn row_of(&self, r: &Map<String, Value>) -> Doer {
@@ -235,9 +235,17 @@ impl Tickets {
         l.who.get(name).map(|r| self.row_of(r)).or_else(|| ai_id(name).map(|ai| self.ai_doer(l, ai)))
     }
 
+    /// `named_doer` for a name saved in the board's settings, also by an older version.
+    fn saved_doer(&self, l: &Look, name: &str) -> Option<Doer> {
+        if l.who.personal && name != MAIN_PRESET {
+            return l.who.saved_choice(name).map(|r| self.row_of(r));
+        }
+        self.named_doer(l, name)
+    }
+
     /// Whoever the board's row names; a teammate deleted since: its AI's own. None: the row names nobody.
     fn row_doer(&self, l: &Look, row: &Map<String, Value>) -> Option<Doer> {
-        let mate = text(row, "teammate").and_then(|n| self.named_doer(l, &n));
+        let mate = text(row, "teammate").and_then(|n| self.saved_doer(l, &n));
         mate.or_else(|| text(row, "provider").as_deref().and_then(ai_id).map(|ai| self.ai_doer(l, ai)))
     }
 
