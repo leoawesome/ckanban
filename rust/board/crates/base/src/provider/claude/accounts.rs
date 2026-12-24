@@ -55,7 +55,7 @@ fn on_seat(setup: &RunSetup, seat: &Seat) -> RunSetup {
 fn go_on(why: Why, lost_chrome: bool) -> String {
     let what = if why == Why::Limit { "The Claude account this conversation ran on reached its usage limit" } else { "The Claude account this conversation ran on was signed out" };
     let chrome = if lost_chrome { " Claude in Chrome isn't available from here on: if a step needs a browser, use a board browser if one fits, otherwise tell the user and wait." } else { "" };
-    let text = format!("{what}, so the board moved it to another account of the user's. Files and the conversation are as they were; commands you had running in the background were stopped.{chrome} Slack, mail and calendar come with the account, so they may now belong to someone else: before the next message you send, check again whose name it carries. Carry on where you stopped: finish what you were doing or answer the last message. The user already sees that the account changed, so don't mention it unless a message would carry someone else's name.");
+    let text = format!("{what}, so the board moved it to another account of the user's. Files and the conversation are as they were; commands you had running in the background were stopped.{chrome} Slack, mail and calendar come with the account, so they may now belong to someone else: before the next message you send or the next look-up of the user's own things there, check again whose account it is. Carry on where you stopped: finish what you were doing or answer the last message. The user already sees that the account changed, so don't mention it unless a message would carry someone else's name or you can't look something up.");
     crate::prompts::js::context("Board: the Claude account changed; carry on", &text, &[(crate::sessions::markers::HIDDEN_ATTR, MOVED.into())])
 }
 
@@ -177,13 +177,13 @@ mod tests {
     use super::*;
 
     /// Slack, mail and calendar come with the account: an AI that already looked whose name its messages carry must
-    /// look again, and may say so although the change itself needs no word.
+    /// look again, also before it looks up the user's own things, and may say so although the change itself needs no word.
     #[test]
-    fn a_moved_run_hears_that_its_messages_may_carry_another_name() {
+    fn a_moved_run_hears_that_its_messages_and_look_ups_may_be_someone_elses() {
         for why in [Why::Limit, Why::SignedOut] {
             for lost_chrome in [false, true] {
                 let text = go_on(why, lost_chrome);
-                for words in ["Slack, mail and calendar", "may now belong to someone else", "check again whose name it carries", "unless a message would carry someone else's name"] {
+                for words in ["Slack, mail and calendar", "may now belong to someone else", "before the next message you send or the next look-up of the user's own things", "check again whose account it is", "unless a message would carry someone else's name or you can't look something up"] {
                     assert_eq!(text.matches(words).count(), 1, "{words}: {text}");
                 }
             }

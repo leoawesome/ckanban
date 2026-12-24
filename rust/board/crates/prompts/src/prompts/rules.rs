@@ -775,10 +775,10 @@ pub const FILE_LINK_RULE: &str = "When you point the user to a file, write its p
 /// only for those places; elsewhere it is refused.
 pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo or a file card they open, also on a phone. send_file works only in a ticket's run and a ticket's chat, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
 
-/// Whose name a message carries: a Claude account's connections (Slack, mail) change with the account, so an AI looks
-/// before it sends. Every prompt an AI can send from has it once: inside `MESSAGE_CARD_RULE`, or by itself where that
+/// Whose account it is: a Claude account's connections (Slack, mail, calendar) change with the account, so an AI looks
+/// before it sends, and before it looks up the user's own things. Every prompt an AI can do either from has it once: inside `MESSAGE_CARD_RULE`, or by itself where that
 /// rule isn't given. Advice, not a gate.
-pub const SENDER_RULE: &str = "Before the first message you send in someone's name (Slack, email) in each run or reply, check whose account the tool is signed in as (Slack: slack_read_user_profile without an id). The Claude account can change between replies, and its connections change with it, so an earlier check or the e-mail in your own context is no proof. If it is someone other than the user, don't send: say whose name it would carry, give the text to copy, and ask, unless the user already agreed to that name.";
+pub const SENDER_RULE: &str = "Before the first message you send in someone's name (Slack, email) in each run or reply, check whose account the tool is signed in as (Slack: slack_read_user_profile without an id). The Claude account can change between replies, and its connections change with it, so an earlier check or the e-mail in your own context is no proof. If it is someone other than the user, don't send: say whose name it would carry, give the text to copy, and ask, unless the user already agreed to that name. Check the same way before you look for the user's own things there (messages, mail, calendar, what they did): under someone else's sign-in you get that person's, or an answer with parts missing or none at all. Then don't use it: say whose account it is and what you couldn't look up, and use another source if there is one. Threads, channels and pages you were given a link to are fine to read.";
 
 /// Messages for other people go through a Send card (`tickets::send_cards`). Advice, not a gate: a run may send without.
 pub static MESSAGE_CARD_RULE: LazyLock<String> = LazyLock::new(|| {

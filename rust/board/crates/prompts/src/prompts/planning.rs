@@ -155,6 +155,8 @@ pub fn planning_prompt(t: &Ticket, ticket_file: &str) -> String {
         PUSHBACK_RULE,
         "\n",
         *WRITING_RULE,
+        "\n",
+        super::rules::SENDER_RULE,
         "\nWhen we agree on the plan, rewrite the body of the ticket file below with the refined plan (keep the YAML frontmatter between the --- lines exactly as it is; only replace the text after it):\n",
         ticket_file,
     )

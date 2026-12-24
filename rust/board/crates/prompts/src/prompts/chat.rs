@@ -1060,6 +1060,7 @@ mod tests {
                 ("main ticket's work", super::first_run_prompt(&t, &PromptContext { main: Some(MainRole::default()), ..Default::default() })),
                 ("fresh", super::fresh_session_prompt(&t, &FreshContext::default())),
                 ("follow-up", super::follow_up_wake_prompt(&t, 0.0, false, &Waited::default())),
+                ("planning in a terminal", crate::prompts::planning::planning_prompt(&t, "/t.md")),
                 ("task", tool_first_prompt(&t, &ToolRole::default(), &ToolContext::default())),
                 ("a schedule's task", tool_first_prompt(&t, &ToolRole::default(), &ToolContext { scheduled: true, ..Default::default() })),
             ];
@@ -1072,6 +1073,16 @@ mod tests {
             for (name, p) in &prompts {
                 assert_eq!(p.matches(SENDER_RULE).count(), 1, "{name}: {p}");
             }
+        }
+    }
+
+    /// An AI searched for the user's own chat under a colleague's sign-in, found nothing and didn't say so: the rule that
+    /// stands in every prompt above covers looking things up too, and leaves what the user linked to open.
+    #[test]
+    fn the_sender_rule_covers_looking_up_the_users_own_things() {
+        use crate::prompts::rules::SENDER_RULE;
+        for words in ["before you look for the user's own things", "messages, mail, calendar", "parts missing or none at all", "say whose account it is and what you couldn't look up", "you were given a link to are fine to read"] {
+            assert_eq!(SENDER_RULE.matches(words).count(), 1, "{words}");
         }
     }
 
