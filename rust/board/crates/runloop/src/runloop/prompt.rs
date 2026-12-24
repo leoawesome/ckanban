@@ -53,7 +53,7 @@ pub fn desk_words(name: &str) -> String {
         (format!("@{name}"), format!("When you name yourself or another teammate, use these names (@{name}), not the AI behind them."))
     };
     format!(
-        "# You are {head}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. {names} Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections; you don't save lessons yourself."
+        "# You are {head}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. {names} Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections."
     )
 }
 

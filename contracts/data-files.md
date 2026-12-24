@@ -101,6 +101,7 @@ it listed).
       help.json                     CORE
       run-undo.json                 CORE   (runs that can be undone: plain folders only)
       run-steps.json                CORE   (what each of the last 10 runs did: commands worth a look, files)
+      sent-ids.json                 STATE  (which of the user's messages went in, by id)
       simplified.json               CACHE
       context.json                  CACHE
       outputs/...                   CORE   (the run's deliverables; any files)
@@ -108,6 +109,7 @@ it listed).
     chats/<id>.json                 CORE   (quick chats)
     chats/<id>.activity.jsonl       CORE
     chats/<id>.side-spend.jsonl     CORE
+    chats/<id>.sent-ids.json        STATE
     chats/<id>.simplified.json      CACHE
     chats/<id>.context.json         CACHE
     schedules/<id>.json             CORE
@@ -179,6 +181,7 @@ profiles/<slug>/tickets/<id>/side-spend.jsonl
 profiles/<slug>/tickets/<id>/help.json
 profiles/<slug>/tickets/<id>/run-undo.json
 profiles/<slug>/tickets/<id>/run-steps.json
+profiles/<slug>/tickets/<id>/sent-ids.json
 profiles/<slug>/tickets/<id>/simplified.json
 profiles/<slug>/tickets/<id>/context.json
 profiles/<slug>/tickets/<id>/outputs/**
@@ -186,6 +189,7 @@ profiles/<slug>/chats/<id>/outputs/**
 profiles/<slug>/chats/<id>.json
 profiles/<slug>/chats/<id>.activity.jsonl
 profiles/<slug>/chats/<id>.side-spend.jsonl
+profiles/<slug>/chats/<id>.sent-ids.json
 profiles/<slug>/chats/<id>.simplified.json
 profiles/<slug>/chats/<id>.context.json
 profiles/<slug>/schedules/<id>.json
@@ -340,7 +344,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, the root
 `huddle-notes/_all.md` and the board's `learned-rules.md` (exact Markdown layout).
 
-Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
+Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `sent-ids.json` (checked by `chat-sent-once.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
 `learned/changes.json`, `learned/opened.json`, `memory-facts.json` and `memory-backup/` (checked by `memory.test.ts`),
 `huddle-notes/set-aside/` (checked by the Rust test `team_memory.rs`: the lines come back with Undo),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
@@ -649,6 +653,15 @@ Fix it.
 - **Format:** JSON array, pretty +nl, of `{ id: "h_<base36 time><4 chars>", kind: "recap" | "changes", at, text,
   costUsd, model, by? }` (`explain.ts`; `by`: the teammate that wrote it), the last 50.
 - **Writer:** `explain.ts` (re-read, append, atomic). **Outside edits:** every read. **Tier:** CORE (shown in chat).
+
+### `tickets/<id>/sent-ids.json`, `chats/<id>.sent-ids.json`
+
+`[{id, at, guestTurn?}]`, oldest first, compact: the `requestId` of each message the user's own page sent to this chat,
+written once the message was accepted (`rust/board/crates/runloop/src/runloop/sent_ids.rs`; atomic, one write at a
+time). `guestTurn` is the visit a message to a guest started. Ids and times only, never the words. Entries go after 7
+days and beyond the newest 200 (under 25 KB). Read when such a message comes, never for a list of tickets. A missing or
+damaged file holds no ids: messages go in as usual, the next one writes it anew, and only a Retry of a message from
+before could go in twice. A quick chat's file goes with the chat, a ticket's with its folder.
 
 ### `tickets/<id>/simplified.json`
 

@@ -26,6 +26,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   // The board's crates (rust/board/crates/<crate>/src/<module>/, map in rust/board/README.md). A module split across
   // crates (sessions, team, chat, huddles) is listed once per crate that holds part of it.
   ["rust/board/crates/runloop/src/quickchat/", ["quickchat"]],
+  ["rust/board/crates/runloop/src/runloop/sent_ids.rs", ["chat-sent-once"]],
   // Follow-ups: their time, what they wait for, and a run that only waits.
   ["rust/board/crates/runloop/src/runloop/followup.rs", ["waits-for", "waiting-outside", "schedule-firing", "runs-life"]],
   ["rust/board/crates/runloop/src/runloop/followups.rs", ["waits-for", "waiting-outside", "schedule-firing", "runs-life"]],

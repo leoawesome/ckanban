@@ -745,7 +745,9 @@ impl RunLoop {
             let store = crate::team::bots::Store::new(&self.root);
             if let Ok(notes) = store.snapshot(id, slug) {
                 let block = crate::prompts::chat::memory_block(&notes.context_for(with_user));
-                if prompt.trim_start().starts_with('/') {
+                if block.is_empty() {
+                    // Nothing was ever written: nothing to send, nor an earlier copy to replace.
+                } else if prompt.trim_start().starts_with('/') {
                     add(&mut system_prompt, block);
                 } else {
                     prompt.push_str(&format!("\n\n{block}"));
@@ -2148,6 +2150,30 @@ mod one_session_prompt_tests {
         store.update(&id, Page::Soul, rev+1, "Use short words".into()).unwrap();
         let (next, _) = prompt_of(&runs, &ticket, Some(act("Again")), true).await;
         assert!(next.contains("Use short words") && !next.contains("Speak quietly"), "{next}");
+        // Emptied: still sent, so the copy above no longer counts.
+        store.update(&id, Page::Soul, rev+2, String::new()).unwrap();
+        let (emptied, _) = prompt_of(&runs, &ticket, Some(act("Once more")), true).await;
+        assert!(emptied.contains("What you remember") && emptied.contains("These replace earlier copies") && !emptied.contains("Use short words"), "{emptied}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_teammate_with_nothing_written_sends_no_note() {
+        use crate::team::bots::{Agent, Page, Profile, Store};
+        let (d, core, runs) = board();
+        let store = Store::new(d.path());
+        store.initialize().unwrap();
+        let id = store.put(store.list(None).unwrap().revision, None, Profile {
+            name: "mia".into(), label: "Mia".into(), does: String::new(),
+            agent: Agent { provider: "claude".into(), model: None, effort: None },
+        }, &[]).unwrap();
+        assert_eq!(store.get(&id, Page::Soul).unwrap().revision, 0);
+        let ticket = make(&core, json!({"status":"review","teammate":id,"runCount":1}));
+        let (none, _) = prompt_of(&runs, &ticket, Some(act("Hi")), false).await;
+        assert!(!none.contains("What you remember") && !none.contains("Project Soul") && !none.ends_with('\n'), "{none}");
+        // The project's page alone is enough.
+        store.update(&id, Page::BoardSoul("b"), 0, "Speak quietly".into()).unwrap();
+        let (one, _) = prompt_of(&runs, &ticket, Some(act("Again")), true).await;
+        assert!(one.contains("What you remember") && one.contains("Speak quietly"), "{one}");
     }
 
     /// A run gets the board's memory, the same whoever works it. A chat message that starts a new conversation outside

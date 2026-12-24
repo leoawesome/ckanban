@@ -9,7 +9,8 @@
 // EventSource that got an error answer stops retrying for good. So the leader posts a heartbeat, and a visible
 // tab that hears nothing for STALE_MS takes the lock over (steal) and opens its own connection. The leader
 // gives the lock up when the page freezes or is put away (freeze / pagehide) and reopens a dead connection.
-// Every take-over refetches once in every tab, so changes missed meanwhile show.
+// Every take-over refetches once in every tab, so changes missed meanwhile show. A connection can also die without
+// a word while the page is away, so the leader opens it anew when it comes back after AWAY_MS (see back).
 // Kept free of DOM types so the root typecheck and bun tests can load it with fakes.
 
 export type SourceLike = {
@@ -36,8 +37,8 @@ export type LocksLike = {
 /** The page's state, from document events; missing in tests that don't need it (always visible, never frozen). */
 export type PageLike = {
   visible(): boolean;
-  /** "visible": the tab came to the front; "freeze"/"resume": Chrome froze or woke it (also pagehide/pageshow). */
-  on(event: "visible" | "freeze" | "resume", fn: () => void): void;
+  /** "visible"/"hidden": the tab came to the front or left it; "freeze"/"resume": Chrome froze or woke it (also pagehide/pageshow). */
+  on(event: "visible" | "hidden" | "freeze" | "resume", fn: () => void): void;
 };
 export type TimersLike = {
   now(): number;
@@ -54,6 +55,8 @@ export type LiveDeps<E> = {
   page?: PageLike | null;
   timers?: TimersLike;
   makeAbort?: (() => AbortLike) | null;
+  /** The page is back after AWAY_MS or more and opens its connection anew: a chance to check that the board answers. */
+  onReturn?: () => void;
 };
 
 type Msg<E> = { type: "event"; event: E } | { type: "reconnected" } | { type: "beat" } | { type: "lost" };
@@ -66,6 +69,9 @@ export const STALE_MS = 5000;
 export const WATCH_MS = 1000;
 /** Wait before reopening an EventSource that gave up (error answer while the daemon restarted). */
 export const REOPEN_MS = 3000;
+
+/** Away (hidden) this long, the connection may have died without a word: on return it is opened anew. */
+export const AWAY_MS = 10_000;
 
 const realTimers: TimersLike = {
   now: () => Date.now(),
@@ -243,6 +249,20 @@ export function createLive<E>(deps: LiveDeps<E>) {
     open(false);
   }
 
+  /** Since when the page is hidden. Noted at that moment: timers of a hidden page run late or not at all. */
+  let hiddenAt: number | null = page && !page.visible() ? timers.now() : null;
+  /**
+   * Back on screen after a while: a connection that died without a word (a phone that changed network) looks open for
+   * ever, so the tab that holds one opens a new one, which refetches in every tab.
+   */
+  function back() {
+    const away = hiddenAt === null ? 0 : timers.now() - hiddenAt;
+    hiddenAt = null;
+    if (away < AWAY_MS || (role !== "leader" && role !== "solo")) return;
+    open(true);
+    deps.onReturn?.();
+  }
+
   const visible = () => (page ? page.visible() : true);
   /** Followers on screen check that the leader still speaks. */
   function watch() {
@@ -253,6 +273,8 @@ export function createLive<E>(deps: LiveDeps<E>) {
   function start() {
     if (started) return;
     started = true;
+    page?.on("hidden", () => { hiddenAt = timers.now(); });
+    page?.on("visible", back);
     let ch: ChannelLike | null = null;
     if (deps.locks && deps.makeChannel) {
       try {

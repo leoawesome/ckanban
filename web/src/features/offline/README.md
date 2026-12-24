@@ -7,5 +7,5 @@ also fails to open on that computer. Silence alone doesn't tell the page whether
 The page keeps asking quietly and the strip goes when the board answers; the live connection's reconnect refetches.
 
 Whether the board answers is `lib/boardDown.ts` (timings and the check, tested with a fake clock): a request with no
-answer (`lib/api/request.ts`) or the live connection dropping (`onLost` in `app/liveEvents.ts`) starts it. While it
+answer (`lib/api/request.ts`) or the live connection dropping (`onLost` in `app/liveEvents.ts`), or the page coming back after a while away (`onReturn` there), starts it. While it
 isn't "up", error toasts are held (`components/toast.tsx`) and App hides the update banner, so only one line shows.

@@ -6,6 +6,8 @@ export const DRAFT_PREFIX = "ckanban.draft.";
 export const FORM_PREFIX = "ckanban.qform.";
 /** Changes tab line comments not sent to Claude yet. */
 export const REVIEW_PREFIX = "ckanban.review.";
+/** Messages sent but not confirmed by the board yet (features/chat/SendRecovery.tsx). */
+export const SEND_PREFIX = "ckanban.sending.";
 export const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 export const draftKey = (slug: string, ticketId: string) => `${DRAFT_PREFIX}${slug}.${ticketId}`;
@@ -44,14 +46,14 @@ export function forget(store: Store | null, key: string) {
   } catch {}
 }
 
-/** Drop saved drafts/forms older than `MAX_AGE` (or unreadable) so storage doesn't grow forever. */
+/** Drop saved drafts, forms and unsent messages older than `MAX_AGE` (or unreadable) so storage doesn't grow forever. */
 export function prune(store: Store | null, now = Date.now()) {
   if (!store) return;
   try {
     const stale: string[] = [];
     for (let i = 0; i < store.length; i++) {
       const key = store.key(i);
-      if (!key || ![DRAFT_PREFIX, FORM_PREFIX, REVIEW_PREFIX].some((p) => key.startsWith(p))) continue;
+      if (!key || ![DRAFT_PREFIX, FORM_PREFIX, REVIEW_PREFIX, SEND_PREFIX].some((p) => key.startsWith(p))) continue;
       let at = 0;
       try {
         at = Number(JSON.parse(store.getItem(key) ?? "").at) || 0;

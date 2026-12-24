@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::board::{RunError, RunLoop, ts};
 use super::followups::FollowSet;
+use super::sent_ids::{self, Sent};
 use super::types::ChatOptions;
 use crate::tickets::rights::{Who, split_run};
 use crate::tickets::routes::{Reply, Req, Writes, body_obj};
@@ -424,6 +425,19 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // Answers to a form and ready replies (`typed: false`) are for the one at the desk: the words in them are the
     // form's or the AI's, so a name there calls nobody.
     let users_own = by_user && outside.is_none();
+    // A Retry of the page's own message that went in before (its answer got lost): nothing happens a second time.
+    let page = users_own && req.source.as_deref() == Some("ui");
+    let ids = ckanban_core::DataDir::new(runs.root.clone()).ticket_dir(slug, id).join(sent_ids::FILE);
+    let sent = match sent_ids::claim(ids, b.get("requestId").and_then(Value::as_str).filter(|_| page)) {
+        Sent::New(claim) => claim,
+        Sent::Before(before) => {
+            let now = runs.tickets.get(slug, id).unwrap_or(target);
+            let mut v = w.view_pub(slug, &now);
+            before.mark(&mut v);
+            return Ok(Reply::Json(202, v));
+        }
+        Sent::Busy => return Err((503, sent_ids::BUSY.into())),
+    };
     let mentions = match b.get("mentions") {
         None => &[][..],
         Some(Value::Array(items)) => items.as_slice(),
@@ -436,6 +450,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         && let Some((pick, revision)) = runs.guest_pick(slug, &target, &text, mentions).map_err(err)?
     {
         let turn = runs.ask_guest(slug, id, &text, pick, revision).map_err(err)?;
+        sent.accepted(Some(&turn));
         runs.note_user_typed();
         let now = runs.tickets.get(slug, id).unwrap_or(target);
         let mut v = w.view_pub(slug, &now);
@@ -474,6 +489,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // Before the message is written, so the message in the conversation is never older than its mark.
     let at = super::board::now_iso();
     let t = runs.chat_from(slug, id, &body, opts, started_by).map_err(err)?;
+    sent.accepted(None);
     if let Some(host) = outside.clone() {
         // Read and written under the board's lock (two chat_ticket calls at once keep both marks). The message is
         // already sent, so a failed write is only logged.

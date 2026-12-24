@@ -103,17 +103,24 @@ test("splitPathLabel keeps the file name of a path with spaces", () => {
   expect(splitPathLabel("Read: /tmp/a b/seating plan.csv")).toEqual({ lead: "Read: ", dir: "/tmp/a b/", file: "seating plan.csv" });
   expect(splitPathLabel("Write: my folder/a.png")).toEqual({ lead: "Write: ", dir: "my folder/", file: "a.png" });
   expect(splitPathLabel("Edit: seating plan.csv")).toBeNull();
-  // Cut by the server in the middle: the end isn't the file name.
-  expect(splitPathLabel(`Read: /tmp/${"d e".repeat(60)}/shot.png`.slice(0, 6 + 120))).toBeNull();
 });
 
-test("splitPathLabel leaves a long Bash label and a cut path alone", () => {
+test("splitPathLabel keeps the file name of a path the server shortened", () => {
+  // It loses its beginning at 120 letters, never its end.
+  const dir = `…/${"d e/".repeat(27)}`;
+  expect(splitPathLabel(`Read: ${dir}rules.rs`)).toEqual({ lead: "Read: ", dir, file: "rules.rs" });
+  expect(splitPathLabel("Edit: …/📁 plans/seating plan.csv")).toEqual({ lead: "Edit: ", dir: "…/📁 plans/", file: "seating plan.csv" });
+  const full = `/tmp/${"d".repeat(110)}/a.md`;
+  expect(full.length).toBe(120);
+  expect(splitPathLabel(`Write: ${full}`)).toEqual({ lead: "Write: ", dir: full.slice(0, -4), file: "a.md" });
+});
+
+test("splitPathLabel leaves a long Bash label alone", () => {
   // The server cuts the argument at 120 units with no "…": the end of a cut command isn't a file name.
   const cmd = `S=/private/var/folders/xy/${"a".repeat(60)}/T/kanban-t_20261206_q99n-a00f/screens/run-check-and-more`.slice(0, 120);
   expect(splitPathLabel(`Bash: ${cmd}`)).toBeNull();
   expect(splitPathLabel("Bash: /usr/local/bin/thing")).toBeNull();
   expect(splitPathLabel("Grep: src/a/b.ts")).toBeNull();
-  expect(splitPathLabel(`Read: /tmp/${"d".repeat(120)}/shot.png`.slice(0, 6 + 120))).toBeNull();
   expect(splitPathLabel(`Write: /tmp/${"d".repeat(90)}/a.md`)).toEqual({ lead: "Write: ", dir: `/tmp/${"d".repeat(90)}/`, file: "a.md" });
 });
 

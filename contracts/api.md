@@ -50,7 +50,8 @@ bytes, images, the event stream, an HTML OAuth page, the WebSocket).
      `tailscale-user-login` must equal the allowed login (case-insensitive). Mutations with an `Origin` must use
      `https://<tailnet host>`.
 2. Paths not starting with `/api/` serve the web UI: a built file from the web folder (or the embedded assets of the
-   binary), else `index.html` (SPA fallback). No UI built: 404 text `UI not built. Run: bun run build:web`.
+   binary), else `index.html` (SPA fallback). A missing file under `/assets/`: 404 text `not found` with
+   `cache-control: no-store`, never the page. No UI built: 404 text `UI not built. Run: bun run build:web`.
    `POST /share-target` (Android's Share, `share_target` in the manifest) is normally answered by the page's service
    worker and never reaches the daemon. When it does, after the checks in 1: `303` to `/?share=lost`; the body is thrown away as it comes in.
    The worker drops a form sent by a web page unread (`303` to `/?share=lost`). The page takes a share only in the installed app; in a normal browser tab it deletes it unread.
@@ -356,6 +357,25 @@ Other messages cannot trigger an immediate restart. An unrecognized condition on
 A duplicate ID or blocked command returns 409. The normal chat response on success starts no new AI turn.
 After restart, the original conversation includes the request and one board confirmation. Active work
 uses the same recovery as the browser's Restart now control.
+
+### Messages sent once
+
+The page gives each message to a ticket or an existing quick chat an id (`requestId`, a UUID) and repeats it when it
+tries again after an answer that never came. On ticket `POST /chat` and `POST /chats/:cid/messages`, an id that went in
+before does nothing: the answer is the ticket (202) or chat (200) as it is, with the same `guestTurn` when it named a
+guest, and with the mark `sentBefore` (ISO time it went in, the board's clock). No other answer has that mark. It says the
+message was accepted then, even if a Discard or a Rewind took it out since. Two requests with one id at the same time: the second waits for the first, at most 30 s, then 503. An id counts
+only once its message was accepted, so a refused message can go in with the same id. Ids are kept 7 days, at most 200 a
+chat, across restarts (`sent-ids.json` in `data-files.md`). Only for the user's own page (`x-ckanban-source: ui`, no run,
+huddle or remote agent): anyone else's `requestId` is ignored. A new quick chat's first message (`POST /chats`) has no
+such check. The immediate restart above keeps its own rule: a used id is refused with 409.
+
+The page keeps an unconfirmed message in localStorage (`ckanban.sending.<chat>|<id>`, 7 days) and gives up on a send
+after 30 s (`web/src/features/chat/SendRecovery.tsx`). Only an answer with an `id` (the ticket or chat itself) confirms a
+message; any other 2xx is as unclear as none. On `sentBefore` the page looks for the message among those waiting and in the
+chat, page by page back to that time (`findSent.ts`, at most 10 pages). Found: the box goes. Not there: "This went in
+earlier and was removed since.", and Send again sends the words with a new id. Still at work or the look-up failed: the box
+stays as it was. Not to be settled, or 7 days after the first try: "Delivery unknown. Check chat history before retrying."
 
 ### Activity for the menu bar
 
@@ -1169,7 +1189,7 @@ a browser: ...`.
 | DELETE | `/chats/:cid` | user only | 204 | 403 |
 | GET | `/chats/:cid/context` | | 200 cached context usage (`ContextUsage.view`) | |
 | POST | `/chats/:cid/context` | user only | 200 fresh context usage | 403, 409 |
-| POST | `/chats/:cid/messages` | `{text, expectedFace?}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound, 409 `AccountBlock` (nothing is sent or saved) |
+| POST | `/chats/:cid/messages` | `{text, expectedFace?, requestId?}`; user only | 200 send result (a known `requestId`: the chat as it is plus `sentBefore`, see "Messages sent once") | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound, 409 `AccountBlock` (nothing is sent or saved) |
 | POST | `/chats/:cid/stop` | user only | 200 `QuickChatView` | 403 |
 | POST | `/chats/:cid/ticket-draft` | `{}`, user only | 200 `{title, description, revision}` | 403, 409 busy, unavailable, already converted or empty, 502 failed or incomplete answer |
 | POST | `/chats/:cid/ticket` | `{title, description, revision, partOf?}` or legacy `{partOf?}`, user only | 201 `{ticket: TicketView, chat}` | 403, 400 incomplete fields or bad or unknown `partOf`, 409 stale revision, already a ticket, Claude still replying, no message yet, or a chat saved by the old Telegram front desk |
@@ -2416,7 +2436,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?, typed?, restartEligible?, requestId?}` | 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 not the user or a live run, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?, typed?, restartEligible?, requestId?}` | 202 `TicketView` (a known `requestId` adds `sentBefore`, see "Messages sent once"; the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 not the user or a live run, 409 loop or conflict, 500 other refusals (see Quirks), 503 the same message is still going in (see "Messages sent once") |
 | POST | `/queued/:msgId` (all three: user or live run; a remote agent 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 (also PATCH: the user's yes to a message, `send-m_…`, changes only on its card) |

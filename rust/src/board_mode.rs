@@ -1249,7 +1249,7 @@ impl BoardMode {
             (_, b) => b,
         };
         let what = live.as_ref().filter(|_| mutation).map(|_| format!("Changed a quick chat ({method} {path})"));
-        let reply = self.chats.answer(&self.sessions, ChatReq { method, path, query, body }, user).await;
+        let reply = self.chats.answer(&self.sessions, ChatReq { method, path, query, body, page: !indirect && live.is_none() }, user).await;
         if reply.status < 400 {
             self.log_ai(live.as_ref(), what).await;
         }

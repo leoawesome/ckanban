@@ -1,4 +1,5 @@
-import { useSendRecovery, type SendMode } from "./SendRecovery";
+import { findSent, type Found } from "./findSent";
+import { checkAnswer, type Failure, useSendRecovery, type SendMode } from "./SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { useImagePaste } from "../../lib/imagePaste";
@@ -6,7 +7,7 @@ import { api, type Ticket } from "../../lib/api";
 import { oldChat } from "./cacheNote";
 import { type UndoInfo } from "./MessageActions";
 import { messageCommand, type SlashCommand } from "./slashText";
-import { type Pending } from "../../lib/pendingBubbles";
+import { norm, type Pending } from "../../lib/pendingBubbles";
 import { capMap } from "./chatMemo";
 import { oldChatOk, OLD_CHAT_OK_MAX } from "./ChatParts";
 import type { PickedMention } from "../../lib/api/types/guests";
@@ -38,7 +39,11 @@ export function editDraft(prev: ChatDraft, text: string, pick?: PickedMention): 
 }
 
 /** Chat's Send: the old-chat ask, sending once and the optimistic bubble (moved from Chat.tsx). */
-type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; restartEligible?: boolean };
+/** The visits a ticket lists (`TURNS_KEEP` in runloop/guest.rs): in a full list, one that is missing may just be old. */
+const GUEST_TURNS_KEPT = 30;
+
+/** `form`: a form's answers, which stay in the form when they don't go out. */
+type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; form?: boolean; restartEligible?: boolean };
 
 export function useChatSend({
   commands, draft: stored, images, onError, onStaleMention, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
@@ -63,7 +68,7 @@ export function useChatSend({
   // An old chat re-reads in full: the footer says so, and the first Send asks (Send anyway / Send in a fresh chat).
   const old = oldChat({ cache: ticket.session?.cache, running, freshSession: ticket.freshSession, now: Date.now() });
   const okKey = `${slug}/${ticket.id}`;
-  const recovery = useSendRecovery(okKey, draft);
+  const recovery = useSendRecovery(okKey, draft, true);
   const oldUnconfirmed = !!old && oldChatOk.get(okKey) !== old.at;
   const [askOld, setAskOld] = useState(false);
   const asking = askOld && oldUnconfirmed && !!draft.trim();
@@ -91,7 +96,7 @@ export function useChatSend({
   };
 
   /** `draft: false` (a quick reply tap) leaves what the user is typing in the message box alone. */
-  const send = async (text: string, how: SendHow = {}, retry?: typeof recovery.failure) => {
+  const send = async (text: string, how: SendHow = {}, retry?: Failure) => {
     // A command goes as `/name args`, the way the server queues it and the session shows it.
     const t = retry ? text : messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
     if (!t || uploadTokens(t).length || stopping || images.uploading || images.interrupted) return;
@@ -104,13 +109,21 @@ export function useChatSend({
       sendingNow.current.delete(t);
     }
   };
-  const sendOnce = async (t: string, { draft: fromBox, ...how }: SendHow, retry?: typeof recovery.failure) => {
+  /** Where a message is that went in before. A command leaves no words in the chat, so nothing says it was removed. */
+  const whereIs = async (t: string, r: Awaited<ReturnType<typeof api.chat>>, at: string): Promise<Found> => {
+    if (r.guestTurn) return r.guestTurns?.some((g) => g.id === r.guestTurn) ? "in" : (r.guestTurns?.length ?? 0) < GUEST_TURNS_KEPT ? "removed" : "unknown";
+    if (messageCommand(t, commands) || r.queued?.some((q) => norm(q.text) === norm(t))) return "in";
+    const found = await findSent(t, at, (before) => api.conversation(slug, ticket.id, before));
+    // At work, it may have read the message a moment before the chat shows it.
+    return found === "removed" && r.running ? "later" : found;
+  };
+  const sendOnce = async (t: string, { draft: fromBox, form, ...how }: SendHow, retry?: Failure) => {
     const mode: SendMode = retry?.mode ?? (fromBox !== false && (typeof stored === "string" || isTypedDraft(stored)) ? how : { ...how, typed: false });
     if (!retry && fromBox && isTypedDraft(stored)) {
       if (stored.mentions?.length) mode.mentions = stored.mentions;
       if (stored.noRestart) mode.restartEligible = false;
     }
-    const attempt = fromBox || retry ? recovery.start(t, mode, retry) : undefined;
+    const attempt = form ? undefined : recovery.start(t, mode, retry);
     if (retry && !attempt) return;
     images.clearError();
     stickToBottom.current = true;
@@ -121,7 +134,12 @@ export function useChatSend({
     setUndone(null);
     try {
       // Words the user only tapped (a ready reply) call no visitor, whoever they name.
-      const r = await api.chat(slug, ticket.id, t, mode);
+      const r = await api.chat(slug, ticket.id, t, { ...mode, requestId: attempt?.requestId, signal: attempt?.signal });
+      checkAnswer(r);
+      if (r.sentBefore && attempt) {
+        setPending((ps) => ps.filter((p) => p.text !== t));
+        return await attempt.repeated(whereIs(t, r, r.sentBefore));
+      }
       attempt?.success();
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
@@ -132,7 +150,7 @@ export function useChatSend({
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
       if (mode.mentions?.length && e.status === 409) onStaleMention?.();
-      if (!attempt || attempt.fail(e, () => setDraft(stored))) onError(e.message);
+      if (!attempt || attempt.fail(e, fromBox ? () => setDraft(stored) : undefined)) onError(e.message);
     }
   };
   const { failure, dismiss } = recovery;

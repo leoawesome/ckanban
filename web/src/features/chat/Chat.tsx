@@ -870,7 +870,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {e.questions && (
                 <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
                   replaced={replacedBy(b.index)} closed={form?.state === "closed"} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
-                  disabled={running} onSubmit={(text) => send(text, { draft: false })}
+                  disabled={running} onSubmit={(text) => send(text, { draft: false, form: true })}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
                   loadMockup={loadMockup}
                   storageKey={pendingReply ? undefined : formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
@@ -1174,12 +1174,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat"
     && (ASKED_IN_WORDS.has(ticket.attention?.label ?? "") || (ticket.attention?.kind === "blocked" && ticket.attention.label === "Blocked"));
-  // Opened to reply: once the chat is here, the cursor goes in the box, for a question asked in words. A form or ready
+  // Opened to reply: once the chat is here, the cursor goes in the box, for a question asked in words or a new reply. A form or ready
   // answers are answered where they stand, a touch keyboard would cover the question, and a field in use keeps the cursor.
   useEffect(() => {
     if (!onWrite || !page) return;
     onWrite();
-    if (phone || isTouch() || openCount || quickShown.length || !ASKED_IN_WORDS.has(ticket.attention?.label ?? "")) return;
+    if (phone || isTouch() || openCount || quickShown.length || !(ticket.attention?.kind === "reply" || ASKED_IN_WORDS.has(ticket.attention?.label ?? ""))) return;
     if (document.querySelector(".overlay") || document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) return;
     composer.current?.focus({ preventScroll: true });
   }, [!!onWrite, !!page]);

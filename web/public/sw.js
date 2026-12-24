@@ -1,7 +1,9 @@
 // ckanban service worker: makes the board installable, keeps the app shell (HTML, JS, CSS, icons) for a quick
 // start, and shows "needs you" notifications sent by the daemon (src/server/push.ts). Never caches /api/ (board
 // data, events, sockets): those always go to the daemon.
-const CACHE = "ckanban-shell-v3";
+const CACHE = "ckanban-shell-v4";
+/** The most files kept, over all builds. */
+const KEEP = 40;
 
 // Shared from another app (Android's Share, "share_target" in manifest.webmanifest): the pictures, link and text wait in
 // a cache of their own until the page takes them, once (web/src/features/board/shareIn.ts, which has the same names and
@@ -76,22 +78,57 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
-  // Network first, so a rebuilt UI shows at once; the cached copy only covers a daemon that is briefly down.
+  if (url.pathname.startsWith("/assets/")) {
+    e.respondWith(buildFile(e));
+    return;
+  }
+  // The page itself: network first, so a rebuilt UI shows at once; the cached copy only covers a daemon that is briefly down.
   e.respondWith(
     fetch(e.request).then((res) => {
       if (res.ok) {
         const copy = res.clone();
         caches.open(CACHE).then(async (c) => {
           await c.put(e.request.mode === "navigate" ? "/" : e.request, copy);
-          // Each UI build has new hashed asset names: keep only the newest entries.
-          const keys = await c.keys();
-          await Promise.all(keys.slice(0, Math.max(0, keys.length - 40)).map((k) => c.delete(k)));
+          await sweepFiles(c);
         });
       }
       return res;
     }).catch(() => caches.open(CACHE).then((c) => c.match(e.request.mode === "navigate" ? "/" : e.request)).then((hit) => hit ?? Response.error())),
   );
 });
+
+/** Keeps the newest KEEP entries, and always the page itself. */
+async function sweepFiles(c) {
+  const keys = await c.keys();
+  const old = keys.filter((k) => new URL(k.url).pathname !== "/");
+  await Promise.all(old.slice(0, Math.max(0, keys.length - KEEP)).map((k) => c.delete(k)));
+}
+
+/** A file of the build: its name is unique to its content, so the stored copy is always right and the network isn't asked. */
+async function buildFile(e) {
+  // A browser that can't store (full, private window) still gets its files from the board.
+  const c = await caches.open(CACHE).catch(() => null);
+  const hit = c && await c.match(e.request).catch(() => null);
+  if (hit) {
+    e.waitUntil(keepLonger(c, e.request, hit.clone()).catch(() => {}));
+    return hit;
+  }
+  const res = await fetch(e.request);
+  // Never a web page (a sign-in page, an older board's answer for a missing file): it would stay under this name for good.
+  if (c && res.ok && !/^text\/html/i.test(res.headers.get("content-type") || "")) {
+    e.waitUntil(c.put(e.request, res.clone()).then(() => sweepFiles(c)).catch(() => {}));
+  }
+  return res;
+}
+
+/** A used file among the oldest is stored again as the newest, so sweepFiles doesn't throw out one in use. */
+async function keepLonger(c, request, copy) {
+  const keys = await c.keys();
+  const at = keys.findIndex((k) => k.url === request.url);
+  if (at < 0 || at >= keys.length - KEEP / 2) return;
+  await c.delete(request); // Safari leaves a file that is only stored again at its old place
+  await c.put(request, copy);
+}
 
 // The app icon's "needs you" number while no board page is open (the page keeps it right while open, appBadge.ts).
 // Only when the push carries one: today's daemon doesn't send a count, so the icon keeps the page's last number.

@@ -73,20 +73,17 @@ export function changedWith<F>(at: string, runs: readonly { endedAt: string; fil
 
 /** Tools whose step label argument is one file path (the server's `tool_label` takes their `file_path`). */
 const PATH_TOOLS = new Set(["Read", "Edit", "Write", "MultiEdit"]);
-/** The server cuts a label's argument at this many UTF-16 units, with no "…" (rust `tool_label`). */
-export const LABEL_ARG_MAX = 120;
 
 /**
  * A step label whose argument is one path ("Read: /tmp/a/b/shot.png"), split so a closed row can shorten the folders
  * and keep the file name whole: { lead: "Read: ", dir: "/tmp/a/b/", file: "shot.png" }. Only for tools that take a
- * file path (Read, Edit, Write…), where the whole argument is the path, spaces and all; and never when the server cut the argument (its end isn't the file name then). Null
+ * file path (Read, Edit, Write…), where the whole argument is the path, spaces and all. The server shortens a long path at its beginning ("…/src/a.ts"), so its end is always the file name. Null
  * for any other label (a command, a search, a web address, a bare file name), which then cuts at the end as usual.
  */
 export function splitPathLabel(label: string): { lead: string; dir: string; file: string } | null {
   const m = /^([^\s:]{1,40}): (\S.*)$/.exec(label);
   if (!m || !PATH_TOOLS.has(m[1]) || m[2].includes("://")) return null;
   const path = m[2];
-  if (path.length >= LABEL_ARG_MAX) return null;
   const cut = path.lastIndexOf("/", path.length - 2);
   if (cut < 0) return null;
   return { lead: `${m[1]}: `, dir: path.slice(0, cut + 1), file: path.slice(cut + 1) };

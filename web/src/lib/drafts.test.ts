@@ -48,7 +48,9 @@ test("prune drops old and unreadable drafts, keeps fresh ones and other keys", (
   const s = memStore({ "ckanban.dock.tab": "files", "ckanban.draft.p.bad": "{oops" });
   save(s, "ckanban.draft.p.old", "old", now - MAX_AGE - 1);
   save(s, "ckanban.qform.p.t.old", {}, now - MAX_AGE - 1);
+  save(s, "ckanban.sending.p/t|old", {}, now - MAX_AGE - 1);
+  save(s, "ckanban.sending.p/t|new", {}, now - 1000);
   save(s, "ckanban.draft.p.new", "new", now - 1000);
   prune(s, now);
-  expect([...s.data.keys()].sort()).toEqual(["ckanban.dock.tab", "ckanban.draft.p.new"]);
+  expect([...s.data.keys()].sort()).toEqual(["ckanban.dock.tab", "ckanban.draft.p.new", "ckanban.sending.p/t|new"]);
 });

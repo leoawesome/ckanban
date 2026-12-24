@@ -573,7 +573,7 @@ pub fn for_run(dir: &DataDir, slug: &str, ai: &str, teammate: Option<&str>, with
     if let Some(id) = teammate.filter(|id| personal_id(id))
         && let Ok(pages) = super::bots::Store::new(&dir.root).snapshot(id, slug)
     {
-        parts.push(pages.context_for(with_user));
+        parts.extend(Some(pages.context_for(with_user)).filter(|s| !s.is_empty()));
     }
     parts.join("\n\n")
 }

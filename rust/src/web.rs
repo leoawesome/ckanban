@@ -1,7 +1,8 @@
 //! The server's last stop and its HTTP helpers. `Web::answer` gets every request no route took: the web page
 //! (`web/dist`, built by `bun run build:web`) for any path outside `/api/`, Bun's JSON 404 (or 415 for a change that
 //! isn't JSON) for the rest. Bun's `staticFile` in `src/api/server.ts` did this until P4 removed the Bun server: a file
-//! of the build is sent with Bun's content type, any other path gets `index.html` (the UI routes itself).
+//! of the build is sent with Bun's content type, any other path gets `index.html` (the UI routes itself), except a
+//! missing file under `/assets/`, which is a 404.
 //! A release build (`--features embed-web`, see build.rs) carries the page inside the binary and serves that copy, as
 //! the installed binary has no source folder next to it.
 
@@ -76,7 +77,7 @@ impl Web {
         self.file(path).await
     }
 
-    /// A file of the build, else `index.html`, else Bun's hint to build the page.
+    /// A file of the build, 404 for a missing one under `/assets/`, else `index.html`, else Bun's hint to build the page.
     async fn file(&self, path: &str) -> Response<Body> {
         if !self.assets.is_empty() {
             return self.built_in(path);
@@ -85,6 +86,9 @@ impl Web {
             let f = self.dir.join(&rel);
             if let Ok(bytes) = read_file(&f).await {
                 return with_type(bytes, content_type(&f));
+            }
+            if is_build_file(&rel) {
+                return missing_build_file();
             }
         }
         let index = self.dir.join("index.html");
@@ -106,12 +110,28 @@ impl Web {
             if let Some(b) = find(&url) {
                 return with_static(b, content_type(Path::new(&url)));
             }
+            if is_build_file(&rel) {
+                return missing_build_file();
+            }
         }
         match find("/index.html") {
             Some(b) => with_static(b, content_type(Path::new("index.html"))),
             None => plain(StatusCode::NOT_FOUND, "UI not built. Run: bun run build:web"),
         }
     }
+}
+
+/// Whether a path is one of Vite's files under `/assets/`, whose names are unique to each build.
+fn is_build_file(rel: &Path) -> bool {
+    rel.starts_with("assets")
+}
+
+/// A file of another build, or one asked for while the page is being rebuilt. Not the page: the service worker
+/// (`web/public/sw.js`) and any cache in between keep these files for good, and would keep the page under that name.
+fn missing_build_file() -> Response<Body> {
+    let mut r = plain(StatusCode::NOT_FOUND, "not found");
+    r.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    r
 }
 
 fn with_static(bytes: &'static [u8], ty: &'static str) -> Response<Body> {
@@ -325,6 +345,13 @@ mod tests {
         let r = web.answer(&get("/some/route")).await;
         assert_eq!(r.headers()["content-type"], "text/html;charset=utf-8");
         assert_eq!(body(r).await, "<html>");
+        // A missing file of the build is a 404, never the page: a browser would keep the page under the file's name.
+        for p in ["/assets/index-gone.js", "/%61ssets/index-gone.js", "//assets/index-gone.js"] {
+            let r = web.answer(&get(p)).await;
+            assert_eq!(r.status(), StatusCode::NOT_FOUND, "{p}");
+            assert_eq!(r.headers()["content-type"], "text/plain; charset=utf-8", "{p}");
+            assert_eq!(r.headers()["cache-control"], "no-store", "{p}");
+        }
         let r = web.answer(&get("/api/nope")).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
         assert_eq!(body(r).await, r#"{"error":"not found"}"#);
@@ -352,6 +379,7 @@ mod tests {
             assert_eq!(r.headers()["content-type"], "text/html;charset=utf-8", "{p}");
             assert_eq!(body(r).await, "<html>", "{p}");
         }
+        assert_eq!(web.answer(&get("/assets/gone.js")).await.status(), StatusCode::NOT_FOUND);
         assert_eq!(web.answer(&get("/api/nope")).await.status(), StatusCode::NOT_FOUND);
     }
 }

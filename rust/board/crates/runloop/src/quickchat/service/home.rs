@@ -374,14 +374,12 @@ impl QuickChats {
         }
         let notes = Store::new(&self.dir.root).snapshot(id, slug)?;
         let stamp = json!([bot.generation, bot.profile, notes.revisions()]);
-        let mut memory = format!(
-            "You are {} (@{}). {}\n{}\n{}",
-            bot.profile.label,
-            bot.profile.name,
-            bot.profile.does,
-            notes.context(),
-            crate::team::memory::for_run(&self.dir, slug, &bot.profile.agent.provider, None, true)
-        );
+        let mut memory = format!("You are {} (@{}). {}", bot.profile.label, bot.profile.name, bot.profile.does);
+        for part in [notes.context(), crate::team::memory::for_run(&self.dir, slug, &bot.profile.agent.provider, None, true)] {
+            if !part.is_empty() {
+                memory.push_str(&format!("\n{part}"));
+            }
+        }
         if c.get("homeStamp") == Some(&stamp) {
             return Ok((c.clone(), memory));
         }
@@ -436,6 +434,30 @@ async fn home_profile_limit_finishing_during_read() -> io::Result<()> {
     assert_eq!(after["activity"]["idle"], true);
     assert_eq!(after["chat"]["accountBlock"]["unsent"], limit_resume());
     assert_eq!(after["chat"]["homeRetry"], token);
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_home_chat_carries_the_note_only_once_something_was_written() -> io::Result<()> {
+    use super::tests::{SLUG, chats, test_bot};
+    let d = tempfile::tempdir()?;
+    let c = chats(d.path());
+    let store = Store::new(d.path());
+    let id = test_bot(&store)?;
+    let cid = format!("home{id}");
+    let memory = || -> io::Result<String> {
+        let bot = store.list(None)?.select(&id)?.clone();
+        let chat = c.save(SLUG, obj(json!({"id":cid,"botId":id,"homeBot":bot})));
+        Ok(c.prepare_home(SLUG, &cid, &id, &chat)?.1)
+    };
+    let none = memory()?;
+    assert!(none.starts_with("You are ") && !none.contains("Your own instructions") && !none.ends_with('\n'), "{none}");
+    store.edit(&id, Page::Soul, 0, "Speak quietly".into(), false)?;
+    assert!(memory()?.contains("Speak quietly"));
+    store.edit(&id, Page::Soul, 1, String::new(), false)?;
+    let emptied = memory()?;
+    assert!(emptied.contains("These replace earlier copies") && !emptied.contains("Speak quietly"), "{emptied}");
     Ok(())
 }
 

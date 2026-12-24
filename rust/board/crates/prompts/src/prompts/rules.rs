@@ -556,7 +556,7 @@ pub fn devices_note(devices: &[Device], needs: &[String], browsers: &[String]) -
         let names = browsers.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ");
         parts.push(format!("The board browsers marked \"one task at a time\" under \"Which browsers\" are taken the same way, by their id ({names}): their tools work only while you have them."));
     }
-    parts.push("Just before you use one of these, take it with the ckanban `take_devices` tool (exact names; several you need together in one call). If it's busy, the call waits, and you keep your place in line; call again with the same names when it says to. Let go with `release_devices` as soon as you are done with it (don't keep it while you write code or wait), so the next ticket can have it; the board also frees it when your run ends. Anything not on the list, like plain Chrome, needs no take. If you need something else only one ticket may use at a time, give it a specific name (\"chrome-whatsapp\", not \"chrome\") and take it.".into());
+    parts.push("Just before you use one of these, take it with the ckanban `take_devices` tool (exact names; several you need together in one call). If it's busy, the call waits, and you keep your place in line; call again with the same names when it says to. Let go with `release_devices` as soon as you are done with it (don't keep it while you write code or wait), so the next ticket can have it; the board also frees it when your run ends. Anything not on the list needs no take. If you need something else only one ticket may use at a time, give it a specific name (\"chrome-whatsapp\", not \"chrome\") and take it.".into());
     Some(parts.join("\n\n"))
 }
 

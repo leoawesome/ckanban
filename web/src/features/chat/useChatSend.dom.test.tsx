@@ -8,7 +8,7 @@ afterAll(() => GlobalRegistrator.unregister());
 const sent: any[] = [];
 globalThis.fetch = (async (_url: string, init?: RequestInit) => {
   sent.push(JSON.parse(String(init?.body)));
-  return new Response("{}", { headers: { "content-type": "application/json" } });
+  return new Response('{"id":"t1"}', { headers: { "content-type": "application/json" } });
 }) as unknown as typeof fetch;
 
 const { act, createElement } = await import("react");
@@ -126,13 +126,13 @@ test.each([409, 408, 503, 504].flatMap(status => [false, true].map(edited => ({ 
     for (let i = 0; i < 2; i++) {
       await act(async () => finish(Response.json({ error: "refused" }, { status: i ? 409 : status })));
       expect(calls.length).toBe(i + 1);
-      if (status !== 409) expect(chat.failure?.reason).toContain("Delivery unknown");
+      if (status !== 409) expect(chat.failure?.reason).toContain("Retry is safe");
       expect(chat.failure?.mode.fresh).toBe(true);
       expect(value).toBe(second);
       act(() => { chat.retry(); chat.retry(); });
       expect(calls.length).toBe(i + 2);
     }
-    await act(async () => finish(Response.json({})));
+    await act(async () => finish(Response.json({ id: "t1" })));
     expect(value).toBe(second);
     expect(chat.failure).toBeUndefined();
     act(() => edit("Next"));
@@ -183,7 +183,7 @@ test.each(["empty", "edited then erased", "away", "unknown"])("late ticket failu
     }
     expect(restored).toEqual(mode === "empty" ? ["", "First"] : [""]);
     expect(chat.failure?.text).toBe(mode === "empty" ? undefined : "First");
-    if (mode === "unknown") expect(chat.failure?.reason).toContain("Delivery unknown");
+    if (mode === "unknown") expect(chat.failure?.reason).toContain("Retry is safe");
     expect(count).toBe(1);
     act(() => chat.dismiss());
   } finally {
@@ -241,7 +241,7 @@ test.each(["submit", "sendFresh", "edited"] as const)("picked mentions survive r
       expect(value).toEqual({ typed: "new message" });
       act(() => chat.retry());
       expect(sent.at(-1).mentions).toEqual(mentions);
-      await act(async () => finish(Response.json({})));
+      await act(async () => finish(Response.json({ id: "t1" })));
       expect(value).toEqual({ typed: "new message" });
     } else expect(value).toEqual(original);
   } finally {

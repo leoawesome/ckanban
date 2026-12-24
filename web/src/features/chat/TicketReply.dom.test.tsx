@@ -77,6 +77,7 @@ for (const multiSelect of [false, true]) {
       if (String(url).endsWith("/chat")) {
         sent.push(JSON.parse(String(init?.body)).text);
         if (sent.length === 1) return Response.json({ error: "offline" }, { status: 500 });
+        return Response.json({ id });
       }
       if (String(url).includes("/files") || String(url).includes("/outputs")) return Response.json([]);
       return Response.json({ runs: [], files: [], options: [], start: 0, entries: [{
@@ -129,6 +130,7 @@ for (const [origin, choice] of [
       if (String(url).endsWith("/chat")) {
         sent.push(JSON.parse(String(init?.body)));
         if (sent.length === 1) return Response.json({ error: "offline" }, { status: 500 });
+        return Response.json({ id });
       }
       if (String(url).includes("/files") || String(url).includes("/outputs")) return Response.json([]);
       return Response.json({ runs: [], files: [], options: [], start: 0, entries: [{
@@ -157,7 +159,7 @@ for (const [origin, choice] of [
       if (choice !== "normal") await act(async () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === choice)!.click());
       expect(sent[0]).toMatchObject({ text, typed: origin === "legacy", restartEligible: false, ...(choice === "normal" ? {} : choice === "Send anyway" ? { keep: true } : { fresh: true }) });
       expect(box().value).toBe("");
-      expect(document.querySelector(".send-recovery")?.textContent).toContain("Delivery unknown");
+      expect(document.querySelector(".send-recovery")?.textContent).toContain("Retry is safe");
       await send();
       expect(sent).toHaveLength(1);
       await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Retry failed message"]')!.click());

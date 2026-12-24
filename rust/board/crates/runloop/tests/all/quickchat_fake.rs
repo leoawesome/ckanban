@@ -95,7 +95,7 @@ async fn call(e: &Env, method: &str, path: &str, body: Option<Value>, is_user: b
         Some((p, q)) => (p.to_string(), Some(q.to_string())),
         None => (path.to_string(), None),
     };
-    let req = ChatReq { method: method.into(), path, query, body: Ok(body) };
+    let req = ChatReq { method: method.into(), path, query, body: Ok(body), page: true };
     e.chats.answer(&e.sessions, req, user(is_user)).await
 }
 
@@ -135,7 +135,7 @@ async fn a_chat_from_first_message_to_delete() {
     assert_eq!(call(&e, "DELETE", &format!("{}/nope", base()), None, false).await.status, 404);
     assert_eq!(call(&e, "GET", "/api/profiles/nope/chats", None, false).await.status, 404);
     assert_eq!(call(&e, "POST", &base(), Some(json!({ "text": "   " })), true).await.status, 400);
-    let bad = e.chats.answer(&e.sessions, ChatReq { method: "POST".into(), path: base(), query: None, body: Err(()) }, user(true)).await;
+    let bad = e.chats.answer(&e.sessions, ChatReq { method: "POST".into(), path: base(), query: None, body: Err(()), page: true }, user(true)).await;
     assert_eq!((bad.status, body(&bad)["error"].as_str()), (400, Some("invalid JSON body")));
 
     // The first message starts a chat; events stream its reply; its files are written.

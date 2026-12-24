@@ -1,4 +1,5 @@
-import { SendRecovery, useSendRecovery } from "../chat/SendRecovery";
+import { findSent } from "../chat/findSent";
+import { checkAnswer, SendRecovery, useSendRecovery } from "../chat/SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
@@ -841,7 +842,16 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
     setSending(true);
     setBlock(null);
     try {
-      const c = id ? await api.chatSend(slug, id, text, origin) : await api.newChat(slug, text, ai, origin);
+      const c: QuickChat & { sentBefore?: string } = id ? await api.chatSend(slug, id, text, { ...origin, requestId: attempt?.requestId, signal: attempt?.signal }) : await api.newChat(slug, text, ai, origin);
+      checkAnswer(c);
+      if (id && attempt && c.sentBefore) {
+        setPending((ps) => ps.filter((p) => p.text !== text));
+        await attempt.repeated(c.accountBlock?.unsent === text ? Promise.resolve("in")
+          : findSent(text, c.sentBefore, (before) => api.chatConversation(slug, id, before))
+            // Working or with messages waiting (their words aren't in the answer), it may still be on its way.
+            .then((found) => found === "removed" && (c.running || c.waiting) ? "later" : found));
+        return;
+      }
       attempt?.success();
       // The board took it: once the run goes, the AI has it (no more "Sending…", see handedOver).
       setPending((ps) => ps.map((p) => p.text === text && !p.sent ? { ...p, sent: true } : p));
@@ -857,7 +867,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
         onMissing(chat);
       }
       const b = accountBlock(e);
-      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error } : e, () => setSaved(storedDraft))) return;
+      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, () => setSaved(storedDraft))) return;
       // Try again on a kept block: it is still there, with the same words.
       if (b && given !== undefined && keptBlock) toast(b.error, { tone: "error" });
       else if (b) setBlock({ text, info: b });

@@ -485,6 +485,10 @@ impl QuickChats {
     pub fn activity_path(&self, slug: &str, id: &str) -> PathBuf {
         self.chats_dir(slug).join(format!("{id}.activity.jsonl"))
     }
+    /// The messages of the user's page that went in (`runloop::sent_ids`).
+    pub fn sent_ids_path(&self, slug: &str, id: &str) -> PathBuf {
+        self.chats_dir(slug).join(format!("{id}.sent-ids.json"))
+    }
     pub fn simplified_path(&self, slug: &str, id: &str) -> PathBuf {
         self.chats_dir(slug).join(format!("{id}.simplified.json"))
     }
@@ -1560,7 +1564,7 @@ impl QuickChats {
                 let _ = std::fs::remove_dir(dir);
             }
             me.index.wrote(&s1, &i1, || std::fs::remove_file(&file), None).ok();
-            for f in [me.chats_dir(&s1).join(format!("{i1}.restarts.json")), me.activity_path(&s1, &i1), me.simplified_path(&s1, &i1), me.side_spend_path(&s1, &i1), me.context_path(&s1, &i1)] {
+            for f in [me.chats_dir(&s1).join(format!("{i1}.restarts.json")), me.sent_ids_path(&s1, &i1), me.activity_path(&s1, &i1), me.simplified_path(&s1, &i1), me.side_spend_path(&s1, &i1), me.context_path(&s1, &i1)] {
                 let _ = std::fs::remove_file(f);
             }
             Ok(())

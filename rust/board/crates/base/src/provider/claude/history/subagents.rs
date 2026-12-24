@@ -25,13 +25,39 @@ fn js_str_opt(v: Option<&Value>) -> String {
     v.map(js::string).unwrap_or_else(|| "undefined".into())
 }
 
+/// The longest argument in a step label, in UTF-16 units.
+const LABEL_ARG_MAX: usize = 120;
+
+/// A path for a step label: one that is too long loses its beginning ("…/src/prompts/rules.rs"), since its end is the
+/// file name. It starts at a folder where it can.
+fn cut_path(path: &str) -> String {
+    let len = js::len16(path);
+    if len <= LABEL_ARG_MAX {
+        return path.to_string();
+    }
+    let mut from = len - (LABEL_ARG_MAX - 1);
+    // The cut falls inside an emoji: leave all of it out.
+    while js::len16(js::slice16(path, from, None)) >= LABEL_ARG_MAX {
+        from += 1;
+    }
+    let end = js::slice16(path, from, None);
+    let end = match (end.find('/'), end.rfind('/')) {
+        (Some(first), Some(last)) if first < last => &end[first..],
+        _ => end,
+    };
+    format!("…{end}")
+}
+
 /// `toolLabel(block)`: "Name: first line of its main argument" (120 units at most), else the name.
 pub fn tool_label(block: &Value) -> String {
     let input = block.get("input").filter(|v| !v.is_null());
     let arg = input
         .and_then(Value::as_object)
-        .and_then(|o| TOOL_ARG_KEYS.iter().find_map(|k| o.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty())))
-        .map(|s| js::cut16(s.split('\n').next().unwrap_or(""), 120).to_string())
+        .and_then(|o| TOOL_ARG_KEYS.iter().find_map(|k| o.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| (*k, s))))
+        .map(|(k, s)| {
+            let line = s.split('\n').next().unwrap_or("");
+            if k == "file_path" { cut_path(line) } else { js::cut16(line, LABEL_ARG_MAX).to_string() }
+        })
         .unwrap_or_default();
     let name = js_str_opt(block.get("name"));
     if arg.is_empty() { name } else { format!("{name}: {arg}") }
@@ -312,3 +338,42 @@ pub fn notified_status(status: &str) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arg(name: &str, key: &str, value: &str) -> String {
+        let label = tool_label(&json!({ "name": name, "input": { key: value } }));
+        label.strip_prefix(&format!("{name}: ")).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_file_name() {
+        let path = format!("/Users/leo/{}/crates/prompts/src/prompts/rules.rs", "copies/".repeat(17));
+        assert!(js::len16(&path) >= 160);
+        let got = arg("Read", "file_path", &path);
+        assert!(got.starts_with("…/") && got.ends_with("/crates/prompts/src/prompts/rules.rs"), "{got}");
+        assert!(path.ends_with(&got["…".len()..]) && js::len16(&got) <= 120);
+        let spaced = arg("Write", "file_path", &format!("/Users/leo/{}/seating plan.csv", "my folder/".repeat(15)));
+        assert!(spaced.starts_with("…/") && spaced.ends_with("/seating plan.csv") && js::len16(&spaced) <= 120, "{spaced}");
+        // An emoji on either side of the cut stays whole or goes whole.
+        for n in 108..116 {
+            let got = arg("Edit", "file_path", &format!("/{}📁{}/a.md", "x".repeat(60), "y".repeat(n)));
+            assert!(got.starts_with('…') && got.ends_with("y/a.md") && !got.contains('\u{fffd}'), "{got}");
+            assert!((119..=120).contains(&js::len16(&got)), "{got}");
+        }
+        // The name alone is too long: its end stays.
+        let name = arg("Read", "file_path", &format!("/tmp/{}📁.png", "n".repeat(200)));
+        assert!(name.starts_with("…n") && name.ends_with("📁.png") && js::len16(&name) == 120, "{name}");
+    }
+
+    #[test]
+    fn a_path_that_fits_and_every_other_label_stay_as_they_were() {
+        let fits = format!("/{}/a.md", "d".repeat(114));
+        assert_eq!((js::len16(&fits), arg("Read", "file_path", &fits)), (120, fits.clone()));
+        let long = format!("cat /tmp/{}/a.md", "d/".repeat(100));
+        for key in ["command", "url", "pattern", "query", "description", "prompt"] {
+            assert_eq!(arg("Tool", key, &long), &long[..120]);
+        }
+    }
+}

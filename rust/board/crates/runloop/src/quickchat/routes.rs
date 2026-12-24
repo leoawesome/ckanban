@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use super::index::CHAT_PAGE;
 use super::service::{ChatError, QuickChats};
+use crate::runloop::sent_ids::{self, Sent};
 use crate::runs::js as rjs;
 use crate::sessions::service::Sessions;
 use crate::sessions::settle::{self, AGENT_STEP_TAIL};
@@ -27,6 +28,8 @@ pub struct ChatReq {
     pub query: Option<String>,
     /// The body as JSON; Err(()) when it isn't JSON (Bun: 400 `invalid JSON body`); Ok(None) when not read (GET, DELETE).
     pub body: Result<Option<Value>, ()>,
+    /// The user's own page sent it: a message's `requestId` counts (`sent_ids`).
+    pub page: bool,
 }
 
 /// An answer: status and JSON body; None for 204.
@@ -302,7 +305,19 @@ impl QuickChats {
                 let text = text_of(&b);
                 let sessions = sessions.clone();
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+                let page = req.page;
                 blocking(move || {
+                    let request = b.as_ref().and_then(|v| v.get("requestId")).and_then(Value::as_str).filter(|_| page);
+                    let sent = match sent_ids::claim(me.sent_ids_path(&slug, &cid), request) {
+                        Sent::New(claim) => claim,
+                        // A Retry of a message that went in before: nothing happens a second time.
+                        Sent::Before(before) => {
+                            let mut v = me.get(&slug, &cid).map_or(Value::Null, |c| me.view(&slug, &c));
+                            before.mark(&mut v);
+                            return reply(200, v);
+                        }
+                        Sent::Busy => return err(503, sent_ids::BUSY),
+                    };
                     // The AI is out or signed out: nothing is sent, the page says until when.
                     if !js_trim_empty(&text)
                         && let Some(block) = me.chat_block(&slug, &chat)
@@ -313,6 +328,7 @@ impl QuickChats {
                         Ok(v) => v,
                         Err(e) => return from(e),
                     };
+                    sent.accepted(None);
                     // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later
                     // tells Claude nothing.
                     let entries = sessions.cache.get(&sid).map(|p| p.entries.clone()).unwrap_or_default();

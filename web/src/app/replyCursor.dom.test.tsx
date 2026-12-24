@@ -27,10 +27,10 @@ afterEach(() => {
 });
 
 /** The board with one ticket that waits on the user; `reply` is what its newest reply carries. `chat` lets it load. */
-async function board({ label = "Needs your answer", reply = {}, width = 1280 }: { label?: string; reply?: object; width?: number } = {}) {
+async function board({ label = "Needs your answer", kind = "questions", reply = {}, width = 1280 }: { label?: string; kind?: string; reply?: object; width?: number } = {}) {
   window.happyDOM.setInnerWidth(width);
   const at = new Date().toISOString();
-  const attention = { kind: "questions", label, since: at };
+  const attention = { kind, label, since: at };
   const ticket = { id: "t_logo", title: "Which logo", status: "review", tags: [], needs: [], createdAt: at, updatedAt: at, body: "", sessionId: "s1", attention,
     session: { lastMessage: { role: "assistant", text: "Which one?", at }, openQuestions: 0 } };
   const entries = [
@@ -63,6 +63,20 @@ test("Reply on a card waits for the chat, then puts the cursor in the message bo
   expect(inBox()).toBe(false);
   await chatIn(chat);
   expect(inBox()).toBe(true);
+});
+
+test("Reply on a New reply card does the same; opening the card, ready answers and a phone don't", async () => {
+  for (const [how, o, cursor] of [["Reply", {}, true], ["card", {}, false], ["Reply", { reply: { replies: ["The round one"] } }, false], ["Reply", { width: 390 }, false]] as const) {
+    const chat = await board({ kind: "reply", label: "Claude replied", ...o });
+    if (how === "card") get(".sortable-card .card")!.click();
+    else button(".sortable-card", "Reply")!.click();
+    await chatIn(chat);
+    expect([how, o, inBox()]).toEqual([how, o, cursor]);
+    root!.unmount();
+    root = null;
+    document.body.innerHTML = "";
+    history.replaceState(null, "", "#/east");
+  }
 });
 
 test("opened by the card itself the panel keeps the keyboard, also after an earlier Reply", async () => {

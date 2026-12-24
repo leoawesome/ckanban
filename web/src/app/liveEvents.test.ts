@@ -1,7 +1,7 @@
 // Shared live connection across board tabs (web/src/app/liveEvents.ts): one leader tab opens the EventSource,
 // the others hear events on a BroadcastChannel, handover and reconnects make every tab refetch.
 import { expect, test } from "bun:test";
-import { createLive, type ChannelLike, type LocksLike, type PageLike, type SourceLike, type TimersLike, STALE_MS, REOPEN_MS } from "./liveEvents";
+import { createLive, type ChannelLike, type LocksLike, type PageLike, type SourceLike, type TimersLike, AWAY_MS, STALE_MS, REOPEN_MS } from "./liveEvents";
 
 type Req = { cb: (lock: unknown) => unknown; tab: Tab; resolve: (v: unknown) => void; reject: (e: unknown) => void; signal?: FakeAbort["signal"] };
 type Tab = { closed: boolean; frozen?: boolean; sources: FakeSource[]; channel?: FakeChannel };
@@ -130,7 +130,7 @@ class FakeSource implements SourceLike {
 
 /** A tab's page: on screen or not, and its freeze/resume events. */
 function fakePage(visible = true) {
-  const fns: Record<string, (() => void)[]> = { visible: [], freeze: [], resume: [] };
+  const fns: Record<string, (() => void)[]> = { visible: [], hidden: [], freeze: [], resume: [] };
   const page: PageLike & { show(): void; hide(): void; fire(e: "freeze" | "resume"): void } = {
     visible: () => visible,
     on: (e, fn) => void fns[e].push(fn),
@@ -140,6 +140,7 @@ function fakePage(visible = true) {
     },
     hide() {
       visible = false;
+      for (const f of fns.hidden) f();
     },
     fire(e) {
       for (const f of fns[e]) f();
@@ -160,18 +161,20 @@ function openTab(b: ReturnType<typeof browser> | null, opts: { timers?: TimersLi
     makeChannel: b ? () => (tab.channel = new FakeChannel(b.channels, tab)) : null,
     timers: opts.timers,
     page: opts.page,
+    onReturn: () => checks++,
     makeAbort: () => new FakeAbort(),
   });
   const got: number[] = [];
   let refetches = 0;
   live.subscribe((e) => got.push(e.n));
   live.onReconnect(() => refetches++);
+  let checks = 0;
   /** The tab's live connection: the last one it opened, if still open. */
   const src = () => {
     const s = tab.sources.at(-1);
     return s && !s.closed ? s : null;
   };
-  return { tab, live, got, refetches: () => refetches, src };
+  return { tab, live, got, refetches: () => refetches, checks: () => checks, src };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -397,4 +400,52 @@ test("two quiet periods in a row: only one connection is open at a time", async 
   const open = [a, x, y].filter((t) => t.src()).length;
   expect(open).toBe(1);
   expect(y.tab.sources.length).toBe(0);
+});
+
+test("back after 10 s away: the tab with the connection opens it anew, once, and asks if the board answers", async () => {
+  const c = clock();
+  const page = fakePage();
+  const a = openTab(browser(), { timers: c.timers, page });
+  await tick();
+  a.src()!.onopen?.({});
+  page.hide();
+  await c.advance(AWAY_MS - 1000);
+  page.show();
+  expect([a.tab.sources.length, a.checks()]).toEqual([1, 0]);
+  // Each time away counts on its own.
+  await c.advance(5000);
+  page.hide();
+  await c.advance(AWAY_MS);
+  page.show();
+  expect([a.tab.sources.length, a.checks()]).toEqual([2, 1]);
+  expect(a.tab.sources[0].closed).toBe(true);
+  expect(a.refetches()).toBe(0);
+  a.src()!.onopen?.({});
+  expect(a.refetches()).toBe(1);
+  a.src()!.send({ n: 7 });
+  expect(a.got).toEqual([7]);
+  await c.advance(60_000);
+  page.show();
+  expect([a.tab.sources.length, a.checks()]).toEqual([2, 1]);
+});
+
+test("back after a while away: a listening tab opens nothing, a tab with its own connection does", async () => {
+  const c = clock();
+  const b = browser();
+  const a = openTab(b, { timers: c.timers, page: fakePage() });
+  await tick();
+  const page = fakePage();
+  const listening = openTab(b, { timers: c.timers, page });
+  await tick();
+  page.hide();
+  await c.advance(AWAY_MS * 3);
+  page.show();
+  await tick();
+  expect([listening.tab.sources.length, listening.checks(), a.tab.sources.length]).toEqual([0, 0, 1]);
+  const own = fakePage();
+  const alone = openTab(null, { timers: c.timers, page: own });
+  own.hide();
+  await c.advance(AWAY_MS);
+  own.show();
+  expect([alone.tab.sources.length, alone.checks()]).toEqual([2, 1]);
 });

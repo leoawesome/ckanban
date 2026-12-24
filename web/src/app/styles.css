@@ -9449,6 +9449,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 @media (max-width: 720px) {
   .send-recovery .btn { min-height: var(--tap); }
+  /* The words over the buttons, so a short message shows whole. */
+  .banner.inline.send-recovery > span:first-child { flex-basis: 100%; }
 }
 
 /* Huddle sessions fit the ticket pane, including when a second pane is open. */
