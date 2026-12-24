@@ -13,7 +13,24 @@ export function setServerConfirm(fn: typeof askConfirm) { askConfirm = fn; }
 /** The board has no such route. The page can be newer than the board: it is live once built, the board after its restart. */
 const NOT_YET = "The board doesn't know this yet. New buttons work after the board has restarted.";
 
-export async function req<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+/** Changes (a tap, an upload) on their way to the board: the page isn't loaded again meanwhile (app/newVersion.ts). */
+let sending = 0;
+export const changesUnderway = () => sending > 0;
+export async function underway<T>(change: Promise<T>): Promise<T> {
+  sending++;
+  try {
+    return await change;
+  } finally {
+    sending--;
+  }
+}
+
+export function req<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const answer = ask<T>(method, url, body, signal);
+  return method === "GET" ? answer : underway(answer);
+}
+
+async function ask<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
   let r: Response;
   try {

@@ -5,6 +5,11 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 const PRESETS: &str = "huddle-presets.json";
 const NOTES: &str = "huddle-notes";
+/// A file changed between its copy and the check: the one failure worth another try at the same start.
+const CHANGED: io::ErrorKind = io::ErrorKind::ResourceBusy;
+/// The waits between tries. The start's folder check (`git::start_jobs`) saves each old board once, 10 to 25 ms apart,
+/// so a few hundred boards are through before the last try. Waiting holds no lock.
+const WAITS_MS: [u64; 7] = [50, 100, 200, 400, 800, 1600, 3200];
 fn field<'a>(row: &'a Obj, k: &str) -> Option<&'a str> {
     row.get(k)?.as_str()
 }
@@ -71,7 +76,7 @@ fn snapshot(src: &Path, to: &Path, global: bool) -> io::Result<Scope> {
 // Confirm both membership and bytes. Stream the directory again, one board and
 // one note at a time. Do not keep a machine-wide list or hold a team lock.
 fn verify(src: &Path, to: &Path, global: bool) -> io::Result<()> {
-    let changed = || bad("Team changed during teammate setup. Retry the upgrade");
+    let changed = || io::Error::new(CHANGED, "Team changed during teammate setup. Retry the upgrade");
     let same = |a: PathBuf, b: PathBuf| -> io::Result<()> {
         if a.try_exists()? != b.try_exists()? || (a.try_exists()? && fs::read(a)? != fs::read(b)?) {
             return Err(changed());
@@ -161,6 +166,12 @@ fn import(dir: &Path, slug: Option<&str>, s: &Scope, bots: &[Bot]) -> io::Result
 impl Store {
     /// Call on a blocking worker after deletion recovery and the old team move.
     pub fn initialize(&self) -> io::Result<()> {
+        for ms in WAITS_MS {
+            match self.stage(|_| Ok(())) {
+                Err(e) if e.kind() == CHANGED => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                done => return done,
+            }
+        }
         self.stage(|_| Ok(()))
     }
     pub(super) fn stage(&self, mut checkpoint: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {

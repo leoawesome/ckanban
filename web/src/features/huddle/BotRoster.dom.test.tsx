@@ -106,3 +106,91 @@ test("squad editor errors wrap on the Team page", async () => {
   team.remove();
   style.remove();
 });
+
+const mine = { name: "review", label: "My review", description: "", source: "board", base: null, rounds: null, maxCostUsd: 5, report: "", hostRules: "", roster: [{ botId: bots[0].botId }] };
+/** The Squads view with one squad; `asked` holds the deletes sent. */
+async function squadsView(squad: object, fails = false) {
+  const before = globalThis.fetch;
+  const asked: string[] = [];
+  let changed = 0;
+  globalThis.fetch = (async (url: string, opts?: RequestInit) => {
+    if (opts?.method !== "DELETE") return before(url, opts);
+    asked.push(url);
+    return fails ? Response.json({ error: "The disk is full" }, { status: 500 }) : Response.json({ ok: true });
+  }) as never;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(TeamSquads, {
+    slug: "roles", squads: [{ ...mine, ...squad }], loading: false, filtered: false, presets: [], usage: null, startHint: "", newRequest: 0,
+    onChanged: () => { changed++; }, onError() {}, onStart() {},
+  } as never)));
+  const button = (words: string, inside = "") => [...document.querySelectorAll<HTMLButtonElement>(`${inside} button`)].find((b) => b.textContent!.trim().startsWith(words))!;
+  const tap = (words: string, inside?: string) => act(async () => button(words, inside).click());
+  const question = () => document.querySelector("[role=alertdialog]");
+  return { asked, tap, question, changed: () => changed, end: () => { act(() => root.unmount()); document.body.replaceChildren(); globalThis.fetch = before; } };
+}
+
+for (const [squad, words, title, says, scope] of [
+  [{}, "Delete", "Delete My review?", "this board", "board"],
+  [{ source: "global" }, "Delete", "Delete My review?", "on all boards", "global"],
+  [{ base: "builtin" }, "Reset", "Reset My review?", "built-in", "board"],
+  [{ source: "global", base: "builtin" }, "Reset", "Reset My review?", "on all boards", "global"],
+] as const) {
+  test(`${words} of a squad saved ${"source" in squad ? "for all boards" : "on this board"} asks first`, async () => {
+    const v = await squadsView(squad);
+    await v.tap("My review");
+    await v.tap(words, ".tp-foot");
+    expect(v.asked).toEqual([]);
+    expect(v.question()!.querySelector("h3")!.textContent).toBe(title);
+    expect(v.question()!.textContent).toContain(says);
+    await v.tap("Cancel", "[role=alertdialog]");
+    expect([v.asked.length, !!v.question(), !!document.querySelector(".tp-foot")]).toEqual([0, false, true]);
+    await v.tap(words, ".tp-foot");
+    await v.tap(words, "[role=alertdialog]");
+    expect(v.asked).toHaveLength(1);
+    expect(v.asked[0]).toContain(scope);
+    expect([v.changed(), !!v.question(), !!document.querySelector(".tp-foot")]).toEqual([1, false, false]);
+    v.end();
+  });
+}
+
+test("a delete that fails says why in the question and keeps the squad's window", async () => {
+  const v = await squadsView({}, true);
+  await v.tap("My review");
+  await v.tap("Delete", ".tp-foot");
+  await v.tap("Delete", "[role=alertdialog]");
+  expect(v.question()!.textContent).toContain("The disk is full");
+  expect(v.changed()).toBe(0);
+  v.end();
+});
+
+test("the squad editor's Cancel asks only when something was typed, and says where the roles are kept", async () => {
+  const v = await squadsView({});
+  const label = () => document.querySelectorAll<HTMLInputElement>(".tt-edit input")[1];
+  await v.tap("My review");
+  await v.tap("Edit", ".tp-foot");
+  expect(document.querySelector(".tt-edit")!.textContent).toContain("These roles are saved in the squad.");
+  expect(document.querySelector(".tt-edit")!.textContent).not.toContain("this huddle only");
+  await v.tap("Cancel", ".tt-edit");
+  expect([!!v.question(), !!document.querySelector(".tt-edit")]).toEqual([false, false]);
+  await v.tap("My review");
+  await v.tap("Edit", ".tp-foot");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(label(), "Other words");
+    label().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await v.tap("Cancel", ".tt-edit");
+  expect(v.question()!.textContent).toContain("Discard changes?");
+  await v.tap("Cancel", "[role=alertdialog]");
+  expect(label().value).toBe("Other words");
+  await v.tap("Cancel", ".tt-edit");
+  await v.tap("Discard", "[role=alertdialog]");
+  expect(!!document.querySelector(".tt-edit")).toBe(false);
+  v.end();
+});
+
+test("roles picked for one huddle still say they last for it only", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(BotRoster, { data, draft: rosterDraft([]), setDraft() {} } as never)));
+  expect(document.body.textContent).toContain("Each role lasts for this huddle only.");
+  act(() => root.unmount());
+});

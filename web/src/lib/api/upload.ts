@@ -1,6 +1,6 @@
 import { isImageFile } from "../attachText";
 import { boardDown } from "../boardDown";
-import { subscribe } from "./request";
+import { subscribe, underway } from "./request";
 import { steadyUpload, type Answer, type Arrived, type Uploaded } from "../steadyUpload";
 
 /** XMLHttpRequest, not fetch: fetch doesn't say that a body is moving. */
@@ -51,6 +51,6 @@ async function boardThere(signal: AbortSignal) {
 
 /** Uploads a photo or file, over a bad line too (see lib/steadyUpload.ts). `wanted`: whether it still has its place in the text. */
 export function uploadAttachment(file: File, signal?: AbortSignal, wanted?: () => Promise<boolean>): Promise<Uploaded> {
-  return steadyUpload({ send: (id, s, moved) => send(file, id, s, moved), arrived, told, boardThere, size: file.size, board: boardDown },
-    signal ?? new AbortController().signal, wanted);
+  return underway(steadyUpload({ send: (id, s, moved) => send(file, id, s, moved), arrived, told, boardThere, size: file.size, board: boardDown },
+    signal ?? new AbortController().signal, wanted));
 }

@@ -6,12 +6,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { flushSync } from "react-dom";
 import { afterBackSteps, backLayersOpen, keptLayers, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
+import { keepPlacesForLoad, takePlacesAfterLoad } from "../features/chat/chatPlace";
+import { keepPlace, takePlace, useNewVersion } from "./newVersion";
 import { anyLayerOpen } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
-import { api, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
+import { api, changesUnderway, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
 import { OPEN_AUTOMATIONS_EVENT, openAutomations } from "../features/schedules/AutomationCard";
 import { automationInHash } from "../features/schedules/automations";
@@ -147,6 +149,8 @@ const MemoryPage = lazy(() => import("../features/team/MemoryPage").then((m) => 
 })));
 const isPage = (tab: PhoneTab): tab is "team" | "memory" => tab === "team" || tab === "memory";
 type Routine = "schedules" | "automations";
+/** What the page puts back after it loaded a new version by itself; the address has the board, the ticket and its tab. */
+type KeptPlace = { board: string; tab: PhoneTab; routine: Routine | null; team: TeamRequest; filters: FilterId[]; tags: string[] };
 const isRoutine = (page: PhoneTab | Routine): page is Routine => page === "schedules" || page === "automations";
 /** Where a page was opened from. */
 interface PageFrom {
@@ -741,14 +745,22 @@ export function App() {
   const [awake, setAwake] = useState(false);
   useEffect(() => { api.awakeState().then((s) => setAwake(s.held)).catch(() => {}); }, []);
 
+  const newVersion = useNewVersion({
+    // Typed or changed work the page itself knows of, the phone's search and chat, an open panel, a change on its way.
+    busy: () => settingsDirty || ticketDirty || !!setup || changesUnderway() || phoneSearch || phoneTab === "ask" || !!panels.state.open || !!phonePanel,
+    reload: () => {
+      if (slug) keepPlace({ board: slug, tab: phoneTab, routine, team: teamPlace.current, filters: [...filters], tags: tagFilter } satisfies KeptPlace);
+      keepPlacesForLoad();
+      location.reload();
+    },
+  });
   useEffect(() => onReconnect(() => {
     void loadAvatars(true);
     api.restartState().then(setRestart).catch(() => {});
-    // Back after a restart into another version (Update now): load that version's page.
+    // Back after a restart: a new version of this page loads at the next quiet moment, or at once after Update now.
     api.version().then((v) => {
-      const was = versionRef.current?.version;
-      if (was && was !== v.version) location.reload();
-      else setVersion(v);
+      newVersion(v.version, versionRef.current?.version);
+      setVersion(v);
     }).catch(() => {});
     api.awakeState().then((s) => setAwake(s.held)).catch(() => {});
     loadProfiles().catch(() => {});
@@ -1044,7 +1056,7 @@ export function App() {
       setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
       id = t.id;
     } catch (e) {
-      toast(`Couldn't create the ticket: ${(e as Error).message}`, { tone: "error" });
+      tapFailed(e, "create the ticket");
       return;
     }
     setHuddleSeed({ id, seed, n: Date.now() });
@@ -1323,6 +1335,24 @@ export function App() {
     const cards = phoneTab === "team" && !routine && !msgRoute && !openId;
     openPage("team", () => setTeamRequest({ ...r, ...(r.action === "open" && cards ? { cards } : {}), n: Date.now() }));
   };
+  // Loaded by itself for a new version (newVersion.ts): the page that was open, and the board's filters.
+  const [placeKept] = useState(() => { takePlacesAfterLoad(); return takePlace<KeptPlace>(); });
+  const placed = useRef(false);
+  useEffect(() => {
+    if (placed.current || !profile) return;
+    placed.current = true;
+    if (!placeKept || placeKept.board !== slug) return;
+    setFilters(new Set(placeKept.filters));
+    setTagFilter(placeKept.tags);
+    // A ticket or an alert in the address covers it.
+    if (openId || msgRoute) return;
+    afterBackSteps(() => {
+      if (placeKept.routine) setRoutine(placeKept.routine);
+      else if (placeKept.tab === "team") openTeam(placeKept.team);
+      else if (placeKept.tab === "memory") openMemory();
+      else if (placeKept.tab !== "board") showPhoneTab(placeKept.tab);
+    });
+  }, [profile]);
   /** The board itself is on screen: no page, alert or ticket over it. */
   const boardShown = phoneTab === "board" && !routine && !msgRoute && !openId;
   /** The page on screen that has a New button of its own (Shift+N presses it). */
@@ -1781,7 +1811,7 @@ export function App() {
           onPick={(s) => { setBoardSwitcher(false); pickBoard(s); }}
           onLessUsed={(s, lessUsed) => {
             api.updateProfile(s, { lessUsed }).then(() => loadProfiles())
-              .catch((e) => toast(`Couldn't move the board: ${e instanceof Error ? e.message : e}`, { tone: "error" }));
+              .catch((e) => tapFailed(e, "move", profiles.find((p) => p.slug === s)?.name ?? s, lessUsed ? " to Less used" : " up to the main boards"));
           }} />
       )}
       {commandBar && (

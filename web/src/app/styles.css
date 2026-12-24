@@ -6317,6 +6317,10 @@ label.bset-row.disabled { cursor: default; }
 .connections-page > .cx-page { flex: 1; }
 .connections-page .cx-body { min-height: 0; overflow-y: auto; }
 .connections-page .conn-panel h2 { margin-inline: 0; }
+/* The list, a connection's page and its Save bar: one 800px column in the middle, clear of the faces. */
+@media (min-width: 721px) {
+  .connections-page :is(.form.mcp, .cx-bar, .cx-body) { padding-inline: calc(max(0px, (100% - var(--defaults-w)) / 2) + var(--sp-5)); }
+}
 @media (max-width: 720px) {
   .connections-page :is(.btn, .icon-btn, .conn-tabs button) { min-height: var(--tap); }
   .connections-page :is(input, textarea, select) { font-size: var(--fs-lg); }
@@ -6410,18 +6414,14 @@ label.bset-row.disabled { cursor: default; }
 .cx-warn { display: flex; gap: var(--sp-3); align-items: flex-start; background: var(--warn-soft); color: var(--text); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-sm); }
 .cx-warn svg { color: var(--warn); }
 .cx-rename { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
-.cx-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: var(--sp-4); }
-.cx-foot-side { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
-.cx-page-note { margin: 0 var(--sp-5) var(--sp-5); }
+.cx-foot { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: var(--sp-4); }
 @media (max-width: 720px) {
   .cx-body { padding: var(--sp-4) var(--sp-4) max(var(--sp-5), env(safe-area-inset-bottom)); }
   .cx-bar .icon-btn { width: var(--tap); height: var(--tap); }
   .cx-chip, .cx-foot .btn, .cx-own .btn { min-height: var(--tap); }
   .cx-own > .conn-section > .link-btn, .cx-add-claude { min-height: var(--tap); }
   .cx-boards { margin-left: 0; }
-  .cx-foot-side { flex-basis: 100%; }
-  .cx-foot-side .btn { flex: 1; }
-  .cx-foot > .btn.primary { flex: 1; }
+  .cx-foot .btn { flex: 1; }
   .cx-rename input, .cx-add input { font-size: var(--fs-lg); }
 }
 .conn-paste form { display: flex; flex-direction: column; gap: var(--sp-2h); margin-top: var(--sp-2h); }
@@ -7948,7 +7948,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* Browsers: "✓ Saved" beside settings that save by themselves; Remove reads as destructive. */
 .browser-name-row { display: flex; align-items: center; gap: var(--sp-3); }
 .browsers-loading { padding: 0; min-height: 0; }
-.notify-saved { margin-right: var(--sp-3); }
+.notify-saved, .auto-phone-bar > .saved-note { margin-right: var(--sp-3); }
 .form label.field-label { display: block; }
 
 /* ============ After-screenshot fixes (t_20261114_y4fj report): tap targets, focus rings, tab row, phone Start ============
@@ -9455,17 +9455,18 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   padding-bottom: max(var(--dock-room), var(--faces-end)); scroll-padding-bottom: max(var(--dock-room), var(--faces-end));
 }
 .app:has(.dock) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--dock-room))); }
+.app:has(.dock) .app-col .connections-page .cx-body:has(+ .bset-foot) { padding-bottom: max(var(--sp-5), calc(var(--faces-end) - var(--dock-room))); }
 .app:has(.dock) .app-col .bset-foot { padding-bottom: var(--dock-room); }
 /* Without the Save bar the page itself runs under the dock, and its last row scrolls clear of the dock and the faces. */
 .app:has(.dock) .app-col .bset-pane:last-child { padding-bottom: max(var(--dock-room), var(--faces-end)); }
 .app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
-/* The Defaults page: its top row and Save line up with the settings between them; Save moves aside only for the
+/* The Defaults page and a connection's page: the top row and Save line up with the settings between them; Save moves aside only for the
    faces the free room beside the column doesn't already clear. */
 @media (min-width: 721px) {
-  .team-page { --defaults-w: calc(800px + 2 * var(--sp-5)); }
-  .team-page :is(.bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
-  .team-page .bset-foot { padding-inline: var(--sp-5); }
-  .app:has(.dock):has(.ai-fab) .team-page .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
+  :is(.team-page, .connections-page) { --defaults-w: calc(800px + 2 * var(--sp-5)); }
+  :is(.team-page, .connections-page) :is(.bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
+  :is(.team-page, .connections-page) .bset-foot { padding-inline: var(--sp-5); }
+  .app:has(.dock):has(.ai-fab) :is(.team-page, .connections-page) .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
 }
 /* Beside an open side panel a page's content ends at the panel, its background still reaches the window's edge. */
 .app:has(.dock) .app-col > :is(.routine-page, .settings-page, .team-page, .messages-page) { padding-right: var(--page-cover); }

@@ -1,17 +1,28 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, type AiId, type Connection, type ConnectionsState } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ChevronLeftIcon, CloseIcon, WarnIcon } from "../../components/icons";
-import { FormError } from "../../components/formParts";
 import { useFormDirty, useModalClose } from "../../components/Modal";
+import { useBackEntry } from "../../app/backEntry";
+import { useDiscardAsk } from "../../hooks/useDiscardAsk";
+import { useKeepFocusVisible } from "../../hooks/useKeepFocusVisible";
+import { usePhone } from "../../hooks/usePhone";
 import { timeAgo } from "../../lib/time";
+import { SAVED_SHOW_MS, unsavedText } from "../settings/boardSettingsText";
 import { AI_IDS, AI_NAMES, aiOffReason, changeWarning, connectionBadge, connectionHint, pageStatus, removeText, signInLabel } from "./connectionText";
+
+/** What Save sends, as text to compare part by part. The order in which boards were picked is no change. */
+const parts = (name: string, ais: Connection["ais"], automations: boolean, boards: Connection["boards"]): string[] =>
+  [name, ...AI_IDS.map((id) => String(ais[id])), String(automations), JSON.stringify(boards === "all" ? boards : [...boards].sort())];
+const partsOf = (c: Connection) => parts(c.name, c.ais, c.automations, c.boards);
 
 /**
  * One connection's page (mockup c): which AIs and automations may use it, on which boards, and its sign-in.
- * Switches and boards are saved together with Save; Sign in again, Sign out and Remove act at once.
+ * Switches and boards are saved together with Save, in a bar that shows as in Board settings: with a change, while
+ * saving, on an error and for a moment after a save. Leaving with a change asks first. Sign in again, Sign out and
+ * Remove act at once.
  */
-export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingIn }: {
+export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingIn, children }: {
   c: Connection;
   state: ConnectionsState;
   onBack: () => void;
@@ -19,6 +30,8 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
   onChanged: (c: Connection | null) => Promise<void> | void;
   onSignIn: (c: Connection) => void;
   signingIn: boolean;
+  /** What a sign-in said, at the end of the page. */
+  children?: ReactNode;
 }) {
   const close = useModalClose();
   const ids = useId();
@@ -36,20 +49,35 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { top.current?.scrollIntoView({ block: "start" }); }, []);
 
-  // A change from elsewhere (another tab, the server's sign-in finishing) resets what is shown when nothing was edited here.
-  const shown = JSON.stringify([c.name, c.ais, c.automations, c.boards]);
-  const edited = JSON.stringify([name.trim(), ais, automations, allBoards ? "all" : picked]);
-  const dirty = !busy && edited !== JSON.stringify([c.name, c.ais, c.automations, c.boards === "all" ? "all" : c.boards]);
+  // The connection as last saved: the list the prop comes from may load after a save, or not at all.
+  const [base, setBase] = useState(c);
+  const show = (x: Connection) => {
+    setBase(x);
+    setName(x.name);
+    setAis(x.ais);
+    setAutomations(x.automations);
+    setAllBoards(x.boards === "all");
+    setPicked(x.boards === "all" ? [] : x.boards);
+  };
+  const was = partsOf(base);
+  const now = parts(name.trim(), ais, automations, allBoards ? "all" : picked);
+  const n = now.filter((v, i) => v !== was[i]).length;
+  const dirty = busy || n > 0;
   useFormDirty(dirty);
+  const ask = useDiscardAsk(dirty);
+  const back = () => ask.leave(onBack);
+  // Phone: Back goes to the list. When it asks instead, the page keeps a Back step, so the next Back asks again.
+  useBackEntry(usePhone(), back);
+  // A change from elsewhere (another tab, the server's sign-in finishing) resets what is shown when nothing was edited here.
+  useEffect(() => { if (n > 0) setBase(c); else show(c); }, [JSON.stringify(partsOf(c))]);
+  useEffect(() => { if (n > 0) setSaved(false); }, [n]);
+  // An error is about what was sent: it goes once the page changes.
+  useEffect(() => setErr(null), [JSON.stringify(now)]);
   useEffect(() => {
-    if (dirty) return;
-    setName(c.name);
-    setAis(c.ais);
-    setAutomations(c.automations);
-    setAllBoards(c.boards === "all");
-    setPicked(c.boards === "all" ? [] : c.boards);
-  }, [shown]);
-  useEffect(() => { if (dirty) setSaved(false); }, [dirty]);
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(false), SAVED_SHOW_MS);
+    return () => clearTimeout(t);
+  }, [saved]);
 
   // A connected one's tools load as the user, in the background, so the board keeps the list for runs and scripts
   // (they can't load it themselves). Nothing on the page waits on it, and a failed load changes nothing here.
@@ -62,6 +90,12 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
   const hint = connectionHint(c);
   const again = signInLabel(c);
   const noBoards = !allBoards && picked.length === 0;
+  const blocker = noBoards ? "Pick at least one board" : !name.trim() ? "Give it a name" : null;
+  const note = err ?? (busy ? "" : n > 0 ? blocker ?? unsavedText(n) : saved ? "Saved." : "");
+  const noteTone = err ? " err" : n > 0 ? (blocker ? " why" : " dirty") : saved ? " saved" : "";
+  const footShown = dirty || !!err || saved;
+  const pane = useRef<HTMLDivElement>(null);
+  useKeepFocusVisible(pane, footShown);
 
   const save = async () => {
     setBusy(true);
@@ -72,6 +106,7 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
         ais, automations, boards: allBoards ? "all" : picked,
       });
       setRenaming(false);
+      show(next);
       setSaved(true);
       await onChanged(next);
     } catch (e: any) {
@@ -86,11 +121,11 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
   return (
     <div className="cx-page" ref={top}>
       <div className="auto-phone-bar cx-bar">
-        <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to connections"><ChevronLeftIcon size={20} /></button>
+        <button type="button" className="icon-btn" onClick={back} aria-label="Back to connections"><ChevronLeftIcon size={20} /></button>
         <h3>{c.name}</h3>
         <button type="button" className="icon-btn" onClick={close} aria-label="Close"><CloseIcon /></button>
       </div>
-      <div className="cx-body">
+      <div ref={pane} className="cx-body" {...(busy && { inert: "" })}>
         <div className="cx-status">
           <span className={`badge ${tone}`}>{badge}</span>
           <span className="muted small">{status}{c.url ? ` · ${c.url}` : ""}</span>
@@ -112,14 +147,14 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
             return (
               <label key={id} className={`cx-switch${why ? " off" : ""}`}>
                 <span className="cx-switch-text">{AI_NAMES[id]}{why && <small id={`${ids}-${id}-why`}>{why}</small>}</span>
-                <input type="checkbox" role="switch" className="switch" aria-label={AI_NAMES[id]} aria-describedby={why ? `${ids}-${id}-why` : undefined} checked={ais[id] && !why} disabled={!!why || busy}
+                <input type="checkbox" role="switch" className="switch" aria-label={AI_NAMES[id]} aria-describedby={why ? `${ids}-${id}-why` : undefined} checked={ais[id] && !why} disabled={!!why}
                   onChange={(e) => setAis((a) => ({ ...a, [id]: e.target.checked }))} />
               </label>
             );
           })}
           <label className="cx-switch">
             <span className="cx-switch-text">Automations<small>The board's checks on a timer, without AI</small></span>
-            <input type="checkbox" role="switch" className="switch" aria-label="Automations" checked={automations} disabled={busy} onChange={(e) => setAutomations(e.target.checked)} />
+            <input type="checkbox" role="switch" className="switch" aria-label="Automations" checked={automations} onChange={(e) => setAutomations(e.target.checked)} />
           </label>
         </section>
 
@@ -140,25 +175,27 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
               })}
             </div>
           )}
-          {noBoards && <span className="muted small">Pick at least one board.</span>}
+          {noBoards && !footShown && <span className="muted small">Pick at least one board.</span>}
         </section>
 
         <div className="cx-warn" role="note"><WarnIcon size={14} aria-hidden /> <span>{changeWarning(name.trim() || c.name, ais, c.readOnly)}</span></div>
         {c.usedByNames.length > 0 && <span className="muted small">Used by the automation{c.usedByNames.length === 1 ? "" : "s"} {c.usedByNames.join(", ")}.</span>}
 
-        <FormError>{err}</FormError>
         <div className="cx-foot">
-          <div className="cx-foot-side">
-            {again && <button type="button" className="btn" disabled={signingIn} onClick={() => onSignIn(c)}>{signingIn ? "Starting…" : again}</button>}
-            {c.kind === "mcp" && c.status === "connected" && <button type="button" className="btn" onClick={() => setConfirm("signout")}>Sign out</button>}
-            {!renaming && <button type="button" className="btn" onClick={() => setRenaming(true)}>Rename</button>}
-            <button type="button" className="btn ghost danger" onClick={() => setConfirm("remove")}>Remove</button>
-          </div>
-          <button type="button" className="btn primary" disabled={!dirty || busy || noBoards || !name.trim()} onClick={save}>
-            {busy ? "Saving…" : saved && !dirty ? "Saved" : "Save"}
-          </button>
+          {again && <button type="button" className="btn" disabled={signingIn} onClick={() => onSignIn(c)}>{signingIn ? "Starting…" : again}</button>}
+          {c.kind === "mcp" && c.status === "connected" && <button type="button" className="btn" onClick={() => setConfirm("signout")}>Sign out</button>}
+          {!renaming && <button type="button" className="btn" onClick={() => setRenaming(true)}>Rename</button>}
+          <button type="button" className="btn ghost danger" onClick={() => setConfirm("remove")}>Remove</button>
         </div>
+        {children}
       </div>
+      {footShown && (
+        <div className="bset-foot">
+          <span className={`bset-foot-note${noteTone}`} role="status">{note}</span>
+          <button type="button" className="btn primary" disabled={busy || !n || !!blocker} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+        </div>
+      )}
+      {ask.dialog}
       {confirm === "remove" && (
         <ConfirmDialog title={`Remove ${c.name}?`} confirmLabel="Remove" busyLabel="Removing…" onCancel={() => setConfirm(null)}
           onConfirm={async () => {

@@ -4,7 +4,6 @@ import { openSignIn } from "./passConnect";
 import { AddConnectionForm, ConnectionRow, signInConnection } from "./ConnectionList";
 import { ConnectionPage } from "./ConnectionPage";
 import { claudeOwnLine, ownFor } from "./connectionText";
-import { useBackEntry } from "../../app/backEntry";
 import { canLogin, shortName } from "./claudeSignIn";
 import { PasteRedirect } from "./PasteRedirect";
 
@@ -484,8 +483,6 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   const TABS = ["connections", "teammates"] as const;
   const list = conns?.connections ?? [];
   const open = page ? list.find((c) => c.id === page) ?? null : null;
-  // Phone: Back from a connection's page goes to the list first (the window's own entry closes it after that).
-  useBackEntry(phone && !!open, () => setPage(null));
   const addButton = (
     <button className="btn small primary icon-label" onClick={() => { setAdding(true); setNote(null); }}><PlusIcon size={14} aria-hidden /> Add connection</button>
   );
@@ -495,12 +492,11 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   const content = (
     <>
       {pageOpen && (
-        <>
           <ConnectionPage key={open!.id} c={open!} state={conns!} onBack={() => setPage(null)} onSignIn={connSignIn} signingIn={busy === `conn:${open!.id}`}
-            onChanged={async (c) => { if (!c) setPage(null); await loadConns(); }} />
-          {note && <div className="mcp-msg info cx-page-note">{note}</div>}
-          {err && <FormError className="cx-page-note">{err}</FormError>}
-        </>
+            onChanged={async (c) => { if (!c) setPage(null); await loadConns(); }}>
+            {note && <div className="mcp-msg info">{note}</div>}
+            <FormError>{err}</FormError>
+          </ConnectionPage>
       )}
       {/* Keep drafts and their Modal dirty registrations alive through detail and tab changes.
           React 18 passes inert through as a string attribute. */}
@@ -640,7 +636,8 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   );
   if (onDirty) return (
     <main className="settings-page cx-modal connections-page">
-      {!pageOpen && <h2>Connections</h2>}
+      {/* The top bar names the page on a computer. */}
+      {!pageOpen && <h2 className={phone ? undefined : "sr-only"}>Connections</h2>}
       <PageForms onDirty={onDirty} onClose={onClose}>{content}</PageForms>
     </main>
   );

@@ -26,6 +26,25 @@ export function keepPlace(key: string, place: ChatPlace | null) {
   if (places.size > PLACES) places.delete(places.keys().next().value!);
 }
 
+const AFTER_LOAD = "ckanban.chatPlaces";
+/** The chats on screen: each notes its own place, as it does when it is left. */
+export const openChats = new Set<() => void>();
+
+/** The page loads a new version by itself (app/newVersion.ts): the places go along in this tab. */
+export function keepPlacesForLoad() {
+  for (const note of openChats) note();
+  try { sessionStorage.setItem(AFTER_LOAD, JSON.stringify([...places])); } catch { /* chats open at their end */ }
+}
+
+/** At the start of a page: the places the one before kept, once. */
+export function takePlacesAfterLoad() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(AFTER_LOAD) ?? "[]") as [string, ChatPlace][];
+    sessionStorage.removeItem(AFTER_LOAD);
+    for (const [key, place] of kept) keepPlace(key, place);
+  } catch { /* nothing kept */ }
+}
+
 /** The message at the top of the chat's view. */
 export function topMessage(log: HTMLElement): Pick<ChatPlace, "uuid" | "offset"> | null {
   const top = log.getBoundingClientRect().top;

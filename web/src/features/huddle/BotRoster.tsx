@@ -90,7 +90,7 @@ export function BotRoster({ data, draft, setDraft, children, squad, live, disabl
     </div>
     <div className="br-box">
       <div><div className="br-line"><strong>Who joins</strong><span className="chip" aria-live="polite">{sessions(draft)}</span></div>
-        <small>Each role lasts for this huddle only.</small></div>
+        <small>{squad ? "These roles are saved in the squad." : "Each role lasts for this huddle only."}</small></div>
       {!rows.length && <div>Choose a role to add a seat.</div>}
       {rows.map((r, i) => {
         const b = bots.find(x => x.botId === r.botId);

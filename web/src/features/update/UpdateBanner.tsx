@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CloseIcon } from "../../components/icons";
+import { askedUpdate } from "../../app/newVersion";
 import { toast } from "../../components/toast";
 import { api, onReconnect, safeHref } from "../../lib/api";
 import type { RestartState, UpdateInstall, VersionInfo } from "../../lib/api/types/disk";
@@ -58,6 +59,8 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, phone, hi
       try { localStorage.setItem(SEEN, just.at); } catch {}
     }
   }, [view?.kind, just]);
+  // Pressed here: this page loads the new version at once, not at its next quiet moment.
+  useEffect(() => { if (startedHere || restartAsked) askedUpdate(!!view && !["failed", "upToDate", "done"].includes(view.kind)); }, [startedHere, restartAsked, view?.kind]);
   if (hidden) return null;
   if (!view) {
     const wait = phone ? restartPill(restart) : null;

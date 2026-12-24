@@ -781,7 +781,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       <div className="details-upper">
         {!phone && !editing && <div className="details-intro">
           <div className="ts-title">
-            <textarea rows={1} ref={titleRef} className="title-input" {...titleProps} />
+            <textarea rows={1} ref={titleRef} className="title-input" data-saved={ticket.title} {...titleProps} />
           </div>
           <div className="details-tags-top">{tagEditor}</div>
           {detailsShown && <StatusPill details ticket={ticket} paused={resume} onPick={setStatus} />}

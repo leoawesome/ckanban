@@ -447,9 +447,9 @@ for (const start of [false, true]) for (const override of [false, true]) {
     const title = document.querySelector<HTMLInputElement>("#new-ticket-title")!;
     expect(title?.required).toBe(true);
     expect(note.hasAttribute("aria-required")).toBe(false);
-    await type(note, "Line one\n\nLine two");
     await type(title, "   ");
     expect(button(/^Save for later/).disabled).toBe(true);
+    await type(note, "Line one\n\nLine two");
     title.focus();
     await type(title, " Test ");
     title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

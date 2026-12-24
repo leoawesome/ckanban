@@ -414,3 +414,39 @@ fn a_board_uses_claude_when_a_teammate_runs_on_it() -> io::Result<()> {
     assert!(team.uses_claude("red"), "hidden");
     Ok(())
 }
+
+/// The board's folder check saves each old board's `profile.json` right at the start, while the setup copies them.
+#[test]
+fn setup_tries_again_while_boards_are_saved() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let file = |i: usize| root.join(format!("profiles/b{i}/profile.json"));
+    for i in 0..20 {
+        save(&file(i), &json!({"slug":format!("b{i}")}))?;
+    }
+    save(&root.join(PRESETS), &json!([{"name":"fox","aiOf":"claude","provider":"claude"}]))?;
+    let (busy, wait) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let start = std::time::Instant::now();
+            let mut n = 0;
+            while start.elapsed() < std::time::Duration::from_millis(300) {
+                for i in 0..20 {
+                    save(&file(i), &json!({"slug":format!("b{i}"),"n":n})).unwrap();
+                }
+                n += 1;
+                let _ = busy.send(());
+            }
+        });
+        wait.recv().unwrap();
+        Store::new(root).initialize()
+    })?;
+    let list = Store::new(root).list(Some("b0"))?;
+    assert_eq!((list.upgraded, list.bots.len()), (true, 1));
+    // The copy kept for the way back is the boards' last state.
+    for i in 0..20 {
+        assert_eq!(fs::read(Store::new(root).path().join(format!("backup/profiles/b{i}/profile.json")))?, fs::read(file(i))?);
+    }
+    assert!(!fs::read_dir(root)?.any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".bots-pending-")));
+    Ok(())
+}

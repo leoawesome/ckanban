@@ -3,7 +3,7 @@ import { api, type Profile, type Snippet } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { AtIcon, ChevronRightIcon, PlusIcon } from "../../components/icons";
 import { PhoneBar } from "../schedules/AutomationsDialog";
-import { EmptyState, FormError, LoadState } from "../../components/formParts";
+import { EmptyState, FormError, LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { useBackEntry } from "../../app/backEntry";
 import { usePhone } from "../../hooks/usePhone";
@@ -53,6 +53,8 @@ function SnippetEditor({ profile, onClose }: Props) {
 
   const dirty = draft.name !== saved.name || draft.scope !== saved.scope || draft.text !== saved.text;
   const ask = useDiscardAsk(dirty);
+  const flash = useSavedFlash();
+  const savedNote = <SavedNote shown={flash.shown && !dirty} />;
 
   const load = (s: Snippet | null) => {
     editor.current++;
@@ -112,6 +114,7 @@ function SnippetEditor({ profile, onClose }: Props) {
       setSaved({ name: s.name, scope: s.scope, text: s.text });
       // Accept normalization only for fields that still match this submission.
       setDraft(now => reconcile(now, draft, s));
+      flash.flash();
     } catch (e: any) {
       if (owner === editor.current) setErr(e.message);
     } finally {
@@ -169,7 +172,7 @@ function SnippetEditor({ profile, onClose }: Props) {
                   if (!e.repeat) save();
                 } else if (e.repeat && !(e.target instanceof HTMLTextAreaElement)) e.preventDefault();
               }}>
-              {phone && <PhoneBar title={title} onBack={back} />}
+              {phone && <PhoneBar title={title} onBack={back}>{savedNote}</PhoneBar>}
               <div className="auto-scroll">
                 {!phone && empty && sel === "new" && !dirty && (
                   <div className="snippet-hint muted small">
@@ -205,6 +208,7 @@ function SnippetEditor({ profile, onClose }: Props) {
                   <button type="button" className="btn" onClick={phone ? back : () => pick(snippets[0] ?? null)}>Close draft</button>
                 ) : <>
                   <span className={`auto-foot-note${dirty && blocker && !busy ? " why" : " idle"}`} role="status">{dirty && !busy ? blocker : null}</span>
+                  {!phone && savedNote}
                   {!phone && current && <button type="button" className="btn ghost danger" onClick={() => setConfirm(current)}>Delete</button>}
                   {phone && current && !dirty && <button type="button" className="btn ghost danger" onClick={() => setConfirm(current)}>Delete</button>}
                   {dirty && <button type="button" className="btn ghost" onClick={() => { setDraft(saved); setErr(null); }}>Revert</button>}

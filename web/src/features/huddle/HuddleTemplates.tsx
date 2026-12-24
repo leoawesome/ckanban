@@ -7,13 +7,22 @@ import { aboutPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useSquadSave } from "../team/SquadCard";
 import { resetTitle, usageText } from "../team/teamText";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
+import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { PlusIcon } from "../../components/icons";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace, FaceStack } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 
 type Draft = { name: string; label: string; description: string; rounds: string; budget: string; report: string; hostRules: string; roster: RosterDraft };
+
+/** What Delete or Reset of a squad does, and where. */
+const removeSquadText = (t: HuddleTemplate): string => {
+  const where = t.source === "global" ? "on all boards" : "on this board";
+  if (!t.base) return `The squad goes away ${where}. This can't be undone.`;
+  return `Your version goes away ${where}, and the ${t.base === "builtin" ? "built-in" : "all-boards"} version comes back. This can't be undone.`;
+};
 
 /** Enter in these inputs must not submit anything around them. */
 const noSubmit = (e: KeyboardEvent) => {
@@ -70,7 +79,10 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   const start = (e: Editing) => { opening.current = e.draft; setEditing(e); };
   const dirty = !!editing && JSON.stringify(editing.draft) !== JSON.stringify(opening.current);
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [onDirty, dirty]);
+  const ask = useDiscardAsk(dirty);
   const [opened, setOpened] = useState<string | null>(null);
+  /** The squad whose Delete or Reset waits for a yes. */
+  const [removing, setRemoving] = useState<string | null>(null);
   const saved = useSavedAvatars();
   const rate = usePlanRate();
   const [busy, setBusy] = useState(false);
@@ -108,16 +120,11 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   };
 
   const remove = async (t: HuddleTemplate) => {
-    setBusy(true);
     onError(null);
-    try {
-      await api.deleteHuddleTemplate(slug, t.name, t.source === "global" ? "global" : "board");
-      onChanged();
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    await api.deleteHuddleTemplate(slug, t.name, t.source === "global" ? "global" : "board");
+    setRemoving(null);
+    setOpened(null);
+    onChanged();
   };
 
   if (editing) {
@@ -179,13 +186,14 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
         </div>
         <div className="form-actions">
           <div className="spacer" />
-          <button type="button" className="btn ghost small" onClick={() => { setEditing(null); onError(null); }}>Cancel</button>
+          <button type="button" className="btn ghost small" onClick={() => ask.leave(() => { setEditing(null); onError(null); })}>Cancel</button>
           <button type="button" className="btn primary small" onClick={save}
             disabled={working || !draft.name.trim() || !!draftError(draft.roster) || !!rosterProblem(draft.roster, data)}>
             {working ? "Saving…" : isNew ? "Save squad" : "Save changes"}
           </button>
         </div>
         {cardSave.confirm}
+        {ask.dialog}
       </div>
     );
   }
@@ -223,10 +231,16 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           <div className="tp-foot">
             <button type="button" className="btn primary" onClick={() => { setOpened(null); onStart(open.name); }} disabled={busy}>Start a meeting…</button>
             <button type="button" className="btn" onClick={() => { setOpened(null); edit(open); }} disabled={busy}>{open.source !== "builtin" ? "Edit" : "Copy to change"}</button>
-            {open.source !== "builtin" && open.base && <button type="button" className="btn ghost" onClick={() => { setOpened(null); void remove(open); }} disabled={busy} title={resetTitle(open)}>Reset</button>}
-            {open.source !== "builtin" && !open.base && <button type="button" className="btn ghost danger-text" onClick={() => { setOpened(null); void remove(open); }} disabled={busy}>Delete</button>}
+            {open.source !== "builtin" && open.base && <button type="button" className="btn ghost" onClick={() => setRemoving(open.name)} disabled={busy} title={resetTitle(open)}>Reset</button>}
+            {open.source !== "builtin" && !open.base && <button type="button" className="btn ghost danger-text" onClick={() => setRemoving(open.name)} disabled={busy}>Delete</button>}
           </div>
         </Modal>
+      )}
+      {open && removing === open.name && (
+        <ConfirmDialog title={`${open.base ? "Reset" : "Delete"} ${open.label}?`} confirmLabel={open.base ? "Reset" : "Delete"} busyLabel={open.base ? "Resetting…" : "Deleting…"}
+          onCancel={() => setRemoving(null)} onConfirm={() => remove(open)}>
+          <p>{removeSquadText(open)}</p>
+        </ConfirmDialog>
       )}
     </div>
   );

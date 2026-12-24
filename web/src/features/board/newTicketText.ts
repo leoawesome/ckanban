@@ -30,12 +30,61 @@ const SHARED_FROM = "Shared from another app:";
 /** That quote. Empty lines inside it don't end it. */
 const SHARED = new RegExp(`^[ \\t]*${SHARED_FROM}[ \\t\\r]*(?:(?:\\n[ \\t\\r]*)+>[^\\n]*)*`, "gm");
 
+/** What the user wrote: without what is attached and what another app shared. */
+const ownText = (body: string) => body.replace(SHARED, "").replace(ATTACHED, "").trim();
+
 /** The user's own words beside the link, what is attached and what another app shared: the teammate then does what they
  *  say instead of waiting for a pick. The server decides it the same way (`says_more` in tickets/from_link.rs). */
-export const ownWords = (body: string, url = "") => !!body.replace(SHARED, "").replace(ATTACHED, "").replaceAll(url || "\0", "").trim();
+export const ownWords = (body: string, url = "") => !!ownText(body).replaceAll(url || "\0", "").trim();
 
 /** No title, but a picture in the description (also while it uploads): how many, 0 for any other ticket. */
 export const picturesOnly = (title: string, body: string) => (title.trim() ? 0 : draftPhotos(body).length);
+
+/** A link ticket: the title is only a link, or there is none and the user wrote only a link in the description. */
+export function linkTicket(title: string, body: string): { url: string; name: string; body: string } | null {
+  const typed = linkOnly(title);
+  if (typed) return { ...typed, body: linkBody(typed.url, body) };
+  const link = !title.trim() && !picturesOnly(title, body) && linkOnly(ownText(body));
+  return link ? { ...link, body } : null;
+}
+
+/** Longest title made from a description, in letters as a reader counts them. */
+const FIRST_WORDS = 60;
+const LETTER = /[\p{L}\p{N}]/u;
+const LINK = /https?:\/\/[!-~]+/gi;
+
+/** A line of the description as plain words: no Markdown signs, a link by its name. */
+const plainLine = (line: string) => line
+  .replace(/^\s*(?:(?:[-*+#]+|\d{1,2}[.)]|\[[ x]\])(?:\s+|$)|>\s*)+/i, "")
+  .replace(/!?\[([^\]]*)\]\([^()]*\)/g, "$1")
+  .replace(LINK, (found) => {
+    const url = found.replace(/[)\]>.,;:!?'"*`]+$/, "");
+    return (linkOnly(url)?.name ?? url) + found.slice(url.length);
+  })
+  .replace(/(\*{1,3})(?=\S)(.*?\S)\1/g, "$2").replaceAll("`", "").replace(/\s+/g, " ").trim();
+
+/** At most FIRST_WORDS letters, cut between words. Chinese has no spaces: there the browser says where a word ends. */
+function cutAtWord(text: string): string {
+  const letters = Array.from(new Intl.Segmenter().segment(text), (s) => s.segment);
+  if (letters.length <= FIRST_WORDS) return text;
+  const room = letters.slice(0, FIRST_WORDS).join("");
+  const space = text[room.length] === " " ? room.length : room.lastIndexOf(" ");
+  if (space > room.length / 2) return room.slice(0, space);
+  let end = 0;
+  for (const word of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+    if (word.index > room.length) break;
+    end = word.index;
+  }
+  return room.slice(0, end || room.length);
+}
+
+/** The title of a ticket the user gave none: the first line of their own words, "" when there are none. */
+export function firstWords(body: string): string {
+  const lines = ownText(body).split("\n").filter((line) => !/^\s*(?:```|~~~)/.test(line));
+  const line = lines.find((l) => LETTER.test(l.replace(LINK, ""))) ?? lines.find((l) => LETTER.test(l)) ?? "";
+  // A very long line: only its start matters.
+  return cutAtWord(plainLine(line.slice(0, 5000))).replace(/[\s,;:，；：、(（]+$/, "");
+}
 
 export interface TicketFields { title: string; body: string }
 

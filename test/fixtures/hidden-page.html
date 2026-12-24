@@ -1,7 +1,10 @@
 <!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hidden trial</title>
-<style>body{margin:0;font:16px sans-serif}li{height:200px}#end{height:10px}#box{width:120px;height:44px}</style>
+<style>
+/* A Mac with a mouse (GitHub's, too) always shows scrollbars, which take 15px off the width the tests look at. */
+html{scrollbar-width:none}
+body{margin:0;font:16px sans-serif}li{height:200px}#end{height:10px}#box{width:120px;height:44px}</style>
 <button id="box">Tap me</button><input id="field">
 <ul id="list"></ul><div id="end"></div>
 <script>

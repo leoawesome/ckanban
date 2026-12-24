@@ -7,7 +7,7 @@ import {
 } from "../../components/icons";
 import { useBackEntry } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
-import { toast } from "../../components/toast";
+import { tapFailed } from "../../components/tapFailed";
 
 type Dir = FileEntry[] | "loading" | { error: string };
 
@@ -287,7 +287,7 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
               {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
             </button>
             <button className="icon-btn tiny" aria-label="Open in default app" title="Open in its default app"
-              onClick={() => api.openFile(slug, selected, ticket).catch((e) => toast(`Couldn't open it: ${e.message}`, { tone: "error" }))}>
+              onClick={() => api.openFile(slug, selected, ticket).catch((e) => tapFailed(e, "open", selected))}>
               <ExternalIcon size={12} />
             </button>
           </div>

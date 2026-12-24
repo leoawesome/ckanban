@@ -260,3 +260,19 @@ for (const edited of [true, false]) {
     expect(writes.map(w => w.target)).toEqual(["PATCH /api/snippets/red"]);
   });
 }
+
+test("a saved snippet says Saved once the board has it, not while it saves or when it fails", async () => {
+  const { writes, accept } = await open("note");
+  const shown = () => document.querySelector(".saved-note")?.textContent;
+  expect(shown()).toBe("");
+  type("first");
+  click("Save");
+  expect(shown()).toBe("");
+  await accept();
+  expect(shown()).toBe("✓ Saved");
+  type("second");
+  expect(shown()).toBe("");
+  click("Save");
+  await act(async () => writes.at(-1)!.finish(Response.json({ error: "no" }, { status: 500 })));
+  expect(shown()).toBe("");
+});

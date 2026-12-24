@@ -103,6 +103,14 @@ test("after a reload the next New ticket has the words and says so; it doesn't o
   expect(words()).toEqual(["Bread", "Three loaves"]);
 });
 
+test("words kept without a title come back without one, and can be saved", async () => {
+  await write("");
+  await reload();
+  await open();
+  expect(words()).toEqual(["", "Three loaves"]);
+  expect(button("Save for later").disabled).toBe(false);
+});
+
 test("a phone that ends the page out of sight, without a word, keeps them too", async () => {
   await write();
   await reload("killed");

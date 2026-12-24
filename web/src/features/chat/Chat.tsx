@@ -73,7 +73,7 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
 import { placeSendCards, useCardAsk } from "./sendCards";
-import { type ChatPlace, keepPlace, newSince, placeOf, topMessage } from "./chatPlace";
+import { type ChatPlace, keepPlace, newSince, openChats, placeOf, topMessage } from "./chatPlace";
 import { ideaGroups } from "../ideas/ideasText";
 import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
@@ -559,12 +559,17 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
   useLayoutEffect(() => {
     const key = `${slug}/${ticket.id}`;
-    return () => {
+    const note = () => {
       const el = scroller.current;
       // Not opened yet, or still on its way back: the place kept before stays.
       if (!el || landedOn.current !== ticket.id || backTo.current) return;
       const top = stickToBottom.current ? null : topMessage(el);
       keepPlace(key, top && { ...top, start: pageStart.current, last: entriesRef.current.at(-1)?.uuid });
+    };
+    openChats.add(note);
+    return () => {
+      openChats.delete(note);
+      note();
     };
   }, [slug, ticket.id]);
   useLayoutEffect(() => {

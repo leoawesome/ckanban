@@ -22,7 +22,7 @@ import { refused } from "../../lib/refused";
 import { useSettled, type SharedForm } from "./useShareIn";
 import { afterBackSteps } from "../../app/backEntry";
 import { orderBoards } from "../../lib/boardOrder";
-import { linkBody, linkOnly, picturesOnly, ticketBody, ownWords } from "./newTicketText";
+import { firstWords, linkTicket, picturesOnly, ticketBody, ownWords } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
 import { KeyHint } from "../../components/KeyHint";
@@ -141,9 +141,13 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   // Its button is gone: on to the title (after a confirm gave the focus back).
   const wasKept = useRef(!!kept);
   useEffect(() => { if (wasKept.current && !kept) titleRef.current?.focus(); }, [kept]);
-  const title = subject.trim();
-  const link = linkOnly(subject);
+  const link = linkTicket(subject, body);
   const pictures = picturesOnly(subject, body);
+  // Without a title the first words of the description are sent as one; the field stays empty.
+  const named = !subject.trim() && !link && !pictures ? firstWords(body) : "";
+  const title = subject.trim() || named;
+  /** The one rule for the field, the buttons and the keys. */
+  const needsTitle = !title && !link && !pictures;
   // The teammate reads it first: what the ticket is and how it starts aren't the user's to say yet.
   const reads = !!link || !!pictures;
   // Unless the description says what they want: that is the go-ahead.
@@ -202,7 +206,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
     if (!boardLocked) onBoard?.(to, { title: subject, body: note, files, mode, lost, shared: { pictures: [], left: images.leftOut() } });
   };
   useEffect(() => () => { takeTo.current = () => {}; }, []);
-  const disabled = busy || !settled || !picked || (!title && !pictures) || images.uploading;
+  const disabled = busy || !settled || !picked || needsTitle || images.uploading;
   const submit = (status: Status) => {
     if (disabled) return;
     const form = formNow.current();
@@ -216,7 +220,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
     const sending: Unsent = { id: before?.id ?? crypto.randomUUID(), profile: slug, form, sent: changed ? "" : words, status, since: before?.since ?? now, at: now, busy: true, ...here() };
     setMade(null);
     const create = (signal: AbortSignal) => onCreate({
-      ...(link ? { title: link.name, body: linkBody(link.url, body), mode: "interview" as const, fromLink: link.url }
+      ...(link ? { title: link.name, body: link.body, mode: "interview" as const, fromLink: link.url }
         : pictures ? { title: "", body, mode: "interview" as const, fromPicture: true as const } : { title, body, mode }),
       status,
       ...(model ? { model } : {}),
@@ -277,7 +281,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
           </fieldset>
         )}
         <label>Title, link or picture
-          <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared", lost && "new-ticket-lost"].filter(Boolean).join(" ") || undefined} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
+          <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared", lost && "new-ticket-lost"].filter(Boolean).join(" ") || undefined} required={needsTitle} autoFocus readOnly={busy} placeholder={named ? "Empty: your first words become the title" : "What needs doing?"}
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
             onPaste={(e) => {
               // A picture pasted here goes where pictures live. Text copied together with one (a table cell) stays text.

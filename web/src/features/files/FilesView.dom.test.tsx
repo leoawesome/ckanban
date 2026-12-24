@@ -195,3 +195,17 @@ test("an empty folder says so in one line, on a phone too, and has nothing to fi
     if (!narrow) act(() => root.unmount());
   }
 });
+
+test("opening a file on the computer without a connection says so, also while the strip holds back other errors", async () => {
+  const { Toaster } = await import("../../components/toast");
+  const { boardDown } = await import("../../lib/boardDown");
+  const { NO_ANSWER } = await import("../../lib/boardDown");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement("div", null, createElement(FilesView, { slug: "sample", narrow: true, refreshSignal: 0 }), createElement(Toaster))));
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-path="Approved.txt"]')!.click(); });
+  boardDown.suspect();
+  openFile.mockImplementationOnce(async () => { throw new Error(NO_ANSWER); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Open in default app"]')!.click(); });
+  expect([...document.querySelectorAll(".toast.error .toast-text")].map((t) => t.textContent)).toEqual(["Couldn't open Approved.txt: the board isn't answering."]);
+  boardDown.answered();
+});

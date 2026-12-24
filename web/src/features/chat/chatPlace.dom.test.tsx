@@ -168,3 +168,22 @@ test("his own scroll right after coming back is never undone", async () => {
   await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
   expect(log().scrollTop).toBe(450);
 });
+
+test("the page loads a new version by itself: the open chat's place goes along, once", async () => {
+  entries = talk(20);
+  await show("t_load");
+  await scrollTo(1050);
+  const { keepPlacesForLoad, keepPlace, takePlacesAfterLoad } = await import("./chatPlace");
+  keepPlacesForLoad();
+  leave();
+  // The new page starts without what this one remembered.
+  keepPlace("board/t_load", null);
+  takePlacesAfterLoad();
+  await show("t_load");
+  expect(log().scrollTop).toBe(1050);
+  leave();
+  keepPlace("board/t_load", null);
+  takePlacesAfterLoad();
+  await show("t_load");
+  expect(log().scrollTop).toBe(END(20));
+});

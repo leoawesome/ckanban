@@ -75,3 +75,74 @@ test("each switch is named after its AI, and the automations one too", async () 
   const names = [...host.querySelectorAll<HTMLInputElement>("input[role=switch]")].map((i) => i.getAttribute("aria-label"));
   expect(names).toEqual(["Claude", "Codex", "Gemini", "Grok", "Automations"]);
 });
+
+/** Answers the page's PATCH; everything else as an empty list. */
+let sent: unknown[] = [];
+const saves = (reply: (body: Record<string, unknown>) => Response) => {
+  sent = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return Response.json([]);
+    sent.push(JSON.parse(String(init.body)));
+    return reply(sent.at(-1) as Record<string, unknown>);
+  }) as unknown as typeof fetch;
+};
+const foot = () => document.querySelector(".cx-page .bset-foot");
+const note = () => document.querySelector(".cx-page .bset-foot-note")?.textContent;
+const saveButton = () => foot()!.querySelector<HTMLButtonElement>("button.primary")!;
+const flip = (name: string) => act(async () => { document.querySelector<HTMLInputElement>(`[aria-label="${name}"]`)!.click(); });
+
+test("no Save bar until something changed; it counts the changes and goes when they are taken back", async () => {
+  await render(conn());
+  expect(!!foot()).toBe(false);
+  await flip("Codex");
+  await flip("Automations");
+  expect([note(), saveButton().textContent, saveButton().disabled]).toEqual(["2 unsaved changes", "Save", false]);
+  await flip("Codex");
+  await flip("Automations");
+  expect(!!foot()).toBe(false);
+});
+
+test("a switch saves nothing by itself; Save sends it, the bar says Saved for a moment and goes", async () => {
+  saves((body) => Response.json({ ...conn(), ...body }));
+  await render(conn());
+  await flip("Codex");
+  expect(sent).toEqual([]);
+  await act(async () => saveButton().click());
+  expect(sent).toEqual([{ ais: { claude: true, codex: false, gemini: true, grok: true }, automations: true, boards: "all" }]);
+  expect(note()).toBe("Saved.");
+  await act(async () => { await new Promise((r) => setTimeout(r, 4200)); });
+  expect(!!foot()).toBe(false);
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Codex"]')!.checked).toBe(false);
+}, 10_000);
+
+test("an error keeps the bar, the reason and the change; the next change clears the reason", async () => {
+  saves(() => Response.json({ error: "The disk is full" }, { status: 500 }));
+  await render(conn());
+  await flip("Codex");
+  await act(async () => saveButton().click());
+  expect(note()).toContain("The disk is full");
+  expect(saveButton().disabled).toBe(false);
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Codex"]')!.checked).toBe(false);
+  await flip("Grok");
+  expect(note()).toBe("2 unsaved changes");
+});
+
+test("while it saves the bar stays and the page can't be changed", async () => {
+  const wait = Promise.withResolvers<Response>();
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => (init?.method === "PATCH" ? wait.promise : Response.json([]))) as unknown as typeof fetch;
+  await render(conn());
+  await flip("Codex");
+  await act(async () => saveButton().click());
+  expect([saveButton().textContent, saveButton().disabled, document.querySelector(".cx-body")!.hasAttribute("inert")]).toEqual(["Saving…", true, true]);
+  await act(async () => wait.resolve(Response.json(conn({ ais: { claude: true, codex: false, gemini: true, grok: true } }))));
+  expect(note()).toBe("Saved.");
+});
+
+test("no board picked: the reason stands beside a Save that is off, once", async () => {
+  const host = await render(conn());
+  await act(async () => host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1].click());
+  expect([note(), saveButton().disabled]).toEqual(["Pick at least one board", true]);
+  expect(host.textContent!.match(/Pick at least one board/g)).toHaveLength(1);
+  await act(async () => host.querySelector<HTMLButtonElement>(".cx-chip")!.click());
+  expect([note(), saveButton().disabled]).toEqual(["1 unsaved change", false]);
+});
