@@ -209,6 +209,25 @@ describe("tickets group", () => {
     expect((await user.call("create_ticket", { title: "" })).text).toBe("title is required");
   });
 
+  test("create_ticket refused for a missing design says that no ticket was created", async () => {
+    const title = "New screen for refunds";
+    const refused = await user.call("create_ticket", { title, body: "## Target design\nUser skipped mockups. Agreed design: tbd.", status: "ready" });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("No ticket was created: the user skipped mockups");
+    expect(refused.text).not.toContain("Still in Planning");
+    expect((await user.call("list_tickets", { query: title })).text).not.toContain("t_2");
+
+    // A ticket that is there keeps the old words, and the design counts in the middle of a line.
+    const id = await newTicket(title, { status: "backlog", body: "Screen changes: yes" });
+    const moved = await user.call("move_ticket", { id, status: "ready" });
+    expect(moved.isError).toBe(true);
+    expect(moved.text).toContain("Still in Planning: ");
+    const made = await user.call("create_ticket", {
+      title, status: "ready", mode: "auto", body: "## Target design\nLeo decided. User skipped mockups. Agreed design: the list keeps its look.\n\n## Scope\nScreen changes: yes",
+    });
+    expect(made.isError).toBe(false);
+  });
+
   test("update_ticket sets model and effort for the user's own AI, not from a run that ended", async () => {
     const id = await newTicket("Model pick");
     expect((await user.call("update_ticket", { id, model: "sonnet", effort: "low" })).isError).toBe(false);

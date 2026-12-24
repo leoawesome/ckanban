@@ -96,7 +96,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onLeaveTracking, onWidth, onDirty, top }: {
+export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onLeaveTracking, onWidth, onDirty, top, onWrite }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -119,6 +119,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
   top?: number;
   beside?: { right: number; top: number } | null;
+  /** Opened with Reply or Answer: the chat puts the cursor in its message box if it can, and calls this once. */
+  onWrite?: () => void;
   /** Show this tab (e.g. a card's huddle badge); `n` changes for each new request. */
   tabRequest?: { tab: "huddle"; n: number; huddleId?: string } | null;
   /** The Team page's Start huddle: fill this roster in on the Huddle tab; `n` changes for each new request. */
@@ -178,6 +180,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     // A card badge or Start huddle shows the current round; a dock row its own.
     setHuddlePick(tabRequest.huddleId ?? null);
   }, [tabRequest?.n]);
+  // Reply on the card of the ticket that is open already, on another tab.
+  useEffect(() => {
+    if (onWrite) setTab("chat");
+  }, [!!onWrite]);
   // A ⌘K chat search hit in this ticket's chat (or one of its tasks'): the Chat tab, where the chat takes the jump.
   const jump = useChatJump();
   useEffect(() => {
@@ -542,7 +548,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     setProposalPending(!!card?.apply);
     setCardOffersStart(!!card?.offersStart);
   }, []);
-  const { goTo } = useGoTo({ goal, openTab, panelRef, slug, tabs, ticket, whereShown });
+  const { goTo } = useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, whereShown });
   const goalOnScreen = useGoalOnScreen(panelRef, goal?.targets ?? null);
   // Every task of a main ticket's plan is done: no Start work; the board moves it to Review, where Mark done shows.
   const finished = runsTasks(ticket) && plan.finished;
@@ -719,11 +725,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       <button className="icon-btn" aria-label="Dismiss" onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
     </div>}
   </>;
-  const { choices, dialog } = useRunChoices(profile, ticket, locked, onError);
+  const { choices, dialog } = useRunChoices(profile, ticket, onError);
   const meetingOpen = !!huddle && !huddle.cancelledAt && huddle.status !== "closed"
     && (!ticket.desk?.meeting || ticket.desk.meeting.id === huddle.id);
   const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} live={!!(ticket.terminalOpen || linked?.live)}
-    runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
+    runSettings={{ value: settings.effective.text, carryLocked: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
     tracking={ticket.tool ? undefined : () => onTrack(!ticket.tracking?.on)}
     onBranch={() => setConfirmBranch(true)} canBranch={ai.capabilities.branch}
@@ -735,7 +741,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     onDelete={() => setConfirmDelete(true)} />;
   const footer = <>
     <div className="ticket-overrides">
-      {choices.filter(c => c.explicit).map(c => <button type="button" className="ts-row" key={c.label} disabled={locked} onClick={c.show}>
+      {choices.filter(c => c.explicit).map(c => <button type="button" className="ts-row" key={c.label} onClick={c.show}>
         <span>{c.label}</span><span className="ts-row-value">{c.value}</span>
       </button>)}
     </div>
@@ -1194,7 +1200,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 inDrawer
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
                 huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
-                onOpenOutput={openOutput} formRequest={formRequest} onFormCount={onFormCount} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} />
+                onOpenOutput={openOutput} formRequest={formRequest} onFormCount={onFormCount} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} onWrite={onWrite} />
               </>
             )}
           </div>

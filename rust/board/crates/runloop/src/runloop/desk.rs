@@ -126,13 +126,23 @@ fn act(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, what: &
 
 /// The picker sends the opening ticket revision, never a conversation id. Older callers
 /// still get the request-time check. Both save paths recheck under the start lock.
-pub(super) fn check_opening(t: &Tk, seat: &Seat, expected: Option<&Value>) -> Result<(), RunError> {
-    if let Some(expected) = expected && *expected != json!({
+/// `working`: the ticket's run writes its file all the time and may name its chat, so only who sits there and the
+/// settings must still be what the page showed.
+pub(super) fn check_opening(t: &Tk, seat: &Seat, expected: Option<&Value>, working: bool) -> Result<(), RunError> {
+    let seen = |v: &Value| {
+        let mut v = v.clone();
+        if working && let Some(o) = v.as_object_mut() {
+            o.shift_remove("updatedAt");
+            o.shift_remove("sessionRevision");
+        }
+        v
+    };
+    if let Some(expected) = expected && seen(expected) != seen(&json!({
         "updatedAt": t.get("updatedAt"), "who": seat.who, "ai": seat.ai,
         "model": seat.model, "effort": seat.effort,
         "ultracode": t.get("ultracode").filter(|_| t.s("provider").is_none_or(|p| p == seat.ai)),
         "sessionRevision": t.s("sessionId").map(|id| crate::chat::sha256::hex(id.as_bytes())),
-    }) {
+    })) {
         return Err(RunError::conflict("This ticket changed. Close settings and reopen them to see the latest choices."));
     }
     Ok(())
@@ -148,21 +158,21 @@ impl RunLoop {
     fn save_settings(&self, slug: &str, t: &Tk, b: &Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
         let err = |e: RunError| (e.status, e.message);
         let id = t.id.as_str();
-        if self.is_running(slug, id) {
-            return Err((409, "Pause this ticket before changing settings.".into()));
-        }
         let name = b.get("who").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| bad("Choose a teammate."))?;
         if !b.contains_key("model") || !b.contains_key("effort") {
             return Err(bad("Send model and effort, or null for each default."));
         }
         let old = self.seat_of(slug, t);
         let expected = b.get("expected");
-        check_opening(t, &old, expected).map_err(err)?;
+        check_opening(t, &old, expected, self.is_running(slug, id)).map_err(err)?;
         let keep = name == old.who && self.who(slug).is_some_and(|w| w.personal && w.get(name).is_some_and(|r| r.contains_key("botId")));
         let chosen = if keep { old.clone() } else { self.seat(slug, name).map_err(err)? };
         let mut seat = chosen.clone();
         crate::tickets::routes::check_model_effort(b, seat.ai)?;
         let change = old.who != seat.who || old.ai != seat.ai;
+        if change && self.is_running(slug, id) {
+            return Err((409, format!("{} is working on this ticket right now: stop it first, then switch to {}. Another teammate starts a new chat from a summary of the finished work.", self.mention(slug, &old.who), self.mention(slug, &seat.who))));
+        }
         let look = self.look();
         if change && let Some(blocked) = self.seat_blocked(slug, &seat, &look, Some(t)) {
             return Err((409, blocked.why));
@@ -212,8 +222,16 @@ impl RunLoop {
         // Changing just model and effort keeps the conversation and pending summary.
         let _g = self.decide.lock();
         let now = self.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
-        check_opening(&now, &self.seat_of(slug, &now), expected).map_err(err)?;
-        if self.is_running(slug, id) || now.json != t.json {
+        let working = self.is_running(slug, id);
+        let sits = self.seat_of(slug, &now);
+        check_opening(&now, &sits, expected, working).map_err(err)?;
+        // The reply in progress keeps the settings it started with; its own writes to the ticket don't matter here.
+        let moved = if working {
+            sits.who != old.who || sits.ai != old.ai || ["model", "effort", "ultracode"].iter().any(|k| now.get(k) != t.get(k))
+        } else {
+            now.json != t.json
+        };
+        if moved {
             return Err((409, "The ticket changed. Reload it before saving.".into()));
         }
         let mut patch = obj(json!({ "provider": seat.ai, "model": seat.model, "effort": seat.effort, "modelGone": null }));
@@ -222,7 +240,7 @@ impl RunLoop {
         } else {
             keep_legacy_ultracode(t, old.ai, seat.ai, &mut patch);
         }
-        if t.s("outcome") == Some("limit") {
+        if !working && t.s("outcome") == Some("limit") {
             patch.extend(obj(json!({ "outcome": "stopped", "error": null, "limit": null })));
         }
         self.patch(slug, id, patch).map_err(err)

@@ -8,7 +8,7 @@ for running tickets with Restart now (`POST /api/restart/now`), Restarting, "You
 
 When that banner has nothing to say, its place shows `AiUpdateBanner.tsx`: newer versions of the AI tools (Claude Code,
 Codex, Gemini, Grok) with Update (`POST /api/ai-tools/:id/update`), then the update's progress and its new models. Its
-words are in `aiUpdateText.ts`; the × hides one version of one AI in this browser. State comes from `useAiTools`, kept
+words are in `aiUpdateText.ts` (on a phone a new version is one short row); the × hides one version of one AI in this browser. State comes from `useAiTools`, kept
 current by the `ai-tools.updated` event.
 
 `RestartNote.tsx` says once that a restart waits: a pill in the header on a computer, a one-line strip on a phone (drawn by

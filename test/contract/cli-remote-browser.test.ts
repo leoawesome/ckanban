@@ -244,7 +244,7 @@ describe("browser-mcp", () => {
         "browser_select_option", "browser_evaluate", "browser_wait_for", "browser_take_screenshot", "browser_file_upload", "browser_ask_sign_in",
       ]);
       expect(list[1].description).toEndWith(' (Board browser "Fatt WhatsApp".)');
-      expect(list[1].inputSchema).toEqual({ type: "object", properties: { url: { type: "string" } }, required: ["url"] });
+      expect(list[1].inputSchema).toMatchObject({ type: "object", properties: { url: { type: "string" }, size: { enum: ["phone", "desktop"] }, dark: { type: "boolean" } }, required: ["url"] });
       const says = (name: string) => list.find((t: any) => t.name === name).description;
       expect(says("browser_wait_for")).toContain("or just wait time seconds. Both take at most 120 seconds.");
       expect(says("browser_evaluate")).toContain("The function has 30 seconds. To wait, use browser_wait_for.");

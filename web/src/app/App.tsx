@@ -629,7 +629,12 @@ export function App() {
     }
   }, [slug]);
 
+  // The ticket opened with Reply on its card or Answer in the Inbox: its chat puts the cursor in the message box once it
+  // is loaded, then clears this. Any other way of opening a ticket clears it too.
+  const [writeIn, setWriteIn] = useState<string | null>(null);
+  useEffect(() => setWriteIn((id) => (id === openId ? id : null)), [openId]);
   const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false, returns = false) => {
+    setWriteIn(null);
     if (!board) return;
     const target = hashFor(board, id);
     if (location.hash === target) return;
@@ -657,6 +662,7 @@ export function App() {
 
   // The board's cards open their ticket (stable, so the memoised cards don't redraw on every render).
   const openCard = useCallback((id: string) => openTicket(id), [openTicket]);
+  const answerCard = (id: string) => { openTicket(id); setWriteIn(id); };
   // Prev/next in the drawer: replace the history entry, so one Close or Back still returns to the board.
   // fresh: start a new prev/next order from the ticket's column as the board shows it now (after Done).
   // On a phone the step may come from a sheet's pick (Move to → Done): that sheet goes back over its own history entry
@@ -1227,6 +1233,7 @@ export function App() {
   const inboxProps = {
     items: inbox, rows: inboxRows, alerts: inboxAlerts, snoozed, helper: inboxHelper, inboxState, retryInbox,
     onPick: (i: InboxItem) => openFrom(i.profile, i.id),
+    onAnswer: (i: InboxItem) => { openFrom(i.profile, i.id); setWriteIn(i.id); },
     onMarkDone: (i: InboxItem) => { inboxRows.settle(i); void inboxDone(i); },
     onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void inboxSnooze(i, on, len),
     onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
@@ -1612,7 +1619,7 @@ export function App() {
               }}>Retry</button>
             )}
           </div>
-          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)}
+          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onAnswer={answerCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)}
             onTrack={(id, on) => {
               // Bring back pressed with the keyboard: the card keeps the focus in its new place.
               const keys = focusedCardId() === id && !!document.activeElement?.matches(":focus-visible");
@@ -1801,6 +1808,7 @@ export function App() {
         backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message"
           : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
+        onWrite={writeIn === open.id ? () => setWriteIn(null) : undefined}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
         onDirty={onTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}

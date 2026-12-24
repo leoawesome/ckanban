@@ -295,6 +295,7 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(b) = js::bool_of(a, "tracking") {
         patch.insert("tracking".into(), json!(b));
     }
+    let settings = ["model", "effort", "provider", "teammate", "browsers"].iter().any(|k| get(a, k).is_some());
     let id = req_str(a, "id")?;
     let snooze = snooze_arg(a)?;
     let who = opt_str(a, "teammate").map(trim);
@@ -317,13 +318,15 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
         cx.client.on_ticket(method, &slug, id, "snooze", body, cx.run_env()).await?;
     }
     let tk = if patch.is_empty() { cx.client.get_ticket(&slug, id).await? } else { cx.client.update_ticket(&slug, id, &Value::Object(patch), cx.run_env()).await? };
+    // A reply in progress keeps the settings it started with.
+    let later = if settings && t(&tk, "running") { " Saved. It counts from the next reply; the one in progress keeps its settings." } else { "" };
     if sh(&tk, "oneSession") == "requested" {
         return Ok(format!("{}: when this run ends, the board turns it into a plain ticket and continues this session with the work (the project's files editable). Finish this reply now; don't start the change in this run.", sh(&tk, "id")));
     }
     if t(&tk, "selfMove") {
-        return Ok(format!("Updated {}. Moves to {} once this reply ends.", sh(&tk, "id"), sh(&tk, "selfMove")));
+        return Ok(format!("Updated {}. Moves to {} once this reply ends.{later}", sh(&tk, "id"), sh(&tk, "selfMove")));
     }
-    Ok(format!("Updated {}: {}", sh(&tk, "id"), ticket_line(&tk)))
+    Ok(format!("Updated {}: {}{}", sh(&tk, "id"), ticket_line(&tk), later.replacen(' ', "\n", 1)))
 }
 
 /// `snooze`: a number of hours, "forever", or false to end it; the call that does it.

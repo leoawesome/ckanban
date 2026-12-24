@@ -1,13 +1,15 @@
 import { api, type Ticket } from "../../lib/api";
 import { type DrawerTab } from "../../app/keynav";
 import { pickAsk, type AttentionGoal } from "../board/attentionGoal";
+import { isTouch } from "../../lib/sheet";
 import type { RefObject } from "react";
 
 /** The ticket panel's "Your turn" jump: opens the tab the ticket waits in and highlights what to act on (moved from TicketDrawer.tsx). */
-export function useGoTo({ goal, openTab, panelRef, slug, tabs, ticket, whereShown }: {
+export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, whereShown }: {
   goal: AttentionGoal | null;
   openTab: (t: DrawerTab) => void;
   panelRef: RefObject<HTMLElement>;
+  phone: boolean;
   slug: string;
   tabs: DrawerTab[];
   ticket: Ticket;
@@ -35,8 +37,10 @@ export function useGoTo({ goal, openTab, panelRef, slug, tabs, ticket, whereShow
       el.classList.add("attn-flash"); // first: its scroll margin keeps the ring in view
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
       el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
-      // The keyboard lands in the form too: its first field or button (or the box itself).
-      const field = el.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select, button:not(:disabled)");
+      // The keyboard lands in the form too: its first field or button (or the box itself). The message box's first
+      // button is its +, so there the text field goes first, except where it would open the on-screen keyboard.
+      const box = el.matches(".composer") && !phone && !isTouch() ? el.querySelector<HTMLElement>("textarea:not(:disabled)") : null;
+      const field = box ?? el.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select, button:not(:disabled)");
       if (field) field.focus({ preventScroll: true });
       else {
         if (!el.hasAttribute("tabindex")) el.tabIndex = -1;

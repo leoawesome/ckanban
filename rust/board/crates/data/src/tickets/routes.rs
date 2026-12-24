@@ -17,7 +17,7 @@ use super::files::{self, js_string};
 use super::hooks::{BoardHooks, SelfMove};
 use super::huddle_gate;
 use super::norm::{STATUSES, TICKET_KINDS, effort_help_for, model_help_for, strings, valid_effort_for, valid_model_for};
-use crate::provider::{conversation_provider, known_provider, provider_help, provider_name, resolve_provider};
+use crate::provider::{conversation_provider, known_provider, provider_help, resolve_provider};
 use super::rights::{Caller, Rights, Who, is_manager, split_run};
 use super::writer::{Refusal, Tickets, bad, block, now};
 use crate::api::SessionInfo;
@@ -1087,7 +1087,7 @@ impl Writes {
                 && had != next
             {
                 if self.tickets.runs.is_running(slug, id) {
-                    return Err((409, format!("{} is working on this ticket right now: stop it first, then hand it to {}.", provider_name(had), provider_name(&next))));
+                    return Err((409, super::writer::working_ai_text(had, &next)));
                 }
                 hand_to = Some(next.clone());
             }
@@ -1111,9 +1111,6 @@ impl Writes {
         if picks_browser {
             // The old `chrome` field rewrites the ticket's list too: both need the same check.
             req.live_or("Choosing a ticket's browsers", &*req.user)?;
-        }
-        if Tickets::RUN_SETTINGS.iter().any(|k| b.contains_key(*k)) {
-            self.tickets.require_idle_settings(slug, id)?;
         }
         if picks_browser {
             let (chrome, browsers) = self.hooks().browsers(slug, false, b.get("browsers"), b.get("chrome"))?;

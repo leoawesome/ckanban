@@ -24,6 +24,7 @@ import { toast } from "../../components/toast";
 import { canResume, deskLocked } from "./deskLock";
 
 const NEXT_RUN = "applies from the next run";
+const SAVED_WORKING = "Saved. It counts from the next reply.";
 
 type Draft = { model: string | null; effort: string | null };
 const defaults: Draft = { model: null, effort: null };
@@ -74,49 +75,38 @@ type SwitchProps = {
   onClose: () => void;
 };
 
-export function RunSheet(props: SwitchProps) {
-  const botName = useOwnerName();
-  const { locked, pausing, settings, onClose, onPause } = props;
-  const [error, setError] = useState("");
-  if (!locked) return <Picker {...props} />;
-  return createPortal(<Modal title="Switch teammate" focusDialog onClose={onClose} className="run-sheet">
-    <div className="run-rows">
-      <div className="dk-here">
-        {settings.who && <DeskFace mate={deskMate(settings.who, settings)} size={48} />}
-        <div><b>{settings.who ? "@" + botName(settings.who) : "Unassigned"}</b><span className="muted">{settings.effective.text}</span></div>
-      </div>
-      <p role="status">{pausing ? "Waiting for work to pause…" : onPause
-        ? "Pause this run before changing the teammate, model or effort."
-        : "Wait for this ticket to stop before changing the teammate, model or effort."}</p>
-      {error && <p role="alert">{error}</p>}
-      <div className="ticket-save">
-        <button className="btn" onClick={onClose}>Cancel</button>
-        {onPause && <button className="btn primary" disabled={pausing} onClick={async () => setError(await onPause() || "")}>Pause and choose</button>}
-      </div>
-    </div>
-  </Modal>, document.body);
-}
-
 // Carry and resume accept no opening revision. Refresh immediately before either
 // action. The server still owns the final run and availability checks.
 function sameDesk(a: Ticket, b: Ticket, profile: Profile) {
-  const ai = ticketProvider(a, profile);
-  return a.updatedAt === b.updatedAt && a.sessionId === b.sessionId && ai === ticketProvider(b, profile)
-    && deskWho(a, ai) === deskWho(b, ai) && a.status === b.status && a.outcome === b.outcome
-    && a.model === b.model && a.effort === b.effort && a.ultracode === b.ultracode;
+  return sameSettings(a, b, profile) && a.updatedAt === b.updatedAt && a.sessionId === b.sessionId
+    && a.status === b.status && a.outcome === b.outcome;
 }
 
-function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps) {
+function sameSettings(a: Ticket, b: Ticket, profile: Profile) {
+  const ai = ticketProvider(a, profile), or = (v: unknown) => v ?? null;
+  return ai === ticketProvider(b, profile) && deskWho(a, ai) === deskWho(b, ai)
+    && or(a.model) === or(b.model) && or(a.effort) === or(b.effort) && or(a.ultracode) === or(b.ultracode);
+}
+
+/** The ticket's teammate, model and effort. Model and effort save at any time; another teammate waits until the work
+ *  stops, since they start from a summary of it. */
+export function RunSheet({ profile, ticket, settings, locked: held, pausing, onPause, onClose, onStartWork }: SwitchProps) {
   const botName = useOwnerName();
   const { claude, providers, saved, list } = settings;
   const { options, error } = useDeskOptions(profile.slug, ticket, true);
   // Live ticket updates must not advance the revision behind an open draft.
   const [opening] = useState(ticket);
-  const [expected] = useState(() => ({
-    updatedAt: ticket.updatedAt, who: settings.who, ai: settings.ai,
-    sessionRevision: ticket.sessionId == null ? null : sha256Hex(new TextEncoder().encode(ticket.sessionId)),
+  const [opened] = useState(() => ({
+    who: settings.who, ai: settings.ai,
     model: ticket.model ?? null, effort: ticket.effort ?? null, ultracode: ticket.ultracode ?? null,
   }));
+  // A run writes its ticket all the time, so the revision follows it until the work ends. The settings stay as opened.
+  const [seen, setSeen] = useState(ticket);
+  if (seen !== ticket && (deskLocked(seen) || deskLocked(ticket))) setSeen(ticket);
+  const expected = () => ({
+    ...opened, updatedAt: seen.updatedAt,
+    sessionRevision: seen.sessionId == null ? null : sha256Hex(new TextEncoder().encode(seen.sessionId)),
+  });
   const [who, pick] = useState(settings.who);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({ [who]: settings.draft });
   const [busy, setBusy] = useState<"save" | "start" | null>(null);
@@ -133,16 +123,17 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
   const changed = who !== settings.who;
   const info = providerInfo(providers, ai);
   const unavailable = changed && (mate?.canWork === false || option?.canWork === false || info?.signedIn === false || info?.installed === false);
-  const locked = deskLocked(ticket) || options?.running;
-  const disabled = !!busy || savedOnly || locked || unavailable || !choices.has(who) || (changed && (!options || !!error));
+  // Work in progress holds the teammate only: model and effort count from the next reply.
+  const locked = held || deskLocked(ticket) || !!options?.running;
+  const disabled = !!busy || savedOnly || unavailable || !choices.has(who) || (changed && (locked || !options || !!error));
   // Saving a new teammate at a usage limit leaves a stopped ticket. Other idle
   // chats can only start via carry, which takes no model or effort overrides.
   // Planning with a chat: hand over only. The new teammate waits with the plan's summary for Start work.
   const handOver = ticket.status === "planning" && changed && aiFixed(ticket);
   const resume = !handOver && (canResume(ticket) || (changed && (ticket.outcome === "limit" || !!ticket.waitsForAi)));
   const carry = !handOver && !resume && changed && aiFixed(ticket) && !draft.model && !draft.effort;
-  const start = ticket.status !== "done" && (resume || carry);
-  const stale = !sameDesk(opening, ticket, profile);
+  const start = !locked && ticket.status !== "done" && (resume || carry);
+  const stale = !sameSettings(opening, ticket, profile) || (!deskLocked(ticket) && !sameDesk(seen, ticket, profile));
   const refresh = async (base: Ticket) => {
     const latest = await api.ticket(profile.slug, base.id);
     if (deskLocked(latest) || !sameDesk(base, latest, profile)) {
@@ -159,16 +150,17 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
     let applied = false;
     try {
       if (now && carry) {
-        await carryOn(profile.slug, await refresh(opening), who);
+        await carryOn(profile.slug, await refresh(seen), who);
       } else if (handOver) {
         // Saved like Save for later (start = false on the server); starting is the ticket's own Start work.
-        showTicket(profile.slug, await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected }));
+        showTicket(profile.slug, await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected: expected() }));
         applied = true;
         if (now) await (onStartWork ? onStartWork() : api.updateTicket(profile.slug, ticket.id, { status: "ready" }));
         else toast(handedOver(botName(who)));
       } else {
-        const next = await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected });
+        const next = await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected: expected() });
         showTicket(profile.slug, next);
+        if (!now && next.running) toast(SAVED_WORKING);
         if (now) {
           applied = true;
           if (!canResume(await refresh(next)) || deskWho(next, ticketProvider(next, profile)) !== who) {
@@ -185,11 +177,11 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
     }
   }
   return createPortal(<Modal title="Switch teammate" focusDialog onClose={() => { if (!busy) onClose(); }} className="run-sheet">
-    <p className="run-sheet-sub muted">Changes apply only to this ticket.</p>
+    <p className="run-sheet-sub muted">Changes apply only to this ticket.{ticket.running && " They count from the next reply."}</p>
     <div className="run-rows">
       <strong>Teammate</strong>
       <div className="ticket-mates">
-        {[...choices].map(([name, id]) => <button key={name} type="button" aria-pressed={who === name} disabled={!!busy || savedOnly || locked}
+        {[...choices].map(([name, id]) => <button key={name} type="button" aria-pressed={who === name} disabled={!!busy || savedOnly || (locked && name !== settings.who)}
           onClick={() => { setFailure(""); pick(name); }}>
           <DeskFace mate={deskMate(name, { ai: id, saved })} size={40} ai={false} still />
           <span>@{botName(name)}</span>
@@ -197,7 +189,10 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
           {who === name && <CheckIcon size={16} aria-hidden />}
         </button>)}
       </div>
-      {!locked && !busy && !savedOnly && <>
+      {locked && !savedOnly && (onPause
+        ? <button className="btn ghost" disabled={pausing || !!busy} onClick={async () => setFailure(await onPause() || "")}>{pausing ? "Pausing…" : "Pause to switch teammate"}</button>
+        : <p className="muted">Another teammate can take over once this work ends.</p>)}
+      {!busy && !savedOnly && <>
         <div className="ticket-fields">
         <RunChip rows label="Model" value={draft.model || ""} board={v.baseModel} word={v.word} options={v.models}
           onChange={m => {
@@ -214,9 +209,9 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
         : changed && aiFixed(ticket) && <p>The earlier chat stays available. @{botName(who)} gets the saved plan and a summary.</p>}
       {option?.loses.length ? <p className="dk-warn">{losesLine(option, botName)}</p> : null}
       {unavailable && <p role="alert">{mate?.why || option?.why || "This AI is unavailable."}</p>}
-      {(failure || error || locked || (!busy && stale)) && <p role="alert">{failure || error || (locked ? "Pause before changing settings." : "The ticket changed. Reopen Switch to refresh.")}</p>}
-      {!savedOnly && !handOver && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
-      {!handOver && !resume && changed && aiFixed(ticket) && !carry && ticket.status !== "done" &&
+      {(failure || error || (locked && changed) || (!busy && stale)) && <p role="alert">{failure || error || (locked ? "The work started again. Another teammate can take over once it ends." : "The ticket changed. Reopen Switch to refresh.")}</p>}
+      {!savedOnly && !handOver && !locked && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
+      {!locked && !handOver && !resume && changed && aiFixed(ticket) && !carry && ticket.status !== "done" &&
         <p>To switch and start now, use the defaults. You can save custom settings for the next run.</p>}
       {ticket.lastModel && <UsedVersion model={ticket.lastModel} />}
       {!savedOnly && handOver && <div className="ticket-save">
@@ -224,7 +219,7 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
         <button className="btn primary" disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Handing over…" : `Hand over to @${botName(who)}`}</button>
       </div>}
       {!savedOnly && !handOver && <div className="ticket-save">
-        <button className={start ? "btn" : "btn primary"} disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Saving…" : "Save for later"}</button>
+        <button className={start ? "btn" : "btn primary"} disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Saving…" : locked ? "Save" : "Save for later"}</button>
         {start && <button className="btn primary" disabled={startDisabled} onClick={() => save(true)}>
           {busy === "start" ? "Starting…" : changed ? `Switch and start with @${botName(who)}` : `Resume with @${botName(who)}`}
         </button>}
@@ -276,10 +271,10 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
 }
 
 /** The ticket's own Browsers pick (set by a schedule or an AI), shown under the actions while set. Keep its dialog mounted. */
-export function useRunChoices(profile: Profile, ticket: Ticket, locked: boolean, onError: (s: string) => void) {
+export function useRunChoices(profile: Profile, ticket: Ticket, onError: (s: string) => void) {
   const state = useBrowsers();
   const [open, setOpen] = useState<"browser" | null>(null);
-  useEffect(() => setOpen(null), [ticket.id, locked]);
+  useEffect(() => setOpen(null), [ticket.id]);
   const choices: RunChoice[] = [];
   const close = () => setOpen(null);
   let dialog: ReactNode = null;
@@ -291,11 +286,11 @@ export function useRunChoices(profile: Profile, ticket: Ticket, locked: boolean,
     const follow = `${above.length ? "Main ticket's choice" : "Board's choice"} (${aboveText})`;
     const shown = own ? picksText(realPicks(own), state) : null;
     choices.unshift({ label: "Browsers", value: shown ?? follow, explicit: !!own, show: () => setOpen("browser") });
-    if (open === "browser") dialog = <BrowserChoiceDialog title="Browsers for this ticket" intro="Only browsers this board can use are listed. From this ticket's next run."
+    if (open === "browser") dialog = <BrowserChoiceDialog title="Browsers for this ticket" intro={`Only browsers this board can use are listed. From this ticket's next ${ticket.running ? "reply" : "run"}.`}
           state={state} value={own} follow={follow} allowed={boardAllowed(state, ownPicks(profile))} onClose={close}
-      onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then(close)} />;
+      onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then((next) => { if (next.running) toast(SAVED_WORKING); close(); })} />;
   }
-  return { choices, dialog: dialog && !locked ? createPortal(dialog, document.body) : null };
+  return { choices, dialog: dialog ? createPortal(dialog, document.body) : null };
 }
 
 export interface RunChoice {

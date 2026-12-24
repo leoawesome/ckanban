@@ -681,7 +681,9 @@ impl RunLoop {
     /// Blocking: reads the ticket, the tickets above it and the board (a few small files).
     pub fn limited_browser_plan(&self, slug: &str, id: Option<&str>, claude: bool) -> Option<(BrowserPlan, Vec<crate::browsers::chromes::BrowserPick>, Option<String>)> {
         let b = self.browsers.as_ref()?;
-        let rp = b.run_picks(slug, id);
+        // A run at work keeps the browsers it started with, whatever is saved meanwhile.
+        let own = id.and_then(|i| self.run_of(slug, i)).and_then(|r| r.st.lock().settings.clone());
+        let rp = b.run_picks_with(slug, id, own.as_ref());
         if rp.picks.is_empty() {
             return Some((BrowserPlan::default(), Vec::new(), rp.refused));
         }
@@ -950,7 +952,11 @@ impl RunLoop {
                 .ok_or_else(|| format!("{name} hasn't reported how full this chat is yet. It does after its next reply."));
             return Some(crate::chat::context::ContextSpec { session_id: sid, cwd: String::new(), args: Vec::new(), env: Default::default(), reported: Some(reported) });
         }
-        let t = self.get(slug, id)?;
+        // While it works: the model and the rest the reply in progress runs with.
+        let t = match self.run_of(slug, id) {
+            Some(run) => self.run_ticket(&run)?,
+            None => self.get(slug, id)?,
+        };
         let profile = self.profile(slug)?;
         let cwd = ts(&t, "workdir").or_else(|| ts(&t, "worktree")).or_else(|| profile.get("path").and_then(Value::as_str)).unwrap_or("").to_string();
         let refine = super::rules::chat_mode_for(&t.status) == "refine";

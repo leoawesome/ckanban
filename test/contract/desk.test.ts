@@ -785,7 +785,7 @@ describe("nobody signed in", () => {
   }, 60_000);
 });
 
-test("ticket settings stay locked during work and resume only this ticket on the selected teammate", async () => {
+test("another teammate waits for the end of the work; model and effort save meanwhile, and resume only this ticket on the selected teammate", async () => {
   await teammate("ink", { provider: "claude", model: "opus", effort: "high" });
   const gate = s.gate("settings");
   const tag = s.set("settings", [{
@@ -802,7 +802,7 @@ test("ticket settings stay locked during work and resume only this ticket on the
     await d.api("PATCH", path, { status: "ready" });
     await until(async () => (await view(d, SLUG, t.id)).desk.steps || null, 30_000, "first plan");
     expect((await d.api("POST", `${path}/desk/pause`, {}, { "x-ckanban-run": `${SLUG}/${other.id}` })).status).toBe(403);
-    expect((await d.api("PATCH", path, { effort: "low" })).status).toBe(409);
+    expect((await d.api("PATCH", path, { effort: "low" })).data).toMatchObject({ running: true, effort: "low" });
     expect((await post("settings", defaults)).status).toBe(409);
     expect((await post("pause")).status).toBe(202);
     const stopped = await settled(d, SLUG, t.id, x => x.outcome === "stopped");

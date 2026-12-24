@@ -121,6 +121,8 @@ export interface InboxProps {
   items: InboxItem[];
   snoozed?: InboxItem[];
   onPick: (i: InboxItem) => void;
+  /** The Answer button: opens the ticket to write in it (missing: like onPick). */
+  onAnswer?: (i: InboxItem) => void;
   onMarkDone: (i: InboxItem) => void;
   /** len: how long (Snooze and the s key: a day). */
   onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void;
@@ -209,7 +211,7 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
  * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
  */
-export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage, emptyText = "Nothing needs you right now." }: InboxProps & {
+export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onAnswer = onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage, emptyText = "Nothing needs you right now." }: InboxProps & {
   onClose?: () => void;
   /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
   focusRequest?: number;
@@ -281,10 +283,10 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
   const several = new Set([...items, ...snoozed].map((i) => i.profile)).size > 1;
   const groups = groupInbox(items, now);
   const later = [...snoozed].sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!));
-  const pick = (i: InboxItem) => {
+  const pick = (i: InboxItem, go = onPick) => {
     if (busy()) return;
     onClose?.();
-    onPick(i);
+    go(i);
   };
   // "Show N more" is one more row for ↑↓; after it the focus lands on the first row it added.
   const moreRow = (group: string, list: InboxItem[]) => (
@@ -299,7 +301,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const key = keyOf(i);
     const done = () => clear(key, () => onMarkDone(i));
     const snooze = () => clear(key, () => onSnooze(i, true));
-    const open = { label: answers(i) ? "Answer" : "Open", title: tip("Open the ticket", "(Enter)"), run: () => pick(i) };
+    const open = { label: answers(i) ? "Answer" : "Open", title: tip("Open the ticket", "(Enter)"), run: () => pick(i, answers(i) ? onAnswer : onPick) };
     const markDone = { label: "Mark done", title: tip("Move it to Done", "(d)"), run: done };
     const snoozeIt = { label: "Snooze", title: tip("Hide it from the Inbox and counts for a day, or until something changes", "(s)"), run: snooze };
     const longer = [

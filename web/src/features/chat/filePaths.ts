@@ -79,11 +79,11 @@ export const LABEL_ARG_MAX = 120;
 /**
  * A step label whose argument is one path ("Read: /tmp/a/b/shot.png"), split so a closed row can shorten the folders
  * and keep the file name whole: { lead: "Read: ", dir: "/tmp/a/b/", file: "shot.png" }. Only for tools that take a
- * file path (Read, Edit, Write…), and never when the server cut the argument (its end isn't the file name then). Null
- * for any other label (a command, a search, a path with spaces, a bare file name), which then cuts at the end as usual.
+ * file path (Read, Edit, Write…), where the whole argument is the path, spaces and all; and never when the server cut the argument (its end isn't the file name then). Null
+ * for any other label (a command, a search, a web address, a bare file name), which then cuts at the end as usual.
  */
 export function splitPathLabel(label: string): { lead: string; dir: string; file: string } | null {
-  const m = /^([^\s:]{1,40}): (\S+)$/.exec(label);
+  const m = /^([^\s:]{1,40}): (\S.*)$/.exec(label);
   if (!m || !PATH_TOOLS.has(m[1]) || m[2].includes("://")) return null;
   const path = m[2];
   if (path.length >= LABEL_ARG_MAX) return null;

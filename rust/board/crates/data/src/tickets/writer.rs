@@ -53,6 +53,16 @@ fn plan_revision(t: &Tk) -> String {
     format!(":{:016x}", h.finish())
 }
 
+/// A ticket's AI settings. They can be saved while it works: the reply in progress keeps the ones it started with
+/// (`runloop::board::RunSt::settings`), the next one starts with what is saved then.
+pub const RUN_SETTINGS: [&str; 6] = ["provider", "model", "effort", "ultracode", "chrome", "browsers"];
+
+/// Why another AI waits for the end of the work (`from` works, `to` was picked).
+pub(super) fn working_ai_text(from: &str, to: &str) -> String {
+    let (from, to) = (crate::provider::provider_name(from), crate::provider::provider_name(to));
+    format!("{from} is working on this ticket right now: stop it first, then hand it to {to}. {to} starts a new chat from a summary of the finished work.")
+}
+
 pub fn bad(msg: impl Into<String>) -> Refusal {
     (400, msg.into())
 }
@@ -256,7 +266,7 @@ impl Tickets {
         }
         if input.status == "ready" && !input.tool {
             let link = input.extra.as_ref().is_some_and(super::from_link::on);
-            super::start::design_for(link, &input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
+            super::start::design_for_new(link, &input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
         }
         let order = self.entry_order(slug, &input.status);
         let t = tfile::new_ticket(input, &id, order, &at);
@@ -701,14 +711,16 @@ impl Tickets {
         }
     }
 
-    pub(super) const RUN_SETTINGS: [&str; 6] = ["provider", "model", "effort", "ultracode", "chrome", "browsers"];
-
-    /// For user edits only. Hold the start guard through the final check and write.
-    pub fn require_idle_settings(&self, slug: &str, id: &str) -> Result<(), Refusal> {
-        if self.runs.is_running(slug, id) {
-            return Err((409, "A teammate is working on this ticket. Pause it first.".into()));
+    /// Another AI can't be saved while the ticket works (the other settings can: they count from the next reply). Its new
+    /// chat starts from a summary of the finished work, which isn't there yet. Hold the start guard through the write.
+    fn check_working_ai(&self, slug: &str, t: &Tk, next: &Value) -> Result<(), Refusal> {
+        if !self.runs.is_running(slug, &t.id) {
+            return Ok(());
         }
-        Ok(())
+        let profile = ckanban_core::DataDir::new(self.root.clone()).work_profile(slug).map(|p| p.record.0);
+        let now = self.provider_of(slug, t, profile.as_ref());
+        let next = next.as_str().map(str::to_string).unwrap_or_else(|| self.inherited_provider(slug, t, profile.as_ref()));
+        if now == next { Ok(()) } else { Err((409, working_ai_text(&now, &next))) }
     }
 
     pub fn save_chat_start(&self, slug: &str, t: &Tk) -> Result<Value, Refusal> {
@@ -884,12 +896,9 @@ impl Tickets {
             current = self.cancel_slot_wait(slug, id)?;
         }
         let was_running = self.runs.is_running(slug, id);
-        let settings = Self::RUN_SETTINGS.iter().any(|k| clean.contains_key(*k));
+        let settings = RUN_SETTINGS.iter().any(|k| clean.contains_key(*k));
         if was_running && request.is_some() {
             return Err(bad("A new reply is already running."));
-        }
-        if was_running && settings {
-            return Err((409, "Pause the ticket before changing settings.".into()));
         }
         if was_running && status.as_deref().is_some_and(|s| s != "in_progress") {
             let hooks = self.hooks();
@@ -956,10 +965,17 @@ impl Tickets {
                 clean.insert("startedBy".into(), by.clone().unwrap_or(Value::Null));
             }
             if settings {
-                self.require_idle_settings(slug, id)?;
-                let mut keys = Self::RUN_SETTINGS.into_iter().chain(["teammate", "conversationProvider"]);
-                if self.get(slug, id).is_none_or(|t| keys.any(|k| t.get(k) != current.get(k))) {
-                    return Err((409, "The ticket changed or started working. Reload it before changing settings.".into()));
+                // A run that starts meanwhile writes who works there (`teammate`, `conversationProvider`) into fields
+                // that were empty: the same desk, so no change.
+                let moved = |t: &Tk| {
+                    RUN_SETTINGS.iter().any(|k| t.get(k) != current.get(k))
+                        || ["teammate", "conversationProvider"].iter().any(|k| t.get(k) != current.get(k) && (current.is(k) || !self.runs.is_running(slug, id)))
+                };
+                let Some(now) = self.get(slug, id).filter(|t| !moved(t)) else {
+                    return Err((409, "The ticket changed. Reload it before changing settings.".into()));
+                };
+                if let Some(next) = clean.get("provider") {
+                    self.check_working_ai(slug, &now, next)?;
                 }
             }
             let check_plan = from_plan || request.is_some();
@@ -1415,7 +1431,9 @@ mod tests {
         }
         tickets.set_hooks(Arc::new(Links));
         let main = tickets.create("b", json!({"title":"Improve UI","main":true,"status":"planning","body":"Go ahead with the design"}).as_object().unwrap().clone()).unwrap();
-        assert!(tickets.create("b", input("New screen", "ready")).is_err());
+        let refused = tickets.create("b", input("New screen", "ready")).unwrap_err().1;
+        assert!(refused.starts_with("No ticket was created: ") && refused.contains("Target design"), "{refused}");
+        assert_eq!(tickets.list("b").tickets.len(), 1);
         let task = |kind: &str| tickets.create("b", json!({"title":"Task","tool":true,"parentId":main.id,"kind":kind}).as_object().unwrap().clone());
         assert!(task("build").is_err());
         assert!(task("explore").is_ok());

@@ -55,7 +55,7 @@ function Editor({ ticket, stopping }: { ticket: Ticket; stopping: boolean }) {
   const onOpen = () => selectSheet("switch");
   return <>
     {h(StatusPill, { ticket, paused: resume, onPick: () => {} })}
-    {h(TicketMenu, { ticket, working: !!ticket.running, onInvite: () => asks.push(""), runSettings: { disabled: locked, onOpen, value: settings.effective.text } } as any)}
+    {h(TicketMenu, { ticket, working: !!ticket.running, onInvite: () => asks.push(""), runSettings: { carryLocked: locked, onOpen, value: settings.effective.text } } as any)}
     {(resume || pause) && <button onClick={changeRun}>{resume ? "Resume" : "Pause"}</button>}
     {h(TicketDesk, { ticket, profile, slug: profile.slug, sheet, selectSheet, settings, locked,
       pausing: pending || stopping, onPause: pause ? changeRun : undefined, closeDetails() {},
@@ -157,23 +157,65 @@ test("cancel discards drafts, menu saves one named override and reopen shows ful
   expect(calls.at(-1)).toEqual([prefix + "settings", { who: "sam", model: null, effort: null, expected: { ...expected, who: "sam", ai: "codex", model: "gpt-6.3-astra", effort: "high" } }]);
 });
 
-test("pause keeps all switches locked until idle, resume is separate for either pause marker", async () => {
+const mateButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".ticket-mates button")].find(b => b.querySelector("span:last-of-type")?.textContent === name)!;
+
+test("model and effort save while the ticket works and count from the next reply; only another teammate waits", async () => {
+  const working = { ...initial, status: "in_progress", running: true } as Ticket;
+  await render(working);
+  await click(".more-btn");
+  expect(el(".run-settings-item").textContent).not.toContain("Pause");
+  await click(".run-settings-item");
+  expect(el(".run-sheet-sub").textContent).toContain("They count from the next reply");
+  expect(el(".run-sheet").textContent).not.toContain("Pause before");
+  expect([mateButton("@claude").disabled, mateButton("@sam").disabled]).toEqual([false, true]);
+  await click(".run-sheet .select-trigger");
+  await click("Opus 5.5");
+  // The run writes its ticket all the time: that is no reason to refuse.
+  await render({ ...working, updatedAt: "later", sessionId: "chat" });
+  expect(el(".run-sheet [role=alert]")).toBeNull();
+  response = { ...working, updatedAt: "saved", model: "opus" };
+  await click("Save");
+  expect(calls).toEqual([[prefix + "settings", { who: "claude", model: "opus", effort: null, expected: { ...expected, updatedAt: "later",
+    sessionRevision: new Bun.CryptoHasher("sha256").update("chat").digest("hex") } }]]);
+  expect(el(".run-sheet")).toBeNull();
+  expect(document.body.textContent).toContain("Saved. It counts from the next reply.");
+  // The saved choice shows at once, still working.
+  await render(response);
+  await click(".more-btn");
+  expect(el(".run-settings-item").textContent).toContain("Opus 5.5");
+});
+
+test("a sheet opened while it works still saves after the work ends; a choice changed elsewhere is not overwritten", async () => {
+  const working = { ...initial, status: "in_progress", running: true } as Ticket;
+  await render(working);
+  await openSwitch();
+  await click(".run-row + .run-row .select-trigger");
+  await click("low");
+  const ended = { ...initial, status: "review", outcome: "done", updatedAt: "ended" } as Ticket;
+  await render(ended);
+  expect(el(".run-sheet [role=alert]")).toBeNull();
+  await render({ ...ended, updatedAt: "elsewhere", model: "opus" });
+  expect(el(".run-sheet [role=alert]").textContent).toContain("changed");
+  await render(ended);
+  response = { ...ended, effort: "low" };
+  await click("Save for later");
+  expect(calls).toEqual([[prefix + "settings", { who: "claude", model: null, effort: "low", expected: { ...expected, updatedAt: "ended" } }]]);
+});
+
+test("another teammate waits for a pause, resume is separate for either pause marker", async () => {
   const working = { ...initial, running: true };
   response = { ...working, ticketPaused: true };
   await render(working);
-  await click(".more-btn");
-  expect(el(".run-settings-item").textContent).toContain("Pause to make changes");
-  await click(".more-btn");
   await expect(carryOn(profile.slug, working, "sam")).rejects.toThrow("Pause");
   await openSwitch();
-  expect(el(".ticket-mates")).toBeNull();
+  expect(mateButton("@sam").disabled).toBe(true);
   expect(calls).toEqual([]);
-  await click("Pause and choose");
+  await click("Pause to switch teammate");
   await render(response, true);
-  expect(el(".ticket-mates")).toBeNull();
+  expect(mateButton("@sam").disabled).toBe(true);
   expect(document.body.textContent).not.toContain("Resume");
   await render({ ...response, running: false });
-  expect(el(".ticket-mates")).toBeTruthy();
+  expect(mateButton("@sam").disabled).toBe(false);
   await click('.run-sheet [aria-label="Close"]');
   expect(document.body.textContent).toContain("Resume");
   await render({ ...initial, status: "review", outcome: "done" });
@@ -186,11 +228,12 @@ test("pause keeps all switches locked until idle, resume is separate for either 
   expect(calls).toEqual([[prefix + "pause", {}], [prefix + "resume", {}]]);
 });
 
-test("a ticket waiting on a meeting has no run to pause and keeps settings locked", async () => {
+test("a ticket waiting on a meeting has no run to pause; its model can change, its teammate can't", async () => {
   await render({ ...initial, status: "in_progress", autoHuddle: { state: "live" } });
   await openSwitch();
-  expect(el(".ticket-mates")).toBeNull();
-  expect([...document.querySelectorAll("button")].some(b => b.textContent === "Pause")).toBe(false);
+  expect(mateButton("@sam").disabled).toBe(true);
+  expect(el(".run-sheet .select-trigger")).toBeTruthy();
+  expect([...document.querySelectorAll("button")].some(b => b.textContent?.startsWith("Pause"))).toBe(false);
 });
 
 test("an idle In Progress ticket only offers Pause for a queued folder reply", async () => {

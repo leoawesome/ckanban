@@ -95,11 +95,22 @@ fn quote(text: &str) -> String {
 
 /// A ticket made from a link or a picture (`from_link`) holds other people's words, so only its scope line says it changes a screen.
 pub(super) fn design_for(link: bool, title: &str, body: &str, dir: &Path) -> Result<(), String> {
+    decided(link, title, body, dir, &dir.display().to_string()).map_err(|why| format!("Still in Planning: {why}"))
+}
+
+/// The same check on a ticket about to be made. A refusal saves nothing, so it says that and names no folder of it.
+pub(super) fn design_for_new(link: bool, title: &str, body: &str, dir: &Path) -> Result<(), String> {
+    decided(link, title, body, dir, "the outputs/mockups folder of a ticket on this board")
+        .map_err(|why| format!("No ticket was created: {why} A ticket in Backlog or Planning needs no design yet."))
+}
+
+/// Err: the bare reason. `folder`: where a refusal says to copy a mockup.
+fn decided(link: bool, title: &str, body: &str, dir: &Path, folder: &str) -> Result<(), String> {
     if link && !body.lines().any(is_target) {
         return if super::from_link::screen_changes(body) == Some(true) {
-            Err(refusal(&says_yes()))
+            Err(says_yes())
         } else if dir.is_dir() {
-            Err(refusal(&none_named()))
+            Err(none_named())
         } else {
             Ok(())
         };
@@ -107,11 +118,7 @@ pub(super) fn design_for(link: bool, title: &str, body: &str, dir: &Path) -> Res
     if link && !dir.is_dir() && super::from_link::screen_changes(body) != Some(true) {
         return Ok(());
     }
-    design(title, body, dir)
-}
-
-fn refusal(why: &str) -> String {
-    format!("Still in Planning: {why}")
+    design(title, body, dir, folder)
 }
 
 fn is_target(line: &str) -> bool {
@@ -123,12 +130,77 @@ fn level(line: &str) -> usize {
     line.len() - line.trim_start_matches('#').len()
 }
 
-/// `dir`: the ticket's own `outputs/mockups`.
-fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
+/// “Agreed design:” in a line that `plain` made ready.
+const AGREED: &str = "agreed design:";
+/// What is written where a design is still to come.
+const PLACEHOLDERS: [&str; 3] = ["tbd", "pending", "none"];
+
+/// A line in lower case, without bold or code marks.
+fn plain(line: &str) -> String {
+    line.replace(['*', '`'], "").to_ascii_lowercase()
+}
+
+/// The text up to the first sentence end (a full stop inside a word, as in "v2.1", ends nothing), and that end.
+fn first_sentence(text: &str) -> (&str, Option<char>) {
+    let end = text.char_indices().find(|(i, c)| {
+        matches!(c, '.' | '!' | '?' | '…' | ';') && !text[i + c.len_utf8()..].starts_with(char::is_alphanumeric)
+    });
+    end.map_or((text, None), |(i, c)| (&text[..i], Some(c)))
+}
+
+/// Whether a sentence of its own says “User skipped mockups”. A question, or a sentence with more in it, doesn't.
+fn says_skipped(line: &str) -> bool {
+    line.split(AGREED).any(|part| {
+        let mut rest = part;
+        loop {
+            let (sentence, end) = first_sentence(rest);
+            let words = sentence.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ',' | '"' | '“' | '”' | '(' | ')'));
+            if words.strip_prefix("the ").unwrap_or(words) == "user skipped mockups" && end != Some('?') {
+                return true;
+            }
+            let Some(end) = end else { return false };
+            rest = &rest[sentence.len() + end.len_utf8()..];
+        }
+    })
+}
+
+/// Whether text after “Agreed design:” is a design: its first sentence says something other than a placeholder.
+fn is_design(text: &str) -> bool {
+    let sentence = first_sentence(text).0.trim_matches(|c: char| !c.is_alphanumeric());
+    !sentence.is_empty() && !PLACEHOLDERS.contains(&sentence) && !says_skipped(sentence)
+}
+
+/// Whether the words right before “Agreed design:” deny it ("there is no agreed design: yet").
+fn denied(before: &str) -> bool {
+    let clause = before.rsplit(['.', '!', '?', '…', ';', ',', ':', '(', ')', '–', '—']).next().unwrap_or_default();
+    before.ends_with(|c: char| c.is_alphanumeric() || c == '-')
+        || clause.split_whitespace().any(|w| {
+            let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+            matches!(w, "no" | "not" | "never" | "without" | "cannot") || w.ends_with("n't") || w.ends_with("n’t")
+        })
+}
+
+/// Whether a line gives the agreed design, anywhere in it. After a bare “Agreed design:” at its end, the line right
+/// below counts (`next`), unless that is a heading or a scope line.
+fn says_agreed(line: &str, next: Option<&str>) -> bool {
+    line.match_indices(AGREED).any(|(at, _)| {
+        let rest = &line[at + AGREED.len()..];
+        if denied(&line[..at]) {
+            return false;
+        }
+        match next.filter(|_| rest.trim().is_empty()) {
+            Some(below) => level(below) == 0 && !below.trim().starts_with("screen changes:") && !below.contains(AGREED) && is_design(below),
+            None => is_design(rest.split(AGREED).next().unwrap_or_default()),
+        }
+    })
+}
+
+/// `dir`: the ticket's own `outputs/mockups`. Err: the bare reason (`decided`).
+fn design(title: &str, body: &str, dir: &Path, folder: &str) -> Result<(), String> {
     let mut lines = body.lines();
     let Some(heading) = lines.find(|line| is_target(line)) else {
         let why = needs_design(title, body).or_else(|| dir.is_dir().then(none_named));
-        return why.map_or(Ok(()), |why| Err(refusal(&why)));
+        return why.map_or(Ok(()), Err);
     };
     let mut skipped = false;
     let mut agreed = false;
@@ -138,11 +210,11 @@ fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
     let tickets = dir.ancestors().nth(3).unwrap_or(dir);
     // A smaller heading ("### Phone") is still part of the section; after a plain "Target design" line any heading ends it.
     let inside = match level(heading) { 0 => usize::MAX, n => n.max(2) };
-    for line in lines.take_while(|l| level(l) == 0 || level(l) > inside) {
-        let trimmed = line.trim_start_matches([' ', '-', '*']).trim();
-        let lower = trimmed.to_ascii_lowercase();
-        skipped |= lower.trim_end_matches('.') == "user skipped mockups";
-        agreed |= lower.strip_prefix("agreed design:").is_some_and(|d| !matches!(d.trim(), "" | "…" | "..." | "tbd" | "pending" | "none"));
+    let mut lines = lines.take_while(|l| level(l) == 0 || level(l) > inside).peekable();
+    while let Some(line) = lines.next() {
+        let words = plain(line);
+        skipped |= says_skipped(&words);
+        agreed |= says_agreed(&words, lines.peek().map(|l| plain(l)).as_deref());
         for name in named_pages(line, &tickets.to_string_lossy()) {
             match mockup(tickets, name) {
                 Mockup::Chosen => return Ok(()),
@@ -155,15 +227,15 @@ fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
     if skipped && agreed {
         return Ok(());
     }
-    Err(refusal(&if let Some(file) = unusable {
+    Err(if let Some(file) = unusable {
         format!("the mockup {file}. {SAVE_DESIGN}.")
     } else if let Some(name) = elsewhere {
-        format!("“{name}” isn't a mockup saved on a ticket of this board. Copy the chosen file into {} and save its full path there under ## Target design.", dir.display())
+        format!("“{name}” isn't a mockup saved on a ticket of this board. Copy the chosen file into {folder} and save its full path there under ## Target design.")
     } else if skipped {
-        "the user skipped mockups, but “Agreed design: …” is missing. Add that line with the design under ## Target design.".into()
+        "the user skipped mockups, but “Agreed design: …” is missing. Add it with the design under ## Target design.".into()
     } else {
         format!("## Target design has no mockup path. {SAVE_DESIGN}.")
-    }))
+    })
 }
 
 /// The `.html` files a line names: each path into the board's tickets folder (which may hold spaces) up to its first
@@ -265,6 +337,10 @@ impl Tickets {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
+        design_for(false, title, body, dir)
+    }
 
     fn mockups(root: &Path, board: &str, id: &str) -> PathBuf {
         root.join("profiles").join(board).join("tickets").join(id).join("outputs/mockups")
@@ -466,5 +542,85 @@ mod tests {
         no("Sync", "Screen changes: no", &["has mockups, but none is named"]);
         let e = design_for(true, "Reply", "Kinza wrote:\nChange the button color.", &dir).unwrap_err();
         assert!(e.contains("has mockups") && !e.contains("Kinza"), "{e}");
+    }
+
+    #[test]
+    fn the_agreed_design_counts_wherever_it_stands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}\n\n## Scope\nScreen changes: yes"), &dir);
+        for good in [
+            // The text that was refused on 24 Dec 2026.
+            "User skipped mockups\nLeo chose this himself. Agreed design: the list keeps its look.",
+            "User skipped mockups. Agreed design: the list keeps its look.",
+            "USER SKIPPED MOCKUPS. AGREED DESIGN: THE LIST KEEPS ITS LOOK",
+            "The user skipped mockups, agreed design: the list keeps its look",
+            "Agreed design: the list keeps its look. User skipped mockups.",
+            "Small change. User skipped mockups.\nNo new colours, agreed design: blue tabs",
+            "- **User skipped mockups**\n- **Agreed design:** blue tabs",
+            "- **User skipped mockups.**\n- **Agreed design**: blue tabs",
+            "User skipped mockups\nAgreed design: pending rows turn grey",
+            "User skipped mockups\nAgreed design: none of the tabs move",
+            "User skipped mockups\nAgreed design: tbd\nAgreed design: blue tabs",
+            "User skipped mockups\nAgreed design:\n- blue tabs",
+            "### Phone\nUser skipped mockups. Agreed design: liste à puces",
+        ] {
+            assert_eq!(check(good), Ok(()), "{good}");
+        }
+        assert!(design("Improve UI", "User skipped mockups. Agreed design: blue tabs\n## Target design\nTo do\n## Notes\nAgreed design: blue", &dir).is_err(), "only the section counts");
+    }
+
+    #[test]
+    fn a_placeholder_or_the_opposite_is_no_agreed_design() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
+        for empty in ["", "…", "...", "tbd", "TBD", "pending", "none", "**tbd**", "“…”"] {
+            for text in [
+                format!("User skipped mockups\nAgreed design: {empty}"),
+                format!("User skipped mockups\nAgreed design: {empty}."),
+                format!("User skipped mockups. Agreed design: {empty}. The phone comes later."),
+                format!("Agreed design: {empty}. User skipped mockups."),
+                format!("User skipped mockups. Agreed design: {empty}. Agreed design: {empty}"),
+            ] {
+                let e = check(&text).expect_err(&text);
+                assert!(e.contains("“Agreed design: …” is missing"), "{text}: {e}");
+            }
+        }
+        for opposite in [
+            "The user hasn't skipped mockups. Agreed design: blue tabs",
+            "The user hasn’t skipped mockups. Agreed design: blue tabs",
+            "User skipped mockups? Agreed design: blue tabs",
+            "User skipped mockups: no. Agreed design: blue tabs",
+            "If the user skipped mockups, write it here. Agreed design: blue tabs",
+            "User skipped mockups. There is no agreed design: yet",
+            "User skipped mockups. We don't have an agreed design: Leo picks",
+            "User skipped mockups. This isn’t the agreed design: blue tabs",
+            "User skipped mockups. Disagreed design: blue tabs",
+            // The refusal's own words, pasted.
+            "User skipped mockups. Write “User skipped mockups” and “Agreed design: …” if the user skipped them",
+            // Only text right under a bare “Agreed design:” is the design.
+            "User skipped mockups\nAgreed design:",
+            "User skipped mockups\nAgreed design:\n- tbd",
+            "User skipped mockups\nAgreed design:\n### Phone",
+            "User skipped mockups\nAgreed design:\n\nLeo looks later",
+            "Agreed design:\nUser skipped mockups",
+            "User skipped mockups\nAgreed design:\nScreen changes: yes",
+        ] {
+            assert!(check(opposite).is_err(), "{opposite}");
+        }
+    }
+
+    #[test]
+    fn a_refused_new_ticket_is_not_called_still_in_planning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        for (body, why) in [("", "## Target design"), ("## Target design\n/away/x.html", "“/away/x.html” isn't a mockup saved")] {
+            let new = design_for_new(false, "New screen", body, &dir).unwrap_err();
+            assert!(new.starts_with("No ticket was created: ") && new.contains(why) && !new.contains("Still in Planning"), "{new}");
+            assert!(!new.contains("t_1"), "names a folder of a ticket that isn't there: {new}");
+            let moved = design_for(false, "New screen", body, &dir).unwrap_err();
+            assert!(moved.starts_with("Still in Planning: ") && moved.contains(why), "{moved}");
+        }
     }
 }

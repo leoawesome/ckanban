@@ -61,7 +61,8 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
       )}
       {!(ready && urgent.length && !rest.length && !snoozed.length) && (
         <section className="phone-inbox-sec" aria-labelledby="needs-you-title">
-          <h3 id="needs-you-title" className="phone-inbox-head">Needs you{ready && ` · ${rest.length}`}</h3>
+          {/* Seen only under Urgent: alone, the status line above and "Waiting on you · N" below already say it. */}
+          <h3 id="needs-you-title" className={urgent.length ? "phone-inbox-head" : "sr-only"}>Needs you{ready && ` · ${rest.length}`}</h3>
           <InboxList page {...props} items={rest} emptyText={urgent.length ? "Nothing else needs you right now." : undefined} />
         </section>
       )}

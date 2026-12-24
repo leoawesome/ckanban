@@ -218,7 +218,7 @@ pub fn legacy_chrome(picks: Option<&[BrowserPick]>) -> Option<String> {
 
 /// A board's or ticket's browser list from a request (`browserPicks`): each id must be known; duplicates dropped;
 /// null or an empty list is None. "chrome" and "ask" only while the own-Chrome opt-in is on (`own_chrome`); "any"
-/// never with "board" picks.
+/// never with "board" picks. A plain text is a board browser's id, the short form of `{kind: "board", id}`.
 pub fn browser_picks(
     v: &Value,
     known_chrome: impl Fn(&str) -> bool,
@@ -228,13 +228,15 @@ pub fn browser_picks(
     let list = match v {
         Value::Null => return Ok(None),
         Value::Array(a) => a,
-        _ => return Err(err(400, "browsers must be a list of {kind, id, note}, or null")),
+        _ => return Err(err(400, "browsers must be a list of board browser ids or {kind, id, note}, or null")),
     };
     if list.len() > PICKS_MAX {
         return Err(err(400, format!("at most {PICKS_MAX} browsers")));
     }
     let mut out: Vec<BrowserPick> = Vec::new();
     for raw in list {
+        let short = raw.as_str().map(|id| serde_json::json!({ "kind": "board", "id": trim(id) }));
+        let raw = short.as_ref().unwrap_or(raw);
         let kind = raw.get("kind");
         let note_v = raw.get("note");
         let note = match note_v {
@@ -264,7 +266,7 @@ pub fn browser_picks(
                 }
                 _ => return Err(err(400, "That board browser isn't in the Browsers window.")),
             },
-            _ => return Err(err(400, "a browser's kind must be any, board, chrome or ask")),
+            _ => return Err(err(400, "a browser must be a board browser's id, or {kind, id} with kind any, board, chrome or ask")),
         };
         if !note.is_empty() {
             pick.note = Some(note);
@@ -782,6 +784,11 @@ mod tests {
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].note.as_deref(), Some("for customers"));
         assert_eq!(browser_picks(&json!([]), yes, yes, true).unwrap(), None);
+        // A plain id is a board browser's; one that doesn't exist is refused by name.
+        let plain = browser_picks(&json!(["wa", {"kind":"board","id":"wa"}, {"kind":"board","id":"shop","note":"x"}]), yes, yes, false).unwrap().unwrap();
+        assert_eq!(picks_json(&Some(plain)), json!([{"kind":"board","id":"wa"},{"kind":"board","id":"shop","note":"x"}]));
+        assert!(browser_picks(&json!(["nope"]), yes, |_| false, true).unwrap_err().message.starts_with("There is no board browser \"nope\""));
+        assert_eq!(browser_picks(&json!([""]), yes, |_| false, true).unwrap_err().status, 400);
         assert_eq!(browser_picks(&json!("x"), yes, yes, true).unwrap_err().status, 400);
         assert_eq!(browser_picks(&json!([{"kind":"chrome","id":"x","note":5}]), yes, yes, true).unwrap_err().message, "a browser's note must be text");
         // "any": no id, never with board picks; the user's own Chrome only while the opt-in is on.

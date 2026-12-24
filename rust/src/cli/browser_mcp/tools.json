@@ -30,12 +30,24 @@
  },
  {
   "name": "browser_navigate",
-  "description": "Open a web address in the current tab (a new tab of your own if you have none yet) and wait for it to load. Some sites keep loading after this: use browser_wait_for for what you need.",
+  "description": "Open a web address in the current tab (a new tab of your own if you have none yet) and wait for it to load. Some sites keep loading after this: use browser_wait_for for what you need. size phone opens it as on a phone.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "url": {
      "type": "string"
+    },
+    "size": {
+     "type": "string",
+     "enum": [
+      "phone",
+      "desktop"
+     ],
+     "description": "phone: 390x844 with touch. desktop: the normal window. Stays for this tab until you change it; a new tab is desktop."
+    },
+    "dark": {
+     "type": "boolean",
+     "description": "true: the page sees dark mode. false: light mode. Stays for this tab."
     }
    },
    "required": [
@@ -207,7 +219,7 @@
  },
  {
   "name": "browser_take_screenshot",
-  "description": "Take a picture of the current tab (fullPage: the whole page). It is saved as a file and shown to you.",
+  "description": "Take a picture of the current tab (fullPage: the whole page). It is saved as a file and shown to you. size and dark switch the tab first, e.g. for a phone and a desktop picture of the same page.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -217,6 +229,18 @@
     "filename": {
      "type": "string",
      "description": "File name (saved in the task's output folder)."
+    },
+    "size": {
+     "type": "string",
+     "enum": [
+      "phone",
+      "desktop"
+     ],
+     "description": "phone: 390x844 with touch. desktop: the normal window. Stays for this tab until you change it; a new tab is desktop."
+    },
+    "dark": {
+     "type": "boolean",
+     "description": "true: the page sees dark mode. false: light mode. Stays for this tab."
     }
    }
   }

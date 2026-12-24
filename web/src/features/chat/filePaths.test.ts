@@ -94,7 +94,17 @@ test("splitPathLabel leaves commands, urls, bare names and plain labels alone", 
   expect(splitPathLabel("Read: README.md")).toBeNull();
   expect(splitPathLabel("Glob: src/")).toBeNull();
   expect(splitPathLabel("TodoWrite")).toBeNull();
-  expect(splitPathLabel("Read: /tmp/my folder/a.png")).toBeNull();
+  // With spaces too, where only a file tool's argument is one path.
+  expect(splitPathLabel("Bash: cp /tmp/a b/c.csv /tmp/d")).toBeNull();
+  expect(splitPathLabel("Read: https://example.com/a b/c")).toBeNull();
+});
+
+test("splitPathLabel keeps the file name of a path with spaces", () => {
+  expect(splitPathLabel("Read: /tmp/a b/seating plan.csv")).toEqual({ lead: "Read: ", dir: "/tmp/a b/", file: "seating plan.csv" });
+  expect(splitPathLabel("Write: my folder/a.png")).toEqual({ lead: "Write: ", dir: "my folder/", file: "a.png" });
+  expect(splitPathLabel("Edit: seating plan.csv")).toBeNull();
+  // Cut by the server in the middle: the end isn't the file name.
+  expect(splitPathLabel(`Read: /tmp/${"d e".repeat(60)}/shot.png`.slice(0, 6 + 120))).toBeNull();
 });
 
 test("splitPathLabel leaves a long Bash label and a cut path alone", () => {

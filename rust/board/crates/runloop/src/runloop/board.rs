@@ -27,7 +27,7 @@ use crate::families::Families;
 use crate::git::landing::Git;
 use crate::index::ticket::Tk;
 use crate::provider::{Provider, RunHandle};
-use crate::tickets::writer::{Refusal, TextMask, Tickets};
+use crate::tickets::writer::{RUN_SETTINGS, Refusal, TextMask, Tickets};
 
 /// What went wrong for the caller: Bun's `ConflictError` is 409, `StillRefused` 410 (never sent),
 /// any other `Error` 500 unless a route says otherwise.
@@ -77,6 +77,10 @@ pub struct RunSpend {
 #[derive(Default)]
 pub struct RunSt {
     pub handle: Option<Arc<RunHandle>>,
+    /// The ticket's AI settings (`RUN_SETTINGS`) as this turn started with them. They can be saved while it works;
+    /// everything the turn starts (its process, a second try, its done check's fix) reads these (`run_ticket`), and
+    /// the next turn takes what is saved then (`keep_settings`). None: not taken yet.
+    pub settings: Option<Map<String, Value>>,
     /// Status to land on when the run ends because the user moved the card.
     pub target_status: Option<String>,
     /// The run asked to move its card once the reply is over.
@@ -149,6 +153,19 @@ impl ActiveRun {
     pub fn chat(&self) -> Option<Chat> {
         self.st.lock().chat.clone()
     }
+}
+
+/// `t` with these AI settings in place of its own (one that isn't in `kept` wasn't set).
+pub(super) fn with_settings(t: Arc<Tk>, kept: Option<&Map<String, Value>>) -> Arc<Tk> {
+    let Some(kept) = kept.filter(|k| RUN_SETTINGS.iter().any(|x| k.get(*x) != t.get(x))) else { return t };
+    let mut json = t.json.clone();
+    for k in RUN_SETTINGS {
+        match kept.get(k) {
+            Some(v) => json.insert(k.into(), v.clone()),
+            None => json.shift_remove(k),
+        };
+    }
+    Arc::new(Tk { json, ..(*t).clone() })
 }
 
 /// A wanted restart: asked for at `since_ms`; past `hold_at_ms` without a quiet moment it holds new work.
@@ -456,6 +473,22 @@ impl RunLoop {
         let profile = self.profile(slug);
         self.check_owner(slug, &t, profile.as_ref())?;
         self.providers.for_run(&self.tickets.provider_of(slug, &t, profile.as_ref()))
+    }
+
+    /// Takes the ticket's AI settings for the turn that begins. Called under `decide`, as a save of them is, so each
+    /// save counts either for this whole turn or from the next one.
+    fn keep_settings(&self, run: &ActiveRun) {
+        let Some(t) = self.get(&run.slug, &run.id) else { return };
+        // A teammate whose AI changed brings its new settings with its first conversation (`desk_mark`).
+        let change = self.who(&run.slug).and_then(|w| crate::index::desk::agent_change(&t, &w)).unwrap_or_default();
+        let kept = RUN_SETTINGS.iter().filter_map(|k| change.get(*k).or_else(|| t.get(k)).map(|v| (k.to_string(), v.clone()))).collect();
+        run.st.lock().settings = Some(kept);
+    }
+
+    /// The ticket as its working turn sees it: the file as it is now, with the AI settings the turn started with.
+    pub(super) fn run_ticket(&self, run: &ActiveRun) -> Option<Arc<Tk>> {
+        let t = self.get(&run.slug, &run.id)?;
+        Some(with_settings(t, run.st.lock().settings.as_ref()))
     }
 
     fn check_owner(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> Result<(), String> {
@@ -941,6 +974,7 @@ impl RunLoop {
             self.drop_run(&run, p);
             return Some(msg);
         }
+        self.keep_settings(&run);
         // Stopped while it was starting (dropped from the runs): nothing more starts.
         if !self.state.lock().runs.get(&Self::key(slug, id)).is_some_and(|x| Arc::ptr_eq(x, &run)) {
             return None;
@@ -1451,6 +1485,7 @@ impl RunLoop {
             eprintln!("[board] {}/{}: {e}", run.slug, run.id);
             return false;
         }
+        self.keep_settings(run);
         true
     }
 

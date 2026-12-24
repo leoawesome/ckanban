@@ -88,3 +88,33 @@ test("a finished ticket's last reply is muted, what to try isn't, and only Mark 
     host.remove();
   }
 });
+
+test("\"Needs you\" is a visible heading only under Urgent; Answer and the row open the ticket their own way", () => {
+  const at = new Date().toISOString();
+  const items = [{ profile: "p", profileName: "P", id: "t_ask", title: "Logo", ask: "Which logo?", attention: { kind: "questions", label: "Needs your answer", since: at } }] as any[];
+  const waiting = [{ id: "a", board: "p", boardName: "P", ticketId: "t_other", key: "p/t_other", tickets: 1, oneLine: "Mantin replied", at, reminders: 0 }];
+  const did: string[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const draw = (list: any[], urgent: any[]) => act(() => root.render(createElement(InboxPage, {
+    items: list, rows: inboxRows(list, [], urgent as any), alerts: { view: { open: urgent.length, handled: [], waiting: urgent }, error: null, load: () => {} }, inboxState: "ready", retryInbox: () => {},
+    onPick: () => did.push("open"), onAnswer: () => did.push("answer"), onMarkDone: () => {}, onSnooze: () => {}, onSnoozeAll: () => {}, onSetupPush: () => {},
+  } as any)));
+  const head = () => host.querySelector("#needs-you-title")!;
+  try {
+    for (const list of [items, []]) {
+      draw(list, []);
+      expect(head().className).toBe("sr-only");
+      expect(host.querySelector("section")!.getAttribute("aria-labelledby")).toBe("needs-you-title");
+    }
+    draw(items, waiting);
+    expect(head().className).toBe("phone-inbox-head");
+    expect(head().textContent).toBe("Needs you · 1");
+    act(() => host.querySelector<HTMLButtonElement>(".inbox-actions > .btn")!.click());
+    act(() => host.querySelector<HTMLButtonElement>(".inbox-item")!.click());
+    expect(did).toEqual(["answer", "open"]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

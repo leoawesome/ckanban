@@ -523,7 +523,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .update-line { display: inline-flex; align-items: center; gap: var(--sp-2h); }
 .update-line .spinner { flex: none; }
 @media (max-width: 720px) {
-  /* Text on its own line, the button and × under it; both big enough to tap. */
+  /* Text on its own line, the button and × under it; both big enough to tap. A new AI version is short and has no
+     has-action, so it shares one row with them. */
   .banner.update-banner { flex-wrap: wrap; row-gap: var(--sp-2); font-size: var(--fs-md); }
   .banner.update-banner.has-action > span:first-child { flex-basis: 100%; }
   .update-banner > .btn { min-height: var(--tap); }

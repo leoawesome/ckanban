@@ -13,8 +13,8 @@ import { MenuSheet } from "../../components/MenuSheet";
  */
 export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, doneCheck, tracking, canBranch = true }: {
   onPick?: () => void;
-  /** Opens the same staged settings as the avatar. */
-  runSettings?: { pause?: () => void; disabled?: boolean; value: string; onOpen: () => void };
+  /** Opens the same staged settings as the avatar. `carryLocked`: someone else can carry on only once the work stops. */
+  runSettings?: { pause?: () => void; carryLocked?: boolean; value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
   onContext?: () => void;
   ticket: Ticket;
@@ -133,7 +133,6 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
                     <span className="tm-chips">{runSettings.value.split(" · ").map((part, i) => <Fragment key={i}>
                         {i > 0 && <span className="sr-only"> · </span>}<span className={`tm-chip${i ? " hi" : ""}`}>{part}</span>
                       </Fragment>)}</span>
-                    {runSettings.disabled && <small className="menu-sub">Pause to make changes</small>}
                   </span>
                   <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
                 </button>
@@ -159,7 +158,7 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
                   <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
                 </button>
               )}
-              {onCarry && <button role="menuitem" className="menu-item" disabled={runSettings?.disabled} onClick={pick(onCarry)}>
+              {onCarry && <button role="menuitem" className="menu-item" disabled={runSettings?.carryLocked} onClick={pick(onCarry)}>
                 <Tile tone="plan"><MoveIcon size={16} /></Tile>
                 <span className="menu-label">Let someone else carry on</span>
                 <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>

@@ -13,11 +13,17 @@
 //! task at a time: there the holder may select any web tab (like WhatsApp Web's own tab), and every call asks the
 //! board again, so a run that let go of its turn is refused at once.
 //!
+//! Hidden tabs: a run works in background tabs, where Chrome draws no frames, so long lists stop loading. While the run
+//! works in one, it is drawn (draw.rs). A tab can also have phone size and a dark or light look (look.rs).
+//!
 //! Last pages: with `--pages <dir>` (once per place: the ticket's, and its schedule's) the run's end saves the
 //! addresses of the tabs it opened, cleaned, before closing them (`ckanban_board::browsers::last_pages`), so the next
 //! run is told where it was.
 
-use std::collections::HashSet;
+mod draw;
+mod look;
+
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -242,6 +248,19 @@ struct State {
     own: HashSet<String>,
     /// (targetId, sessionId) of the tab this run works in.
     current: Option<(String, String)>,
+    /// What is kept for each tab this run worked in, by targetId: gone when the run closes it.
+    tabs: HashMap<String, Tab>,
+    /// The drawing of the run's hidden tab, while it goes on (draw.rs).
+    draw: Option<draw::Drawing>,
+}
+
+#[derive(Default)]
+struct Tab {
+    /// The open session with it. One at a time: a second one's size would stay when the first one's is cleared.
+    session: Option<String>,
+    look: look::Look,
+    /// The session only draw.rs uses, and what keeps its pictures one at a time.
+    drawer: draw::Drawer,
 }
 
 pub struct BrowserMcp {
@@ -405,6 +424,10 @@ impl BrowserMcp {
             }
             st.cdp = None;
             st.current = None;
+            st.tabs.values_mut().for_each(|t| {
+                t.session = None;
+                t.drawer = Default::default();
+            });
         }
         let pf = match self.ready_port().await {
             Some(pf) => pf,
@@ -423,7 +446,7 @@ impl BrowserMcp {
         tokio::spawn(async move {
             while let Some((method, params, session)) = events.recv().await {
                 if method == "Page.javascriptDialogOpening"
-                    && let Some(sid) = session
+                    && let Some(sid) = session.clone()
                 {
                     // An alert or confirm would freeze the page: dismiss it (never confirm), and say so in the next answer.
                     let kind = params.get("type");
@@ -444,11 +467,17 @@ impl BrowserMcp {
                         if accept { "closed" } else { "dismissed (cancelled)" }
                     ));
                 }
+                if method == "Page.frameNavigated" && params.pointer("/frame/parentId").is_none() {
+                    let st = state.lock().expect("state");
+                    st.tabs.values().filter(|t| session.is_some() && t.session == session).for_each(|t| t.drawer.page_changed());
+                }
                 if method == "Target.detachedFromTarget" {
                     let mut st = state.lock().expect("state");
-                    if st.current.as_ref().is_some_and(|c| params.get("sessionId").and_then(Value::as_str) == Some(c.1.as_str())) {
+                    let gone = params.get("sessionId").and_then(Value::as_str);
+                    if st.current.as_ref().is_some_and(|c| gone == Some(c.1.as_str())) {
                         st.current = None;
                     }
+                    st.tabs.values_mut().filter(|t| gone.is_some() && t.session.as_deref() == gone).for_each(|t| t.session = None);
                 }
             }
         });
@@ -462,11 +491,23 @@ impl BrowserMcp {
     }
 
     async fn attach(&self, target: &str) -> R<(String, String)> {
+        let open = self.st().tabs.get(target).and_then(|t| t.session.clone());
+        if let Some(sid) = open {
+            let cur = (target.to_string(), sid);
+            self.st().current = Some(cur.clone());
+            self.report_tab(target);
+            return Ok(cur);
+        }
         let r = self.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None).await?;
         let sid = r.get("sessionId").map(to_string).unwrap_or_else(|| "undefined".into());
         let _ = self.send("Page.enable", json!({}), Some(&sid)).await;
         let cur = (target.to_string(), sid);
-        self.st().current = Some(cur.clone());
+        {
+            let mut st = self.st();
+            st.current = Some(cur.clone());
+            st.tabs.entry(target.to_string()).or_default().session = Some(cur.1.clone());
+        }
+        self.restore_look(&cur).await;
         self.report_tab(target);
         Ok(cur)
     }
@@ -610,6 +651,13 @@ impl BrowserMcp {
             return Err(format!("This browser can't pause to ask for a sign-in here. Don't sign in yourself: say in your reply which site needs a sign-in in the board browser \"{}\".", self.name));
         };
         let tab = self.live_tab().await;
+        // The user gets a normal page in the window, and nothing draws it meanwhile.
+        self.stop_drawing();
+        let normal = match &tab {
+            // The user is asked even when this fails.
+            Some(t) if self.look_of(&t.0) != look::Look::default() && self.set_look(t, look::Look::default()).await.is_ok() => " Your tab is back to its normal size and look.",
+            _ => "",
+        };
         let url = match &tab {
             Some(t) => self.page_info(&t.1).await.map(|(u, _)| u),
             None => None,
@@ -637,7 +685,7 @@ impl BrowserMcp {
         let mins = (body.get("waitedMs").and_then(Value::as_f64).unwrap_or(0.0) / 60_000.0).floor() as u64;
         match body.get("state").and_then(Value::as_str) {
             Some("waiting") => Ok(format!(
-                "Still waiting for the user to sign in to {site_name} in the board browser \"{browser}\" ({mins} min so far). The task's page shows them a Sign in button. Call browser_ask_sign_in again now to keep waiting; don't use this browser or do other work meanwhile."
+                "Still waiting for the user to sign in to {site_name} in the board browser \"{browser}\" ({mins} min so far). The task's page shows them a Sign in button. Call browser_ask_sign_in again now to keep waiting; don't use this browser or do other work meanwhile.{normal}"
             )),
             Some("done") => {
                 // The window may have restarted Chrome: connect again and find the tab, else open the page anew.
@@ -665,7 +713,7 @@ impl BrowserMcp {
                     }
                     None => String::new(),
                 };
-                Ok(format!("The user finished signing in to {site_name}. {what}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
+                Ok(format!("The user finished signing in to {site_name}. {what}{normal}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
             }
             _ => Ok(format!(
                 "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (Browsers, Sign in to a site) and should be run again after that."
@@ -726,6 +774,7 @@ impl BrowserMcp {
                     let s = self.new_tab(&url).await?;
                     if truthy(a.get("url")) {
                         self.wait_ready(&s.1).await;
+                        self.draw_on(&s);
                     }
                     return text(format!("Opened a new tab of your own.\n{}", self.where_(&s.1).await));
                 }
@@ -763,6 +812,7 @@ impl BrowserMcp {
                     self.send("Target.closeTarget", json!({ "targetId": t }), None).await?;
                     let mut st = self.st();
                     st.own.remove(&t);
+                    st.tabs.remove(&t);
                     if st.current.as_ref().is_some_and(|c| c.0 == t) {
                         st.current = None;
                     }
@@ -789,12 +839,16 @@ impl BrowserMcp {
             }
             "browser_navigate" => {
                 let url = site_ok(&str_or_empty(a, "url"))?;
+                let want = look::Asked::from(a)?;
                 let s = self.page().await?;
+                // Before the page loads, so it starts at that size.
+                self.change_look(&s, want).await?;
                 let r = self.send("Page.navigate", json!({ "url": url }), Some(&s.1)).await?;
                 if let Some(e) = r.get("errorText").filter(|v| truthy(Some(v))) {
                     return Err(format!("couldn't open {url}: {}", to_string(e)));
                 }
                 let ready = self.wait_ready(&s.1).await;
+                self.draw_on(&s);
                 let elsewhere = ckanban_board::browsers::board_browsers::signed_in_elsewhere(&url, &self.signed_in).map(|h| format!("\n{h}")).unwrap_or_default();
                 let hint = self.sign_in_hint(&s.1).await;
                 text(format!("{}{}{elsewhere}{hint}", self.where_(&s.1).await, if ready { "" } else { "\n(Still loading: use browser_wait_for.)" }))
@@ -804,6 +858,7 @@ impl BrowserMcp {
                 let s = self.page().await?;
                 self.eval30("history.back()", &s.1).await?;
                 self.wait_ready(&s.1).await;
+                self.draw_on(&s);
                 text(self.where_(&s.1).await)
             }
             "browser_snapshot" => {
@@ -830,6 +885,7 @@ impl BrowserMcp {
                 ] {
                     cdp.send("Input.dispatchMouseEvent", params, Some(&s.1), ms(30_000)).await.map_err(cdp_err)?;
                 }
+                self.draw_on(&s);
                 sleep(400).await;
                 text(format!("{}\n{}", click_said(&p), self.where_(&s.1).await))
             }
@@ -846,12 +902,14 @@ impl BrowserMcp {
                 if submit {
                     self.key("Enter", &s.1).await?;
                 }
+                self.draw_on(&s);
                 sleep(200).await;
                 text(format!("Typed.{}", if submit { " Pressed Enter." } else { "" }))
             }
             "browser_press_key" => {
                 let s = self.page().await?;
                 self.key(&str_or_empty(a, "key"), &s.1).await?;
+                self.draw_on(&s);
                 sleep(200).await;
                 text(format!("Pressed {}.", show(a.get("key"))))
             }
@@ -875,7 +933,11 @@ impl BrowserMcp {
                 } else {
                     format!("({f})()")
                 };
-                let v = self.eval30(&call, &s.1).await.map_err(script_err)?;
+                let drawing = self.draw_during(&s);
+                let v = self.eval30(&call, &s.1).await.map_err(script_err);
+                drop(drawing);
+                self.draw_on(&s);
+                let v = v?;
                 let t = match v {
                     None => "undefined".to_string(),
                     Some(v) => pretty1(&v),
@@ -885,6 +947,7 @@ impl BrowserMcp {
             }
             "browser_wait_for" => {
                 let s = self.page().await?;
+                let _drawing = self.draw_during(&s);
                 let has = |k: &str| a.get(k).is_some();
                 if has("time") && !has("text") && !has("textGone") && !has("selector") {
                     let (secs, said) = wait_time(number(a.get("time")));
@@ -914,7 +977,13 @@ impl BrowserMcp {
                 Err("Timed out waiting. Take a browser_snapshot to see what the page shows.".into())
             }
             "browser_take_screenshot" => {
+                let want = look::Asked::from(a)?;
                 let s = self.page().await?;
+                if self.change_look(&s, want).await? {
+                    // The page's own scripts get a moment to lay it out at the new size.
+                    self.draw_on(&s);
+                    sleep(300).await;
+                }
                 let mut opts = Map::new();
                 opts.insert("format".into(), json!("png"));
                 if truthy(a.get("fullPage")) {
@@ -982,6 +1051,7 @@ impl BrowserMcp {
                     Value::Array(v) => v,
                     other => vec![other],
                 };
+                content.extend(self.look_said());
                 let notes: Vec<String> = self.notes.lock().expect("notes").drain(..).collect();
                 if !notes.is_empty() {
                     content.push(json!({ "type": "text", "text": notes.join("\n") }));
@@ -994,7 +1064,10 @@ impl BrowserMcp {
                 if st.cdp.as_ref().is_some_and(|c| c.closed()) {
                     st.cdp = None;
                 }
-                json!({ "content": [{ "type": "text", "text": e }], "isError": true })
+                drop(st);
+                let mut content = vec![json!({ "type": "text", "text": e })];
+                content.extend(self.look_said());
+                json!({ "content": content, "isError": true })
             }
         }
     }
@@ -1044,6 +1117,7 @@ impl BrowserMcp {
 
     /// The run ended: close the tabs this run opened (never others), then let go of the browser.
     async fn end(&self) {
+        self.stop_drawing();
         let (cdp, own) = {
             let mut st = self.st();
             (st.cdp.take(), st.own.iter().cloned().collect::<Vec<_>>())
@@ -1166,7 +1240,7 @@ pub fn run(argv: &[String]) -> u8 {
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         signed_in: arg(argv, "signed-in").and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null),
         claimed_at: Mutex::new(None),
-        state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), current: None })),
+        state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), current: None, tabs: HashMap::new(), draw: None })),
         pages: args_all(argv, "pages").into_iter().filter(|p| !p.is_empty()).map(PathBuf::from).collect(),
         notes: Arc::new(Mutex::new(Vec::new())),
         connecting: tokio::sync::Mutex::new(()),

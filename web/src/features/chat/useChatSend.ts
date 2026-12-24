@@ -1,6 +1,5 @@
 import { useSendRecovery, type SendMode } from "./SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
-import { deskLocked } from "../ticket/deskLock";
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { useImagePaste } from "../../lib/imagePaste";
 import { api, type Ticket } from "../../lib/api";
@@ -96,10 +95,6 @@ export function useChatSend({
     // A command goes as `/name args`, the way the server queues it and the session shows it.
     const t = retry ? text : messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
     if (!t || uploadTokens(t).length || stopping || images.uploading || images.interrupted) return;
-    if (deskLocked(ticket) && /^\/(model|effort)\s+\S/i.test(t)) {
-      onError("Pause before changing the model or effort.");
-      return;
-    }
     // The same text already on its way (a double tap on a form's Send): sent once.
     if (sendingNow.current.has(t)) return;
     sendingNow.current.add(t);

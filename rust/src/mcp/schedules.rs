@@ -270,7 +270,7 @@ fn schedule_input(a: &Value, partial: bool) -> R<Map<String, Value>> {
         }
         (None, Some(b)) => {
             if !b.is_null() && !b.is_array() {
-                return err("browsers must be a list of {kind, id, note}, or [] to clear it");
+                return err("browsers must be a list of board browser ids or {kind, id, note}, or [] to clear it");
             }
             out.insert("browsers".into(), b.clone());
         }

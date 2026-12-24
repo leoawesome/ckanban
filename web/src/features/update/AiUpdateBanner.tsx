@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CloseIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { setAiTools, useAiTools } from "../../hooks/useAiTools";
+import { usePhone } from "../../hooks/usePhone";
 import { api } from "../../lib/api";
 import type { ProviderId } from "../../lib/models";
 import { aiUpdateView, andList, busyText, keysOf, newModelsText } from "./aiUpdateText";
@@ -27,6 +28,7 @@ export async function updateAi(id: ProviderId): Promise<void> {
  */
 export function AiUpdateBanner() {
   const tools = useAiTools();
+  const phone = usePhone();
   const [hidden, setHidden] = useState(readHidden);
   const [asking, setAsking] = useState(false);
   const view = aiUpdateView(tools, hidden);
@@ -48,10 +50,11 @@ export function AiUpdateBanner() {
   switch (view.kind) {
     case "new": {
       const [one, ...more] = view.tools;
+      // No has-action: on a phone the short words share one row with the buttons (the versions are in Settings).
       return (
-        <div className="banner update-banner has-action" role="status" aria-live="polite">
+        <div className="banner update-banner" role="status" aria-live="polite">
           <span>
-            {more.length
+            {phone ? <b>{more.length ? `${view.tools.length} updates are out` : `${one.name} ${one.latest} is out`}</b> : more.length
               ? <><b>Updates are out:</b> {view.tools.map((t) => `${t.name} ${t.latest} (you have ${t.version})`).join(", ")}.</>
               : <><b>{one.name} {one.latest} is out</b> (you have {one.version}).</>}
           </span>

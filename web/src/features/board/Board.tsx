@@ -65,6 +65,8 @@ interface Props {
   /** The board's tickets haven't loaded yet: grey placeholder cards, no counts and no "empty" texts. */
   loading?: boolean;
   onOpen: (id: string) => void;
+  /** A Need me card's button (Reply, Answer…): opens the ticket to write in it. */
+  onAnswer: (id: string) => void;
   onMove: (id: string, status: Status, order: number) => void;
   onAdd: (status: Status) => void;
   /** Turn Tracking only on or off: a drop on the Tracking row, Bring back, or a tracked card dropped on Need me. */
@@ -111,6 +113,7 @@ interface CardCtx {
   onPin?: (id: string, on: boolean) => void;
   /** Need me's Mark done button: move the ticket to the top of Done. */
   onDone?: (id: string) => void;
+  onAnswer: (id: string) => void;
   /** The Tracking row's Bring back button: Tracking only off. */
   onBack?: (id: string) => void;
 }
@@ -153,9 +156,10 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
   const ctxPin = ctx.onPin;
   const pin = useMemo(() => ctxPin && ((on: boolean) => ctxPin(id, on)), [ctxPin, id]);
   const ctxDone = ctx.onDone;
+  const ctxAnswer = ctx.onAnswer;
   const ctxBack = ctx.onBack;
   const back = useMemo(() => (column === "tracking" && ctxBack ? () => ctxBack(id) : undefined), [column, ctxBack, id]);
-  const act = useMemo(() => (need ? { open, done: ctxDone ? () => ctxDone(id) : undefined } : undefined), [need, open, ctxDone, id]);
+  const act = useMemo(() => (need ? { open: () => ctxAnswer(id), done: ctxDone ? () => ctxDone(id) : undefined } : undefined), [need, ctxAnswer, ctxDone, id]);
   return (
     <div
       ref={(n) => { setNodeRef(n); node.current = n; }}
@@ -631,7 +635,7 @@ const onMinis = (p: { x: number; y: number }) => {
   return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
 };
 
-export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop, usual }: Props) {
+export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAdd, onTrack, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop, usual }: Props) {
   // The latest onPin and onMove, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
@@ -648,10 +652,13 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
   };
   const trackRef = useRef(onTrack);
   trackRef.current = onTrack;
+  const answerRef = useRef(onAnswer);
+  answerRef.current = onAnswer;
   const ctx = useMemo(() => ({
     limit: slug ? { slug, onError: (msg: string) => toast(msg, { tone: "error" }) } : undefined, jobs, onOpenJobs, via, usual,
     onPin: canPin ? (id: string, on: boolean) => pinRef.current?.(id, on) : undefined,
     onDone: (id: string) => doneRef.current?.(id),
+    onAnswer: (id: string) => answerRef.current(id),
     onBack: (id: string) => trackRef.current?.(id, false),
   }), [slug, jobs, onOpenJobs, via, canPin, usual]);
   const phone = usePhone();

@@ -298,9 +298,23 @@ impl Browsers {
     /// The browsers a ticket's runs get: its picks (its own, the nearest ticket above it, else the board's) held to
     /// the board's list. `refused`: every pick fell outside the list, so the run gets no browser and is told why.
     pub fn run_picks(&self, slug: &str, id: Option<&str>) -> RunPicks {
+        self.run_picks_with(slug, id, None)
+    }
+
+    /// `run_picks` for a run at work: `own` holds the ticket's `browsers` and `chrome` as the run started with them
+    /// (either may be missing: not set then), in place of what is saved now.
+    pub fn run_picks_with(&self, slug: &str, id: Option<&str>, own: Option<&serde_json::Map<String, Value>>) -> RunPicks {
         let allowed = self.allowed(slug);
         let profile = self.lookup.profile(slug);
-        let resolved = match id.and_then(|i| self.lookup.ticket(slug, i)) {
+        let saved = id.and_then(|i| self.lookup.ticket(slug, i)).map(|mut t| {
+            if let (Some(own), Some(o)) = (own, t.as_object_mut()) {
+                for k in ["browsers", "chrome"] {
+                    o.insert(k.into(), own.get(k).cloned().unwrap_or(Value::Null));
+                }
+            }
+            t
+        });
+        let resolved = match saved {
             None => chromes::own_picks(profile.as_ref()),
             Some(t) => {
                 // The walk only needs the tickets above this one: read them one by one (at most 64 hops).

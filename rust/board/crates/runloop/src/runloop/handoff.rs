@@ -377,7 +377,7 @@ impl RunLoop {
         let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
         let sits = self.seat_of(slug, &t);
         if let Some((_, opening)) = chosen {
-            super::desk::check_opening(&t, &sits, opening)?;
+            super::desk::check_opening(&t, &sits, opening, false)?;
         }
         let same = t.s("sessionId") == t0.s("sessionId") && conversation_provider(&t.json).map(str::to_string) == chat && sits.who == old.who && sits.ai == old.ai;
         if let Some(e) = self.visits_now(slug, id, seat) {

@@ -58,6 +58,24 @@ test("a message the board took is marked sent, so it leaves Sending… once the 
   act(() => root.unmount());
 });
 
+test("/model and /effort go out while the ticket works", async () => {
+  let chat!: ReturnType<typeof useChatSend>;
+  const nothing = () => {}, errors: string[] = [], start = sent.length;
+  function Host() {
+    chat = useChatSend({
+      commands: null, draft: "", images: { clearError: nothing } as any, onError: (m: string) => errors.push(m), running: true, setDraft: nothing,
+      setPending: nothing, setUndo: nothing, setUndone: nothing, slug: "b", stickToBottom: { current: true }, stopping: false,
+      ticket: { id: "t1", running: true, status: "in_progress" } as any,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(Host)));
+  await act(async () => { await chat.send("/effort low"); await chat.send("/model sonnet"); });
+  act(() => root.unmount());
+  expect([errors, sent.slice(start).map(r => r.text)]).toEqual([[], ["/effort low", "/model sonnet"]]);
+});
+
 test("programmatic chat calls default to no restart permission", async () => {
   const { api } = await import("../../lib/api");
   const start = sent.length;

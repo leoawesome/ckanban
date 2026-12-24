@@ -24,11 +24,8 @@ impl RunLoop {
     pub fn board_command(&self, slug: &str, id: &str, name: &str, args: &str) -> Result<Arc<Tk>, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let profile = self.profile(slug).unwrap_or_default();
-        // chat_now holds decide through the patch. Bare commands only report the current setting.
-        if !args.is_empty() {
-            self.tickets.require_idle_settings(slug, id)?;
-        }
-        let when = "from the next run";
+        // chat_now holds decide through the patch. The reply in progress keeps the settings it started with.
+        let when = if self.is_running(slug, id) { "from the next reply" } else { "from the next run" };
         if name == "model" {
             let fallback = match profile.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
                 Some(m) => format!("the board's model ({m})"),

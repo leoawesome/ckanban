@@ -527,7 +527,7 @@ impl RunLoop {
     /// The prompt and what the run needs (blocking): Bun's `executeOnce` from the ticket read to the notes.
     fn prepare(&self, run: &Arc<ActiveRun>, session: &Session, resume_text: Option<&str>, provider: Arc<dyn Provider>) -> Option<Prep> {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
-        let t = self.get(slug, id)?;
+        let t = self.run_ticket(run)?;
         let chat = run.chat();
         let resume = if session.existed { resume_text.map(str::to_string) } else { None };
         let refine = chat.as_ref().is_some_and(|c| c.refine());
@@ -852,7 +852,7 @@ impl RunLoop {
                 run.st.lock().guest_notes.push((None, ids));
             }
         }
-        let t = self.get(&slug, &id)?;
+        let t = self.run_ticket(run)?;
         let spend = Arc::new(Mutex::new(RunSpend::default()));
         run.st.lock().spend = Some(spend.clone());
         if !resumed {
@@ -888,8 +888,10 @@ impl RunLoop {
         // can't change afterwards, and the chat history is read with it.
         let t = if t.s("conversationProvider").is_none_or(str::is_empty) {
             let mut mark = obj(json!({ "conversationProvider": prep.provider.id() }));
-            mark.extend(self.desk_mark(&slug, &t, prep.provider.id()));
-            self.patch_quiet(&slug, &id, mark)?
+            // From the file as it is now: settings saved since this turn started stay.
+            mark.extend(self.get(&slug, &id).map(|now| self.desk_mark(&slug, &now, prep.provider.id())).unwrap_or_default());
+            self.patch_quiet(&slug, &id, mark)?;
+            self.run_ticket(run)?
         } else {
             t
         };
@@ -1324,7 +1326,9 @@ impl RunLoop {
         if let Some(m) = used {
             base.insert("lastModel".into(), Value::String(m));
         }
-        if saw_init || gone.is_some() {
+        // One picked while it worked is for the next reply: what this run found out about the old one isn't about it.
+        let same_model = self.get(slug, id).is_none_or(|t| t.s("model") == prep.ticket.s("model"));
+        if same_model && (saw_init || gone.is_some()) {
             base.insert("modelGone".into(), gone.map(Value::String).unwrap_or(Value::Null));
         }
         if prep.handoff && started {

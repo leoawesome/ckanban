@@ -2,7 +2,6 @@ import { editNote, imageNote, markdownOf } from "../../lib/imageLabels";
 import type { PickedMention } from "../../lib/api/types/guests";
 import { useOwnerName } from "../../hooks/botNames";
 import { SendRecovery } from "./SendRecovery";
-import { deskLocked } from "../ticket/deskLock";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
 import type { ChatNeed } from "../ticket/TicketDesk";
@@ -102,6 +101,7 @@ import { Markdown } from "./Transcript";
 import { TicketText } from "../../components/TicketText";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { usePhone } from "../../hooks/usePhone";
+import { isTouch } from "../../lib/sheet";
 import { enterSends } from "../../lib/enterSends";
 import { reducedMotion } from "../../lib/motion";
 import { keepSame, MemoBlock } from "./chatMemo";
@@ -133,7 +133,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest, onWrite }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -178,6 +178,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onNeed?: (need: ChatNeed | null) => void;
   /** The desk's sheet asks someone to visit: their @handle goes in the message box ("" opens the list). `n`: each request. */
   askRequest?: { handle: string; n: number } | null;
+  /** The ticket was opened to reply in it (Reply on its card, Answer in the Inbox): called once that is dealt with. */
+  onWrite?: () => void;
 }) {
   // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
   // (lib/aiGaps.ts) for an AI without them; parts with no meaning there (the old-chat line, Claude version warnings) are left out.
@@ -1172,6 +1174,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat"
     && (ASKED_IN_WORDS.has(ticket.attention?.label ?? "") || (ticket.attention?.kind === "blocked" && ticket.attention.label === "Blocked"));
+  // Opened to reply: once the chat is here, the cursor goes in the box, for a question asked in words. A form or ready
+  // answers are answered where they stand, a touch keyboard would cover the question, and a field in use keeps the cursor.
+  useEffect(() => {
+    if (!onWrite || !page) return;
+    onWrite();
+    if (phone || isTouch() || openCount || quickShown.length || !ASKED_IN_WORDS.has(ticket.attention?.label ?? "")) return;
+    if (document.querySelector(".overlay") || document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) return;
+    composer.current?.focus({ preventScroll: true });
+  }, [!!onWrite, !!page]);
   const answerNeed = () => {
     if (need?.to === "form" && openFormEl()) return showOpenForm("start");
     // Claude's ask in the chat (the attention's own targets, newest match), then the message box for a typed answer.
@@ -1573,7 +1584,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
         )}
         {!running && ai.id === "claude" && (
-          <ModelWarningBanner disabled={deskLocked(ticket)} warning={ticketModelWarning(ticket)}
+          <ModelWarningBanner warning={ticketModelWarning(ticket)}
             onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
         {!inDrawer && ticket.notice && (

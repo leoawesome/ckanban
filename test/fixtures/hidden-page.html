@@ -1,0 +1,21 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hidden trial</title>
+<style>body{margin:0;font:16px sans-serif}li{height:200px}#end{height:10px}#box{width:120px;height:44px}</style>
+<button id="box">Tap me</button><input id="field">
+<ul id="list"></ul><div id="end"></div>
+<script>
+// A list that grows as feeds do: when its end comes into view, which Chrome only tells a page it draws.
+window.seen = [];
+for (const t of ["visibilitychange"]) document.addEventListener(t, () => seen.push(t));
+for (const t of ["focus", "blur"]) addEventListener(t, () => seen.push(t));
+document.getElementById("box").onclick = () => seen.push("tapped");
+document.getElementById("field").onkeydown = (e) => seen.push("key " + e.key);
+window.startWidth = innerWidth;
+window.startTouch = matchMedia("(pointer: coarse)").matches;
+const list = document.getElementById("list");
+const more = () => { for (let i = 0; i < 10; i++) list.append(Object.assign(document.createElement("li"), { textContent: "Post " + (list.children.length + 1) })); };
+more();
+new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && list.children.length < 200) more(); }).observe(document.getElementById("end"));
+window.look = () => ({ w: innerWidth, h: innerHeight, touch: matchMedia("(pointer: coarse)").matches, dark: matchMedia("(prefers-color-scheme: dark)").matches });
+</script>
