@@ -4,7 +4,8 @@ import { createContext } from "react";
 export interface FileLinks {
   /** Which of these paths (as written) exist in the ticket's folders. */
   find(paths: string[]): Promise<Set<string>>;
-  open(path: string): void;
+  /** `of`: the task whose Outputs hold the file, when it isn't one of this ticket's own. */
+  open(path: string, of?: string): void;
 }
 
 export const FileLinkContext = createContext<FileLinks | null>(null);

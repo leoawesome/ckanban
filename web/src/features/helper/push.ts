@@ -43,6 +43,9 @@ export function deviceLabel(): string {
   return browser ? `${device} · ${browser}${where}` : device;
 }
 
+/** Safari's own window on a Mac: it asks and blocks in its Settings, not beside the address. */
+export const macSafari = () => deviceLabel() === "Mac · Safari";
+
 /** The daemon's device id for an endpoint (sha256, 12 hex), see deviceId in src/helper/webpush.ts. */
 export async function deviceIdOf(endpoint: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));

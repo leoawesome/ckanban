@@ -124,3 +124,19 @@ test("a lost tap's line stays when later taps go through", async () => {
   await until(() => [...document.querySelectorAll(".toast")].some((t) => t.textContent!.includes("Lamps")));
   expect(lines()).toEqual([`Couldn't mark Refund done: ${GONE}`]);
 });
+
+// On a phone a long title is cut off at its end, so what happened stands before it.
+const done: [string, () => unknown, string][] = [
+  ["a move", () => hooks.move("t1", "backlog"), "Moved to Backlog: Refund"],
+  ["Mark done", () => hooks.move("t1", "done"), "Shipped: Refund"],
+  ["Mark done in the Inbox, another board", () => hooks.inboxDone(item("t1", "c")), "Shipped: Refund"],
+  ["snooze", () => hooks.inboxSnooze(item("t1"), true, "week"), "Snoozed for a week: Refund"],
+  ["snooze until undone", () => hooks.inboxSnooze(item("t1"), true, "forever"), "Snoozed until you unsnooze: Refund"],
+];
+for (const [name, tap, says] of done) {
+  test(`${name} says the result before the title`, async () => {
+    flushSync(() => void tap());
+    await until(() => !!document.querySelector(".toast:not(.leaving) .toast-text"));
+    expect(document.querySelector(".toast:not(.leaving) .toast-text")!.textContent).toBe(says);
+  });
+}

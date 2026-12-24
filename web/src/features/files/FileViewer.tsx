@@ -50,10 +50,10 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
   panel: RefObject<HTMLElement>;
   children: React.ReactNode;
 }) {
-  const [viewing, setViewing] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<{ path: string; of?: string } | null>(null);
   const links = useMemo<FileLinks>(() => ({
     find: fileFinder(async (paths) => Object.keys((await api.findFiles(slug, ticketId, paths)).found)),
-    open: setViewing,
+    open: (path, of) => setViewing({ path, of: of === ticketId ? undefined : of }),
   }), [slug, ticketId]);
   const windowWidth = useWindowWidth();
   const width = ticketWidth === undefined ? null : filePlace(windowWidth, ticketWidth);
@@ -64,7 +64,7 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
     <FileLinkContext.Provider value={links}>
       {children}
       {viewing && createPortal(
-        <FileViewer key={viewing} slug={slug} ticketId={ticketId} ticket={ticket} back={back} width={width} path={viewing} onClose={() => setViewing(null)} />,
+        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} onClose={() => setViewing(null)} />,
         panel.current ?? document.body,
       )}
     </FileLinkContext.Provider>

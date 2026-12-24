@@ -17,7 +17,7 @@ The desk in the chat (the bar and its sheets are in `features/ticket`):
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
-Messages an AI has ready for someone else (the ticket's `sendCards`): `SendCard.tsx` draws one card each and "Send all"; `sendCards.ts` keeps what the user typed or ticked on them, places them in the timeline (after the reply that offered them) and takes `?card=<id>&edit=1` from an alert's address.
+Messages an AI has ready for someone else (the ticket's `sendCards`): `SendCard.tsx` draws one card each and "Send all"; `SendAttachments.tsx` shows the pictures and files that go out, only those `sendFiles.ts` finds inside the Outputs of this ticket or of the task that offered the message; `sendCards.ts` keeps what the user typed or ticked on them, places them in the timeline (after the reply that offered them) and takes `?card=<id>&edit=1` from an alert's address.
 
 Words selected in an AI's answer (computers only): `AskAbout.tsx` shows a small "Ask" button by them, in the ticket chat and the floating chats, which adds them to the message box as a quote. `askQuote.ts` says what counts as a selection to ask about (inside one Draft card or code box, or outside all of them; not a diagram or a Copy button) and writes the quote.
 

@@ -1182,7 +1182,7 @@ export function App() {
     onMove: async (id: string, to: { slug: string; name: string }) => {
       try {
         const t = await api.moveTicketToBoard(slug!, id, to.slug);
-        toast(<>Moved <b>{t.title}</b> to {to.name}. It is in that board's Backlog.</>);
+        toast(<>Moved to {to.name}, in its Backlog: <b>{t.title}</b></>);
         return true;
       } catch (e) {
         tapFailed(e, "move", ticketsRef.current.find((t) => t.id === id)?.title ?? "the ticket", ` to ${to.name}`);

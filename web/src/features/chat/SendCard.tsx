@@ -2,24 +2,28 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, safeHref, type SendCard as Card, type Ticket } from "../../lib/api";
 import { showTicket } from "../../lib/api/request";
 import { sentTime } from "../../lib/time";
-import { CheckIcon, FileIcon } from "../../components/icons";
+import { CheckIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
+import { SendAttachments } from "./SendAttachments";
+import type { Listing } from "./sendFiles";
 import { asksUser, canAlways, finishCardAsk, secondsLeft, setCardDraft, unsure, useCardAsk, useCardDrafts } from "./sendCards";
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const fileName = (f: string) => f.split("/").pop() || f;
 
 /**
  * A message an AI has ready for someone else (offer_message; the ticket's `sendCards`). Only the user's Send lets it
  * go, exactly as the card shows it; for 10 seconds Undo takes it back. The AI then sends it and says how it went.
  * Once sent, the card is one line.
  */
-export function SendCard({ slug, ticket, card: c, running, onError }: {
+export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, onError }: {
   slug: string;
-  ticket: Pick<Ticket, "id">;
+  ticket: Pick<Ticket, "id" | "outputDir">;
   card: Card;
   running: boolean;
+  /** This ticket's Outputs, to show the files that go out (SendAttachments.tsx). */
+  outputs: Listing;
+  onOpenFile: (path: string, of: string) => void;
   onError: (msg: string) => void;
 }) {
   const phone = usePhone();
@@ -144,7 +148,7 @@ export function SendCard({ slug, ticket, card: c, running, onError }: {
           {moved && <div className="send-note warn" id={`${id}-m`} role="alert">The message changed while you were typing. Your text is what goes out. Cancel shows the new one.</div>}
         </div>
       ) : <div className="send-text">{c.text}</div>}
-      {!!c.files?.length && <ul className="send-files" aria-label="Attachments">{c.files.map((f) => <li key={f} title={f}><FileIcon size={14} aria-hidden /> <span>{fileName(f)}</span></li>)}</ul>}
+      <SendAttachments slug={slug} ticket={ticket} card={c} outputs={outputs} onOpen={onOpenFile} />
       {c.state === "waiting" && canAlways(c) && (
         <label className="send-always">
           <input type="checkbox" checked={!!draft.always} disabled={busy} onChange={(e) => setCardDraft(c.id, { always: e.target.checked })} />

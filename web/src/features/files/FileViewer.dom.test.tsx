@@ -199,3 +199,21 @@ test("without a ticket beside it (an earlier chat) the reader is as it was: over
     act(() => root.unmount());
   }
 });
+
+test("a task's file is read from the task, not from the ticket that shows it", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let view!: (path: string, of?: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(FileLinksProvider, { slug: "demo", ticketId: "sample", panel: { current: null }, children: createElement(Trigger) })));
+    await act(async () => view("/out/t_9/outputs/offer.png", "t_9"));
+    expect(document.querySelector(".output-image img")!.getAttribute("src")).toContain("/tickets/t_9/file?");
+    await act(async () => view("a.png"));
+    expect(document.querySelector(".output-image img")!.getAttribute("src")).toContain("/tickets/sample/file?");
+  } finally {
+    act(() => root.unmount());
+  }
+});

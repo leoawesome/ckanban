@@ -54,7 +54,7 @@ export function useCardMoves({ live, loadTickets, setTickets, slug, slugRef, tic
         // Off Tracking only, a card that asks for the user shows in Need me whatever column was picked: name that place.
         const label = leaves ? placeLabel(boardColumnOf(saved)) : COLUMNS.find((c) => c.id === status)?.label ?? status;
         // Done is a shipping moment (ship/ShipMoment.tsx): this toast is its "Shipped", with Undo.
-        toast(status === "done" ? <>Shipped: <b>{before.title}</b></> : <>Moved <b>{before.title}</b> to {label}</>, {
+        toast(status === "done" ? <>Shipped: <b>{before.title}</b></> : <>Moved to {label}: <b>{before.title}</b></>, {
           action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false, false, leaves || undefined); } },
         });
       }

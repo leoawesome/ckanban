@@ -37,7 +37,7 @@ export function useInboxActions({
       const before = await api.ticket(i.profile, i.id).catch(() => null);
       const tracked = !!before?.tracking?.on;
       await api.updateTicket(i.profile, i.id, { status: "done", ...(tracked ? { tracking: false } : {}) });
-      toast(<>Moved <b>{i.title}</b> to Done</>, before && before.status !== "done" ? {
+      toast(<>Shipped: <b>{i.title}</b></>, before && before.status !== "done" ? {
         action: {
           label: "Undo",
           run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order, ...(tracked ? { tracking: true } : {}) }).then(loadInbox,
@@ -64,7 +64,7 @@ export function useInboxActions({
     try {
       const t = await (on ? api.snooze(i.profile, i.id, snoozeBody(len)) : api.unsnooze(i.profile, i.id));
       const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
-      if (on) toast(<>Snoozed <b>{i.title}</b> {snoozeWords(len)}</>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, (e) => tapFailed(e, "unsnooze", i.title)); } } });
+      if (on) toast(<>Snoozed {snoozeWords(len)}: <b>{i.title}</b></>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, (e) => tapFailed(e, "unsnooze", i.title)); } } });
       merge(t);
     } catch (e: any) {
       tapFailed(e, on ? "snooze" : "unsnooze", i.title);

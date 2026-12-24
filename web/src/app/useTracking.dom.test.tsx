@@ -75,7 +75,7 @@ test("turning it on moves the card to Tracking with a message and Undo", async (
 test("a move by hand turns Tracking only off in the same save, and its Undo turns it on again", async () => {
   open("planning");
   void hooks.move("t", "backlog", 1);
-  await says("to Backlog");
+  await says("Moved to Backlog: Refund");
   expect(place()).toBe("backlog");
   undo();
   await until(() => place() === "tracking");

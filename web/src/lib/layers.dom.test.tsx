@@ -73,3 +73,109 @@ test("a page opened with a task's panel in its ticket: the panel has the keyboar
   draw(ticket(false));
   expect(focused()).toBe("ticket");
 });
+
+/** A window with two buttons; the first one is a skipped one in Safari, whose Tab only stops at fields. */
+function Win({ name, field }: { name: string; field?: boolean }) {
+  const ref = useRef<HTMLElement>(null);
+  useFocusTrap(ref, !field);
+  return createPortal(createElement("section", { ref, id: name, tabIndex: -1 },
+    createElement(field ? "input" : "button", { id: `${name}-first`, autoFocus: field }), createElement("button", { id: `${name}-mid` }), createElement("button", { id: `${name}-last` })), document.body);
+}
+const frame = () => act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+/** Tab as the browser does it: the key, then (unless the page took it) the browser's own next stop. */
+const tab = (to: HTMLElement | null, shiftKey = false) => {
+  const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+  document.activeElement!.dispatchEvent(e);
+  if (!e.defaultPrevented) to ? to.focus() : (document.activeElement as HTMLElement).blur();
+};
+/** happy-dom draws nothing, so every control counts as seen. */
+const seen = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetParent");
+const allSeen = () => Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get() { return document.body; } });
+afterEach(() => { if (seen) Object.defineProperty(HTMLElement.prototype, "offsetParent", seen); document.querySelectorAll("body > .behind").forEach((x) => x.remove()); });
+const behind = () => {
+  const el = document.body.appendChild(document.createElement("input"));
+  el.className = "behind";
+  el.id = "behind";
+  return el;
+};
+
+test("a Tab that leaves the open window from a control in its middle comes back inside (Safari skips buttons)", async () => {
+  allSeen();
+  const out = behind();
+  draw(createElement(Win, { name: "w" }));
+  const at = (id: string) => document.getElementById(id)!;
+  at("w-mid").focus();
+  tab(out);
+  await frame();
+  expect(focused()).toBe("w-first");
+  at("w-mid").focus();
+  tab(null);
+  await frame();
+  expect(focused()).toBe("w-first");
+  at("w-mid").focus();
+  tab(out, true);
+  await frame();
+  expect(focused()).toBe("w-last");
+  // A Tab that stays inside is the browser's.
+  at("w-first").focus();
+  tab(at("w-mid"));
+  await frame();
+  expect(focused()).toBe("w-mid");
+});
+
+test("a Tab in a window under another one doesn't pull the keyboard back down", async () => {
+  allSeen();
+  const pair = (both: boolean) => createElement(Fragment, null, createElement(Win, { key: "a", name: "a" }), both && createElement(Win, { key: "b", name: "b" }));
+  draw(pair(true));
+  document.getElementById("a-mid")!.focus();
+  tab(document.getElementById("b-first"));
+  await frame();
+  expect(focused()).toBe("b-first");
+});
+
+test("a closing window doesn't take the keyboard from one that opened meanwhile", () => {
+  allSeen();
+  const card = behind();
+  const page = (ticket: boolean, search: boolean) => createElement(Fragment, null,
+    ticket && createElement(Win, { key: "t", name: "ticket" }), search && createElement(Win, { key: "s", name: "search", field: true }));
+  draw(page(false, false));
+  card.focus();
+  draw(page(true, false));
+  expect(focused()).toBe("ticket");
+  // Esc, then Cmd+K while the ticket still slides away.
+  draw(page(true, true));
+  expect(focused()).toBe("search-first");
+  draw(page(false, true));
+  expect(focused()).toBe("search-first");
+  // One after the other, each gives it back as before.
+  draw(page(false, false));
+  expect(focused()).not.toBe("search-first");
+});
+
+test("a question on top of a window gives the keyboard back to the button that asked", () => {
+  allSeen();
+  const card = behind();
+  const page = (win: boolean, ask: boolean) => createElement(Fragment, null, win && createElement(Win, { key: "w", name: "w" }), ask && createElement(Win, { key: "q", name: "q" }));
+  draw(page(false, false));
+  card.focus();
+  draw(page(true, false));
+  document.getElementById("w-last")!.focus();
+  draw(page(true, true));
+  expect(focused()).toBe("q");
+  draw(page(true, false));
+  expect(focused()).toBe("w-last");
+  draw(page(false, false));
+  expect(focused()).toBe("behind");
+});
+
+test("a task's panel opened by its link counts as the one on top: a Tab that leaves it comes back to it", async () => {
+  allSeen();
+  const out = behind();
+  const buttons = (n: string) => [1, 2, 3].map((i) => createElement("button", { key: i, id: `${n}-${i}` }));
+  draw(createElement(Panel, { name: "ticket", base: true }, buttons("ticket"), createElement(Panel, { name: "panel" }, buttons("panel"))));
+  expect(focused()).toBe("panel");
+  document.getElementById("panel-2")!.focus();
+  tab(out);
+  await frame();
+  expect(focused()).toBe("panel-1");
+});

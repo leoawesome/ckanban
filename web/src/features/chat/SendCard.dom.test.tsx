@@ -17,8 +17,13 @@ let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 const errors: string[] = [];
 const onError = (m: string) => { errors.push(m); };
-const show = (c: Card, running = false) =>
-  act(async () => root.render(<SendCard slug="b" ticket={{ id: "t_1" }} card={c} running={running} onError={onError} />));
+const DIR = "/data/b/tickets/t_1/outputs";
+const TASK = "/data/b/tickets/t_9/outputs";
+type Listed = { files: { name: string; size: number; updatedAt: string }[]; state: "loading" | "ready" | "unsure" };
+const opened: string[][] = [];
+const show = (c: Card, running = false, outputs: Listed = { files: [], state: "ready" }) =>
+  act(async () => root.render(<SendCard slug="b" ticket={{ id: "t_1", outputDir: DIR }} card={c} running={running} onError={onError}
+    outputs={outputs} onOpenFile={(path, of) => void opened.push([path, of])} />));
 const buttons = () => [...host.querySelectorAll("button")].map((b) => b.textContent);
 const click = (label: string) => act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === label)!.click());
 const type = (text: string) => act(async () => {
@@ -32,6 +37,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   errors.length = 0;
+  opened.length = 0;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -155,4 +161,74 @@ test("a card goes after the reply of the turn that offered it, so that reply can
   expect(put([one, two, three])).toEqual({ at: [[3, ["one"]], [7, ["two", "three"]]], last: "three" });
   // The closing reply isn't written yet: at the end, where it stays once it is.
   expect(put([one, two], 5)).toEqual({ at: [[3, ["one"]], [5, ["two"]]], last: "two" });
+});
+
+const listed = (...names: string[]): Listed => ({ files: names.map((name) => ({ name, size: 10, updatedAt: "2026-12-23T09:00:00.000Z" })), state: "ready" });
+const pics = () => [...host.querySelectorAll<HTMLImageElement>(".qthumb img")].map((i) => i.getAttribute("src"));
+const names = () => [...host.querySelectorAll(".chat-file b, .send-files li")].map((x) => x.textContent.trim());
+const V = "?v=2026-12-23T09%3A00%3A00.000Z";
+
+test("the pictures that go out stand as thumbnails, and one opens in the photo viewer without closing Edit", async () => {
+  await show({ ...base, files: [`${DIR}/shop front.png`, `${DIR}/art/menu.jpg`] }, false, listed("art/menu.jpg", "shop front.png"));
+  expect(pics()).toEqual([`/api/profiles/b/tickets/t_1/outputs/shop%20front.png${V}`, `/api/profiles/b/tickets/t_1/outputs/art/menu.jpg${V}`]);
+  expect(names()).toEqual([]);
+  await click("Edit");
+  await type("Sunday?");
+  await act(async () => host.querySelectorAll<HTMLButtonElement>(".qthumb")[1]!.click());
+  expect(document.querySelector(".photo-modal h3")!.textContent).toBe("menu.jpg");
+  await act(async () => document.querySelector<HTMLButtonElement>(".photo-modal .icon-btn")!.click());
+  expect(document.querySelector(".photo-modal")).toBeNull();
+  expect(host.querySelector("textarea")!.value).toBe("Sunday?");
+});
+
+test("another file is a row with Open; one that isn't there says so, and Send still works", async () => {
+  const send = spyOn(api, "sendMessage").mockImplementation(answered);
+  await show({ ...base, files: [`${DIR}/price.pdf`, `${DIR}/gone.pdf`, `${DIR}/gone.png`] }, false, listed("price.pdf"));
+  expect(names()).toEqual(["price.pdf", "gone.pdf", "gone.png"]);
+  expect([...host.querySelectorAll(".chat-file")].map((r) => r.textContent!.includes("File not found"))).toEqual([false, true, true]);
+  expect(pics()).toEqual([]);
+  await click("Open");
+  expect(opened).toEqual([[`${DIR}/price.pdf`, "t_1"]]);
+  await click("Send");
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test("nothing is called missing before the list is there, and the pictures' place is kept", async () => {
+  await show({ ...base, files: [`${DIR}/a.png`, `${DIR}/b.pdf`] }, false, { files: [], state: "loading" });
+  expect(host.textContent).not.toContain("File not found");
+  expect([pics(), host.querySelectorAll(".qthumb").length]).toEqual([[], 1]);
+  // Nobody could say what is there: the picture itself tells.
+  await show({ ...base, files: [`${DIR}/a.png`] }, false, { files: [], state: "unsure" });
+  expect(pics()).toEqual(["/api/profiles/b/tickets/t_1/outputs/a.png"]);
+  await act(async () => { host.querySelector(".qthumb img")!.dispatchEvent(new Event("error")); });
+  expect(host.querySelector(".chat-file")!.textContent).toContain("File not found");
+});
+
+test("a path outside the ticket's Outputs keeps its name and is never asked for", async () => {
+  const asked = spyOn(api, "outputs").mockImplementation(async () => []);
+  const files = ["/etc/secret.png", `${DIR}/../ticket.png`, `${DIR}/./x.png`, `${DIR}//x.png`, `${DIR}-old/x.png`, `${TASK}/other.png`, "bare.png", "outputs/rel.png", DIR];
+  await show({ ...base, files }, false, listed("ticket.png", "x.png", "bare.png", "rel.png"));
+  expect(names()).toEqual(["secret.png", "ticket.png", "x.png", "x.png", "x.png", "other.png", "bare.png", "rel.png", "outputs"]);
+  expect([pics(), host.querySelectorAll(".qthumb").length, asked.mock.calls]).toEqual([[], 0, []]);
+  expect(host.textContent).not.toContain("File not found");
+});
+
+test("a task's card shows the task's own files", async () => {
+  const asked = spyOn(api, "outputs").mockImplementation(async () => listed("offer.png", "offer.pdf").files);
+  await show({ ...base, from: "t_9", files: [`${TASK}/offer.png`, `${TASK}/offer.pdf`, `${TASK}/gone.pdf`, `${DIR}/main.png`, "/data/b/tickets/t_8/outputs/x.png"] }, false, listed("main.png"));
+  expect(asked.mock.calls).toEqual([["b", "t_9"]]);
+  expect(pics()).toEqual([`/api/profiles/b/tickets/t_9/outputs/offer.png${V}`, `/api/profiles/b/tickets/t_1/outputs/main.png${V}`]);
+  expect(names()).toEqual(["offer.pdf", "gone.pdf", "x.png"]);
+  await click("Open");
+  expect(opened).toEqual([[`${TASK}/offer.pdf`, "t_9"]]);
+});
+
+test("the files show in every state, and the sent card stays one line", async () => {
+  const files = [`${DIR}/a.png`, `${DIR}/b.pdf`];
+  for (const c of [{ state: "counting", goAt: new Date(Date.now() + 9_500).toISOString() }, { state: "failed" }, { state: "approved", unsure: true }, { state: "approved" }, { state: "dismissed" }] as Partial<Card>[]) {
+    await show({ ...base, ...c, files }, false, listed("a.png", "b.pdf"));
+    expect([pics().length, names()]).toEqual([1, ["b.pdf"]]);
+  }
+  await show({ ...base, state: "sent", files }, false, listed("a.png", "b.pdf"));
+  expect([pics().length, names()]).toEqual([0, []]);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type DroppedPushDevice, type PushDevice } from "../../lib/api";
-import { PUSH_HINT_KEY, pushState, turnOff, turnOn, type PushStatus } from "./push";
+import { macSafari, PUSH_HINT_KEY, pushState, turnOff, turnOn, type PushStatus } from "./push";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
@@ -94,7 +94,9 @@ export function PushSection({ profile }: { profile: string | null }) {
       )}
       {status === "denied" && (
         <span className="push-blocked" role="status">
-          {phone
+          {macSafari()
+            ? <>Alerts are blocked for the board in Safari. To allow them: open Safari's Settings, Websites, Notifications, set this address to Allow, then reload the board and tap <b>Turn on</b>.</>
+            : phone
             ? <>Alerts are blocked for the board in this browser. To allow them: open your phone's settings, find this app or browser, tap Notifications and allow them. Then come back here and tap <b>Turn on</b>.</>
             : <>Alerts are blocked for the board in this browser. To allow them: click the icon left of the address bar, open the site settings, set Notifications to Allow, then reload the board and tap <b>Turn on</b>.</>}
         </span>

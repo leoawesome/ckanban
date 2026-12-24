@@ -72,6 +72,7 @@ import { changedWith } from "./filePaths";
 import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
+import { listing, type Listing } from "./sendFiles";
 import { placeSendCards, useCardAsk } from "./sendCards";
 import { type ChatPlace, keepPlace, newSince, openChats, placeOf, topMessage } from "./chatPlace";
 import { ideaGroups } from "../ideas/ideasText";
@@ -510,12 +511,26 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const [files, setFiles] = useState<OutputFile[]>([]);
   const newestUuid = entries.at(-1)?.uuid;
   const filesAsked = useRef<string | null>(null);
+  const filesAsks = useRef(0), filesShown = useRef(0);
+  // The messages ready to send name files too: a new or changed one asks for the list again.
+  const sendKey = `${slug}/${ticket.id} ${(ticket.sendCards ?? []).filter((c) => c.files?.length).map((c) => `${c.id}:${c.version}`).join()}`;
+  const [sendListed, setSendListed] = useState<{ for: string; state: Listing["state"] } | null>(null);
   useEffect(() => {
     if (!pageIn) return;
     const first = filesAsked.current !== ticket.id;
     filesAsked.current = ticket.id;
-    recentOutputs(slug, ticket.id, first ? OPEN_REUSE_MS : 0).then(setFiles).catch(() => {});
-  }, [slug, ticket.id, pageIn, newestUuid, running]);
+    const ask = ++filesAsks.current;
+    // An older question answered late never replaces a newer answer.
+    const answer = (list: OutputFile[] | null) => {
+      if (ask < filesShown.current) return;
+      filesShown.current = ask;
+      if (list) setFiles(list);
+      setSendListed({ for: sendKey, state: list ? listing(list).state : "unsure" });
+    };
+    recentOutputs(slug, ticket.id, first ? OPEN_REUSE_MS : 0).then(answer, () => answer(null));
+  }, [slug, ticket.id, pageIn, newestUuid, running, sendKey]);
+  /** For the message cards: a card newer than the list may name a file made since. */
+  const sendOutputs: Listing = { files, state: sendListed?.for === sendKey ? sendListed.state : "loading" };
   const pinned = !!ticket.main || !!feature.status;
   const cards = useMemo(() => filesByReply(entries, files, pinned ? STATUS_FILES : undefined), [entries, files, pinned]);
   // Drop optimistic bubbles once the session file contains the message.
@@ -789,6 +804,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const openReplyFile = (name: string) => {
     if (links && ticket.outputDir) links.open(`${ticket.outputDir}/${name}`);
     else onOpenOutput?.(name);
+  };
+  /** A file that goes out with a message: this ticket's, or one of the task that offered it (`of`). */
+  const openSendFile = (path: string, of: string) => {
+    if (links) links.open(path, of);
+    else if (of === ticket.id) onOpenOutput?.(path.slice(ticket.outputDir!.length + 1));
   };
   /** A file in the Outputs tab; a task's side panel has no tabs, so there it opens over the panel. */
   const showOutput = onOpenOutput ?? (links && ticket.outputDir ? openReplyFile : undefined);
@@ -1115,7 +1135,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const { at: sendsAt, last: lastSend } = placeSendCards(ticket.sendCards ?? [], (cards) => placeByTime(cards, blockAts, page, ready), ready && page ? blocks.length : null, blocks.map(speaker));
   const sendView = (i: number) => sendsAt.get(i)?.map((c) => (
     <Fragment key={c.id}>
-      <SendCard slug={slug} ticket={ticket} card={c} running={running} onError={onError} />
+      <SendCard slug={slug} ticket={ticket} card={c} running={running} outputs={sendOutputs} onOpenFile={openSendFile} onError={onError} />
       {c.id === lastSend && <SendAll slug={slug} ticketId={ticket.id} cards={ticket.sendCards!} onError={onError} />}
     </Fragment>
   ));
