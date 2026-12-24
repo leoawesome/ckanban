@@ -221,7 +221,7 @@ fn other_score(row: &CmdRow, query: &str) -> Option<f64> {
     best
 }
 
-/// `rankTickets`: the best `limit` rows for the query (title first, then PR, summary, description, then title letters
+/// `rankTickets`: the best `limit` rows for the query (the exact ID first, then title, then PR, summary, description, then title letters
 /// in order; the current board first within a kind).
 pub fn rank(rows: Vec<CmdRow>, query: &str, current: Option<&str>, limit: usize) -> Vec<CmdRow> {
     let here = |r: &CmdRow| if Some(r.profile.as_str()) == current { 0 } else { 1 };
@@ -231,13 +231,19 @@ pub fn rank(rows: Vec<CmdRow>, query: &str, current: Option<&str>, limit: usize)
         v.truncate(limit);
         return v;
     }
-    let mut hits: Vec<(u8, f64, CmdRow)> = Vec::new();
+    let id = super::text::js_trim(query).to_lowercase();
+    // Kinds, as on the page: -1 the exact ID, 0-1 title substring, 2 PR/summary/description, 3 title letters in order.
+    let mut hits: Vec<(i8, f64, CmdRow)> = Vec::new();
     for row in rows {
+        if row.id.to_lowercase() == id {
+            hits.push((-1, 0.0, row));
+            continue;
+        }
         let m = fuzzy_match(&row.title, query);
         let tier = m.as_ref().map(|(s, _)| match_tier(*s));
         if let (Some((s, _)), Some(t)) = (&m, tier) {
             if t != 2 {
-                hits.push((t, *s, row));
+                hits.push((t as i8, *s, row));
                 continue;
             }
         }
@@ -330,5 +336,41 @@ mod tests {
         assert_eq!(fuzzy_match("abc", "zz"), None);
         assert_eq!(snippet_score("the quick  brown fox", "quick brown"), Some(-996.0));
         assert_eq!(cap(&"é".repeat(4001)).chars().count(), 4000);
+    }
+
+    #[test]
+    fn done_search_by_exact_id() {
+        let mut here = vec![json!({"id": "t_20260104_lone", "title": "Lone task", "status": "done", "tool": true})];
+        // More mentions than the limit and than one chunk, in titles and descriptions, on the current board.
+        for i in 0..300 {
+            here.push(json!({"id": format!("t_20260601_{i:04}"), "title": if i % 2 == 0 { "t_20260101_oldd again" } else { "Later" },
+                "body": "see t_20260101_oldd and t_20260103_task", "status": "done"}));
+        }
+        let here = board(here);
+        let other = board(vec![
+            json!({"id": "t_20260101_oldd", "title": "Old", "body": "Nothing here", "status": "done"}),
+            json!({"id": "t_20260102_main", "title": "Main", "status": "done", "main": true}),
+            json!({"id": "t_20260103_task", "title": "Task", "status": "done", "partOf": "t_20260102_main", "tool": true}),
+        ]);
+        let find = |q: &str| {
+            // The other board goes first, so its hit must also survive every later chunk.
+            let mut s = DoneSearch { query: q, current: Some("here"), n: CMD_SEARCH_LIMIT, best: Vec::new() };
+            for (slug, list) in [("other", &other), ("here", &here)] {
+                let rows: Vec<_> = list.tickets.iter().map(|t| (CmdRow::new(slug, &Value::Null, t, false, None), &**t)).collect();
+                for chunk in rows.chunks(DoneSearch::chunk_size()) {
+                    s.flush(chunk.to_vec(), list);
+                }
+            }
+            s.best
+        };
+        for q in ["t_20260101_oldd", "  T_20260101_OLDD "] {
+            let best = find(q);
+            assert_eq!(best[0].id, "t_20260101_oldd", "{q:?}");
+            assert_eq!(best.len(), CMD_SEARCH_LIMIT);
+        }
+        // A task without a card carries its main ticket; one without a main ticket stays hidden.
+        let task = &find("t_20260103_task")[0];
+        assert_eq!((task.id.as_str(), task.main_ticket.clone()), ("t_20260103_task", Some(Some(("t_20260102_main".into(), "Main".into())))));
+        assert!(find("t_20260104_lone").is_empty());
     }
 }
