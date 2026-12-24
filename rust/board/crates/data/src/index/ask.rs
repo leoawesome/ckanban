@@ -5,6 +5,11 @@ use super::text::js_trim;
 
 pub(super) const MAX: usize = 200;
 
+/// A reply without the run's own result line, which is never shown.
+pub(super) fn without_result(text: &str) -> String {
+    text.split('\n').filter(|l| !l.contains("CKANBAN_RESULT:")).collect::<Vec<_>>().join("\n")
+}
+
 fn cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
 }

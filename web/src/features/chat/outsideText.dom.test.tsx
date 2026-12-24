@@ -14,7 +14,6 @@ const { createRoot } = await import("react-dom/client");
 const { Markdown } = await import("./Transcript");
 const { keepInside } = await import("./outsideText");
 const { diagramBlocks } = await import("./diagrams");
-const { HelpCardView } = await import("../../app/HelpMenu");
 
 const own = `/api/attachments/${"a".repeat(32)}.png`;
 let unmount: (() => void) | null = null;
@@ -95,11 +94,4 @@ test("a diagram that could load something stays as its source", () => {
 test("an ordinary chat message keeps its pictures", () => {
   const host = render(createElement(Markdown, { text: "![a](https://example.com/a.png)" }));
   expect(host.querySelector("img")!.getAttribute("src")).toBe("https://example.com/a.png");
-});
-
-test("an explanation is shown guarded", () => {
-  const card = { id: "1", kind: "recap", text: "![x](https://evil.example/a.png)", at: "2026-12-22T10:00:00.000Z", costUsd: 0 };
-  const host = render(createElement(HelpCardView, { card: card as never }));
-  expect(host.querySelector("img")).toBeNull();
-  expect(host.querySelector("a")!.textContent).toBe("x (evil.example)");
 });

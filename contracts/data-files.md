@@ -99,9 +99,7 @@ it listed).
       side-spend.jsonl              CORE
       guest-turns.jsonl             CORE   (chat guests' answers)
       guest-grok/                          (a Grok guest's own GROK_HOME; Grok writes it)
-      help.json                     CORE
       run-undo.json                 CORE   (runs that can be undone: plain folders only)
-      run-steps.json                CORE   (what each of the last 10 runs did: commands worth a look, files)
       sent-ids.json                 STATE  (which of the user's messages went in, by id)
       simplified.json               CACHE
       context.json                  CACHE
@@ -180,9 +178,7 @@ profiles/<slug>/tickets/<id>/comments.jsonl
 profiles/<slug>/tickets/<id>/activity.jsonl
 profiles/<slug>/tickets/<id>/activity.jsonl.gz
 profiles/<slug>/tickets/<id>/side-spend.jsonl
-profiles/<slug>/tickets/<id>/help.json
 profiles/<slug>/tickets/<id>/run-undo.json
-profiles/<slug>/tickets/<id>/run-steps.json
 profiles/<slug>/tickets/<id>/sent-ids.json
 profiles/<slug>/tickets/<id>/simplified.json
 profiles/<slug>/tickets/<id>/context.json
@@ -320,7 +316,6 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `tickets/<id>/comments.jsonl` (per line) | `comment.schema.json` | yes |
 | `tickets/<id>/activity.jsonl`, `chats/<id>.activity.jsonl` (per line) | `activity-entry.schema.json` | yes |
 | `tickets/<id>/side-spend.jsonl`, `chats/<id>.side-spend.jsonl`, `helper-spend.jsonl` (per line) | `side-spend-entry.schema.json` | yes, except `helper-spend.jsonl` |
-| `tickets/<id>/help.json` | `help-cards.schema.json` | yes |
 | `tickets/<id>/outputs/status.json` | `feature-status.schema.json` | yes |
 | `chats/<id>.json` | `quick-chat.schema.json` | yes |
 | `schedules/<id>.json` | `schedule.schema.json` | yes |
@@ -346,7 +341,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, the root
 `huddle-notes/_all.md` and the board's `learned-rules.md` (exact Markdown layout).
 
-Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `sent-ids.json` (checked by `chat-sent-once.test.ts`), `new-ticket-ids.json` (checked by `ticket-made-once.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
+Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `sent-ids.json` (checked by `chat-sent-once.test.ts`), `new-ticket-ids.json` (checked by `ticket-made-once.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
 `learned/changes.json`, `learned/opened.json`, `memory-facts.json` and `memory-backup/` (checked by `memory.test.ts`),
 `huddle-notes/set-aside/` (checked by the Rust test `team_memory.rs`: the lines come back with Undo),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
@@ -629,8 +624,9 @@ Fix it.
 
 ### `tickets/<id>/side-spend.jsonl`
 
-- **Format:** JSONL, compact `{ at, kind, costUsd }` per line; `kind` is `simplify`, `help-recap`, `help-changes`,
-  `learn`, `link`, `squad` or `guest` (a Claude chat guest's turn). Only calls that cost something are written.
+- **Format:** JSONL, compact `{ at, kind, costUsd }` per line; `kind` is `simplify`, `learn`, `link`, `squad`
+  or `guest` (a Claude chat guest's turn); `help-recap` and `help-changes` are only on older lines (no longer written).
+  Only calls that cost something are written.
 - **Writer:** `addSideSpend` (`side-call.ts`, append). **Reader:** mtime/size cache. **Tier:** CORE (spend).
 
 ```json
@@ -650,11 +646,13 @@ Fix it.
 {"id":"g_mj8x2k1a3f9c2","at":"2026-12-16T14:15:02.000Z","answer":"I changed paging.ts so Next stops at the last page."}
 ```
 
-### `tickets/<id>/help.json`
+### Left by older versions
 
-- **Format:** JSON array, pretty +nl, of `{ id: "h_<base36 time><4 chars>", kind: "recap" | "changes", at, text,
-  costUsd, model, by? }` (`explain.ts`; `by`: the teammate that wrote it), the last 50.
-- **Writer:** `explain.ts` (re-read, append, atomic). **Outside edits:** every read. **Tier:** CORE (shown in chat).
+Nothing writes, reads or deletes these any more; a ticket that has them keeps them as they are (`old-fields.test.ts`).
+
+- `tickets/<id>/run-steps.json`: what the last 10 runs did. Its counts stay in the ticket's `runSteps`.
+- `tickets/<id>/help.json`: answers of "Help me understand".
+- The ticket's `shapeCheck`, `shape` and `shapeChecks` fields: the shape check (a rough version first).
 
 ### `tickets/<id>/sent-ids.json`, `chats/<id>.sent-ids.json`
 

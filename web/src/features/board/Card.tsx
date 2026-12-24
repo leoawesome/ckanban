@@ -31,7 +31,6 @@ import { boardColumnOf } from "./columns";
 import { ASKED_IN_WORDS } from "./attentionGoal";
 import { askLine } from "../../lib/askLine";
 import { messageLine, needAction, needKind } from "./needMe";
-import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -299,8 +298,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Keep pending checks mounted when the last open idea is marked before chat replies.
   const ideas = !!limit && !!ticket.ideas?.length;
   const tryIt = tryLine(ticket, ownWorking || underWay || !!huddleLine, column);
-  // A rough version waits for the user's look (the shape check).
-  const shape = shapeChip(ticket, ownWorking || !!huddleLine);
   const artifact = newestArtifact(ticket);
   const artifactHref = safeHref(artifact?.url);
   const hasJobs = useBadge(jobs, ticket.id);
@@ -492,14 +489,13 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         </CardFoot>
       )}
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
-      {(pill || modelWarn || ticket.needs?.length || ticket.devices || ticket.signInPause || (!foot && !done && followUp) || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || modelWarn || ticket.needs?.length || ticket.devices || ticket.signInPause || (!foot && !done && followUp) || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           <ModelWarningChip warning={modelWarn} />
           <DeviceChips ticket={ticket} />
           <SignInPauseChip ticket={ticket} />
           {!foot && !done && followUp}
-          {shape && <span className="pill warn" title="A rough version is ready: open the ticket to check its shape">Shape check</span>}
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {ideas && <IdeasChip slug={limit?.slug} ticket={ticket} onOpenTicket={onOpenTicket} onError={limit?.onError} disabled={dragging} />}

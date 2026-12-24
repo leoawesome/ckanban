@@ -7,20 +7,6 @@ import type { AccountBlock } from "./floatingAis";
 import type { RosterEntry, SquadProposal, TeammateProposal } from "./huddle";
 import type { Handoff, Proposal, Question } from "./ticket";
 
-/** "Help me understand" questions (src/chat/explain.ts). */
-export type HelpKind = "recap" | "changes";
-
-/** One "Help me understand" answer, shown as a card in the ticket's chat. */
-export interface HelpCard {
-  id: string;
-  /** "lessons": an old "Learn from this ticket" card (not shown any more). */
-  kind: HelpKind | "lessons";
-  at: string;
-  text: string;
-  costUsd: number;
-  model: string;
-}
-
 /** A quick chat with Claude in the board's folder, no ticket (src/chat/quickchat.ts QuickChatView). */
 export interface QuickChat {
   runningFace?: string;

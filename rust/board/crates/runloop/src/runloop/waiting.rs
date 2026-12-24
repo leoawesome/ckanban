@@ -40,10 +40,10 @@ impl RunLoop {
     /// earlier one may have asked, with the last only answering a message that came in meanwhile).
     pub(super) fn only_waits(&self, run: &ActiveRun, t: &Tk, r: &RunResult, body: &str, texts: &[String], events: &[Value]) -> bool {
         let pending = t.get("followUp").is_some_and(|f| js::truthy(Some(f)) && !js::truthy(f.get("missedAt")));
-        // A tool ticket asks in its summary; a live plan has its own rule; a shape check and an auto huddle wait on
-        // more than this reply.
+        // A tool ticket asks in its summary; a live plan has its own rule; an auto huddle waits on more
+        // than this reply.
         let plan = t.is("plan") && t.plan_state() != Some("done");
-        if !pending || t.tool || plan || r.shape.is_some() || t.is("autoHuddle") {
+        if !pending || t.tool || plan || t.is("autoHuddle") {
             return false;
         }
         if body.is_empty() || may_ask(&r.summary) || texts.iter().any(|x| may_ask(&without_result(x))) || called_asking_tool(events) {

@@ -1,5 +1,5 @@
 // Outside-in contract: reading and reshaping a ticket's conversation. Conversation paging, tool, agent and workflow
-// details, simplify and "help me understand" (side calls answered by the fake Claude's FAKE_SIDE_JSON), context
+// details, simplify (side calls answered by the fake Claude's FAKE_SIDE_JSON), context
 // usage, the usage summary, rewind (preview, rewind, undo) and fork. FAKE_TRANSCRIPT makes the fake Claude save what
 // it says in its session transcript, as the real CLI does. See contracts/api.md "Ticket chat, runs and conversation".
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -134,17 +134,6 @@ describe("the conversation", () => {
     expect((await d.api("POST", tp(t.id, "/simplify"), { uuid: "999" })).status).toBe(404);
   });
 
-  test("help me understand: a recap card from a side call; unknown kinds are refused", async () => {
-    expect((await d.api("GET", tp(t.id, "/help"))).data).toMatchObject({ cards: [], busy: [] });
-    expect((await d.api("POST", tp(t.id, "/help"), { kind: "recap" }, RUN(t.id))).status).toBe(403);
-    expect((await d.api("POST", tp(t.id, "/help"), { kind: "poem" })).status).toBe(400);
-    const r = await d.api("POST", tp(t.id, "/help"), { kind: "recap" });
-    expect(r.status).toBe(200);
-    expect(r.data).toMatchObject({ kind: "recap", text: "In plain words: it is done.", costUsd: 0.002, id: expect.any(String), at: expect.any(String) });
-    const after = (await d.api("GET", tp(t.id, "/help"))).data;
-    expect(after.cards).toEqual([expect.objectContaining({ kind: "recap", text: "In plain words: it is done." })]);
-  });
-
   test("what a small job writes names the teammate that has it, then and after a reload", async () => {
     // Written before anybody had the job: nobody's name.
     const url = `${tp(t.id, "/simplified")}?by=1`;
@@ -153,10 +142,6 @@ describe("the conversation", () => {
     expect((await d.api("POST", `/api/profiles/${SLUG}/huddle-presets`, { name: "plainly", label: "Plainly", prompt: "Help.", provider: "claude" })).status).toBe(201);
     expect((await d.api("PUT", `/api/profiles/${SLUG}/jobs`, { jobs: { small: "plainly" } })).status).toBe(200);
     const by = { name: "plainly", label: "Plainly" };
-    const card = await d.api("POST", tp(t.id, "/help"), { kind: "recap" });
-    expect(card.status).toBe(200);
-    expect(card.data.by).toMatchObject(by);
-    expect((await d.api("GET", tp(t.id, "/help"))).data.cards.at(-1).by).toMatchObject(by);
     await chat(t.id, "LONG again");
     await idle(t.id);
     const next = (await conversation(t.id)).entries.filter((e: any) => e.role === "assistant" && e.text.includes("lot of words")).at(-1).uuid;

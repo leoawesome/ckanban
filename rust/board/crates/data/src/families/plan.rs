@@ -165,6 +165,13 @@ pub fn waits_to_start(t: &Tk) -> bool {
     t.status == "backlog" && t.is("waitsForStart")
 }
 
+/// A task's newest result as a plan remembers it (`plan.seen`); None when it has none its main ticket should hear of.
+pub fn result_sig(t: &Tk) -> Option<String> {
+    let ended = ["done", "failed", "blocked", "needs_input", "limit"].iter().any(|o| t.outcome_is(o));
+    (ended && t.status != "backlog" && t.status != "planning" && result_wakes_main(t))
+        .then(|| format!("{}:{}:{}", tpl(t.get("runCount")), tpl(t.get("outcome")), or_empty(t.get("prUrl"))))
+}
+
 pub struct PlanEvent {
     pub child_id: String,
     pub sig: String,
@@ -205,9 +212,7 @@ pub fn plan_step(
             active += 1;
             continue;
         }
-        let ended = ["done", "failed", "blocked", "needs_input", "limit"].iter().any(|o| t.outcome_is(o));
-        let ev = (ended && t.status != "backlog" && t.status != "planning" && result_wakes_main(t)).then(|| {
-            let sig = format!("{}:{}:{}", tpl(t.get("runCount")), tpl(t.get("outcome")), or_empty(t.get("prUrl")));
+        let ev = result_sig(t).map(|sig| {
             let line = finished_line(t, &summary(t), report(t).as_deref());
             PlanEvent { child_id: t.id.clone(), sig, line, result: true }
         });

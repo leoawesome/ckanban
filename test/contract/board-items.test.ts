@@ -342,7 +342,7 @@ describe("board lists across boards", () => {
     expect(await d.api("POST", `${P}/tickets/${idle.id}/snooze`, {})).toMatchObject({ status: 409, data: { error: "this ticket doesn't need you, nothing to snooze" } });
   }, 40_000);
 
-  test("scope=since: cards changed after a time, sorted into needs/finished/working; since is required", async () => {
+  test("scope=since: cards changed after a time, sorted into needs/working/finished; since is required", async () => {
     expect(await d.api("GET", "/api/tickets?scope=since")).toMatchObject({ status: 400, data: { error: "since is required (an ISO time)" } });
     const before = new Date().toISOString();
     await Bun.sleep(5);
@@ -370,11 +370,12 @@ describe("board lists across boards", () => {
     const fin = ans.tickets.find((x: any) => x.id === f.id);
     expect(fin).toMatchObject({ group: "finished", status: "done" });
     expect(fin.at > before).toBe(true);
-    // Needs you comes first; counts and total cover every row, limit only cuts the list.
+    // Needs you comes first; counts and total cover every row, limit only cuts the finished ones.
     expect(ans.tickets[0].group).toBe("needs");
     expect(ans.total).toBe(ans.counts.needs + ans.counts.finished + ans.counts.working);
     const one = (await d.api("GET", `/api/tickets?scope=since&since=${encodeURIComponent(before)}&limit=1`)).data;
-    expect(one.tickets).toHaveLength(1);
+    expect(one.tickets.filter((x: any) => x.group === "finished")).toHaveLength(1);
+    expect(one.tickets).toHaveLength(one.counts.needs + one.counts.working + 1);
     expect(one.total).toBe(ans.total);
     // After now: only what still runs.
     const later = (await d.api("GET", `/api/tickets?scope=since&since=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`)).data;

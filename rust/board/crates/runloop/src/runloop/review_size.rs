@@ -81,8 +81,8 @@ impl RunLoop {
 
 /// Lines changed per file in a ticket's whole change, the same comparison as its Changes tab: its copy against where it
 /// started (a main ticket: since it started), or the folder since its first run. None: no version history to compare
-/// with (a plain folder, a linked session). Used by the review-size warning and the shape check (`shape.rs`).
-pub(super) async fn change_stats(profile: &serde_json::Map<String, Value>, t: &Value) -> Option<Vec<(Option<u64>, String)>> {
+/// with (a plain folder, a linked session). Used by the review-size warning.
+async fn change_stats(profile: &serde_json::Map<String, Value>, t: &Value) -> Option<Vec<(Option<u64>, String)>> {
     let get = |k: &str| t.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
     if let Some(wt) = get("worktree") {
         let wt = Path::new(&wt);

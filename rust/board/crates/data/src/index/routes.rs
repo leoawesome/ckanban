@@ -82,8 +82,7 @@ pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Opti
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
     let short = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(super::ask::MAX).collect::<String>();
     let said = || session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str();
-    // Without the run's own result line, which is never shown.
-    let reply = || Some(short(&super::ask::plain_line(&said()?.split('\n').filter(|l| !l.contains("CKANBAN_RESULT:")).collect::<Vec<_>>().join("\n")))).filter(|x| !x.is_empty());
+    let reply = || Some(short(&super::ask::plain_line(&super::ask::without_result(said()?)))).filter(|x| !x.is_empty());
     if s("kind") == Some("review") {
         let Some(text) = t.get("tryIt").and_then(|x| x.get("text")).and_then(Value::as_str) else {
             // Nothing named to try: the start of the last reply, as the board's card shows it. "Stopped" says enough.
@@ -503,7 +502,7 @@ impl Reads {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::index::family::tests::tk;
 
@@ -580,7 +579,7 @@ mod tests {
     }
 
     /// One ticket works, nothing else is known.
-    struct OneRuns(&'static str);
+    pub struct OneRuns(pub &'static str);
 
     impl Live for OneRuns {
         fn running(&self, _: &str, id: &str) -> bool {

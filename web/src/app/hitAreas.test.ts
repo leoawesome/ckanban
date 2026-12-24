@@ -168,7 +168,6 @@ for (const selector of [
   ".head-row1 .ticket-nav .icon-btn",          // ticket view: Previous, Next
   ".head-row1 > .icon-btn",                    // ticket view: Close
   ".head-row1 .ticket-menu-wrap > .icon-btn",  // ticket view: Ticket actions
-  ".head-row1 .help-btn",                      // ticket view: Help me understand
   ".head-row1 .sidebar-toggle",                // ticket view: Hide details
   ".head-row1 .pin-toggle",                    // ticket view: Pin to top
   ".sp-head .sp-icon",                         // Files, Terminal, Team: More, Close

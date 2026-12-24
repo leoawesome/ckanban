@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from
 import type { HuddleState } from "../huddle/huddle";
 import { type Huddle, type Ticket } from "../../lib/api";
 import { useTicketDiff } from "../files/Changes";
-import { useHelp } from "../../app/HelpMenu";
 import { drawerTabs, type DrawerTab } from "../../app/keynav";
 import { isFeature, parentLink, runsTasks } from "../family/family";
 import { useShareNotices } from "../../lib/share";
@@ -82,7 +81,6 @@ export function useDrawerTabs({
   const tab = tabs.includes(tabPick) ? tabPick : "chat";
   // The Tasks tab shows the plan's progress (the feature status) for a feature's top ticket, so the sidebar's Plan row steps aside.
   const whereShown = useMemo(() => isFeature(tickets, ticket), [tickets, ticket]);
-  const help = useHelp(slug, ticket, !!diffState.diff?.files.length);
   const openTab = (t: typeof tabPick) => {
     setFormRequest(0);
     if (t === "changes") diffState.reload();
@@ -133,5 +131,5 @@ export function useDrawerTabs({
     setTab("chat");
     setFormRequest(Date.now());
   };
-  return { openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown };
+  return { openQuestions, backToChat, diffState, formRequest, hasUsage, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown };
 }

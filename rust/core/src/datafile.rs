@@ -60,7 +60,6 @@ pub mod formats {
     pub const PROFILE: Format = f(PRETTY, true, Atomic, false);
     /// `board-tools.json`: random temp name, 0600 (`writeBoardTools`).
     pub const BOARD_TOOLS: Format = f(PRETTY, true, Atomic, true);
-    pub const HELP: Format = f(PRETTY, true, Atomic, false);
     pub const SIMPLIFIED: Format = f(PRETTY, true, Atomic, false);
     pub const CONTEXT: Format = f(COMPACT, false, Atomic, false);
     /// `outputs/status.json`: pretty, no final newline, fixed `.tmp`.

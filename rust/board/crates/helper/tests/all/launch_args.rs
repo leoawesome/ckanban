@@ -6,7 +6,6 @@
 //! line: `CKANBAN_GOLDEN_UPDATE=1 cargo test -p ckanban-board-helper --test all launch_args::`.
 
 use ckanban_board_helper::chat::context::context_args;
-use ckanban_board_helper::chat::explain::HELP_MODEL;
 use ckanban_board_helper::runs::runner::{self, BuildArgs};
 use ckanban_board_helper::runs::side_call::{READ_TOOLS, SideCallInput, helper_env, side_call_args};
 use serde_json::{Value, json};
@@ -47,11 +46,11 @@ fn cases() -> Vec<(&'static str, Value)> {
             side(SideCallInput { system: "<system>".into(), prompt: "p".into(), model: Some("sonnet".into()), json_schema: Some(json!({ "type": "object", "properties": { "a": { "type": "string" } } })), ..Default::default() }),
         ),
         (
-            "side call, reading a folder (help me understand); tools other than the read-only ones are dropped",
+            "side call, reading a folder; tools other than the read-only ones are dropped",
             side(SideCallInput {
                 system: "<system>".into(),
                 prompt: "p".into(),
-                model: Some(HELP_MODEL.into()),
+                model: Some("sonnet".into()),
                 tools: READ_TOOLS.iter().map(|s| s.to_string()).chain(["Bash".to_string()]).collect(),
                 cwd: Some("/work".into()),
                 ..Default::default()

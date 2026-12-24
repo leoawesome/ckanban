@@ -195,15 +195,9 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
             Ok(Reply::Json(if *what == "merge" { 200 } else { 202 }, view(id)))
         }
         ["run-undo"] => Ok(Reply::Json(200, runs.run_undo_list(slug, id))),
-        ["run-steps"] => Ok(Reply::Json(200, runs.run_steps_list(slug, id))),
         // Chat guests (`guest.rs`): this ticket's desk and turns, and who the @ picker offers here.
         ["guests"] => Ok(Reply::Json(200, runs.guests_view(slug, id).map_err(err)?)),
         ["guest-options"] => Ok(Reply::Json(200, runs.guest_options(slug, id).map_err(err)?)),
-        ["run-steps", "seen"] => {
-            req.live_or("Marking a run's steps as seen", &*req.user)?;
-            runs.run_steps_seen(slug, id).map_err(err)?;
-            Ok(Reply::Json(200, view(id)))
-        }
         ["run-undo", undo_id, what] => {
             req.live_or("Undoing or redoing a run", &*req.user)?;
             let out = runs.run_undo_action(slug, id, undo_id, *what == "redo").map_err(err)?;

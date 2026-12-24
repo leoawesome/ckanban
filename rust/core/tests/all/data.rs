@@ -63,7 +63,6 @@ fn format_of(rel: &str) -> Option<Format> {
     Some(match (parent, name) {
         (_, "profile.json") => formats::PROFILE,
         (_, "board-tools.json") => formats::BOARD_TOOLS,
-        (_, "help.json") => formats::HELP,
         (_, "simplified.json") => formats::SIMPLIFIED,
         (_, "context.json") => formats::CONTEXT,
         (_, n) if n.ends_with(".state.json") => formats::LOOP_STATE,

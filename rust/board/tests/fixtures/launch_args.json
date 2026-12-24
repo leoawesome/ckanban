@@ -40,7 +40,7 @@
     ]
   },
   {
-    "label": "side call, reading a folder (help me understand); tools other than the read-only ones are dropped",
+    "label": "side call, reading a folder; tools other than the read-only ones are dropped",
     "value": [
       "-p",
       "--output-format",

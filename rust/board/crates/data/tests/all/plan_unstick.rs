@@ -60,14 +60,14 @@ impl Live for TestLive {
     }
 }
 
-struct Board {
+pub(super) struct Board {
     _d: tempfile::TempDir,
-    tickets: Arc<Tickets>,
+    pub(super) tickets: Arc<Tickets>,
     live: Arc<TestLive>,
-    f: Arc<Families>,
+    pub(super) f: Arc<Families>,
 }
 
-fn board() -> Board {
+pub(super) fn board() -> Board {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("data");
     let project = d.path().join("project");
@@ -83,11 +83,11 @@ fn board() -> Board {
     Board { _d: d, tickets, live, f }
 }
 
-fn obj(v: Value) -> Map<String, Value> {
+pub(super) fn obj(v: Value) -> Map<String, Value> {
     v.as_object().unwrap().clone()
 }
 
-fn ticket(b: &Board, title: &str, fields: Value) -> String {
+pub(super) fn ticket(b: &Board, title: &str, fields: Value) -> String {
     let mut m = Map::new();
     m.insert("title".into(), title.into());
     m.insert("body".into(), "".into());
@@ -106,7 +106,7 @@ fn stuck_main(b: &Board, reason: &str, main_fields: Value) -> String {
 }
 
 /// The plan has seen every task's current result, so a pass makes no new event of them.
-fn mark_seen(b: &Board, main: &str, kids: &[&str]) {
+pub(super) fn mark_seen(b: &Board, main: &str, kids: &[&str]) {
     let t = b.tickets.get("b", main).unwrap();
     let mut plan = t.get("plan").and_then(Value::as_object).cloned().unwrap();
     let mut seen = Map::new();
@@ -124,7 +124,7 @@ fn mark_seen(b: &Board, main: &str, kids: &[&str]) {
     b.tickets.patch("b", main, obj(json!({ "plan": plan }))).unwrap();
 }
 
-fn state(b: &Board, id: &str) -> String {
+pub(super) fn state(b: &Board, id: &str) -> String {
     b.tickets.get("b", id).unwrap().plan_state().unwrap_or("").to_string()
 }
 

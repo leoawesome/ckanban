@@ -155,7 +155,7 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   run, `draft` events, the `/` commands (list, `/model`, `/effort`, refused ones, a project command) and the Planning
   chat's tool limits. The fake Claude's `FAKE_PLAN_FILE` makes a turn call tools or add text when its message holds a
   marker.
-- `chat-session.test.ts`: conversation paging, tool, agent and workflow details, simplify and "help me understand"
+- `chat-session.test.ts`: conversation paging, tool, agent and workflow details, simplify
   (`FAKE_SIDE_JSON`), context, the usage summary, rewind with its preview and undo, and fork (`FAKE_UUIDS` gives the
   fake Claude's transcript lines uuids, as the real CLI's).
 - `quickchat.test.ts`: every quick chat route (start, list pages, read, reply, rename, context, stop, make ticket,

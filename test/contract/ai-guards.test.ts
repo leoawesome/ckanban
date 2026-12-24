@@ -348,7 +348,6 @@ if grep -q 'keep starting each other' '${log}.${n}'; then echo guard >> '${log}'
     const target = await create(PA, { title: "Bare target" });
     const bare = { "x-ckanban-run": `${A}/${w.id}` };
     const calls: [string, string, unknown][] = [
-      ["POST", `${PA}/tickets/${w.id}/run-steps/seen`, {}],
       ["PATCH", `${PA}/tickets/${target.id}`, { browsers: [] }],
       ["PATCH", PA, { browsers: [] }],
       ["POST", "/api/restart/now", {}],

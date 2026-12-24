@@ -87,7 +87,7 @@ export interface Profile {
   provider?: ProviderId | null;
   /** The AI of the board's huddle helpers; missing or null: Claude. */
   huddleProvider?: ProviderId | null;
-  /** The AI of the board's short helper answers (naming, Say it simpler, Help me understand...); missing or null: Claude. */
+  /** The AI of the board's short helper answers (naming, Say it simpler...); missing or null: Claude. */
   helperProvider?: ProviderId | null;
   /** Codex model for Codex tickets without their own; null: Codex's own default. */
   codexModel?: string | null;

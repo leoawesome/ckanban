@@ -4,8 +4,8 @@
 //
 // User-only actions (automations, quick chats, settings) are sent through the phone access listener: remote.json is
 // seeded as switched on, and requests carry the Tailscale host, login and origin it allows. Plan usage is asked of a
-// local fake of Anthropic's endpoint. FAKE_SIDE_JSON lets the fake Claude answer side calls ("help me understand",
-// simplify) and FAKE_TRANSCRIPT gives the chat an answer to explain.
+// local fake of Anthropic's endpoint. FAKE_SIDE_JSON lets the fake Claude answer side calls (simplify)
+// and FAKE_TRANSCRIPT gives the chat an answer to rewrite.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -76,7 +76,7 @@ beforeAll(async () => {
   const home = d.home;
   ok(await d.api("POST", "/api/profiles", { name: "Files", path: d.project }), 201, "board");
 
-  // A ticket with a comment, a chat run, help and simplify side calls, a feature status and a huddle.
+  // A ticket with a comment, a chat run, a simplify side call, a feature status and a huddle.
   const t = (await d.api("POST", p("/tickets"), { title: "Has a chat", body: "b", tags: ["ui"] })).data;
   ticketId = t.id;
   ok(await d.api("POST", p(`/tickets/${t.id}/comments`), { text: "note" }), 201, "comment");
@@ -85,7 +85,6 @@ beforeAll(async () => {
     const r = (await d.api("GET", p(`/tickets/${t.id}`))).data;
     return r.runEndedAt && !r.running;
   }, 20_000, "the chat run to end");
-  ok(await d.api("POST", p(`/tickets/${t.id}/help`), { kind: "recap" }), 200, "help");
   const conv = (await d.api("GET", p(`/tickets/${t.id}/conversation`))).data;
   const reply = conv.entries.filter((e: any) => e.role === "assistant" && e.kind === "text").at(-1);
   ok(await d.api("POST", p(`/tickets/${t.id}/simplify`), { uuid: reply.uuid }), 200, "simplify");
@@ -181,7 +180,6 @@ const CHECKS: Check[] = [
   { path: "profiles/<slug>/tickets/<id>/comments.jsonl", schema: "comment.schema.json", style: "jsonl" },
   { path: "profiles/<slug>/tickets/<id>/activity.jsonl", schema: "activity-entry.schema.json", style: "jsonl" },
   { path: "profiles/<slug>/tickets/<id>/side-spend.jsonl", schema: "side-spend-entry.schema.json", style: "jsonl" },
-  { path: "profiles/<slug>/tickets/<id>/help.json", schema: "help-cards.schema.json", style: "pretty+nl" },
   { path: "profiles/<slug>/tickets/<id>/outputs/status.json", schema: "feature-status.schema.json", style: "pretty" },
   { path: "profiles/<slug>/chats/<id>.json", schema: "quick-chat.schema.json", style: "pretty+nl" },
   { path: "profiles/<slug>/chats/<id>.activity.jsonl", schema: "activity-entry.schema.json", style: "jsonl" },

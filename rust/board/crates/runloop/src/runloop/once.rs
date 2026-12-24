@@ -318,8 +318,6 @@ impl RunLoop {
             if let Some(u) = undo {
                 self.undo_end(u, &out.events).await;
             }
-            // What the run did: its commands worth a look and the files it touched (the card and the ticket panel).
-            self.record_run_steps(&slug, &id, prep.run_no, &session.dir, &out.events).await;
             let changed = match &check_mark {
                 // Version history tells exactly what changed; a plain folder also trusts Claude's edit tools.
                 Some(_) if own_edits_only => done_check::edited_in(&out.events),
@@ -330,10 +328,6 @@ impl RunLoop {
             run.st.lock().check_changed = changed;
             if measure && !self.shutting_down() {
                 self.measure_review_size(&slug, &id, session.in_place, session.repo).await;
-            }
-            if !self.shutting_down() {
-                let files = self.shape_files(&slug, &id, &session, &out.events).await;
-                run.st.lock().shape_files = files;
             }
             let me = self.clone();
             let r = run.clone();
@@ -1552,11 +1546,6 @@ impl RunLoop {
         }
         // "Ideas I didn't act on": changes the run left alone because the ticket didn't ask for them.
         if let Some(p) = super::ideas::patch(&current.json, result.as_ref(), &now_iso()) {
-            self.patch_quiet(slug, id, p);
-        }
-        // The shape check: the rough version's shape, waiting for the user's look (or cleared once a run ends without one).
-        let shape_files = run.st.lock().shape_files.take();
-        if let Some(p) = super::shape::patch(&current.json, result.as_ref(), shape_files, &now_iso()) {
             self.patch_quiet(slug, id, p);
         }
         let urls: Vec<String> = result.as_ref().map(|r| r.pr_urls.clone()).unwrap_or_default();

@@ -11,7 +11,7 @@
 // FAKE_MODE=workflow|workflow-nostop: starts a workflow (a background task) with FAKE_WF_AGENTS helper agents (default 5),
 // one every FAKE_WF_STEP_MS (default 20), each writing a transcript in FAKE_WF_DIR that costs $0.04. The host can stop
 // it with a stop_task control request (workflow-nostop refuses, like a CLI that can't).
-// FAKE_SIDE_JSON=1: a side call (`-p --output-format json`, e.g. simplify or "help me understand") prints one JSON
+// FAKE_SIDE_JSON=1: a side call (`-p --output-format json`, e.g. simplify) prints one JSON
 // result like the real CLI (text FAKE_SIDE_TEXT, cost $0.002) and exits; without it side calls get stream lines and fail.
 // FAKE_PLAN_FILE=<path>: JSON [{match, tools?: [{name, input}], text?, status?}]. A turn whose message contains `match` (the first
 // that does) calls those tools (tool use ids tu_plan_<run>_<n>, unique per run) and adds `text` to its reply (ending with `status` when set); that turn's assistant messages

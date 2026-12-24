@@ -461,7 +461,7 @@ export function App() {
   const [phoneAccess, setPhoneAccess] = useState(false);
   // "push": opened from the Get started checklist, on the Phone push setting.
   const [notifications, setNotifications] = useState<boolean | "push">(false);
-  const { recap, closeRecap } = useRecap();
+  const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
   // A tap on a "browser logged out" alert (#/<board>?browsers): open the Browsers window on that board.
@@ -1692,7 +1692,7 @@ export function App() {
       )}
       {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)}
         onOpenTeam={profile ? (name) => { setNotifications(false); openTeam({ action: "open", name }); } : undefined} />}
-      {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => {
+      {recap && <RecapDialog shown={recap} onClose={closeRecap} onRefresh={refreshRecap} onOpen={(r) => {
         // Always return one step, even across boards or when the recap appeared over another ticket.
         const previous = location.href;
         history.pushState({ ckRecap: true, ckLayers: keptLayers(history.state) }, "", hashFor(r.profile, r.id));

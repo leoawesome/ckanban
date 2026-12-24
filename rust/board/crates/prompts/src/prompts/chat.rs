@@ -64,12 +64,6 @@ fn body_or(t: &Ticket, empty: &'static str) -> String {
     if b.is_empty() { empty.into() } else { b.into() }
 }
 
-/// The shape check as a Rules item ("- ...\n"), empty when off.
-fn shape_item(t: &Ticket) -> String {
-    let r = shape_rule(t);
-    if r.is_empty() { r } else { format!("- {r}\n") }
-}
-
 /// The first prompt of a ticket's run (`firstRunPrompt`).
 pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
     let main = ctx.main.as_ref();
@@ -121,7 +115,6 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             } else {
                 format!("- Decide whether this task requires changing files.\n- {}\n- {PARALLEL_RULE}\n", land_rule(&ctx.repo, in_place, false, ctx.home.as_ref()))
             },
-            if main.is_some() { String::new() } else { shape_item(t) },
             "- A missing git repository, remote or `gh` is never a reason to stop or report \"blocked\": work with what the folder has.\n- If it is a non-code task (research, writing, analysis, file organisation), no PR is needed.",
             if t.has_tags() {
                 ""
@@ -200,7 +193,6 @@ pub fn resume_prompt(
             interview,
             "Continue working on the ticket, addressing the feedback. ",
             how,
-            if role.is_none() && t.shape_on() { format!(" {}", shape_rule(t)) } else { String::new() },
             " Update deliverables in ",
             output_dir,
             " rather than creating duplicates. ",
@@ -472,7 +464,6 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
             land_rule(&ctx.repo, in_place, true, ctx.home.as_ref()),
             "\n- ",
             PARALLEL_RULE,
-            if t.shape_on() { format!("\n- {}", shape_rule(t)) } else { String::new() },
             if ctx.linked && can_commit(&ctx.repo) {
                 "\n- You are working in the main checkout of this project (not an isolated worktree): use a feature branch, never commit directly to the default branch."
             } else {
@@ -713,7 +704,6 @@ pub fn chat_prompt(
             review_file_rule(output_dir),
             " ",
             *CHAT_PLAIN_WORDS,
-            if t.shape_on() { format!(" {}", shape_rule(t)) } else { String::new() },
             link::work_rule(t).map(|r| format!("\n\n{r}\n")).unwrap_or_default(),
         ),
     };

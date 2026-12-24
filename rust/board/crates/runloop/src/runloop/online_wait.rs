@@ -189,7 +189,7 @@ impl RunLoop {
         p.extend(obj(json!({ "status": "review", "outcome": "blocked", "error": msg })));
         self.patch_quiet(slug, &t.id, p);
         // What a run's end tells its feature (`after_run`).
-        self.families.advance_plans(slug);
+        self.families.advance_after_run(slug, &t.id, false);
         self.families.after_run_end(slug, &t.id);
     }
 }

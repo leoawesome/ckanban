@@ -194,7 +194,7 @@ pub struct Writes {
     families: std::sync::OnceLock<Arc<crate::families::Families>>,
     /// The run loop (R7a): chat, queue, stop, limits, follow-ups.
     runs: std::sync::OnceLock<Arc<dyn super::upper_routes::RunRoutes>>,
-    /// Say it simpler, Help me understand and the Context panel (R7b).
+    /// Say it simpler and the Context panel (R7b).
     chat_extras: std::sync::OnceLock<Arc<dyn super::upper_routes::ExtrasRoutes>>,
     /// The helper (P1a): the user opened a ticket (its reminders stop); true when a reminder was pending.
     opened: std::sync::OnceLock<Opened>,
@@ -1114,13 +1114,6 @@ impl Writes {
                 return Err(bad("skipDoneCheck must be true or false"));
             }
             patch.insert("skipDoneCheck".into(), v.clone());
-        }
-        if let Some(v) = b.get("shapeCheck") {
-            req.no_strangers("Switching a ticket's shape check")?;
-            if !v.is_boolean() {
-                return Err(bad("shapeCheck must be true or false"));
-            }
-            patch.insert("shapeCheck".into(), v.clone());
         }
         if b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode") {
             req.no_strangers("Changing a ticket's model or effort")?;

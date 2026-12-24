@@ -95,7 +95,7 @@ pub fn conversation_provider(t: &Map<String, Value>) -> Option<&str> {
 }
 
 /// The board settings that pick the AI of the board's own helpers (Settings, AI): huddle helpers and short helper
-/// answers (side calls: naming, linker, learner, Say it simpler, Help me understand...). Missing, null or unknown:
+/// answers (side calls: naming, linker, learner, Say it simpler...). Missing, null or unknown:
 /// Claude, except `huddleProvider`, where it means the first AI that can run (`choice::huddle_ai`). A
 /// `frontDeskProvider` an older ckanban saved (Telegram was removed) stays in profile.json, unused.
 pub const HUDDLE_AI: &str = "huddleProvider";

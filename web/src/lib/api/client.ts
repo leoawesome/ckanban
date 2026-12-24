@@ -24,7 +24,7 @@ import type { AiTool } from "./types/aiTools";
 import type { GuestOptions, GuestsView, PickedMention } from "./types/guests";
 import type { ClaudeDefaults, ProviderId } from "../models";
 import type { ClaudeAccounts, ClaudeSignInState } from "./types/claudeSignin";
-import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
+import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { FloatingAi } from "./types/floatingAis";
 import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, ConnectionsState, McpAddInput, McpConfig, McpState } from "./types/connections";
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
@@ -33,9 +33,8 @@ import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryOwn, MemoryPatch, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, RoutineRun, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
-import type { RunStepsEntry } from "../../features/board/runSteps";
-import type { ActivityEntry, AlwaysOk, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
-import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
+import type { AlwaysOk, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { PlanTotals, TeamUsage } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
 
@@ -114,8 +113,6 @@ export const api = {
   usage: (fresh = false) => req<UsageResult>("GET", `/api/usage${fresh ? "?fresh=1" : ""}`),
   /** The header's plan numbers: 5-hour and week % now, the dollar → % rates, tickets working. */
   planTotals: () => req<PlanTotals>("GET", "/api/plan"),
-  /** What every board spent today (local day). */
-  spend: () => req<TodaySpend>("GET", "/api/spend"),
   version: () => req<VersionInfo>("GET", "/api/version"),
   /** Update now: the user only; 202 started, 200 with `alreadyRunning` when one runs or waits for its restart. */
   updateNow: () => req<UpdateInstall & { alreadyRunning: boolean }>("POST", "/api/update", {}),
@@ -280,9 +277,6 @@ export const api = {
     req<{ reset: boolean; presets: HuddlePreset[] }>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}?scope=${scope}`),
   /** The gallery of built-in teammates, with this board's default AI and every AI's state and models (Runs on sheet). */
   teammateGallery: (slug: string) => req<TeammateGallery>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammate-gallery`),
-  /** Adds the gallery entry with its defaults (this board unless scope is global); a taken name gets -2, -3. Undo: deleteHuddlePreset. */
-  addFromGallery: (slug: string, name: string, scope?: Level) =>
-    req<{ teammate: HuddlePreset; scope: Level; where: string }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammate-gallery/${encodeURIComponent(name)}`, scope ? { scope } : {}),
   /** The board's teammates: the default one first, with what each runs on and whether it can work now. */
   teammates: (slug: string) => req<Teammates>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates`),
   /** Setup: makes the first teammate on `ai` under the name on its nameplate; `also`: other signed-in AIs that join. */
@@ -474,8 +468,6 @@ export const api = {
   /** "Fresh chat (keeps status)": the next message starts a new Claude session; chat history, status and outputs stay. */
   freshChat: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/fresh-chat`),
   takeOver: (slug: string, id: string) => req<{ ticket: Ticket; external: boolean }>("POST", `${t(slug, id)}/take-over`),
-  linkSession: (slug: string, id: string, sessionId: string | null) =>
-    req<Ticket>("POST", `${t(slug, id)}/link-session`, { sessionId }),
   outputs: (slug: string, id: string) => req<OutputFile[]>("GET", `${t(slug, id)}/outputs`),
   outputUrl: (slug: string, id: string, name: string) => `${t(slug, id)}/outputs/${name.split("/").map(encodeURIComponent).join("/")}`,
   outputDownloadUrl: (slug: string, id: string, name: string) => `${api.outputUrl(slug, id, name)}?download=1`,
@@ -529,7 +521,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
     req<Ticket>("PATCH", t(slug, id), patch, signal),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>
@@ -587,8 +579,6 @@ export const api = {
   /** The user dismissed a squad card (saving goes through saveSquad with the card). */
   answerSquadCard: (slug: string, id: string, uuid: string, card: Omit<SquadCardState, "at" | "teammates">) =>
     req<Ticket>("PUT", `${t(slug, id)}/squad-cards/${encodeURIComponent(uuid)}`, card),
-  comments: (slug: string, id: string) => req<Comment[]>("GET", `${t(slug, id)}/comments`),
-  addComment: (slug: string, id: string, text: string) => req<Comment>("POST", `${t(slug, id)}/comments`, { text }),
   diff: (slug: string, id: string, ignoreWhitespace: boolean) =>
     req<TicketDiff>("GET", `${t(slug, id)}/diff${ignoreWhitespace ? "?w=1" : ""}`),
   /** fresh: "Send in a fresh chat" (the old chat stays visible, Claude no longer sees it). */
@@ -643,7 +633,6 @@ export const api = {
   guests: (slug: string, id: string) => req<GuestsView>("GET", `${t(slug, id)}/guests`),
   /** Who the @ picker offers on this ticket: AIs, teammates, whether guests only read here. */
   guestOptions: (slug: string, id: string) => req<GuestOptions>("GET", `${t(slug, id)}/guest-options`),
-  runSteps: (slug: string, id: string) => req<{ runs: RunStepsEntry[] }>("GET", `${t(slug, id)}/run-steps`),
   /** Undo a run: the ticket's runs that edited a folder without version history in place, oldest first. */
   runUndoList: (slug: string, id: string) => req<{ runs: RunUndo[] }>("GET", `${t(slug, id)}/run-undo`),
   /** Undo (or redo, once after an undo) one of those runs; kept: files left as they are now, and why. */
@@ -656,10 +645,6 @@ export const api = {
   simplified: (slug: string, id: string) => req<Record<string, string>>("GET", `${t(slug, id)}/simplified`),
   /** "Say it simpler": one reply rewritten in plain words (a side call; saved, so the second time is free). */
   simplify: (slug: string, id: string, uuid: string) => req<{ text: string; cached: boolean }>("POST", `${t(slug, id)}/simplify`, { uuid }),
-  /** "Help me understand": saved answer cards, the kinds being answered, and whether a recap has anything to tell. */
-  help: (slug: string, id: string) => req<{ cards: HelpCard[]; busy: HelpKind[]; recap: boolean }>("GET", `${t(slug, id)}/help`),
-  /** A new "Help me understand" answer (a side call reading the ticket; its cost goes on the ticket). */
-  askHelp: (slug: string, id: string, kind: HelpKind) => req<HelpCard>("POST", `${t(slug, id)}/help`, { kind }),
   /** One subagent of the ticket's conversation, with all of its steps. */
   agent: (slug: string, id: string, toolUseId: string) => req<AgentInfo>("GET", `${t(slug, id)}/agent/${encodeURIComponent(toolUseId)}`),
   /** A workflow's script ("Show script"). */
@@ -676,16 +661,13 @@ export const api = {
   commands: (slug: string, id: string) => req<SlashCommand[]>("GET", `${t(slug, id)}/commands`),
   /** Skills and commands in the board's folder: the `/` picker of descriptions not tied to a ticket yet. */
   boardCommands: (slug: string) => req<SlashCommand[]>("GET", `/api/profiles/${slug}/commands`),
-  /** The activity log's newest page; pass the answer's `before` back for the page before it (null: reached the start). */
-  activity: (slug: string, id: string, before?: number) =>
-    req<{ entries: ActivityEntry[]; before: number | null }>("GET", `${t(slug, id)}/activity${before === undefined ? "" : `?before=${before}`}`),
   /** Cost, tokens and ≈ share of the 5h plan window per run. */
   ticketUsage: (slug: string, id: string) => req<TicketUsage>("GET", `${t(slug, id)}/usage`),
   /** The Context panel (GET: the last check, POST: check now; answered once the check is over). */
   ticketContext: (slug: string, id: string, check = false) => req<ContextView>(check ? "POST" : "GET", `${t(slug, id)}/context`),
   chatContext: (slug: string, id: string, check = false) => req<ContextView>(check ? "POST" : "GET", `${chatsUrl(slug, id)}/context`),
   inbox: () => req<InboxItem[]>("GET", "/api/inbox"),
-  /** "Since you left": cards on every board that changed after `since`, grouped (at most `limit` rows). */
+  /** "Since you left": cards on every board that changed after `since`, grouped (at most `limit` finished ones). */
   recapSince: (since: string, limit = 30) => req<RecapAnswer>("GET", `/api/tickets?scope=since&limit=${limit}&since=${encodeURIComponent(since)}`),
   /** ⌘K: every ticket that isn't Done, on every board. */
   openTickets: () => req<TicketRow[]>("GET", "/api/tickets?scope=open"),
@@ -712,7 +694,6 @@ export const api = {
   passes: () => req<{ passes: Pass[]; automations: number }>("GET", "/api/passes"),
   addPass: (input: { kind: Pass["kind"]; name?: string; claudeName?: string | null; url?: string; envName?: string; secret?: string; board?: string }) =>
     req<Pass>("POST", "/api/passes", input),
-  replacePassKey: (id: string, secret: string) => req<Pass>("PATCH", `/api/passes/${encodeURIComponent(id)}`, { secret }),
   deletePass: (id: string) => req<void>("DELETE", `/api/passes/${encodeURIComponent(id)}`),
   authorizePass: (id: string) => req<{ url: string }>("POST", `/api/passes/${encodeURIComponent(id)}/authorize`),
   testLoop: (slug: string, script: string, passes: string[]) => req<LoopTest>("POST", `${lp(slug)}/test`, { script, passes }),
@@ -760,13 +741,11 @@ export const api = {
       jb(slug) + "?finishedDays=7&offset=" + offset + (ticketId ? "&ticketId=" + encodeURIComponent(ticketId) : "") + (finished ? "&finished=1" : "")),
   jobBadges: (slug: string, ids: string[]) =>
     req<Record<string, { count: number; name: string; at: string }>>("GET", jb(slug) + "?badges=" + ids.map(encodeURIComponent).join(",")),
-  loops: (slug: string) => req<Loop[]>("GET", lp(slug)),
   createLoop: (slug: string, input: LoopInput) => req<Loop>("POST", lp(slug), input),
   updateLoop: (slug: string, id: string, patch: Partial<LoopInput>) => req<Loop>("PATCH", lp(slug, id), patch),
   deleteLoop: (slug: string, id: string) => req<void>("DELETE", lp(slug, id)),
   checkLoop: (slug: string, id: string) => req<Loop>("POST", `${lp(slug, id)}/check`),
   copyLoop: (slug: string, id: string, to: string) => req<Loop>("POST", `${lp(slug, id)}/copy`, { to }),
-  schedules: (slug: string) => req<Schedule[]>("GET", sch(slug)),
   createSchedule: (slug: string, input: ScheduleInput) => req<Schedule>("POST", sch(slug), input),
   updateSchedule: (slug: string, id: string, patch: Partial<ScheduleInput & { enabled: boolean }>) => req<Schedule>("PATCH", sch(slug, id), patch),
   deleteSchedule: (slug: string, id: string) => req<void>("DELETE", sch(slug, id)),
@@ -775,8 +754,6 @@ export const api = {
     req<{ total: number; tickets: RoutineRun[] }>("GET",
       `${t(slug)}?scope=routine&kind=${kind}&id=${encodeURIComponent(id)}&offset=${offset}`),
   scheduleHistory: (slug: string, id: string) => req<ScheduleHistoryItem[]>("GET", `${sch(slug, id)}/history`),
-  /** Upcoming jobs plus every one that finished in the last 7 days. */
-  jobs: (slug: string) => req<Job[]>("GET", `${jb(slug)}?finishedDays=7`),
   /** The jobs still waiting to run that these tickets (and a main ticket's tool tickets) scheduled: a delete leaves them running. */
   waitingJobs: (slug: string, ids: string[]) => req<Job[]>("GET", `${jb(slug)}?scheduledBy=${ids.map(encodeURIComponent).join(",")}`),
   /** at: ISO instant with zone (bare times use the board computer’s zone). */
@@ -798,7 +775,6 @@ export const api = {
   mcpRefresh: () => req<McpState>("POST", "/api/mcp/refresh"),
   mcpAdd: (input: McpAddInput) => req<McpState>("POST", "/api/mcp", input),
   mcpRemove: (name: string, board?: string) => req<McpState>("DELETE", `/api/mcp/${encodeURIComponent(name)}${board ? `?board=${encodeURIComponent(board)}` : ""}`),
-  mcpMove: (name: string, to: "board" | "all", board: string) => req<McpState>("POST", `/api/mcp/${encodeURIComponent(name)}/move`, { to, board }),
   mcpRetryMove: (name: string) => req<McpState>("POST", `/api/mcp/${encodeURIComponent(name)}/retry-move`),
   mcpLogin: (name: string) => req<McpState>("POST", `/api/mcp/${encodeURIComponent(name)}/login`),
   mcpLoginPaste: (name: string, text: string) => req<McpState>("POST", `/api/mcp/${encodeURIComponent(name)}/login-paste`, { text }),
@@ -828,7 +804,6 @@ export const api = {
   limitContinue: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "continue" }),
   /** Usage limit: turn the automatic continue at the reset on or off for this ticket. */
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),
-  planningCommand: (slug: string, id: string) => req<{ command: string }>("POST", `${t(slug, id)}/planning-command`),
   /** Saves a photo or file on the board and gives the URL to put in markdown; it waits out a bad line (`upload.ts`). */
   uploadAttachment,
   /** Whether this page can take a Mac screenshot (only the board opened on the Mac it runs on); asked once per page. */

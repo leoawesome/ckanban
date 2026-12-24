@@ -27,7 +27,6 @@ import { Steps, TicketDesk, type DeskPanel, type ChatNeed } from "./TicketDesk";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { branchTicket } from "../../lib/branch";
 import { Changes } from "../files/Changes";
-import { HelpMenu } from "../../app/HelpMenu";
 import { AiNote, Chat } from "../chat/Chat";
 import type { CardActions } from "../chat/useChatForms";
 import { useStop } from "../chat/useStop";
@@ -265,7 +264,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (was.split(":")[0] === shownStatus.split(":")[0] && tabPick === "huddle") setTab("chat");
   }, [shownStatus]);
   const {
-    openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount,
+    openQuestions, backToChat, diffState, formRequest, hasUsage, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount,
     setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown,
   } = useDrawerTabs({
     ai: ai.id, children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
@@ -716,7 +715,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const extras: React.ComponentProps<typeof TicketExtras> = {
     slug, ticketId: ticket.id, cost: phone ? planChip : null, onCost: () => openTab("usage"),
     onContext: ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined,
-    help, onHelp: (kind) => { setTab("chat"); void help.ask(kind); },
   };
   const notices = <>
     {otherAi && <AiNote name={aiName} caps={ai.capabilities} />}
@@ -1099,8 +1097,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               </div>
             )}
             <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
-            {/* Phones: cost, alerts, help, pin and moving the ticket are in the details sheet (the title opens it). */}
-            {!phone && <HelpMenu help={help} phone={false} onAsk={(kind) => { setTab("chat"); void help.ask(kind); }} />}
+            {/* Phones: cost, alerts, pin and moving the ticket are in the details sheet (the title opens it). */}
             {nav && (
               <span className="ticket-nav">
                 <button className="icon-btn" disabled={!nav.prev || editing} onClick={() => step(nav.prev)} aria-label="Previous ticket"
@@ -1199,7 +1196,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <Chat onDeleted={() => { if (hashIsTicket(location.hash, ticket.id)) closeNow(); }} slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} boardAi={profile.provider} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
                 inDrawer
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
-                huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
+                huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam}
                 onOpenOutput={openOutput} formRequest={formRequest} onFormCount={onFormCount} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} onWrite={onWrite} />
               </>
             )}

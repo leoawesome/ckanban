@@ -34,9 +34,7 @@ pub fn runloop_wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST", ["follow-up", "now"])
             | ("POST", ["workflow", _, "stop"])
             | ("GET", ["run-undo"])
-            | ("GET", ["run-steps"])
             | ("GET", ["guests" | "guest-options"])
-            | ("POST", ["run-steps", "seen"])
             | ("POST", ["run-undo", _, "undo" | "redo"])
             | ("POST", ["done-check"])
             | ("GET" | "POST", ["handoff"])
@@ -57,7 +55,7 @@ pub fn chat_wanted(method: &str, rest: &[&str]) -> bool {
 
 /// The paths after `/api/profiles/:p/tickets/:id/` the chat extras take (`chat/extras.rs`).
 pub fn chat_extras_wanted(method: &str, rest: &[&str]) -> bool {
-    matches!((method, rest), ("GET", ["simplified"]) | ("POST", ["simplify"]) | ("GET" | "POST", ["help" | "context"]))
+    matches!((method, rest), ("GET", ["simplified"]) | ("POST", ["simplify"]) | ("GET" | "POST", ["context"]))
 }
 
 /// `GET /api/profiles/:p/commands`: skills and commands in the board's folder (the `/` picker of new ticket and

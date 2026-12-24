@@ -813,9 +813,6 @@ impl Tickets {
                 clean.insert("tracking".into(), Value::Null);
             }
         }
-        if let Some(v) = patch.get("shapeCheck") {
-            clean.insert("shapeCheck".into(), if truthy(Some(v)) { Value::Bool(true) } else { Value::Null });
-        }
         if let Some(v) = patch.get("pinned") {
             clean.insert("pinnedAt".into(), if truthy(Some(v)) { now().into() } else { Value::Null });
         }

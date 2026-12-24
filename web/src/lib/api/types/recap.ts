@@ -2,7 +2,7 @@ import type { Attention } from "./helper";
 import type { Status } from "../../../features/board/columns";
 
 /** The "Since you left" window's groups, in the order it shows them. */
-export type RecapGroup = "needs" | "finished" | "working";
+export type RecapGroup = "needs" | "working" | "finished";
 
 /** One card in the "Since you left" window (GET /api/tickets?scope=since). */
 export interface RecapRow {
@@ -24,7 +24,7 @@ export interface RecapRow {
 
 export interface RecapAnswer {
   tickets: RecapRow[];
-  /** Every card that changed; tickets holds only the first ones. */
+  /** Every card that changed; tickets holds only the newest finished ones. */
   total: number;
   counts: Record<RecapGroup, number>;
   /** How many boards have rows. */

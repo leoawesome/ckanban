@@ -24,9 +24,6 @@ pub struct RunResult {
     pub try_it: Option<String>,
     /// Changes the run wanted to make but left alone because the ticket didn't ask for them (at most `MAX_IDEAS`).
     pub ideas: Vec<Idea>,
-    /// A shape check (`shape: {note, screenshots}`): the run built a rough version and stops for the user's look
-    /// (`runloop/shape.rs`). Only an object counts.
-    pub shape: Option<Value>,
     /// The reusable way of working the user described, one plain line (`runloop/snippet_offer.rs`).
     pub way: Option<String>,
 }
@@ -92,9 +89,6 @@ impl RunResult {
             let l = self.ideas.iter().map(|i| serde_json::json!({ "title": i.title, "why": i.why })).collect();
             m.insert("ideas".into(), Value::Array(l));
         }
-        if let Some(sh) = &self.shape {
-            m.insert("shape".into(), sh.clone());
-        }
         if let Some(w) = &self.way {
             m.insert("way".into(), Value::String(w.clone()));
         }
@@ -129,7 +123,6 @@ pub fn parse_result(text: &str) -> Option<RunResult> {
         verdict,
         try_it: v.get("tryIt").and_then(Value::as_str).map(|t| js::trim(t).to_string()),
         ideas: parse_ideas(v.get("ideas")),
-        shape: v.get("shape").filter(|s| s.is_object()).cloned(),
         way: v.get("way").and_then(Value::as_str).map(|w| cut(&w.split_whitespace().collect::<Vec<_>>().join(" "), WAY_MAX)).filter(|w| !w.is_empty()),
         status,
     })
@@ -160,9 +153,6 @@ mod tests {
         let long = "x".repeat(300);
         let l = parse_result(&format!(r#"CKANBAN_RESULT: {{"status":"done","ideas":["{long}"]}}"#)).unwrap();
         assert_eq!(l.ideas[0].title.chars().count(), TITLE_MAX);
-        let s = parse_result("CKANBAN_RESULT: {\"status\":\"questions\",\"shape\":{\"note\":\"n\"}}").unwrap();
-        assert_eq!(s.shape.unwrap()["note"], "n");
-        assert!(parse_result("CKANBAN_RESULT: {\"status\":\"questions\",\"shape\":\"x\"}").unwrap().shape.is_none());
         let way = |w: &str| parse_result(&format!(r#"CKANBAN_RESULT: {{"status":"done","way":{w}}}"#)).unwrap().way;
         assert_eq!(way(r#"" Part by part.\n Stop after 3. ""#).as_deref(), Some("Part by part. Stop after 3."));
         assert_eq!((way("\" \""), way("3"), way("null")), (None, None, None));

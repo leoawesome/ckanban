@@ -82,7 +82,7 @@ test("Should have pinged me only on items the helper held for a summary", () => 
 });
 
 test("helper screens use plain words: no watcher agent, no webhook outside the JSON option", () => {
-  for (const f of ["chat/Messages.tsx", "chat/Alerts.tsx", "helper/Inbox.tsx", "helper/AlertsBell.tsx", "helper/helper.ts"]) {
+  for (const f of ["chat/Messages.tsx", "chat/Alerts.tsx", "helper/Inbox.tsx", "helper/helper.ts"]) {
     const src = readFileSync(join(import.meta.dir, "..", f), "utf8");
     expect(src).not.toMatch(/watcher/i);
   }

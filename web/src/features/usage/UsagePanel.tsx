@@ -162,7 +162,7 @@ export function UsagePanel({ usage, error, onRetry, ai = "claude" }: { usage: Ti
   // Newest first; the helpers' row sits at its newest huddle.
   rows.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   if (usage.sideCostUsd) rows.push({
-    key: "side", label: "Plain-words help", title: "Say it simpler and Help me understand answers. They are not part of the conversation.", at: null,
+    key: "side", label: "Plain-words help", title: "Say it simpler answers. They are not part of the conversation.", at: null,
     five: usdToPlanPct(usage.sideCostUsd, five?.pctPerUsd), week: usdToPlanPct(usage.sideCostUsd, week?.pctPerUsd), usd: usage.sideCostUsd,
   });
   return (

@@ -474,12 +474,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let writes = Arc::new(Writes::new(core.tickets.clone(), core.reads.clone(), sessions.clone(), save_keys));
     writes.set_families(families);
     writes.set_runs(runs.clone());
-    // R7b: Say it simpler, Help me understand and the Context panel (tickets and quick chats); a Context check runs
+    // R7b: Say it simpler and the Context panel (tickets and quick chats); a Context check runs
     // in the background after each run.
     let chat_extras = ckanban_board::chat::extras::ChatExtras::new(
         core.tickets.clone(),
         sessions.clone(),
-        huddles.clone(),
         chats.clone(),
         core.bus.clone(),
         ckanban_board::extras::side_caller(Some(team.clone())),

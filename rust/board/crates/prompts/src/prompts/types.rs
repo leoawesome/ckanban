@@ -29,8 +29,6 @@ pub struct Ticket {
     pub checkin_setup: Option<bool>,
     /// Made from a link or a picture alone: the teammate reads it and suggests the next step (`link`).
     pub from_link: Option<FromLink>,
-    /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
-    pub shape_check: Option<bool>,
     /// The remote agent that created the ticket (its name), when one did through the board's `/mcp` address.
     pub remote_agent: Option<String>,
     /// The remote agent that last changed the ticket's title or description (its name).
@@ -54,10 +52,6 @@ pub struct Ticket {
 impl Ticket {
     pub fn is_interview(&self) -> bool {
         self.mode.as_deref() == Some("interview")
-    }
-    /// The shape check applies: switched on, on a standalone ticket (not a main ticket, not a task).
-    pub fn shape_on(&self) -> bool {
-        self.shape_check == Some(true) && self.main != Some(true) && self.tool != Some(true)
     }
     pub fn has_tags(&self) -> bool {
         self.tags.as_ref().is_some_and(|t| !t.is_empty())

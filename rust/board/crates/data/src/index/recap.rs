@@ -1,29 +1,31 @@
 //! `GET /api/tickets?scope=since&since=<ISO>`: the "Since you left" window's rows, every board's cards that changed
-//! after `since` (or run now), sorted into Needs you, Finished and Still working.
+//! after `since` (or run now), sorted into Needs you, Still working and Finished.
 //!
 //! Fast on big boards: the pick walks each board's in-memory listing (the index keeps parsed tickets by mtime and
 //! size, so no file is read) and compares `updatedAt` text; only the cards it keeps get their attention worked out, and
-//! only the rows it sends (at most `limit`) read a session summary or comment file for their line.
+//! only the Finished rows it sends (at most `limit`) read a comment file for their line: the other two groups, which are
+//! sent whole, take theirs from memory.
 
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
+use super::ask::without_result;
 use super::family::{feature_root, main_of};
 use super::routes::{Answer, Reads, ask_of, js_number, param};
 use super::store::BoardList;
 use super::ticket::Tk;
 use super::view::attention_of;
 
-/// Rows sent when `limit` is missing; the window shows about 30 then "and N more".
+/// Finished rows sent when `limit` is missing; the window then says how many more there are.
 pub const SINCE_LIMIT: usize = 30;
 const SINCE_MAX: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     Needs,
-    Finished,
     Working,
+    Finished,
 }
 
 impl Group {
@@ -111,8 +113,11 @@ struct Pick {
     group: Group,
     by: usize,
     attention: Value,
-    /// Latest change among its tickets, for the order inside a group.
+    /// Latest change among its tickets.
     changed: String,
+    /// When it started waiting, its run started or it ended: the row's time, and the order inside a group. The latest
+    /// change won't do for that: opening a ticket saves that it was seen, and its row would jump to the top.
+    at: Value,
 }
 
 impl Reads {
@@ -146,14 +151,19 @@ impl Reads {
                 };
                 let Some((group, by)) = group_of(&list, card, &members, &since, !attention.is_null(), &running) else { continue };
                 let changed = members.iter().map(|&m| list.at(m).updated_at.clone()).max().unwrap_or_default();
-                picks.push(Pick { slug: slug.clone(), name: name.clone(), list: list.clone(), card, group, by, attention, changed });
+                let at = match group {
+                    Group::Needs => attention.get("since").cloned().unwrap_or(Value::Null),
+                    Group::Working => list.at(by).get("runStartedAt").cloned().unwrap_or(Value::Null),
+                    Group::Finished => Value::String(ended_at(list.at(by))),
+                };
+                picks.push(Pick { slug: slug.clone(), name: name.clone(), list: list.clone(), card, group, by, attention, changed, at });
             }
         }
-        picks.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| b.changed.cmp(&a.changed)));
+        picks.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| b.at.as_str().cmp(&a.at.as_str())));
         let count = |g: Group| picks.iter().filter(|p| p.group == g).count();
         let counts = json!({ "needs": count(Group::Needs), "finished": count(Group::Finished), "working": count(Group::Working) });
         let boards: HashSet<&str> = picks.iter().map(|p| p.slug.as_str()).collect();
-        let rows: Vec<Value> = picks.iter().take(limit).map(|p| self.recap_row(p)).collect();
+        let rows: Vec<Value> = picks.iter().take(count(Group::Needs) + count(Group::Working) + limit).map(|p| self.recap_row(p)).collect();
         (200, json!({ "tickets": rows, "total": picks.len(), "counts": counts, "boards": boards.len() }))
     }
 
@@ -162,20 +172,18 @@ impl Reads {
         let by = p.list.at(p.by);
         let session = || by.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
         let activity = || by.s("lastActivity").unwrap_or("").to_string();
-        let (line, at) = match p.group {
-            Group::Needs => (
-                needs_line(card, &p.attention, session().as_ref()),
-                p.attention.get("since").cloned().unwrap_or(Value::Null),
-            ),
-            Group::Working => (activity(), by.get("runStartedAt").cloned().unwrap_or(Value::Null)),
+        let line = match p.group {
+            Group::Needs => needs_line(card, &p.attention, session().as_ref()),
+            Group::Working => activity(),
             Group::Finished => {
                 // What the card shows under the title: Claude's last message, else its last result comment.
                 let session = session();
                 let last = session.as_ref().and_then(|s| s.get("lastMessage")).filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"));
-                let text = last.and_then(|m| m.get("text")).and_then(Value::as_str).map(str::to_string)
-                    .or_else(|| self.viewer.comments.last_ai(&self.index.ticket_dir(&p.slug, &by.id)))
+                let shown = |text: &str| Some(without_result(text).trim().to_string()).filter(|x| !x.is_empty());
+                let text = last.and_then(|m| m.get("text")).and_then(Value::as_str).and_then(shown)
+                    .or_else(|| self.viewer.comments.last_ai(&self.index.ticket_dir(&p.slug, &by.id)).and_then(|c| shown(&c)))
                     .unwrap_or_else(activity);
-                (super::cmdbar::cap(&text), Value::String(ended_at(by)))
+                super::cmdbar::cap(&text)
             }
         };
         let mut m = Map::new();
@@ -186,7 +194,7 @@ impl Reads {
         m.insert("status".into(), card.status.clone().into());
         m.insert("group".into(), p.group.word().into());
         m.insert("line".into(), line.into());
-        m.insert("at".into(), at);
+        m.insert("at".into(), p.at.clone());
         m.insert("changedAt".into(), p.changed.clone().into());
         if !p.attention.is_null() {
             m.insert("attention".into(), p.attention.clone());
@@ -249,5 +257,58 @@ mod tests {
         assert_eq!(group("edit"), None);
         let m = l.idx("m").unwrap();
         assert_eq!(group_of(&l, m, &cards[&m], since, true, &running).map(|x| x.0), Some(Group::Needs));
+    }
+    /// A board of 40 finished tickets, one that waits on the user and one at work (`run`).
+    fn big_board(root: &std::path::Path) -> Reads {
+        let write = |id: &str, fields: &str| {
+            let dir = root.join(format!("profiles/b/tickets/{id}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ticket.md"), format!("---\nid: {id}\ntitle: {id}\n{fields}\n---\n")).unwrap();
+            dir
+        };
+        for i in 10..50 {
+            let dir = write(&format!("t_{i}"), &format!("status: done\nupdatedAt: 2026-12-02T10:{i}:00.000Z\ndoneAt: 2026-12-02T10:{i}:00.000Z"));
+            let text = format!("Did {i}.\n\nCKANBAN_RESULT: {{\"status\":\"done\",\"summary\":\"x\"}}");
+            std::fs::write(dir.join("comments.jsonl"), format!("{}\n", json!({"author": "ai", "text": text}))).unwrap();
+        }
+        write("run", "status: in_progress\nupdatedAt: 2026-12-02T09:00:00.000Z");
+        write("ask", "status: review\noutcome: blocked\nupdatedAt: 2026-12-02T08:00:00.000Z\nrunEndedAt: 2026-12-02T08:00:00.000Z");
+        std::fs::write(root.join("profiles/b/profile.json"), r#"{"name":"B","slug":"b","path":"/b"}"#).unwrap();
+        Reads::new(crate::index::Index::new(root), std::sync::Arc::new(crate::index::routes::tests::OneRuns("run")))
+    }
+
+    #[test]
+    fn the_limit_cuts_only_finished_rows() {
+        let d = tempfile::tempdir().unwrap();
+        let v = big_board(d.path()).since("scope=since&since=2026-12-01T00:00:00.000Z&limit=3").1;
+        assert_eq!(v["counts"], json!({"needs": 1, "finished": 40, "working": 1}));
+        assert_eq!(v["total"], 42);
+        let ids: Vec<&str> = v["tickets"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["ask", "run", "t_49", "t_48", "t_47"]);
+    }
+
+    /// Opening a ticket saves that it was seen, which moves its `updatedAt`: back in the window its row must not jump.
+    #[test]
+    fn opening_a_finished_ticket_does_not_move_its_row() {
+        let d = tempfile::tempdir().unwrap();
+        let ids = |reads: Reads| -> Vec<String> {
+            let v = reads.since("scope=since&since=2026-12-01T00:00:00.000Z&limit=100").1;
+            v["tickets"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_string()).collect()
+        };
+        let before = ids(big_board(d.path()));
+        let file = d.path().join("profiles/b/tickets/t_20/ticket.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replacen("updatedAt: 2026-12-02T10:20:00.000Z", "updatedAt: 2026-12-03T00:00:00.000Z\nseenAt: 2026-12-03T00:00:00.000Z", 1)).unwrap();
+        let after = Reads::new(crate::index::Index::new(d.path()), std::sync::Arc::new(crate::index::routes::tests::OneRuns("run")));
+        assert_eq!(after.index.list("b").get("t_20").unwrap().updated_at, "2026-12-03T00:00:00.000Z");
+        assert_eq!(ids(after), before);
+    }
+
+    #[test]
+    fn a_finished_row_never_shows_the_result_line() {
+        let d = tempfile::tempdir().unwrap();
+        let v = big_board(d.path()).since("scope=since&since=2026-12-01T00:00:00.000Z").1;
+        let row = v["tickets"].as_array().unwrap().iter().find(|t| t["id"] == "t_49").unwrap();
+        assert_eq!(row["line"], "Did 49.");
     }
 }

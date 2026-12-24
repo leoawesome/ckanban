@@ -11,8 +11,10 @@ export const ON_KEY = "ckanban.recap.on";
 export const AWAY_MS = 60 * 60_000;
 /** While visible, the seen time is written this often, so a closed tab still left a recent one. */
 export const SEEN_EVERY_MS = 60_000;
-/** Rows the window shows; the rest are "and N more". */
+/** Finished rows the window can show; the rest are "and N more in Done". */
 export const RECAP_ROWS = 30;
+/** Finished rows shown before "Show more". */
+export const FINISHED_FIRST = 5;
 
 export function recapOn(store: Store | null): boolean {
   try {
@@ -44,25 +46,39 @@ export function markSeen(store: Store | null, now = Date.now()) {
   } catch {}
 }
 
+/** Away for more than AWAY_MS when last seen at `last`: a window is owed. */
+const owed = (last: number | null, now: number) => last !== null && now - last > AWAY_MS;
+
+/** The page is hidden or closed: the seen time becomes now, except while a window is still owed (its list is out or failed, or it waits for an alert's ticket). */
+export function markLeft(store: Store | null, now = Date.now()) {
+  if (!owed(lastSeen(store), now)) markSeen(store, now);
+}
+
+/** Tickets that only kept working are no news. */
+export const isNews = (a: Pick<RecapAnswer, "counts">) => a.counts.needs > 0 || a.counts.finished > 0;
+
 /**
  * The page is on screen now (opened, or shown again). Back within AWAY_MS, on a first visit (no seen time yet) or with
  * the window turned off: the seen time becomes now and there is nothing to show. After more than AWAY_MS away it asks
- * `ask` what changed since the last seen time, and only after a good answer (an empty one counts) does the seen time
+ * `ask` what changed since the last seen time, and only after a good answer (one without news counts) does the seen time
  * become now, so one return shows the window once. If the request fails (offline just after waking, the board
  * restarting) the seen time stays and the next check asks again. Another visible tab on this device keeps it fresh too.
+ * While `held` (a tapped alert's page is on screen) the seen time stays too: "held", check again when it is gone.
  */
 export async function checkRecap(
-  store: Store | null, now: number, ask: (sinceIso: string) => Promise<RecapAnswer>,
-): Promise<{ answer: RecapAnswer; awayMs: number } | null> {
+  store: Store | null, now: number, ask: (sinceIso: string) => Promise<RecapAnswer>, held: () => boolean = () => false,
+): Promise<{ answer: RecapAnswer; since: number; awayMs: number } | "held" | null> {
   const last = lastSeen(store);
-  if (last === null || now - last <= AWAY_MS || !recapOn(store)) {
+  if (last === null || !owed(last, now) || !recapOn(store)) {
     markSeen(store, now);
     return null;
   }
+  if (held()) return "held";
   const answer = await ask(new Date(last).toISOString());
+  if (held()) return "held";
   // Another tab may have saved a later time meanwhile: never move it back.
   markSeen(store, Math.max(now, lastSeen(store) ?? 0));
-  return answer.total > 0 ? { answer, awayMs: now - last } : null;
+  return isNews(answer) ? { answer, since: last, awayMs: now - last } : null;
 }
 
 /** "3 h 12 min", "1 h", "2 d 4 h": how long you were away (at least an hour). */
@@ -87,8 +103,8 @@ export function recapSubtitle(a: Pick<RecapAnswer, "total" | "boards">, awayMs: 
 
 export const GROUPS: { group: RecapGroup; label: string }[] = [
   { group: "needs", label: "Needs you" },
-  { group: "finished", label: "Finished" },
   { group: "working", label: "Still working" },
+  { group: "finished", label: "Finished" },
 ];
 
 /** The rows of each group, in the window's order; empty groups left out. */
@@ -103,8 +119,24 @@ export function needsAction(r: RecapRow): "Answer" | "Review" | "Open" {
   return answers({ attention: r.attention }) ? "Answer" : "Open";
 }
 
-/** Rows left out of the window ("and N more"). */
-export const moreCount = (a: Pick<RecapAnswer, "total" | "tickets">) => Math.max(0, a.total - a.tickets.length);
+/** Finished tickets the server left out ("and N more in Done"). */
+export const moreCount = (a: Pick<RecapAnswer, "counts" | "tickets">) =>
+  Math.max(0, a.counts.finished - a.tickets.filter((r) => r.group === "finished").length);
+
+export const rowKey = (r: RecapRow) => `${r.profile}/${r.id}`;
+
+/**
+ * Where to return to after `opened`: its row, while it is still in its group (an answered ticket has left Needs you),
+ * else the nearest row after it in `before` (the rows as they were) that is still there, else the nearest one above.
+ */
+export function returnRow(before: RecapRow[], opened: RecapRow, now: RecapRow[]): RecapRow | null {
+  const at = before.findIndex((r) => rowKey(r) === rowKey(opened));
+  for (const r of [opened, ...before.slice(at + 1), ...before.slice(0, Math.max(at, 0)).reverse()]) {
+    const same = now.find((n) => rowKey(n) === rowKey(r) && n.group === r.group);
+    if (same) return same;
+  }
+  return now[0] ?? null;
+}
 
 /** Board tags are shown only when the rows come from more than one board. */
 export const manyBoards = (rows: RecapRow[]) => new Set(rows.map((r) => r.profile)).size > 1;

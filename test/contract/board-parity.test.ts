@@ -108,9 +108,8 @@ function files(home: string): Record<string, string> {
     for (const n of readdirSync(dir)) {
       const f = join(dir, n);
       if (statSync(f).isDirectory()) walk(f);
-      // A run's undo record, what a run did and how long runs took came after Bun (run-undo.test.ts, run-steps.test.ts
-      // and finish-time.test.ts check them).
-      else if (n !== "run-undo.json" && n !== "run-steps.json" && n !== "run-times.json") out[relative(home, f)] = readFileSync(f, "utf8");
+      // A run's undo record and how long runs took came after Bun (run-undo.test.ts and finish-time.test.ts check them).
+      else if (n !== "run-undo.json" && n !== "run-times.json") out[relative(home, f)] = readFileSync(f, "utf8");
     }
   };
   if (existsSync(join(home, "profiles"))) walk(join(home, "profiles"));
@@ -156,17 +155,15 @@ function masker(): (text: string) => string {
     .replace(/^parentSuggestion: null\n/gm, "")
     // A ticket's review size came after Bun (review-size.test.ts checks it).
     .replace(/^changeSize:\n(?:  .*\n)*/gm, "")
-    // What a run did came after Bun too (run-steps.test.ts checks it).
-    .replace(/^runSteps:\n(?:  .*\n)*/gm, "")
     // Which chat rules a conversation already has came after Bun too (runloop tests check it).
     .replace(/^chatRules: .*\n/gm, "")
     // The finish time came after Bun too (finish-time.test.ts checks it).
     .replace(/^finishTime:.*\n(?:  .*\n)*/gm, "");
 }
 
-/** Keys sorted (key order isn't part of the API), the linker's racy marks, the review size, what a run did, the chat rules mark and the finish time (after Bun) dropped. */
+/** Keys sorted (key order isn't part of the API), the linker's racy marks, the review size, the chat rules mark and the finish time (after Bun) dropped. */
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted)
-  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize" && k !== "runSteps" && k !== "chatRules" && k !== "finishTime").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize" && k !== "chatRules" && k !== "finishTime").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
 
 const roots: string[] = [];
 afterAll(() => {

@@ -77,7 +77,7 @@ done-check and stall resumes, retries, Stop, messages sent mid-run, stopping one
 take-over check), quick chats (`quickchat/`), huddle helpers (`huddles/agents.rs`),
 ask_ticket (`runloop/ask.rs`: a Claude target with `fork`, `start`, then `discard` of the copy; a Codex, Gemini or
 Grok target with a fresh Claude run that reads its chat through the board's tools, see `Identity::ask`), and every side call (naming, linker,
-learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::side_caller()`). The health check uses
+learner, helper, Say it simpler, Ask Claude first: `extras::side_caller()`). The health check uses
 `setup()`. Board code finds a conversation's transcript with `history().transcript(id)`, and the chat view, cards,
 search and huddle viewer read conversations through `chat_files()`. `for_bin`/`from_env` and `chat_files` in `mod.rs`
 are the places that pick the provider.

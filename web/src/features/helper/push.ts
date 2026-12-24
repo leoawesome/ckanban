@@ -13,7 +13,8 @@ export const PUSH_HINT_KEY = "ckanban.pushHintDone";
 /** Fired on window when this device turned notifications on or off. */
 export const PUSH_CHANGED = "ckanban-push-changed";
 const CHANGED = PUSH_CHANGED;
-/** Fired on window as a tapped notification is about to open its page: New ticket closes and keeps its words. */
+/** Fired on window as a tapped notification is about to open its page: New ticket closes and keeps its words, "Since
+ *  you left" waits. Its `detail` is the page's hash. */
 export const ALERT_OPENS = "ckanban-alert-opens";
 
 export function isIOS(): boolean {
@@ -130,6 +131,18 @@ export async function turnOff(): Promise<void> {
   window.dispatchEvent(new Event(CHANGED));
 }
 
+/** Opens the page a tapped notification points at, over the page the user is on. */
+export function openAlert(hash: string): void {
+  window.dispatchEvent(new CustomEvent<string>(ALERT_OPENS, { detail: hash }));
+  // On a phone a form that closed for it first goes back over its own history entry.
+  afterBackSteps(() => {
+    // A message opens over the page the user is on (marked, so its Back returns there); other pages just open.
+    const from = location.href;
+    if (openFromNotification(history, hash, location.hash)) hashMoved(from);
+    else window.location.hash = hash;
+  });
+}
+
 /**
  * While this device gets notifications: tell the daemon every 15 s that the board is on screen, and at once when it
  * isn't (VISIBLE_MS in src/helper/push.ts). Also opens the ticket a tapped notification points at (sw.js).
@@ -151,14 +164,7 @@ export function startPushClient(): () => void {
   const onMessage = (e: MessageEvent) => {
     if (e.data?.type !== "open" || typeof e.data.hash !== "string" || !e.data.hash) return;
     const hash: string = e.data.hash;
-    window.dispatchEvent(new Event(ALERT_OPENS));
-    // On a phone a form that closed for it first goes back over its own history entry.
-    afterBackSteps(() => {
-      // A message opens over the page the user is on (marked, so its Back returns there); other pages just open.
-      const from = location.href;
-      if (openFromNotification(history, hash, location.hash)) hashMoved(from);
-      else window.location.hash = hash;
-    });
+    openAlert(hash);
   };
   // Signing up again fires CHANGED, which refreshes the endpoint.
   void reconnect().catch(() => {}).finally(refresh);

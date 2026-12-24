@@ -285,7 +285,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (`index/cmdbar.rs`): the light row below, plus `tracking: true` for one on Tracking only and `familyWorks: true` for a main ticket whose tasks work (its card can then sit in In Progress) (both left out otherwise). Whether a ticket waits on the user isn't in the row: the page takes it from `/api/inbox` | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows | |
-| GET | `/api/tickets` | query `scope=since`, `since` (ISO time), `limit?` (default 30, at most 100) | 200 `{tickets, total, counts: {needs, finished, working}, boards}`: the "Since you left" window. Every board's cards whose own `updatedAt` or a hidden task's is after `since`, or one of whose tickets runs now; a task without its own card counts for its main ticket's card, hidden sub-cards are left out. Each card is in one group: `needs` (waits on the user: `attention` as in the Inbox), else `working` (one of its tickets runs), else `finished` (a run ended (`runEndedAt`) or it moved to Done (`doneAt`) after `since`); other changes aren't listed. Sorted needs, finished, working, newest change first; `total`, `counts` and `boards` (how many boards have rows) count every card, `tickets` only the first `limit`. Row: `{profile, profileName, id, title, status, group, line, at, changedAt, attention?, via?}`: `line` is what the ticket asks, to try or is blocked by ("Blocked: …"), as the Inbox's `ask`, else the attention label (needs), the latest step `lastActivity` (working), or Claude's last message, else its last result comment, else `lastActivity` (finished, capped at 4000); `at` is `attention.since`, `runStartedAt` or the end time; `via` `{id, title}` is the task that decided the group when it isn't the card. Fast on big boards: only the in-memory index is walked, and only sent rows read a file | 400 `since is required (an ISO time)` |
+| GET | `/api/tickets` | query `scope=since`, `since` (ISO time), `limit?` (finished rows, default 30, at most 100) | 200 `{tickets, total, counts: {needs, finished, working}, boards}`: the "Since you left" window. Every board's cards whose own `updatedAt` or a hidden task's is after `since`, or one of whose tickets runs now; a task without its own card counts for its main ticket's card, hidden sub-cards are left out. Each card is in one group: `needs` (waits on the user: `attention` as in the Inbox), else `working` (one of its tickets runs), else `finished` (a run ended (`runEndedAt`) or it moved to Done (`doneAt`) after `since`); other changes aren't listed. Sorted needs, working, finished, newest `at` first; `total`, `counts` and `boards` (how many boards have rows) count every card, `tickets` has all of needs and working and only the first `limit` finished ones. Row: `{profile, profileName, id, title, status, group, line, at, changedAt, attention?, via?}`: `line` is what the ticket asks, to try or is blocked by ("Blocked: …"), as the Inbox's `ask`, else the attention label (needs), the latest step `lastActivity` (working), or Claude's last message, else its last result comment, else `lastActivity` (finished, without a `CKANBAN_RESULT:` line, capped at 4000); `at` is `attention.since`, `runStartedAt` or the end time; `via` `{id, title}` is the task that decided the group when it isn't the card. Fast on big boards: only the in-memory index is walked, and only sent finished rows read a file | 400 `since is required (an ISO time)` |
 | GET | `/api/tickets` | no scope | 200 one light row per ticket on every board: `{profile, profileName, id, title, status, running, updatedAt, body, summary, prUrl, mainTicket?}` (texts capped at 4000 chars) | |
 | POST | `/api/tickets/lookup` | `{ids: string[], board?: string}` | 200 `{tickets: {"<id>": {board, boardName, title, status}}}`: each id's ticket, for the page's ticket links. Only ids matching `^t_\d{8}_[a-z0-9]+$` are looked up (others dropped, so no path tricks), repeats once, at most 100 (the rest ignored). An id on several boards: the `board` given, else the first board in list order (oldest first). Ids not found are left out. `boardName` is the board's name (its slug when it has none), `status` its column. Each id is looked up by name on each board (the index's listing, else one stat of that ticket's file); never a scan of every ticket | 400 not JSON, or no `ids` array |
 | POST | `/api/automation-call` | `{token, service, tool, args}` | 200 `{result}` (`LoopManager.call`) | `LoopError`/`PassError` status |
@@ -1612,7 +1612,7 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
   setting, `jobOff` the reason).
 - A schedule given with `PUT /jobs` runs as that teammate, with its model and effort.
 - **Who wrote it**: `by: {name, label, face}`, the teammate as it was then, is on messages and the `/api/messages/alerts`
-  cards, simplified replies, "Help me understand" cards, lessons and their changes, a suggested main ticket and the
+  cards, simplified replies, lessons and their changes, a suggested main ticket and the
   `find-links` answer. Missing on older ones and when the board's older AI setting wrote it.
 - A board without a default teammate works by its older `helperProvider` for a job nobody was picked for (`who` and `off`
   null).
@@ -2478,10 +2478,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/rewind` | `{uuid, files?}` (files default true) | 200 `{text, restored, messages, files, undo: true, filesSaved}`. Codex: the ticket goes on in a copy of its thread made before the message's turn (`sessionId` changes; `rewindUndo.switch: "codex"`), Undo switches back | 400 the ticket's AI can't rewind (no `rewind` capability; GET too), 403, 404, 409 blocked, 500 the copy failed |
 | GET | `/rewind-undo` | query `files=0` | 200 `{available, blocked, messages, files, filesSaved}` | 403 not the user or a live run |
 | POST | `/rewind-undo` | `{files?}`; user or live run | 200 `undoRewind()` result | 403, 409 |
-| GET | `/run-steps` | | 200 `{runs}`: what the ticket's last 10 runs that used a tool did, newest first (see "What a run did" below) | |
 | GET | `/guests` | | 200 `{guests: GuestDesk[], turns: GuestTurn[] (each with `answer`: string or null), readOnly, readOnlyWhy}`: this ticket's chat guests and its last 30 guest turns (see "Chat guests" below). A turn left `working` or `queued` by an earlier daemon shows as `cut`. Reads only this ticket | 404 |
 | GET | `/guest-options` | | 200 `{ais: [{id, handle, name, canRun, why, resetAt, model, effort, modelLabel}], teammates: [{name, handle, ai, aiName, model, effort, modelLabel, canRun, why, about, avatar, builtin}], guests: GuestDesk[], readOnly, readOnlyWhy}`: who the @ picker offers on this ticket (`why`: "Codex is not signed in", "Codex is at its limit till 16:00"; `readOnlyWhy`: "read only in Planning", "read only in Backlog", "read only here: this ticket plans the work, and its tasks change the files") | 404 |
-| POST | `/run-steps/seen` | `{}`; user only (no run or huddle header, and the browser check or the phone gate passes) | 200 the ticket's view, with `runSteps.unseen` 0 | 403 not the user, 404 unknown ticket |
 | GET | `/run-undo` | | 200 `{runs}`: the ticket's runs that edited a plain folder in place, oldest first (see "Undo a run" below) | |
 | POST | `/run-undo/:undoId/undo` | `{}`; user or live run | 200 `{run, done: string[], kept: [{path, why}]}` | 403 not the user, 404 unknown run, 410 too old (pruned), 409 a run edits the folder now, already undone, or the folder is held |
 | POST | `/run-undo/:undoId/redo` | `{}`; user or live run | 200 same as undo | 403, 404, 410, 409 not undone or already redone |
@@ -2495,8 +2493,6 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/planning-command` | | 200 `{command}` | 400 |
 | GET | `/simplified` | query `by=1` | 200 saved simplified replies `{uuid: text}`; with `by=1` `{uuid: {text, by}}` (who wrote it, see "Jobs"; null on older ones) | |
 | POST | `/simplify` | `{uuid}` | 200 `{text, cached, by?}` | 403 not the user or a live run, 404, `SimplifyError` |
-| GET | `/help` | | 200 `{cards, busy, recap}` | |
-| POST | `/help` | `{kind}` (one of `HELP_KINDS`) | 200 `Helper.ask()` result | 403 not the user or a live run, 400 kind or nothing to explain, `HelpError` |
 | POST | `/done-check` | `{action: "retry"\|"override"}`; user or live run | `retry`: 202 `TicketView` (resumes the session for another round of up to 2 checks); `override`: 200 `TicketView` (Mark done anyway: outcome `done`, a task also moves to `done`) | 403 neither the user nor a live run, 400 action, 409 running or the check isn't waiting on the user |
 | GET | `/usage` | | 200 `ticketUsage()` result (runs, windows, teammates, side spend, `plans`, `family`; see "Plan %") | |
 
@@ -2566,23 +2562,6 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   wait in the board's line for a browser under the ticket's own run). A change from a program a guest (or an `ask_ticket`
   answer) started, such as `curl` in its shell, that leaves the pass out is refused with 403. A Claude guest's cost is a
   `kind: "guest"` line of the ticket's `side-spend.jsonl`.
-- What a run did (`test/contract/run-steps.test.ts`, `rust/board/crates/base/src/runs/run_steps.rs`): when a run ends, the board
-  reads that run's own tool calls (never the whole log) and, if it used any tool, saves to the ticket's
-  `run-steps.json` an entry `{run, at, root, risky: [{kind, label, command, failed?}], riskyCount, changed: string[],
-  changedCount, read: string[], readCount, tried: [{path, why}], triedCount, tools}` (the newest 10 runs; lists keep
-  the first 40 commands, 150 files and 40 refusals, the counts stay whole; a run that went on after a retry or done
-  check is joined into one entry). `risky` are the shell commands worth a look: `push` (git push), `history` (force
-  push, deleting a branch, removing a copy, throwing away changes outside the run's folder), `publish` (npm/cargo
-  publish, deploys, merging or posting on GitHub), `install` (programs for the whole Mac, a script piped from the
-  internet), `delete` (rm, mv or find -delete on a path outside the run's folder), `network` (data sent to a website,
-  copies or commands on another computer), `admin` (sudo), and `outside` (an Edit or Write to a file outside the run's
-  folder). Temp folders, `~/.claude-kanban` and `~/.claude` don't count as outside. `failed: true`: the command
-  ended with an error. `changed` and `read` are the files Claude's Edit/Write and Read tools named, `tried` the edits
-  that were refused or failed, with the first line of why; paths are from the run's folder when inside it, else with
-  `~`. The ticket keeps `runSteps: {run, at, risky, changed, read, tried, unseen}` (counts of the newest entry;
-  `unseen`: commands worth a look added since the user last pressed Seen), so cards stay small. The board shows no
-  chip for it: the ticket's ⋯ menu has "What the last run did…" while `runSteps` is set, which fetches the list when
-  opened (the UI no longer calls `/run-steps/seen`). A run can't change `runSteps` or mark them seen.
 - Undo a run (`test/contract/run-undo.test.ts`): a run that edits the board's folder in place when the folder has
   no commits (no version history, or a repository with none yet) and may change files (`run_changes_files`: a main
   ticket's own run counts here, a Planning chat doesn't unless it is a tool ticket's) gets a quick copy of the folder

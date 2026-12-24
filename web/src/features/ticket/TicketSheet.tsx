@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type HelpKind } from "../../lib/api";
+import { api } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
-import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
 import { PinIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { placeLabel, type Place } from "../board/columns";
@@ -24,8 +23,6 @@ interface Extras {
   onCost: () => void;
   /** Missing: the ticket's AI has no Context panel (the row is left out). */
   onContext?: () => void;
-  help: HelpState;
-  onHelp: (kind: HelpKind) => void;
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
@@ -155,7 +152,7 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   );
 }
 
-export function TicketExtras({ slug, ticketId, cost, onCost, onContext, help, onHelp, onClose }: Extras & { onClose?: () => void }) {
+export function TicketExtras({ slug, ticketId, cost, onCost, onContext, onClose }: Extras & { onClose?: () => void }) {
   const alert = useHelperLine(slug, ticketId);
   const [ctx, setCtx] = useState<ContextView | null>(null);
   const hasContext = !!onContext;
@@ -167,30 +164,24 @@ export function TicketExtras({ slug, ticketId, cost, onCost, onContext, help, on
     return () => { live = false; };
   }, [slug, ticketId, hasContext]);
   const go = (fn: () => void) => () => { onClose?.(); fn(); };
-  const helpItems = HELP_ITEMS.filter((i) => help.available[i.kind]);
   const memory = ctx?.result ? chipText(ctx) : null;
   return (
     <div className="ts-rows">
       {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
       {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
-      {(alert || helpItems.length > 0) && <details><summary>Help and alerts</summary>
-        {alert && (alert.msg
+      {alert && <details><summary>Alerts</summary>
+        {alert.msg
           ? <a className="ts-row" href={messageHash(alert.msg)} onClick={onClose}><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span><span className="ts-row-value">Open <ChevronRightIcon size={12} /></span></a>
-          : <div className="ts-row static"><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span></div>)}
-        {helpItems.length > 0 && <div className="ts-label ts-help-label">Help me understand</div>}
-        {helpItems.map((i) => (
-          <Row key={i.kind} label={i.question} sub={help.busy.includes(i.kind) ? "Working on it…" : i.hint} disabled={help.busy.includes(i.kind)}
-            onClick={go(() => onHelp(i.kind))} />
-        ))}
+          : <div className="ts-row static"><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span></div>}
       </details>}
     </div>
   );
 }
 
-function Row({ label, sub, value, onClick, disabled }: { label: string; sub?: string; value?: string; onClick: () => void; disabled?: boolean }) {
+function Row({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) {
   return (
-    <button type="button" className="ts-row" onClick={onClick} disabled={disabled}>
-      <span className="ts-row-label">{label}{sub && <small>{sub}</small>}</span>
+    <button type="button" className="ts-row" onClick={onClick}>
+      <span className="ts-row-label">{label}</span>
       <span className="ts-row-value">{value}<ChevronRightIcon size={12} /></span>
     </button>
   );

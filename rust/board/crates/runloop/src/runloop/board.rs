@@ -127,8 +127,6 @@ pub struct RunSt {
     pub check_abort: Option<Arc<tokio::sync::Notify>>,
     /// The attempt that just ended changed files (worked out before `finish`, only on boards with a done check).
     pub check_changed: bool,
-    /// The files a shape check lists (worked out before `finish`, only when the run ends with one: `shape.rs`).
-    pub shape_files: Option<Vec<Value>>,
     /// When this run's turn began (ms), for a chat guest's "changed this turn" list (`guest.rs`); 0: not yet.
     pub turn_started_ms: f64,
     /// HEAD when this run's turn began (None: a plain folder, or no commit yet).
@@ -1086,6 +1084,8 @@ impl RunLoop {
             let down = me.shutting_down();
             // A new run of the ticket that started meanwhile owns these fields now.
             let again = me.is_running(&r.slug, &r.id);
+            // Its follow-up woke it, or no run started it (`startedBy` keeps the chain of runs that did).
+            let fresh = me.get(&r.slug, &r.id).is_some_and(|t| t.is("followUpRun") || t.get("startedBy").and_then(|b| b.get("chain")).is_none());
             if let Some(now) = me.get(&r.slug, &r.id)
                 && !down
                 && !again
@@ -1107,7 +1107,7 @@ impl RunLoop {
             if target.is_none() {
                 me.dispatch(&r.slug);
             }
-            me.families.advance_plans(&r.slug);
+            me.families.advance_after_run(&r.slug, &r.id, fresh);
             // A schedule's or automation's task that needs the user wakes its main ticket parked in Done (the plan
             // pass above does it too while the plan runs); a main ticket woken that way goes back to Done when
             // nothing is left for the user.

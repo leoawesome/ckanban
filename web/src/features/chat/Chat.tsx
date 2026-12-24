@@ -53,7 +53,6 @@ import { RecoveryBanner } from "../board/RecoveryBanner";
 import { ModelWarningBanner, ticketModelWarning } from "../ticket/ModelWarning";
 import { UndoBar, UndoneNote, UserMessage } from "./MessageActions";
 import { SetupRow } from "../../components/SetupRow";
-import { HelpCardView, HelpPending, type HelpState } from "../../app/HelpMenu";
 import { StatusNoteView, useFeatureStatus } from "../ticket/StatusBlock";
 import { authorOf, matchUpdates } from "../files/taskResults";
 import { TaskResults } from "../files/ResultCardView";
@@ -75,8 +74,6 @@ import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
 import { placeSendCards } from "./sendCards";
 import { ideaGroups } from "../ideas/ideasText";
-import { ShapeCard } from "./ShapeCard";
-import { shapeWaiting } from "./shapeText";
 import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
@@ -133,7 +130,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest, onWrite }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest, onWrite }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -161,8 +158,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onOpenHuddle?: () => void;
   /** Open the Team side panel: a proposed teammate's editor (Edit first) or a saved one (Open in Team). */
   onOpenTeam?: (r: TeamRequest) => void;
-  /** "Help me understand" answers, shown as cards in the timeline by time. */
-  help?: HelpState;
   /** A rewind put files back: the Changes tab reloads its list. */
   onFilesChanged?: () => void;
   /** The drawer owns routine notices. A task preview keeps its own notices. */
@@ -549,7 +544,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       return;
     }
     lastGap.current = gapOf(el);
-  }, [page, pending, running, live, waitingHandoff, help?.cards.length, help?.failed]);
+  }, [page, pending, running, live, waitingHandoff]);
   // Back from a form's preview: show that open form (once it is drawn), not the bottom of the chat.
   const formShown = useRef(0);
   useLayoutEffect(() => {
@@ -577,13 +572,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     for (const t of ["wheel", "touchstart", "mousedown", "keydown"]) el.addEventListener(t, quit, { passive: true });
     hold();
   });
-  // Asking for help scrolls down to where its card appears.
-  const helpBusy = help?.busy.length ?? 0;
-  const helpBusyBefore = useRef(helpBusy);
-  useEffect(() => {
-    if (helpBusy > helpBusyBefore.current) toBottom();
-    helpBusyBefore.current = helpBusy;
-  }, [helpBusy]);
 
   const toBottom = () => {
     const el = scroller.current;
@@ -974,12 +962,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Divider before the first block after the branch point (after all of them while nothing new was said yet).
   const firstNew = bp ? blocks.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
   const dividerAt = !bp || page === null || page.start > 0 && firstNew === 0 ? -1 : firstNew < 0 ? blocks.length : firstNew;
-  // Help cards, the user's status notes, tool tickets' results, "with you" steps' messages and the board's grey notes go
+  // The user's status notes, tool tickets' results, "with you" steps' messages and the board's grey notes go
   // before the first block that came after them, and only once the conversation and the steps' messages have loaded, so
   // they paint together with the messages instead of first, under the loading line.
   const blockAts = blocks.map(blockAt);
   const ready = page !== null && (stepTalk.loaded && feature.loaded || sideWaited);
-  const helpAt = placeByTime(help?.cards ?? [], blockAts, page, ready);
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
   const resultsAt = placeByTime((ticket.results ?? []).map((r) => ({
     ...r, author: authorOf(r.at, ticketById.get(r.ticketId)),
@@ -1034,12 +1021,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <SendCard slug={slug} ticket={ticket} card={c} running={running} onError={onError} />
       {c.id === lastSend && <SendAll slug={slug} ticketId={ticket.id} cards={ticket.sendCards!} onError={onError} />}
     </Fragment>
-  ));
-  // Each shape check (a rough version waiting for the user's look), after that run's reply; the current one has its answer buttons.
-  const shapesAt = placeByTime(ticket.shapeChecks ?? [], blockAts, page, ready);
-  const shapeView = (i: number) => shapesAt.get(i)?.map((x) => (
-    <ShapeCard key={`shape-${x.at}`} slug={slug} ticketId={ticket.id} item={x} waiting={shapeWaiting(ticket, x, running, lastMineAt)}
-      onSend={(text) => void send(text, { draft: false })} onOpenOutput={onOpenOutput ? (n) => onOpenOutput(n) : undefined} />
   ));
   // A step's messages in a row form one labelled block.
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string; late?: string; guess?: string | null };
@@ -1357,7 +1338,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const newest = b.kind === "tools" ? i === blocks.length - 1 : i === newestReply;
     return (
       <Fragment key={first.uuid}>
-        {helpAt.get(i)?.map((c) => <HelpCardView key={c.id} card={c} />)}
         {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {taskResults(i)}
         {undoCards(i)}
@@ -1366,7 +1346,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {ideasView(i)}
         {offerView(i)}
         {sendView(i)}
-        {shapeView(i)}
         {sideView(i)}
         {guestView(i)}
         {meetingView(i)}
@@ -1456,7 +1435,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (i >= deferredAt) return null;
           return drawRow(b, i);
         })}        {dividerAt === blocks.length && divider}
-        {helpAt.get(blocks.length)?.map((c) => <HelpCardView key={c.id} card={c} />)}
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {taskResults(blocks.length)}
         {undoCards(blocks.length)}
@@ -1465,11 +1443,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {ideasView(blocks.length)}
         {offerView(blocks.length)}
         {sendView(blocks.length)}
-        {shapeView(blocks.length)}
         {sideView(blocks.length)}
         {guestView(blocks.length)}
         {meetingView(blocks.length)}
-        {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}
         {pending.filter((p) => !p.steer).map((p, i) => {
           tail = "user";

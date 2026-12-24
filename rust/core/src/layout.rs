@@ -70,9 +70,6 @@ impl DataDir {
     pub fn comments(&self, slug: &str, id: &str) -> PathBuf {
         self.ticket_dir(slug, id).join("comments.jsonl")
     }
-    pub fn help_cards(&self, slug: &str, id: &str) -> PathBuf {
-        self.ticket_dir(slug, id).join("help.json")
-    }
     pub fn simplified(&self, slug: &str, id: &str) -> PathBuf {
         self.ticket_dir(slug, id).join("simplified.json")
     }

@@ -430,6 +430,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   back to Done once nothing waits on the user; a Done main ticket whose tasks are all complete, any main ticket, now
   closes its plan quietly instead of leaving it running), `holds_review`, `open_steps`, `push_event`, `report_to_main`, `note_user_message`, `result_card`,
   `advance_plans` (one pass per board at a time; a wake waits 3 s so results arriving together make one wake),
+  `advance_after_run` (a run's end: a task that ran again after its plan was done opens that plan first, so its main
+  ticket hears the result; not for a main ticket in Done or Backlog),
   `feature_status`, `update_status`, `add_status_note`, `refresh_status_file`, `record_milestone` (R6's land), and the
   saved changes list (git log by the `Ckanban-Feature` trailer, or the files the family's tickets edited) built on a
   thread of its own. status.json is changed under one lock. What needs a run goes through `PlanRuns` (wake, dispatch,
@@ -674,7 +676,7 @@ one that fails, fails the run. Each task adds what it makes pass; the flip needs
 
 ## R7b: chat extras (`src/chat/`)
 
-Ported from `src/chat/commands.ts`, `rewind.ts`, `fork.ts`, `simplify.ts`, `explain.ts`, `context-usage.ts`, the chat
+Ported from `src/chat/commands.ts`, `rewind.ts`, `fork.ts`, `simplify.ts`, `context-usage.ts`, the chat
 parts of `src/board/board-queue.ts`, `board-rewind.ts`, `board-main.ts` and `quickchat.ts`, and the routes of
 `src/api/ticket-files.ts`, `ticket-info.ts` (context), `ticket-actions.ts` (planning-command), `profiles.ts` (commands)
 and `chats.ts`. Drafts, fresh chat and session, take-over and link-session came with R7a.
@@ -691,8 +693,8 @@ and `chats.ts`. Drafts, fresh chat and session, take-over and link-session came 
   quick chat (the chat only) and Make ticket (board mode plugs in `make_ticket_hook`: create, link-session, back to
   Backlog, note, parent suggestion). `routes`: `commands`, `rewind`, `rewind-undo`, `fork`, `planning-command` and the
   board's `GET commands`.
-- `simplify`, `explain`, `context`, `extras` (`ChatExtras`): Say it simpler, Help me understand and the Context panel
-  for tickets and quick chats (`simplified`, `simplify`, `help`, `context`), with the side calls' spend logged.
+- `simplify`, `context`, `extras` (`ChatExtras`): Say it simpler and the Context panel for tickets and quick chats
+  (`simplified`, `simplify`, `context`), with the side calls' spend logged.
 - Branch and Fork make their ticket without the start-of-work hooks (`Tickets::create_quiet`, Bun's
   `store.createTicket`), so no Planning interview starts before the copied chat is in place.
 - Checked: `chat.test.ts`, `chat-session.test.ts` and `quickchat.test.ts` whole in board mode; unit tests in the
@@ -762,16 +764,6 @@ are recorded there and in the ticket's `run-undo.json`. `GET/POST .../run-undo[/
 (refused while a run edits the folder, which is held meanwhile). The last 10 per folder, none older than 14 days, are
 kept: pruned after each run and at daemon start.
 
-## What a run did (`runs/run_steps.rs`, `runloop/run_steps.rs`)
-
-When a run ends, its own events (already in memory as `RunOutput::events`, so no log is read) are turned into a short
-report: the shell commands worth a look (pushes, publishing, installs for the whole Mac, deletes outside the run's
-folder, data sent online, sudo, edits outside the folder) and the files Claude's tools read, changed or tried to
-change. Commands are read by a small word splitter, not a shell, so the list is a pointer for the user, not a guard.
-The newest 10 runs go into the ticket's `run-steps.json`; the ticket keeps only counts (`runSteps`) so cards stay
-small. `POST .../run-steps/seen` is the user's only. `cargo test -p ckanban-board --lib real_logs -- --ignored
---nocapture` with `RUN_STEPS_LOGS` (log paths, one per line) prints what real logs would list, to look for noise.
-
 ## Review size (`git/review_size.rs`, `runloop/review_size.rs`)
 
 After a run that may change files, a board with `reviewLimit` on (default 400 lines) measures the ticket's whole change
@@ -788,14 +780,6 @@ alerted. It stays in Review with its follow-up: no done check, and the run's own
 question keeps `questions`: "?", bold text, tap replies, an open form, key box or card, a tool call that asks the user,
 an empty reply, or a question from an earlier run the user hasn't answered.
 
-## Shape check (`runloop/shape.rs`, `prompts::rules::shape_rule`)
-
-A standalone ticket (not main, not a task) with `shapeCheck` on (set by the user only; the menu also offers it on a main
-ticket with no tasks, where it takes effect once the work runs as one session) gets a rule in its run prompts:
-build a rough version first, then stop with status `questions` and `shape: {note, screenshots}` in the result line.
-Before `finish`, the board lists the files the ticket's change touches (`review_size::change_stats`, the same
-comparison as the review size; in a plain folder, the files Claude's edit tools wrote) and keeps the entry as `shape`
-(the one waiting) and in `shapeChecks` (newest 10). A later run that ends without one clears `shape`. The user answers
-in the chat ("Shape is right, finish it" or what to change); the prompt says what to do with each.
+## Send cards (`runloop/send_cards.rs`)
 
 Messages an AI has ready for someone else: `crates/data/src/tickets/send_cards.rs` keeps the cards, the Always OK list and the record of what went out; `crates/runloop/src/runloop/send_cards.rs` has their routes and hands the user's yes to the AI once, after the 10 seconds of Undo; `rust/src/mcp/send_cards.rs` has the tools and Claude's check right before a Slack message.

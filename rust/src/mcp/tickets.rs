@@ -275,7 +275,7 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
             patch.insert(key.into(), if trim(v).is_empty() { Value::Null } else { json!(trim(v)) });
         }
     }
-    for key in ["skipDoneCheck", "shapeCheck", "pinned", "freshChat"] {
+    for key in ["skipDoneCheck", "pinned", "freshChat"] {
         if let Some(b) = js::bool_of(a, key) {
             patch.insert(key.into(), json!(b));
         }
@@ -301,7 +301,11 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let who = opt_str(a, "teammate").map(trim);
     let own_work = js::is_true(a, "ownWork");
     if patch.is_empty() && snooze.is_none() && who.is_none() && !own_work {
-        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, model, effort, provider, teammate, browsers, snooze, skipDoneCheck, shapeCheck, ownWork, release, showOnBoard or tracking");
+        // A setting of older versions: a chat that still sends it is told, not refused.
+        if get(a, "shapeCheck").is_some() {
+            return Ok("Nothing changed: shapeCheck no longer exists, so it was ignored.".into());
+        }
+        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, model, effort, provider, teammate, browsers, snooze, skipDoneCheck, ownWork, release, showOnBoard or tracking");
     }
     // The board's own buttons for these have routes of their own. They go first: a start in the same call then runs
     // with them.

@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use super::plan::{children, family_sig, finished_line, kid_waits_on_user, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
+use super::plan::{children, family_sig, finished_line, kid_waits_on_user, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
 use super::rules::{MAX_LEVEL, Moved, groups_of, is_feature, link_problem, next_round_title, subtree_ids, would_loop, without_plan_link};
 use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
@@ -758,6 +758,57 @@ impl Families {
             eprintln!("[board] plan event for {slug}/{planner}: {e}");
         }
         self.advance_plans(slug);
+    }
+
+    /// A ticket's run ended: the plans move on. `advance_plans` skips a plan that is done, so a task that ran again after
+    /// its plan ended (set to Ready again, or woken by its follow-up) first opens that plan again: the pass then wakes
+    /// the main ticket with the result and closes the plan. Only for the ticket whose run ended: comparing the tasks of
+    /// every finished plan would wake old main tickets.
+    /// `fresh`: nothing its main ticket's AI did started this run, so it isn't one more round of the two waking each other
+    /// (`noProgress`).
+    pub fn advance_after_run(&self, slug: &str, id: &str, fresh: bool) {
+        self.reopen_for(slug, id, fresh);
+        self.advance_plans(slug);
+    }
+
+    /// Opens the finished plan `id` is a task of, when `id` has a result that plan hasn't seen.
+    fn reopen_for(&self, slug: &str, id: &str, fresh: bool) {
+        let Some(t) = self.get(slug, id).filter(|t| t.tool) else { return };
+        let (Some(sig), Some(parent)) = (result_sig(&t), t.parent_id.as_deref()) else { return };
+        let done = |p: &Tk| is_manager(p) && p.plan_state() == Some("done");
+        if self.is_running(slug, id) || !self.get(slug, parent).is_some_and(|p| done(&p)) {
+            return;
+        }
+        let list = self.list(slug);
+        // A main ticket in Done or Backlog stays quiet there, also for a task in one of its groups.
+        if main_of(&list, &t).is_none_or(|i| matches!(list.at(i).status.as_str(), "done" | "backlog")) {
+            return;
+        }
+        let mut kids = 0;
+        for k in list.direct_tasks(parent) {
+            // The user marked the plan done with work left: an open plan would start it.
+            if k.id != t.id && k.status == "backlog" && !waits_to_start(k) {
+                return;
+            }
+            kids += 1;
+        }
+        let r = self.change(slug, parent, |meta| {
+            let now = plan_in(meta);
+            let seen = now.as_ref().and_then(|p| p.get("seen")).and_then(|s| s.get(id)).and_then(Value::as_str);
+            if now.is_none() || seen == Some(sig.as_str()) || matches!(meta.get("status").and_then(Value::as_str), Some("done" | "backlog")) {
+                return Ok(None);
+            }
+            Ok(Self::ensured(now, kids).map(|mut p| {
+                if fresh {
+                    p.insert("noProgress".into(), json!(0));
+                    p.insert("progressSig".into(), Value::Null);
+                }
+                one("plan", Value::Object(p))
+            }))
+        });
+        if let Err(e) = r {
+            eprintln!("[board] plan of {slug}/{parent}: {e}");
+        }
     }
 
     /// `startPlan`: start or resume a manager's plan.

@@ -3,7 +3,6 @@ import type { HuddleLine } from "../../../features/board/cardState";
 import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
 import type { BigChange } from "../../../features/board/bigChange";
-import type { RunStepsSummary } from "../../../features/board/runSteps";
 import type { TicketKind } from "../../../features/family/family";
 import type { PrAutoFix, PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { Desk } from "./desk";
@@ -336,8 +335,6 @@ export interface Ticket {
   changeSize?: { lines: number; files: number; at: string } | null;
   /** Set while `changeSize.lines` is past the board's `reviewLimit` and the ticket isn't Done. */
   bigChange?: BigChange | null;
-  /** What the newest run that used a tool did (counts; GET .../run-steps has the lists). */
-  runSteps?: RunStepsSummary | null;
   /** A plan child waiting on the user (questions, a proposal to apply, in Planning); the plan won't start it. */
   userWait?: string | null;
   /** Set once this ticket's plan was started: the board runs its children unattended. */
@@ -390,12 +387,6 @@ export interface Ticket {
   sendCards?: SendCard[];
   /** Made from a link alone (or, with `picture`, from a picture without a title): its address, and the name the board or the teammate last gave the ticket. */
   fromLink?: { url: string; title: string; picture?: true; renamedAt?: string; said?: boolean; asked?: true } | null;
-  /** The shape check is on: runs show a rough version and wait for the user's look before the details (standalone tickets). */
-  shapeCheck?: boolean | null;
-  /** The last run's shape check, waiting for the user; null once a later run ends without one. */
-  shape?: ShapeCheck | null;
-  /** Every shape check, oldest first, the newest 10 (the chat shows each where it happened). */
-  shapeChecks?: ShapeCheck[];
   /** API-equivalent $ so far (In Progress and Review cards; null otherwise). */
   costUsd?: number | null;
   /** Plan % so far, where costUsd is set (5-hour and weekly, helpers included); null until the board worked it out. */
@@ -607,19 +598,6 @@ export interface TryIt {
   at: string;
   /** Empty: the run changed files but named nothing to try, a warning that it may not have done the task. */
   text: string;
-}
-
-/** A rough version's shape, shown for the user's look (contracts: ticket.schema.json shape). */
-export interface ShapeCheck {
-  at: string;
-  /** How the data is laid out and what to look at, from the run. */
-  note: string;
-  /** Image names in the ticket's outputs folder. */
-  screenshots: string[];
-  /** The files the change touches; `lines` null for a binary file or a folder without version history. */
-  files: { path: string; lines: number | null }[];
-  /** Files left out of `files` (more than 100). */
-  moreFiles?: number;
 }
 
 export interface DoneCheck {
