@@ -258,11 +258,23 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     const ok = await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${tool.id}` });
     expect(ok.status).toBe(200);
     expect(ok.data.message).toBe(`Merged 3 commits into the main ticket's copy (${m.branch}).`); // "again", "more" and the merge commit
-    // The user and the main ticket may (nothing new to merge by now).
+    // The user may (nothing new to merge by now).
     expect((await d.api("POST", P, {})).status).toBe(200);
-    expect((await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${main.id}` })).status).toBe(200);
+    // So may the main ticket while it works. Its plan is over by now or about to be, so a run of its own is held open.
+    await settled(d, SLUG, main.id);
+    const gate = s.gate("mainheld");
+    s.set("main", [{ waitFile: gate.file }]);
+    const before = s.runs("main").length;
+    try {
+      expect((await d.api("POST", `${T(SLUG)}/${main.id}/chat`, { text: "look again" })).status).toBe(202);
+      await until(() => s.runs("main").length > before, 30_000, "the main ticket's held run");
+      expect((await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${main.id}` })).status).toBe(200);
+    } finally {
+      gate.release();
+    }
+    await settled(d, SLUG, main.id);
     expect(meta(SLUG, tool.id).mergeFails).toBe(0);
-  }, 60_000);
+  }, 120_000);
 
   test("land with a remote: pushes the main copy and opens one pull request; a second land updates it", async () => {
     const m = await settled(d, SLUG, main.id);
