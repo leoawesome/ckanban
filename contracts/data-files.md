@@ -90,6 +90,7 @@ it listed).
     memory-backup/<time>-<id>/      CORE   (the files as they were before their lines moved into the shared memory)
     run-logs-compressed.jsonl       CACHE
     run-times.json                  CACHE  (how long the last runs and features took)
+    new-ticket-ids.json             STATE  (which new tickets the page made, by id)
     .key-backups/...                CORE   (secrets)
     tickets/<ticket id>/
       ticket.md                     CORE
@@ -173,6 +174,7 @@ profiles/<slug>/memory-backup/**
 profiles/<slug>/run-logs-compressed.jsonl
 profiles/<slug>/run-times.json
 profiles/<slug>/.key-backups/**
+profiles/<slug>/new-ticket-ids.json
 profiles/<slug>/tickets/<id>/ticket.md
 profiles/<slug>/tickets/<id>/comments.jsonl
 profiles/<slug>/tickets/<id>/activity.jsonl
@@ -344,7 +346,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, the root
 `huddle-notes/_all.md` and the board's `learned-rules.md` (exact Markdown layout).
 
-Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `sent-ids.json` (checked by `chat-sent-once.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
+Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `sent-ids.json` (checked by `chat-sent-once.test.ts`), `new-ticket-ids.json` (checked by `ticket-made-once.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
 `learned/changes.json`, `learned/opened.json`, `memory-facts.json` and `memory-backup/` (checked by `memory.test.ts`),
 `huddle-notes/set-aside/` (checked by the Rust test `team_memory.rs`: the lines come back with Undo),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
@@ -657,11 +659,19 @@ Fix it.
 ### `tickets/<id>/sent-ids.json`, `chats/<id>.sent-ids.json`
 
 `[{id, at, guestTurn?}]`, oldest first, compact: the `requestId` of each message the user's own page sent to this chat,
-written once the message was accepted (`rust/board/crates/runloop/src/runloop/sent_ids.rs`; atomic, one write at a
+written once the message was accepted (`rust/board/crates/data/src/tickets/sent_ids.rs`; atomic, one write at a
 time). `guestTurn` is the visit a message to a guest started. Ids and times only, never the words. Entries go after 7
 days and beyond the newest 200 (under 25 KB). Read when such a message comes, never for a list of tickets. A missing or
 damaged file holds no ids: messages go in as usual, the next one writes it anew, and only a Retry of a message from
 before could go in twice. A quick chat's file goes with the chat, a ticket's with its folder.
+
+### `new-ticket-ids.json` (in the board's folder)
+
+`[{id, at, ticket}]`, oldest first, compact: the `requestId` of each ticket made in the page's New ticket and the ticket it
+made, written once the ticket was saved (same code and limits as `sent-ids.json`: `tickets/sent_ids.rs`, atomic, one write
+at a time, 7 days, the newest 200). Never the words. Read when the page makes a ticket or asks about an id. A deleted or
+moved ticket's entry stays, so a repeat doesn't bring it back. Missing or damaged: tickets are made as usual, the next one
+writes it anew, and only a repeat from before could make a second one.
 
 ### `tickets/<id>/simplified.json`
 
@@ -970,7 +980,7 @@ These files are local to one OS user. There is no new login, connection or exter
 | `huddle-notes/set-aside/<YYYY-MM-DD>-<id>/` | What a deleted teammate had learned: `about.json` `{name, level, board, at}`, `general.md` and `board-<slug>.md` (its files as they were). Removed 30 days after `at` by the daily clean-up | `Team::set_aside_memory` (atomic) | not read by runs |
 | `teammates-deleted/<id>.json` | JSON object, pretty +nl: one deletion of a teammate, with every value before and after: `{id, at, state, name, label, level, board, desks, schedules, plan, applied, started}`. Written before anything changes (`state: "doing"`), `"done"` after the last change, `"undoing"` while it is taken back, gone after that. `plan.memory` names its folder in `huddle-notes/set-aside/`. Removed 30 days after `at`. Undoing an earlier deletion puts its seats into the `plan.squads` of later ones too, and takes out of their `plan.picks` and `schedules` what they had handed on from it. An older version of the board ignores it. Schema: `schemas/teammate-deleted.schema.json` | `Teammates` (`rust/board/src/teammates/delete.rs`; atomic) | at start (finishes what a stop cut off), on Undo, by the daily clean-up |
 | `profiles/<slug>/memory-backup/<time>-<id>/`, `memory-backup/<time>/` | The first: `learned-rules.md` (when there was one) and `_all.md` as they were before the move; a folder with `_all.md` is a whole backup. The second: the files of one teammate's lines, under the path they had in the data folder. Never removed by the board | `team/memory.rs` `move_shared`, `move_own` | never read again |
-| `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; the rules every teammate on this board gets in full. A line's comment says where it came from: `by you` (written on the page), `from @chat` (a teammate saved it because the user said so) or `from @<who>`, or `older line` when nobody noted it; then, when known, `, <date>`, `, huddle h_abc`, `, ticket t_abc`; it may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). A rule is at most 200 characters (a longer one from an older version stays whole until it is edited or cleaned up); a longer one is refused, never cut. The date is when the lesson was saved or last confirmed (a correction that repeats it changes the date, never the words), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; over it the oldest one becomes a fact), except that an unattended tool ticket and a meeting seat skip the `for runs with you` ones. Deleted when empty | `team/memory.rs` `change` (atomic) | every read |
+| `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; the rules every teammate on this board gets in full. A line's comment says where it came from: `by you` (written on the page), `from @chat` (a teammate saved it because the user said so) or `from @<who>`, or `older line` when nobody noted it; then, when known, `, <date>`, `, huddle h_abc`, `, ticket t_abc`; it may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). A rule is at most 200 characters (a longer one from an older version stays whole until it is edited or cleaned up); a longer one is refused, never cut. The date is the day, where the board runs, when the lesson was saved or last confirmed (a correction that repeats it changes the date, never the words), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; over it the oldest one becomes a fact), except that an unattended tool ticket and a meeting seat skip the `for runs with you` ones. Deleted when empty | `team/memory.rs` `change` (atomic) | every read |
 | `memory-facts.json`, `profiles/<slug>/memory-facts.json` | JSON object, pretty +nl: `{version: 1, facts: [{id, topic, title, text, by, date?, huddle?, ticket?, older?}]}`, newest first: what is true about all boards, or about this one. `id` is `f_...`; `by`, `date`, `huddle` and `ticket` as a rule's comment. Unknown fields are kept. Runs get the titles only. A file that can't be read is an error, so nothing writes over it | `team/memory.rs` `change` (atomic) | every read |
 | `learned/pile.json` | JSON object, pretty +nl: `Pile` `{ candidates, scanned, since?, tidyAt?, sortTriedAt?, seen?, cleaned?, retry? }` (`learn.ts`); `scanned` gets a ticket's messages only once the learning call answered, in the same write as what it learned; a ticket whose call failed waits in `retry` (`{"<slug>/<id>": {tries, at, keys}}`, longest waiting first) for the hourly job, at most 3 a round and 5 tries, where a usage limit, a passing network or service error or nobody to do the job is no try; a helper's lessons (huddle status done) are added as `watching` candidates even when the side call that sorts them fails. A board lesson's candidate may also have `repeats` (why it was dropped instead of saved: it only repeats what every run reads anyway) and `sharpenedAt` (older versions), and `saveFailed` (`{tries, at}`) while it is ready but couldn't be saved; the hourly job also saves at most 3 ready `watching` board lessons a round (a stop or a failed save left them), each up to 5 tries, and first looks in `learned/changes.json` whether one was saved already; `cleaned` has the last clean-up of each board's memory, and of the one for all boards under `*`: `{at, state}`, where `state` tells whether anything changed since; a correction that matches a saved rule is added to that rule's `saved` candidate, made for it when there is none | `Learner` (atomic) | every read |
 | `learned/changes.json` | JSON array, pretty +nl, of the last 500 changes of any memory, oldest first: `{id, at, kind, slug, text, old, where?, why?, by?, ticket?, sources?, moved?, edits, undoneAt?}` (`slug` null: all boards; the kinds are in `contracts/api.md`, "Changes and the clean-up"). `edits` says what each file was and became, for Undo: a rules file whole (`role: "rules"`), a facts file as the facts that changed (`role: "facts"`, no `file`: a version from before facts would take it for a rules file). Files that gain a line are written first, so a stop leaves a moved line in both places. A log that isn't a list is put aside as `learned/changes.unreadable-<time>-<id>.json` before a new one is started, and one that can't be opened refuses the change. A change is written here **before** its files, so a stop in between leaves an entry whose Undo finds nothing to do, never a change nobody can take back | `team/memory.rs` `log` (atomic) | every read |

@@ -1,9 +1,11 @@
 // A share waiting at /?share=<id>: New ticket opens filled in and says so, and nothing is created by itself.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { uploadOnFetch } from "../lib/uploadOnFetch";
 import { until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
+uploadOnFetch();
 afterAll(() => GlobalRegistrator.unregister());
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));

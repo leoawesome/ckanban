@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ClaudeAccount } from "../../lib/api/types/claudeSignin";
-import { accountTag, accountUsage, isFull, nameInText } from "./claudeAccountsText";
+import { accountTag, accountUsage, cantSwitch, isFull, nameInText } from "./claudeAccountsText";
 
 const now = Date.parse("2026-12-24T15:00:00");
 const at = (h: number) => new Date(now + h * 3600_000).toISOString();
@@ -25,4 +25,15 @@ test("the mark: Full first, then In use, nothing for a signed-out one", () => {
   expect(accountTag(account({ signedIn: false }), now)).toBeNull();
   expect(isFull(account({ fullUntil: at(-1) }), now)).toBe(false);
   expect(nameInText("Second account")).toBe("second account");
+});
+
+test("says when the switch can't do its work: on, and fewer than two accounts signed in", () => {
+  const list = (auto: boolean, ...signedIn: (boolean | null)[]) =>
+    ({ auto, accounts: signedIn.map((s, i) => account({ id: String(i), name: ["Main account", "Second account", "Third account"][i], signedIn: s })) });
+  expect(cantSwitch(list(true, true, false))).toEqual({ row: "Second account signed out", help: "Can't switch now: only one account is signed in." });
+  expect(cantSwitch(list(true, false, true))?.row).toBe("Main account signed out");
+  expect(cantSwitch(list(true, false, false))).toEqual({ row: "2 accounts signed out", help: "Can't switch now: no account is signed in." });
+  expect(cantSwitch(list(true, true, false, false))?.row).toBe("2 accounts signed out");
+  // Two can take turns, the switch is off, a sign-in isn't known yet, or there is only one account.
+  for (const l of [list(true, true, true), list(true, true, true, false), list(false, true, false), list(true, true, null), list(true, null, false), list(true, false)]) expect(cantSwitch(l)).toBeNull();
 });

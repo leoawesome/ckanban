@@ -7,6 +7,16 @@ type Finish = (token: string, replacement: string, error?: string) => void;
 export const composers = new Map<string, Finish>();
 export const pendingUploads = new Map<string, Map<string, AbortController>>();
 
+/** Files that didn't get up, by draft, until the user has seen it: "Not added: a.jpg: too large", or another failure's own words. */
+export const droppedFiles = new Map<string, string[]>();
+export const NOT_ADDED = "Not added: ";
+
+/** All of them in one line, each named. */
+export function failureText(failures: string[]) {
+  const files = failures.filter((f) => f.startsWith(NOT_ADDED)).map((f) => f.slice(NOT_ADDED.length));
+  return [...failures.filter((f) => !f.startsWith(NOT_ADDED)), ...(files.length ? [NOT_ADDED + files.join("; ")] : [])].join(" ");
+}
+
 export function startUpload(key: string, token: string, abort: AbortController) {
   const requests = pendingUploads.get(key) ?? new Map<string, AbortController>();
   requests.set(token, abort);
@@ -43,6 +53,7 @@ export function finishUpload(key: string, token: string, replacement: string, er
   const requests = pendingUploads.get(key);
   if (!requests?.delete(token)) return;
   if (!requests.size) pendingUploads.delete(key);
+  if (error) droppedFiles.set(key, [...(droppedFiles.get(key) ?? []), error]);
   const finish = composers.get(key);
   if (finish) return finish(token, replacement, error);
 

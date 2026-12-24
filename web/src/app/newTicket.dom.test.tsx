@@ -1,8 +1,10 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { uploadOnFetch } from "../lib/uploadOnFetch";
 import { until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
+uploadOnFetch();
 afterAll(() => GlobalRegistrator.unregister());
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
@@ -91,6 +93,7 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
     save().click();
     await wait(() => posts.length === (pending ? 2 : 1));
     for (const post of posts) expect(post.input).toEqual({
+      requestId: (posts[0].input as { requestId: string }).requestId,
       teammate: "a".repeat(32), title: "First", body: "Before\n" + photos.slice(pending ? 1 : 0).map(url => `![image](${url})`).join("\n") + "\nAfter\n[plan.txt](" + attachment + ")", status: "backlog", mode: "auto",
     });
     posts.at(-1)!.reply(Response.json({ ...ticket, id: "t_new", title: "First" }));

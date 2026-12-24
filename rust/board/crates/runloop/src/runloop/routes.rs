@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::board::{RunError, RunLoop, ts};
 use super::followups::FollowSet;
-use super::sent_ids::{self, Sent};
+use crate::tickets::sent_ids::{self, Sent};
 use super::types::ChatOptions;
 use crate::tickets::rights::{Who, split_run};
 use crate::tickets::routes::{Reply, Req, Writes, body_obj};
@@ -450,7 +450,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         && let Some((pick, revision)) = runs.guest_pick(slug, &target, &text, mentions).map_err(err)?
     {
         let turn = runs.ask_guest(slug, id, &text, pick, revision).map_err(err)?;
-        sent.accepted(Some(&turn));
+        sent.accepted(Some(("guestTurn", &turn)));
         runs.note_user_typed();
         let now = runs.tickets.get(slug, id).unwrap_or(target);
         let mut v = w.view_pub(slug, &now);

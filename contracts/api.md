@@ -96,6 +96,7 @@ masked (`***`) before `gh issue create` or the fallback link. Other ticket.md fi
 | `x-ckanban-quick-chat` (`QUICK_CHAT_HEADER`) | `<board>/<chat id>` | Sent by tools inside a quick chat run. Proven by its live pass, like a run. |
 | `tailscale-user-login` | Tailscale login | Remote listener only: must match the allowed login. |
 | `x-file-name` | percent-encoded file name | Attachment upload: the original file name. |
+| `x-upload-id` | 8 to 64 letters, digits or `-` | Attachment upload, optional: names this try, so `GET /api/attachments/<id>/arrived` can say how much of it is here. Any other value is ignored. |
 | `origin` | page origin | Needed by user-only actions and the WebSocket (see below). |
 | `x-ckanban-listener` (response) | `remote` | Set on every response of the remote listener. |
 
@@ -204,7 +205,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
 `learned.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
-`chat.draft`, `chat.activity`, `context.updated`, `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone), `disk.freeup` (`{status}`: Free up space moved on, the same object
+`chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `update.updated` (the fields of
 `UpdateInstall`, flat like `restart.updated`: sent on each change of Update now), `ai-tools.updated` (`{tools}`: the list of
@@ -377,6 +378,25 @@ chat, page by page back to that time (`findSent.ts`, at most 10 pages). Found: t
 earlier and was removed since.", and Send again sends the words with a new id. Still at work or the look-up failed: the box
 stays as it was. Not to be settled, or 7 days after the first try: "Delivery unknown. Check chat history before retrying."
 
+### New tickets made once
+
+New ticket gives each ticket an id (`requestId`, a UUID) and repeats it when it tries again after an answer that never came
+(contract test `test/contract/ticket-made-once.test.ts`). On `POST /tickets` an id that made a ticket before makes none:
+200 with that ticket as it is, whatever the repeated body says, and the mark `sentBefore` (ISO time it was made). When that
+ticket is no longer on this board (deleted, or moved to another one) the answer is 410 with the reason, and none is made.
+Two requests with one id at the same time: the second waits for the first, at most 30 s, then 503. An id counts only once
+its ticket was saved, so a refused ticket's id stays free. Kept 7 days, at most 200 a board, across restarts
+(`new-ticket-ids.json` in `data-files.md`). Only for the user's own page (`x-ckanban-source: ui`, no run, huddle or remote
+agent): anyone else's `requestId` is ignored, so an older page and AIs make tickets as before.
+
+`GET /api/profiles/:slug/new-tickets/:requestId`: 200 `{made: false}` or `{made: true, ticket}` (its id, null when it is no
+longer on this board); waits like a repeat while the ticket is being saved; 400 for anything but a UUID, 404 for an unknown
+board. A server from before this answers 404 to all of it: the page then keeps what it has and asks again after the live
+connection came back.
+
+The page keeps the form in localStorage (`ckanban.newTicket.<slug>|<id>`, 7 days from the first try) from just before the
+request until a clear answer, and gives up on a save after 30 s (`web/src/features/board/unsentTicket.ts`).
+
 ### Activity for the menu bar
 
 `GET /api/activity` (contract test `test/contract/activity.test.ts`) answers from memory and the Inbox's own rows,
@@ -404,6 +424,7 @@ Handled before the JSON content-type rule.
 | POST | `/api/attachments` | raw bytes; `content-type` an image type from `IMAGE_TYPES` or `application/octet-stream`; header `x-file-name` | 201 `{url: "/api/attachments/<name>", path}` | 415 other type; `AttachmentError` status (size etc.) |
 | GET | `/api/attachments/:name` | query `download` (present), `name` (shown file name) | 200 file bytes with its type, `nosniff`, `content-security-policy: sandbox`, `cache-control: private, max-age=31536000, immutable`; `content-disposition` attachment for downloads and Office files, inline when only `name` is given | 404 not found |
 | GET | `/api/attachments/:name/info` | | 200 `{size}` | 404 |
+| GET | `/api/attachments/:uploadId/arrived` | the `x-upload-id` of an upload | 200 `{bytes}`: how many bytes of it have reached the board, `null` when no such upload is open (never seen, saved, or broken off). The page goes by this and by the `upload.arrived` event before it gives up a try that looks still: a browser counts bytes as sent once they are in its own send buffer | |
 | GET | `/api/screenshot` | | 200 `{available}`: true only on a Mac, on the board's own port, from a loopback caller with no forwarding header (`x-forwarded-for`, `forwarded`, `x-real-ip`, `cf-connecting-ip`, `tailscale-user-login`) | |
 | POST | `/api/screenshot` | no body; same caller rule as `available` | 201 `{url: "/api/attachments/<name>.png"}` after the user drags a region (`screencapture -i -x`); 200 `{cancelled: true}` after Esc, a click without a drag, or 5 minutes open | 403 `{error}` not this Mac (phone access, Cloudflare, forwarded) or not a Mac, before any capture starts; 409 `{error}` another capture is open; 500 `{error}` `screencapture` failed (Screen Recording not allowed) |
 

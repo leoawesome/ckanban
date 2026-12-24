@@ -502,7 +502,7 @@ test("a lost create reply retains the draft and waits for an explicit retry", as
   type("#new-ticket-note", "Details");
   await click(".new-ticket-actions .ghost");
   expect(submit).toHaveBeenCalledTimes(1);
-  expect(find(".form-error").textContent).toContain("Check the board");
+  expect(find(".form-error").textContent).toBe("This may not have been saved. Try again is safe: it won't be made twice.");
   const note = find<HTMLTextAreaElement>("#new-ticket-note");
   expect(document.activeElement === note).toBe(true);
   expect(note.readOnly).toBe(false);

@@ -3,6 +3,7 @@
 import { api, type DroppedPushDevice, type PushDevice } from "../../lib/api";
 import { openFromNotification } from "../chat/msgNav";
 import { hashMoved } from "./helper";
+import { afterBackSteps } from "../../app/backEntry";
 
 /** ok: can turn on; insecure: not https/localhost; ios-browser: iPhone/iPad Safari tab (needs Home Screen first). */
 export type PushSupport = "ok" | "insecure" | "ios-browser" | "unsupported";
@@ -12,6 +13,8 @@ export const PUSH_HINT_KEY = "ckanban.pushHintDone";
 /** Fired on window when this device turned notifications on or off. */
 export const PUSH_CHANGED = "ckanban-push-changed";
 const CHANGED = PUSH_CHANGED;
+/** Fired on window as a tapped notification is about to open its page: New ticket closes and keeps its words. */
+export const ALERT_OPENS = "ckanban-alert-opens";
 
 export function isIOS(): boolean {
   return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -147,10 +150,15 @@ export function startPushClient(): () => void {
   }).catch(() => {});
   const onMessage = (e: MessageEvent) => {
     if (e.data?.type !== "open" || typeof e.data.hash !== "string" || !e.data.hash) return;
-    // A message opens over the page the user is on (marked, so its Back returns there); other pages just open.
-    const from = location.href;
-    if (openFromNotification(history, e.data.hash, location.hash)) hashMoved(from);
-    else window.location.hash = e.data.hash;
+    const hash: string = e.data.hash;
+    window.dispatchEvent(new Event(ALERT_OPENS));
+    // On a phone a form that closed for it first goes back over its own history entry.
+    afterBackSteps(() => {
+      // A message opens over the page the user is on (marked, so its Back returns there); other pages just open.
+      const from = location.href;
+      if (openFromNotification(history, hash, location.hash)) hashMoved(from);
+      else window.location.hash = hash;
+    });
   };
   // Signing up again fires CHANGED, which refreshes the endpoint.
   void reconnect().catch(() => {}).finally(refresh);

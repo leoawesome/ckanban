@@ -209,6 +209,36 @@ test("created tickets page through older runs and open the selected ticket", asy
   }
 });
 
+test("an open item's name is on the page on a computer, and only in the bar on a phone", async () => {
+  const { RoutineDetail, RoutinePage } = await import("./RoutinePage");
+  const { PHONE_QUERY } = await import("../../hooks/usePhone");
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ total: 0, tickets: [] })) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const seen: [boolean, (string | null | undefined)[]][] = [];
+  try {
+    for (const width of [1280, 390]) {
+      (window as any).happyDOM.setViewport({ width });
+      const phone = window.matchMedia(PHONE_QUERY).matches;
+      const root = createRoot(host);
+      const detail = createElement(RoutineDetail, { slug: "pine", board: { slug: "pine", name: "Pine" }, kind: "schedule", id: "s", name: "Digest", status: "Active", on: true,
+        subtitle: "Daily at 09:00", actions: null, last: "", next: "", setup: null, history: null, refresh: 1, onOpenTicket() {} });
+      await act(async () => root.render(createElement(RoutinePage, { title: "Schedules", item: "Digest", action: null, list: null, back: phone ? () => {} : undefined, children: detail })));
+      const h2 = host.querySelector(".routine-inner h2")!;
+      seen.push([phone, [host.querySelector(".routine-item-name")?.textContent, h2.textContent, h2.className, host.querySelector(".routine-pill")?.parentElement?.className]]);
+      await act(async () => root.unmount());
+    }
+  } finally {
+    (window as any).happyDOM.setViewport({ width: 1024 });
+    host.remove();
+    globalThis.fetch = original;
+  }
+  expect(seen).toEqual([
+    [false, [undefined, "Digest", "", "routine-line"]],
+    [true, ["Digest", "Digest", "sr-only", "muted routine-sub"]],
+  ]);
+});
+
 test("Setup shows the instructions formatted, keeps placeholders as typed, and repeats neither name nor state", async () => {
   const { TicketLinkContext } = await import("../../lib/ticketLinkContext");
   const host = document.body.appendChild(document.createElement("div"));

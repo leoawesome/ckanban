@@ -485,7 +485,7 @@ impl QuickChats {
     pub fn activity_path(&self, slug: &str, id: &str) -> PathBuf {
         self.chats_dir(slug).join(format!("{id}.activity.jsonl"))
     }
-    /// The messages of the user's page that went in (`runloop::sent_ids`).
+    /// The messages of the user's page that went in (`tickets::sent_ids`).
     pub fn sent_ids_path(&self, slug: &str, id: &str) -> PathBuf {
         self.chats_dir(slug).join(format!("{id}.sent-ids.json"))
     }

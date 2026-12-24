@@ -25,7 +25,9 @@ export interface Shared extends SharedFiles { title: string; text: string; url: 
  * A ticket being written; `outside`: it was itself filled in by a share, so it keeps saying so. `form` is the window it
  * was typed in. `left` (its page is gone), `tab` and `app` say who may offer it again: see keptDraft.
  */
-export type Draft = TicketFields & { profile: string; files: string; outside: boolean; at: number; form: string; tab: string | null; app: boolean; left: boolean };
+export type Draft = TicketFields & { profile: string; files: string; outside: boolean; at: number; form: string; tab: string | null; app: boolean; left: boolean; lost?: Lost };
+/** Uploads that were cut off with the page. */
+export interface Lost { photos: number; files: number }
 
 const old = (id: string) => !(Math.abs(Date.now() - parseInt(id, 10)) < KEEP_MS);
 
@@ -81,7 +83,7 @@ const drafts = stored(() => localStorage);
 const session = stored(() => sessionStorage);
 const newId = () => Math.random().toString(36).slice(2);
 /** This tab, also after a reload. */
-function tabId(): string | null {
+export function tabId(): string | null {
   if (!session.get(TAB)) session.set(TAB, newId());
   return session.get(TAB);
 }
@@ -100,6 +102,22 @@ function allDrafts(): Record<string, Draft> {
 }
 const setDrafts = (all: Record<string, Draft>) => drafts.set(DRAFT, Object.keys(all).length ? JSON.stringify(all) : null);
 
+/** The text to keep: an upload cut off with the page is gone, so its line is left out and counted (`before`: those
+ *  already missing when the form opened). */
+export function cleanDraft(d: { body: string; files: string }, before?: Lost): { body: string; files: string; lost?: Lost } {
+  const tokens = uploadTokens(d.body + d.files);
+  const clean = (t: string) => tokens.reduce((v, token) => v.replace(token, ""), t);
+  const photos = (before?.photos ?? 0) + tokens.filter((t) => t.startsWith("!")).length;
+  const files = (before?.files ?? 0) + tokens.filter((t) => !t.startsWith("!")).length;
+  return { body: clean(d.body), files: clean(d.files), ...(photos + files ? { lost: { photos, files } } : {}) };
+}
+
+/** "1 photo didn't get up. Add it again." */
+export function lostWords({ photos, files }: Lost): string {
+  const some = (n: number, what: string) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);
+  return `${[...some(photos, "photo"), ...some(files, "file")].join(" and ")} didn't get up. Add ${photos + files > 1 ? "them" : "it"} again.`;
+}
+
 /** Deletes a window's draft; another window's on the same board stays. */
 function dropDraft({ profile, form }: Pick<Draft, "profile" | "form">) {
   const { [profile]: d, ...others } = allDrafts();
@@ -112,9 +130,9 @@ export const sweepDrafts = () => setDrafts(allDrafts());
 /**
  * While New ticket is open: keeps what is typed there each time the page goes out of sight, as it does when the user goes
  * to another app to share something, or reloads. Back in sight or closed, the form itself has it. `read` gives null while
- * the ticket is being saved, so a saved one can't come back. `from`: the draft this form opened with, taken over here.
+ * the ticket is being saved or its save got no answer (unsentTicket.ts has it then), so a saved one can't come back. `from`: the draft this form opened with, taken over here. Returns what to call as the form closes: `stay` keeps the words, as when its page goes.
  */
-export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" | "files" | "outside"> | null, from?: Draft | null) {
+export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" | "files" | "outside" | "lost"> | null, from?: Draft | null) {
   if (from) dropDraft(from);
   const form = newId();
   let profile = "";
@@ -123,11 +141,9 @@ export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" |
   const hide = () => {
     const d = read();
     if (!d) return;
-    // An upload cut off with the page is gone: leave its line out.
-    const clean = (t: string) => uploadTokens(t).reduce((v, token) => v.replace(token, ""), t);
-    const draft: Draft = { ...d, body: clean(d.body), files: clean(d.files), at: Date.now(), form, tab: tabId(), app: isStandalone(), left };
+    const draft: Draft = { ...d, ...cleanDraft(d, d.lost), at: Date.now(), form, tab: tabId(), app: isStandalone(), left };
     profile = d.profile;
-    if (draft.title.trim() || draft.body.trim() || draft.files.trim()) setDrafts({ ...allDrafts(), [profile]: draft });
+    if (draft.title.trim() || draft.body.trim() || draft.files.trim() || draft.lost) setDrafts({ ...allDrafts(), [profile]: draft });
   };
   const drop = () => dropDraft({ profile, form });
   const seen = () => (document.visibilityState === "hidden" ? hide() : drop());
@@ -136,11 +152,15 @@ export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" |
   document.addEventListener("visibilitychange", seen);
   window.addEventListener("pagehide", leave);
   window.addEventListener("pageshow", back);
-  return () => {
+  let closed = false;
+  return (stay = false) => {
+    if (closed) return;
+    closed = true;
     document.removeEventListener("visibilitychange", seen);
     window.removeEventListener("pagehide", leave);
     window.removeEventListener("pageshow", back);
-    drop();
+    if (stay) leave();
+    else drop();
   };
 }
 

@@ -158,6 +158,34 @@ fn a_run_gets_the_rules_in_full_and_only_the_titles_of_the_facts() {
     assert!(got.contains("- Line 5\n") && got.contains("- Line 34\n") && !got.contains("- Line 35") && !got.contains("- Line 4\n"), "{got}");
 }
 
+/// The time zone counts for the whole process, so the line is saved in a process of its own. Its zone is 23:59 ahead of
+/// UTC: there the local day differs from the UTC one at any hour this runs (but for one minute).
+#[test]
+fn a_saved_line_gets_the_day_where_the_board_runs() {
+    if std::env::var_os("CKANBAN_TEST_LOCAL_DAY").is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "team_memory::a_saved_line_gets_the_day_where_the_board_runs", "--nocapture"])
+            .env("CKANBAN_TEST_LOCAL_DAY", "1")
+            .env("TZ", "<+2359>-23:59")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let ahead = || ckanban_core::time::iso(ckanban_core::time::now_ms() + ((23 * 60 + 59) * 60_000) as f64)[..10].to_string();
+    let w = world(&["b"]);
+    let before = ahead();
+    let rule = w.call("POST", "", json!({ "kind": "rule", "text": "Say the price first.", "scope": "board" }));
+    let fact = w.call("POST", "", fact("", "Shop", "Opening hours", "Nine to five."));
+    let days = [before, ahead()];
+    for (status, v) in [rule, fact] {
+        assert_eq!(status, 201, "{v}");
+        let day = v["date"].as_str().unwrap_or_default();
+        assert!(days.iter().any(|d| d == day), "saved as {day}, the local day is {}", days[0]);
+    }
+}
+
 #[test]
 fn a_run_s_memory_is_the_one_of_who_sits_there_else_of_its_ai() {
     assert_eq!(memory::whose(Some("designer"), "codex"), "designer");

@@ -300,8 +300,9 @@ impl Learner {
         json!({ "id": (self.o.new_id)(), "at": iso(self.now()), "kind": kind, "text": text, "old": old })
     }
 
+    /// The day, where the board runs (not in UTC): a line's date.
     fn today(&self) -> String {
-        iso(self.now())[..10].to_string()
+        ckanban_core::time::day_key(self.now())
     }
 
     fn emit(&self, slug: Option<&str>) {
@@ -1539,6 +1540,28 @@ mod tests {
     use crate::api::StandIn;
 
     pub(super) const SLUG: &str = "bb";
+
+    /// 23:30 UTC on the 24th is the morning of the 25th in Tokyo: a lesson learned there then is from the 25th. In a
+    /// process of its own, since the time zone counts for the whole process.
+    #[test]
+    fn a_learned_line_gets_the_day_where_the_board_runs() {
+        if std::env::var_os("CKANBAN_TEST_LOCAL_DAY").is_none() {
+            let test = format!("{}::a_learned_line_gets_the_day_where_the_board_runs", module_path!().split_once("::").unwrap().1);
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test, "--nocapture"])
+                .env("CKANBAN_TEST_LOCAL_DAY", "1")
+                .env("TZ", "Asia/Tokyo")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let w = World::new("", json!({}));
+        *w.now.lock() = ms("2026-12-24T23:30:00.000Z");
+        assert_eq!(w.learner.today(), "2026-12-25");
+    }
+
     pub(super) const JOB_RULE: &str = "When a background job runs, say when it starts and what it checks, then report when it finishes. Do not wait for the user to ask.";
 
     /// Sessions whose entries a test changes between scans.

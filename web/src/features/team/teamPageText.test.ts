@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { UsageResult } from "../usage/usage";
 import {
-  cardNow, cardTag, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState, runsOnText,
+  cardNow, cardTag, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobNote, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState, runsOnText,
   startTakers, stepsDone, stepText, teamOrder, whereWords, type MateFacts, type PlaceFacts,
 } from "./teamPageText";
 
@@ -29,6 +29,24 @@ describe("a card", () => {
     expect(cardNow(mate("a", { jobs: [{ id: "s", kind: "schedule" }] }), null, clock, NOW)).toBe("Runs 1 schedule");
     expect(cardNow(mate("a"), null, clock, NOW)).toBe("Nothing right now");
     expect(cardNow(mate("a", { canWork: false, restsTill: "2026-12-17T16:00:00Z", counts: at({ desks: 1 }) }), [on("Fix login")], clock, NOW)).toContain("16:00");
+  });
+  test("a paused schedule doesn't count as running", () => {
+    const paused = { id: "s1", kind: "schedule", title: "Plan posts", enabled: false }, on1 = { ...paused, id: "s2", enabled: true };
+    const all = mate("a", { jobs: [paused, { ...paused, id: "s3" }] });
+    expect(cardTag(all)).toBe("Free");
+    expect(cardNow(all, null, clock, NOW)).toBe("Nothing right now");
+    expect(whereWords(all, clock, NOW).where).toBeUndefined();
+    expect(nowhereText(all, clock, NOW)).toContain("Free.");
+    const some = mate("a", { jobs: [paused, on1, { id: "small", kind: "small", title: "Small jobs" }] });
+    expect(cardTag(some)).toBe("2 jobs");
+    expect(cardNow(some, null, clock, NOW)).toBe("Small jobs, and 1 schedule");
+    expect(whereWords(some, clock, NOW).where).toBe("2 jobs");
+    expect(nowhereText(some, clock, NOW)).toBe("On no desk. Its jobs run by themselves.");
+  });
+  test("a paused job says so before what it is", () => {
+    expect(jobNote({ note: "Every Monday at 10:00", off: null, enabled: false })).toBe("Paused · Every Monday at 10:00");
+    expect(jobNote({ note: "Every Monday at 10:00", off: null, enabled: true })).toBe("Every Monday at 10:00");
+    expect(jobNote({ note: "x", off: "Can't do this job" })).toBe("Can't do this job");
   });
   test("what it runs on", () => {
     expect(runsOnText({ aiName: "Codex", model: null, modelLabel: null, effort: null })).toBe("Codex default");

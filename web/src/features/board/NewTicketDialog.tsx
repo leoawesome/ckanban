@@ -1,5 +1,6 @@
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type Profile, type Status, type TicketMode } from "../../lib/api";
 import { claudeDefaultEffort, type ProviderId } from "../../lib/models";
 import { aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
@@ -13,7 +14,11 @@ import { boardStarter, startLabel, startsFirst, readsThen } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { useImagePaste } from "../../lib/imagePaste";
-import { keepDraft, keptDraft, type SharedFiles } from "./shareIn";
+import { keepDraft, keptDraft, lostWords, type Lost, type SharedFiles } from "./shareIn";
+import { AlreadyMade, ALREADY, dropUnsent, expired, followUnsent, GONE, here, putUnsent, SAFE, TOO_OLD, wordsOf, type TicketForm, type Unsent } from "./unsentTicket";
+import type { Reopened } from "./useUnsentTicket";
+import { ALERT_OPENS } from "../helper/push";
+import { refused } from "../../lib/refused";
 import { useSettled } from "./useShareIn";
 import { linkBody, linkOnly, picturesOnly, ticketBody, ownWords } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
@@ -30,8 +35,10 @@ function effortLabel(value: string) {
   return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMate, onSetup, onClose, onCreate }: {
-  initial?: { title: string; body: string; teammate?: string; files?: string };
+export function NewTicketDialog({ initial, reopened, shared, slug, profile, mates, onAddMate, onSetup, onClose, onOpenTicket, onCreate }: {
+  initial?: { title: string; body: string; teammate?: string; files?: string; lost?: Lost };
+  /** A save of this form that got no answer (useUnsentTicket.ts): it opens as it was. */
+  reopened?: Reopened;
   /** Filled in from another app's Share (shareIn.ts): what to attach, and the form says where it came from. */
   shared?: SharedFiles;
   slug: string;
@@ -45,12 +52,18 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
   /** Nobody has been picked yet: setup's first teammate, over this form. */
   onSetup: () => void;
   onClose: () => void;
-  onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string; fromLink?: string; fromPicture?: true }, signal: AbortSignal) => Promise<void>;
+  /** The ticket an earlier try had made, after this form closed. */
+  onOpenTicket?: (id: string) => void;
+  /** `requestId`: this ticket's id for every try. `changed`: an earlier try may have gone in with other words; if it
+   *  did, throw AlreadyMade. */
+  onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string; fromLink?: string; fromPicture?: true }, signal: AbortSignal, once: { requestId: string; changed: boolean }) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<TicketMode>("interview");
+  const back = reopened?.unsent.form;
+  const [mode, setMode] = useState<TicketMode>(back?.mode ?? "interview");
   // What a New ticket on this board was cut off with (a reload), unless this one comes filled in.
-  const [kept, setKept] = useState(() => (initial || shared ? null : keptDraft(slug)));
-  const start = initial ?? kept;
+  const [kept, setKept] = useState(() => (initial || back || shared ? null : keptDraft(slug)));
+  const start = back ?? initial ?? kept;
+  const [lost, setLost] = useState(reopened?.unsent.lost ?? initial?.lost ?? kept?.lost);
   const [subject, setSubject] = useState(start?.title ?? "");
   const titleRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -64,19 +77,55 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
     added.current = true;
     if (shared.pictures.length || shared.left.length) images.pick(noteRef.current, shared.pictures, shared.left);
   }, []);
-  const outside = !!shared || !!kept?.outside;
+  // They are being added again.
+  useEffect(() => { if (images.uploading) setLost(undefined); }, [images.uploading]);
+  const outside = !!shared || !!kept?.outside || !!back?.outside;
   const settled = useSettled(outside);
-  const { busy, error, save, clearError } = useDraftSave(noteRef, "The ticket may exist. Check the board before trying again.");
+  const { busy, error, save, clearError } = useDraftSave(noteRef, SAFE,
+    { safe: true, was: !reopened ? "" : reopened.made === undefined ? SAFE : reopened.made ? ALREADY : GONE });
+  // Saved without an answer so far; every try has its id. Once the board said it made a ticket of it, that id is used up.
+  const unsent = useRef<Unsent | null>(reopened && reopened.made === undefined ? reopened.unsent : null);
+  const [made, setMade] = useState(reopened?.made ?? null);
+  const settleUnsent = () => {
+    if (unsent.current) dropUnsent(unsent.current);
+    unsent.current = null;
+  };
   // Sharing from another app opens the board anew, in place of this window, and a reload ends it: what is typed here is
   // offered back then.
   const typed = useRef<Parameters<typeof keepDraft>[0]>(() => null);
-  typed.current = () => (busy ? null : { profile: slug, title: subject, body: note, files, outside });
-  useEffect(() => keepDraft(() => typed.current(), kept), []);
+  typed.current = () => (busy || unsent.current ? null : { profile: slug, title: subject, body: note, files, outside, lost });
+  const formNow = useRef<() => TicketForm>(null!);
+  const closeForm = useRef(onClose);
+  closeForm.current = onClose;
+  /** Closes the form without a question; its words wait for the next one. */
+  const putAway = useRef(() => {});
+  useEffect(() => {
+    const endDraft = keepDraft(() => typed.current(), kept);
+    const follow = followUnsent(() => unsent.current && { unsent: unsent.current, form: formNow.current() });
+    if (reopened) {
+      dropUnsent(reopened.unsent);
+      if (unsent.current) putUnsent(unsent.current = { ...unsent.current, ...here(), busy: false });
+    }
+    putAway.current = () => {
+      follow.leave();
+      endDraft(true);
+      closeForm.current();
+    };
+    // Drawn at once: the alert's page opens right after.
+    const alert = () => flushSync(() => putAway.current());
+    window.addEventListener(ALERT_OPENS, alert);
+    return () => {
+      window.removeEventListener(ALERT_OPENS, alert);
+      follow.stop();
+      endDraft();
+    };
+  }, []);
   const [emptying, setEmptying] = useState(false);
   const startEmpty = () => {
     for (const token of uploadTokens(note + files)) images.remove(token);
     images.clearError();
     clearError();
+    setLost(undefined);
     setSubject("");
     setNote("");
     setFiles("");
@@ -95,17 +144,23 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
   const words = reads && ownWords(body, link?.url);
   const then = readsThen(words);
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
-  const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
-  const [more, setMore] = useState(false);
+  const [model, setModel] = useState(back?.model ?? "");
+  const [effort, setEffort] = useState(back?.effort ?? "");
+  const [more, setMore] = useState(!!(back?.model || back?.effort));
   const providers = useProviders();
   const claude = useClaudeDefaults(slug);
-  const [pickedName, setPickedName] = useState<string | null>(initial?.teammate ?? null);
+  const [pickedName, setPickedName] = useState<string | null>(back?.teammate ?? initial?.teammate ?? null);
   const list = mates?.teammates ?? [];
   const first = startsFirst(list, profile?.provider);
   const picked = pickedName ? list.find((m) => m.name === pickedName) ?? null : first;
-  // A bot may switch Agents while this form is open. Pins belong to the old Agent.
+  formNow.current = () => ({ title: subject, body: note, files, outside, mode, teammate: pickedName, model, effort });
+  // A bot may switch Agents while this form is open. Pins belong to the old Agent, except those a form came back with.
+  const pins = useRef(!!back);
   useLayoutEffect(() => {
+    if (pins.current) {
+      if (picked) pins.current = false;
+      if (!picked || !back?.teammate || picked.name === back.teammate) return;
+    }
     setModel("");
     setEffort("");
   }, [picked?.name, picked?.runsOn.ai]);
@@ -135,18 +190,47 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
   const disabled = busy || !settled || !picked || (!title && !pictures) || images.uploading;
   const submit = (status: Status) => {
     if (disabled) return;
-    void save(signal => onCreate({
+    const form = formNow.current();
+    const words = wordsOf(form);
+    const now = Date.now();
+    // The computer slept past the week the board keeps ids for: the promise is off, the first press only says so.
+    const old = !!unsent.current && expired(unsent.current);
+    if (old) settleUnsent();
+    const before = unsent.current;
+    const changed = !!before && (before.sent !== words || before.status !== status);
+    const sending: Unsent = { id: before?.id ?? crypto.randomUUID(), profile: slug, form, sent: changed ? "" : words, status, since: before?.since ?? now, at: now, busy: true, ...here() };
+    setMade(null);
+    const create = (signal: AbortSignal) => onCreate({
       ...(link ? { title: link.name, body: linkBody(link.url, body), mode: "interview" as const, fromLink: link.url }
         : pictures ? { title: "", body, mode: "interview" as const, fromPicture: true as const } : { title, body, mode }),
       status,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(picked && (picked.botId || pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
-    }, signal));
+    }, signal, { requestId: sending.id, changed });
+    void save(async (signal) => {
+      if (old) throw Object.assign(new Error(TOO_OLD), { settled: true });
+      // Before the request: the phone may put the app away at any moment.
+      putUnsent(unsent.current = sending);
+      try {
+        await create(signal);
+        // An answer that came as the time ran out: the form says it is open, so it stays open.
+        if (!signal.aborted) settleUnsent();
+      } catch (e) {
+        const { status: answer } = e as { status?: number };
+        if (e instanceof AlreadyMade) {
+          settleUnsent();
+          setMade(e.ticket);
+        } else if (refused(e as object) && (!before || answer === 410)) settleUnsent();
+        // After an unclear try the id stays, also when a later one is refused.
+        else putUnsent(unsent.current = { ...sending, busy: false });
+        throw e;
+      }
+    });
   };
 
   return (<>
-    <Modal title="New ticket" subtitle={outside && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
+    <Modal title="New ticket" subtitle={outside && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) { settleUnsent(); onClose(); } }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -165,8 +249,9 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
           </p>
         )}
         {outside && <p id="new-ticket-shared" className="new-ticket-shared">Shared from another app, check it before you start.</p>}
+        {lost && <p id="new-ticket-lost" className="new-ticket-shared">{lostWords(lost)}</p>}
         <label>Title, link or picture
-          <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared"].filter(Boolean).join(" ") || undefined} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
+          <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared", lost && "new-ticket-lost"].filter(Boolean).join(" ") || undefined} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
             onPaste={(e) => {
               // A picture pasted here goes where pictures live. Text copied together with one (a table cell) stays text.
@@ -216,7 +301,7 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
           {mates && <WhoStarts mates={mates} boardAi={profile?.provider} picked={picked} asks={how} words={words} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
           {!reads && <ModeToggle compact value={mode} onChange={setMode} keyHint="⌘I" ai={who} />}
         </fieldset>
-        <FormError>{error}</FormError>
+        <FormError>{error && made && onOpenTicket ? <>{error} <button type="button" className="link-btn" onClick={() => { putAway.current(); onOpenTicket(made); }}>Open the ticket</button></> : error}</FormError>
         {/* One main button and a quiet "Save for later". */}
         <div className="form-actions new-ticket-actions">
           <button type="button" className="btn ghost" disabled={disabled} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>

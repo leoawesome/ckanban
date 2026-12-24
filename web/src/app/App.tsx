@@ -75,6 +75,8 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DeleteTicketDialog } from "../features/ticket/DeleteTicketDialog";
 import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/familyActions";
 import { NewTicketDialog } from "../features/board/NewTicketDialog";
+import { AlreadyMade } from "../features/board/unsentTicket";
+import { useUnsentTicket } from "../features/board/useUnsentTicket";
 import { useShareIn } from "../features/board/useShareIn";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
@@ -960,6 +962,11 @@ export function App() {
     if (board && profiles?.some((p) => p.slug === board)) switchBoard(board);
     setNewTicket(true);
   });
+  // A new ticket whose save never got an answer: New ticket opens by itself with it, unless the board has it.
+  const unsent = useUnsentTicket(share.settled && loadedSlug === slug && !!profile && !newTicket && !openId && !msgRoute && !profileDialog && !setup, (board) => {
+    if (board !== slug && !switchBoard(board)) return;
+    setNewTicket(true);
+  });
   // Take over More's entry even while PhonePanels loads. Switching panels keeps this same step.
   useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
@@ -1831,19 +1838,22 @@ export function App() {
         </ConfirmDialog>
       )}
       {newTicket && profile && (
-        <NewTicketDialog initial={share.form ?? (botDraft?.profile === profile.slug ? botDraft : undefined)} shared={share.form?.shared} key={"new-ticket:" + profile.slug}
+        <NewTicketDialog reopened={!share.form && unsent.found?.unsent.profile === profile.slug ? unsent.found : undefined} initial={share.form ?? (botDraft?.profile === profile.slug ? botDraft : undefined)} shared={share.form?.shared} key={"new-ticket:" + profile.slug}
           slug={profile.slug}
           profile={profile}
           mates={mates}
           onAddMate={() => setAddMate(true)}
           onSetup={openSetup}
-          onClose={() => { share.done(); setNewTicket(false); }}
-          onCreate={async (input, signal) => {
-            const t = await api.createTicket(profile.slug, input, signal);
+          onClose={() => { share.done(); unsent.done(); setNewTicket(false); }}
+          onOpenTicket={openTicket}
+          onCreate={async (input, signal, { requestId, changed }) => {
+            const t = await api.createTicket(profile.slug, { ...input, requestId }, signal);
             if (signal.aborted || slugRef.current !== profile.slug) return;
             if (!t?.id) throw new Error("Missing ticket confirmation.");
             setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
+            if (t.sentBefore && changed) throw new AlreadyMade(t.id);
             share.done();
+            unsent.done();
             setNewTicket(false);
             // Planning starts the interview immediately: open the ticket so the questions are in view.
             if (t.status === "planning") openTicket(t.id);

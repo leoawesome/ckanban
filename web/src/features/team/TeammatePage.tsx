@@ -15,7 +15,7 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { SOFTWARE } from "../joining/joinText";
 import { BotProfile } from "./BotProfile";
-import { nowhereText, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepsDone, stepText } from "./teamPageText";
+import { jobNote, nowhereText, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepsDone, stepText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The page asks again where the teammate is this often while it is open (a cheap read from memory on the server). */
@@ -99,7 +99,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
       {jobs.length > 0 && (
         <Section title="Jobs">
           {jobs.map((j) => (
-            <Line key={j.id} lead={<JobIcon kind={j.kind} />} title={j.title} sub={j.off ?? j.note} onClick={() => a.onJob(j)} warn={!!j.off} />
+            <Line key={j.id} lead={<JobIcon kind={j.kind} />} title={j.title} sub={jobNote(j)} onClick={() => a.onJob(j)} warn={!!j.off} />
           ))}
         </Section>
       )}

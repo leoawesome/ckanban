@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { browserStore, forget, loadSaved, MAX_AGE, save, SEND_PREFIX } from "../../lib/drafts";
+import { refused } from "../../lib/refused";
 import type { PickedMention } from "../../lib/api/types/guests";
 import type { Found } from "./findSent";
 
@@ -193,8 +194,7 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
         ended();
         const now = current.current;
         // Only the board's own refusal is one: a timeout, a gateway's page or a cut line can follow acceptance.
-        const rejected = error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408
-          && typeof (error.body as { error?: unknown } | undefined)?.error === "string";
+        const rejected = refused(error);
         // Only the single change from the submitted value to empty is safe.
         if (!last && rejected && (!toBox || ((!mode.fresh || mode.mentions?.length) && now.key === key && now.draft === "" && now.revision === revision + 1))) {
           toBox?.();

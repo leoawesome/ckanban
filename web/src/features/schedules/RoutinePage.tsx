@@ -5,6 +5,7 @@ import { LoadState } from "../../components/formParts";
 import { ChevronLeftIcon } from "../../components/icons";
 import { BoardMark, type BoardName } from "./boards";
 import { runEnding, runTime } from "./runEnding";
+import { usePhone } from "../../hooks/usePhone";
 import "./routine.css";
 
 // A job chip or automation card can open the page from inside a ticket.
@@ -88,9 +89,12 @@ export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, su
   }, [slug, kind, id, offset, refresh, retry]);
   const move = (to: number) => { setPage(undefined); setOffset(to); };
   const loop = kind === "loop";
+  // On a phone the bar above has the name (RoutinePage), so the page keeps it for screen readers only.
+  const phone = usePhone();
+  const pill = <Status on={on} bad={bad}>{status}</Status>;
   return <>
-    <div className="routine-line"><h2>{name}</h2><Status on={on} bad={bad}>{status}</Status></div>
-    <div className="muted routine-sub">{board && <BoardMark board={board} />}<span>{subtitle}</span></div>
+    {phone ? <h2 className="sr-only">{name}</h2> : <div className="routine-line"><h2>{name}</h2>{pill}</div>}
+    <div className="muted routine-sub">{board && <BoardMark board={board} />}{phone && pill}<span>{subtitle}</span></div>
     <div className="routine-actions">{actions}</div>
     <div className="routine-stats">
       <div><small>Last {loop ? "check" : "run"}</small><strong>{last}</strong></div>

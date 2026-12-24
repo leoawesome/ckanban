@@ -12,7 +12,7 @@ export interface MateFacts {
   canWork: boolean;
   restsTill: string | null;
   why: string | null;
-  jobs?: { id: string; kind?: string; title?: string }[];
+  jobs?: { id: string; kind?: string; title?: string; enabled?: boolean }[];
   counts?: { desks: number; visiting: number; meetings: number; tasks: number; chats?: number; needsYou: number };
 }
 
@@ -25,6 +25,13 @@ export function jobOff(m: { scope?: string; outsideJobs?: { alerts?: boolean; ca
   if (m.scope === "board" && (job.kind === "alerts" || job.scope === "global")) return "Only on this board, and this job is for all boards";
   return undefined;
 }
+
+/** The jobs that run: a paused schedule doesn't count (only schedules have `enabled`). */
+const running = (m: MateFacts) => (m.jobs ?? []).filter((j) => j.enabled !== false);
+
+/** A job's grey line on the teammate's page: "Every Monday at 10:00", "Paused · Every Monday at 10:00", or why nobody does it. */
+export const jobNote = (j: { note?: string; off: string | null; enabled?: boolean }): string | undefined =>
+  [j.enabled === false && "Paused", j.off ?? j.note].filter(Boolean).join(" · ") || undefined;
 
 /** Find shows from this many teammates (the design: "Find appears from 13 teammates"). */
 export const FIND_FROM = 13;
@@ -98,7 +105,7 @@ export function whereWords(m: MateFacts, clock: (iso: string) => string, now = D
   if (!m.canWork) return { where: restText(m, clock, now), quiet: true, needs, state: needs ? "choose" : "resting" };
   const parts = placesWords(m);
   if (parts.length) return { where: parts.join(", "), needs, state: needs ? "needs" : "working" };
-  const jobs = m.jobs?.length ?? 0;
+  const jobs = running(m).length;
   return jobs ? { where: plural(jobs, "job"), quiet: true, state: "plain" } : { state: "plain" };
 }
 
@@ -109,7 +116,7 @@ export function runsOnText(r: { aiName: string; model: string | null; modelLabel
 
 /** A card's tag: its desks and jobs ("2 desks, 1 job"), or "Free". */
 export function cardTag(m: MateFacts): string | null {
-  const jobs = m.jobs?.length ?? 0;
+  const jobs = running(m).length;
   const parts = [...placesWords(m), jobs ? plural(jobs, "job") : ""].filter(Boolean);
   return parts.join(", ") || (m.canWork ? "Free" : null);
 }
@@ -132,7 +139,7 @@ export function cardNow(m: MateFacts, places: (PlaceFacts & { title: string })[]
   }
   // Busy, but its places are still loading or couldn't be read: the tag already counts them.
   if (hasPlaces(m)) return "Busy right now";
-  const jobs = m.jobs ?? [];
+  const jobs = running(m);
   const schedules = jobs.filter((j) => j.kind === "schedule").length;
   const own = jobs.filter((j) => j.kind !== "schedule" && j.title).map((j) => j.title!);
   if (schedules) return own.length ? `${own.join(", ")}, and ${plural(schedules, "schedule")}` : `Runs ${plural(schedules, "schedule")}`;
@@ -231,7 +238,7 @@ export function placesNote(places: Pick<PlaceFacts, "kind">[]): string | null {
 /** What the Right now section says when it is somewhere nowhere. */
 export function nowhereText(m: MateFacts, clock: (iso: string) => string, now = Date.now()): string {
   if (!m.canWork) return restText(m, clock, now);
-  return m.jobs?.length ? "On no desk. Its jobs run by themselves." : `Free. Ask it over with @${m.handle ?? m.name} on any ticket.`;
+  return running(m).length ? "On no desk. Its jobs run by themselves." : `Free. Ask it over with @${m.handle ?? m.name} on any ticket.`;
 }
 
 /** The taker each hand-over key starts with: the one picked, else the new default the user just chose (the sheet says

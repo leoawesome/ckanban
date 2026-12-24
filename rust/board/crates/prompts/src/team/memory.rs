@@ -916,8 +916,9 @@ pub fn forget(dir: &DataDir, slug: &str, id: &str, who: &Author) -> Result<Value
     Ok(v)
 }
 
+/// The day a line is saved, where the board runs (not in UTC).
 fn today() -> String {
-    ckanban_core::time::iso(ckanban_core::time::now_ms())[..10].to_string()
+    ckanban_core::time::day_key(ckanban_core::time::now_ms())
 }
 
 // ---- a teammate renamed or deleted ----

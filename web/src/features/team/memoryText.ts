@@ -7,7 +7,7 @@ export const shortDate = (d: string): string => new Date(d.length > 10 ? d : `${
 /** "Your correction, 17 Dec". */
 export function sourceText({ source: s, date }: Pick<MemoryLine, "source" | "date">): string {
   const from = s.kind === "user" ? "You wrote it"
-    : s.kind === "chat" ? "You said it in a chat"
+    : s.kind === "chat" ? "Saved from a chat"
     : s.kind === "ticket" ? "Your correction"
     : s.kind === "meeting" ? "From a meeting"
     : s.kind === "teammate" ? (s.by ? `From @${s.by}` : "From a teammate")
@@ -57,6 +57,6 @@ const CLEANED = new Set(["merged", "shortened", "to_fact", "renamed", "removed",
 /** Who did it, before its reason. */
 export function changedBy(c: MemoryChange): string {
   if (c.by === "you") return "You, on this page";
-  if (c.by === "chat") return "You said it in a chat";
+  if (c.by === "chat") return "Saved from a chat";
   return CLEANED.has(c.kind) ? "Clean-up" : "";
 }

@@ -12,6 +12,7 @@
 //! - `run_choice`: the model and effort of a ticket's runs: checking the ones named for a task, and what to show.
 //! - `send_cards`: messages an AI has ready for someone else (`offer_message`): the cards, what was approved, Always OK,
 //!   the sent record.
+//! - `sent_ids`: a message or a new ticket the page repeats goes in once.
 //! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
 
 pub mod files;
@@ -26,6 +27,7 @@ pub mod rights;
 pub mod routes;
 pub mod run_choice;
 pub mod send_cards;
+pub mod sent_ids;
 pub mod shared_files;
 pub mod start;
 pub mod task_who;

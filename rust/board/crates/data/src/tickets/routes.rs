@@ -19,6 +19,7 @@ use super::huddle_gate;
 use super::norm::{STATUSES, TICKET_KINDS, effort_help_for, model_help_for, strings, valid_effort_for, valid_model_for};
 use crate::provider::{conversation_provider, known_provider, provider_help, resolve_provider};
 use super::rights::{Caller, Rights, Who, is_manager, split_run};
+use super::sent_ids::{self, Sent};
 use super::writer::{Refusal, Tickets, bad, block, now};
 use crate::api::SessionInfo;
 use crate::index::Reads;
@@ -133,6 +134,11 @@ fn err((status, msg): Refusal) -> Reply {
 /// Saves a board's keys from a key box (`passes.saveBoardKeys`, the server's pass store): the names saved.
 pub type SaveKeys = Arc<dyn Fn(&str, &[(String, Option<Value>, Value)]) -> Result<Vec<String>, Refusal> + Send + Sync>;
 
+/// The page keeps the ticket and its id (503 is no refusal).
+fn still_saving() -> Refusal {
+    (503, "This ticket is still being saved. Try again in a moment.".into())
+}
+
 /// `userOnly`'s refusal text.
 pub fn user_only_refusal(what: &str) -> Refusal {
     (
@@ -169,7 +175,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::runloop_wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::chat_wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::chat_extras_wanted(m, rest) => true,
-        ("GET", ["profiles", _, "commands"]) => true,
+        ("GET", ["profiles", _, "commands"]) | ("GET", ["profiles", _, "new-tickets", _]) => true,
         ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards" | "proposal-cards" | "idea-cards", _]) => {
             true
         }
@@ -369,7 +375,10 @@ impl Writes {
                     if p[2] == "commands" {
                         return Some(super::upper_routes::board_commands(&self.profile(slug).unwrap_or_default()));
                     }
-                    return Some(self.create(req, slug).unwrap_or_else(err));
+                    return Some(self.create_once(req, slug).unwrap_or_else(err));
+                }
+                if p[2] == "new-tickets" {
+                    return Some(self.new_ticket_known(slug, p[3]).unwrap_or_else(err));
                 }
                 let id = p[3];
                 let Some(ticket) = self.tickets.get(slug, id) else {
@@ -420,6 +429,49 @@ impl Writes {
     }
 
     // ---- Tickets ----
+
+    /// The user's page repeats a new ticket's `requestId` when the answer to its first try never came: that id makes
+    /// one ticket, and a repeat gets it back.
+    fn create_once(&self, req: &Req, slug: &str) -> Result<Reply, Refusal> {
+        let page = req.source.as_deref() == Some("ui") && !req.not_user() && !req.huddle && req.live.is_none();
+        let b = if page { body_obj(req)? } else { Map::new() };
+        let claim = match self.new_ticket_claim(slug, b.get("requestId").and_then(Value::as_str)) {
+            Sent::New(claim) => claim,
+            Sent::Before(before) => {
+                let Some(t) = self.tickets.get(slug, before.ticket()) else {
+                    return Err((410, "This ticket was made, but it isn't on this board any more: it was deleted or moved. Save again to make a new one.".into()));
+                };
+                let mut v = self.view(slug, &t);
+                before.mark(&mut v);
+                return Ok(Reply::Json(200, v));
+            }
+            Sent::Busy => return Err(still_saving()),
+        };
+        let made = self.create(req, slug)?;
+        if let Reply::Json(_, v) = &made
+            && let Some(id) = v["id"].as_str()
+        {
+            claim.accepted(Some(("ticket", id)));
+        }
+        Ok(made)
+    }
+
+    /// `GET /api/profiles/:p/new-tickets/:id`: whether that `requestId` made a ticket (`ticket` null: gone since). Waits
+    /// while it is being made.
+    fn new_ticket_known(&self, slug: &str, id: &str) -> Result<Reply, Refusal> {
+        if !sent_ids::is_id(id) {
+            return Err(bad("id must be a UUID"));
+        }
+        Ok(Reply::Json(200, match self.new_ticket_claim(slug, Some(id)) {
+            Sent::New(_) => json!({ "made": false }),
+            Sent::Before(before) => json!({ "made": true, "ticket": self.tickets.get(slug, before.ticket()).map(|t| t.id.clone()) }),
+            Sent::Busy => return Err(still_saving()),
+        }))
+    }
+
+    fn new_ticket_claim(&self, slug: &str, id: Option<&str>) -> Sent {
+        sent_ids::claim(self.root().join("profiles").join(slug).join(sent_ids::NEW_TICKETS), id)
+    }
 
     /// `POST /api/profiles/:p/tickets`.
     fn create(&self, req: &Req, slug: &str) -> Result<Reply, Refusal> {

@@ -1,7 +1,9 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, mock, test } from "bun:test";
+import { uploadOnFetch } from "../../lib/uploadOnFetch";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
+uploadOnFetch();
 Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
   fetch: async () => Response.json({ available: true }),
@@ -70,7 +72,7 @@ for (const ticket of [true, false]) {
     act(() => images.clearError());
     let finish!: (r: Response) => void;
     globalThis.fetch = (() => new Promise<Response>(r => { finish = r; })) as typeof fetch;
-    act(() => images.pick(document.querySelector("textarea")!, [new File(["a"], "a.txt", { type: "text/plain" })]));
+    await act(async () => images.pick(document.querySelector("textarea")!, [new File(["a"], "a.txt", { type: "text/plain" })]));
     expect(images.uploading).toBe(true);
     show("Bravo");
     expect(images.uploading).toBe(false);

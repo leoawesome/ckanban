@@ -11,7 +11,7 @@ import { machine } from "../../lib/host";
 import { ClaudeSignInSheet } from "../claudeSignin/ClaudeSignInSheet";
 import { OptionRow, RadioGroup } from "../desk/rows";
 import { overPage } from "../ticket/CarrySheet";
-import { accountTag, accountUsage, nameInText } from "./claudeAccountsText";
+import { accountTag, accountUsage, cantSwitch, nameInText } from "./claudeAccountsText";
 import { SwitchRow } from "./settingsParts";
 
 /** The list, kept fresh by its event. Only the newest answer counts: an older one may be from before a change. */
@@ -46,6 +46,7 @@ export function ClaudeAccounts() {
   const [removing, setRemoving] = useState<ClaudeAccount | null>(null);
   const id = useId();
   const several = (list?.accounts.length ?? 0) > 1;
+  const cant = list && cantSwitch(list);
 
   const change = (ask: () => Promise<Accounts>) => {
     if (busy) return;
@@ -65,7 +66,8 @@ export function ClaudeAccounts() {
       <button type="button" className="bset-fold-head" aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>
         <span className="bset-row-label">Accounts</span>
         <span className="bset-acc-end">
-          {several && !open && <span aria-label={`${list!.accounts.length} accounts`}>{list!.accounts.length}</span>}
+          {several && !open && (cant ? <span className="bset-acc-warn">{cant.row}</span>
+            : <span aria-label={`${list!.accounts.length} accounts`}>{list!.accounts.length}</span>)}
           <ChevronRightIcon size={16} className="icon bset-fold-chev" aria-hidden />
         </span>
       </button>
@@ -97,7 +99,7 @@ export function ClaudeAccounts() {
           )}
           {several && (
             <SwitchRow label="Switch by itself" checked={list!.auto} disabled={busy} onChange={(on) => change(() => api.claudeAccountAuto(on))}
-              help="When one runs out, work carries on with the other. It goes back when the first resets." />
+              help={cant?.help ?? "When one runs out, work carries on with the other. It goes back when the first resets."} />
           )}
           {list?.canAdd && (
             <div className="bset-acc-add">

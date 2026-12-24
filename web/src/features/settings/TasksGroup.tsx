@@ -1,7 +1,7 @@
 // Board settings and Team → Who does tasks: one tappable line per kind of task with the face of who does it ("Follow the
-// ticket" or a teammate) and the model and effort it will run on. Tapping a line opens a sheet (Modal.tsx, a bottom
+// ticket" or a teammate) and the model and effort it will run on. While every kind follows the ticket they are one closed row. Tapping a line opens a sheet (Modal.tsx, a bottom
 // sheet on a phone) with Who and an effort step (Lower / Teammate's / Higher). What a row means and saves: taskWho.ts.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { botNames } from "../../hooks/botNames";
 import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
@@ -18,7 +18,7 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { cantLine, rests } from "../quickchat/floatingAis";
 import { aiUsable, type OtherAi } from "./AiSection";
-import { FALLBACK_EFFORT, FOLLOW, followMate, rowStep, rowWho, STEPS, stepEffort, type EffortStep } from "./taskWho";
+import { FALLBACK_EFFORT, FOLLOW, followMate, rowCounts, rowStep, rowWho, STEPS, stepEffort, type EffortStep } from "./taskWho";
 import { Group, HeadAction } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
@@ -82,14 +82,33 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
 
   const rowOf = (kind: TicketKind) => f.tasks[kind] ?? defaults?.taskModels?.[kind];
   const name = (m: BoardTeammate) => `@${handle(m.name)}`;
+  const followLine = (m: BoardTeammate, step: EffortStep) => `now ${name(m)} for new tickets · ${runs(m, step)}`;
+  // One closed row while no kind has a choice of its own. A choice (also an old one that needs repair) shows the list at
+  // once, and it stays open when an edit takes the last one away: the user may still be choosing.
+  const differs = TASK_ROWS.some(({ kind }) => rowCounts(rowOf(kind)));
+  const [unfolded, setUnfolded] = useState(differs);
+  useEffect(() => { if (differs) setUnfolded(true); }, [differs]);
+  const shown = differs || unfolded;
+  const id = useId();
 
   return (
     <Group title="Who does tasks"
-      action={<HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>{defaults ? "Use all-boards settings" : "Reset tasks"}</HeadAction>}
-      foot={<>Want a different model for a kind of task? Add a teammate for it in Team, for example a reviewer on Opus. A task keeps
+      action={shown && <HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>{defaults ? "Use all-boards settings" : "Reset tasks"}</HeadAction>}
+      foot={shown && <>Want a different model for a kind of task? Add a teammate for it in Team, for example a reviewer on Opus. A task keeps
         who it got when it was made, and waits while that teammate rests.</>}>
-      <p className="bset-tw-intro">Each task goes to a teammate, on that teammate's own model. Tap a task to change it.</p>
       {failed && <div className="bset-tasks-err"><span className="field-error">Couldn't load the teammates.</span><HeadAction onClick={load}>Try again</HeadAction></div>}
+      {!differs && (
+        <button type="button" className="bset-fold-head bset-tw-fold" aria-expanded={shown} aria-controls={shown ? `${id}-in` : undefined}
+          aria-labelledby={`${id}-t`} aria-describedby={`${id}-h`} onClick={() => setUnfolded(!shown)}>
+          <span className="bset-row-text">
+            <span id={`${id}-t`} className="bset-row-label">All tasks follow the ticket</span>
+            <span id={`${id}-h`} className="bset-row-help">{follow ? followLine(follow, 0) : mates ? "Nobody yet" : failed ? "Whoever is at its desk" : "Loading…"}</span>
+          </span>
+          <ChevronRightIcon size={16} className="icon bset-fold-chev" aria-hidden />
+        </button>
+      )}
+      {shown && <div id={`${id}-in`}>
+      <p className="bset-tw-intro">Each task goes to a teammate, on that teammate's own model. Tap a task to change it.</p>
       <ul className="bset-tw-list">
         {TASK_ROWS.map(({ kind, label, what }) => {
           const row = rowOf(kind);
@@ -100,7 +119,7 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
           const title = w.value.startsWith("ai:") ? "Choose a teammate" : w.value === FOLLOW ? "Follow the ticket" : w.mate ? name(w.mate) : `@${handle(w.value)}`;
           const line = w.value.startsWith("ai:") ? "Only an agent was saved." : w.gone ? "No longer on this board. Pick someone else."
             : !m ? (mates ? "Nobody yet" : "Loading…")
-            : w.value === FOLLOW ? `now ${name(m)} for new tickets · ${runs(m, step)}` : runs(m, step);
+            : w.value === FOLLOW ? followLine(m, step) : runs(m, step);
           const note = w.mate && cant(w.mate, infoOf(w.mate.runsOn.ai), now);
           return (
             <li key={kind}>
@@ -118,6 +137,7 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
           );
         })}
       </ul>
+      </div>}
       {open && (() => {
         const { label } = TASK_ROWS.find((r) => r.kind === open)!;
         const row = rowOf(open);

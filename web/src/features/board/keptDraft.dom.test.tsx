@@ -117,6 +117,21 @@ test("attached files come back; an upload cut off with the page doesn't", async 
   await open();
   expect(document.querySelectorAll(".draft-photo")).toHaveLength(1);
   expect(button("Start empty")).toBeTruthy();
+  expect(find("#new-ticket-lost")!.textContent).toBe("1 photo didn't get up. Add it again.");
+  expect(find("#new-ticket-title")!.getAttribute("aria-describedby")).toContain("new-ticket-lost");
+  // Reloaded again without adding it: still said. Started empty: not any more.
+  await reload();
+  await open();
+  expect(find("#new-ticket-lost")).not.toBeNull();
+  await press("Start empty");
+  expect(find("#new-ticket-lost")).toBeNull();
+});
+
+test("a ticket that was only pictures on their way still says what is missing", async () => {
+  await write("", "![uploading image 1…]()\n![uploading image 2…]()");
+  await reload();
+  await open();
+  expect(find("#new-ticket-lost")!.textContent).toBe("2 photos didn't get up. Add them again.");
 });
 
 test("a saved ticket never comes back, not even when the page goes while it is being saved", async () => {
@@ -134,9 +149,10 @@ test("a saved ticket never comes back, not even when the page goes while it is b
   expect(words()).toEqual(["", ""]);
 });
 
-test("a save that failed keeps the words", async () => {
+// Without a clear answer the words are kept another way: app/unsentTicket.dom.test.tsx.
+test("a save the board refused keeps the words", async () => {
   await write();
-  create = async () => { throw new Error("offline"); };
+  create = async () => { throw Object.assign(new Error("no"), { status: 400, body: { error: "no" } }); };
   await press("Save for later");
   await reload();
   await open();

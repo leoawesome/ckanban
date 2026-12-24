@@ -65,6 +65,19 @@ test("closed it says only Accounts and how many; opening it asks for fresh numbe
   ]);
 });
 
+test("one of two signed out: the closed row says it in place of the count, and the open switch that it can't switch", async () => {
+  view = { ...view, accounts: [main(), row("account-2", "Second account", { signedIn: false })] };
+  await start();
+  expect(document.body.textContent).toBe("AccountsSecond account signed out");
+  await open();
+  expect(document.body.textContent).toContain("Can't switch now: only one account is signed in.");
+  expect(all(".bset-fold-head")[0].textContent).toBe("Accounts");
+  // Off, it claims nothing, so nothing is said.
+  all('[role="switch"]')[0].click();
+  await wait(() => !(all('[role="switch"]')[0] as HTMLInputElement).checked);
+  expect(document.body.textContent).not.toContain("Can't switch now");
+});
+
 test("one account: no count, no switch and nothing to remove, only Add account", async () => {
   view = { ...view, accounts: [main()] };
   await start();

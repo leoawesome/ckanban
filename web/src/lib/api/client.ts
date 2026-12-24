@@ -5,9 +5,9 @@ import type { TicketKind } from "../../features/family/family";
 import type { PrStatus } from "../../features/ticket/prText";
 import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
-import { isImageFile } from "../attachText";
 import { lane } from "./lane";
 import { req } from "./request";
+import { uploadAttachment } from "./upload";
 import type { TicketHit } from "../ticketLinkContext";
 
 /** `?a=1&b=2` of the values given (none: ""). */
@@ -510,7 +510,13 @@ export const api = {
     fromLink?: string;
     /** No title, only a picture in the description: the teammate looks at it, names the ticket and suggests the next step. */
     fromPicture?: true;
-  }, signal?: AbortSignal) => req<Ticket>("POST", t(slug), input, signal),
+    /** A repeated save carries its first try's id: the board makes one ticket from it and gives that one back
+     *  (`sentBefore`: when it was made). */
+    requestId?: string;
+  }, signal?: AbortSignal) => req<Ticket & { sentBefore?: string }>("POST", t(slug), input, signal),
+  /** Whether a new ticket's `requestId` made one (`ticket` null: deleted or moved since). */
+  newTicketMade: (slug: string, requestId: string) =>
+    req<{ made: boolean; ticket?: string | null }>("GET", `/api/profiles/${encodeURIComponent(slug)}/new-tickets/${requestId}`),
   /** The feature's "Where we are" status (on any ticket of its family). */
   featureStatus: (slug: string, id: string) => req<FeatureStatus>("GET", `${t(slug, id)}/status`),
   /** "Add a note": saved in the status; the main chat gets it at its next turn. */
@@ -823,17 +829,8 @@ export const api = {
   /** Usage limit: turn the automatic continue at the reset on or off for this ticket. */
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),
   planningCommand: (slug: string, id: string) => req<{ command: string }>("POST", `${t(slug, id)}/planning-command`),
-  /** Raw image bytes; the server saves them and returns the URL to put in markdown. */
-  /** Images go up with their type; other files as bytes with their name (the server checks both). */
-  uploadAttachment: async (file: File, signal?: AbortSignal) => {
-    const headers: Record<string, string> = isImageFile(file)
-      ? { "content-type": file.type }
-      : { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(file.name) };
-    const r = await fetch("/api/attachments", { method: "POST", headers, body: file, signal });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error((data as any).error ?? `${r.status} ${r.statusText}`);
-    return data as { url: string; path: string };
-  },
+  /** Saves a photo or file on the board and gives the URL to put in markdown; it waits out a bad line (`upload.ts`). */
+  uploadAttachment,
   /** Whether this page can take a Mac screenshot (only the board opened on the Mac it runs on); asked once per page. */
   screenshotAvailable: (): Promise<boolean> =>
     (shotAvailable ??= fetch("/api/screenshot").then((r) => (r.ok ? r.json() : null)).then((d: any) => d?.available === true, () => false)),

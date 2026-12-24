@@ -32,7 +32,8 @@
 /* The tabs (SchedulesPage.tsx). */
 .routine-page > header .segmented { flex: none; }
 .routine-page > header .segmented button { min-height: var(--tap-desk); padding-inline: var(--sp-4); }
-.routine-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); }
+/* The open item's name stands only here on a phone: a long one gets a second line. */
+.routine-item-name { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--fs-lg); line-height: 1.3; }
 /* A list with nothing in it: one message in the middle, clear of the dock. */
 .routine-empty { flex: 1; display: grid; place-items: safe center; min-height: 0; overflow: auto; padding-bottom: var(--dock-room); }
 .routine-empty .form-error { flex-basis: 100%; }

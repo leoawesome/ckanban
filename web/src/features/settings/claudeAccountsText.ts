@@ -1,5 +1,5 @@
 // Words for the Accounts list on the Claude card. Plain helpers, no React, so tests can import them.
-import type { ClaudeAccount } from "../../lib/api/types/claudeSignin";
+import type { ClaudeAccount, ClaudeAccounts } from "../../lib/api/types/claudeSignin";
 import { clockTime } from "../usage/limitText";
 
 /** One window's percent; a window whose reset has passed starts again from 0. */
@@ -27,6 +27,19 @@ export function accountTag(a: ClaudeAccount, now = Date.now()): { tone: "ok" | "
   if (a.signedIn === false) return null;
   if (isFull(a, now)) return { tone: "failed", label: "Full" };
   return a.inUse ? { tone: "ok", label: "In use" } : null;
+}
+
+/** Why "Switch by itself" can't do its work now: fewer than two accounts are signed in. `row` is for the closed Accounts
+ *  row, `help` for the switch. Null while it can, while it is off, and while any sign-in isn't known. */
+export function cantSwitch({ accounts, auto }: Pick<ClaudeAccounts, "accounts" | "auto">): { row: string; help: string } | null {
+  if (!auto || accounts.length < 2 || accounts.some((a) => a.signedIn === null)) return null;
+  const out = accounts.filter((a) => a.signedIn === false);
+  const left = accounts.length - out.length;
+  if (left > 1) return null;
+  return {
+    row: out.length === 1 ? `${out[0].name} signed out` : `${out.length} accounts signed out`,
+    help: `Can't switch now: ${left ? "only one" : "no"} account is signed in.`,
+  };
 }
 
 /** "Second account" inside a sentence. */

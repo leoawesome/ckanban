@@ -3,6 +3,7 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import type { Teammate, Teammates } from "../../lib/api/types/huddle";
+import { uploadOnFetch } from "../../lib/uploadOnFetch";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +25,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   return new Response(JSON.stringify(answer ?? {}), { headers: { "content-type": "application/json" } });
 }) as never;
 
+uploadOnFetch();
 const { act, createElement, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { FirstTeammate } = await import("./FirstTeammate");
@@ -712,6 +714,9 @@ async function choose(field: string, value: string) {
 }
 /** Who does tasks: tap the task's line, pick who in its sheet, then Done. */
 async function pickWho(task: string, who: string) {
+  // Closed in one row while every kind follows the ticket.
+  const fold = document.querySelector<HTMLElement>('.bset-tw-fold[aria-expanded="false"]');
+  if (fold) await click(fold as HTMLButtonElement);
   await click(button(new RegExp(`^${task}:`)));
   await click([...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(el => el.textContent?.startsWith(who))!);
   await click(button("Done"));

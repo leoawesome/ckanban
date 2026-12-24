@@ -7,6 +7,8 @@ const change = (kind: MemoryChange["kind"], over: Partial<MemoryChange> = {}): M
 test("where a line came from", () => {
   expect(sourceText({ source: { kind: "user" }, date: null })).toBe("You wrote it");
   expect(sourceText({ source: { kind: "ticket" }, date: "2026-12-17" })).toBe("Your correction, 17 Dec");
+  // An AI may have chosen to save it: the line doesn't say that the user said it.
+  expect(sourceText({ source: { kind: "chat" }, date: "2026-12-17" })).toBe("Saved from a chat, 17 Dec");
   expect(sourceText({ source: { kind: "teammate", by: "qa" }, date: null })).toBe("From @qa");
   expect(sourceText({ source: { kind: "older" }, date: "2026-11-01" })).toBe("Saved earlier, 1 Nov");
   expect([0, 1, 6].map((n) => openedText(n))).toEqual(["not opened yet", "opened once", "opened 6 times"]);
@@ -25,5 +27,6 @@ test("what a change did and who did it", () => {
   expect(changeText(change("sharpened"))).toBe("Changed to “Look twice”");
   expect(changedBy(change("merged", { by: "claude" }))).toBe("Clean-up");
   expect(changedBy(change("added", { by: "you" }))).toBe("You, on this page");
+  expect(changedBy(change("saved", { by: "chat" }))).toBe("Saved from a chat");
   expect(changedBy(change("saved", { by: "board" }))).toBe("");
 });

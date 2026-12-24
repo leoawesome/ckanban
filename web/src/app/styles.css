@@ -5923,6 +5923,8 @@ a.tk-link:hover { text-decoration-style: solid; }
 @media (max-width: 720px), (pointer: coarse) {
   .new-ticket-kept { margin: calc(-1 * var(--sp-3)) 0; }
   .new-ticket-kept .link-btn { min-height: var(--tap); }
+  /* On a line of its own, or its height would push the sentence before it apart. */
+  .new-ticket-modal .form-error .link-btn { display: flex; align-items: center; min-height: var(--tap); }
 }
 .new-ticket-description { display: flex; flex-direction: column; gap: var(--sp-2); }
 .new-ticket-description .muted { font-weight: 400; }
@@ -6251,6 +6253,7 @@ label.bset-row.disabled { cursor: default; }
 /* Who does tasks: one tappable line per task (TasksGroup.tsx): its name, then the face and who does it, the model and
    effort on a second line. A phone stacks the name over who (below). The sheet's picks reuse the same face and text. */
 .bset-tw-intro { margin: 0; padding: var(--sp-4) var(--sp-5) 0; font-size: var(--fs-sm); color: var(--muted); }
+.bset-tw-fold[aria-expanded="true"] { border-radius: var(--r-md) var(--r-md) 0 0; border-bottom: 1px solid var(--border); }
 .bset-tw-list { list-style: none; margin: 0; padding: var(--sp-3) 0 0; }
 .bset-tw-list li + li { border-top: 1px solid var(--border); }
 .bset-tw-row { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: var(--tap); padding: var(--sp-3h) var(--sp-5); border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
@@ -9518,6 +9521,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bset-acc > .bset-fold-head[aria-expanded="false"] { border-radius: 0 0 var(--r-md) var(--r-md); }
 .bset-acc > .bset-fold-head[aria-expanded="true"] { border-radius: 0; }
 .bset-acc-end { display: inline-flex; align-items: center; gap: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.bset-acc-warn { color: var(--warn); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 .bset-acc-list { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .bset-acc-row { display: flex; align-items: center; gap: var(--sp-3); }
 .bset-acc-row > .dk-opt { flex: 1; min-width: 0; padding: var(--sp-3); border: 0; border-radius: var(--r-md); }

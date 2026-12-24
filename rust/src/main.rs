@@ -4,6 +4,7 @@
 //! server (mcp/); every other command is in cli/. Bun's server was removed in P4: Bun only builds the web page.
 
 mod agents;
+mod arrivals;
 mod artifact;
 mod board_mode;
 mod chat_restart;

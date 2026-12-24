@@ -1,9 +1,9 @@
 import { imageIndex, imageNote } from "./imageLabels";
-import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
 import { cleanFileName, fileHolder, isImageFile, refusal, uploadTokens } from "./attachText";
 import { insertBlock, mapIndex, pickRange, swapHolder, type Edit } from "./imageText";
-import { cancelUpload, cleanEditedUpload, startUpload, composers, finishUpload, pendingUploads, type UploadDraft } from "./chatUploads";
+import { cancelUpload, droppedFiles, failureText, NOT_ADDED, cleanEditedUpload, startUpload, composers, finishUpload, pendingUploads, type UploadDraft } from "./chatUploads";
 
 let seq = 0;
 
@@ -49,6 +49,10 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
 
   // Uploads in flight by placeholder, so a chip's ✕ can cancel one.
   const inFlight = useRef(new Map<string, AbortController>());
+  // Without a chat's key nothing outlives this box: its uploads, also those waiting for the line, end with it.
+  useEffect(() => () => { for (const abort of inFlight.current.values()) abort.abort(); }, []);
+  // Why files of the last batch were left out.
+  const failures = useRef<string[]>([]);
 
   const key = chat?.key;
   const tokens = chat ? uploadTokens(chat.text) : [];
@@ -60,18 +64,23 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   const noticeKey = key + ".upload-interrupted";
   const acknowledge = (message: string | null) => {
     setWarning(message);
+    if (!message && key) droppedFiles.delete(key);
     try {
       if (message) sessionStorage.setItem(noticeKey, "1");
       else sessionStorage.removeItem(noticeKey);
     } catch { /* storage unavailable */ }
   };
-  const interrupted = "Upload interrupted. Attach missing files again.";
+  // What this page still knows by name, also when it failed while another chat was open; after a reload only that it happened.
+  const lost = () => {
+    const dropped = key && droppedFiles.get(key);
+    return dropped ? `${failureText(dropped).replace(/\.$/, "")}. Attach ${dropped.length > 1 ? "them" : "the file"} again.` : "Upload interrupted. Attach missing files again.";
+  };
   useLayoutEffect(() => {
     if (!key) return;
     setError(null);
     setWarning(null);
     try {
-      if (sessionStorage.getItem(noticeKey)) setWarning(interrupted);
+      if (sessionStorage.getItem(noticeKey)) setWarning(lost());
     } catch { /* storage unavailable */ }
   }, [key]);
   useLayoutEffect(() => {
@@ -80,22 +89,28 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     previous.current = chat;
     if (damaged.length) {
       for (const token of damaged) cancelUpload(key, token);
-      acknowledge(interrupted);
+      acknowledge(lost());
       if (before?.key === key && chat) {
         const cleaned = cleanEditedUpload(before.text, chat.text, damaged);
         setValue(v => v === chat.text ? cleaned : v);
       }
     } else if (abandoned.length) {
-      acknowledge(interrupted);
+      acknowledge(lost());
       setValue(v => abandoned.reduce((text, token) => swapHolder(text, token, "", 0, 0).value, v));
     }
     composers.set(key, (token, replacement, failure) => {
-      if (failure) acknowledge(failure + " Attach the file again.");
+      if (failure) acknowledge(lost());
       const el = chat?.target?.current;
       if (el) edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
       else setValue(v => swapHolder(v, token, replacement, 0, 0).value);
     });
     return () => { composers.delete(key); };
+  });
+
+  /** Whether an upload that waited still has its place in the text (a chat cancels one whose marker is gone by itself, above). */
+  const wanted = (token: string) => key ? Promise.resolve(true) : new Promise<boolean>((yes) => {
+    const update = placement !== "inline" && !token.startsWith("!") ? placement : setValue;
+    update((v) => { yes(v.includes(token)); return v; });
   });
 
   const start = (token: string) => {
@@ -112,7 +127,10 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     if (key) return finishUpload(key, token, replacement, failure);
     if (placement !== "inline" && !token.startsWith("!")) placement(v => swapHolder(v, token, replacement, 0, 0).value);
     else edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
-    if (failure) setError(failure);
+    if (failure) {
+      failures.current.push(failure);
+      setError(failureText(failures.current));
+    }
     inFlight.current.delete(token);
     if (--uploads.current === 0) setUploading(false);
   };
@@ -130,7 +148,9 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
 
   const insert = (el: HTMLTextAreaElement, all: File[], picked = false, left: string[] = []) => {
     const refused = [...left, ...all.map(refusal).filter((r): r is string => !!r)];
-    setError(refused.length ? `Not added: ${refused.join("; ")}` : null);
+    // Every file of this batch that is left out is named, now or when its upload fails later.
+    failures.current = refused.map((r) => NOT_ADDED + r);
+    setError(refused.length ? failureText(failures.current) : null);
     const files = all.filter((f) => !refusal(f));
     if (!files.length) return;
     const holders = files.map((f) => (isImageFile(f) ? `![uploading image ${++seq}…]()` : fileHolder(f.name, ++seq)));
@@ -139,11 +159,11 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
       const token = holders[i];
       const abort = start(token);
       try {
-        const { url } = await api.uploadAttachment(file, abort.signal);
+        const { url } = await api.uploadAttachment(file, abort.signal, () => wanted(token));
         const md = isImageFile(file) ? `![image](${url})` : `[${cleanFileName(file.name)}](${url})`;
         finish(el, token, abort.signal.aborted ? "" : md);
       } catch (e: any) {
-        finish(el, token, "", abort.signal.aborted ? undefined : `Not added: ${file.name || "image"}: ${e.message}`);
+        finish(el, token, "", abort.signal.aborted || e.name === "AbortError" ? undefined : `${NOT_ADDED}${file.name || "image"}: ${e.message}`);
       }
     });
   };
@@ -195,6 +215,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   const shoot = async (el: HTMLTextAreaElement) => {
     if (shooting.current) return;
     shooting.current = true;
+    failures.current = [];
     setError(null);
     const holder = `![uploading image ${++seq}…]()`;
     place(el, [holder], true);
@@ -210,7 +231,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   };
 
   return {
-    handlers, pick, shoot, remove, error: warning ?? error, dragOver,
+    handlers, pick, shoot, remove, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
     uploading: chat ? !!requests?.size || tokens.length > 0 : uploading,
     interrupted: !!warning,
     clearError: () => {

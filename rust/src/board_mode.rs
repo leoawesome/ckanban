@@ -135,6 +135,8 @@ pub struct BoardMode {
     remote: RemoteFile,
     /// Remote agents' keys and logs (`crate::remote_agents`), shared with the Cloudflare gate port's `/mcp`.
     pub remote_agents: Arc<crate::remote_agents::Store>,
+    /// How much of each open upload is here.
+    pub arrivals: Arc<crate::arrivals::Arrivals>,
     /// `cloudflare.json`, shared with the Cloudflare gate port (`cf_gate`).
     pub cf: Arc<crate::outside::cloudflare::settings::SettingsFile>,
     /// The Cloudflare gate port (set by `dev()`); the setup calls `sync()` on it after it saves `cloudflare.json`.
@@ -751,6 +753,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         root: root.to_path_buf(),
         remote: RemoteFile::new(root),
         remote_agents: crate::remote_agents::Store::load(root),
+        arrivals: Default::default(),
         cf: Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root)),
         cf_gate: OnceLock::new(),
         updates: UpdateChecker::new(),
@@ -1670,7 +1673,7 @@ impl BoardMode {
             }
             return Ok(r);
         }
-        if write_routes::wanted(req.method().as_str(), req.uri().path()) {
+        if write_routes::wanted(req.method().as_str(), req.uri().path()) || crate::arrivals::asked(req.method().as_str(), req.uri().path()).is_some() {
             return self.answer_write(req, peer, via).await;
         }
         Err(req)
@@ -1691,6 +1694,9 @@ impl BoardMode {
             return Ok(plain(StatusCode::FORBIDDEN, "forbidden"));
         }
         let path = req.uri().path().to_string();
+        if let Some(id) = crate::arrivals::asked(req.method().as_str(), &path) {
+            return Ok(self.json(200, &json!({ "bytes": self.arrivals.arrived(id) }), false));
+        }
         let upload = req.method() == Method::POST && path == "/api/attachments";
         if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT) && !upload && !crate::routes::json_type(h) {
             return Ok(passes::json_answer(StatusCode::UNSUPPORTED_MEDIA_TYPE, &serde_json::json!({ "error": "content-type must be application/json" }), &passes::current_secrets(&self.root)));
@@ -1714,7 +1720,20 @@ impl BoardMode {
         let query = req.uri().query().unwrap_or("").to_string();
         // Uploads may be 25 MB; anything bigger is refused by the route (413) without reading it all.
         let limit = if upload { ckanban_board::tickets::files::MAX_ATTACHMENT_BYTES + 1 } else { 16 << 20 };
-        let body = match Limited::new(req.into_body(), limit).collect().await {
+        // Counted until the answer is ready, so the page can tell a slow upload from one that stopped.
+        let mut arrival = header(crate::arrivals::UPLOAD_ID_HEADER).filter(|_| upload).and_then(|id| self.arrivals.begin(&id));
+        if let Some(a) = &mut arrival {
+            let bus = self.core.bus.clone();
+            a.tell(move |v| bus.emit_json(v));
+        }
+        let counter = arrival.as_ref().map(crate::arrivals::Arrival::counter);
+        let counted = req.into_body().map_frame(move |f| {
+            if let (Some(n), Some(d)) = (&counter, f.data_ref()) {
+                n.fetch_add(d.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            f
+        });
+        let body = match Limited::new(counted, limit).collect().await {
             Ok(b) => b.to_bytes().to_vec(),
             Err(_) if upload => vec![0; limit],
             Err(_) => return Ok(passes::json_answer(StatusCode::PAYLOAD_TOO_LARGE, &serde_json::json!({ "error": "request body too large" }), &passes::current_secrets(&self.root))),

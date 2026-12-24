@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "../../components/toast";
 import { isStandalone } from "../helper/push";
 import { sharedFields, sharedInto } from "./newTicketText";
-import { dropShare, readDraft, stored, sweepDrafts, sweepShares, takeShare, type Draft, type Shared, type SharedFiles } from "./shareIn";
+import { dropShare, readDraft, stored, sweepDrafts, sweepShares, takeShare, type Draft, type Lost, type Shared, type SharedFiles } from "./shareIn";
 
 const WAITING = "ckanban.share";
 const session = stored(() => sessionStorage);
@@ -31,7 +31,7 @@ function arrived(): string | null {
   return session.get(WAITING);
 }
 
-export type SharedForm = { title: string; body: string; files?: string; shared?: SharedFiles };
+export type SharedForm = { title: string; body: string; files?: string; shared?: SharedFiles; lost?: Lost };
 
 /**
  * A share waiting for this page: `open` shows New ticket (on `board`, when an unsaved ticket was being written there)
@@ -47,10 +47,13 @@ export function useShareIn(ready: boolean, open: (board?: string) => void) {
   useEffect(() => {
     const waiting = arrived();
     setId(waiting);
+    if (!waiting) setSettled(true);
     // What a New ticket was cut off with waits for the next one there (NewTicketDialog).
     sweepDrafts();
     void sweepShares().catch(() => {});
   }, []);
+  // Looked at the address, and anything shared was taken: until then no other form opens by itself.
+  const [settled, setSettled] = useState(false);
   const taking = useRef(false);
   useEffect(() => {
     if (!id || !ready || taking.current) return;
@@ -58,6 +61,7 @@ export function useShareIn(ready: boolean, open: (board?: string) => void) {
     session.set(WAITING, null);
     const draft = readDraft();
     void takeShare(id).catch(() => null).then((shared) => {
+      setSettled(true);
       if (!shared) toast("What you shared didn't arrive. Share it again.", { tone: "error" });
       if (draft && shared) return setAsking({ draft, shared });
       if (!draft && !shared) return;
@@ -72,7 +76,7 @@ export function useShareIn(ready: boolean, open: (board?: string) => void) {
     show.current(draft.profile);
   };
   return {
-    form,
+    form, settled: settled && !asking,
     ask: asking && { title: asking.draft.title.trim(), add: () => answer(true), keep: () => answer(false) },
     done: () => setForm(null),
   };
