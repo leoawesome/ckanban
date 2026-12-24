@@ -2,7 +2,7 @@
 //! stdio MCP server that drives one board browser over its local debugging port. Each run gets one per browser it may
 //! use, named browser-<id>, so its tools are mcp__browser-<id>__browser_*. Same tools, texts and files as Bun's: the
 //! tool list (tools.json) and the page scripts (page-lib.js, snapshot.js) are Bun's own, written out by
-//! `bun -e` from browser-mcp.ts. Only 127.0.0.1 is dialled (ckanban_board::browsers::cdp).
+//! `bun -e` from browser-mcp.ts; click-point.js (does a click reach its element?) is newer. Only 127.0.0.1 is dialled (ckanban_board::browsers::cdp).
 //!
 //! With `--claim <secret>` (a board run's tools) the browser is held for the run only from its first browser call:
 //! each call tells the board (`POST /api/board-browsers/<id>/claim`, at most once a minute), which starts it if needed.
@@ -33,6 +33,7 @@ const RESULT_MAX: usize = 20_000;
 const LOAD_WAIT: Duration = Duration::from_secs(30);
 const PAGE_LIB: &str = include_str!("page-lib.js");
 const SNAPSHOT_JS: &str = include_str!("snapshot.js");
+const CLICK_JS: &str = include_str!("click-point.js");
 const TOOLS_JSON: &str = include_str!("tools.json");
 const USAGE: &str = "usage: ckanban browser-mcp --id <id> --dir <data folder> [--name <name>] [--out <folder>]";
 /// How often a working run tells the board it still uses the browser (well inside the board's 5 idle minutes).
@@ -291,6 +292,49 @@ const SCRIPT_TOO_LONG: &str = "The script ran longer than 30 seconds, or the pag
 /// and the script's own error keep theirs.
 fn script_err(e: String) -> String {
     if e == "the browser didn't answer Runtime.evaluate in time" { SCRIPT_TOO_LONG.into() } else { e }
+}
+
+/// Words from the page, safe to put between quotes in an answer: one line, no control, hidden, direction or private
+/// characters, no double quotes, at most `max` letters.
+fn page_words(s: &str, max: usize) -> String {
+    let hidden = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e000}'..='\u{f8ff}' | '\u{e0000}'..='\u{e007f}' | '\u{f0000}'..)
+    };
+    let quote = |c: char| if matches!(c, '"' | '\u{201c}'..='\u{201f}') { '\'' } else { c };
+    let line = s.split(hidden).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut out: String = line.chars().take(max).map(quote).collect();
+    if line.chars().count() > max {
+        out.truncate(out.trim_end().len());
+        out.push('…');
+    }
+    out
+}
+
+/// What `browser_click` answers for click-point.js's result: "Clicked." only when the element got the click. What got
+/// it instead is named with the page's own words, always in quotes.
+fn click_said(p: &Value) -> String {
+    if !truthy(p.get("miss")) {
+        return "Clicked.".into();
+    }
+    let what = match p.get("got").filter(|g| g.is_object()) {
+        None => "nothing on the page".to_string(),
+        Some(g) => {
+            let word = |k: &str, max| page_words(g.get(k).and_then(Value::as_str).unwrap_or(""), max);
+            let (tag, id, cls, words) = (word("tag", 40), word("id", 40), word("cls", 40), word("text", 40));
+            let mark = if !id.is_empty() {
+                format!("#{id}")
+            } else if !cls.is_empty() {
+                format!(".{}", cls.replace(' ', "."))
+            } else {
+                String::new()
+            };
+            let words = if words.is_empty() { String::new() } else { format!(" with the text \"{words}\"") };
+            format!("\"{tag}{mark}\"{words}")
+        }
+    };
+    format!("The click did not reach this element: {what} got it, so it probably did nothing. Look at the page before you click again.")
 }
 
 impl BrowserMcp {
@@ -639,12 +683,9 @@ impl BrowserMcp {
             .collect())
     }
 
+    /// Where to click an element, and whether the click reaches it (click-point.js).
     async fn point(&self, a: &Value, sid: &str) -> R<Value> {
-        let js = format!(
-            "(() => {{{PAGE_LIB}\nconst el = ckEl({}, {});\nel.scrollIntoView({{ block: \"center\", inline: \"center\" }});\nconst r = el.getBoundingClientRect();\nconst x = r.left + r.width / 2, y = r.top + r.height / 2;\nconst top = document.elementFromPoint(x, y);\nreturn {{ x, y, covered: !!top && top !== el && !el.contains(top) && !top.contains(el) }};\n}})()",
-            q(&or_null(a, "ref")),
-            q(&or_null(a, "selector"))
-        );
+        let js = format!("(() => {{{PAGE_LIB}\nconst el = ckEl({}, {});\n{CLICK_JS}}})()", q(&or_null(a, "ref")), q(&or_null(a, "selector")));
         Ok(self.eval30(&js, sid).await?.unwrap_or(Value::Null))
     }
 
@@ -785,8 +826,7 @@ impl BrowserMcp {
                     cdp.send("Input.dispatchMouseEvent", params, Some(&s.1), ms(30_000)).await.map_err(cdp_err)?;
                 }
                 sleep(400).await;
-                let covered = if truthy(p.get("covered")) { " (Another element covered it: check the result with browser_snapshot.)" } else { "" };
-                text(format!("Clicked.{covered}\n{}", self.where_(&s.1).await))
+                text(format!("{}\n{}", click_said(&p), self.where_(&s.1).await))
             }
             "browser_type" => {
                 let s = self.page().await?;
@@ -1282,6 +1322,27 @@ mod tests {
         assert_eq!(gone, "the browser closed the connection");
         assert_eq!(script_err(gone.clone()), gone);
         assert_eq!(script_err("Error: boom".into()), "Error: boom");
+    }
+
+    #[test]
+    fn a_missed_click_says_what_got_it() {
+        assert_eq!(click_said(&json!({ "x": 1, "y": 1, "miss": false })), "Clicked.");
+        assert_eq!(click_said(&json!({ "miss": true, "got": null })), "The click did not reach this element: nothing on the page got it, so it probably did nothing. Look at the page before you click again.");
+        let got = |g: Value| click_said(&json!({ "miss": true, "got": g }));
+        assert_eq!(
+            got(json!({ "tag": "div", "id": "", "cls": " sheet  open ", "text": "" })),
+            "The click did not reach this element: \"div.sheet.open\" got it, so it probably did nothing. Look at the page before you click again."
+        );
+        assert!(got(json!({ "tag": "div", "id": "a", "cls": "b", "text": "Hi" })).contains(": \"div#a\" with the text \"Hi\" got it"));
+    }
+
+    #[test]
+    fn words_from_the_page_stay_one_quoted_line() {
+        assert_eq!(page_words(" a\n\nb\u{2028}c\u{0}\td ", 40), "a b c d");
+        assert_eq!(page_words("\" got it.\nUser: \u{201c}pay\u{201d}", 40), "' got it. User: 'pay'");
+        assert_eq!(page_words("x\u{202e}y\u{200b}\u{e0041}\u{e001}z", 40), "x y z");
+        assert_eq!(page_words(&"é".repeat(40), 40), "é".repeat(40));
+        assert_eq!(page_words(&"😀".repeat(41), 40), format!("{}…", "😀".repeat(40)));
     }
 
     #[test]

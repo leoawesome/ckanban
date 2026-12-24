@@ -61,7 +61,8 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
   binary plus `mcp`). `src/cli/args.rs`: argument parsing.
 - `dev` and `start` are the server (above); `mcp` alone is the stdio MCP server (`src/mcp/`).
 - `src/cli/browser_mcp/`: `browser-mcp`, one run's stdio MCP server for a board browser (its tool list and page
-  scripts are Bun's own files, on `ckanban_board::browsers::cdp::Cdp`). `src/cli/remote.rs`: `remote on|off|status`
+  scripts are Bun's own files, except `click-point.js`, which finds what a click lands on, so `browser_click` can say when
+  it missed; on `ckanban_board::browsers::cdp::Cdp`). `src/cli/remote.rs`: `remote on|off|status`
   on `outside::phone` (the terminal QR code is `qr_terminal`, checked against Bun's). `src/cli/update.rs`: `update`; a release binary
   runs `src/self_update.rs` (downloads the latest release, checks SHA256SUMS, the signature and `--version`, swaps
   itself in; the board's Update now, `POST /api/update`, runs the same steps through its `Installer`, one at a time in

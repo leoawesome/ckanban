@@ -60,7 +60,7 @@ fn name_of(p: &Obj) -> &str {
 }
 
 /// What screens call it after the @: a personal teammate's `name` is its permanent ID.
-fn handle_of(p: &Obj) -> &str {
+pub fn handle_of(p: &Obj) -> &str {
     text(p, "handle").unwrap_or(name_of(p))
 }
 

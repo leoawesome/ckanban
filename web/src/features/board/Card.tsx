@@ -283,7 +283,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const finish = underWay ? null : ended;
   // Claude just moved it here: a fading ring, then a "new" dot until hovered or opened.
   const arrival = useArrival(ticket.id);
-  const lastAt = ticket.session ? ticket.session.lastMessage?.at || ticket.session.updatedAt : row && done ? ticket.updatedAt : null;
+  // A Done row says when it was finished; its last message can be much older or newer.
+  const lastAt = row && done && ticket.doneAt ? ticket.doneAt : ticket.session ? ticket.session.lastMessage?.at || ticket.session.updatedAt : row && done ? ticket.updatedAt : null;
   // The shared 30s ticker only for a card with something to time: its "Your turn" pulse, or a "5m ago" under a day old.
   // Older ones read "3d ago" and change at most once a day: the shared hourly ticker keeps them moving.
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);

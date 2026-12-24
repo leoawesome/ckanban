@@ -122,6 +122,7 @@ impl Teammates {
         let mut by = self.team.job_card(None, ALERTS);
         if let (Some(Value::Object(b)), Some(row)) = (by.as_mut(), self.team.job_of(None, ALERTS)) {
             b.insert("ai".into(), crate::team::jobs::ai_of_row(&row).into());
+            b.insert("handle".into(), crate::team::jobs::handle_of(&row).into());
         }
         f(by, off);
     }

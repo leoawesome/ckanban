@@ -51,7 +51,8 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
 
 /**
  * Claude's interview questions, one at a time (like Claude Code's question picker).
- * Keys: 1-9 pick an option, Enter goes next, Backspace/← goes back when not typing.
+ * Keys: 1-9 pick an option, ↑/↓ move between the answers without picking, Enter goes next, Backspace/← goes back when
+ * not typing.
  */
 export function QuestionsForm({ questions, answered, answer, replaced, closed, replied, disabled: off, onSubmit, onClose, storageKey, onPreview, loadMockup }: {
   questions: Question[];
@@ -153,13 +154,25 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   const otherRef = useRef<HTMLTextAreaElement | null>(null);
   const typeOther = (v: string) =>
     update(step, (x) => ({ ...x, other: v, otherOn: !!v.trim(), picked: q.multiSelect || !v.trim() ? x.picked : [] }));
-  const focusOther = () =>
+  const pickOther = () =>
     update(step, (x) => (x.other.trim() && !x.otherOn ? { ...x, otherOn: true, picked: q.multiSelect ? x.picked : [] } : x));
+
+  // Arrows only move: coming in with one leaves the picked option as it is, and Enter there picks the typed text first.
+  const byArrow = useRef(false);
+  const focusOther = () => { if (!byArrow.current) pickOther(); };
+  const enterOther = () => (a.other.trim() && !a.otherOn ? pickOther() : next());
 
   // A send in flight: the buttons and keys are off until it is done (the ref also stops a second tap in the same tick).
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const disabled = off || sending;
+  // The answer or field with the keyboard is switched off: the browser would drop the focus on the page, where an arrow
+  // changes ticket. The form keeps it.
+  useLayoutEffect(() => {
+    if (disabled && root.current?.contains(document.activeElement) && document.activeElement!.matches(":disabled")) {
+      root.current.focus({ preventScroll: true });
+    }
+  }, [disabled]);
   const close = () => {
     if (sendingRef.current || disabled || !onClose) return;
     sendingRef.current = true;
@@ -200,7 +213,27 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   if (replied) return <AnsweredCard questions={questions} replied />;
   if (answered) return <AnsweredCard questions={questions} answer={answer} />;
 
+  /** Plain ↑/↓: to the answer (or "Or type your own") above or below the focus. At the ends it stays, and the page may scroll. */
+  const onArrow = (e: React.KeyboardEvent) => {
+    const from = e.target as HTMLElement;
+    if (from.tagName === "INPUT" || (from.tagName === "TEXTAREA" && (summary || from !== otherRef.current || e.key === "ArrowDown" || a.other || e.nativeEvent.isComposing))) return;
+    e.stopPropagation(); // never to the ticket panel, where it opens another ticket
+    if (sending) e.preventDefault();
+    if (disabled || summary) return;
+    const stops = [...e.currentTarget.querySelectorAll<HTMLElement>(".qopts .qopt, .qopts .qother")];
+    const down = e.key === "ArrowDown";
+    // From the form itself: the first or the last. From a Preview, a link or a button of the form: the nearest one that way.
+    const isPast = (el: HTMLElement) => !!(from.compareDocumentPosition(el) & (down ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
+    const to = from === e.currentTarget ? stops.at(down ? 0 : -1) : down ? stops.find(isPast) : stops.findLast(isPast);
+    if (!to) return;
+    e.preventDefault();
+    byArrow.current = true;
+    to.focus();
+    byArrow.current = false;
+  };
+
   const onKey = (e: React.KeyboardEvent) => {
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) return onArrow(e);
     const { tagName } = e.target as HTMLElement;
     if (tagName === "INPUT" || tagName === "TEXTAREA") return;
     // A held Enter can follow focus from Change to the card or activate Send again after a failure.
@@ -294,7 +327,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
               ) : option;
             })}
             <AnswerBox key={step} value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""} inputRef={otherRef}
-              placeholder="Or type your own" label="Your own answer" onFocus={focusOther} onChange={typeOther} onEnter={next} />
+              placeholder="Or type your own" label="Your own answer" onFocus={focusOther} onChange={typeOther} onEnter={enterOther} />
           </div>
         </div>
       ) : steps ? (

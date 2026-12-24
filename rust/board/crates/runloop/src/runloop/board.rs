@@ -321,6 +321,8 @@ pub struct RunLoop {
     /// P1b: a Mac-only notice (title, body, the link a click opens), set by board mode once the helper's channels
     /// exist (a plan done).
     pub(super) mac_only: std::sync::OnceLock<MacOnly>,
+    /// Told each time the user sends a ticket message themselves (the helper's "were they awake"), set by board mode.
+    pub(super) user_typed: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// `/api/providers`' kept probe (each AI installed and signed in), for the hand-off (set by board mode).
     pub(super) catalog: std::sync::OnceLock<Arc<crate::provider::catalog::Catalog>>,
     /// The board's teammates, for chat guests (`@reviewer`); set by board mode.
@@ -437,6 +439,7 @@ impl RunLoop {
             recall: std::sync::OnceLock::new(),
             schedules: std::sync::OnceLock::new(),
             mac_only: std::sync::OnceLock::new(),
+            user_typed: std::sync::OnceLock::new(),
             catalog: std::sync::OnceLock::new(),
             team: std::sync::OnceLock::new(),
             guest_jobs: Mutex::new(HashMap::new()),
@@ -515,6 +518,15 @@ impl RunLoop {
     /// P1b: the helper's Mac-only notice.
     pub fn set_mac_only(&self, f: MacOnly) {
         let _ = self.mac_only.set(f);
+    }
+    /// Called each time the user sends a ticket message themselves, on any board.
+    pub fn set_user_typed(&self, f: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.user_typed.set(f);
+    }
+    pub(super) fn note_user_typed(&self) {
+        if let Some(f) = self.user_typed.get() {
+            f();
+        }
     }
 
     pub fn ops(&self) -> Arc<dyn crate::git::ops::BoardOps> {

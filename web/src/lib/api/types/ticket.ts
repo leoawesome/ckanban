@@ -406,6 +406,8 @@ export interface Ticket {
   pinnedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** When it was moved to Done (kept until it is finished again, so only read it on a Done ticket). */
+  doneAt?: string | null;
   body: string;
   running?: boolean;
   ticketPaused?: boolean;

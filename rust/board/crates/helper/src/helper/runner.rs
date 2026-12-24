@@ -18,7 +18,7 @@ use ckanban_core::time::{day_key, iso, parse_date};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-use super::core::{HelperCore, HelperSink, OutBody, Reason, first_up, handle};
+use super::core::{HelperCore, HelperSink, OutBody, Reason, first_up};
 use super::decide::{self, CheckContext, CheckedDecision, CheckedSend, ItemState, REMIND_MAX_MIN, REMIND_MAX_STEPS, summary_allowed_at, urgent_refusal, you_said};
 use super::local;
 use super::messages::{self, Msg, NewMessage};
@@ -596,7 +596,7 @@ impl HelperRunner {
         self.save();
         let input = self.input(&g, s).await;
         let call = SideCallInput {
-            system: decide::system(handle(self.core.job_by().as_ref()).as_deref()),
+            system: decide::system(self.core.job_name().as_deref()),
             prompt: crate::runs::js::stringify(&input),
             model: Some(s.model.clone()),
             json_schema: Some(decide::DECISION_SCHEMA.clone()),
@@ -957,7 +957,9 @@ impl HelperRunner {
         }
         if ok {
             self.st_set("firstUrgentAsked", true);
-            if in_night(now, &s.night) {
+            // The user wrote to a ticket shortly before: they were awake, so the morning doesn't ask about this one. An
+            // earlier alert that may have woken them stays marked.
+            if in_night(now, &s.night) && !self.core.user_awake_at(now) {
                 self.st_set("nightWokeAt", at.clone());
                 self.st_set("nightWokeFor", send.one_line.clone());
             }
@@ -1291,7 +1293,7 @@ impl HelperRunner {
         if self.st_str("helloSentAt").is_some() {
             return;
         }
-        let me = handle(self.core.job_by().as_ref()).map(|h| format!("I'm {h}")).unwrap_or_else(|| "it's your teammate".into());
+        let me = self.core.job_name().map(|h| format!("I'm {h}")).unwrap_or_else(|| "it's your teammate".into());
         let at = iso(self.now());
         self.st_set("helloSentAt", at.clone());
         self.save();

@@ -202,3 +202,143 @@ for (const width of [1280, 390]) {
     expect(find(".qopt.on .qlabel").textContent).toBe("Drawn");
   });
 }
+
+/** A form with these questions; `seen` gets the arrow keys that get past it to the ticket panel's window listener. */
+async function arrows(more: object = {}, qs: object[] = questions.slice(0, 1), width = 1280) {
+  window.happyDOM.setInnerWidth(width);
+  const onSubmit = mock((_text: string): void | Promise<unknown> => {});
+  const seen: string[] = [];
+  const listen = (e: KeyboardEvent) => { seen.push(`${e.altKey ? "Alt+" : ""}${e.key}`); };
+  window.addEventListener("keydown", listen);
+  stopListening = () => window.removeEventListener("keydown", listen);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (over: object = {}) => act(async () => {
+    root.render(createElement(QuestionsForm, { questions: qs, answered: false, disabled: false, onSubmit, ...more, ...over } as Parameters<typeof QuestionsForm>[0]));
+  });
+  await render();
+  return { onSubmit, seen, render };
+}
+let stopListening = () => {};
+afterEach(() => { stopListening(); stopListening = () => {}; });
+
+const at = () => {
+  const e = document.activeElement as HTMLElement;
+  return e.matches(".qcard") ? "form" : e.matches("textarea") ? "own" : e.querySelector(".qlabel")?.textContent ?? e.textContent;
+};
+const key = (k: string, init: KeyboardEventInit = {}) => press(document.activeElement as HTMLElement, k, init);
+const type = (text: string) => act(async () => {
+  const box = find("textarea.qother") as unknown as HTMLTextAreaElement;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const picked = () => [...document.querySelectorAll('.qopt[aria-checked="true"] .qlabel')].map((e) => e.textContent);
+
+for (const multiSelect of [false, true]) {
+  test(`Up and Down walk the answers and the own answer, and only that (${multiSelect ? "several picks" : "a pick sends"})`, async () => {
+    const { onSubmit, seen } = await arrows({}, [{ ...questions[0], multiSelect }]);
+    expect(at()).toBe("form");
+    const before = picked(); // a pick-one question starts with its first answer picked
+    const walk = [];
+    for (const k of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "ArrowUp"]) {
+      await key(k);
+      walk.push(at());
+    }
+    expect(walk).toEqual(["Blue", "Red", "own", "own", "Red", "Blue", "Blue"]);
+    expect(picked()).toEqual(before);
+    expect(onSubmit).not.toHaveBeenCalled();
+    // The empty field's own Down is a typing key, which the panel leaves alone.
+    expect(seen).toEqual(["ArrowDown"]);
+  });
+}
+
+test("Up from the form itself goes to the last stop", async () => {
+  await arrows();
+  await key("ArrowUp");
+  expect(at()).toBe("own");
+});
+
+test("with text in the own answer the arrows stay with the cursor", async () => {
+  await arrows();
+  await act(async () => { find("textarea").focus(); });
+  await type("Green");
+  expect(await key("ArrowUp")).toBe(false);
+  expect(at()).toBe("own");
+});
+
+test("arrows into a set-aside own answer keep the pick; Enter there picks it, and only then goes on", async () => {
+  const { onSubmit } = await arrows({}, questions);
+  await act(async () => { find("textarea").focus(); });
+  await type("Green");
+  click(".qopt:nth-child(2)");
+  expect(picked()).toEqual(["Red"]);
+  await act(async () => { find(".qopt:nth-child(2)").focus(); });
+  await key("ArrowDown");
+  expect(at()).toBe("own");
+  expect(picked()).toEqual(["Red"]);
+  await key("Enter");
+  expect(picked()).toEqual([]);
+  expect(find(".qquestion").textContent).toBe("A color?");
+  await key("Enter");
+  expect(find(".qquestion").textContent).toBe("Where?");
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+test("from a Preview button the arrows go to the answers around it", async () => {
+  await arrows({ onPreview: () => {} }, [{ ...questions[0], options: [{ label: "Blue", mockup: "a.html" }, { label: "Red", mockup: "b.html" }] }]);
+  await act(async () => { find(".qpreview").focus(); });
+  await key("ArrowDown");
+  expect(at()).toBe("Red");
+  await act(async () => { find(".qpreview").focus(); });
+  await key("ArrowUp");
+  expect(at()).toBe("Blue");
+});
+
+for (const width of [1280, 390]) {
+  test(`on the last check the arrows only scroll at ${width}px`, async () => {
+    const { seen, onSubmit } = await arrows({}, questions, width);
+    click(".qmain");
+    click(".qmain");
+    expect(document.querySelector(".qopts")).toBeNull();
+    for (const k of ["ArrowDown", "ArrowUp"]) {
+      expect(await key(k)).toBe(false);
+      expect(at()).toBe("form");
+    }
+    expect(seen).toEqual([]);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+}
+
+test("Alt and arrow, J and K still reach the ticket panel", async () => {
+  const { seen } = await arrows();
+  await key("ArrowDown", { altKey: true });
+  await key("j");
+  await key("k");
+  expect(seen).toEqual(["Alt+ArrowDown", "j", "k"]);
+  expect(at()).toBe("form");
+});
+
+test("while the answer is on its way the arrows move nothing, and the form keeps the keyboard", async () => {
+  let done = () => {};
+  const { seen } = await arrows({ onSubmit: () => new Promise<void>((r) => { done = r; }) });
+  await key("ArrowDown");
+  click(".qopt"); // Enter on the focused answer: the browser's own click
+  await act(async () => {});
+  expect(find(".qmain").textContent).toBe("Sending…");
+  expect(at()).toBe("form"); // the answer it was on is off now, which would drop the focus on the page
+  await key("ArrowDown");
+  expect(at()).toBe("form");
+  expect(seen).toEqual([]);
+  await act(async () => { done(); });
+  await key("ArrowDown");
+  expect(at()).toBe("Blue");
+});
+
+test("a form that is off because its teammate works doesn't change ticket either", async () => {
+  const { seen, render } = await arrows();
+  await key("ArrowDown");
+  await render({ disabled: true });
+  expect(at()).toBe("form");
+  await key("ArrowDown");
+  expect(at()).toBe("form");
+  expect(seen).toEqual([]);
+});

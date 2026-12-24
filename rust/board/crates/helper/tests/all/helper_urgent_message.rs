@@ -11,7 +11,7 @@ use ckanban_board_helper::bus::Bus;
 use ckanban_board_helper::helper::board::{Facts, HelperBoard};
 use ckanban_board_helper::helper::channels::Sender;
 use ckanban_board_helper::helper::runner::SideFn;
-use ckanban_board_helper::helper::waits::rs;
+use ckanban_board_helper::helper::waits::{NewWait, rs};
 use ckanban_board_helper::helper::{Helper, notify_settings};
 use ckanban_board_helper::index::store::BoardList;
 use ckanban_board_helper::index::ticket::Tk;
@@ -538,4 +538,103 @@ async fn an_automation_alert_tells_the_whole_reason() {
     rig.h.watch.automation_no_ticket("p", "l1", "WhatsApp desk watcher", why).await;
     let text = rig.sends("urgent")[0].out["text"].as_str().unwrap().to_string();
     assert!(text.contains(why), "{text}");
+}
+
+/// A question of ticket `t2` the watching AI finds urgent, sent now. The night of the rig is made four hours long.
+async fn urgent_alert(rig: &Rig, question: &str) {
+    let hour = ckanban_board_helper::helper::local::parts(ckanban_core::time::parse_date(START).unwrap()).hour;
+    let night = json!({ "start": format!("{:02}:00", (hour + 23) % 24), "end": format!("{:02}:00", (hour + 3) % 24) });
+    rig.h.runner.settings.update(&json!({ "night": night })).unwrap();
+    let before = rig.sends("urgent").len();
+    let wait = NewWait { board: "p".into(), ticket_id: "t2".into(), kind: "questions".into(), identity: format!("questions:{question}"), question: question.into(), label: "Answer 1 question".into(), since: START.into(), urgent: false, why: None };
+    let key = rs(&rig.h.core.route(wait).await, "key").to_string();
+    rig.replies.lock().push(SideCallResult::Ok {
+        text: js::stringify(&json!({ "sends": [{ "level": "urgent", "oneLine": question, "why": "x", "itemKeys": [key], "escalation": [{ "channel": "push", "afterMin": 0 }] }], "nextWakeIn": 30, "notes": "", "log": "urgent" })),
+        cost_usd: 0.01,
+        model: "claude-sonnet".into(),
+        by: None,
+    });
+    rig.h.runner.wake().await;
+    assert_eq!(rig.sends("urgent").len(), before + 1, "the alert itself always goes out: {:?}", rig.log.lock());
+}
+
+/// The morning after: the "Was it right to wake you at ...?" messages.
+async fn morning(rig: &Rig) -> Vec<String> {
+    rig.advance(5 * 60 * MIN);
+    rig.tick().await;
+    rig.h.core.lock().messages.list_newest(false).iter().filter(|m| rs(m, "oneLine").starts_with("Was it right to wake you")).map(|m| rs(m, "text").to_string()).collect()
+}
+
+#[tokio::test]
+async fn the_morning_question_comes_only_for_an_alert_that_may_have_woken_the_user() {
+    // Minutes between the user's last message and the alert (None: not known, as after a restart); asked in the morning.
+    for (name, typed, asked) in [("q-5", Some(5), false), ("q-30", Some(30), false), ("q-40", Some(40), true), ("q-none", None, true)] {
+        let rig = Rig::new(name, true, Some(Some(true)));
+        if let Some(min) = typed {
+            rig.h.core.user_typed();
+            rig.advance(min * MIN);
+        }
+        urgent_alert(&rig, "Server down").await;
+        assert_eq!(morning(&rig).await.len(), usize::from(asked), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_real_wake_up_stays_asked_about_after_an_alert_while_awake() {
+    let rig = Rig::new("q-both", true, Some(Some(true)));
+    urgent_alert(&rig, "Server down").await;
+    rig.advance(10 * MIN);
+    rig.h.core.user_typed();
+    rig.advance(5 * MIN);
+    urgent_alert(&rig, "Disk full").await;
+    let asked = morning(&rig).await;
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("I woke you for: Server down"), "{asked:?}");
+}
+
+const CODE: &str = "0123456789abcdef0123456789abcdef";
+
+#[tokio::test]
+async fn who_watches_the_alerts_goes_by_its_handle_never_by_its_code() {
+    let rig = Rig::new("handle", true, None);
+    let card = |handle: Option<&str>, name: &str| {
+        let mut by = json!({ "name": name, "label": "Claude", "face": null, "ai": "claude" });
+        if let Some(h) = handle {
+            by["handle"] = h.into();
+        }
+        rig.h.core.set_alerts_job(Some(by), None);
+    };
+    card(Some("claude"), CODE);
+    assert_eq!(rig.h.core.who(), "@claude");
+    // What is stored and what the page finds the face with stays as it was.
+    assert_eq!(rig.h.core.job_by(), Some(json!({ "name": CODE, "label": "Claude", "face": null })));
+    rig.say("FYI the build is green", false).await.unwrap();
+    assert_eq!(rig.comments(), ["Passed to @claude: FYI the build is green"]);
+    let line = rig.h.runner.status().await["line"].as_str().unwrap().to_string();
+    assert!(line.starts_with("@claude is watching, "), "{line}");
+    // Renamed: the next look brings the new handle.
+    card(Some("scout"), CODE);
+    assert_eq!(rig.h.core.who(), "@scout");
+    // Only a code is known.
+    card(None, CODE);
+    assert_eq!(rig.h.core.who(), "your teammate");
+    card(Some(CODE), CODE);
+    assert_eq!(rig.h.core.who(), "your teammate");
+    // A teammate from before personal ones: its name is its handle.
+    card(None, "owl");
+    assert_eq!(rig.h.core.who(), "@owl");
+    rig.h.core.set_alerts_job(None, None);
+    assert_eq!(rig.h.core.who(), "your teammate");
+}
+
+#[test]
+fn a_stored_message_with_a_code_shows_the_label() {
+    let line = |by: Value| {
+        let m = json!({ "level": "pause", "oneLine": "x", "items": [], "by": by });
+        ckanban_board_helper::helper::messages::row_lines(m.as_object().unwrap()).1
+    };
+    assert_eq!(line(json!({ "name": CODE, "label": "Claude" })), "@Claude can't run right now, so you get each wait directly");
+    assert_eq!(line(json!({ "name": CODE })), "Your teammate can't run right now, so you get each wait directly");
+    assert_eq!(line(json!({ "name": "owl", "label": "Owl" })), "@owl can't run right now, so you get each wait directly");
+    assert_eq!(line(Value::Null), "Your teammate can't run right now, so you get each wait directly");
 }

@@ -436,6 +436,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         && let Some((pick, revision)) = runs.guest_pick(slug, &target, &text, mentions).map_err(err)?
     {
         let turn = runs.ask_guest(slug, id, &text, pick, revision).map_err(err)?;
+        runs.note_user_typed();
         let now = runs.tickets.get(slug, id).unwrap_or(target);
         let mut v = w.view_pub(slug, &now);
         if let Value::Object(m) = &mut v {
@@ -492,6 +493,10 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         if let Err((_, e)) = done {
             eprintln!("board: {slug}/{id}: couldn't keep the outside-session mark: {e}");
         }
+    }
+    // Not `by_user` alone: a Claude session outside the board counts as the user there, but it isn't them at the keys.
+    if users_own {
+        runs.note_user_typed();
     }
     if by_user && !text.starts_with('/') {
         runs.user_replied(slug, id);
@@ -587,5 +592,63 @@ impl crate::tickets::upper_routes::RunRoutes for RunLoop {
     }
     fn chat_answer(self: Arc<Self>, w: &Writes, req: &Req, slug: &str, id: &str, rest: &[&str]) -> Result<Reply, Refusal> {
         crate::chat::routes::answer(&self, w, req, slug, id, rest)
+    }
+}
+
+#[cfg(test)]
+mod user_typed_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::super::test_board::{board, ticket};
+    use super::*;
+    use crate::api::StandIn;
+    use super::super::live_pass::Live;
+
+    /// Only the user's own message to a ticket says they are awake: typed or a form's answers, not an AI's, a ticket's
+    /// or a remote agent's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_the_users_own_ticket_message_counts() {
+        let b = board();
+        let seen = Arc::new(AtomicUsize::new(0));
+        let n = seen.clone();
+        b.runs.set_user_typed(Arc::new(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+        }));
+        let w = Writes::new(b.core.tickets.clone(), b.core.reads.clone(), Arc::new(StandIn), Arc::new(|_, _| Ok(vec![])));
+        let other = ticket(&b, "Other", json!({ "status": "in_progress" }));
+        let send = |text: &str, change: &dyn Fn(&mut Req)| {
+            let id = ticket(&b, "Target", json!({ "status": "review" }));
+            let mut req = Req {
+                method: "POST".into(),
+                path: format!("/api/profiles/b/tickets/{id}/chat"),
+                query: String::new(),
+                run: None,
+                huddle: false,
+                live: None,
+                source: Some("ui".into()),
+                agent: None,
+                agent_id: None,
+                content_type: "application/json".into(),
+                file_name: None,
+                body: json!({ "text": text }).to_string().into_bytes(),
+                user: Arc::new(|| true),
+                from_user: Arc::new(|| true),
+            };
+            change(&mut req);
+            let before = seen.load(Ordering::SeqCst);
+            let r = chat(&b.runs, &w, &req, "b", &id);
+            assert!(matches!(r, Ok(Reply::Json(202, _))), "{text}: {:?}", r.err());
+            seen.load(Ordering::SeqCst) - before
+        };
+        assert_eq!(send("go on", &|_| ()), 1, "typed by the user");
+        assert_eq!(send(&format!("{}\n1. Colour: Blue", super::super::rules::ANSWER_PREFIX), &|_| ()), 1, "a form's answers");
+        assert_eq!(send("carry on", &|r| r.source = Some("outside:claude-code".into())), 0, "an AI outside the board");
+        assert_eq!(send("hello", &|r| r.agent = Some("Grok Bot".into())), 0, "a remote agent");
+        let from = other.clone();
+        let run = move |r: &mut Req| {
+            r.run = Some(format!("b/{from}"));
+            r.live = Some(Live { board: "b".into(), id: from.clone(), seat: super::super::live_pass::Seat::Run, named: false });
+        };
+        assert_eq!(send("from a ticket", &run), 0, "another ticket's run");
     }
 }

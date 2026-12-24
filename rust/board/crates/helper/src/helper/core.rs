@@ -92,7 +92,14 @@ pub struct HelperCore {
     job_off: RwLock<Option<String>>,
     /// The AI the alerts job runs on now ("claude"), for the settings that only count on one.
     job_ai: RwLock<Option<String>>,
+    /// The @handle of who does it, without the @: `by.name` is a personal teammate's permanent code, never shown.
+    job_handle: RwLock<Option<String>>,
+    /// When the user last sent a ticket message, on any board (`user_typed`).
+    typed_at: Mutex<Option<f64>>,
 }
+
+/// How long after the user's own message a night alert counts as "they were awake".
+const AWAKE_MS: f64 = 30.0 * 60_000.0;
 
 /// `tapTicket`: the one ticket an urgent alert or reminder is about.
 pub fn tap_ticket(m: &Msg) -> Value {
@@ -138,9 +145,18 @@ pub fn tap_page(m: &Msg) -> Option<String> {
     })
 }
 
-/// "@scout" of a message's or job's `by`.
+/// A personal teammate's permanent code (its `name`), which nobody should read.
+fn is_code(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// "@scout" of a stored message's `by`: its name, or its label when the name is a code (as the page's
+/// `alertsMateText.ts`). For who does the job now, ask `HelperCore::job_name`.
 pub fn handle(by: Option<&Value>) -> Option<String> {
-    by?.get("name")?.as_str().filter(|n| !n.is_empty()).map(|n| format!("@{n}"))
+    let text = |k: &str| by?.get(k)?.as_str().filter(|n| !n.is_empty());
+    let name = text("name")?;
+    let shown = if is_code(name) { text("label")? } else { name };
+    Some(format!("@{shown}"))
 }
 
 /// The same words at the start of a sentence.
@@ -172,6 +188,8 @@ impl HelperCore {
             on_alerts,
             job_off: RwLock::new(None),
             job_ai: RwLock::new(None),
+            job_handle: RwLock::new(None),
+            typed_at: Mutex::new(None),
         })
     }
 
@@ -241,12 +259,14 @@ impl HelperCore {
         helper_on(settings) && self.sink().is_some() && self.job_off.read().is_none()
     }
 
-    /// Who does the alerts job now: `by` goes on every message (`{ name, label, face }`; an `ai` on it is kept apart),
-    /// `off` is why nobody can. The board looks again every few seconds and after each change of the jobs.
+    /// Who does the alerts job now: `by` goes on every message (`{ name, label, face }`; an `ai` and a `handle` on it
+    /// are kept apart, so the stored form never changes), `off` is why nobody can. The board looks again every few seconds and after each change of the jobs.
     pub fn set_alerts_job(&self, mut by: Option<Value>, off: Option<String>) {
         *self.job_off.write() = off;
         let ai = by.as_mut().and_then(Value::as_object_mut).and_then(|b| b.shift_remove("ai"));
         *self.job_ai.write() = ai.as_ref().and_then(Value::as_str).map(str::to_string);
+        let handle = by.as_mut().and_then(Value::as_object_mut).and_then(|b| b.shift_remove("handle"));
+        *self.job_handle.write() = handle.as_ref().and_then(Value::as_str).map(str::to_string);
         self.lock().messages.by = by;
     }
 
@@ -263,9 +283,27 @@ impl HelperCore {
         self.lock().messages.by.clone()
     }
 
-    /// Its name in a sentence: "@scout", or "your teammate" before the board knows who does it.
+    /// Its "@handle"; None before the board knows who does it, or while only its code is known.
+    pub fn job_name(&self) -> Option<String> {
+        let known = self.job_handle.read().clone();
+        let name = known.or_else(|| self.job_by()?.get("name")?.as_str().map(str::to_string))?;
+        (!name.is_empty() && !is_code(&name)).then(|| format!("@{name}"))
+    }
+
+    /// Its name in a sentence: "@scout", or "your teammate" when that isn't known.
     pub fn who(&self) -> String {
-        handle(self.job_by().as_ref()).unwrap_or_else(|| "your teammate".into())
+        self.job_name().unwrap_or_else(|| "your teammate".into())
+    }
+
+    /// The user sent a ticket message now (their own words or a form's answers; never an AI's, a ticket's or a remote
+    /// agent's message). Kept in memory only: after a restart nobody knows, and the morning question asks as before.
+    pub fn user_typed(&self) {
+        *self.typed_at.lock() = Some(self.now());
+    }
+
+    /// The user sent a ticket message in the 30 minutes before `at`, so an alert then woke nobody.
+    pub fn user_awake_at(&self, at: f64) -> bool {
+        self.typed_at.lock().is_some_and(|t| at - t <= AWAKE_MS)
     }
 
     /// Waits go to the helper now (on, plugged in, healthy).
