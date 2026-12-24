@@ -233,6 +233,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The note as the service builds it: the chat's own note, then keys, plain words and the board.
+    #[test]
+    fn a_quick_chat_tries_before_it_asks_once() {
+        let note = format!("{} {}", quick_chat_note(&json!("Work"), "work", &json!("/w")), quick_chat_keys_note(&[]));
+        assert_eq!(note.matches(crate::prompts::rules::TRY_FIRST_RULE).count(), 1, "{note}");
+    }
+
     #[test]
     fn titles_and_uuids() {
         assert_eq!(auto_title(Some("What is in this folder?\nmore lines")), "What is in this folder?");

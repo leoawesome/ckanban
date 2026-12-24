@@ -322,7 +322,8 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
 - Other tasks may use the same browser at the same time. Open a new tab of your own (`browser_tabs` with action "new", or `browser_navigate` opens one) and work only there. Leave every other tab alone: don't select, use or close a tab you didn't open."#,
         &turn,
         r#"
-- Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute."#,
+- Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute.
+- A site not listed as signed in may still be: open it in one of these browsers and look before you ask the user."#,
         if chat {
             "\n- If sign-in is required, don't sign in yourself. Ask the user to sign in from Browsers, Sign in to a site, naming the site and browser, then reply here to continue.".to_string()
         } else {
@@ -592,10 +593,15 @@ pub static FOLLOW_UP_RULE: LazyLock<String> = LazyLock::new(|| {
 
 pub const LENGTH_RULE: &str = "**Reply in one to three short sentences.** Put the answer in the first one: the yes or no, the number, the recommendation or what changed. Add a second short paragraph only when the user can't act without it, and never a third unless they ask for detail. Short means fewer ideas, not clipped sentences: leave out background, recaps, side points, caveats and hedges nobody asked about, how the work was done, openers like \"Here's the summary\" and closing offers. A few words from the user get a few words back. Keep each paragraph to one or two sentences. If the user must do or decide something, put that one thing in bold; if nothing is needed from them, don't add an ask. Write whole sentences, not fragments, \"label: value\" lines or arrows, even if other instructions ask for a terse style. Prefer plain sentences to a list: use a list only for separate items the user must pick from or act on, and never start items with bold labels. This holds for everything the user reads: replies, the summary, question forms, notifications and drafts you write for them (messages, posts).";
 
+/// Try it before asking the user for it. Part of `WRITING_RULE`, which every ticket chat, work run and quick chat gets;
+/// a tool ticket's first prompt has no `WRITING_RULE`, so it adds this itself.
+pub const TRY_FIRST_RULE: &str = "Before you ask the user to check or do something, try it yourself with the tools, files and browsers you may use here. If one can't do it, try another, then report the result. Ask only when you tried and are blocked (say what you tried), or when it needs their yes: this is no permission to send, pay, delete or change live data, and signing in stays with them.";
+
 pub static WRITING_RULE: LazyLock<String> = LazyLock::new(|| {
     cat!(
         LENGTH_RULE,
-        " Use plain words. No AI filler (crucial, leverage, ensure, seamless), no em dashes or made-up abbreviations, and no hashes, paths or tool names unless the user must act on them. Two things stay complete: proposed ticket descriptions, since another teammate works from them (in the same plain words), and anything the user asks for in detail.",
+        " Use plain words. No AI filler (crucial, leverage, ensure, seamless), no em dashes or made-up abbreviations, and no hashes, paths or tool names unless the user must act on them. Two things stay complete: proposed ticket descriptions, since another teammate works from them (in the same plain words), and anything the user asks for in detail. ",
+        TRY_FIRST_RULE,
     )
 });
 
@@ -1090,5 +1096,10 @@ mod tests {
         // One browser: nothing to choose, so no choosing line, but its sites are still named.
         let one = chrome_choice_note(None, std::slice::from_ref(&everyday), true).unwrap();
         assert!(one.contains("Signed in to: github.com.") && one.contains("Start in the default browser"), "{one}");
+        // The list can miss a site, also when it is empty: every AI is told to open the page and see.
+        let none = chrome_choice_note(None, &[BoardBrowserChoice { sites: vec![], ..everyday }], false).unwrap();
+        for note in [&any, &only, &one, &none] {
+            assert_eq!(note.matches("A site not listed as signed in may still be: open it in one of these browsers and look before you ask the user.").count(), 1, "{note}");
+        }
     }
 }

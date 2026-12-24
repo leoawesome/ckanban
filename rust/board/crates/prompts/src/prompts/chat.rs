@@ -1004,6 +1004,41 @@ mod tests {
         assert!(chat("act").contains("<ckanban-replies>"));
     }
 
+    /// Ticket chats, work runs of every kind and other AIs' runs hear once to try a check or step before asking for it.
+    #[test]
+    fn every_kind_of_chat_and_run_tries_before_it_asks_once() {
+        use super::{RunRole, Ticket, Waited};
+        use crate::prompts::main_role::{MainWake, ToolContext, main_wake_prompt, tool_first_prompt};
+        use crate::prompts::rules::TRY_FIRST_RULE;
+        use crate::prompts::types::{FreshContext, MainRole, PromptContext, ToolRole};
+        let codex = Ticket { ai_id: Some(crate::provider::CODEX), ai_name: Some("Codex".into()), ..Default::default() };
+        let main = RunRole::Main(MainRole::default());
+        let tool = RunRole::Tool(ToolRole::default());
+        for t in [Ticket::default(), codex] {
+            let mut prompts = vec![
+                ("work", super::first_run_prompt(&t, &PromptContext::default())),
+                ("fresh", super::fresh_session_prompt(&t, &FreshContext::default())),
+                ("follow-up", super::follow_up_wake_prompt(&t, 0.0, false, &Waited::default())),
+                ("wake", main_wake_prompt(&t, &MainWake::default())),
+                ("task", tool_first_prompt(&t, &ToolRole::default(), &ToolContext::default())),
+            ];
+            for role in [None, Some(&main), Some(&tool)] {
+                prompts.push(("sent back", super::resume_prompt(&t, &[], "/o", false, false, "none", false, None, role)));
+            }
+            for role in [None, Some(&main)] {
+                for mode in ["act", "refine"] {
+                    prompts.push((mode, super::chat_prompt(&t, "Hi", mode, "/o", false, "none", false, "", role, None)));
+                }
+            }
+            for (name, p) in &prompts {
+                assert_eq!(p.matches(TRY_FIRST_RULE).count(), 1, "{name}: {p}");
+            }
+        }
+        for words in ["If one can't do it, try another", "browsers you may use here", "say what you tried", "needs their yes", "no permission to send, pay, delete or change live data", "signing in stays with them"] {
+            assert!(TRY_FIRST_RULE.contains(words), "{words}");
+        }
+    }
+
     #[test]
     fn chat_rules_key_follows_the_rules_not_the_message() {
         use super::{chat_brief_prompt, chat_prompt, chat_rules_key};
