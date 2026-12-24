@@ -12,12 +12,16 @@ use crate::index::family::{family_state, group_summary};
 use crate::index::store::BoardList;
 use crate::index::text::{clip, js_trim, squash_spaces};
 use crate::index::ticket::Tk;
+use crate::runs::result::MAX_IDEAS;
 use crate::tickets::writer::resolve_deps;
 
 /// Result cards kept per ticket.
 pub const RESULTS_KEEP: usize = 60;
 /// No-progress wakes in a row before a main ticket's plan is stuck.
 pub const NO_PROGRESS_WAKES: f64 = 3.0;
+/// A "finished" line's share for ideas: each reason, and all of them together.
+const IDEA_WHY_MAX: usize = 200;
+const IDEAS_MAX: usize = 1200;
 /// The tool ticket's report, in its outputs folder.
 pub const REPORT_FILE: &str = "report.md";
 /// The main ticket's research notes in its outputs folder, handed to its tasks by path.
@@ -105,6 +109,29 @@ pub fn loop_task_needs_user(t: &Tk) -> bool {
     loop_task(t) && t.status != "backlog" && t.status != "planning" && result_wakes_main(t) && !waits_on_limit(t)
 }
 
+/// The end of a "finished" line: what the newest run noticed but left alone (`runloop::ideas`), "" when nothing. A task
+/// has no card that offers them, so its main ticket would not hear of them otherwise.
+fn left_alone(t: &Tk) -> String {
+    // The ticket keeps earlier runs' ideas too. A run's end time is written first and its ideas after, so the newest
+    // run's are those not before it; both are ISO times in UTC, which compare as text.
+    let Some(ended) = t.s("runEndedAt") else { return String::new() };
+    let text = |i: &Value, key: &str| js_trim(&squash_spaces(i.get(key).and_then(Value::as_str).unwrap_or(""))).to_string();
+    let items: Vec<String> = t
+        .get("ideas")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|i| i.get("at").and_then(Value::as_str).is_some_and(|at| at >= ended))
+        .take(MAX_IDEAS)
+        .enumerate()
+        .map(|(n, i)| {
+            let (title, why) = (text(i, "title"), text(i, "why"));
+            if why.is_empty() { format!("{}) {title}", n + 1) } else { format!("{}) {title}: {}", n + 1, clip(&why, IDEA_WHY_MAX)) }
+        })
+        .collect();
+    if items.is_empty() { String::new() } else { clip(&format!("; noticed but left alone: {}", items.join(" ")), IDEAS_MAX) }
+}
+
 /// `finishedLine`: the "finished" event a parent gets for a tool ticket's result.
 pub fn finished_line(t: &Tk, summary: &str, report: Option<&str>) -> String {
     let outcome = match t.get("outcome") {
@@ -119,11 +146,12 @@ pub fn finished_line(t: &Tk, summary: &str, report: Option<&str>) -> String {
     let one = js_trim(&squash_spaces(summary)).to_string();
     let s = if one.is_empty() { "(none)".to_string() } else { one };
     format!(
-        "finished: {} \"{}\"; outcome {outcome}{verdict}; summary: {}; report: {}",
+        "finished: {} \"{}\"; outcome {outcome}{verdict}; summary: {}; report: {}{}",
         t.id,
         t.title,
         clip(&s, 1200),
-        report.unwrap_or("no report")
+        report.unwrap_or("no report"),
+        left_alone(t)
     )
 }
 

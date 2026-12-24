@@ -127,11 +127,17 @@ function CodexUsage({ usage }: { usage: TicketUsage }) {
 }
 
 /** The Usage tab. `ai`: the ticket's AI; Codex shows its own plan share, Gemini and Grok the plain reason. */
-export function UsagePanel({ usage, error, ai = "claude" }: { usage: TicketUsage | null; error: string | null; ai?: ProviderId }) {
+export function UsagePanel({ usage, error, onRetry, ai = "claude" }: { usage: TicketUsage | null; error: string | null; onRetry?: () => void; ai?: ProviderId }) {
   const [showUsd, setShowUsd] = useState(false);
   const plan = usagePlanOf(ai);
   if (!plan) return <p className="usage-off">{noPlanText(ai)} When it does, this ticket's share shows here.</p>;
-  if (error && !usage) return <p className="usage-error">{error}</p>;
+  if (error && !usage) {
+    return (
+      <div className="banner error inline load-error" role="alert">
+        Couldn't load the usage: {error} <button className="link-btn" onClick={onRetry}>Retry</button>
+      </div>
+    );
+  }
   if (!usage) return <p className="muted small">Loading…</p>;
   if (!usage.runs.length && !usage.teammates && !usage.sideCostUsd) {
     return <p className="muted small">No finished runs yet. Plan usage shows up here once {AI_NAMES[ai]} has worked on this ticket.</p>;

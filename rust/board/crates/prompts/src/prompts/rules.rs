@@ -70,9 +70,10 @@ macro_rules! brief_way_rule {
 }
 
 /// The result line and the rules every run that ends with one gets. `$check` is the check rule: the brief chat note
-/// (`BRIEF_RESULT_RULE`) leaves it out, since the full rules sent earlier in that conversation still apply.
+/// (`BRIEF_RESULT_RULE`) leaves it out, since the full rules sent earlier in that conversation still apply. `$ideas` says
+/// where the ideas go.
 macro_rules! result_rule {
-    ([$($check:expr)?] [$($way:expr)?]) => { concat!(
+    ([$($check:expr)?] [$($way:expr)?] $ideas:expr) => { concat!(
     wait_rule!(),
     " ",
     long_output_rule!(),
@@ -89,16 +90,25 @@ CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,
 - "done": nothing is needed from the user now: the task is complete, or it waits on someone or something else (a customer, a colleague, a deploy, a later check; your own running command doesn't count). When it waits, set a follow-up if a later check is needed, and say in the summary what you are waiting for.
 - "prUrl": the pull request this run opened or updated. If the work has several (for example one per repo), add "prUrls":[...] with all of them, so the board shows and watches each one.
 - "tryIt": add it when this run changed files: one thing the user can try in a minute that behaves differently now than before (a click, something to type, a command), in plain words, for example "tryIt":"Open Settings and switch on Dark mode: the board turns dark at once". If you can't name one, write "tryIt":"" and say why in the summary; the board shows that as a warning, since it may mean the task isn't done.
-- "ideas": when this run changes files, keep to what the ticket asked. Make the changes the task needs to work; leave everything else alone, even small things (cleanups, renames, refactors, other bugs or improvements you noticed), and don't make them "while you're there". List them here instead, at most 5, each as {"title":"<short, like a ticket title>","why":"<one or two plain sentences: what to change and why>"}; the card offers each as a new Backlog ticket with one tap. Leave "ideas" out when there are none.
+- "ideas": when this run changes files, keep to what the ticket asked. Make the changes the task needs to work; leave everything else alone, even small things (cleanups, renames, refactors, other bugs or improvements you noticed), and don't make them "while you're there". List them here instead, at most 5, each as {"title":"<short, like a ticket title>","why":"<one or two plain sentences: what to change and why>"}; "#,
+    $ideas,
+    r#". Leave "ideas" out when there are none.
 - A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
     $(, $way)?
     ) };
 }
-pub const RESULT_RULE: &str = result_rule!([check_rule!()] [way_rule!()]);
-/// `RESULT_RULE` for a tool ticket: without the user's way of working.
-pub const TOOL_RESULT_RULE: &str = result_rule!([check_rule!()] []);
+/// Where a ticket with a card shows its ideas.
+macro_rules! card_ideas {
+    () => {
+        "the card offers each as a new Backlog ticket with one tap"
+    };
+}
+pub const RESULT_RULE: &str = result_rule!([check_rule!()] [way_rule!()] card_ideas!());
+/// `RESULT_RULE` for a tool ticket: without the user's way of working, and its ideas go to its parent (`finished_line`),
+/// since it has no card.
+pub const TOOL_RESULT_RULE: &str = result_rule!([check_rule!()] [] "your parent gets them with your result");
 /// `RESULT_RULE` without the check rule, for the brief chat note that follows the full rules in one conversation.
-pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!([] [brief_way_rule!()]);
+pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!([] [brief_way_rule!()] card_ideas!());
 
 /// Keeps fallback blocks readable: the board parses the JSON right after the opening tag.
 const BLOCK_RULE: &str = "End the block with its own closing tag exactly as shown, and never write a board tag (like the closing tag) inside the JSON text.";

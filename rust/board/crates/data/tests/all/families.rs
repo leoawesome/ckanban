@@ -173,3 +173,67 @@ fn a_finished_task_with_a_pull_request_doesnt_hide_a_stuck_plan() {
     let s = step(open, task("b", "review", "failed"));
     assert_eq!((s.awaiting_merge, s.dead_end), (1, None));
 }
+
+// Round 18: a task has no card, so the ideas it left alone reach its main ticket in the "finished" line.
+const NOTICED: &str = "; noticed but left alone: ";
+
+/// The finished line of a task whose newest run ended at 12:00, with these ideas (`[at, title, why]`).
+fn line_with_ideas(ideas: Value) -> String {
+    let ideas: Vec<Value> = ideas.as_array().unwrap().iter().map(|i| json!({ "id": "i", "at": i[0], "title": i[1], "why": i[2] })).collect();
+    let mut t = json!({ "id": "t_1", "title": "Build", "status": "done", "tool": true, "runCount": 2, "outcome": "done", "runEndedAt": "2026-12-24T12:00:00.000Z" });
+    if !ideas.is_empty() {
+        t["ideas"] = ideas.into();
+    }
+    finished_line(&tks(&json!([t]))[0], "Built it.", Some("/r/report.md"))
+}
+
+const PLAIN_LINE: &str = "finished: t_1 \"Build\"; outcome done; summary: Built it.; report: /r/report.md";
+/// `once.rs` writes `runEndedAt` first and the ideas a moment later.
+const NEW: &str = "2026-12-24T12:00:00.350Z";
+const OLD: &str = "2026-12-24T09:00:00.000Z";
+
+#[test]
+fn a_finished_line_without_ideas_stays_as_it_was() {
+    assert_eq!(line_with_ideas(json!([])), PLAIN_LINE);
+}
+
+#[test]
+fn a_finished_line_names_the_ideas_of_its_newest_run() {
+    let got = line_with_ideas(json!([[OLD, "Old one", "Said before."], [NEW, "Fix the clock", "It shows UTC."], ["2026-12-24T12:00:00.000Z", "Split the page", ""]]));
+    assert_eq!(got, format!("{PLAIN_LINE}{NOTICED}1) Fix the clock: It shows UTC. 2) Split the page"));
+}
+
+#[test]
+fn a_finished_line_never_repeats_an_earlier_runs_ideas() {
+    assert_eq!(line_with_ideas(json!([[OLD, "Old one", "Said before."], [OLD, "Old two", "Said before."]])), PLAIN_LINE);
+    // No run end on the ticket: which run left them isn't known.
+    let t = json!({ "id": "t_1", "title": "Build", "status": "done", "outcome": "done", "ideas": [{ "id": "i", "at": NEW, "title": "A", "why": "b" }] });
+    assert_eq!(finished_line(&tks(&json!([t]))[0], "Built it.", Some("/r/report.md")), PLAIN_LINE);
+}
+
+#[test]
+fn a_finished_line_names_five_ideas_at_most() {
+    let got = line_with_ideas((1..=6).map(|n| json!([NEW, format!("Idea {n}"), "Why."])).collect());
+    assert!(got.ends_with("4) Idea 4: Why. 5) Idea 5: Why."), "{got}");
+}
+
+#[test]
+fn a_finished_line_cuts_long_ideas_between_characters() {
+    let len = |s: &str| s.encode_utf16().count();
+    // One long reason: cut at 200, never inside a character.
+    let got = line_with_ideas(json!([[NEW, "Long", "é😀".repeat(400)], [NEW, "Next", "Short."]]));
+    let ideas = got.split_once(NOTICED).expect("ideas").1;
+    let (why, next) = ideas.strip_prefix("1) Long: ").unwrap().split_once("… ").unwrap();
+    assert!((195..200).contains(&len(why)), "{}", len(why));
+    assert_eq!(next, "2) Next: Short.");
+    // Five long ones: all of it stays within 1,200.
+    let got = line_with_ideas((0..5).map(|_| json!([NEW, "😀".repeat(119), "é😀".repeat(400)])).collect());
+    let all = len(got.strip_prefix(PLAIN_LINE).unwrap());
+    assert!((1190..=1200).contains(&all) && got.ends_with('…'), "{all}");
+}
+
+#[test]
+fn a_finished_line_with_ideas_is_one_line() {
+    let got = line_with_ideas(json!([[NEW, "Two\nlines", " First.\r\n\n\tSecond.  Third.\n"]]));
+    assert_eq!(got, format!("{PLAIN_LINE}{NOTICED}1) Two lines: First. Second. Third."));
+}

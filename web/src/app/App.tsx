@@ -3,6 +3,7 @@ import { BotEditor } from "../features/team/BotProfile";
 import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
 import { BotNames, botNames } from "../hooks/botNames";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { afterBackSteps, backLayersOpen, keptLayers, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
@@ -32,7 +33,7 @@ import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
 import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 
-import { startPushClient } from "../features/helper/push";
+import { ALERT_OPENS, startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, inboxSays, type PhoneTab } from "./PhoneNav";
@@ -973,6 +974,15 @@ export function App() {
   // A page in the board's place ends it, or the page's own Back step would no longer be the lowest.
   useEffect(() => { if (paged) setPhoneSearch(false); }, [paged]);
   useBackEntry(!!(phone && profile && phoneSearch && !paged), () => setPhoneSearch(false), { keep: true });
+  // A tapped alert opens over the board, so the search closes first (its words stay): its Back step would do nothing
+  // after the alert's. Under an open ticket or message it stays, for the Back that returns to the results.
+  useEffect(() => {
+    if (!phoneSearch || openId || msgRoute) return;
+    // At once: push.ts then waits for the search's Back step to go.
+    const close = () => flushSync(() => setPhoneSearch(false));
+    window.addEventListener(ALERT_OPENS, close);
+    return () => window.removeEventListener(ALERT_OPENS, close);
+  }, [phoneSearch, openId, msgRoute]);
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   useEffect(() => {

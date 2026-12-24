@@ -23,8 +23,9 @@ test("Back to Tasks restores Done, the second page and row focus only on the ori
   const tickets = [ticket, ...Array.from({ length: 60 }, (_, i) => ({
     id: String(i), title: "Finished " + i, status: "done", partOf: "root", createdAt: i,
   } as unknown as Ticket))];
-  tickets.push({ id: "nested", title: "Nested", status: "done", partOf: "0",
-    runPlan: { items: [{ text: "Reviewed", state: "done" }] } } as Ticket);
+  tickets.push({ id: "nested", title: "Nested", status: "done", partOf: "0" } as Ticket);
+  tickets.push({ id: "going", title: "Going", status: "in_progress", running: true, partOf: "root",
+    runPlan: { items: [{ text: "Review it", state: "doing" }] } } as unknown as Ticket);
   const render = async (key: number) => act(async () => {
     root.render(<FamilyTab key={key} slug="b" profile={{ slug: "b" } as Profile} ticket={ticket} tickets={tickets}
       planTasks={[]} onError={() => {}} onAddMore={() => {}} onOpenTicket={() => history.pushState(null, "", "#/b/child")} />);
@@ -43,7 +44,7 @@ test("Back to Tasks restores Done, the second page and row focus only on the ori
   await render(2);
   expect(history.state.ckDepth).toBe(1);
   expect(panel.querySelector(".ft-done-fold")?.getAttribute("aria-expanded")).toBe("true");
-  expect(panel.querySelectorAll(".ft-open")).toHaveLength(61);
+  expect(panel.querySelectorAll(".ft-open")).toHaveLength(62);
   expect(panel.querySelector(".ft-plan-list")).toBeTruthy();
   expect(document.activeElement?.getAttribute("title")).toBe(last.title);
   history.forward();
@@ -300,4 +301,79 @@ test("the feature's tab: count and Pause first, then Broken and Next, then the t
     panel.remove();
     api.featureStatus = original;
   }
+});
+
+test("a finished task's row is its title and one line; its plan is in the preview, above the buttons", async () => {
+  const run = { runCount: 1, lastRunAt: "2026-12-24T10:00:00.000Z", runEndedAt: "2026-12-24T10:07:30.000Z", status: "done", kind: "fix" };
+  const runPlan = { at: run.runEndedAt, items: [
+    { text: "Find it", state: "done", startedAt: run.lastRunAt, endedAt: "2026-12-24T10:02:00.000Z" },
+    { text: "Repair it", state: "done", startedAt: "2026-12-24T10:02:00.000Z", endedAt: run.runEndedAt },
+  ] };
+  const tool = (start: string) => ({ run: start, ms: {}, open: null });
+  const task = (id: string, extra: object = {}, partOf = "root") => ({ id, title: id, tool: true, partOf, parentId: partOf, ...run, runPlan, ...extra });
+  const tickets = [
+    { id: "root", title: "Project", main: true, status: "review" },
+    task("One run"),
+    task("Two runs", { runCount: 2 }),
+    task("No start", { lastRunAt: null }),
+    task("Bad time", { runEndedAt: "soon" }),
+    task("Own tools", { runTools: tool("2026-12-24T09:59:59.996Z") }),
+    task("Answered later", { runTools: tool("2026-12-24T10:05:00.000Z") }),
+    task("Good test", { kind: "test", verdict: "passed" }),
+    task("Nothing known", { kind: undefined, runCount: 0, runPlan: null }),
+    task("Bad test", { kind: "test", verdict: "problem" }),
+    task("Failed", { status: "review", outcome: "failed" }),
+    task("Working", { status: "in_progress", running: true }),
+    { id: "Group", title: "Group", kind: "group", tool: true, partOf: "root", parentId: "root", status: "ready" },
+    task("In group", {}, "Group"),
+    { id: "Open group", title: "Open group", kind: "group", tool: true, partOf: "root", parentId: "root", status: "ready" },
+    task("Done in open group", {}, "Open group"),
+    task("Going in open group", { status: "in_progress", running: true }, "Open group"),
+  ] as unknown as Ticket[];
+  api.familyView = async () => tickets.map((t) => ({ id: t.id, depth: 1, parent: "root", model: null, effort: null, costUsd: 0, needsYou: false, report: true,
+    summary: "It works.", finishedAt: run.runEndedAt, runPlan: t.runPlan ?? null, runTools: t.runTools ?? null }));
+  const width = window.innerWidth;
+  for (const phone of [false, true]) {
+    window.happyDOM.setInnerWidth(phone ? 390 : 1280);
+    const panel = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(panel);
+    try {
+      await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={tickets[0]} tickets={tickets}
+        planTasks={[]} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />));
+      act(() => panel.querySelector<HTMLButtonElement>(".ft-done-fold")!.click());
+      act(() => panel.querySelector<HTMLButtonElement>('[aria-label="Unfold Group"]')!.click());
+      const row = (id: string) => panel.querySelector(`[data-task-id="${id}"]`)!;
+      const line = (id: string) => row(id).querySelector(".ft-meta")?.textContent ?? null;
+      expect(line("One run")).toBe("Fix · 7m");
+      expect(line("Two runs")).toBe("Fix");
+      expect(line("No start")).toBe("Fix");
+      expect(line("Bad time")).toBe("Fix");
+      expect(line("Own tools")).toBe("Fix · 7m");
+      expect(line("Answered later")).toBe("Fix");
+      expect(line("Good test")).toBe("Test · Passed · 7m");
+      expect(line("Nothing known")).toBeNull();
+      expect(line("In group")).toBe("Fix · 7m");
+      expect(line("Group")).toContain("Done");
+      for (const id of ["One run", "Good test", "In group"]) expect(row(id).querySelector(".ft-st, .ft-model, .ft-plan-btn")).toBeNull();
+      // The others keep their model, status and plan line; so does a finished one in a group that still works.
+      for (const id of ["Bad test", "Failed", "Working", "Done in open group"]) {
+        expect(row(id).querySelector(".ft-model")).toBeTruthy();
+        expect(row(id).querySelector(".ft-st")).toBeTruthy();
+        expect(row(id).querySelector(".ft-plan-btn")).toBeTruthy();
+      }
+      const peek = async (id: string) => { await act(async () => row(id).querySelector<HTMLButtonElement>(".ft-open")!.click()); return panel.querySelector(".ft-peek")!; };
+      const box = await peek("One run");
+      expect(box.closest('[aria-modal="true"]') !== null).toBe(phone);
+      expect([...box.children].map((e) => e.className)).toEqual(["muted small", "ft-peek-sum", "ft-peek-plan", "ft-peek-btns"]);
+      expect(box.querySelector(".ft-peek-plan")!.textContent).toContain("Plan · 2 of 2 done");
+      expect([...box.querySelectorAll(".plan-step-time")].map((e) => e.textContent)).toEqual(["2m", "5m"]);
+      act(() => panel.querySelector<HTMLButtonElement>(".ft-peek-close, .modal-head button")!.click());
+      expect((await peek("Failed")).querySelector(".ft-peek-plan")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      panel.remove();
+      window.happyDOM.setInnerWidth(width);
+    }
+  }
+  api.familyView = async () => [];
 });

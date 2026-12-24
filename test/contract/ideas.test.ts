@@ -5,10 +5,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon } from "./daemon";
+import { type Daemon, until } from "./daemon";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { phone, writeRemoteJson } from "./phone";
-import { Scripts, scriptDir, settled } from "./runs";
+import { Scripts, scriptDir, settled, view } from "./runs";
 
 let d: Daemon;
 let s: Scripts;
@@ -99,4 +99,30 @@ describe("ideas", () => {
     const v = await settled(d, SLUG, r.data.id, (x) => x.runCount === 1);
     expect(v.ideas).toBeUndefined();
   });
+
+  test("a task's ideas reach its main ticket in the update that says it finished, only its newest run's", async () => {
+    // Blocked, so the plan stays open for the second run's update.
+    const steps = [
+      { status: "blocked" as const, summary: "Built it.", tryIt: "x", ideas: [{ title: "Fix the clock", why: "It shows UTC,\nnot local time." }, "Split the settings page"] },
+      { summary: "Built the rest.", tryIt: "x" },
+    ];
+    // The main ticket's first run makes the task; its later ones are the wakes.
+    const wakes = s.set("wakes", [{ calls: [{ method: "POST", path: T, body: { title: "Build", body: s.set("task", steps), kind: "build" } }], summary: "Started it." }, { summary: "Read." }, { summary: "Read." }]);
+    const main = (await d.api("POST", T, { title: "Desk", body: `Go. ${wakes}`, main: true, mode: "auto", status: "ready" })).data;
+    const task = (await until(() => s.out("wakes")[0], 30_000, "the main ticket's create call")).data;
+    expect(task).toMatchObject({ tool: true, parentId: main.id });
+    const wake = (summary: string) => until(async () => s.runs("wakes").map((r) => r.prompt ?? "").flatMap((p) => p.split("\n")).find((l) => l.startsWith("- finished:") && l.includes(summary)), 30_000, `the wake that says "${summary}"`);
+    const line = await wake("Built it.");
+    expect(line).toContain(task.id);
+    expect(line).toEndWith("; noticed but left alone: 1) Fix the clock: It shows UTC, not local time. 2) Split the settings page");
+    // The task was told where they go; it has no card that offers them.
+    const told = s.runs("task")[0]!;
+    expect(`${told.prompt}\n${told.args.join("\n")}`).toContain("your parent gets them with your result");
+
+    // A second run that leaves none: the ticket keeps the first run's, the update doesn't repeat them.
+    await until(async () => { const m = await view(d, SLUG, main.id); return m.runCount >= 2 && !m.running; }, 20_000, "the wake to end");
+    expect((await d.api("PATCH", `${T}/${task.id}`, { status: "ready" })).status).toBe(200);
+    expect(await wake("Built the rest.")).not.toContain("noticed but left alone");
+    expect((await view(d, SLUG, task.id)).ideas).toHaveLength(2);
+  }, 90_000);
 });

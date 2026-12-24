@@ -3,11 +3,11 @@
 import { useTaskReturn } from "./useTaskReturn";
 import { PlanLine } from "../board/PlanLine";
 import { PlanSteps } from "../board/PlanSteps";
-import { planLive, progressLine } from "../board/runPlan";
+import { planFoot, planLive, progressLine, stepDuration } from "../board/runPlan";
 import { resolveRun, runText, type ClaudeDefaults } from "../../lib/models";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
-import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, needsFirst, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
+import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, needsFirst, newestFirst, ranFor, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { deskWho } from "../ticket/deskView";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
@@ -198,14 +198,16 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     if (r.depth <= 1 || !units.length) units.push([r]);
     else units.at(-1)!.push(r);
   }
+  const settledOk = (s: FamilyState) => s === "done" || s === "passed";
   const finished = (u: FamilyRow<Ticket>[]) => {
     const r = u[0];
-    const over = (s: FamilyState) => s === "done" || s === "passed";
     // A ticket that holds others is finished only when it is too (a group or sub-feature is its contents).
-    return over(rowState(r)) && (subRow(r) || r.ticket.kind === "group" || r.ticket.kind === "round" || over(stateOf(r.ticket)));
+    return settledOk(rowState(r)) && (subRow(r) || r.ticket.kind === "group" || r.ticket.kind === "round" || settledOk(stateOf(r.ticket)));
   };
   const openUnits = units.filter((u) => !finished(u));
   const doneUnits = units.filter(finished);
+  /** One finished task under "Done · N": its row is the title and one grey line, and its plan is in its preview. */
+  const isDoneTask = (r: FamilyRow<Ticket>) => !holds(r, kids) && !subRow(r) && settledOk(rowState(r)) && doneUnits.some((u) => u.includes(r));
   // The opened ticket is a finished task: the fold opens, and its page reaches it.
   const meAt = doneUnits.findIndex((u) => u.some((r) => r.ticket.id === ticket.id));
   const doneIsOpen = doneChoice?.id === ticket.id ? doneChoice.open : meAt >= 0;
@@ -271,6 +273,8 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
       open: expanded, planOpen, done: doneIsOpen, shown: doneShown });
     onOpenTicket(id);
   };
+  // A finished task's row has no plan line: its plan, with the step times, is here.
+  const donePlan = peeked && isDoneTask(peeked) ? result?.runPlan ?? peeked.ticket.runPlan ?? null : null;
   const summary = preview && peeked && (
     <div ref={previewBox} className="ft-peek" id={`ft-preview-${peek}`}>
       <div className="muted small">
@@ -278,6 +282,12 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
           result?.finishedAt ? `finished ${timeAgo(result.finishedAt)}` : peeked.ticket.running ? "working now" : columnLabel(peeked.ticket.status)].filter(Boolean).join(" · ")}
       </div>
       {result?.summary ? <div className="ft-peek-sum"><Markdown text={result.summary} /></div> : <p className="muted small">No result yet.</p>}
+      {!!donePlan?.items.length && (
+        <div className="ft-peek-plan">
+          <div className="muted small">Plan · {planFoot(donePlan)}</div>
+          <PlanSteps plan={donePlan} live={false} className="ft-plan-list" tools={result?.runTools ?? peeked.ticket.runTools} endedAt={peeked.ticket.runEndedAt} />
+        </div>
+      )}
       <div className="ft-peek-btns">
         {peeked.ticket.id !== ticket.id && <button className="btn small" onClick={() => {
           const open = () => openTask(peeked.ticket.id, preview.offset);
@@ -298,6 +308,12 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     const groupState = rowState(r);
     const owner = deskWho(t, ticketProvider(t, profile));
     const v = view.get(t.id);
+    const doneTask = isDoneTask(r);
+    const took = doneTask ? ranFor({ ...t, runTools: v?.runTools ?? t.runTools }) : null;
+    const share = v && cost(r) > 0 ? <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span> : null;
+    // "Fix · 7m · 0.7%": what the "Done" heading doesn't say. Passed is a test's result, so it keeps its word.
+    const doneFacts = [t.kind ? KIND_WORDS[t.kind] : null, groupState === "passed" ? shownState(groupState) : null,
+      took === null ? null : <span title="How long it took">{stepDuration(took)}</span>, share].filter((x) => x !== null && x !== undefined);
     return (
       <li key={t.id} data-task-id={t.id} aria-current={t.id === ticket.id ? "true" : undefined}
         className={`ft-row${group ? " group" : ""}${t.id === ticket.id ? " me" : ""}${peek === t.id ? " peeked" : ""}`}
@@ -320,19 +336,21 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             setPeek({ id: t.id, offset: offset(button), button });
           }} aria-expanded={peek === t.id} title={t.title}>
           <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.title}</span>
-          <span className="ft-meta">
+          {doneTask ? doneFacts.length > 0 && (
+            <span className="ft-meta ft-done-facts">{doneFacts.map((x, i) => <Fragment key={i}>{i > 0 && " · "}{x}</Fragment>)}</span>
+          ) : <span className="ft-meta">
             {subRow(r)
               ? <span className="ft-sum">{plural(featureTasks(featureRows(tickets, t.id)).length, "task")}</span>
               : group
               ? <span className="ft-sum">{groupSummary(inside.filter((k) => taskIds.has(k.id)).map((k) => ({ kind: k.kind, state: stateOf(k) })))}</span>
               : <span className="ft-model">{[t.kind ? KIND_WORDS[t.kind] : null, runLabel(t)].filter(Boolean).join(" · ")}</span>}
             <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState)}</span>
-            {v && cost(r) > 0 && <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span>}
-          </span>
+            {share}
+          </span>}
         </button>
         {!phone && peek === t.id && summary}
         {/* Its plan's line sits outside the title button: it is its own button that unfolds the plan under the row. */}
-        {!group && !subRow(r) && <RowPlan t={t} v={v} open={!!planOpen[t.id]} onToggle={() => setPlanOpen((o) => ({ ...o, [t.id]: !o[t.id] }))} />}
+        {!group && !subRow(r) && !doneTask && <RowPlan t={t} v={v} open={!!planOpen[t.id]} onToggle={() => setPlanOpen((o) => ({ ...o, [t.id]: !o[t.id] }))} />}
         </div>
         {r.depth > 0 && (subRow(r) || t.tool || hideableCard(t)) && (
           <span className="ft-actions">

@@ -155,8 +155,10 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
 
   const fileRow = (f: DiffFile, label: string, depth: number) => {
     const n = countFor(f.path);
+    // One pane: nothing is open until a file is picked. Beside the diff, the file it shows is marked.
+    const on = (phone ? picked : file?.path) === f.path;
     return (
-      <button key={f.path} className={`changes-file ${file?.path === f.path ? "on" : ""}`} style={{ paddingLeft: `calc(var(--sp-4) + ${depth} * var(--sp-4))` }}
+      <button key={f.path} className={`changes-file ${on ? "on" : ""}`} style={{ paddingLeft: `calc(var(--sp-4) + ${depth} * var(--sp-4))` }}
         onClick={() => { setPicked(f.path); setReading(true); }} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
         <span className={`diff-st st-${f.status}`}>{f.status}</span>
         <FileLabel label={label} />
@@ -193,7 +195,11 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
     return <div className="panel-scroll muted small changes-none">No version history for this folder, so changes can't be shown. {Who}'s summary lists the files it changed.</div>;
   }
   if (!diff) {
-    return <div className="panel-scroll muted small">{error ? <div className="banner error inline">{error}</div> : "Loading changes…"}</div>;
+    return <div className="panel-scroll muted small">{error ? (
+      <div className="banner error inline load-error" role="alert">
+        Couldn't load the changes: {error} <button className="link-btn" onClick={reload}>Retry</button>
+      </div>
+    ) : "Loading changes…"}</div>;
   }
 
   return (

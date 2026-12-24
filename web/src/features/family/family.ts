@@ -576,6 +576,22 @@ export function familyState(t: FeatureTicket, needsYou = false): FamilyState {
   return "needs_you";
 }
 
+/** How far a run's own start, as its tool times name it, may lie from lastRunAt: they are set milliseconds apart. */
+const SAME_RUN_MS = 1000;
+
+/**
+ * How long a finished task took, in ms: only with one run and both its times, else null. A chat with it counts as a run.
+ * A reply to another ticket's AI moves only the end, and a run started again inside itself only the start: then the
+ * tool times name another start, and there is no time either. (Such a reply without any tool isn't told apart.)
+ */
+export function ranFor(t: { runCount?: number; lastRunAt?: string | null; runEndedAt?: string | null; runTools?: { run: string | null } | null }): number | null {
+  if (t.runCount !== 1 || !t.lastRunAt || !t.runEndedAt) return null;
+  const from = Date.parse(t.lastRunAt);
+  const ms = Date.parse(t.runEndedAt) - from;
+  if (!(ms > 0)) return null;
+  return t.runTools?.run && !(Math.abs(Date.parse(t.runTools.run) - from) <= SAME_RUN_MS) ? null : ms;
+}
+
 /**
  * Ticket.closedForms: forms closed without an answer, by entry uuid. run: the ticket's runEndedAt when it closed (the
  * run that asked it); older closes without it fall back to their time. by main: its own main ticket (ticketId) answered it.

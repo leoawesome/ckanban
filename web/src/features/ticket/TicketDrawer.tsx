@@ -1190,7 +1190,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             ) : tab === "changes" ? (
               <Changes slug={slug} ticket={ticket} state={diffState} onSent={() => setTab("chat")} onError={onError} />
             ) : tab === "usage" ? (
-              <div className="panel-scroll panel-usage"><UsagePanel usage={usage} error={ticketUsage.error} ai={ai.id} /></div>
+              <div className="panel-scroll panel-usage"><UsagePanel usage={usage} error={ticketUsage.error} onRetry={ticketUsage.reload} ai={ai.id} /></div>
             ) : tab === "outputs" ? (
               <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
             ) : (
