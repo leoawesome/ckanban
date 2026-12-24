@@ -86,6 +86,10 @@ pub struct RunSt {
     pub latest_user_turn: Option<String>,
     /// A quiet schedule's run found nothing: (summary, cost) once it is over.
     pub quiet_end: Option<(String, f64)>,
+    /// Its last turn with a result ended asking the user something.
+    pub asked: bool,
+    /// Its card was in Done when the run ended (`after_run`), before the user could move it there after the run.
+    pub ended_in_done: bool,
     pub stop_requested: bool,
     /// Its task runs (`execute`): the task's end unregisters it.
     pub started: bool,
@@ -979,6 +983,8 @@ impl RunLoop {
         let me = self.clone();
         let r = run.clone();
         let quiet_end = tokio::task::spawn_blocking(move || {
+            // Read while the run still counts as running: a user's move now stops it and sets `target_status` instead.
+            r.st.lock().ended_in_done = me.get(&r.slug, &r.id).is_some_and(|t| t.status == "done");
             {
                 let _decision = me.decide.lock();
                 let mut st = me.state.lock();
@@ -1061,6 +1067,16 @@ impl RunLoop {
             // nothing is left for the user.
             if !again {
                 me.families.after_run_end(&r.slug, &r.id);
+                // A run that left its card in Done (a quiet chat, a main ticket's run) while it asks the user a question:
+                // back to Review, where "Your turn" shows. Only now: a ticket that still runs asks nothing. Not one the
+                // user moved or stopped, nor one closed since the run ended, nor a tracked one.
+                let asked = {
+                    let st = r.st.lock();
+                    st.asked && st.ended_in_done && st.target_status.is_none() && !st.stop_requested
+                };
+                if asked && me.get(&r.slug, &r.id).is_some_and(|t| t.s("outcome") == Some("needs_input") && !crate::index::attention::tracking_on(&t)) {
+                    me.families.unpark_asking(&r.slug, &r.id);
+                }
             }
             let hooks: Vec<RunEnded> = me.run_ended.lock().clone();
             for f in hooks {

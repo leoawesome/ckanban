@@ -1530,6 +1530,10 @@ mod bugs;
 mod retries;
 
 #[cfg(test)]
+#[path = "learner_full_tests.rs"]
+mod full;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::StandIn;

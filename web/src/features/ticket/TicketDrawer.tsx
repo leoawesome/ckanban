@@ -13,6 +13,7 @@ import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
 import { boardColumnOf, columnHint, leavesTracking, menuPick, placeLabel, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
+import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
 import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
@@ -114,7 +115,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** Told the panel's width as it changes, and 0 when it closes (computers: the floating panel sits left of it). */
   onWidth?: (width: number) => void;
   /** Whether the description has unsaved edits. */
-  onDirty?: (dirty: boolean) => void;
+  onDirty?: (dirty: boolean, drop?: () => void) => void;
   /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
   top?: number;
   beside?: { right: number; top: number } | null;
@@ -286,14 +287,19 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   useEffect(() => () => { if (leaveTimer.current) clearTimeout(leaveTimer.current); }, []);
   const leaveDrawer = useCallback(() => {
     if (leaveTimer.current) return;
-    if (reducedMotion()) return closeNow();
+    // The changed description's own Back step goes first, or closing would go back too far or leave it behind.
+    if (reducedMotion() && !backAsks.current) return closeNow();
     setLeaving(true);
-    leaveTimer.current = setTimeout(closeNow, PANEL_LEAVE_MS);
+    leaveTimer.current = setTimeout(() => (backAsks.current ? afterBackSteps(closeNow) : closeNow()), reducedMotion() ? 0 : PANEL_LEAVE_MS);
   }, [closeNow]);
   const dirtyDescription = editing && body !== baseBody;
+  // On a computer too, Back asks before it drops a changed description. (The phone edits in TicketSheet, a Modal.)
+  const backAsks = useRef(false);
+  backAsks.current = !phone && dirtyDescription;
+  useBackEntry(backAsks.current && !leaving, () => { if (hashIsTicket(location.hash, ticket.id)) onClose(); });
   const [discard, setDiscard] = useState<"drawer" | "editor" | null>(null);
   useEffect(() => {
-    onDirty?.(dirtyDescription);
+    onDirty?.(dirtyDescription, () => cancelEdit());
     return () => onDirty?.(false);
   }, [onDirty, dirtyDescription]);
   const onClose = () => description.busy ? undefined : dirtyDescription ? setDiscard("drawer") : leaveDrawer();

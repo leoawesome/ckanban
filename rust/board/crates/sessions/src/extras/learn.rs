@@ -271,7 +271,10 @@ pub fn add_to_pile(pile: &mut Value, l: &Learned, kind: &str, dest: &Value, sour
     list.len() - 1
 }
 
-/// `prune`: `{ ...pile, candidates }`.
+/// `prune`: `{ ...pile, candidates }`, at most `cap` lessons of each kind, the oldest dropped first. A full list of
+/// corrections (`ticket`) loses saved ones before waiting ones: the memory holds those rules, and `confirm` makes a new
+/// entry when one is matched again, while a waiting one is nowhere else. Meeting lessons (`huddle`) lose waiting ones
+/// first: a new one is compared with the saved ones in this list.
 pub fn prune(pile: &mut Value, now_ms: f64, cap: usize) {
     let cut = now_ms - EXPIRE_DAYS * DAY;
     let mut cs: Vec<Value> = candidates(pile)
@@ -285,7 +288,8 @@ pub fn prune(pile: &mut Value, now_ms: f64, cap: usize) {
             continue;
         }
         let mut order: Vec<usize> = mine.iter().copied().filter(|&i| matches!(s(&cs[i], "state"), "watching" | "saved")).collect();
-        let rank = |i: usize| if s(&cs[i], "state") == "watching" { 0 } else { 1 };
+        let first = if kind == "ticket" { "saved" } else { "watching" };
+        let rank = |i: usize| if s(&cs[i], "state") == first { 0 } else { 1 };
         order.sort_by(|&a, &b| rank(a).cmp(&rank(b)).then_with(|| s(&cs[a], "lastAt").cmp(s(&cs[b], "lastAt"))));
         let drop: HashSet<usize> = order.into_iter().take(mine.len() - cap).collect();
         cs = cs.into_iter().enumerate().filter(|(i, _)| !drop.contains(i)).map(|(_, c)| c).collect();

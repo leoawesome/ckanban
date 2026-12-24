@@ -48,5 +48,6 @@ test("tracking stays on through edits and moves, keeps the ticket out of Need me
   const off = await patch(id, { tracking: false });
   expect(off.status).toBe(200);
   expect(off.data.tracking ?? null).toBeNull();
-  expect(off.data.attention).toMatchObject({ kind: "review", label: "Ready for review" });
+  // Its last move, out of Ready, stopped the run it had started.
+  expect(off.data.attention).toMatchObject({ kind: "review", label: "Stopped" });
 });

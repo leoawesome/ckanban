@@ -13,15 +13,17 @@ import { boardStarter, startLabel, startsFirst, readsThen } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { useImagePaste } from "../../lib/imagePaste";
-import { keepDraft, type SharedFiles } from "./shareIn";
+import { keepDraft, keptDraft, type SharedFiles } from "./shareIn";
 import { useSettled } from "./useShareIn";
 import { linkBody, linkOnly, picturesOnly, ticketBody, ownWords } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
 import { KeyHint } from "../../components/KeyHint";
 import { newTicketKey } from "../../app/keynav";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { MOD } from "../../app/Shortcuts";
+import { uploadTokens } from "../../lib/attachText";
 import { FormError } from "../../components/formParts";
 
 function effortLabel(value: string) {
@@ -46,10 +48,14 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
   onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string; fromLink?: string; fromPicture?: true }, signal: AbortSignal) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
-  const [subject, setSubject] = useState(initial?.title ?? "");
+  // What a New ticket on this board was cut off with (a reload), unless this one comes filled in.
+  const [kept, setKept] = useState(() => (initial || shared ? null : keptDraft(slug)));
+  const start = initial ?? kept;
+  const [subject, setSubject] = useState(start?.title ?? "");
+  const titleRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  const [note, setNote] = useState(initial?.body ?? "");
-  const [files, setFiles] = useState(initial?.files ?? "");
+  const [note, setNote] = useState(start?.body ?? "");
+  const [files, setFiles] = useState(start?.files ?? "");
   const images = useImagePaste(setNote, setFiles);
   const body = ticketBody(note, files);
   const added = useRef(false);
@@ -58,11 +64,28 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
     added.current = true;
     if (shared.pictures.length || shared.left.length) images.pick(noteRef.current, shared.pictures, shared.left);
   }, []);
-  const settled = useSettled(!!shared);
-  // Sharing from another app opens the board anew, in place of this window: what is typed here is offered back then.
-  const typed = useRef({ profile: slug, title: subject, body: note, files, outside: !!shared });
-  typed.current = { profile: slug, title: subject, body: note, files, outside: !!shared };
-  useEffect(() => keepDraft(() => typed.current), []);
+  const outside = !!shared || !!kept?.outside;
+  const settled = useSettled(outside);
+  const { busy, error, save, clearError } = useDraftSave(noteRef, "The ticket may exist. Check the board before trying again.");
+  // Sharing from another app opens the board anew, in place of this window, and a reload ends it: what is typed here is
+  // offered back then.
+  const typed = useRef<Parameters<typeof keepDraft>[0]>(() => null);
+  typed.current = () => (busy ? null : { profile: slug, title: subject, body: note, files, outside });
+  useEffect(() => keepDraft(() => typed.current(), kept), []);
+  const [emptying, setEmptying] = useState(false);
+  const startEmpty = () => {
+    for (const token of uploadTokens(note + files)) images.remove(token);
+    images.clearError();
+    clearError();
+    setSubject("");
+    setNote("");
+    setFiles("");
+    setEmptying(false);
+    setKept(null);
+  };
+  // Its button is gone: on to the title (after a confirm gave the focus back).
+  const wasKept = useRef(!!kept);
+  useEffect(() => { if (wasKept.current && !kept) titleRef.current?.focus(); }, [kept]);
   const title = subject.trim();
   const link = linkOnly(subject);
   const pictures = picturesOnly(subject, body);
@@ -86,8 +109,6 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
     setModel("");
     setEffort("");
   }, [picked?.name, picked?.runsOn.ai]);
-
-  const { busy, error, save } = useDraftSave(noteRef, "The ticket may exist. Check the board before trying again.");
 
   // Start: an interview goes to Planning (questions now), "Just do it" goes to Ready (runs when a slot is free). While
   // nobody can work, the ticket waits in Ready and starts by itself: Planning doesn't wait, it would fail.
@@ -124,8 +145,8 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
     }, signal));
   };
 
-  return (
-    <Modal title="New ticket" subtitle={shared && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
+  return (<>
+    <Modal title="New ticket" subtitle={outside && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -136,9 +157,16 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
         else if (k === "mode" && !reads) setMode((m) => (m === "interview" ? "auto" : "interview"));
       }}>
       <form className="form" onSubmit={(e) => e.preventDefault()}>
-        {shared && <p id="new-ticket-shared" className="new-ticket-shared">Shared from another app, check it before you start.</p>}
+        {kept && (
+          <p className="new-ticket-kept">
+            <span id="new-ticket-kept">Kept from before</span>
+            <button type="button" className="link-btn" disabled={busy}
+              onClick={() => (subject === kept.title && note === kept.body && files === kept.files ? startEmpty() : setEmptying(true))}>Start empty</button>
+          </p>
+        )}
+        {outside && <p id="new-ticket-shared" className="new-ticket-shared">Shared from another app, check it before you start.</p>}
         <label>Title, link or picture
-          <input id="new-ticket-title" aria-describedby={shared && "new-ticket-shared"} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
+          <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared"].filter(Boolean).join(" ") || undefined} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
             onPaste={(e) => {
               // A picture pasted here goes where pictures live. Text copied together with one (a table cell) stays text.
@@ -200,5 +228,10 @@ export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMa
         </div>
       </form>
     </Modal>
-  );
+    {emptying && (
+      <ConfirmDialog title="Discard draft?" confirmLabel="Discard" onCancel={() => setEmptying(false)} onConfirm={startEmpty}>
+        <p>What you typed here will be lost.</p>
+      </ConfirmDialog>
+    )}
+  </>);
 }

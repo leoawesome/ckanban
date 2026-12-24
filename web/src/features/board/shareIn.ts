@@ -1,4 +1,5 @@
 import { cleanFileName, isImageFile, refusal, uploadTokens } from "../../lib/attachText";
+import { isStandalone } from "../helper/push";
 import type { TicketFields } from "./newTicketText";
 
 /*
@@ -13,13 +14,18 @@ const KEEP_MS = 60 * 60 * 1000;
 const MAX_TEXT = 20_000;
 const ID = /^\d{13}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+/** One draft a board, by the board's slug. */
 const DRAFT = "ckanban.shareDraft";
+const TAB = "ckanban.tab";
 
 /** What a shared form attaches: the pictures, and what was left out and why. */
 export interface SharedFiles { pictures: File[]; left: string[] }
 export interface Shared extends SharedFiles { title: string; text: string; url: string }
-/** A ticket being written; `outside`: it was itself filled in by a share, so it keeps saying so. */
-export type Draft = TicketFields & { profile: string; files: string; outside: boolean; at: number };
+/**
+ * A ticket being written; `outside`: it was itself filled in by a share, so it keeps saying so. `form` is the window it
+ * was typed in. `left` (its page is gone), `tab` and `app` say who may offer it again: see keptDraft.
+ */
+export type Draft = TicketFields & { profile: string; files: string; outside: boolean; at: number; form: string; tab: string | null; app: boolean; left: boolean };
 
 const old = (id: string) => !(Math.abs(Date.now() - parseInt(id, 10)) < KEEP_MS);
 
@@ -72,39 +78,85 @@ export const stored = (where: () => Storage) => ({
 // Not the tab's own storage: Android closes the app's window and opens a new one for a share.
 const drafts = stored(() => localStorage);
 
-export const dropDraft = () => drafts.set(DRAFT, null);
+const session = stored(() => sessionStorage);
+const newId = () => Math.random().toString(36).slice(2);
+/** This tab, also after a reload. */
+function tabId(): string | null {
+  if (!session.get(TAB)) session.set(TAB, newId());
+  return session.get(TAB);
+}
+
+/** Every board's draft that is still good: an hour old at most. */
+function allDrafts(): Record<string, Draft> {
+  try {
+    const saved = JSON.parse(drafts.get(DRAFT) ?? "{}") as Record<string, Draft> | Draft;
+    // Until 24 Dec 2026 it was one draft for all boards: a page of that version may have left it.
+    const all: [string, Draft][] = typeof saved.profile === "string" ? [[saved.profile, saved as Draft]] : Object.entries(saved);
+    return Object.fromEntries(all.filter(([slug, d]) => d?.profile === slug && [d.title, d.body, d.files].every((v) => typeof v === "string")
+      && Date.now() - d.at < KEEP_MS));
+  } catch {
+    return {};
+  }
+}
+const setDrafts = (all: Record<string, Draft>) => drafts.set(DRAFT, Object.keys(all).length ? JSON.stringify(all) : null);
+
+/** Deletes a window's draft; another window's on the same board stays. */
+function dropDraft({ profile, form }: Pick<Draft, "profile" | "form">) {
+  const { [profile]: d, ...others } = allDrafts();
+  if (d?.form === form) setDrafts(others);
+}
+
+/** Deletes drafts nobody came back to within the hour. */
+export const sweepDrafts = () => setDrafts(allDrafts());
 
 /**
  * While New ticket is open: keeps what is typed there each time the page goes out of sight, as it does when the user goes
- * to another app to share something. Back in sight or closed, the form itself has it.
+ * to another app to share something, or reloads. Back in sight or closed, the form itself has it. `read` gives null while
+ * the ticket is being saved, so a saved one can't come back. `from`: the draft this form opened with, taken over here.
  */
-export function keepDraft(read: () => Omit<Draft, "at">) {
+export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" | "files" | "outside"> | null, from?: Draft | null) {
+  if (from) dropDraft(from);
+  const form = newId();
+  let profile = "";
+  // A reload tells both ways, in either order: once the page is left, it stays left.
+  let left = false;
   const hide = () => {
     const d = read();
+    if (!d) return;
     // An upload cut off with the page is gone: leave its line out.
     const clean = (t: string) => uploadTokens(t).reduce((v, token) => v.replace(token, ""), t);
-    const draft: Draft = { ...d, body: clean(d.body), files: clean(d.files), at: Date.now() };
-    if (draft.title.trim() || draft.body.trim() || draft.files.trim()) drafts.set(DRAFT, JSON.stringify(draft));
+    const draft: Draft = { ...d, body: clean(d.body), files: clean(d.files), at: Date.now(), form, tab: tabId(), app: isStandalone(), left };
+    profile = d.profile;
+    if (draft.title.trim() || draft.body.trim() || draft.files.trim()) setDrafts({ ...allDrafts(), [profile]: draft });
   };
-  const seen = () => (document.visibilityState === "hidden" ? hide() : dropDraft());
+  const drop = () => dropDraft({ profile, form });
+  const seen = () => (document.visibilityState === "hidden" ? hide() : drop());
+  const leave = () => { left = true; hide(); };
+  const back = () => { left = false; drop(); };
   document.addEventListener("visibilitychange", seen);
-  window.addEventListener("pagehide", hide);
-  window.addEventListener("pageshow", dropDraft);
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", back);
   return () => {
     document.removeEventListener("visibilitychange", seen);
-    window.removeEventListener("pagehide", hide);
-    window.removeEventListener("pageshow", dropDraft);
-    dropDraft();
+    window.removeEventListener("pagehide", leave);
+    window.removeEventListener("pageshow", back);
+    drop();
   };
 }
 
+/**
+ * The words a New ticket on this board was cut off with, for the next one there (keepDraft then takes them over). Not
+ * those of a window still open in another tab: only once its page is gone, or when it was this tab, or both are the
+ * installed app, which has one window (a phone ends it out of sight without a word).
+ */
+export function keptDraft(profile: string): Draft | null {
+  const d = allDrafts()[profile];
+  return d && (d.left || (!!d.tab && d.tab === tabId()) || (d.app && isStandalone())) ? d : null;
+}
+
+/** For a share: takes the newest draft, whichever board it is on. */
 export function readDraft(): Draft | null {
-  const saved = drafts.get(DRAFT);
-  dropDraft();
-  try {
-    const d = saved && JSON.parse(saved);
-    return d && [d.profile, d.title, d.body, d.files].every((v) => typeof v === "string") && Date.now() - d.at < KEEP_MS ? d : null;
-  } catch {
-    return null;
-  }
+  const newest = Object.values(allDrafts()).sort((a, b) => b.at - a.at)[0] ?? null;
+  if (newest) dropDraft(newest);
+  return newest;
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "../../components/toast";
 import { isStandalone } from "../helper/push";
 import { sharedFields, sharedInto } from "./newTicketText";
-import { dropDraft, dropShare, readDraft, stored, sweepShares, takeShare, type Draft, type Shared, type SharedFiles } from "./shareIn";
+import { dropShare, readDraft, stored, sweepDrafts, sweepShares, takeShare, type Draft, type Shared, type SharedFiles } from "./shareIn";
 
 const WAITING = "ckanban.share";
 const session = stored(() => sessionStorage);
@@ -47,7 +47,8 @@ export function useShareIn(ready: boolean, open: (board?: string) => void) {
   useEffect(() => {
     const waiting = arrived();
     setId(waiting);
-    if (!waiting) dropDraft();
+    // What a New ticket was cut off with waits for the next one there (NewTicketDialog).
+    sweepDrafts();
     void sweepShares().catch(() => {});
   }, []);
   const taking = useRef(false);
@@ -106,5 +107,6 @@ export function useSettled(shared: boolean): boolean {
       window.removeEventListener("keydown", touch, true);
     };
   }, [shared]);
-  return settled;
+  // Emptied (Start empty): nothing shared is left in it.
+  return settled || !shared;
 }

@@ -139,6 +139,8 @@ fn plan_in(meta: &Map<String, Value>) -> Option<Map<String, Value>> {
     meta.get("plan").filter(|p| ckanban_core::jsnum::truthy(Some(p))).and_then(Value::as_object).cloned()
 }
 
+/// The note when a ticket in Done goes back to Review because its run asked the user something.
+pub const UNPARKED_ASKING: &str = "Moved back from Done: it asks you a question.";
 /// The chat note when a main ticket starts running as one session (`make_one_session`).
 pub const ONE_SESSION_NOTE: &str = "This ticket will run in one session without separate tasks.";
 
@@ -988,7 +990,7 @@ impl Families {
         if !matches!(r, Ok(Some(_))) {
             return false;
         }
-        self.note(slug, id, "Moved back from Done: it asks you a question.");
+        self.note(slug, id, UNPARKED_ASKING);
         true
     }
 

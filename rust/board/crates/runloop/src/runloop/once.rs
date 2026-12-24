@@ -340,13 +340,7 @@ impl RunLoop {
             let out2 = out.clone();
             let handle2 = handle.clone();
             let next = tokio::task::spawn_blocking(move || {
-                let next = me.finish(&r, &session, prep, &out2, &handle2, live, spend, &started_at, healed);
-                // A run that left its card in Done (a quiet chat, a chat that went back there) while it asks the
-                // user a question: back to Review, where "Your turn" shows.
-                if matches!(next, Next::Done) {
-                    me.families.unpark_asking(&r.slug, &r.id);
-                }
-                next
+                me.finish(&r, &session, prep, &out2, &handle2, live, spend, &started_at, healed)
             })
             .await;
             match next {
@@ -1461,6 +1455,7 @@ impl RunLoop {
             if let Some(l) = carry_on {
                 p.insert("limit".into(), l);
             } else if !current.is("autoHuddle") {
+                run.st.lock().asked = r.status == "questions";
                 p.insert("outcome".into(), Value::String(if r.status == "questions" { "needs_input".into() } else { r.status.clone() }));
                 if r.status == "questions" {
                     p.insert("interviewed".into(), Value::Bool(true));
@@ -1529,6 +1524,7 @@ impl RunLoop {
             return Next::Done;
         }
         let questions = result.as_ref().is_some_and(|r| r.status == "questions");
+        run.st.lock().asked = questions;
         let summary = {
             let x = if questions { body.clone() } else { result.as_ref().map(|r| r.summary.clone()).unwrap_or_default() };
             if !x.is_empty() {
@@ -1600,6 +1596,14 @@ impl RunLoop {
         if chat.as_ref().is_some_and(|c| c.follow_up) && asks && matches!(base.get("status").and_then(Value::as_str), Some("done" | "backlog")) {
             base.insert("status".into(), "review".into());
         }
+        // A main ticket's run gives its card no column (`end_status`): one its follow-up woke in Done moves here, if it is
+        // still there. A tracked one stays: it asks for nothing.
+        let from_done = chat.as_ref().is_some_and(|c| c.follow_up && c.return_to.as_deref() == Some("done"));
+        let back = from_done && asks && current.main && current.status == "done" && target.is_none() && !base.contains_key("status")
+            && !crate::index::attention::tracking_on(&current);
+        if back {
+            base.insert("status".into(), "review".into());
+        }
         let status_done = result.as_ref().map(|r| r.status.as_str()).unwrap_or("done") == "done";
         let merge_fails = current.get("mergeFails").and_then(Value::as_f64).unwrap_or(0.0);
         let unmerged = current.tool && merge_fails >= crate::git::landing::MERGE_TRIES as f64 && status_done;
@@ -1627,6 +1631,9 @@ impl RunLoop {
         }
         p.insert("error".into(), Value::Null);
         self.patch_quiet(slug, id, p);
+        if back && questions {
+            self.note(slug, id, crate::families::board::UNPARKED_ASKING);
+        }
         if unmerged {
             self.note(slug, id, &format!("Ended blocked: merging into the main ticket's copy failed {} times.", crate::git::landing::MERGE_TRIES));
         }

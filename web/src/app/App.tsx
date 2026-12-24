@@ -344,6 +344,8 @@ export function App() {
   // The open ticket's description has unsaved edits: G then a letter asks before leaving it.
   const [ticketDirty, setTicketDirty] = useState(false);
   const ticketDiscard = useDiscardAsk(ticketDirty);
+  const dropTicketEdit = useRef<() => void>(undefined);
+  const onTicketDirty = useCallback((dirty: boolean, drop?: () => void) => { setTicketDirty(dirty); dropTicketEdit.current = drop; }, []);
   const leavePage = useRef(discard.leave);
   leavePage.current = discard.leave;
   useEffect(() => {
@@ -1288,6 +1290,11 @@ export function App() {
    * to it), and ask first when its description has unsaved edits.
    */
   const goPage = (page: GoPage) => ticketDiscard.leave(() => {
+    // The dropped edit's own Back step goes before the page's comes.
+    if (ticketDirty) { dropTicketEdit.current?.(); return afterBackSteps(() => showPage(page)); }
+    showPage(page);
+  });
+  const showPage = (page: GoPage) => {
     switch (page) {
       case "memory": return openMemory();
       case "alerts": return openAlerts();
@@ -1296,7 +1303,7 @@ export function App() {
       case "usage": return withoutTicket(() => setUsageRequest({ at: Date.now() }));
       default: return withoutTicket(() => showPhoneTab(page));
     }
-  });
+  };
   const openMemory = () => openPage("memory", () => {});
   // Alerts opened over a page keep it underneath, so Back returns to it.
   const openAlerts = () => {
@@ -1792,7 +1799,7 @@ export function App() {
           : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
-        onDirty={setTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
+        onDirty={onTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
         onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void track(profile.slug, open.id, on)}
