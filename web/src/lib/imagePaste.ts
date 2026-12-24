@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetSt
 import { api } from "./api";
 import { cleanFileName, fileHolder, isImageFile, refusal, uploadTokens } from "./attachText";
 import { insertBlock, mapIndex, pickRange, swapHolder, type Edit } from "./imageText";
-import { cancelUpload, droppedFiles, failureText, NOT_ADDED, cleanEditedUpload, startUpload, composers, finishUpload, pendingUploads, type UploadDraft } from "./chatUploads";
+import { cancelUpload, droppedFiles, failureText, incompletePhotos, NOT_ADDED, cleanEditedUpload, startUpload, composers, finishUpload, pendingUploads, type UploadDraft } from "./chatUploads";
 
 let seq = 0;
 
@@ -159,7 +159,9 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
       const token = holders[i];
       const abort = start(token);
       try {
-        const { url } = await api.uploadAttachment(file, abort.signal, () => wanted(token));
+        const { url, incomplete } = await api.uploadAttachment(file, abort.signal, () => wanted(token));
+        // Before its line is in the text, so the tile that then appears knows it.
+        if (incomplete) incompletePhotos.add(url);
         const md = isImageFile(file) ? `![image](${url})` : `[${cleanFileName(file.name)}](${url})`;
         finish(el, token, abort.signal.aborted ? "" : md);
       } catch (e: any) {

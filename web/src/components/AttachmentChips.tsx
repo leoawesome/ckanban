@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api } from "../lib/api";
 import { draftAttachments, fileKind, formatSize, type DraftFile, type DraftPhoto } from "../lib/attachText";
+import { incompletePhotos } from "../lib/chatUploads";
 import { ImageIcon } from "./icons";
 import { PhotoViewer } from "./PhotoViewer";
 import type { useImagePaste } from "../lib/imagePaste";
@@ -37,6 +38,7 @@ function Chip({ file, onRemove }: { file: DraftFile; onRemove: () => void }) {
 /**
  * A photo in the box (mockup a): a square tile that opens the viewer, and a ✕ (44px to tap, a small dot to see) that
  * drops its line from the text. While it uploads the tile is dimmed with a moving bar and its ✕ cancels the upload.
+ * A photo that arrived incomplete keeps its tile, on a line of its own with the words beside it.
  */
 function PhotoTile({ photo, n, broken, onOpen, onRemove, onBroken }: {
   photo: DraftPhoto;
@@ -47,7 +49,9 @@ function PhotoTile({ photo, n, broken, onOpen, onRemove, onBroken }: {
   onBroken: (src: string) => void;
 }) {
   const uploading = photo.state === "uploading";
-  return (
+  const noteId = useId();
+  const incomplete = photo.state === "done" && incompletePhotos.has(photo.src);
+  const tile = (
     <div className={`draft-photo${uploading ? " uploading" : ""}`}>
       {photo.state === "uploading"
         ? <div className="qthumb draft-thumb" role="img" aria-label={`Photo ${n}, uploading`}>
@@ -57,6 +61,7 @@ function PhotoTile({ photo, n, broken, onOpen, onRemove, onBroken }: {
         : <button type="button" className="qthumb draft-thumb"
             // iPhone Safari doesn't focus a tapped button: focus it, so closing the viewer brings focus back here.
             onClick={(e) => { e.currentTarget.focus(); onOpen(); }}
+            aria-describedby={incomplete ? noteId : undefined}
             aria-label={`Open photo ${n}${broken ? " (couldn't load)" : ""}`} title="Show full size">
             {broken
               ? <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
@@ -65,6 +70,13 @@ function PhotoTile({ photo, n, broken, onOpen, onRemove, onBroken }: {
       <button type="button" className="draft-photo-x" title={uploading ? "Cancel upload" : "Remove photo"}
         aria-label={uploading ? `Cancel uploading photo ${n}` : `Remove photo ${n}`}
         onMouseDown={(e) => e.preventDefault()} onClick={onRemove}><span aria-hidden>✕</span></button>
+    </div>
+  );
+  if (!incomplete) return tile;
+  return (
+    <div className="draft-photo-row">
+      {tile}
+      <span className="draft-photo-note" id={noteId} role="status">This photo is incomplete. Pick it again, or send it as it is.</span>
     </div>
   );
 }

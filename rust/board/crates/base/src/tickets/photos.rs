@@ -149,6 +149,80 @@ pub fn looks_like_image(ext: &str, bytes: &[u8]) -> bool {
     image_type_of(ext).is_some() && looks_like(ext, bytes)
 }
 
+/// Whether a photo clearly stops before its end: a JPEG without its end mark, a PNG without its last chunk. Lengths come
+/// from the file, so every read is checked; an odd file that isn't clearly cut is `false`, as is any other kind.
+pub fn cut_off(ext: &str, b: &[u8]) -> bool {
+    match ext {
+        "jpg" => jpeg_cut_off(b),
+        "png" => png_cut_off(b),
+        _ => false,
+    }
+}
+
+/// Walks the parts by their lengths to the main picture (a phone's photo carries a small preview in one of them, with an
+/// end mark of its own), then looks for the end mark after it. Bytes after that mark are fine.
+fn jpeg_cut_off(b: &[u8]) -> bool {
+    if !b.starts_with(&[0xff, 0xd8]) {
+        return false;
+    }
+    let mut at = 2;
+    loop {
+        match b.get(at) {
+            None => return true,
+            Some(0xff) => {}
+            Some(_) => return false,
+        }
+        let Some(&mark) = b.get(at + 1) else { return true };
+        match mark {
+            // Filler before a mark.
+            0xff => {
+                at += 1;
+                continue;
+            }
+            // Marks without a length don't belong before the picture.
+            0x00 | 0x01 | 0xd0..=0xd9 => return false,
+            _ => {}
+        }
+        let Some(len) = b.get(at + 2..at + 4).map(|l| usize::from(u16::from_be_bytes([l[0], l[1]]))) else { return true };
+        if len < 2 {
+            return false;
+        }
+        at += 2 + len;
+        if at > b.len() {
+            // A file that still has its end only has a damaged length.
+            return !b.ends_with(&[0xff, 0xd9]);
+        }
+        // The picture itself: its data never holds the end mark.
+        if mark == 0xda {
+            return !b[at..].windows(2).any(|w| w == [0xff, 0xd9]);
+        }
+    }
+}
+
+/// Walks the chunks by their lengths to the last one, `IEND`.
+fn png_cut_off(b: &[u8]) -> bool {
+    if !b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return false;
+    }
+    let mut at = 8usize;
+    loop {
+        let Some(head) = b.get(at..at + 8) else { return true };
+        let (len, kind) = (u32::from_be_bytes([head[0], head[1], head[2], head[3]]), &head[4..]);
+        if kind == b"IEND" {
+            return false;
+        }
+        // No real chunk: a name is four letters, and a length stays under 2^31.
+        if !kind.iter().all(u8::is_ascii_alphabetic) || len > i32::MAX as u32 {
+            return false;
+        }
+        at = at.saturating_add(len as usize).saturating_add(12);
+        if at > b.len() {
+            // A file that still has its end only has a damaged length.
+            return !b[b.len().saturating_sub(8)..].starts_with(b"IEND");
+        }
+    }
+}
+
 /// The line the ask_questions tool adds to its result for each photo it copied; the chat reads it back
 /// (`saved_photos`) to show the copy in place of the path.
 pub const PHOTO_SAVED: &str = "Photo saved: ";
@@ -266,5 +340,74 @@ mod tests {
         assert_eq!(shown_images(&json!([url]), &[]), None);
         let many: Vec<String> = (0..10).map(|_| format!("/api/attachments/{png}")).collect();
         assert_eq!(shown_images(&json!(many), &[]).unwrap().as_array().unwrap().len(), MAX_QUESTION_IMAGES);
+    }
+
+    /// A JPEG part: its mark, its length, its bytes.
+    fn part(mark: u8, body: &[u8]) -> Vec<u8> {
+        let len = (body.len() as u16 + 2).to_be_bytes();
+        [&[0xff, mark, len[0], len[1]][..], body].concat()
+    }
+    /// A small JPEG as a phone makes it: the preview in its first part is a whole JPEG with its own end mark.
+    fn phone_photo() -> Vec<u8> {
+        let preview = [&[0xff, 0xd8][..], &part(0xda, &[1, 1, 0]), &[7; 20], &[0xff, 0xd9]].concat();
+        [&[0xff, 0xd8][..], &part(0xe1, &preview), &part(0xdb, &[1; 65]), &part(0xda, &[1, 1, 0]), &[0x55, 0xff, 0x00, 0x66, 0xff, 0xd0], &[9; 200], &[0xff, 0xd9]].concat()
+    }
+    fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        [&(body.len() as u32).to_be_bytes()[..], kind, body, &[0; 4]].concat()
+    }
+    fn small_png() -> Vec<u8> {
+        [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &[0; 13]), &chunk(b"IDAT", &[3; 300]), &chunk(b"IEND", &[])].concat()
+    }
+
+    #[test]
+    fn a_cut_jpeg_is_told_from_a_whole_one() {
+        let whole = phone_photo();
+        assert!(!cut_off("jpg", &whole));
+        assert!(!cut_off("jpg", &[&whole[..], b"more bytes after the end"].concat()));
+        // Cut in the picture itself, in a part before it, and right after a part: the preview's end mark doesn't count.
+        for keep in [whole.len() - 2, whole.len() - 100, 90, 60, 20] {
+            assert!(cut_off("jpg", &whole[..keep]), "{keep}");
+        }
+        let after_preview = 2 + part(0xe1, &[0; 33]).len();
+        assert!(cut_off("jpg", &whole[..after_preview]));
+    }
+
+    #[test]
+    fn a_cut_png_is_told_from_a_whole_one() {
+        let whole = small_png();
+        assert!(!cut_off("png", &whole));
+        assert!(!cut_off("png", &[&whole[..], b"more"].concat()));
+        // Only the last chunk's checksum is missing: the picture is all there.
+        assert!(!cut_off("png", &whole[..whole.len() - 4]));
+        for keep in [whole.len() - 12, whole.len() - 7, 200, 33, 20] {
+            assert!(cut_off("png", &whole[..keep]), "{keep}");
+        }
+    }
+
+    #[test]
+    fn an_odd_photo_is_never_called_cut() {
+        // A damaged length that runs past the end of a file that still has its end.
+        let mut jpg = phone_photo();
+        (jpg[4], jpg[5]) = (0xff, 0xff);
+        assert!(!cut_off("jpg", &jpg));
+        let mut png = small_png();
+        png[8..12].copy_from_slice(&[0x7f, 0xff, 0xff, 0xff]);
+        assert!(!cut_off("png", &png));
+        png[8..12].copy_from_slice(&[0xff; 4]);
+        assert!(!cut_off("png", &png));
+        // A length smaller than itself, bytes where a mark should be, and kinds that aren't checked.
+        assert!(!cut_off("jpg", &[0xff, 0xd8, 0xff, 0xe1, 0, 0, 1, 2, 3]));
+        assert!(!cut_off("jpg", &[0xff, 0xd8, 0xff, 0xdb, 0, 3, 1, 0x41, 0x42]));
+        assert!(!cut_off("gif", b"GIF89a"));
+        assert!(!cut_off("webp", b"RIFF\0\0\0\0WEBP"));
+        // Every length of every sample, and every byte of it damaged, gives an answer.
+        for (ext, whole) in [("jpg", phone_photo()), ("png", small_png())] {
+            for i in 0..whole.len() {
+                cut_off(ext, &whole[..i]);
+                let mut odd = whole.clone();
+                odd[i] = 0xff;
+                cut_off(ext, &odd);
+            }
+        }
     }
 }

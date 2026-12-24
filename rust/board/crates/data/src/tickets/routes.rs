@@ -2005,8 +2005,15 @@ impl Writes {
                 return err((415, files::UNSUPPORTED.into()));
             }
             let name = req.file_name.as_deref().filter(|n| !n.is_empty());
-            return match files::save_attachment(&dir, files::upload_ext(&req.content_type, name).as_deref(), &req.body) {
-                Ok(n) => Reply::Json(201, json!({ "url": format!("/api/attachments/{n}"), "path": dir.join(&n).to_string_lossy() })),
+            let ext = files::upload_ext(&req.content_type, name);
+            return match files::save_attachment(&dir, ext.as_deref(), &req.body) {
+                Ok(n) => {
+                    let mut saved = json!({ "url": format!("/api/attachments/{n}"), "path": dir.join(&n).to_string_lossy() });
+                    if ext.is_some_and(|e| files::cut_off(&e, &req.body)) {
+                        saved["incomplete"] = json!(true);
+                    }
+                    Reply::Json(201, saved)
+                }
                 Err(e) => err(e),
             };
         }

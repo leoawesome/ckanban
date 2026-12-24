@@ -47,6 +47,7 @@ class LineRequest {
 const { act, createElement, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useImagePaste } = await import("./imagePaste");
+const { AttachmentChips } = await import("../components/AttachmentChips");
 const { boardDown } = await import("./boardDown");
 const { usePersistentState } = await import("../hooks/usePersistentState");
 const { loadSaved } = await import("./drafts");
@@ -174,3 +175,22 @@ test("another chat meanwhile: the photo goes up into its own chat; one refused t
   act(() => images.clearError());
   expect([images.error, images.uploading]).toEqual([null, false]);
 });
+
+const CUT = "This photo is incomplete. Pick it again, or send it as it is.";
+for (const [where, el] of [["New ticket", Form], ["a chat", () => Chat({ id: "t_cut" })]] as const) {
+  test(`${where}: a photo that arrived incomplete stays, says so on its own tile, and can be sent`, async () => {
+    const Box = () => { const area = el(); return createElement("div", null, area, createElement(AttachmentChips, { text, images })); };
+    await show(createElement(Box));
+    await pick(photo(0), photo(1));
+    await tries.shift()!.answer(201, { url: url(++saved, "jpg"), path: "/x", incomplete: true });
+    await saveAll();
+    const notes = [...document.querySelectorAll(".draft-photo-note")];
+    expect(notes.map((n) => n.textContent)).toEqual([CUT]);
+    expect(notes[0].parentElement!.querySelector("img")!.getAttribute("src")).toBe(url(1, "jpg"));
+    expect(document.querySelectorAll(".draft-photo img").length).toBe(2);
+    expect([images.uploading, images.error]).toEqual([false, null]);
+    act(() => images.remove(`![image](${url(1, "jpg")})`));
+    await settle();
+    expect(document.querySelector(".draft-photo-note")).toBeNull();
+  });
+}

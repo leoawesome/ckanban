@@ -241,6 +241,13 @@ test("prompt rules select board parity alongside the server smoke checks", () =>
   expect(relatedPlan([rules]).extra).toEqual([...CONTRACT_SMOKE, "test/contract/board-parity.test.ts"].sort());
 });
 
+test("a change to how tickets are written selects the recorded ticket writes", () => {
+  for (const file of ["writer.rs", "routes.rs"]) {
+    const { extra } = relatedPlan([`rust/board/crates/data/src/tickets/${file}`]);
+    for (const name of ["board-writes", "board-family-writes", "tickets"]) expect(extra).toContain(`test/contract/${name}.test.ts`);
+  }
+});
+
 test.each([
   ["board-parity", "board-parity"],
   ["board-family-writes", "board-family-writes"],

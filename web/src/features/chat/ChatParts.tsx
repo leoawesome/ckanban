@@ -174,9 +174,10 @@ interface ReplyFile { name: string; size: number; updatedAt: string }
  * of thumbnails that open the photo viewer. A picture that won't load is a row too. More than two entries (the pictures
  * are one) fold into a row that says what is inside.
  */
-export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onCopy, onDownload }: {
+export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onMore, onCopy, onDownload }: {
   files: ReplyFile[]; canCopy: boolean; pictureUrl: (f: ReplyFile) => string;
-  onOpen: (name: string) => void; onCopy: (name: string) => void; onDownload: (name: string) => void;
+  /** onOpen: shows the file over the chat. onMore: shows the rest of the files in the Outputs tab, from this one. */
+  onOpen: (name: string) => void; onMore: (name: string) => void; onCopy: (name: string) => void; onDownload: (name: string) => void;
 }) {
   const phone = usePhone();
   // Null until the user taps: then the number of entries decides, also when files join or move to a newer reply.
@@ -185,12 +186,13 @@ export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onCopy, onDownlo
   // Pictures that failed to load, by address (a new version of the file has another one).
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   // The addresses as they were at the tap: a picture that fails in the viewer must not shift the others.
-  const [viewing, setViewing] = useState<{ photos: string[]; at: number } | null>(null);
+  const [viewing, setViewing] = useState<{ photos: string[]; names: string[]; at: number } | null>(null);
   const { rows, pictures } = useMemo(() => arrangeFiles(files, (f) => broken.has(pictureUrl(f))), [files, broken]);
   const fail = (src: string) => setBroken((s) => (s.has(src) ? s : new Set(s).add(src)));
   const folds = rows.length + (pictures.length ? 1 : 0) > 2;
   const open = !folds || flipped === true;
   const photos = pictures.map(pictureUrl);
+  const names = pictures.map((f) => baseName(f.name));
   return (
     <div className="chat-files">
       {folds && (
@@ -222,16 +224,16 @@ export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onCopy, onDownlo
         );
       })}
       {open && rows.length > MAX_FILE_CARDS && (
-        <button className="link-btn small chat-more-files" onClick={() => onOpen(rows[MAX_FILE_CARDS].name)}>
+        <button className="link-btn small chat-more-files" onClick={() => onMore(rows[MAX_FILE_CARDS].name)}>
           +{rows.length - MAX_FILE_CARDS} more files in the Outputs tab
         </button>
       )}
       {open && photos.length > 0 && (
         <div className="qphotos">
-          <PhotoThumbs photos={photos} names={pictures.map((f) => baseName(f.name))} broken={broken} onBroken={fail} onOpen={(at) => setViewing({ photos, at })} />
+          <PhotoThumbs photos={photos} names={names} broken={broken} onBroken={fail} onOpen={(at) => setViewing({ photos, names, at })} />
         </div>
       )}
-      {viewing && <PhotoViewer photos={viewing.photos} start={viewing.at} broken={broken} onBroken={fail} onClose={() => setViewing(null)} />}
+      {viewing && <PhotoViewer photos={viewing.photos} names={viewing.names} start={viewing.at} broken={broken} onBroken={fail} onClose={() => setViewing(null)} />}
       {menu && (
         <MoreSheet label={baseName(menu)} onClose={() => setMenu(null)} items={[
           ...(canCopy ? [{ label: "Copy file", icon: <CopyIcon />, onSelect: () => onCopy(menu) }] : []),

@@ -1021,7 +1021,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   };
   return (
     <ChatTeammate.Provider value={settings.who ? { handle: settings.who, name: claude } : null}><DeskName.Provider value={sits}>
-    <FileLinksProvider slug={slug} ticketId={ticket.id} panel={panelRef}>
+    <FileLinksProvider slug={slug} ticketId={ticket.id} ticket={ticket} back={tab === "chat" && !sheet ? "Chat" : undefined}
+      ticketWidth={phone ? undefined : width} view={tab} panel={panelRef}>
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
       // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
       style={beside ? { right: beside.right, top: beside.top } : top ? ({ "--drawer-top": `${top}px` } as CSSProperties) : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

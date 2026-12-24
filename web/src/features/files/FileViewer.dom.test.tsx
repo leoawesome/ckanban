@@ -17,8 +17,11 @@ mock.module("../../lib/api", () => ({
   ...actual,
   api: {
     ...actual.api, openFile,
-    ticketFile: async (_slug: string, _id: string, path: string) =>
-      ({ path, root: "project", size: 9000000, tooLarge: path === "large.txt", content: null }),
+    ticketFile: async (_slug: string, _id: string, path: string) => path.startsWith("/out/")
+      ? { path: path.slice("/out/sample/outputs/".length), root: "outputs", dir: "/out/sample/outputs", size: 9, tooLarge: path.endsWith("big.html"), content: path.endsWith("big.html") ? null : "words" }
+      : path === "src/a.html" ? { path, root: "project", dir: "/p", size: 9, tooLarge: false, content: "words" }
+      : ({ path, root: "project", size: 9000000, tooLarge: path === "large.txt", content: null }),
+    outputText: async (_slug: string, _id: string, name: string) => `whole ${name}`,
   },
 }));
 
@@ -83,4 +86,116 @@ test("phone file viewer gives Close and the whole download link a full tap targe
   expect(download).toContain("white-space: nowrap");
   expect(close).toContain("min-width: var(--tap)");
   expect(close).toContain("min-height: var(--tap)");
+});
+
+test("a file of Outputs has Back to the chat, Share and a page's new tab; Copy stays off the phone only where Share has it", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let view!: (path: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  const bar = () => [...document.querySelectorAll(".file-viewer .output-bar button")].map((b) => b.textContent!.trim());
+  const width = window.innerWidth;
+  const show = async (path: string, w: number) => {
+    (window as unknown as { happyDOM: { setViewport(v: object): void } }).happyDOM.setViewport({ width: w, height: 800 });
+    await act(async () => root.render(createElement(FileLinksProvider, {
+      key: `${path}${w}`, slug: "demo", ticketId: "sample", ticket: { id: "sample", outputDir: "/out/sample/outputs" } as never, back: "Chat",
+      panel: { current: null }, children: createElement(Trigger),
+    })));
+    await act(async () => view(path));
+    return bar();
+  };
+  try {
+    expect(await show("/out/sample/outputs/sub/page.html", 1200)).toEqual(["Chat", "Open in new tab", "Copy", "Share"]);
+    expect(await show("/out/sample/outputs/sub/page.html", 390)).toEqual(["Chat", "Open in new tab", "Share"]);
+    expect(await show("/out/sample/outputs/notes.md", 390)).toEqual(["Chat", "Share"]);
+    expect(await show("src/a.html", 390)).toEqual(["Chat", "Open in new tab", "Copy"]);
+    // Bigger than what a project file may be: whole, as the Outputs tab shows it.
+    await show("/out/sample/outputs/big.html", 1200);
+    expect(document.querySelector("iframe")!.getAttribute("srcdoc")).toContain("whole big.html");
+    await act(async () => document.querySelector<HTMLButtonElement>(".output-back")!.click());
+    expect(document.querySelector(".file-viewer")).toBeNull();
+  } finally {
+    (window as unknown as { happyDOM: { setViewport(v: object): void } }).happyDOM.setViewport({ width, height: 800 });
+    act(() => root.unmount());
+  }
+});
+
+test("beside the ticket: Esc closes the file and not the ticket, another file takes its place, the keyboard comes back", async () => {
+  const { useLayer } = await import("../../lib/layers");
+  const { useRef } = await import("react");
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let left = 0;
+  let isTop!: () => boolean;
+  function Ticket({ width, view }: { width: number; view: string }) {
+    const panel = useRef<HTMLElement>(null);
+    isTop = useLayer(() => left++, { base: true });
+    return createElement("aside", { ref: panel, className: "panel", tabIndex: -1 }, createElement(FileLinksProvider, {
+      slug: "demo", ticketId: "sample", panel, ticketWidth: width, view, children: createElement(Rows),
+    }));
+  }
+  function Rows() {
+    const open = useContext(FileLinkContext)!.open;
+    return ["a.md", "b.md"].map((n) => createElement("button", { key: n, id: n[0], onClick: () => open(`/out/sample/outputs/${n}`) }, n));
+  }
+  const draw = (width: number, view = "chat") => act(async () => root.render(createElement(Ticket, { width, view })));
+  const row = (id: string) => document.getElementById(id) as HTMLButtonElement;
+  const open = (id: string) => act(async () => { row(id).focus(); row(id).click(); });
+  const file = () => document.querySelector(".file-viewer");
+  const esc = () => act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  try {
+    window.innerWidth = 1280;
+    await draw(780);
+    await open("a");
+    expect(file()!.classList.contains("beside")).toBe(true);
+    expect((file() as HTMLElement).style.width).toBe("452px");
+    expect(document.activeElement!.className).toBe("output-body");
+    // The ticket's own keys go on working.
+    expect(isTop()).toBe(true);
+    await open("b");
+    expect(document.querySelectorAll(".file-viewer")).toHaveLength(1);
+    expect(file()!.getAttribute("aria-label")).toBe("b.md");
+    await esc();
+    expect(file()).toBeNull();
+    expect(left).toBe(0);
+    expect(document.activeElement).toBe(row("b"));
+    await esc();
+    expect(left).toBe(1);
+    // Room for it on another tab: it stays. A tab that takes the room (Changes): it gives way instead of covering it.
+    await open("a");
+    await draw(780, "outputs");
+    expect(file()).not.toBeNull();
+    await draw(1000, "changes");
+    expect(file()).toBeNull();
+    // The ticket made wider: over the ticket, and back beside it.
+    await draw(780, "chat");
+    await open("a");
+    await draw(1000, "chat");
+    expect(file()!.classList.contains("beside")).toBe(false);
+    await draw(780, "chat");
+    expect(file()!.classList.contains("beside")).toBe(true);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+test("without a ticket beside it (an earlier chat) the reader is as it was: over everything, a cross, Copy, no Share", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let view!: (path: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  try {
+    window.innerWidth = 2000;
+    await act(async () => root.render(createElement(FileLinksProvider, { slug: "demo", ticketId: "sample", panel: { current: null }, children: createElement(Trigger) })));
+    await act(async () => view("/out/sample/outputs/notes.md"));
+    const file = document.querySelector(".file-viewer")!;
+    expect(file.classList.contains("beside")).toBe(false);
+    expect(file.getAttribute("role")).toBe("dialog");
+    expect([...file.querySelectorAll(".output-bar button")].map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim())).toEqual(["Close", "Copy"]);
+  } finally {
+    act(() => root.unmount());
+  }
 });

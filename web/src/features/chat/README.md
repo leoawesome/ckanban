@@ -20,3 +20,5 @@ Messages an AI has ready for someone else (the ticket's `sendCards`): `SendCard.
 Words selected in an AI's answer (computers only): `AskAbout.tsx` shows a small "Ask" button by them, in the ticket chat and the floating chats, which adds them to the message box as a quote. `askQuote.ts` says what counts as a selection to ask about and writes the quote.
 
 "Try this" (`TryItCard.tsx`) and the run card (`RunUndoCard.tsx`) link web addresses and files that exist, through `Markdown` (its `names`) and the file links of `files/FileViewer.tsx`. `namedFiles` in `filePaths.ts` says which file a bare name may open.
+
+`chatPlace.ts` remembers, per ticket and until the page reloads, the message he was reading when he left the chat scrolled up; `Chat.tsx` opens it there again. An open form, a search hit or an alert's link to a card goes first, and a chat left at its end opens at its end.

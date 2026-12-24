@@ -43,7 +43,8 @@ const raw = async (method: string, path: string, body?: string | Uint8Array<Arra
 };
 const json = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b));
 const attachmentsDir = () => join(d.home, "attachments");
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+/** A whole picture: a cut one is answered with `incomplete` (upload-arrived.test.ts). */
+const PNG = new Uint8Array(Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex"));
 
 /** Reads the event stream in the background; `messages()` are the parsed `data:` lines so far. */
 async function listen() {

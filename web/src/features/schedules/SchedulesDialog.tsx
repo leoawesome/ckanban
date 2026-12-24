@@ -306,7 +306,11 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
     );
   };
 
-  const active = special || !scheduleRead.current ? pick : selected ? itemKey(selected) : undefined;
+  // Without schedules a computer's right half has nothing of its own to show: One-time jobs, until something is picked.
+  const nothingElse = !phone && !pick && scheduleRead.current && !page?.total;
+  const active = nothingElse ? "jobs" : special || !scheduleRead.current ? pick : selected ? itemKey(selected) : undefined;
+  // A new time typed there makes it the user's choice, so a schedule that appears doesn't take its place.
+  useEffect(() => { if (nothingElse && jobDirty) setPick("jobs"); }, [nothingElse, jobDirty]);
   useEffect(() => {
     if (pick && !special && scheduleRead.current && (!selected || itemKey(selected) !== pick)) setPick(null);
   }, [pick, special, scheduleRead.current, selected?.id, selected?.board]);

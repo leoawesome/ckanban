@@ -7,6 +7,9 @@ type Finish = (token: string, replacement: string, error?: string) => void;
 export const composers = new Map<string, Finish>();
 export const pendingUploads = new Map<string, Map<string, AbortController>>();
 
+/** Photos (their stored address) that arrived incomplete, until the page reloads; their tile says so (AttachmentChips.tsx). */
+export const incompletePhotos = new Set<string>();
+
 /** Files that didn't get up, by draft, until the user has seen it: "Not added: a.jpg: too large", or another failure's own words. */
 export const droppedFiles = new Map<string, string[]>();
 export const NOT_ADDED = "Not added: ";

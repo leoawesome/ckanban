@@ -12,7 +12,9 @@ export function usePanelKeys({ isTopLayer, nav, step }: {
   stepRef.current = (to) => step(nav?.[to]);
   // Plain-key shortcuts (↑↓ J K, E) only when the panel itself has the keyboard: not typing, no menu, popup or dialog above it.
   // Not from the bottom panel either (Files, Team, Claude): its keys are its own.
-  const panelKeys = (e: KeyboardEvent) => !e.isComposing && !e.defaultPrevented && !isTyping(e) && !inDock(e) && isTopLayer() && !document.querySelector(".overlay");
+  // Nor from a file open beside the ticket (FileViewer): there the arrows scroll the file.
+  const inFile = (e: KeyboardEvent) => !!(e.target as HTMLElement | null)?.closest?.(".reader.file-viewer");
+  const panelKeys = (e: KeyboardEvent) => !e.isComposing && !e.defaultPrevented && !isTyping(e) && !inDock(e) && !inFile(e) && isTopLayer() && !document.querySelector(".overlay");
   const panelKeysRef = useRef(panelKeys);
   panelKeysRef.current = panelKeys;
   useEffect(() => {

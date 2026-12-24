@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { api, copy, type FileRootName, type TicketFile } from "../../lib/api";
+import { api, copy, type FileRootName, type Ticket, type TicketFile } from "../../lib/api";
 import { formatSize } from "../../lib/attachText";
 import { fileFinder, FileLinkContext, type FileLinks } from "../../lib/fileLinkContext";
-import { CheckIcon, CloseIcon, CopyIcon } from "../../components/icons";
+import { CheckIcon, ChevronLeftIcon, CloseIcon, CopyIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
 import { useBackEntry } from "../../app/backEntry";
-import { withFit } from "./Outputs";
+import { forPopup, FRAME_CLOSE, openInTab } from "./Outputs";
 import { PdfView } from "./PdfView";
+import { ShareMenu } from "./ShareMenu";
 import { baseName, HTML, IMAGE, MARKDOWN } from "../../lib/share";
 import { Markdown } from "../chat/Transcript";
 import { usePhone } from "../../hooks/usePhone";
+import { useWindowWidth } from "../../hooks/usePanels";
+import { filePlace } from "../../app/panelState";
 
 const PDF = /\.pdf$/i;
 
@@ -20,13 +23,30 @@ const WHERE: Record<FileRootName, string> = {
   outputs: "Outputs",
 };
 
+/** An Outputs file's name for the Share menu; null for a file of the project, which has no Share. */
+function outputName(ticket: Ticket | undefined, path: string, file: TicketFile | null): string | null {
+  const dir = ticket?.outputDir;
+  if (!dir) return null;
+  if (path.startsWith(`${dir}/`)) return path.slice(dir.length + 1);
+  // "outputs" is also the folder of a report from another ticket.
+  return file?.root === "outputs" && file.dir.endsWith(`/${ticket.id}/outputs`) ? file.path : null;
+}
+
 /**
- * Gives the ticket's Markdown (chat, description, comments) chips for the files it mentions, and shows a tapped one
- * full screen over the ticket panel. Read only.
+ * Gives the ticket's Markdown (chat, description, comments) chips for the files it mentions, and shows a tapped one, or
+ * one opened under a reply: left of the ticket panel where there is room (filePlace), else full screen over it. Read only.
  */
-export function FileLinksProvider({ slug, ticketId, panel, children }: {
+export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, view, panel, children }: {
   slug: string;
   ticketId: string;
+  /** Whose files these are: gives an Outputs file its Share menu. */
+  ticket?: Ticket;
+  /** What closing the file goes back to ("Chat"), said on its button. Without it the button is a cross. */
+  back?: string;
+  /** The ticket panel's width on a computer, to stand beside it. Without it a file always lies over the panel. */
+  ticketWidth?: number;
+  /** What the panel shows (its tab): a file that lies over it closes when that changes. */
+  view?: string;
   panel: RefObject<HTMLElement>;
   children: React.ReactNode;
 }) {
@@ -35,19 +55,28 @@ export function FileLinksProvider({ slug, ticketId, panel, children }: {
     find: fileFinder(async (paths) => Object.keys((await api.findFiles(slug, ticketId, paths)).found)),
     open: setViewing,
   }), [slug, ticketId]);
+  const windowWidth = useWindowWidth();
+  const width = ticketWidth === undefined ? null : filePlace(windowWidth, ticketWidth);
   useEffect(() => setViewing(null), [slug, ticketId]);
+  // Another tab, or one that needs a wider ticket (Changes): a file over it would hide what was just asked for.
+  useEffect(() => { if (width === null) setViewing(null); }, [view]);
   return (
     <FileLinkContext.Provider value={links}>
       {children}
       {viewing && createPortal(
-        <FileViewer key={viewing} slug={slug} ticketId={ticketId} path={viewing} onClose={() => setViewing(null)} />,
+        <FileViewer key={viewing} slug={slug} ticketId={ticketId} ticket={ticket} back={back} width={width} path={viewing} onClose={() => setViewing(null)} />,
         panel.current ?? document.body,
       )}
     </FileLinkContext.Provider>
   );
 }
 
-function FileViewer({ slug, ticketId, path, onClose }: { slug: string; ticketId: string; path: string; onClose: () => void }) {
+function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
+  slug: string; ticketId: string; ticket?: Ticket; back?: string; path: string; onClose: () => void;
+  /** Its width beside the ticket; null: over the ticket. */
+  width: number | null;
+}) {
+  const beside = width !== null;
   const [file, setFile] = useState<TicketFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -56,19 +85,54 @@ function FileViewer({ slug, ticketId, path, onClose }: { slug: string; ticketId:
   const phone = usePhone();
 
   useEffect(() => {
-    api.ticketFile(slug, ticketId, path).then(setFile).catch((e) => setError(e.message));
+    let live = true;
+    const load = async () => {
+      const f = await api.ticketFile(slug, ticketId, path);
+      const name = outputName(ticket, path, f);
+      // A page or document over the size limit of a project file (pictures inside it) still shows, as in Outputs.
+      const whole = f.tooLarge && name && (HTML.test(name) || MARKDOWN.test(name)) ? await api.outputText(slug, ticketId, name) : null;
+      if (live) setFile(whole === null ? f : { ...f, tooLarge: false, content: whole });
+    };
+    load().catch((e) => { if (live) setError(e.message); });
+    return () => { live = false; };
   }, [slug, ticketId, path]);
 
   const close = onClose;
-  useLayer(close, { skipInInputs: true });
+  // Beside the ticket it is a companion, not a window on top: Esc closes it first, every other key stays the ticket's.
+  useLayer(close, { skipInInputs: true, escapeOnly: beside });
+  // Beside the ticket the keyboard goes along (arrows scroll the file); closing gives it back.
+  const box = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const opener = document.activeElement as HTMLElement | null;
+    const panel = el?.closest<HTMLElement>(".panel");
+    if (beside) body.current?.focus({ preventScroll: true });
+    return () => {
+      if (el?.contains(document.activeElement)) (opener?.isConnected && !el.contains(opener) ? opener : panel)?.focus({ preventScroll: true });
+    };
+  }, []);
   // On a phone the Back gesture closes the file, not the ticket.
   useBackEntry(phone, close);
+
+  // Esc pressed inside a page. The page in the frame is untrusted: only this frame, and only this one word, counts.
+  const frame = useRef<HTMLIFrameElement>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (frame.current && e.source === frame.current.contentWindow && e.data === FRAME_CLOSE) closeRef.current();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   const name = baseName(path);
   const kind = IMAGE.test(name) ? "image" : PDF.test(name) ? "pdf" : HTML.test(name) ? "html" : MARKDOWN.test(name) ? "md" : "text";
   const raw = api.ticketFileUrl(slug, ticketId, path);
   const download = api.ticketFileUrl(slug, ticketId, path, true);
   const text = file?.content ?? null;
+  const shared = file ? outputName(ticket, path, file) : null;
   const folder = file ? file.path.split("/").slice(0, -1).join("/") : "";
 
   function openOnComputer(projectPath: string) {
@@ -94,23 +158,31 @@ function FileViewer({ slug, ticketId, path, onClose }: { slug: string; ticketId:
   );
 
   return (
-    <div className={`output-view reader file-viewer${kind === "html" || kind === "pdf" ? ` ${kind}` : ""}`} role="dialog" aria-label={name}>
+    <div ref={box} className={`output-view reader file-viewer${kind === "html" || kind === "pdf" ? ` ${kind}` : ""}${beside ? " beside" : ""}`}
+      style={beside ? { width } : undefined} role={beside ? "region" : "dialog"} aria-label={name}>
       <div className="output-bar">
-        <button className="output-back" onClick={close} aria-label="Close"><CloseIcon size={14} /></button>
+        <button className="output-back" onClick={close} aria-label={back && !beside ? `Back to the ${back.toLowerCase()}` : "Close"} title={beside ? "Close (Esc)" : undefined}>
+          {back && !beside ? <><ChevronLeftIcon size={14} /> {back}</> : <CloseIcon size={14} />}
+        </button>
         <span className="output-bar-name" title={path}>{name}</span>
-        {text !== null && (
+        {kind === "html" && text !== null && (
+          <button className="link-btn small" onClick={() => openInTab(name, text)}>Open in new tab</button>
+        )}
+        {/* On a phone Copy is in Share; a file without Share keeps it. */}
+        {text !== null && !(phone && shared) && (
           <button className="btn small" onClick={() => void copy(text).then((ok) => { setCopied(ok); setTimeout(() => setCopied(false), 1500); })}>
             {copied ? <><CheckIcon size={12} /> Copied</> : <><CopyIcon size={12} /> Copy</>}
           </button>
         )}
+        {ticket && shared && <ShareMenu slug={slug} ticket={ticket} name={shared} variant="button" text={text} />}
       </div>
-      <div className="output-body">
+      <div ref={body} className="output-body" tabIndex={kind === "html" || kind === "pdf" ? -1 : 0}>
         {error ? <div className="banner error inline" role="alert">Couldn't open this file: {error}</div>
           : !file ? <div className="muted">Loading…</div>
           : kind === "image" ? <div className="output-image"><img src={raw} alt={name} /></div>
           : kind === "pdf" ? <PdfView url={raw} name={name} downloadUrl={download} />
           : text === null ? noPreview
-          : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" srcDoc={withFit(text)} title={`Preview of ${name}`} />
+          : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" ref={frame} srcDoc={forPopup(text)} title={`Preview of ${name}`} />
           : kind === "md" ? <Markdown text={text} />
           : <pre>{text}</pre>}
       </div>

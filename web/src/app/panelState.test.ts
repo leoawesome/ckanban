@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   pageCover,
-  closePanel, loadPanels, MIGRATED_KEY, NO_PANELS, openPanel, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN, PANELS, panelPlace, panelsKey,
+  closePanel, loadPanels, MIGRATED_KEY, NO_PANELS, openPanel, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN, PANELS, filePlace, panelPlace, panelsKey,
   parsePanels, savedPanels, togglePanel, whereHint,
 } from "./panelState";
 
@@ -72,4 +72,14 @@ test("a page ends at an open panel, and keeps 640px on a narrow window", () => {
   expect(pageCover(440, 1280)).toBe(440);
   expect(pageCover(440, 900)).toBe(260);
   expect(pageCover(440, 600)).toBe(0);
+});
+
+test("an opened file stands left of the ticket from 400 px of room, else over it; it always covers an open panel", () => {
+  expect(filePlace(640, 640)).toBeNull();
+  expect(filePlace(960, 691)).toBeNull();
+  expect(filePlace(1227, 780)).toBeNull();
+  expect(filePlace(1228, 780)).toBe(400);
+  expect(filePlace(1280, 780)).toBe(452);
+  expect(filePlace(2560, 780)).toBe(PANEL_MAX);
+  for (const want of [null, 320, 5000]) for (const w of [1280, 1440, 1920, 2560]) expect(filePlace(w, 780)!).toBeGreaterThanOrEqual(panelPlace(want, w, 780).width);
 });

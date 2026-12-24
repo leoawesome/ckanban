@@ -2,7 +2,7 @@ import { editNote, imageNote, markdownOf } from "../../lib/imageLabels";
 import type { PickedMention } from "../../lib/api/types/guests";
 import { useOwnerName } from "../../hooks/botNames";
 import { SendRecovery } from "./SendRecovery";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
 import type { ChatNeed } from "../ticket/TicketDesk";
 import { at as clockAt, boxWords, deskView, deskWho } from "../ticket/deskView";
@@ -72,14 +72,16 @@ import { changedWith } from "./filePaths";
 import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
-import { placeSendCards } from "./sendCards";
+import { placeSendCards, useCardAsk } from "./sendCards";
+import { type ChatPlace, keepPlace, newSince, placeOf, topMessage } from "./chatPlace";
 import { ideaGroups } from "../ideas/ideasText";
 import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
-import { FORM_GAP, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
+import { FORM_GAP, jumpAfterScroll, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
+import { FileLinkContext } from "../../lib/fileLinkContext";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
 import { GuestPartView, guestParts, useGuests } from "./GuestTurn";
@@ -259,6 +261,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Replies that finished streaming but aren't in the loaded conversation yet.
   const [handoff, setHandoff] = useState<Handoff[]>([]);
   const entriesRef = useRef<SessionEntry[]>([]);
+  const pageStart = useRef(0);
   // loadTail calls overlap (draft, activity, session watcher): a slower, older response must not win.
   const tailSeq = useRef(0);
   const tailApplied = useRef(0);
@@ -266,7 +269,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Follows new content at the bottom; the jump state is declared above.
   /** The open form is the last thing said (set below, once the timeline is known). */
   const formEnds = useRef(false);
-  const { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf } = useChatFollow(scroller, () => setJump((j) => (j?.fresh ? j : { fresh: true })),
+  /** Kept at the place he was reading for a moment (below): cards loading there are no new messages. */
+  const holding = useRef(false);
+  const { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf } = useChatFollow(scroller, () => { if (!holding.current) setJump((j) => (j?.fresh ? j : { fresh: true })); },
     () => formEnds.current ? openFormEl() : undefined);
   const keepOffset = useRef<number | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -460,6 +465,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const outside = useMemo(() => ({ marks: ticket.outsideIn, held: new Set((ticket.queued ?? []).map((q) => q.id)) }), [marksKey]);
   const entries = useMemo(() => labelOutside(rawEntries ?? [], outside.marks, loadedFrom, outside.held), [rawEntries, outside, loadedFrom]);
   entriesRef.current = entries;
+  pageStart.current = page?.start ?? 0;
   // Problem and question results from before the user's last own message were already seen: they start closed.
   // Runs that edited a folder without version history in place: their card with Undo, placed at each run's end.
   const runUndo = useRunUndo(slug, ticket.id, ticket.runEndedAt);
@@ -518,6 +524,47 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Opening a ticket whose questions form waits shows the top of that form, not the bottom of the chat (once per ticket).
   const landedOn = useRef<string | null>(null);
   const previousTail = useRef<string>();
+  // Where he was reading when he left this chat (chatPlace.ts): it opens there again. Null once there, or not to be used.
+  const backTo = useRef<ChatPlace | null>(null);
+  // An alert's card or a search hit takes the chat somewhere itself, and so does an open form (below).
+  const hitJump = useChatJump();
+  const cardAsk = useCardAsk();
+  const sentTo = useRef<string | null>(null);
+  if ((cardAsk?.board === slug && cardAsk.ticket === ticket.id) || (hitJump?.board === slug && hitJump.ticket === ticket.id)) {
+    sentTo.current = ticket.id;
+    backTo.current = null;
+  }
+  /** Keeps `target` this far under the top of the view while cards around it load, until he scrolls or touches the chat. */
+  const holdAt = (el: HTMLElement, target: HTMLElement, offset: number, stuck: () => boolean, onEnd?: () => void) => {
+    const until = Date.now() + FORM_HOLD_MS;
+    const events = ["wheel", "touchstart", "mousedown", "keydown"];
+    let stop = false;
+    const end = () => {
+      for (const t of events) el.removeEventListener(t, quit);
+      onEnd?.();
+    };
+    const quit = () => { stop = true; end(); };
+    const hold = () => {
+      if (stop) return;
+      if (Date.now() > until || !target.isConnected) return end();
+      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - offset;
+      stickToBottom.current = stuck();
+      lastGap.current = gapOf(el);
+      requestAnimationFrame(hold);
+    };
+    for (const t of events) el.addEventListener(t, quit, { passive: true });
+    hold();
+  };
+  useLayoutEffect(() => {
+    const key = `${slug}/${ticket.id}`;
+    return () => {
+      const el = scroller.current;
+      // Not opened yet, or still on its way back: the place kept before stays.
+      if (!el || landedOn.current !== ticket.id || backTo.current) return;
+      const top = stickToBottom.current ? null : topMessage(el);
+      keepPlace(key, top && { ...top, start: pageStart.current, last: entriesRef.current.at(-1)?.uuid });
+    };
+  }, [slug, ticket.id]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -534,8 +581,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         lastGap.current = gapOf(el);
         return;
       }
-      // Opening a chat lands at the bottom, whatever the previous ticket's chat was scrolled to.
+      // Opening a chat lands at the bottom, whatever the previous ticket's chat was scrolled to, or where he was reading.
       stickToBottom.current = true;
+      if (sentTo.current !== ticket.id) backTo.current = placeOf(`${slug}/${ticket.id}`);
+    }
+    const place = backTo.current;
+    const at = place && el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(place.uuid)}"]`);
+    if (place && at) {
+      backTo.current = null;
+      stickToBottom.current = false;
+      holding.current = true;
+      holdAt(el, at, place.offset, () => false, () => { holding.current = false; });
+      setJump(newSince(place, entries) ? { fresh: true } : gapOf(el) > SHOW_JUMP ? { fresh: false } : null);
+      return;
     }
     if (keepOffset.current !== null) {
       el.scrollTop = el.scrollHeight - keepOffset.current;
@@ -548,6 +606,24 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     }
     lastGap.current = gapOf(el);
   }, [page, pending, running, live, waitingHandoff]);
+  // The message he was reading is further up than what a chat opens with: load as far back as he had it.
+  useEffect(() => {
+    const place = backTo.current;
+    if (!place || !page) return;
+    if (page.start <= place.start || page.entries.some((e) => e.uuid === place.uuid)) { backTo.current = null; return; }
+    const drop = () => { backTo.current = null; };
+    const log = scroller.current;
+    for (const t of ["wheel", "touchstart", "mousedown", "keydown"]) log?.addEventListener(t, drop, { once: true, passive: true });
+    let gone = false;
+    // At most 500 entries in one answer; the next one follows when that wasn't enough.
+    api.conversation(slug, ticket.id, page.start, Math.min(500, page.start - place.start)).then((r) => {
+      if (!gone && backTo.current) setPage((prev) => prev && prev.start === page.start ? { entries: [...r.entries, ...prev.entries], start: r.start } : prev);
+    }).catch(drop);
+    return () => {
+      gone = true;
+      for (const t of ["wheel", "touchstart", "mousedown", "keydown"]) log?.removeEventListener(t, drop);
+    };
+  }, [page?.start, ticket.id, slug]);
   // Back from a form's preview: show that open form (once it is drawn), not the bottom of the chat.
   const formShown = useRef(0);
   useLayoutEffect(() => {
@@ -559,22 +635,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     setJump(null);
     // Cards still loading below the form would pull a chat that sits near the bottom down with them: keep the form
     // in place for a moment, until the user scrolls or touches the chat themselves.
-    const until = Date.now() + FORM_HOLD_MS;
-    let stop = false;
-    const quit = () => { stop = true; };
-    const hold = () => {
-      if (stop || Date.now() > until || !form.isConnected) {
-        for (const t of ["wheel", "touchstart", "mousedown", "keydown"]) el.removeEventListener(t, quit);
-        return;
-      }
-      el.scrollTop += form.getBoundingClientRect().top - el.getBoundingClientRect().top - FORM_GAP;
-      // At the chat's end it goes on following: that never pulls past the form's top (endTop).
-      stickToBottom.current = formEnds.current;
-      lastGap.current = gapOf(el);
-      requestAnimationFrame(hold);
-    };
-    for (const t of ["wheel", "touchstart", "mousedown", "keydown"]) el.addEventListener(t, quit, { passive: true });
-    hold();
+    // At the chat's end it goes on following: that never pulls past the form's top (endTop).
+    holdAt(el, form, FORM_GAP, () => formEnds.current);
   });
 
   /** To the chat's end (endTop: a tall open form shows from its top); past: to the very bottom, under such a form. */
@@ -604,8 +666,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   // A ⌘K chat search hit (chatJump.ts): this chat loads older pages until the message is in, then scrolls to it and
-  // rings it. A hit in one of this ticket's tasks opens that task's panel, whose chat takes it.
-  const hitJump = useChatJump();
+  // rings it. A hit in one of this ticket's tasks opens that task's panel, whose chat takes it. (hitJump: above.)
   useEffect(() => {
     if (!hitJump || hitJump.ticket !== ticket.id || hitJump.board !== slug) return;
     const log = scroller.current;
@@ -715,8 +776,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   // Message blocks are drawn again only when what they show changes (MemoBlock): the callbacks they hand out read the
   // latest ones through this ref.
-  const latest = useRef({ forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket });
-  latest.current = { forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket };
+  const links = useContext(FileLinkContext);
+  /** Open on a file under a reply: the reader over the chat, as for a file the text names. By its full path: a bare name
+   *  is looked up in the project folder first and could open another file. A task's side panel has no reader of its own. */
+  const openReplyFile = (name: string) => {
+    if (onOpenOutput && links && ticket.outputDir) links.open(`${ticket.outputDir}/${name}`);
+    else onOpenOutput?.(name);
+  };
+  const latest = useRef({ forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket, openReplyFile });
+  latest.current = { forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket, openReplyFile };
   const latestError = useCallback((m: string) => latest.current.onError(m), []);
   const ticketById = byIdOf(tickets);
   /**
@@ -940,7 +1008,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               )}
               {own && !!cards.get(e.uuid)?.length && (
                 <ChatFiles files={cards.get(e.uuid)!} canCopy={!!ticket.canCopyFile}
-                  pictureUrl={(f) => `${api.outputUrl(slug, ticket.id, f.name)}?v=${encodeURIComponent(f.updatedAt)}`} onOpen={(n) => latest.current.onOpenOutput?.(n)}
+                  pictureUrl={(f) => `${api.outputUrl(slug, ticket.id, f.name)}?v=${encodeURIComponent(f.updatedAt)}`} onOpen={(n) => latest.current.openReplyFile(n)}
+                  onMore={(n) => latest.current.onOpenOutput?.(n)}
                   onCopy={(n) => copyFile(slug, ticket.id, n)} onDownload={(n) => downloadFile(slug, ticket.id, n)} />
               )}
               {own && e.unreadable && (
@@ -1390,7 +1459,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
           const { gap, movedUp } = noteScroll(e.currentTarget);
-          setJump((j) => jumpAfterScroll(gap, j, movedUp));
+          setJump((j) => jumpAfterScroll(gap, j, movedUp && !holding.current));
         }}>
         {page === null && <div className="muted"><span className="spinner" /> Loading the conversation…</div>}
         {loadError && (

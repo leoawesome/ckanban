@@ -25,7 +25,8 @@ export const GATEWAY_MS = 5000;
 /** Uploads on their way at once. The browser has six connections to the board, and the live updates hold one. */
 export const AT_ONCE = 3;
 
-export interface Uploaded { url: string; path: string }
+/** `incomplete`: a photo that stops before its end; it is saved as it came. */
+export interface Uploaded { url: string; path: string; incomplete?: boolean }
 /** What came back: `body` is the parsed JSON, null when it wasn't JSON. */
 export interface Answer { status: number; statusText: string; body: unknown }
 /** How much of a try is at the board: bytes, null when no such try is open there, "unknown" from a board too old to say. */

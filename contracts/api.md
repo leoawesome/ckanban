@@ -421,7 +421,7 @@ Handled before the JSON content-type rule.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/api/attachments` | raw bytes; `content-type` an image type from `IMAGE_TYPES` or `application/octet-stream`; header `x-file-name` | 201 `{url: "/api/attachments/<name>", path}` | 415 other type; `AttachmentError` status (size etc.) |
+| POST | `/api/attachments` | raw bytes; `content-type` an image type from `IMAGE_TYPES` or `application/octet-stream`; header `x-file-name` | 201 `{url: "/api/attachments/<name>", path}`, and `incomplete: true` when a JPEG or PNG clearly stops before its end (it is saved as it came) | 415 other type; `AttachmentError` status (size etc.) |
 | GET | `/api/attachments/:name` | query `download` (present), `name` (shown file name) | 200 file bytes with its type, `nosniff`, `content-security-policy: sandbox`, `cache-control: private, max-age=31536000, immutable`; `content-disposition` attachment for downloads and Office files, inline when only `name` is given | 404 not found |
 | GET | `/api/attachments/:name/info` | | 200 `{size}` | 404 |
 | GET | `/api/attachments/:uploadId/arrived` | the `x-upload-id` of an upload | 200 `{bytes}`: how many bytes of it have reached the board, `null` when no such upload is open (never seen, saved, or broken off). The page goes by this and by the `upload.arrived` event before it gives up a try that looks still: a browser counts bytes as sent once they are in its own send buffer | |

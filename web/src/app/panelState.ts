@@ -89,6 +89,15 @@ export function panelPlace(want: number | null, windowWidth: number, ticketWidth
   return { right: Math.round(right), width };
 }
 
+/** Least room for an opened file beside the ticket; with less it lies over the ticket. */
+export const FILE_MIN = 400;
+
+/** How wide a file stands left of the open ticket: all the room there, up to PANEL_MAX, so it covers an open panel. Null: over the ticket. */
+export function filePlace(windowWidth: number, ticketWidth: number): number | null {
+  if (windowWidth - ticketWidth - PANEL_GAP < FILE_MIN) return null;
+  return panelPlace(PANEL_MAX, windowWidth, ticketWidth).width;
+}
+
 /** A page beside an open panel keeps at least this much; on a narrower window the panel covers the rest. */
 export const PAGE_MIN = 640;
 

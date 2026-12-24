@@ -50,3 +50,23 @@ test("an upload without an id, or with a bad one, is saved as before", async () 
     expect(r.status).toBe(201);
   }
 });
+
+test("a photo that stops before its end is saved as it came, and the answer says so", async () => {
+  const chunk = (kind: string, size: number) => {
+    const b = Buffer.alloc(size + 12);
+    b.writeUInt32BE(size);
+    b.write(kind, 4);
+    return b;
+  };
+  const whole = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", 13), chunk("IDAT", 100), chunk("IEND", 0)]);
+  const send = async (body: Buffer) => {
+    const r = await fetch(`${d.url}/api/attachments`, { method: "POST", body: new Uint8Array(body), headers: { "content-type": "image/png" } });
+    expect(r.status).toBe(201);
+    return await r.json() as { url: string; incomplete?: boolean };
+  };
+  expect("incomplete" in await send(whole)).toBe(false);
+  const cut = whole.subarray(0, 80);
+  const saved = await send(cut);
+  expect(saved.incomplete).toBe(true);
+  expect(Buffer.from(await (await fetch(d.url + saved.url)).arrayBuffer()).equals(cut)).toBe(true);
+});

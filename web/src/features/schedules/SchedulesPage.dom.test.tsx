@@ -24,10 +24,12 @@ const job = (board: string) => ({ id: "same", board, name: `${board} job`, state
 async function page(run: (t: {
   calls: string[]; text: () => string; click: (label: string) => Promise<void>; choose: (dropdown: string, label: string) => Promise<void>;
   emit: (e: object) => Promise<void>; opened: string[]; field: (selector: string, value: string) => Promise<void>;
+  /** The empty boards get their schedules. */ fill: () => void; refresh: () => Promise<void>;
 }) => Promise<void>, { empty = false, unreadable = false } = {}) {
   const original = globalThis.fetch;
   const calls: string[] = [];
   const opened: string[] = [];
+  let bump: () => void = () => {};
   const items = { schedules: schedule, loops: loop, jobs: job };
   globalThis.fetch = (async (path: string, init: RequestInit) => {
     const url = new URL(path, location.href);
@@ -62,6 +64,8 @@ async function page(run: (t: {
   function Shell() {
     const [tab, setTab] = useState<"schedules" | "automations">("schedules");
     const [dirty, setDirty] = useState(false);
+    const [tick, setTick] = useState(0);
+    bump = () => setTick(n => n + 1);
     // The top bar's dropdown and what it shows, as App keeps them.
     const [slug, setSlug] = useState("west");
     const [all, setAll] = useState(false);
@@ -69,7 +73,7 @@ async function page(run: (t: {
     return createElement("div", null, ask.dialog, createElement(BoardPicker, { boards: boards as any, current: slug, needYou: new Map(), routines: { tab, all },
       onPick: to => ask.leave(() => { setSlug(to); setAll(false); }), onPickAll: () => ask.leave(() => setAll(true)), onNew() {} }), createElement(SchedulesPage, {
       tab, onTab: t => ask.leave(() => setTab(t)), onDirty: setDirty, all, profile: boards.find(b => b.slug === slug) as any, boards: boards as any, tickets: [],
-      scheduleTick: 0, jobTick: 0, loopTick: 0, link: { jobs: null, loop: null }, onUnlink() {}, onEnter() {}, onOpenConnections() {},
+      scheduleTick: tick, jobTick: 0, loopTick: 0, link: { jobs: null, loop: null }, onUnlink() {}, onEnter() {}, onOpenConnections() {},
       onOpenTicket: (id: string, board: string) => { opened.push(board + "/" + id); },
     }));
   }
@@ -78,6 +82,7 @@ async function page(run: (t: {
   try {
     await act(async () => { root.render(createElement(Shell)); await Bun.sleep(5); });
     await run({
+      fill: () => { empty = false; }, refresh: () => act(async () => { bump(); await Bun.sleep(5); }),
       calls, opened, click, text: () => document.body.textContent ?? "",
       choose: async (dropdown, label) => {
         // The last one: a dialog's own Board dropdown is over the top bar's.
@@ -227,6 +232,46 @@ test("no recurring schedules: one-time jobs, Routines, check-ins and the help st
   await t.click("New schedule");
   expect(t.text()).toContain("New schedule · West");
 }, { empty: true }));
+
+const beside = () => document.querySelector(".routine-content h2")?.textContent;
+const chosen = () => document.querySelector('.routine-item[aria-current="true"] strong')?.textContent;
+
+test("no recurring schedules: One-time jobs is open from the start, and another choice stays", () => page(async t => {
+  expect([beside(), chosen()]).toEqual(["One-time jobs", "One-time jobs"]);
+  expect(t.text()).toContain("west job");
+  await act(async () => { document.querySelectorAll<HTMLElement>(".routine-item")[1].click(); await Bun.sleep(5); });
+  expect(chosen()).toBe("Routines");
+  await t.emit({ type: "schedules.changed", profile: "west" });
+  expect(chosen()).toBe("Routines");
+}, { empty: true }));
+
+test("a board with schedules still opens on its first one", () => page(async t => {
+  expect(beside()).toBe("west digest");
+  expect(t.calls.some(c => c.includes("/jobs"))).toBe(false);
+}));
+
+test("a new time typed in One-time jobs stays when a schedule appears", () => page(async t => {
+  await t.click("Change time");
+  await t.field(".job-time input", "2030-02-02T10:00");
+  t.fill();
+  await t.refresh();
+  expect(document.querySelector<HTMLInputElement>(".job-time input")?.value).toBe("2030-02-02T10:00");
+}, { empty: true }));
+
+test("no recurring schedules on a phone: the list alone, and Back from One-time jobs returns to it", async () => {
+  const view = (window as any).happyDOM;
+  view.setViewport({ width: 390 });
+  const open = () => !!document.querySelector(".routine-content");
+  try {
+    await page(async t => {
+      expect(open()).toBe(false);
+      await act(async () => { document.querySelector<HTMLElement>(".routine-item")!.click(); await Bun.sleep(5); });
+      expect(beside()).toBe("One-time jobs");
+      await t.click("Back to list");
+      expect([open(), !!document.querySelector(".routine-list")]).toEqual([false, true]);
+    }, { empty: true });
+  } finally { view.setViewport({ width: 1280 }); }
+});
 
 test("a list that couldn't be read never says it is empty", () => page(async t => {
   expect(t.text()).toContain("Couldn't load Recurring");

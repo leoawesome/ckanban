@@ -7,5 +7,7 @@ their lower-case name.
 
 `AttachmentChips.tsx` draws what is attached under every message box, in the order the lines appear in the text: a square
 tile for each photo (`![image](/api/attachments/…)`, read by `draftAttachments` in `lib/attachText.ts`) and a chip for each
-other file; ✕ removes the line or cancels the upload. A tile opens `PhotoViewer.tsx`, the full-size photo viewer shared
-with the question form and the chat history (previous and next by button, ← → or a swipe; Open original).
+other file; ✕ removes the line or cancels the upload. A photo the board found incomplete (`incompletePhotos` in
+`lib/chatUploads.ts`) says so beside its tile until the page reloads. A tile opens `PhotoViewer.tsx`, the full-size photo viewer shared
+with the question form and the chat history (previous and next by button, ← → or a swipe; a tap or the slider makes the
+photo bigger; Open original). `ZoomPicture.tsx` is that slider and its stage, also used by the live browser picture.

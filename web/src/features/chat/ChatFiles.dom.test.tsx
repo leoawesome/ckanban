@@ -14,11 +14,12 @@ const { ChatFiles } = await import("./ChatParts");
 let unmount = () => {};
 afterEach(() => { unmount(); document.body.innerHTML = ""; });
 const opened: string[] = [];
+const more: string[] = [];
 function render(names: (string | { name: string; size: number })[]) {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const draw = (list: typeof names) => act(() => root.render(createElement(ChatFiles, {
     files: list.map((n) => ({ updatedAt: "2026-01-01T00:00:00Z", ...(typeof n === "string" ? { name: n, size: 10 } : n) })), canCopy: true, pictureUrl: (f: { name: string }) => `/o/${f.name}`,
-    onOpen: (n: string) => void opened.push(n), onCopy() {}, onDownload() {},
+    onOpen: (n: string) => void opened.push(n), onMore: (n: string) => void more.push(n), onCopy() {}, onDownload() {},
   })));
   draw(names);
   unmount = () => act(() => root.unmount());
@@ -58,7 +59,7 @@ test("pictures are one entry: many of them with two files stay folded, alone the
   expect(thumbs()[0].querySelector("img")?.getAttribute("loading")).toBe("lazy");
   expect(thumbs()[0].getAttribute("aria-label")).toContain("1.png");
   click(thumbs()[3]);
-  expect(document.querySelector("[role=dialog] h3")?.textContent).toBe("Photo 4 of 6");
+  expect(document.querySelector("[role=dialog] h3")?.textContent).toBe("4.png");
   expect(document.querySelector("[role=dialog] img")?.getAttribute("src")).toBe("/o/4.png");
 });
 
@@ -82,4 +83,15 @@ test("files that move to a newer reply never leave the rest hidden without a fol
   expect(rows()).toEqual([]);
   draw(["a.md"]);
   expect(rows()).toEqual(["a.md"]);
+});
+
+test("Open shows that file; the line about more files goes to the rest in Outputs", () => {
+  const names = Array.from({ length: 20 }, (_, i) => `doc-${String(i).padStart(2, "0")}.md`);
+  render(names);
+  click(head()!);
+  const at = opened.length;
+  click(document.querySelector(".chat-more-files")!);
+  expect(opened).toHaveLength(at);
+  expect(names).toContain(more.at(-1)!);
+  expect(rows()).not.toContain(more.at(-1)!);
 });

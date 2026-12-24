@@ -1476,6 +1476,16 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 }
 .output-view.reader { position: absolute; inset: 0; z-index: calc(var(--z-panel) + 5); border: 0; border-radius: 0; background: var(--surface); }
 body > .output-view.reader { position: fixed; }
+/* A file opened from the chat, left of the ticket where there is room (filePlace), over an open Terminal or Files panel.
+   The floating AI faces step to the window's left edge, off the text. */
+.output-view.reader.beside { inset: 0 100% 0 auto; border-left: 1px solid var(--border); box-shadow: var(--shadow-panel); }
+.reader.beside .output-body:focus { outline: none; }
+.reader.beside .output-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The ticket's edge stays easy to grab, and a page in the file doesn't take the drag. */
+.panel:has(> .reader.beside) > .drawer-resize { z-index: calc(var(--z-panel) + 6); }
+.panel.resizing .output-html { pointer-events: none; }
+.drawer-wrap:has(> .panel > .reader.beside) { z-index: calc(var(--z-side-panel) + 1); }
+body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .reader .output-bar { gap: var(--sp-3); padding: calc(var(--sp-3) + env(safe-area-inset-top)) var(--sp-3h) var(--sp-3) var(--sp-2h); }
 .output-back {
   flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 40px; padding: 0 var(--sp-2h); border: 0; background: none;
@@ -1485,7 +1495,9 @@ body > .output-view.reader { position: fixed; }
 /* A previewed page on a phone: Back, Open in new tab and Share on the first line, the file name readable on its own line. */
 @media (max-width: 720px) {
   .reader.html .output-bar { flex-wrap: wrap; row-gap: 0; }
-  .reader.html .output-bar > .link-btn { margin-left: auto; min-height: var(--tap); }
+  .reader.html .output-bar > .link-btn { min-height: var(--tap); }
+  /* The first button after the name (which is on its own line) starts the group on the right. */
+  .reader.html .output-bar-name + * { margin-left: auto; }
   .reader.html .output-bar-name { order: 9; flex-basis: 100%; text-align: left; padding: 0 var(--sp-2h) var(--sp-1); white-space: normal; overflow-wrap: anywhere; }
 }
 .reader .output-body { padding: var(--sp-5) var(--sp-5); font-size: var(--fs-lg); line-height: 1.6; overflow-x: hidden; }
@@ -2601,10 +2613,11 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   border-radius: var(--r-sm); overflow: auto; overscroll-behavior: contain; user-select: none; }
 .live-tab-full { display: block; margin: auto; }
 .live-tab-stage:active img { cursor: grabbing !important; }
-.live-tab-zoom { display: flex; flex: none; justify-content: center; align-items: center; gap: var(--sp-3);
+/* The zoom slider under a picture (ZoomPicture.tsx): the live browser picture and the photo viewer. */
+.zoom-bar { display: flex; flex: none; justify-content: center; align-items: center; gap: var(--sp-3);
   margin-top: var(--sp-3); font-variant-numeric: tabular-nums; }
-.live-tab-zoom input { width: 45%; height: var(--tap); padding: 0; accent-color: var(--accent); cursor: pointer; }
-.live-tab-zoom .btn { min-height: var(--tap); min-width: var(--tap); }
+.zoom-bar input { width: 45%; height: var(--tap); padding: 0; accent-color: var(--accent); cursor: pointer; }
+.zoom-bar .btn { min-height: var(--tap); min-width: var(--tap); }
 .live-tab-stage:has(.live-tab-empty) { height: 200px; }
 .live-tab-stage .live-tab-empty { position: static; color: var(--term-muted); }
 .live-tab-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-xs); }
@@ -2633,9 +2646,18 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* The full-size viewer: the photo on an always-dark stage (as the PDF zoom bar), previous and next on its sides. */
 .modal.photo-modal { max-width: min(1200px, 100%); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
 .photo-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center;
-  background: var(--term-bg); color: var(--term-text); padding: var(--sp-3) calc(var(--tap) + var(--sp-4)); overscroll-behavior: contain; touch-action: pan-y; }
-/* The photo fills the stage (inside its padding) and keeps its shape, whatever its own size. */
-.photo-stage img { position: absolute; inset: 0; width: 100%; height: 100%; padding: inherit; object-fit: contain; }
+  background: var(--term-bg); color: var(--term-text); }
+/* Whole, the photo fills this box inside its padding and keeps its shape; enlarged, the box scrolls and the padding lets
+   an edge of the photo come clear of the round buttons. */
+.photo-scroll { container-type: size; position: absolute; inset: 0; display: flex; padding: var(--sp-3) calc(var(--tap) + var(--sp-4));
+  overflow: hidden; overscroll-behavior: contain; touch-action: pan-y; user-select: none; }
+.photo-scroll.big { overflow: auto; touch-action: pan-x pan-y; }
+.photo-scroll img { flex: none; margin: auto; cursor: zoom-in; }
+/* Not loaded yet, so its shape isn't known. */
+.photo-scroll img:not([style]) { width: 100%; height: 100%; object-fit: contain; }
+.photo-scroll.big:active img { cursor: grabbing !important; }
+.photo-modal .zoom-bar { margin-top: 0; padding: var(--sp-2) var(--sp-5); border-top: 1px solid var(--border); }
+.photo-modal .modal-title h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo-broken { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-7) var(--sp-5); color: var(--term-muted); font-size: var(--fs-md); text-align: center; }
 .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); width: var(--tap); height: var(--tap); border-radius: 50%;
   display: flex; align-items: center; justify-content: center; padding: 0; border: 0; cursor: pointer;
@@ -2650,11 +2672,12 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .photo-foot .btn { display: inline-flex; align-items: center; gap: var(--sp-2h); color: var(--text); text-decoration: none; }
 @media (min-width: 721px) {
   .overlay > .modal.photo-modal { margin: 6vh auto auto; }
+  .photo-modal .modal-head { padding-bottom: var(--sp-3); }
   .photo-stage { height: 70vh; }
 }
 @media (max-width: 720px) {
   .modal-overlay > .modal.photo-modal { height: 100%; }
-  .photo-stage { padding: var(--sp-3); }
+  .photo-scroll { padding: var(--sp-3); }
   .photo-foot { padding-bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
   .photo-foot .btn { min-height: var(--tap); width: 100%; justify-content: center; }
 }
@@ -3005,6 +3028,9 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .draft-photo-x span { display: grid; place-items: center; width: var(--photo-x); height: var(--photo-x); border-radius: 50%;
   background: color-mix(in srgb, var(--shade) 72%, transparent); color: var(--on-color); font-size: var(--fs-xs); line-height: 1;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-color) 40%, transparent); transition: background-color var(--dur-fast) var(--ease-out); }
+/* A photo that arrived incomplete: the words beside its tile, on a line of their own among the other tiles. */
+.draft-photo-row { flex: 1 0 100%; display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
+.draft-photo-note { min-width: 0; color: var(--warn); font-size: var(--fs-sm); line-height: 1.4; }
 .draft-photo-x:hover span, .draft-photo-x:focus-visible span { background: var(--shade); }
 .composer:has(textarea.drop-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
