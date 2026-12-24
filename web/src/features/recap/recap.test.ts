@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Store } from "../../lib/drafts";
 import type { RecapAnswer, RecapRow } from "../../lib/api/types/recap";
-import { AWAY_MS, ON_KEY, SEEN_KEY, awayFor, checkRecap, groupRows, lastSeen, manyBoards, markLeft, moreCount, needsAction, recapOn, recapSubtitle, returnRow, setRecapOn } from "./recap";
+import { AWAY_MS, ON_KEY, SEEN_KEY, awayFor, checkRecap, groupRows, hasNews, lastSeen, manyBoards, markLeft, moreCount, needsAction, recapOn, recapSubtitle, returnRow, setRecapOn } from "./recap";
 
 function memStore(): Store & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -123,6 +123,12 @@ test("while an alert's page is up the window waits, also through closing the app
   // Nothing owed: leaving saves the time.
   markLeft(s, back + 3000);
   expect(lastSeen(s)).toBe(back + 3000);
+});
+
+test("the open ticket has news: under Needs you or Finished, on its own board", () => {
+  const list = { tickets: [row({ id: "n", group: "needs" }), row({ id: "f" }), row({ id: "w", group: "working" })] };
+  const news = (id: string, board = "a") => hasNews(list, { board, id });
+  expect([news("n"), news("f"), news("w"), news("other"), news("n", "b"), hasNews(list, null)]).toEqual([true, true, false, false, false, false]);
 });
 
 test("back from a ticket: its own row, else the next one that is still there, else the one above", () => {

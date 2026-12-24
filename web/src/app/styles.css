@@ -8048,7 +8048,9 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .chat-log .conv-msg.user:focus-visible, .chat-log .conv-msg.user :focus-visible { outline-color: var(--on-me-bubble); }
 /* Editing a message Claude hasn't read: the box turns back into a plain field. */
 .chat-log .conv-msg.user.editing { background: var(--them-bubble); color: var(--text); }
-.chat-log .conv-msg.user .queued-actions .btn:not(.primary) { background: var(--surface); color: var(--text); border-color: transparent; }
+.chat-log .conv-msg.user.editing .queued-actions .btn:not(.primary) { background: var(--surface); color: var(--text); border-color: transparent; }
+/* A message Claude didn't read: Send is filled, the others are outlined. */
+.chat-log .conv-msg.user:not(.editing) .queued-actions .btn:not(.primary) { background: transparent; color: var(--on-me-bubble); border-color: color-mix(in srgb, var(--on-me-bubble) 65%, transparent); }
 .chat-log .conv-msg.user:not(.editing) .queued-actions .btn.primary { background: var(--on-me-bubble); color: var(--me-bubble); border-color: transparent; }
 /* "Queued", "Seen by Claude", "Not sent": one quiet line under the bubble. */
 .me-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }

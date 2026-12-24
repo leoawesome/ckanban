@@ -14,12 +14,14 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
-const { askedUpdate, notQuiet, pageScript, STILL_MS } = await import("./newVersion");
+const { askedUpdate, notQuiet, pageScript, RETRY_MS, STILL_MS } = await import("./newVersion");
 const { underway } = await import("../lib/api");
 
 const page = (file: string) => `<!doctype html><html><head><script type="module" crossorigin src="/assets/${file}.js"></script></head><body></body></html>`;
 let served: string | null;
 let version: string;
+/** So many requests for the version name get no answer. */
+let nameless = 0;
 let asked: number;
 let loads: number;
 globalThis.fetch = (async (url: string) => {
@@ -29,6 +31,7 @@ globalThis.fetch = (async (url: string) => {
     if (served === null) throw new TypeError("Failed to fetch");
     return new Response(served, { headers: { "content-type": "text/html" } });
   }
+  if (path === "/api/version" && nameless > 0) { nameless--; throw new TypeError("Failed to fetch"); }
   if (path === "/api/version") return Response.json({ version, install: { state: "idle" } });
   if (path === "/api/profiles") return Response.json(["east", "west"].map((slug) => ({ slug, name: slug.toUpperCase(), path: `/${slug}` })));
   if (path.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
@@ -82,6 +85,52 @@ test("the same file, an answer that isn't the page, or no answer: nothing", asyn
   await Bun.sleep(30);
   await restart(null);
   expect(loads).toBe(0);
+});
+
+test("a read that gets no answer is tried again, a few times over about a minute", async () => {
+  const minute = RETRY_MS.reduce((a, b) => a + b, 0);
+  expect(minute).toBeGreaterThan(45_000);
+  expect(minute).toBeLessThan(75_000);
+  const real = RETRY_MS.splice(0, 99, 40, 40, 40);
+  try {
+    await open();
+    await restart(null);
+    expect(loads).toBe(0);
+    served = page("index-NEW");
+    await until(() => loads === 1, 3000);
+    // Then it stops.
+    const before = asked;
+    await restart(null);
+    await Bun.sleep(400);
+    expect(asked - before).toBe(1 + RETRY_MS.length);
+    // A page it can't read is an answer: nothing to load, no more tries.
+    served = "<title>Sign in</title>";
+    const then = asked;
+    back();
+    await Bun.sleep(200);
+    expect(asked - then).toBe(1);
+    expect(loads).toBe(1);
+  } finally {
+    RETRY_MS.splice(0, 99, ...real);
+  }
+});
+
+test("a new version that waits isn't forgotten when the next read gets no answer", async () => {
+  await open();
+  const form = add("<form></form>");
+  await restart("index-NEW");
+  await restart(null);
+  form.remove();
+  served = page("index-NEW");
+  await look();
+  expect(loads).toBe(1);
+});
+
+test("no answer about the version name: the file is compared all the same", async () => {
+  await open();
+  nameless = 1;
+  await restart("index-NEW");
+  expect(loads).toBe(1);
 });
 
 test("typed words wait; once they are gone the page loads", async () => {

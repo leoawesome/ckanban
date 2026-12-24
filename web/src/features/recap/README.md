@@ -12,6 +12,10 @@ Tickets that only kept working don't open it.
   picks and groups the cards: `rust/board/crates/data/src/index/recap.rs`, see `contracts/api.md`). A ticket or message
   opened by a tapped alert (`ALERT_OPENS`, or a page loaded with `?from=notif`) comes first: the window waits, or closes
   when it was up, until the user is back on the board. The last-seen time stays meanwhile, so nothing is missed.
+  A ticket left open that is in the list itself under Needs you or Finished holds the window the same way (`hasNews`), and
+  so does typing in any open ticket or message (words in the focused field, or a key in the last 5 seconds). Typing on the
+  board only delays it. A request without an answer is tried again every 3 seconds, 5 times, and when the live connection
+  is back.
 - `RecapDialog.tsx`: the window (`Modal.tsx`: centred on a computer, a bottom sheet on a phone). Back from a ticket it loads
   the list again and returns to the same row, or the next one when that ticket has left its group (`returnRow`).
 - `RecapSection.tsx`: the "When I come back" switch in Notifications.

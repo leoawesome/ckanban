@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api, type RecapAnswer } from "../../lib/api";
+import { api, onReconnect, type RecapAnswer } from "../../lib/api";
 import { browserStore } from "../../lib/drafts";
+import { hasWords } from "../../lib/typedWords";
 import { messagesRoute } from "../helper/helperText";
 import { ALERT_OPENS } from "../helper/push";
-import { RECAP_ROWS, SEEN_EVERY_MS, checkRecap, isNews, markLeft, markSeen } from "./recap";
+import { LOOK_MS, RECAP_ROWS, RETRIES, RETRY_MS, SEEN_EVERY_MS, TYPED_MS, checkRecap, hasNews, isNews, markLeft, markSeen } from "./recap";
 
 export interface RecapShown {
   answer: RecapAnswer;
@@ -27,16 +28,22 @@ const isPage = (hash: string) => !!messagesRoute(hash) || /^#\/[^/?]+\/[^?]/.tes
  *
  * A ticket or message opened by a tapped alert comes first (`pageOpen`: one is on screen): the window waits, or closes
  * when it was up already, and comes with a list loaded then once the user is back on the board. The seen time stays as
- * it was meanwhile, so it also comes when the app was closed in between.
+ * it was meanwhile, so it also comes when the app was closed in between. The same goes for a ticket left open (`ticket`)
+ * that has news in the list itself, and for any open ticket or message while the user types. Once held it stays held
+ * until the board: an answered ticket leaves the list, and the window would jump over the chat.
+ *
+ * Typing on the board only delays the window until the user stops. A request that got no answer is tried again soon.
  */
-export function useRecap(pageOpen: boolean) {
+export function useRecap(pageOpen: boolean, ticket: { board: string; id: string } | null) {
   const [shown, setShown] = useState<RecapShown | null>(null);
   const now = useRef(shown);
   now.current = shown;
   const page = useRef(pageOpen);
   page.current = pageOpen;
-  // A tapped alert's page came, and since then the window was neither shown nor found needless. Read before App.tsx
-  // takes ?from=notif out of the address.
+  const open = useRef(ticket);
+  open.current = ticket;
+  // A tapped alert's page came (or an open page holds the window for another reason above), and since then the window
+  // was neither shown nor found needless. Read before App.tsx takes ?from=notif out of the address.
   const alert = useRef<boolean | null>(null);
   alert.current ??= new URLSearchParams(location.search).get("from") === "notif" && isPage(location.hash);
   /** The alert is tapped, its page isn't on screen yet. */
@@ -49,20 +56,40 @@ export function useRecap(pageOpen: boolean) {
     let asking = false;
     let gone = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
-    const held = () => !!alert.current && (page.current || opening.current);
+    let later: ReturnType<typeof setTimeout> | undefined;
+    let failed = 0;
+    let keyAt = -Infinity;
+    // Escape leaves a page or a field, it types nothing.
+    const onKey = (e: KeyboardEvent) => { if (e.key !== "Escape") keyAt = Date.now(); };
+    /** The focused field only: search words left on the board would hold the window for ever. */
+    const typing = () => Date.now() - keyAt < TYPED_MS || hasWords(document.activeElement);
+    const alerted = () => !!alert.current && (page.current || opening.current);
+    const held = (answer?: RecapAnswer) => {
+      if (alerted()) return true;
+      // On the board a list that couldn't be shown isn't asked for; an open ticket needs it to see whose news it is.
+      if (!answer) return !page.current && typing();
+      return isNews(answer) && (typing() || hasNews(answer, open.current));
+    };
     const check = () => {
       if (asking || !visible()) return;
       asking = true;
+      clearTimeout(later);
       let again = false;
       checkRecap(store, Date.now(), load, held)
         .then((r) => {
-          // Back on the board while the list was still loading for nothing: look again at once.
-          if (r === "held") return void (again = !held());
+          failed = 0;
           if (gone) return;
-          alert.current = held();
+          if (r === "held") {
+            if (page.current) alert.current = true;
+            // Back on the board while the list was still loading for nothing: look again at once.
+            else if (!held()) again = true;
+            else if (!alerted()) later = setTimeout(check, LOOK_MS);
+            return;
+          }
+          alert.current = alerted();
           if (r) setShown(r);
         })
-        .catch(() => {})
+        .catch(() => { if (!gone && failed++ < RETRIES) later = setTimeout(check, RETRY_MS); })
         .finally(() => {
           asking = false;
           if (again && !gone) check();
@@ -82,10 +109,13 @@ export function useRecap(pageOpen: boolean) {
       // At once: push.ts then waits for the window's Back step to go.
       flushSync(() => setShown(null));
     };
-    const onVisibility = () => (visible() ? check() : markLeft(store));
+    const afresh = () => { failed = 0; check(); };
+    const onVisibility = () => (visible() ? afresh() : markLeft(store));
     const onHide = () => markLeft(store);
     check();
     const timer = setInterval(check, SEEN_EVERY_MS);
+    const offReconnect = onReconnect(afresh);
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onHide);
     window.addEventListener(ALERT_OPENS, onAlert);
@@ -93,6 +123,9 @@ export function useRecap(pageOpen: boolean) {
       gone = true;
       clearInterval(timer);
       clearTimeout(timeout);
+      clearTimeout(later);
+      offReconnect();
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener(ALERT_OPENS, onAlert);

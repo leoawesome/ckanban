@@ -468,7 +468,7 @@ export function App() {
   const [phoneAccess, setPhoneAccess] = useState(false);
   // "push": opened from the Get started checklist, on the Phone push setting.
   const [notifications, setNotifications] = useState<boolean | "push">(false);
-  const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute);
+  const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute, slug && openId ? { board: slug, id: openId } : null);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
   // A tap on a "browser logged out" alert (#/<board>?browsers): open the Browsers window on that board.
@@ -761,7 +761,11 @@ export function App() {
     api.version().then((v) => {
       newVersion(v.version, versionRef.current?.version);
       setVersion(v);
-    }).catch(() => {});
+    }, () => {
+      // No answer about the name: the page's file is compared all the same.
+      const was = versionRef.current?.version;
+      newVersion(was ?? "", was);
+    });
     api.awakeState().then((s) => setAwake(s.held)).catch(() => {});
     loadProfiles().catch(() => {});
     loadInbox();

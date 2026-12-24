@@ -11,6 +11,12 @@ export const ON_KEY = "ckanban.recap.on";
 export const AWAY_MS = 60 * 60_000;
 /** While visible, the seen time is written this often, so a closed tab still left a recent one. */
 export const SEEN_EVERY_MS = 60_000;
+/** After a request that got no answer: tried again after so long, so many times, then only by the minute check. */
+export const RETRY_MS = 3000;
+export const RETRIES = 5;
+/** Typed words or a key pressed this recently hold the window; on the board the page looks again this often. */
+export const TYPED_MS = 5000;
+export const LOOK_MS = 1000;
 /** Finished rows the window can show; the rest are "and N more in Done". */
 export const RECAP_ROWS = 30;
 /** Finished rows shown before "Show more". */
@@ -57,16 +63,21 @@ export function markLeft(store: Store | null, now = Date.now()) {
 /** Tickets that only kept working are no news. */
 export const isNews = (a: Pick<RecapAnswer, "counts">) => a.counts.needs > 0 || a.counts.finished > 0;
 
+/** The open ticket has news itself: it is in the list under Needs you or Finished. */
+export const hasNews = (a: Pick<RecapAnswer, "tickets">, open: { board: string; id: string } | null) =>
+  !!open && a.tickets.some((r) => r.group !== "working" && r.profile === open.board && r.id === open.id);
+
 /**
  * The page is on screen now (opened, or shown again). Back within AWAY_MS, on a first visit (no seen time yet) or with
  * the window turned off: the seen time becomes now and there is nothing to show. After more than AWAY_MS away it asks
  * `ask` what changed since the last seen time, and only after a good answer (one without news counts) does the seen time
  * become now, so one return shows the window once. If the request fails (offline just after waking, the board
  * restarting) the seen time stays and the next check asks again. Another visible tab on this device keeps it fresh too.
- * While `held` (a tapped alert's page is on screen) the seen time stays too: "held", check again when it is gone.
+ * While `held` says so (asked before the request, and again with its answer: a tapped alert's page is on screen, the
+ * user is typing, the open ticket has the news) the seen time stays too: "held", check again later.
  */
 export async function checkRecap(
-  store: Store | null, now: number, ask: (sinceIso: string) => Promise<RecapAnswer>, held: () => boolean = () => false,
+  store: Store | null, now: number, ask: (sinceIso: string) => Promise<RecapAnswer>, held: (answer?: RecapAnswer) => boolean = () => false,
 ): Promise<{ answer: RecapAnswer; since: number; awayMs: number } | "held" | null> {
   const last = lastSeen(store);
   if (last === null || !owed(last, now) || !recapOn(store)) {
@@ -75,7 +86,7 @@ export async function checkRecap(
   }
   if (held()) return "held";
   const answer = await ask(new Date(last).toISOString());
-  if (held()) return "held";
+  if (held(answer)) return "held";
   // Another tab may have saved a later time meanwhile: never move it back.
   markSeen(store, Math.max(now, lastSeen(store) ?? 0));
   return isNews(answer) ? { answer, since: last, awayMs: now - last } : null;

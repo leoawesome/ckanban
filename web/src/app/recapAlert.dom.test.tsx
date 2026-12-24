@@ -24,6 +24,10 @@ let root: ReturnType<typeof createRoot> | null = null;
 let asked: string[] = [];
 /** Set: the list's answer waits for it. */
 let gate: Promise<void> | null = null;
+/** So many of the list's requests get no answer. */
+let failing = 0;
+/** Which ticket the list names, and in which group. */
+let news = { id: "t_done", group: "finished" };
 let away = 0;
 
 async function open(url: string, width: number) {
@@ -31,6 +35,7 @@ async function open(url: string, width: number) {
   history.pushState(null, "", url);
   asked = [];
   gate = null;
+  document.querySelectorAll(".words").forEach((e) => e.remove());
   away = Date.now() - 2 * HOUR;
   localStorage.setItem(SEEN_KEY, String(away));
   const at = new Date().toISOString();
@@ -42,8 +47,9 @@ async function open(url: string, width: number) {
     if (searchParams.get("scope") === "since") {
       asked.push(searchParams.get("since")!);
       await gate;
-      const row = { ...ticket("t_done"), profile: "east", profileName: "east", group: "finished", line: `List ${asked.length}`, at, changedAt: at };
-      return Response.json({ tickets: [row], total: 1, boards: 1, counts: { needs: 0, working: 0, finished: 1 } });
+      if (failing > 0) { failing--; throw new TypeError("Failed to fetch"); }
+      const row = { ...ticket(news.id), profile: "east", profileName: "east", group: news.group, line: `List ${asked.length}`, at, changedAt: at };
+      return Response.json({ tickets: [row], total: 1, boards: 1, counts: { needs: 0, working: 0, finished: 0, [news.group]: 1 } });
     }
     if (pathname.endsWith("/tickets")) return Response.json({ tickets: [ticket("t_ask"), ticket("t_other")], doneTotal: 0 });
     return new Promise(() => {});
@@ -52,7 +58,7 @@ async function open(url: string, width: number) {
   root.render(createElement(StrictMode, null, createElement(App)));
   await wait(() => get(".topbar"));
 }
-afterEach(() => { root?.unmount(); root = null; document.body.innerHTML = ""; globalThis.fetch = original; });
+afterEach(() => { root?.unmount(); root = null; document.body.innerHTML = ""; globalThis.fetch = original; failing = 0; news = { id: "t_done", group: "finished" }; });
 const tap = async (hash: string) => { openAlert(hash); await settled(60); };
 
 for (const width of [390, 1280]) {
@@ -142,3 +148,107 @@ test("a ticket simply left open keeps the window over it, and an alert that open
   await tap("#/east?automations");
   expect(recap()).toBe(true);
 });
+
+const close = async () => (await wait(() => get('aside.panel .phone-back, aside.panel [aria-label="Close"]'))).click();
+const key = (k: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k }));
+/** A focused field of the page with `text` in it. */
+const field = (text: string) => {
+  const box = document.body.appendChild(Object.assign(document.createElement("textarea"), { className: "words", value: text }));
+  box.focus();
+  return box;
+};
+
+for (const width of [390, 1280]) {
+  for (const group of ["needs", "finished"]) {
+    test(`a chat left open that is in the list under ${group} comes first: the window waits for the board (width ${width})`, async () => {
+      news = { id: "t_ask", group };
+      await open("/#/east/t_ask", width);
+      await wait(() => asked.length);
+      await settled(60);
+      expect(recap()).toBe(false);
+      expect(localStorage.getItem(SEEN_KEY)).toBe(String(away));
+      // Answered: it left the list, and the window still doesn't jump over the chat.
+      news = { id: "t_done", group: "finished" };
+      document.dispatchEvent(new Event("visibilitychange"));
+      await settled(60);
+      expect(recap()).toBe(false);
+      await close();
+      await wait(recap);
+      expect(asked.at(-1)).toBe(new Date(away).toISOString());
+    });
+  }
+}
+
+test("the news is another board's ticket with the same id: the window comes over the open one", async () => {
+  news = { id: "t_ask", group: "finished" };
+  await open("/#/west/t_ask", 1280);
+  await wait(recap);
+});
+
+test("a first request without an answer is tried again after a few seconds, not by the minute timer", async () => {
+  failing = 1;
+  await open("/#/east", 1280);
+  // StrictMode mounts twice, so the first page's look may take the failure.
+  failing = 1;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await wait(recap, 9000);
+}, 15_000);
+
+for (const width of [390, 1280]) {
+  test(`a request that failed, then typing in the open chat: the window waits for the board (width ${width})`, async () => {
+    failing = 9;
+    await open("/#/east/t_other", width);
+    await wait(() => asked.length);
+    field("half a sent");
+    failing = 0;
+    const before = asked.length;
+    await wait(() => asked.length > before, 9000);
+    await settled(60);
+    expect(recap()).toBe(false);
+    expect(localStorage.getItem(SEEN_KEY)).toBe(String(away));
+    // Sent, and still in the chat.
+    get(".words")!.remove();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settled(60);
+    expect(recap()).toBe(false);
+    await close();
+    await wait(recap);
+  }, 15_000);
+}
+
+test("a Mac that wakes while the user types on the board: the window comes once they stop", async () => {
+  await open("/#/east", 1280);
+  await wait(recap);
+  get(".recap-foot button")!.click();
+  await wait(() => !recap());
+  localStorage.setItem(SEEN_KEY, String(away));
+  const box = field("find the bill");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settled(60);
+  expect(recap()).toBe(false);
+  // Words in a field without focus hold nothing.
+  box.blur();
+  await wait(recap, 9000);
+}, 15_000);
+
+test("a key pressed just now holds the window too; Escape, an empty box and the mouse don't", async () => {
+  const again = async () => {
+    if (recap()) get(".recap-foot button")!.click();
+    await wait(() => !recap());
+    localStorage.setItem(SEEN_KEY, String(away));
+  };
+  await open("/#/east", 1280);
+  await wait(recap);
+  await again();
+  field("");
+  key("Escape");
+  window.dispatchEvent(new Event("pointermove"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await wait(recap, 2000);
+  await again();
+  key("j");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settled(60);
+  expect(recap()).toBe(false);
+  await wait(recap, 12_000);
+}, 20_000);

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { onlyBaseLayers } from "../lib/layers";
+import { hasWords } from "../lib/typedWords";
 
 /**
  * An open page loads a new version by itself. A board built from source always calls its version "dev", so when the live
@@ -15,13 +16,13 @@ export const pageScript = (html: string): string | null => SCRIPT.exec(html)?.[1
 /** The script this page runs; null when it isn't a built page. */
 export const runningScript = (): string | null => pageScript(document.documentElement.outerHTML);
 
-/** The script the board serves now; null when that can't be read. */
-async function servedScript(): Promise<string | null> {
+/** The script the board serves now; null when it serves another page (a sign-in page), undefined when it gave no answer. */
+async function servedScript(): Promise<string | null | undefined> {
   try {
     const r = await fetch("/", { cache: "no-store" });
-    return r.ok ? pageScript(await r.text()) : null;
+    return r.ok ? pageScript(await r.text()) : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -39,6 +40,8 @@ function firstLoad(version: string): boolean {
   }
 }
 
+/** When the board gave no answer to the look after a reconnect: the waits before the next tries. Then it stops. */
+export const RETRY_MS = [2000, 5000, 10_000, 20_000, 25_000];
 /** How often a waiting page looks for its quiet moment: a window that closed, a message that went out. */
 export const LOOK_MS = 2000;
 /** Hands off keys, mouse and screen for this long, so a first letter isn't lost either. */
@@ -56,8 +59,6 @@ function listen() {
   on(["pointerup", "pointercancel", "touchend", "touchcancel"], () => { touchedAt = Date.now(); held = false; });
 }
 
-/** Fields whose value isn't words. */
-const NO_WORDS = ["checkbox", "radio", "button", "submit", "reset", "range", "color", "hidden", "image"];
 /** Open windows, panels and forms, also those that keep no place in lib/layers.ts. `.qfoot`: a questions form not sent yet. */
 const OPEN = "[role=dialog], [role=alertdialog], dialog[open], .overlay, .side-panels:not([hidden]), form, .qfoot, .panel-huddle-start, .toast-action, .file-viewer, .sortable-card[aria-pressed=true]";
 /** The open ticket itself, which the address keeps, and a phone's offer to turn on notifications, which comes again. */
@@ -65,13 +66,7 @@ const KEPT = ".drawer-wrap > .panel, .push-prompt";
 
 /** Why the page can't be loaded again now without a loss; null at a quiet moment. */
 export function notQuiet(now = Date.now()): string | null {
-  // `data-saved`: what the board has for a field that always shows it (the open ticket's title).
-  for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
-    if (!NO_WORDS.includes(el.type) && el.value !== "" && el.value !== el.dataset.saved) return "words in a field";
-  }
-  for (const el of document.querySelectorAll<HTMLElement>("[contenteditable]:not([contenteditable=false])")) {
-    if (el.textContent) return "words in a field";
-  }
+  if ([...document.querySelectorAll("input, textarea, [contenteditable]")].some(hasWords)) return "words in a field";
   for (const el of document.querySelectorAll(OPEN)) {
     if (!el.matches(KEPT)) return "a window or form is open";
   }
@@ -107,15 +102,16 @@ export function useNewVersion({ busy, reload }: { busy: () => boolean; reload: (
     let looking = false;
     let gone = false;
     let timer: ReturnType<typeof setInterval> | undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
     const quiet = () => !deps.current.busy() && !notQuiet();
     const wait = (on: boolean) => {
       clearInterval(timer);
       timer = on && !gone ? setInterval(() => void look(), LOOK_MS) : undefined;
     };
     const read = async () => {
-      const served = running && await servedScript();
+      const served = running ? await servedScript() : null;
       due = !served ? null : served !== running ? served : named;
-      return !!served;
+      return served;
     };
     /** Loads it when it is quiet, asking the board again first: it may be restarting, or have a newer one by now. */
     async function look() {
@@ -139,8 +135,19 @@ export function useNewVersion({ busy, reload }: { busy: () => boolean; reload: (
       if (was && was !== now && updateAsked) return deps.current.reload();
       first ??= was;
       named = first && first !== now ? `version ${now}` : null;
-      void read().then(() => {
+      ask(0);
+    };
+    const ask = (tries: number) => {
+      const before = due;
+      clearTimeout(again);
+      void read().then((served) => {
         if (gone) return;
+        if (served === undefined) {
+          // What was found earlier still waits: `look` asks the board again before it loads it.
+          due ??= before;
+          clearTimeout(again);
+          if (tries < RETRY_MS.length) again = setTimeout(ask, RETRY_MS[tries], tries + 1);
+        }
         wait(!!due);
         void look();
       });
@@ -150,6 +157,7 @@ export function useNewVersion({ busy, reload }: { busy: () => boolean; reload: (
     return () => {
       gone = true;
       wait(false);
+      clearTimeout(again);
       document.removeEventListener("visibilitychange", seen);
     };
   }, []);
