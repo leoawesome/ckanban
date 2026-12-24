@@ -4,9 +4,10 @@
 // The sheet's task lives in the URL hash (?sheet=<id>), so browser Back closes it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, type Question } from "../../lib/api";
+import { api, type Question, type Ticket } from "../../lib/api";
 import { browserStore, forget, formKey } from "../../lib/drafts";
 import { ChevronDownIcon, CloseIcon, ExternalIcon } from "../../components/icons";
+import { FileLinksProvider } from "../files/FileViewer";
 import { useFocusTrap, useLayer } from "../../lib/layers";
 import type { StepInfo, StepMsg } from "./StepMessages";
 import { cardQuestion, oneClick, oneLine, openForm, sheetFromHash, sheetHash, waitingLabel, type WaitingItem } from "./taskCards";
@@ -48,14 +49,19 @@ export function useSheet(ticketId: string): { id: string | null; open: (id: stri
   return { id, open, close };
 }
 
-/** The side sheet: a task's own chat over the right side of the page, with a dimmed background. */
-export function TaskSheet({ title, onClose, onOpenFull, children }: {
-  title: string;
+/**
+ * The side sheet: a task's own chat over the right side of the page, with a dimmed background. File links in it are the
+ * task's own, and a file opens over the sheet.
+ */
+export function TaskSheet({ slug, task, onClose, onOpenFull, children }: {
+  slug: string;
+  task: Ticket;
   onClose: () => void;
   onOpenFull: () => void;
   /** The task's chat. */
   children: React.ReactNode;
 }) {
+  const { title } = task;
   const ref = useRef<HTMLElement>(null);
   // Esc in a text box leaves the box for the sheet (the draft stays); the next Esc closes the sheet.
   useLayer(onClose, { skipInInputs: true });
@@ -80,7 +86,9 @@ export function TaskSheet({ title, onClose, onOpenFull, children }: {
           <button className="btn ghost small" onClick={onOpenFull} title="Open this task's own page">Open full <ExternalIcon size={12} /></button>
           <button className="icon-btn" onClick={close} aria-label="Close" title="Close (Esc)"><CloseIcon size={14} /></button>
         </div>
-        <div className="task-sheet-body panel-main">{children}</div>
+        <div className="task-sheet-body panel-main">
+          <FileLinksProvider slug={slug} ticketId={task.id} ticket={task} back="Chat" panel={ref}>{children}</FileLinksProvider>
+        </div>
       </section>
     </>,
     document.body,

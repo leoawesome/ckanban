@@ -771,7 +771,19 @@ pub fn interview_later() -> String {
     INTERVIEW.replacen("In this first run:", "Before continuing, in this run:", 1)
 }
 
-pub const FILE_LINK_RULE: &str = "When you point the user to a file, write its path in backticks: the board turns paths of files that exist into a link that opens the file, also on a phone.";
+macro_rules! file_path_rule {
+    () => {
+        "When you point the user to a file, write its path in backticks: the board turns paths of files that exist into a link that opens the file, also on a phone."
+    };
+}
+
+/// For a tool ticket, which reports to its main ticket: file paths only.
+pub const FILE_PATH_RULE: &str = file_path_rule!();
+/// For everyone who answers the user: file paths, and links on the things a reply names.
+pub const FILE_LINK_RULE: &str = concat!(
+    file_path_rule!(),
+    " When your reply names something that has its own web address and you have seen that address (a message you sent, an issue, a pull request, a recording, a page), make its name the link the first time: [the name](the address). Never make up an address, and leave the link out for a thing named only in passing. Not in the result line's summary, which shows as plain text."
+);
 
 /// send_file in a ticket's run or chat: the file shows in that ticket's own chat. Planners may write it into steps
 /// only for those places; elsewhere it is refused.

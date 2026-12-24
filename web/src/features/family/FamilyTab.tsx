@@ -439,7 +439,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
               </>
             ) : report.text === undefined ? (
               <div role="status">Loading report…</div>
-            ) : <Markdown text={report.text} />}
+            ) : <Markdown text={report.text} wholeLinks />}
           </div>
         </Modal>
       )}

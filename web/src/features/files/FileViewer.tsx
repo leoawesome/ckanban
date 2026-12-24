@@ -183,7 +183,7 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
           : kind === "pdf" ? <PdfView url={raw} name={name} downloadUrl={download} />
           : text === null ? noPreview
           : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" ref={frame} srcDoc={forPopup(text)} title={`Preview of ${name}`} />
-          : kind === "md" ? <Markdown text={text} />
+          : kind === "md" ? <Markdown text={text} wholeLinks />
           : <pre>{text}</pre>}
       </div>
       {file && (

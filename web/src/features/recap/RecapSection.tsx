@@ -8,9 +8,7 @@ export function useRecapSetting(): [boolean, (on: boolean) => void] {
   return [on, (v: boolean) => { setRecapOn(browserStore(), v); setOn(v); }];
 }
 
-export const recapSub = (on: boolean) => (on ? "On for this device: what changed while you were away" : "Off on this device");
-
-/** Notifications → When I come back: its own section (Sounds is a separate one). */
+/** Notifications → Sounds and coming back: the second box, under the sounds. */
 export function RecapSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
     <section className="hs-card">

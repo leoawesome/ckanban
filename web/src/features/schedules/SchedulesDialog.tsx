@@ -301,7 +301,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
             {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning({ ...whoOf(s), teammate: s.teammate && whoData.handle(s.teammate) || null }, whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
             <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { model }))} />
             <h3>{s.title}</h3>
-            <Markdown tagsAsTyped text={s.body} />
+            <Markdown tagsAsTyped wholeLinks text={s.body} />
       </div>
     );
   };
@@ -386,6 +386,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
     return <RoutineDetail key={itemKey(s)} slug={s.board} board={boardOf(boards, s.board)} kind="schedule" id={s.id} name={s.name} status={state(s)} on={scheduleGroup(s) === "on"}
       subtitle={<>{s.summary} · {ownerLine(whoOf(s), whoData)}</>} refresh={own ? tickets : scheduleTick} onOpenTicket={onOpenTicket}
       last={s.lastFiredAt ? when(s.lastFiredAt) : "Not run yet"}
+      lastFiredAt={s.lastFiredAt}
       next={done ? "Finished" : !s.enabled ? "Paused" : s.nextRunAt ? when(s.nextRunAt) : "Unknown"}
       actions={<>
         {!done && <>

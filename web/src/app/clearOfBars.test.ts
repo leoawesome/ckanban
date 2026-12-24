@@ -43,6 +43,8 @@ test("no page leaves a strip under or beside it: scrollers end clear of the dock
   for (const s of [".tp-list", ".tp-side", ".tp-single", ".phone-inbox", ".messages-page", ".form.mcp"]) expect(right[1]).toContain(s);
   expect(right[2]).toContain("padding-bottom: max(var(--dock-room), var(--faces-end))");
   expect(rule(css, ".app:has(.dock) .app-col .bset-foot").join()).toContain("padding-bottom: var(--dock-room)");
+  // Settings without their Save bar: the page itself ends clear of the dock and the faces.
+  expect(rule(css, ".app:has(.dock) .app-col .bset-pane:last-child").join()).toContain("padding-bottom: max(var(--dock-room), var(--faces-end))");
 });
 
 test("pages end at an open side panel, so it hides none of their buttons", () => {

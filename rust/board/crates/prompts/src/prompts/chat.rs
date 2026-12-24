@@ -180,6 +180,8 @@ pub fn resume_prompt(
         None if repo == "remote" && !in_place => "If a pull request already exists, push new commits to the same branch to update it.".into(),
         None => land_rule(repo, in_place || !can_commit(repo), false, home),
     };
+    let files = review_file_rule(output_dir);
+    let files = if matches!(role, Some(RunRole::Tool(_))) { files.replace(FILE_LINK_RULE, FILE_PATH_RULE) } else { files };
     context(
         "Board sent the ticket back",
         &cat!(
@@ -196,7 +198,7 @@ pub fn resume_prompt(
             " Update deliverables in ",
             output_dir,
             " rather than creating duplicates. ",
-            review_file_rule(output_dir),
+            files,
             " ",
             *FOLLOW_UP_RULE,
             " ",
@@ -995,6 +997,32 @@ mod tests {
             assert!(BOARD_RULE.contains(words), "{words}");
         }
         assert!(chat("act").contains("<ckanban-replies>"));
+    }
+
+    /// Runs and chats that answer the user hear once to link what they name. A tool ticket reports to its main ticket, so
+    /// it doesn't.
+    #[test]
+    fn runs_and_chats_link_what_they_name_and_tool_tickets_are_not_told() {
+        use super::{RunRole, Ticket};
+        use crate::prompts::main_role::{ToolContext, tool_first_prompt, tool_rules};
+        use crate::prompts::types::{FreshContext, MainRole, PromptContext, ToolRole};
+        const LINK: &str = "When your reply names something that has its own web address and you have seen that address (a message you sent, an issue, a pull request, a recording, a page), make its name the link the first time: [the name](the address). Never make up an address, and leave the link out for a thing named only in passing. Not in the result line's summary, which shows as plain text.";
+        let t = Ticket::default();
+        let chat = |mode, role: Option<&RunRole>| super::chat_prompt(&t, "Go on", mode, "/o", false, "none", false, "", role, None);
+        let main = RunRole::Main(MainRole::default());
+        let work = super::first_run_prompt(&t, &PromptContext::default());
+        let resumed = super::resume_prompt(&t, &[], "/o", false, false, "none", false, None, None);
+        let fresh = super::fresh_session_prompt(&t, &FreshContext::default());
+        for prompt in [chat("act", None), chat("refine", None), chat("act", Some(&main)), chat("refine", Some(&main)), work, resumed, fresh] {
+            assert_eq!(prompt.matches(LINK).count(), 1, "{prompt}");
+        }
+        let role = ToolRole::default();
+        let tool = RunRole::Tool(role.clone());
+        let sent_back = super::resume_prompt(&t, &[], "/o", false, false, "none", false, None, Some(&tool));
+        assert!(sent_back.contains("write its path in backticks"), "a file path stays a link there");
+        for prompt in [sent_back, chat("act", Some(&tool)), chat("refine", Some(&tool)), tool_first_prompt(&t, &role, &ToolContext::default()), tool_rules(&role)] {
+            assert!(!prompt.contains("make its name the link"), "{prompt}");
+        }
     }
 
     /// Ticket chats, work runs of every kind and other AIs' runs hear once to try a check or step before asking for it.

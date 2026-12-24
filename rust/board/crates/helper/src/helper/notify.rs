@@ -70,7 +70,7 @@ impl Notify {
         let ntfy = is_ntfy(&settings);
         let channels = vec![
             json!({ "name": "mac", "label": format!("This {MACHINE}"), "on": b(&settings, "mac"), "ready": true,
-                "detail": if mac_browser { format!("Notifications in this {MACHINE}'s browser; a click opens the message.") } else if ckanban_core::host::MAC { "A Mac banner that says: See Messages on the board.".to_string() } else { "A desktop notification that says: See Messages on the board.".to_string() } }),
+                "detail": if mac_browser { format!("Notifications in this {MACHINE}'s browser; a click opens the message.") } else if ckanban_core::host::MAC { "A Mac banner that says: See Alerts on the board.".to_string() } else { "A desktop notification that says: See Alerts on the board.".to_string() } }),
             json!({ "name": "push", "label": "Phone push", "on": b(&settings, "push"), "ready": phones > 0,
                 "detail": match phones {
                     0 => "No phone has notifications turned on yet (needs phone access).".to_string(),
@@ -292,7 +292,9 @@ mod tests {
         n.update(&json!({ "webhookUrl": "http://127.0.0.1:9/hook", "format": "json", "push": false }), true).await.unwrap();
         let r = n.test(None, true).await;
         assert_eq!((r["ok"].as_bool(), r["webhook"].as_bool(), r["devices"].as_u64()), (Some(true), Some(true), Some(0)));
-        assert_eq!(*banners.lock(), ["ckanban: Test notification | Board · See Messages on the board"]);
+        assert_eq!(*banners.lock(), ["ckanban: Test notification | Board · See Alerts on the board"]);
+        // The settings say what the banner says.
+        assert!(r["state"]["channels"][0]["detail"].as_str().unwrap().ends_with("that says: See Alerts on the board."));
         let p = posts.lock()[0].clone();
         assert_eq!(p.2, r#"{"board":"b","boardName":"Board","ticketId":"","title":"Test notification","kind":"review","label":"ckanban","url":"http://localhost:4000/#/b"}"#);
         assert!(r["state"]["lastSentAt"].is_string());

@@ -89,6 +89,8 @@
 .routine-content { flex: 1; }
 .routine-page .tabs { padding-inline: 0; }
 .routine-inner > * { min-width: 0; }
+/* The gap spaces them: a line of text needs no margin of its own. */
+.routine-inner > p { margin: 0; }
 .routine-inner {
   max-width: 52rem;
   margin: auto;

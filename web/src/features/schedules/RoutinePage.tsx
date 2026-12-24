@@ -64,12 +64,18 @@ export function RoutineItem({ title, subtitle, status, on, bad, selected, onClic
   </button>;
 }
 
+/** A run and the ticket it makes are a moment apart; schedules run at most once a minute. */
+const NEWER_MS = 60_000;
+
 type Page = Awaited<ReturnType<typeof api.routineTickets>>;
 
-export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, subtitle, actions, last, next, history, setup, issue, onOpenTicket, refresh }: {
+export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, subtitle, actions, last, lastFiredAt, next, history, setup, issue, onOpenTicket, refresh }: {
   /** The item's own board: its slug, and its name as shown. */
   slug: string; board?: BoardName; on?: boolean; bad?: boolean; kind: "loop" | "schedule"; id: string; name: string; status: string; subtitle: ReactNode;
-  actions: ReactNode; last: string; next: string; history: ReactNode; setup: ReactNode; issue?: ReactNode;
+  actions: ReactNode; last: string;
+  /** Schedules only: when it last ran, to say that its newest runs made no ticket. */
+  lastFiredAt?: string | null;
+  next: string; history: ReactNode; setup: ReactNode; issue?: ReactNode;
   onOpenTicket: (id: string) => void; refresh: unknown;
 }) {
   const [tab, setTab] = useState(0);
@@ -89,6 +95,12 @@ export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, su
   }, [slug, kind, id, offset, refresh, retry]);
   const move = (to: number) => { setPage(undefined); setOffset(to); };
   const loop = kind === "loop";
+  const historyTab = useRef<HTMLButtonElement>(null);
+  // A quiet run that finds nothing removes its ticket and leaves a line in History. The newest ticket stands first on
+  // the first page only.
+  const noTicket = !!page && !offset && !!lastFiredAt &&
+    (!page.total || Date.parse(lastFiredAt) - Date.parse(page.tickets[0]?.createdAt) > NEWER_MS);
+  const seeHistory = () => { setTab(1); historyTab.current?.focus(); };
   // On a phone the bar above has the name (RoutinePage), so the page keeps it for screen readers only.
   const phone = usePhone();
   const pill = <Status on={on} bad={bad}>{status}</Status>;
@@ -103,11 +115,13 @@ export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, su
     </div>
     {issue}
     <div className="tabs">{["Tickets", loop ? "Last check" : "History", "Setup"].map((label, i) =>
-      <button key={label} className={i === tab ? "active" : ""} aria-pressed={i === tab} onClick={() => setTab(i)}>{label}</button>)}</div>
+      <button key={label} ref={i === 1 ? historyTab : undefined} className={i === tab ? "active" : ""} aria-pressed={i === tab} onClick={() => setTab(i)}>{label}</button>)}</div>
     {tab === 2 ? setup : tab === 1 ? history : <>
       <div className="routine-line"><h3>Created tickets</h3><small>Newest first</small></div>
       {error || !page ? <LoadState error={error} onRetry={() => setRetry(n => n + 1)} rows={2} /> :
-        !page.total ? <p className="muted">No tickets created yet.</p> : <div className="routine-runs">
+        <>
+        {noTicket && <p className="muted">Newer checks made no ticket. <button className="link-btn" onClick={seeHistory}>See History</button>.</p>}
+        {!page.total ? !noTicket && <p className="muted">No tickets created yet.</p> : <div className="routine-runs">
           {page.tickets.map(t => {
             const end = runEnding(t);
             return <button key={t.id} className="routine-link" onClick={() => onOpenTicket(t.id)}>
@@ -124,6 +138,7 @@ export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, su
             <button className="btn" disabled={offset + page.tickets.length >= page.total} onClick={() => move(offset + page.tickets.length)}>Next</button>
           </div>}
         </div>}
+        </>}
     </>}
   </>;
 }

@@ -209,6 +209,55 @@ test("created tickets page through older runs and open the selected ticket", asy
   }
 });
 
+test("a schedule whose newest runs made no ticket points to its History", async () => {
+  const { RoutineDetail } = await import("./RoutinePage");
+  const original = globalThis.fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const line = "Newer checks made no ticket. See History.";
+  const ticket = { id: "t_1", title: "Digest", status: "done", outcome: "done", running: false, result: null };
+  /** What stands under "Created tickets": the line, the empty text, both or neither. */
+  const shown = async (kind: "schedule" | "loop", lastFiredAt: string | null | undefined, created: string[], total = created.length) => {
+    globalThis.fetch = (async () => Response.json({ total, tickets: created.map(createdAt => ({ ...ticket, id: createdAt, createdAt })) })) as unknown as typeof fetch;
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(RoutineDetail, { slug: "pine", kind, id: "s", name: "Digest", status: "On", subtitle: "", actions: null,
+      last: "", next: "", lastFiredAt, setup: null, history: "The runs", refresh: 1, onOpenTicket() {} })));
+    const text = host.textContent!;
+    return { root, seen: [text.includes(line), text.includes("No tickets created yet.")] };
+  };
+  const cases: [Parameters<typeof shown>, boolean[]][] = [
+    // Only quiet checks so far; never run; an automation never gets the line.
+    [["schedule", "2026-12-24T09:00:00.000Z", []], [true, false]],
+    [["schedule", null, []], [false, true]],
+    [["loop", undefined, []], [false, true]],
+    // A quiet check after the newest ticket.
+    [["schedule", "2026-12-24T09:00:00.000Z", ["2026-12-23T09:00:00.100Z", "2026-12-22T09:00:00.100Z"]], [true, false]],
+    // The newest run made the newest ticket: its time is the run's, a moment apart either way.
+    [["schedule", "2026-12-24T09:00:00.000Z", ["2026-12-24T09:00:00.400Z"]], [false, false]],
+    [["schedule", "2026-12-24T09:00:05.000Z", ["2026-12-24T09:00:00.000Z"]], [false, false]],
+  ];
+  try {
+    for (const [args, want] of cases) {
+      const { root, seen } = await shown(...args);
+      expect([args, seen]).toEqual([args, want]);
+      await act(async () => root.unmount());
+    }
+    const { root } = await shown("schedule", "2026-12-24T09:00:00.000Z", ["2026-12-20T09:00:00.000Z"], 21);
+    const button = (label: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent === label)!;
+    // An older page's first ticket isn't the newest one, so nothing is said there.
+    await act(async () => button("Next").click());
+    expect(host.textContent).not.toContain(line);
+    await act(async () => button("Previous").click());
+    await act(async () => button("See History").click());
+    expect(host.textContent).toContain("The runs");
+    expect(document.activeElement).toBe(button("History"));
+    expect(button("History").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => root.unmount());
+  } finally {
+    host.remove();
+    globalThis.fetch = original;
+  }
+});
+
 test("an open item's name is on the page on a computer, and only in the bar on a phone", async () => {
   const { RoutineDetail, RoutinePage } = await import("./RoutinePage");
   const { PHONE_QUERY } = await import("../../hooks/usePhone");

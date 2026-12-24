@@ -780,11 +780,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // latest ones through this ref.
   const links = useContext(FileLinkContext);
   /** Open on a file under a reply: the reader over the chat, as for a file the text names. By its full path: a bare name
-   *  is looked up in the project folder first and could open another file. A task's side panel has no reader of its own. */
+   *  is looked up in the project folder first and could open another file. */
   const openReplyFile = (name: string) => {
-    if (onOpenOutput && links && ticket.outputDir) links.open(`${ticket.outputDir}/${name}`);
+    if (links && ticket.outputDir) links.open(`${ticket.outputDir}/${name}`);
     else onOpenOutput?.(name);
   };
+  /** A file in the Outputs tab; a task's side panel has no tabs, so there it opens over the panel. */
+  const showOutput = onOpenOutput ?? (links && ticket.outputDir ? openReplyFile : undefined);
   const latest = useRef({ forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket, openReplyFile });
   latest.current = { forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket, openReplyFile };
   const latestError = useCallback((m: string) => latest.current.onError(m), []);
@@ -1002,7 +1004,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {own && e.mockups && (
                 <div className="chat-mockups">
                   {e.mockups.map((m) => (
-                    <button key={m} className="chat-mockup" onClick={() => onOpenOutput?.(`mockups/${m}`)} title="Preview in the Outputs tab">
+                    <button key={m} className="chat-mockup" onClick={() => showOutput?.(`mockups/${m}`)} title={onOpenOutput ? "Preview in the Outputs tab" : `Open ${m}`}>
                       <FileCodeIcon size={14} /> Mockup <b>{m}</b>
                     </button>
                   ))}
@@ -1011,7 +1013,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {own && !!cards.get(e.uuid)?.length && (
                 <ChatFiles files={cards.get(e.uuid)!} canCopy={!!ticket.canCopyFile}
                   pictureUrl={(f) => `${api.outputUrl(slug, ticket.id, f.name)}?v=${encodeURIComponent(f.updatedAt)}`} onOpen={(n) => latest.current.openReplyFile(n)}
-                  onMore={(n) => latest.current.onOpenOutput?.(n)}
+                  onMore={onOpenOutput && ((n) => latest.current.onOpenOutput?.(n))}
                   onCopy={(n) => copyFile(slug, ticket.id, n)} onDownload={(n) => downloadFile(slug, ticket.id, n)} />
               )}
               {own && e.unreadable && (
@@ -1149,7 +1151,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       // A closed huddle's line opens its summary in Outputs.
       const file = x.file;
       return <div key={`note-${x.ticketId}-${x.at}`} className="chat-note board-note"><QuestionText as="span" text={shortNote(x.text, tickets.find((t) => t.id === x.ticketId)?.title)} />
-        {file && onOpenOutput && <> <button className="link-btn" onClick={() => onOpenOutput(file)} title={`Open ${file} in Outputs`}>Read the summary</button></>}
+        {file && showOutput && <> <button className="link-btn" onClick={() => showOutput(file)} title={onOpenOutput ? `Open ${file} in Outputs` : `Open ${file}`}>Read the summary</button></>}
         <span title={fullTime(x.at)}> · {timeAgo(x.at)}</span></div>;
     }
     const newest = x.msgs.some((m) => newestOf.get(x.step.id) === m.uuid);
@@ -1763,7 +1765,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
       />
       {sheetTask && (
-        <TaskSheet title={sheetTask.title} onClose={sheet.close} onOpenFull={() => onOpenTicket(sheetTask.id)}>
+        <TaskSheet slug={slug} task={sheetTask} onClose={sheet.close} onOpenFull={() => onOpenTicket(sheetTask.id)}>
           <Chat key={sheetTask.id} slug={slug} ticket={sheetTask} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} boardAi={boardAi} />
         </TaskSheet>
       )}

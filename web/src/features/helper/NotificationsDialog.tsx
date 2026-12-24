@@ -1,5 +1,5 @@
 import { LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type ChannelState, type NotifyKind, type NotifyPatch, type NotifyState } from "../../lib/api";
 import { helperApi, setHelperStatus, spendLine, useHelper, type FeedbackLine } from "./helper";
 import { useAlertsMate, AlertsMateFace } from "./AlertsMate";
@@ -10,8 +10,9 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PUSH_CHANGED } from "./push";
 import { PushSection } from "./PushSection";
-import { RecapSection, recapSub, useRecapSetting } from "../recap/RecapSection";
-import { SoundsSection, soundsOn, soundsSummary } from "./SoundsSection";
+import { RecapSection, useRecapSetting } from "../recap/RecapSection";
+import { SoundsSection, soundsOn } from "./SoundsSection";
+import { Fold } from "../settings/settingsParts";
 import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
@@ -66,18 +67,31 @@ function ChannelRow({ ch, title, detail, onToggle, children }: {
   );
 }
 
+/** The grey line of "Where alerts reach me": every channel that is on; one that can't reach the user now is in the warning colour. */
+function whereLine(channels: ChannelState[], json: boolean): ReactNode {
+  const name = { mac: `This ${machine()}`, push: "phone", webhook: json ? "web address" : "ntfy" };
+  // ntfy is on from the start, without an address: that is not set up yet, not broken.
+  const on = channels.filter((c) => c.on && (c.name !== "webhook" || c.ready));
+  if (!on.length) return "Off everywhere";
+  return on.map((c, i) => {
+    const text = i ? name[c.name] : name[c.name][0].toUpperCase() + name[c.name].slice(1);
+    return <Fragment key={c.name}>{i > 0 && " · "}{c.ready ? text : <span className="warn">{text} not working</span>}</Fragment>;
+  });
+}
+
 /**
- * Header menu → Notifications: a list on the left (desktop) or its own screen (phone) of who watches the alerts, the channels it
- * reaches you on (This Mac, phone push, ntfy; a JSON web address under More), my night with Focus mode, what
- * that teammate knows about you, and More (the model, message format, kinds). Picking one shows its settings on the right
- * (desktop) or on a screen with a back arrow (phone), like the Automations window. Every switch saves at once.
+ * Header menu → Notifications: five rows, a list on the left (desktop) or its own screen (phone). What I hear about (who
+ * watches the alerts, the kinds, the model), Where alerts reach me (this Mac, phone push, and folded ntfy or a web address
+ * with its format), My night with Focus mode, Sounds and coming back (kept on this device), and what the teammate that
+ * watches knows about you. Picking one shows its settings on the right (desktop) or on a screen with a back arrow (phone),
+ * like the Automations window. Every switch saves at once.
  */
 export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
   profile: string | null; onClose: () => void;
   /** Close and open this teammate in the Team screen, where who watches is picked. */
   onOpenTeam?: (name: string) => void;
-  /** Open on this setting (on a phone, straight on its own screen), e.g. "push" from the Get started checklist. */
-  start?: Pane;
+  /** Open on this setting (on a phone, straight on its own screen); "push" (the Get started checklist) is Where alerts reach me. */
+  start?: Pane | "push";
 }) {
   const [state, setState] = useState<NotifyState | null>(null);
   const [url, setUrl] = useState("");
@@ -87,7 +101,7 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
   const { name, who, Who } = useAlertsMate();
   const phone = usePhone();
   /** The setting shown on the right (desktop) or on its own screen (phone, while phoneOpen). */
-  const [pane, setPane] = useState<Pane>(start ?? "helper");
+  const [pane, setPane] = useState<Pane>(start === "push" ? "where" : start ?? "hear");
   const [phoneOpen, setPhoneOpen] = useState(!!start);
   const [recapIsOn, setRecapIsOn] = useRecapSetting();
 
@@ -146,22 +160,13 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
 
   const ch = (name: ChannelState["name"]) => state?.channels?.find((c) => c.name === name);
   const json = state?.format === "json" || (state?.format === "auto" && !!url && !/ntfy/i.test(url));
-  const chItem = (name: ChannelState["name"], title: string, id: Pane = name as Pane): PaneItem | null => {
-    const c = ch(name);
-    if (!c) return null;
-    return { id, title, sub: c.on ? c.detail : "Off", tone: c.on && c.ready ? "ok" : c.on ? "blocked" : "" };
-  };
   const items: PaneItem[] = state ? [
-    { id: "helper", title: "Who watches", sub: state.helper ? `${Who}: groups routine waits, interrupts only when urgent` : "Nobody: you get every wait by itself", tone: state.helper ? "ok" : "" },
-    chItem("mac", `This ${machine()}`),
-    chItem("push", "Phone push"),
-    chItem("webhook", json ? "Web address" : "ntfy", "ntfy"),
-    { id: "night", title: "My night", sub: status ? `Quiet ${status.night.start} to ${status.night.end} · Focus mode` : "Quiet hours and Focus mode", tone: "none" },
-    { id: "recap", title: "When I come back", sub: recapSub(recapIsOn), tone: recapIsOn ? "ok" : "" },
-    { id: "sounds", title: "Sounds on this device", sub: soundsSummary(), tone: soundsOn() ? "ok" : "" },
-    { id: "knows", title: `What ${who} knows about you`, sub: "Lasting preferences it always follows", tone: "none" },
-    { id: "more", title: "More", sub: status?.ai && status.ai !== "claude" ? "Message format, what to notify about" : "Model, message format, what to notify about", tone: "none" },
-  ].filter((x): x is PaneItem => !!x) : [];
+    { id: "hear", title: "What I hear about", sub: `${state.helper ? Who : "Nobody"} watches · ${KINDS.filter((k) => state.kinds?.[k.kind]).length} of ${KINDS.length} kinds` },
+    { id: "where", title: "Where alerts reach me", sub: whereLine(state.channels ?? [], json) },
+    { id: "night", title: "My night", sub: status ? `Quiet ${status.night.start} to ${status.night.end}` : "Quiet hours and Focus mode" },
+    { id: "device", title: "Sounds and coming back", sub: `Sounds ${soundsOn() ? "on" : "off"} · list of changes ${recapIsOn ? "on" : "off"}` },
+    { id: "knows", title: `What ${who} knows about you`, sub: "Preferences it always follows" },
+  ] : [];
   const cur = items.find((i) => i.id === pane) ?? items[0];
   const open = (id: Pane) => { setPane(id); setPhoneOpen(true); };
   const detail = phone && phoneOpen && !!cur;
@@ -179,8 +184,8 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
 
   const body = state && cur && (() => {
     switch (cur.id) {
-      case "helper":
-        return (
+      case "hear":
+        return (<>
           <section className="hs-card">
             <div className="ch-head">
               <AlertsMateFace name={name} size={40} />
@@ -192,7 +197,6 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
             </div>
             <HelperStatusLine status={status} reach={false} />
             {name && onOpenTeam && <div><button type="button" className="link-btn small" onClick={() => exit(() => onOpenTeam(name))}>Change who watches in Team</button></div>}
-            <div className="hs-warn small">Alerts need this {machine()} on and awake. A closed lid means no alerts.</div>
             {status?.on && (
               <div className="ch-head hs-sep hs-stack">
                 <div className="grow">
@@ -203,12 +207,24 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
               </div>
             )}
           </section>
-        );
-      case "mac":
-        return <section className="hs-card ch-list"><ChannelRow ch={ch("mac")} title={`This ${machine()}`} onToggle={(on) => void save({ mac: on })} /></section>;
-      case "push":
-        return (
+          <section className="hs-card">
+            <div className="ch-ttl">{state.helper ? `Things ${who} may tell you about` : "Notify me about"}</div>
+            <div className="notify-kinds">
+              {KINDS.map(({ kind, label }) => (
+                <label key={kind} className="board-switch">
+                  <input type="checkbox" checked={!!state.kinds?.[kind]} onChange={(e) => void save({ kinds: { [kind]: e.target.checked } })} />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </section>
+          <ModelRow />
+        </>);
+      case "where":
+        return (<>
+          <div className="hs-warn small">Alerts need this {machine()} on and awake. A closed lid means no alerts.</div>
           <section className="hs-card ch-list">
+            <ChannelRow ch={ch("mac")} title={`This ${machine()}`} onToggle={(on) => void save({ mac: on })} />
             <ChannelRow ch={ch("push")} title="Phone push" onToggle={(on) => void save({ push: on })}>
               {state.push && <PushSection profile={profile} />}
             </ChannelRow>
@@ -224,34 +240,52 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
               </div>
             )}
           </section>
-        );
-      case "ntfy":
-        return (
-          <section className="hs-card ch-list">
-            <ChannelRow ch={ch("webhook")} title={json ? "Web address" : "ntfy"} detail={json ? undefined : ch("webhook")?.ready ? ch("webhook")?.detail : "A free phone app. It shows the full message."}
-              onToggle={(on) => void (on && !url ? (setUrl(state.ntfyTopicSuggestion), save({ webhookUrl: state.ntfyTopicSuggestion, webhookOn: true })) : save({ webhookOn: on }))}>
-              {state.webhookOn && (
-                <>
-                  <div className="small">{json ? "Messages go to this address:" : "Install the ntfy app and subscribe to this topic:"}</div>
-                  <div className="hs-inline">
-                    <input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => void saveUrl()}
-                      placeholder="https://ntfy.sh/your-secret-topic" spellCheck={false} autoComplete="off" aria-label="ntfy topic address"
-                      type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" />
-                    {!json && <button type="button" className="btn small" onClick={() => { const t = randomTopic(); setUrl(t); void saveUrl(t); }}>New topic</button>}
-                    <button type="button" className="btn small" disabled={!!busy || !url.trim()} onClick={() => void test()}>{busy === "test" ? "Sending…" : "Send test"}</button>
-                  </div>
-                  {!json && !state.webhookUrl && (
-                    <div className="hs-suggest small">
-                      <span>A random topic for you:</span> <code>{state.ntfyTopicSuggestion}</code>
-                      <button type="button" className="btn small primary" onClick={() => { setUrl(state.ntfyTopicSuggestion); void saveUrl(state.ntfyTopicSuggestion); }}>Use it</button>
+          <Fold title="Another app or web address" inside={state.webhookOn && !state.webhookUrl ? "ntfy is on, but has no address yet" : "ntfy, a free phone app, or your own tools"}
+            holds={state.webhookOn && !!state.webhookUrl}>
+            <section className="hs-card ch-list">
+              <ChannelRow ch={ch("webhook")} title={json ? "Web address" : "ntfy"} detail={json ? undefined : ch("webhook")?.ready ? ch("webhook")?.detail : "A free phone app. It shows the full message."}
+                onToggle={(on) => void (on && !url ? (setUrl(state.ntfyTopicSuggestion), save({ webhookUrl: state.ntfyTopicSuggestion, webhookOn: true })) : save({ webhookOn: on }))}>
+                {state.webhookOn && (
+                  <>
+                    <div className="small">{json ? "Messages go to this address:" : "Install the ntfy app and subscribe to this topic:"}</div>
+                    <div className="hs-inline">
+                      <input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => void saveUrl()}
+                        placeholder="https://ntfy.sh/your-secret-topic" spellCheck={false} autoComplete="off" aria-label="ntfy topic address"
+                        type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" />
+                      {!json && <button type="button" className="btn small" onClick={() => { const t = randomTopic(); setUrl(t); void saveUrl(t); }}>New topic</button>}
+                      <button type="button" className="btn small" disabled={!!busy || !url.trim()} onClick={() => void test()}>{busy === "test" ? "Sending…" : "Send test"}</button>
                     </div>
-                  )}
-                  {!json && <div className="hs-warn small">{state.ntfyWarning}</div>}
-                </>
-              )}
-            </ChannelRow>
-          </section>
-        );
+                    {!json && !state.webhookUrl && (
+                      <div className="hs-suggest small">
+                        <span>A random topic for you:</span> <code>{state.ntfyTopicSuggestion}</code>
+                        <button type="button" className="btn small primary" onClick={() => { setUrl(state.ntfyTopicSuggestion); void saveUrl(state.ntfyTopicSuggestion); }}>Use it</button>
+                      </div>
+                    )}
+                    {!json && <div className="hs-warn small">{state.ntfyWarning}</div>}
+                  </>
+                )}
+              </ChannelRow>
+              <div className="ch-row">
+                <div className="ch-head hs-stack">
+                  <div className="grow">
+                    <div className="ch-ttl">Message format</div>
+                    <div className="muted small">JSON is for your own tools: the web address gets each message as JSON instead of ntfy text.</div>
+                  </div>
+                  <Select ariaLabel="Message format" value={state.format} onChange={(format) => void save({ format })}
+                    options={[
+                      { value: "auto", label: "Pick by address", hint: "ntfy when the address has “ntfy” in it" },
+                      { value: "ntfy", label: "ntfy" },
+                      { value: "json", label: "JSON" },
+                    ]} />
+                </div>
+              </div>
+            </section>
+          </Fold>
+          <span className="muted small">
+            Links open the message on your phone when Phone access is on, else on this {machine()}.
+            {state.lastSentAt && <> Last sent {timeAgo(state.lastSentAt)}.</>}
+          </span>
+        </>);
       case "night":
         return (
           <>
@@ -262,43 +296,13 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
             </section>
           </>
         );
-      case "recap":
-        return <RecapSection on={recapIsOn} onChange={setRecapIsOn} />;
-      case "sounds":
-        return <SoundsSection onSaved={saved.flash} />;
+      case "device":
+        return (<>
+          <SoundsSection onSaved={saved.flash} />
+          <RecapSection on={recapIsOn} onChange={setRecapIsOn} />
+        </>);
       case "knows":
         return <KnowsSection {...preference} />;
-      case "more":
-        return (
-          <section className="hs-card hs-more">
-            <ModelRow />
-            <div className="ch-head hs-more-row hs-stack">
-              <div className="grow">
-                <div className="ch-ttl">Send to a web address as JSON</div>
-                <div className="muted small">For your own tools: the web address (under ntfy) gets each message as JSON instead of ntfy text.</div>
-              </div>
-              <Select ariaLabel="Message format" value={state.format} onChange={(format) => void save({ format })}
-                options={[
-                  { value: "auto", label: "Pick by address", hint: "ntfy when the address has “ntfy” in it" },
-                  { value: "ntfy", label: "ntfy" },
-                  { value: "json", label: "JSON" },
-                ]} />
-            </div>
-            <div className="form-section"><span>{state.helper ? `Things ${who} may tell you about` : "Notify me about"}</span></div>
-            <div className="notify-kinds">
-              {KINDS.map(({ kind, label }) => (
-                <label key={kind} className="board-switch">
-                  <input type="checkbox" checked={state.kinds[kind]} onChange={(e) => void save({ kinds: { [kind]: e.target.checked } })} />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-            <span className="muted small">
-              Links open the message on your phone when Phone access is on, else on this {machine()}.
-              {state.lastSentAt && <> Last sent {timeAgo(state.lastSentAt)}.</>}
-            </span>
-          </section>
-        );
     }
   })();
 
@@ -314,12 +318,15 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
         <form className="auto-wrap helper-settings" onSubmit={(e) => { e.preventDefault(); void saveUrl(); }}>
           {!detail && (
             <div className="auto-side">
-              {state.reachLine && <div className="helper-status warn notify-reach"><i aria-hidden /><span>{state.reachLine}. Turn on a phone channel.</span></div>}
+              {state.reachLine && (
+                <button type="button" className="helper-status warn notify-reach" onClick={() => open("where")}>
+                  <i aria-hidden /><span>{state.reachLine}. Turn on a phone channel.</span><ChevronRightIcon size={16} aria-hidden />
+                </button>
+              )}
               <div className="auto-list" role="list" aria-label="Notification settings">
                 {items.map((it) => (
                   <button key={it.id} type="button" role="listitem" className={`auto-item${!phone && cur?.id === it.id ? " sel" : ""}`}
                     aria-current={!phone && cur?.id === it.id ? "true" : undefined} onClick={() => open(it.id)}>
-                    {it.tone !== "none" && <span className={`auto-dot ${it.tone}`} aria-hidden />}
                     <span className="auto-item-main">
                       <span className="auto-item-name">{it.title}</span>
                       <span className="auto-item-sub">{it.sub}</span>
@@ -369,9 +376,9 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
   );
 }
 
-export type Pane = "helper" | "mac" | "push" | "ntfy" | "night" | "recap" | "sounds" | "knows" | "more";
-/** One row in the Notifications list: tone "none" = no dot (a settings page, not a channel). */
-type PaneItem = { id: Pane; title: string; sub: string; tone: "ok" | "blocked" | "" | "none" };
+type Pane = "hear" | "where" | "night" | "device" | "knows";
+/** One row in the Notifications list. */
+type PaneItem = { id: Pane; title: string; sub: ReactNode };
 
 /** My night: quiet hours (the Mac's time zone) and whether you may be woken when harm grows while you sleep. */
 function NightSection() {
@@ -497,24 +504,26 @@ function KnowsSection({ lines, draft, setDraft, error, pending, adding, write }:
   );
 }
 
-/** More → the model for watching the alerts: Sonnet (careful) or Haiku (cheaper). Only counts while that teammate runs on
+/** What I hear about → the model for watching the alerts: Sonnet (careful) or Haiku (cheaper). Only counts while that teammate runs on
  *  Claude; on another AI it gets that AI's light model. */
 function ModelRow() {
   const { status } = useHelper();
   const rate = usePlanRate();
   if (!status || (status.ai && status.ai !== "claude")) return null;
   return (
-    <div className="ch-head hs-more-row hs-stack">
-      <div className="grow">
-        <div className="ch-ttl">Model for alerts</div>
-        {spendLine(status.today, rate) && <div className="muted small">{spendLine(status.today, rate)}</div>}
+    <section className="hs-card">
+      <div className="ch-head hs-stack">
+        <div className="grow">
+          <div className="ch-ttl">Model for alerts</div>
+          {spendLine(status.today, rate) && <div className="muted small">{spendLine(status.today, rate)}</div>}
+        </div>
+        <Select ariaLabel="Model for alerts" value={status.model}
+          onChange={(model) => void helperApi.settings({ model }).then(setHelperStatus, (e) => toast((e as Error).message, { tone: "error" }))}
+          options={[
+            { value: "sonnet", label: "Sonnet (careful, recommended)" },
+            { value: "haiku", label: "Haiku (cheaper, less careful)" },
+          ]} />
       </div>
-      <Select ariaLabel="Model for alerts" value={status.model}
-        onChange={(model) => void helperApi.settings({ model }).then(setHelperStatus, (e) => toast((e as Error).message, { tone: "error" }))}
-        options={[
-          { value: "sonnet", label: "Sonnet (careful, recommended)" },
-          { value: "haiku", label: "Haiku (cheaper, less careful)" },
-        ]} />
-    </div>
+    </section>
   );
 }

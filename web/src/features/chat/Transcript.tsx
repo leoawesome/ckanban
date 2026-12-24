@@ -5,9 +5,10 @@ import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
 import { keepInside } from "./outsideText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
-import { TicketLinkContext, type TicketHit } from "../../lib/ticketLinkContext";
+import { MAX_LINKED_IDS, TicketLinkContext, type TicketHit } from "../../lib/ticketLinkContext";
 import { ticketIdsIn } from "../board/ticketLinks";
 import { ticketChips } from "./ticketChips";
+import { shortAddresses, ticketsInAddresses } from "./shortAddress";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
 import { PhotoViewer } from "../../components/PhotoViewer";
@@ -51,7 +52,7 @@ const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 /** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
 type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null };
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>): string {
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>, wholeLinks?: boolean): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (guarded) keepInside(doc);
   if (commands?.length) mentionChips(doc, commands);
@@ -72,6 +73,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   });
   fileCards(doc);
   if (files?.size) fileChips(doc, files, names);
+  shortAddresses(doc, { drafts: !!drafts, whole: !!wholeLinks, tickets });
   if (tickets) ticketChips(doc, tickets.found, tickets.board);
   if (!names) foldPaths(doc);
   diagramBlocks(doc, writing, guarded);
@@ -432,9 +434,10 @@ const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, Tick
  * `guarded`: text written by alerts or Small jobs, where nothing may load from another address (outsideText.ts).
  * `names`: a short line that says what to open ("Try this"): the files a bare name may open ("cost.md"), by name. Commands
  * in it stay plain text, and many files keep their sentence instead of folding.
+ * `wholeLinks`: a saved document, a description or instructions, where long addresses stay as written (shortAddress.ts).
  * `tagsAsTyped`: a schedule's instructions, where <time> is a placeholder and no HTML is meant.
  */
-export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped, names }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean; names?: ReadonlyMap<string, string> }) {
+export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped, names, wholeLinks }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean; names?: ReadonlyMap<string, string>; wholeLinks?: boolean }) {
   const links = useContext(FileLinkContext);
   const clean = useMemo(() => DOMPurify.sanitize((tagsAsTyped ? asTyped.parse(text, { async: false }) : marked.parse(text, { async: false, breaks: true })) as string, PURIFY), [text, tagsAsTyped]);
   // Inside a ticket, paths of files that exist become chips; they show once the board says which exist.
@@ -448,7 +451,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   }, [links, wanted.join("\n")]);
   // Ticket ids become links with their title once the board says which are tickets (one request for the whole page).
   const tickets = useContext(TicketLinkContext);
-  const ids = useMemo(() => (tickets ? ticketIdsIn(clean) : []), [clean, tickets]);
+  const ids = useMemo(() => (tickets ? [...new Set([...ticketIdsIn(clean), ...ticketsInAddresses(clean)])].slice(0, MAX_LINKED_IDS) : []), [clean, tickets]);
   const [found, setFound] = useState<ReadonlyMap<string, TicketHit>>(() => tickets?.known(ids) ?? NO_TICKETS);
   useEffect(() => {
     if (!tickets || !ids.length) return setFound(NO_TICKETS);
@@ -461,7 +464,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const board = tickets?.board ?? null;
   const shown = useMemo(() => (tickets && ids.length ? { found, board } : undefined), [tickets, ids.length > 0, found, board]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names, wholeLinks), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names, wholeLinks]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   // A photo opened from this text: the viewer steps through this message's photos.
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);
@@ -518,7 +521,11 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
           // Cmd/Ctrl/Shift-click keeps the browser's own way (a new tab or window at the ticket's address).
           if (!tickets || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
           e.preventDefault();
+          const from = location.hash;
           tickets.open(tk.dataset.ticket!, tk.dataset.board!);
+          // Its address named a tab or a file in the ticket: the ticket reads that from the page's address as it opens.
+          const to = tk.getAttribute("href")!;
+          if (to.includes("?") && location.hash !== from && to.startsWith(`${location.hash}?`)) history.replaceState(history.state, "", to);
           return;
         }
         const chip = (e.target as HTMLElement).closest<HTMLElement>(".path-chip");

@@ -82,6 +82,7 @@ test("the desktop target size is a token", () => {
 
 for (const [selector, size] of [
   [".notify-kinds label.board-switch", "var(--tap)"],
+  [".notify-reach", "var(--tap)"],
   [".segmented button", "var(--tap)"],
   [".tm-scope .segmented button", "var(--tap)"],
   [".sched-presets button", "var(--tap)"],
@@ -100,7 +101,7 @@ test("connection Edit keeps a full phone tap width", () => {
 });
 
 const desktop = css.replace(/@media[^{]*\{((?:[^{}]|\{[^{}]*\})*)\}/g, "");
-for (const selector of [".tm-scope .segmented button", ".sched-presets button"]) {
+for (const selector of [".tm-scope .segmented button", ".sched-presets button", ".notify-reach"]) {
   test(`${selector} has a 40px desktop target`, () => {
     expect(rulesFor(desktop, selector).some(rule => rule.includes("min-height: var(--tap-desk)"))).toBe(true);
   });

@@ -20,7 +20,7 @@ import { useBoardForm } from "./useBoardForm";
 import { Fold, Group } from "./settingsParts";
 import { TeamRow } from "./WhoRows";
 import { botNames } from "../../hooks/botNames";
-import { FOLDER_NOTE, folderRefusal, foldsHold, IDLE_NOTE, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText } from "./boardSettingsText";
+import { FOLDER_NOTE, folderRefusal, foldsHold, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText } from "./boardSettingsText";
 
 type Defaults = Awaited<ReturnType<typeof api.teamDefaults>>;
 type BoardProps = {
@@ -121,12 +121,12 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   useEffect(() => { if (n > 0) setJustSaved(false); }, [n]);
   // A save error is about the values as sent: it goes once the form changes, so "Fix … in <section>" shows again.
   useEffect(() => { if (f.dirty) f.setErr(null); }, [f.formKey]);
-  // Phone: the Save bar shows "Saved…" for a moment after a save, then hides (it shows only while something changed).
+  // The Save bar shows "Saved…" for a moment after a save, then hides (it shows only while there is something to say).
   useEffect(() => {
-    if (!phone || !saved) return;
+    if (!saved) return;
     const t = setTimeout(() => setJustSaved(false), SAVED_SHOW_MS);
     return () => clearTimeout(t);
-  }, [phone, saved]);
+  }, [saved]);
 
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -189,9 +189,9 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   };
 
   const inUse = aisInUse(list, f);
-  const note = f.err ?? (problem ? problemText(problem) : n ? unsavedText(n) : saved ? SAVED_NOTE : IDLE_NOTE);
+  const note = f.err ?? (problem ? problemText(problem) : n ? unsavedText(n) : saved ? SAVED_NOTE : "");
   const tone = f.err ? " err" : problem ? " why" : n ? " dirty" : saved ? " saved" : "";
-  const footShown = !phone || n > 0 || f.saving || !!f.err || saved;
+  const footShown = n > 0 || f.saving || !!f.err || saved;
   const pane = useRef<HTMLDivElement>(null);
   useKeepFocusVisible(pane, footShown);
   const scopedTeam = shared && team.list ? { ...team, list: { ...team.list, default: core, teammates: team.list.teammates.filter(m => m.shared) } } : team;
@@ -223,9 +223,9 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
               </Fold>
               <DeleteGroup ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />
             </> : <>
-            <h3 className="bset-heading">{shared ? "Settings for all boards" : `Settings for ${board.name}`}</h3>
-            <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own. Existing tickets keep their teammates."
-              : "A choice that says Same as all boards follows changes made for all boards. Existing tickets keep their teammates."}</p>
+            <h3 className="sr-only">{shared ? "Settings for all boards" : `Settings for ${board.name}`}</h3>
+            <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own."
+              : "A choice that says Same as all boards follows changes made for all boards."}</p>
             <AiSection shared={shared} defaults={data.shared} small={small} setSmall={setSmall} sharedSmall={data.small}
               core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} />
             <TasksGroup f={f} team={scopedTeam} list={list} inUse={inUse} defaults={shared ? undefined : data.shared} />

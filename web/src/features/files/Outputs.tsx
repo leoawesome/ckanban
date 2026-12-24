@@ -450,7 +450,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
       ) : kind === "binary" ? binaryNote
         : text === null ? <div className="muted">Loading…</div>
         : text.slice(0, 8000).includes("\0") ? binaryNote
-        : open && MARKDOWN.test(open) ? <Markdown text={text} />
+        : open && MARKDOWN.test(open) ? <Markdown text={text} wholeLinks />
         : <pre>{text.length > 200_000 ? text.slice(0, 200_000) + "\n…(truncated)" : text}</pre>}
       </div>
       {formAt >= 0 && from && (() => {

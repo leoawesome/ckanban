@@ -192,7 +192,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
           history={<LastCheck loop={loop} busy={null} onOpenTicket={openHere} />}
           setup={<div className="sched-setup">
             <h3>New tickets go to {loop.partOfTitle || COLUMN_LABEL[loop.column]}</h3>
-            <Markdown tagsAsTyped text={loop.instructions} />
+            <Markdown tagsAsTyped wholeLinks text={loop.instructions} />
             {loop.passViews.map(p => <div key={p.id}>{p.name} · {p.status}</div>)}
             <button className="btn" onClick={edit}>Edit setup and check script</button>
           </div>} /> : selected ? read.failed || !read.current ?

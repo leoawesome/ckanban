@@ -7,21 +7,14 @@ const ROWS: { event: SoundEvent; title: string; hint: string }[] = [
   { event: "needYou", title: "When a ticket needs you", hint: "Questions, a review, a failed run" },
   { event: "finished", title: "When a ticket finishes", hint: "Its run ends or it moves to Done, on the board on screen" },
 ];
-const label = (n: SoundName) => SOUND_NAMES.find((s) => s.value === n)?.label ?? n;
 
-/** The Notifications list's line for this setting, e.g. "Needs you: Chime · Finishes: Off". */
-export function soundsSummary(): string {
-  const s = loadSoundSettings();
-  return `Needs you: ${label(s.needYou)} · Finishes: ${label(s.finished)}`;
-}
-
-/** Whether any sound is on: the Notifications list shows the same green dot as its other settings that are on. */
+/** Whether any sound is on, for the Notifications list's line. */
 export function soundsOn(): boolean {
   const s = loadSoundSettings();
   return s.needYou !== "off" || s.finished !== "off";
 }
 
-/** Notifications window, "Sounds on this device": a sound per event, kept in this browser (sounds.ts). */
+/** Notifications window, "Sounds and coming back": a sound per event, kept in this browser (sounds.ts). */
 export function SoundsSection({ onSaved }: { onSaved: () => void }) {
   const [s, setS] = useState(loadSoundSettings);
   const pick = (event: SoundEvent, name: SoundName) => {
@@ -33,6 +26,7 @@ export function SoundsSection({ onSaved }: { onSaved: () => void }) {
   };
   return (
     <section className="hs-card hs-sounds">
+      <div className="ch-ttl big">Sounds on this device</div>
       {ROWS.map((r, i) => (
         <div key={r.event} className={`ch-head hs-stack${i ? " hs-sep" : ""}`}>
           <div className="grow">

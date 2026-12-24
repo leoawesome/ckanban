@@ -176,12 +176,14 @@ interface ReplyFile { name: string; size: number; updatedAt: string }
  */
 export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onMore, onCopy, onDownload }: {
   files: ReplyFile[]; canCopy: boolean; pictureUrl: (f: ReplyFile) => string;
-  /** onOpen: shows the file over the chat. onMore: shows the rest of the files in the Outputs tab, from this one. */
-  onOpen: (name: string) => void; onMore: (name: string) => void; onCopy: (name: string) => void; onDownload: (name: string) => void;
+  /** onOpen: shows the file over the chat. onMore: shows the rest of the files in the Outputs tab, from this one;
+   *  without it (a task's side panel has no tabs) the rest unfold here. */
+  onOpen: (name: string) => void; onMore?: (name: string) => void; onCopy: (name: string) => void; onDownload: (name: string) => void;
 }) {
   const phone = usePhone();
   // Null until the user taps: then the number of entries decides, also when files join or move to a newer reply.
   const [flipped, setFlipped] = useState<boolean | null>(null);
+  const [all, setAll] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   // Pictures that failed to load, by address (a new version of the file has another one).
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
@@ -200,7 +202,7 @@ export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onMore, onCopy, 
           <FileTextIcon size={14} /><span>{filesInWords(files)}</span><span className="fold-chev side" aria-hidden>▸</span>
         </button>
       )}
-      {open && rows.slice(0, MAX_FILE_CARDS).map((f) => {
+      {open && rows.slice(0, all ? undefined : MAX_FILE_CARDS).map((f) => {
         const name = splitFileName(baseName(f.name));
         return (
           <div key={f.name} className="chat-file">
@@ -223,9 +225,9 @@ export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onMore, onCopy, 
           </div>
         );
       })}
-      {open && rows.length > MAX_FILE_CARDS && (
-        <button className="link-btn small chat-more-files" onClick={() => onMore(rows[MAX_FILE_CARDS].name)}>
-          +{rows.length - MAX_FILE_CARDS} more files in the Outputs tab
+      {open && !all && rows.length > MAX_FILE_CARDS && (
+        <button className="link-btn small chat-more-files" onClick={() => (onMore ? onMore(rows[MAX_FILE_CARDS].name) : setAll(true))}>
+          +{rows.length - MAX_FILE_CARDS} more files{onMore && " in the Outputs tab"}
         </button>
       )}
       {open && photos.length > 0 && (

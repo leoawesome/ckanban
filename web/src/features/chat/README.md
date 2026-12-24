@@ -24,3 +24,7 @@ Words selected in an AI's answer (computers only): `AskAbout.tsx` shows a small 
 "Try this" (`TryItCard.tsx`) and the run card (`RunUndoCard.tsx`) link web addresses and files that exist, through `Markdown` (its `names`) and the file links of `files/FileViewer.tsx`. `namedFiles` in `filePaths.ts` says which file a bare name may open.
 
 `chatPlace.ts` remembers, per ticket and until the page reloads, the message he was reading when he left the chat scrolled up; `Chat.tsx` opens it there again. An open form, a search hit or an alert's link to a card goes first, and a chat left at its end opens at its end.
+
+`shortAddress.ts` shows long addresses short in any `Markdown` text without `wholeLinks` (documents, descriptions and instructions have it), and turns the address of a ticket on this board into its id link. The left-out part stays in the text, so copying gives it all.
+
+A task's side panel (`features/ticket/TaskSheet.tsx`) has file links of its own: a file opens over the panel. It has no tabs, so what a ticket's chat shows in Outputs opens there too, and "+N more files" unfolds in place.

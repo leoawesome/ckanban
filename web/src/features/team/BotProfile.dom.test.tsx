@@ -154,3 +154,49 @@ test("home retry sends only the saved token and replaces the incomplete status",
     globalThis.fetch = original;
   }
 });
+
+test("saving a teammate's own instructions says Saved beside that Save, also after an Undo", async () => {
+  const original = globalThis.fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const agent = { provider: "claude", effort: null, model: null };
+  const snapshot = { soul: { text: "Old", revision: 1 }, boardSoul: { text: "", revision: 0 } };
+  let refuse = true;
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (path.endsWith("/history")) return Response.json({ changes: [{ revision: 1, text: "Old", kind: "edit", at: 1 }], next: null });
+    if (path.endsWith("/edit") || path.endsWith("/undo")) {
+      if (refuse) return Response.json({ error: "No" }, { status: 400 });
+      snapshot.soul = { text: body.text ?? "Old", revision: snapshot.soul.revision + 1 };
+      return Response.json({});
+    }
+    if (path.endsWith("/routines")) return Response.json({ look: {}, sources: { details: [] }, suggestions: [] });
+    return Response.json({ profile: { name: "pip", label: "Pip", agent, does: "" }, snapshot: structuredClone(snapshot), access: { agent, connections: [] }, activity: { idle: true, cursor: 0 }, revision: 1 });
+  }) as any;
+  const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent!.trim() === label);
+  const notes = () => [...document.querySelectorAll(".bot-actions .saved-note")].map((n) => n.textContent);
+  try {
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>);
+    (await until(() => buttons("Edit")[0])).click();
+    const area = await until(() => document.querySelector<HTMLTextAreaElement>(".modal textarea"));
+    expect(notes()).toEqual(["", ""]);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "New");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => !buttons("Save")[0].disabled);
+    buttons("Save")[0].click();
+    await until(() => document.querySelector(".modal [role=alert]"));
+    expect(notes()).toEqual(["", ""]);
+    refuse = false;
+    buttons("Save")[0].click();
+    await until(() => notes()[0] === "✓ Saved");
+    expect(notes()[1]).toBe("");
+    await until(() => buttons("Save")[0].disabled && document.querySelector<HTMLTextAreaElement>(".modal textarea")!.value === "New");
+    expect(notes()[0]).toBe("✓ Saved");
+    await until(() => notes()[0] === "");
+    buttons("History")[0].click();
+    (await until(() => buttons("Undo this change")[0])).click();
+    await until(() => notes()[0] === "✓ Saved");
+  } finally {
+    root.unmount();
+    globalThis.fetch = original;
+  }
+});

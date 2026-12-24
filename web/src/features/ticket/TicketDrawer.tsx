@@ -819,7 +819,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             ) : (
               <div className="desc-scroll">
                 {body.trim() ? (
-                  <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} commands={descCommands} /></div>
+                  <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} wholeLinks commands={descCommands} /></div>
                 ) : (
                   <div className="muted small">No description yet. {ticket.status === "planning" ? `${claude} can propose one in the chat.` : ""}</div>
                 )}

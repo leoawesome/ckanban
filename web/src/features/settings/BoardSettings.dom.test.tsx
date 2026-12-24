@@ -8,7 +8,7 @@ afterAll(() => GlobalRegistrator.unregister());
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { BoardSettingsDialog } = await import("./BoardSettingsDialog");
+const { BoardSettingsDialog, TeamDefaults } = await import("./BoardSettingsDialog");
 
 const mates = [{ name: "pip", handle: "pip", shared: true, runsOn: { ai: "claude", aiName: "Claude" } }, { name: "cody", handle: "cody", shared: true, runsOn: { ai: "codex", aiName: "Codex" } }];
 let board: Record<string, unknown>;
@@ -132,4 +132,70 @@ test("a folder the server refuses: the reason is at the field, which has the key
   await type(field("Name"), "Shop 2");
   await save();
   expect(sent.at(-1)).toEqual({ name: "Shop 2" });
+});
+
+const foot = () => document.querySelector(".bset-foot");
+
+test("no Save bar until something changed; it goes when the change is taken back, and keeps the field in view", async () => {
+  await start();
+  expect(!!foot()).toBe(false);
+  const name = field("Name");
+  const views: unknown[] = [];
+  name.scrollIntoView = (o?: unknown) => { views.push(o); };
+  name.focus();
+  await type(name, "Shop 2");
+  expect(foot()!.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(false);
+  expect(views).toEqual([{ block: "nearest" }]);
+  await type(name, "Shop");
+  expect(!!foot()).toBe(false);
+});
+
+test("the bar says Saved for a moment, then goes; an error keeps it", async () => {
+  await start();
+  await type(field("Name"), "Shop 2");
+  await save();
+  expect(document.querySelector(".bset-foot-note")!.textContent).toStartWith("Saved.");
+  await wait(() => !foot(), 5000);
+  refuse = "The disk is full";
+  await type(field("Name"), "Shop 3");
+  await save();
+  expect(document.querySelector(".bset-foot-note")!.textContent).toContain("The disk is full");
+}, 10_000);
+
+test("as a window without the bar, ✕ and Esc close it; with a change they ask first", async () => {
+  let closed = 0;
+  const open = async () => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    root.render(createElement(BoardSettingsDialog, { profile: board as never, onClose() { closed++; }, onSaved() {}, onDeleted() {} }));
+    await wait(() => !!document.querySelector(".bset-form"));
+  };
+  const cross = () => document.querySelector<HTMLButtonElement>('.modal [aria-label="Close"]')!.click();
+  const esc = () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await open();
+  expect(!!foot()).toBe(false);
+  cross();
+  await wait(() => closed === 1);
+  esc();
+  await wait(() => closed === 2);
+  await type(field("Name"), "Shop 2");
+  for (const leave of [cross, esc]) {
+    leave();
+    await wait(() => document.body.textContent!.includes("Discard changes?"));
+    expect(closed).toBe(2);
+    all("button").find((b) => /Keep|Cancel/.test(b.textContent!) && b.closest(".confirm, [role=alertdialog], .confirm-modal, .modal") && !b.closest(".bset-foot"))!.click();
+    await wait(() => !document.body.textContent!.includes("Discard changes?"));
+  }
+});
+
+test("Defaults: the heading that repeats Settings for is for screen readers, and one line about existing tickets", async () => {
+  for (const scope of ["", "shop"]) {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    root.render(createElement(TeamDefaults, { slug: "shop", scope, onScope() {}, reload() {}, onDirty() {} }));
+    await wait(() => all(".bset-row-label").some((l) => l.textContent === "Default teammate"));
+    expect(!!document.querySelector("h3.bset-heading")).toBe(false);
+    expect(document.querySelector("h3.sr-only")?.textContent).toBe(scope ? "Settings for Shop" : "Settings for all boards");
+    expect(document.body.textContent!.match(/Existing tickets keep their teammates/g)).toHaveLength(1);
+    expect(!!foot()).toBe(false);
+    if (!scope) { root.unmount(); document.body.innerHTML = ""; }
+  }
 });

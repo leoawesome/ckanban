@@ -4,9 +4,11 @@ import { useEffect, useRef, type RefObject } from "react";
  * One stack for everything Esc can close (panel, dialogs, menus). Esc only closes the topmost
  * layer, so a confirm on top of a dialog on top of the ticket panel closes one at a time.
  */
-type Layer = { close: () => void; skipInInputs: boolean; base: boolean; escapeOnly: boolean };
+/** `order`: when it opened (the page draws an outer panel before what is inside it). */
+type Layer = { order: number; close: () => void; skipInInputs: boolean; base: boolean; escapeOnly: boolean };
 const stack: Layer[] = [];
 let bound = false;
+let opened = 0;
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.isComposing || !stack.length) return;
@@ -25,6 +27,7 @@ function onKey(e: KeyboardEvent) {
  * Returns isTop(): true while this layer is the topmost one (nothing opened above it).
  * `base`: the ticket panel, which the board's own keys (⌘K, ⌘B, N, ?, B) may open things over.
  * `escapeOnly`: inline confirmation. Leave other shortcuts with the surrounding panel.
+ * A layer drawn together with one inside it lies under that one: a page opened at a ticket with a task's panel in it.
  * `under`: joins at the bottom of the stack, so whatever opens later or earlier closes first.
  */
 export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInInputs?: boolean; base?: boolean; under?: boolean; escapeOnly?: boolean } = {}) {
@@ -32,15 +35,22 @@ export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInI
   fn.current = onEscape;
   const mine = useRef<Layer | null>(null);
   const active = opts.active ?? true;
+  // Counted while drawing, not in the effect: React runs the effects of what is inside first.
+  const order = useRef(0);
+  if (!active) order.current = 0;
+  else if (!order.current) order.current = ++opened;
   useEffect(() => {
     if (!active) return;
     if (!bound) {
       window.addEventListener("keydown", onKey, true);
       bound = true;
     }
-    const layer: Layer = { close: () => fn.current(), skipInInputs: !!opts.skipInInputs, base: !!opts.base, escapeOnly: !!opts.escapeOnly };
+    const layer: Layer = { order: opts.under ? 0 : order.current, close: () => fn.current(), skipInInputs: !!opts.skipInInputs, base: !!opts.base, escapeOnly: !!opts.escapeOnly };
     if (opts.under) stack.unshift(layer);
-    else stack.push(layer);
+    else {
+      const above = stack.findIndex((l) => l.order > layer.order);
+      stack.splice(above < 0 ? stack.length : above, 0, layer);
+    }
     mine.current = layer;
     return () => {
       const i = stack.indexOf(layer);

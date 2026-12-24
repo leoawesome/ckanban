@@ -5841,7 +5841,9 @@ body:has(.overlay) .push-prompt { display: none; }
 }
 .md a.path-chip:hover, .run-card-path .path-chip:hover { text-decoration-style: solid; }
 .md a.path-chip code { background: none; padding: 0; color: inherit; font-size: var(--fs-sm); overflow-wrap: break-word; }
-.md a.path-chip .path-dir { display: inline-block; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; opacity: 0; }
+.md a .path-dir { display: inline-block; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; opacity: 0; }
+/* A long address (shortAddress.ts): "…" stands for the part that is in the text unseen. */
+.md .url-cut::before { content: "\2026"; }
 .md a.path-chip:not(:has(code)) { font-family: var(--mono); font-size: var(--fs-sm); }
 /* Ticket ids in any text (ticketChips.ts, TicketText.tsx): the id in mono before and after the board answers, so
    nothing jumps; a found one is an accent link with a dotted underline, then its title (and other board's name) muted. */
@@ -6164,6 +6166,8 @@ label.bset-row.disabled { cursor: default; }
 .bset-path > .field-error { order: 1; flex-basis: 100%; }
 /* Commands and paths (Done check, Setup, Cleanup, Files to copy) in the code font, at the field's own size. */
 .bset-pane :is(input, textarea).mono { font-family: var(--mono); }
+/* The field in use scrolls back into view when the Save bar comes: with room for its focus ring. */
+.bset-pane :is(input, textarea, button) { scroll-margin-block: var(--sp-5); }
 .bset-pair { display: flex; gap: var(--sp-3); max-width: 100%; }
 .bset-pair > .select { width: 200px; min-width: 0; }
 .bset-pair > .select.bset-eff { width: 150px; }
@@ -7198,15 +7202,11 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .helper-settings .ch-body { display: flex; flex-direction: column; gap: var(--sp-3); padding-left: var(--sp-5); }
 .helper-settings .hs-inline { display: flex; gap: var(--sp-2h); align-items: center; flex-wrap: wrap; margin-top: var(--sp-2); }
 .helper-settings .hs-inline input { flex: 1 1 220px; min-width: 0; }
-/* Rows with a picker (quiet hours, More): label and hint first; the pickers wrap below when the row is narrow. */
+/* Rows with a picker (quiet hours, the model): label and hint first; the pickers wrap below when the row is narrow. */
 .helper-settings .hs-stack { flex-wrap: wrap; row-gap: var(--sp-3); }
 .helper-settings .hs-times { display: flex; align-items: center; gap: var(--sp-3); flex: 0 1 auto; min-width: 0; }
 .helper-settings .hs-time { flex: 1 1 120px; width: auto; max-width: 136px; min-width: 0; }
 .helper-settings .hs-sep { border-top: 1px solid var(--border); padding-top: var(--sp-3h); }
-.helper-settings .hs-more summary { cursor: pointer; font-weight: 600; }
-.helper-settings .hs-more-row { padding-top: var(--sp-2h); }
-.helper-settings .hs-more > :is(.hs-more-row, .form-section, .notify-kinds) { margin-top: var(--sp-3h); }
-.helper-settings .hs-more > .notify-kinds + .muted { display: block; margin-top: var(--sp-3); }
 .helper-settings .hs-sep { margin-top: var(--sp-2); }
 .helper-notice { flex-wrap: wrap; }
 .helper-settings .ch-head > .select { flex: 0 0 auto; width: auto; max-width: 280px; }
@@ -7244,10 +7244,22 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 /* Notifications window (NotificationsDialog.tsx): the Automations layout, a list of settings and the picked one. */
 /* .form gives the old field styles (labels, checkboxes); the pane keeps the Automations padding. */
 .auto-pane.notify-pane { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5) var(--sp-6); }
-.notify-reach { flex: none; }
+.notify-reach { flex: none; min-height: var(--tap-desk); border: 0; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.notify-reach > span { flex: 1; min-width: 0; }
+.notify-reach > svg { flex: none; }
+.notify-reach:hover { background: color-mix(in srgb, var(--warn-soft) 92%, var(--warn)); }
+.notify-reach:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A row's grey line shows whole, and says in the warning colour when a channel that is on can't reach the user. */
+.notify-modal .auto-item-sub { white-space: normal; overflow-wrap: anywhere; }
+.notify-modal .auto-item-sub .warn { color: var(--warn); }
+.notify-modal .bset-fold { margin: 0; }
+.notify-modal .bset-fold-body { margin-top: var(--sp-3); }
+.notify-modal .bset-fold .bset-row-label { font-size: var(--fs-sm); }
 .notify-modal .auto-foot-note { flex: 1; }
 @media (max-width: 720px) {
-  .notify-reach { margin: var(--sp-4) var(--sp-5) var(--sp-2); }
+  .notify-modal .bset-fold .bset-row-label { font-size: var(--fs-lg); }
+  .notify-modal .bset-fold-head { padding: var(--sp-4); }
+  .notify-reach { min-height: var(--tap); margin: var(--sp-4) var(--sp-5) var(--sp-2); }
   .auto-pane.notify-pane { padding: var(--sp-4) var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom)); }
   .notify-modal .auto-pane { flex: 1; min-height: 0; overflow-y: auto; }
   .notify-modal .auto-main { min-height: 0; }
@@ -9444,6 +9456,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 .app:has(.dock) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--dock-room))); }
 .app:has(.dock) .app-col .bset-foot { padding-bottom: var(--dock-room); }
+/* Without the Save bar the page itself runs under the dock, and its last row scrolls clear of the dock and the faces. */
+.app:has(.dock) .app-col .bset-pane:last-child { padding-bottom: max(var(--dock-room), var(--faces-end)); }
 .app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
 /* The Defaults page: its top row and Save line up with the settings between them; Save moves aside only for the
    faces the free room beside the column doesn't already clear. */

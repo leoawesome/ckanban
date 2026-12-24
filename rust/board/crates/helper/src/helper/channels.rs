@@ -51,7 +51,7 @@ pub async fn send_all(sender: &Arc<dyn Sender>, out: &Map<String, Value>, settin
 }
 
 /// The Mac banner can't open a page, so it points the user at the board.
-pub const MAC_BANNER_HINT: &str = "See Messages on the board";
+pub const MAC_BANNER_HINT: &str = "See Alerts on the board";
 /// The same for a summary or digest, whose tap opens the board (`tapPage`), not a message page.
 pub const MAC_BANNER_BOARD_HINT: &str = "See the board";
 /// ntfy's body limit is 4096 bytes; keep under it.
@@ -331,7 +331,7 @@ impl Channels {
     }
 
     /// This Mac: a push to this Mac's browser when one gets notifications (a click opens the message), else the Mac
-    /// banner (a click can't open a page, so it says "See Messages on the board").
+    /// banner (a click can't open a page, so it says "See Alerts on the board").
     async fn mac(&self, m: &Map<String, Value>) -> Value {
         if self.push.has_this_mac() {
             let r = self.push.send(&payload_of(m), &SendTo { this_mac: true, skip_visible: !truthy(m.get("everyDevice")), ..Default::default() }).await;

@@ -70,9 +70,8 @@ export function boardFields(v: BoardValues): FieldMap {
 /** The footer: "1 unsaved change", "3 unsaved changes". */
 export const unsavedText = (n: number): string => `${n} unsaved change${n === 1 ? "" : "s"}`;
 
-export const IDLE_NOTE = "Changes apply from the next run.";
 export const SAVED_NOTE = "Saved. Changes apply from the next run.";
-/** Phone: how long the Save bar stays up with SAVED_NOTE after a save before it hides. */
+/** How long the Save bar stays up with SAVED_NOTE after a save before it hides. */
 export const SAVED_SHOW_MS = 4000;
 
 /** A field the user must fix before Save works, with the section it sits in. */

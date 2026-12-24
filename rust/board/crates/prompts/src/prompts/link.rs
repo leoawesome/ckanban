@@ -140,7 +140,7 @@ pub fn work_rule(t: &Ticket) -> Option<String> {
 mod tests {
     use super::*;
     use crate::prompts::chat::{PLANNING_GO_AHEAD_RULE, chat_prompt, first_run_prompt};
-    use crate::prompts::rules::MESSAGE_CARD_RULE;
+    use crate::prompts::rules::{FILE_LINK_RULE, MESSAGE_CARD_RULE};
     use crate::prompts::types::PromptContext;
 
     const URL: &str = "https://a.slack.com/archives/D1/p1";
@@ -201,7 +201,7 @@ mod tests {
         for words in [PICTURE_START, LOOK, PICTURE_FIRST_MESSAGE, MESSAGES, "# This ticket started from a picture", "Once you know what the picture shows, give the ticket", "keep every picture line", "Board asked for this picture"] {
             assert!(p.contains(words), "{words}");
         }
-        assert!(!p.contains(READ) && !p.contains("the link") && !p.contains(PLANNING_GO_AHEAD_RULE));
+        assert!(!p.contains(READ) && !p.replace(FILE_LINK_RULE, "").contains("the link") && !p.contains(PLANNING_GO_AHEAD_RULE));
         let run = first_run_prompt(&Ticket { status: "in_progress".into(), ..picture_ticket("Too wide\n") }, &PromptContext { repo: "none".into(), ..Default::default() });
         for words in [LOOK, "nobody has looked at the picture yet", "do that in this run"] {
             assert!(run.contains(words), "{words}");

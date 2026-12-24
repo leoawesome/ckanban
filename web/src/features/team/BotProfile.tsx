@@ -2,6 +2,7 @@ import { useCallback, useState, useEffect, useContext, type ReactNode } from "re
 import { Modal, useFormDirty } from "../../components/Modal";
 import { aiHere, GetAi } from "../joining/GetAi";
 import { useProviders } from "../../hooks/useProviders";
+import { SavedNote, useSavedFlash } from "../../components/formParts";
 import { ConnectBox } from "../connections/ConnectBox";
 import { KeysBox } from "../connections/KeysBox";
 import { api, subscribe, type TeamAi, type SessionEntry } from "../../lib/api";
@@ -202,8 +203,9 @@ export function BotEditor({
 }
 
 type History = { changes: (Note & { kind: string; at: number })[]; next: string | null };
-/** A teammate's instructions for one place: the text, Save, and its history with Undo. */
-function Notes({ path, page, note, saved }: { path: string; page: Page; note: Note; saved: () => void }) {
+/** A teammate's instructions for one place: the text, Save, and its history with Undo. It is built anew after each save (its
+ *  key holds the revision), so whether "Saved" shows is kept by the parent. */
+function Notes({ path, page, note, saved, savedShown }: { path: string; page: Page; note: Note; saved: () => void; savedShown: boolean }) {
   const [text, setText] = useState(note.text),
     [history, setHistory] = useState<History>();
   const { run, busy, error } = useAction();
@@ -232,6 +234,7 @@ function Notes({ path, page, note, saved }: { path: string; page: Page; note: No
         <button type="button" className="btn" disabled={busy} onClick={() => load()}>
           History
         </button>
+        <SavedNote shown={savedShown} />
       </div>
       {error && <p role="alert">{error}</p>}
       {history && !history.changes.some((c) => c.revision > 0) && <small>No changes yet</small>}
@@ -424,6 +427,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, ch
     [tick, setTick] = useState(0);
   const [panel, setPanel] = useState<"agent" | "chat" | "soul">(),
     [notice, setNotice] = useState("");
+  const flashes = { soul: useSavedFlash(), boardSoul: useSavedFlash() };
   const reload = useCallback(() => setTick((t) => t + 1), []);
   useEffect(() => {
     let live = true,
@@ -528,7 +532,8 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, ch
         >
           <div className="bot-stack">
             {(["soul", "boardSoul"] as const).map((page) => (
-              <Notes key={page + home.snapshot[page].revision} page={page} note={home.snapshot[page]} path={path} saved={reload} />
+              <Notes key={page + home.snapshot[page].revision} page={page} note={home.snapshot[page]} path={path} savedShown={flashes[page].shown}
+                saved={() => { flashes[page].flash(); reload(); }} />
             ))}
           </div>
         </Modal>
