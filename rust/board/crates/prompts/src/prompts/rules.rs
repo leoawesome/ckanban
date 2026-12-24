@@ -775,12 +775,22 @@ pub const FILE_LINK_RULE: &str = "When you point the user to a file, write its p
 /// only for those places; elsewhere it is refused.
 pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo or a file card they open, also on a phone. send_file works only in a ticket's run and a ticket's chat, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
 
+/// Whose name a message carries: a Claude account's connections (Slack, mail) change with the account, so an AI looks
+/// before it sends. Every prompt an AI can send from has it once: inside `MESSAGE_CARD_RULE`, or by itself where that
+/// rule isn't given. Advice, not a gate.
+pub const SENDER_RULE: &str = "Before the first message you send in someone's name (Slack, email) in each run or reply, check whose account the tool is signed in as (Slack: slack_read_user_profile without an id). The Claude account can change between replies, and its connections change with it, so an earlier check or the e-mail in your own context is no proof. If it is someone other than the user, don't send: say whose name it would carry, give the text to copy, and ask, unless the user already agreed to that name.";
+
 /// Messages for other people go through a Send card (`tickets::send_cards`). Advice, not a gate: a run may send without.
-pub const MESSAGE_CARD_RULE: &str = "When a message to someone else is ready (WhatsApp, Slack, email, any chat) and the user hasn't already asked for it to go out, prefer to show it with offer_message: the user gets a card with the exact text and sends, edits or turns it down with one tap, also from their phone. Don't quote the text in your reply as well, and don't add quick replies for sending it. When they press Send you get a message with the approved text: send exactly that, once, then read it back and call update_message. A message they already told you to send just goes out, and so do posts a schedule makes. Use kind status only for a short progress reply in a Slack thread; prices, money, promised dates and a first message to someone new are always kind message. Keep using the card for every next message. If the user asks what it says, answer and leave the card there.";
+pub static MESSAGE_CARD_RULE: LazyLock<String> = LazyLock::new(|| {
+    cat!(
+        "When a message to someone else is ready (WhatsApp, Slack, email, any chat) and the user hasn't already asked for it to go out, prefer to show it with offer_message: the user gets a card with the exact text and sends, edits or turns it down with one tap, also from their phone. Don't quote the text in your reply as well, and don't add quick replies for sending it. When they press Send you get a message with the approved text: send exactly that, once, then read it back and call update_message. A message they already told you to send just goes out, and so do posts a schedule makes. Use kind status only for a short progress reply in a Slack thread; prices, money, promised dates and a first message to someone new are always kind message. Keep using the card for every next message. If the user asks what it says, answer and leave the card there. ",
+        SENDER_RULE,
+    )
+});
 
 /// What a ticket's run and chat are told about showing things to the user: files, and messages for others.
 pub fn review_file_rule(output_dir: &str) -> String {
-    format!("When you ask the user to read or review a file, also copy it into {output_dir} (keep the original where it is) and say it is in the Outputs tab. {FILE_LINK_RULE} {SEND_FILE_RULE} {MESSAGE_CARD_RULE}")
+    format!("When you ask the user to read or review a file, also copy it into {output_dir} (keep the original where it is) and say it is in the Outputs tab. {FILE_LINK_RULE} {SEND_FILE_RULE} {}", *MESSAGE_CARD_RULE)
 }
 
 pub fn deliverable_rule(output_dir: &str) -> String {

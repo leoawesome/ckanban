@@ -73,6 +73,7 @@ fn two_taps_send_once_and_the_yes_waits_ten_seconds() {
     let due = b.due(UNDO_MS + 1.0);
     assert_eq!(due.len(), 1);
     assert!(yes_text(&due).contains("Hi, the 12th works."));
+    assert!(yes_text(&due).contains("would carry the name of someone other than the user"));
     handed_over(&b.t, "b", &b.id, &[st(&c, "id").to_string()], None).unwrap();
     assert!(b.due(UNDO_MS + 1.0).is_empty());
     assert_eq!(b.send(&c, json!({})).unwrap_err().0, 409);

@@ -881,7 +881,7 @@ pub fn yes_text(list: &[Card]) -> String {
     };
     let it = if list.len() == 1 { "this message" } else { "these messages, each once" };
     format!(
-        "The user pressed Send. Send {it} now, exactly as written below, and change nothing. Then read it back where it went out and call update_message with its id, state \"sent\", the text as it stands there and its link. If it can't go out, call update_message with state \"failed\" and why. If you already sent it, don't send it again, only report it. Then answer with one short sentence: the card shows the user the rest.\n\n{}",
+        "The user pressed Send. Send {it} now, exactly as written below, and change nothing. Then read it back where it went out and call update_message with its id, state \"sent\", the text as it stands there and its link. If it can't go out, call update_message with state \"failed\" and why; do the same when it would carry the name of someone other than the user and they didn't agree to that. If you already sent it, don't send it again, only report it. Then answer with one short sentence: the card shows the user the rest.\n\n{}",
         list.iter().map(one).collect::<Vec<_>>().join("\n\n")
     )
 }

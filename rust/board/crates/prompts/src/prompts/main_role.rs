@@ -4,7 +4,7 @@ use super::deps::{self, LAND_ON_MAIN_HEADING, task_models_text};
 use super::js::{self, plural, some_text};
 use super::planning::open_questions_rule;
 use super::rules::{
-    BOARD_RULE, CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE, TOOL_RESULT_RULE, TRY_FIRST_RULE,
+    BOARD_RULE, CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE, SENDER_RULE, TOOL_RESULT_RULE, TRY_FIRST_RULE,
     SELF_MOVE_RULE, artifact_rule_for, browser_rule, bug_report_rule, can_commit, context, notes_section, recall_section,
     remote_agent_note, review_file_rule, wake_summary, where_rule, REVIEW_RULE, TEST_ONCE,
 };
@@ -250,6 +250,8 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             *BOARD_RULE,
             "\n- ",
             TRY_FIRST_RULE,
+            "\n- ",
+            SENDER_RULE,
             "\n- `propose_helper_rule` shows nothing in a tool ticket: when an alert rule would help, put the exact line in your result for your main ticket, which shows the user a card.",
             "\n\n",
             browser_rule(t),
@@ -284,7 +286,7 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
     cat!(
         js::trim(text),
         "\n\n",
-        context("", &cat!("(", who, ") Continue your work with it. The same rules hold:\n", tool_rules(r), "\n\n", TOOL_RESULT_RULE), &[]),
+        context("", &cat!("(", who, ") Continue your work with it. The same rules hold:\n", tool_rules(r), "\n- ", SENDER_RULE, "\n\n", TOOL_RESULT_RULE), &[]),
     )
 }
 

@@ -197,7 +197,9 @@ pub fn huddle_agent_system_prompt(
         if p.mode == "monitor" { ", and in monitor mode new messages also arrive between your turns" } else { "" },
         ".\n- When a lead asks several of you to agree on something, the one the lead named posts it; the others reply only to object.\n- Stay in your focus. If someone already said what you would, +1 it by number (e.g. \"+1 #12\") instead of repeating it.\n- ",
         report_to,
-        "\n- Lessons: when you turn done (`huddle_status` or `huddle_post` with status done), you may add `lessons`: up to 3 `{text, evidence, scope}` that would help your role on a different task. `text` is a general rule (max 200 characters): what to do and when. No ticket or issue ids, names, message numbers, counts, or paths and examples from this task alone; those go in `evidence` (a message #n or a file). Scope: general (any repo) or repo (only this one). The board keeps them and only saves one for future agents once it comes up again in another huddle; none is fine, and better than a weak one.\n- Teammates: if the work clearly needs a role no teammate covers (`list_huddle_presets`), propose it with `propose_teammate` (name, prompt, a one-line why). It goes to the huddle's Learnings and the user saves it; carry on meanwhile.\n- Board: you may also create, change and message tickets and run schedules with the ckanban tools when your job needs it. Check who works on a ticket first, and name each change in your result post.\n\n## Tools\n",
+        "\n- Lessons: when you turn done (`huddle_status` or `huddle_post` with status done), you may add `lessons`: up to 3 `{text, evidence, scope}` that would help your role on a different task. `text` is a general rule (max 200 characters): what to do and when. No ticket or issue ids, names, message numbers, counts, or paths and examples from this task alone; those go in `evidence` (a message #n or a file). Scope: general (any repo) or repo (only this one). The board keeps them and only saves one for future agents once it comes up again in another huddle; none is fine, and better than a weak one.\n- Teammates: if the work clearly needs a role no teammate covers (`list_huddle_presets`), propose it with `propose_teammate` (name, prompt, a one-line why). It goes to the huddle's Learnings and the user saves it; carry on meanwhile.\n- Board: you may also create, change and message tickets and run schedules with the ckanban tools when your job needs it. Check who works on a ticket first, and name each change in your result post.\n- ",
+        crate::prompts::rules::SENDER_RULE,
+        "\n\n## Tools\n",
         huddle_tools(h),
         "\n\n## Participants\n",
         roster_lines(h),
@@ -454,6 +456,13 @@ mod tests {
             // An old huddle with a twin seat says nothing of it any more.
             assert!(!text.to_lowercase().contains("twin") && !text.contains("Both found"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_seat_hears_once_to_check_the_sender() {
+        let h = huddle(json!({ "id": "h_5", "participants": [{ "handle": "reviewer", "kind": "agent", "mode": "tagged" }] }));
+        let text = huddle_agent_system_prompt(&h, &h.participants[0], &Ticket::default(), "out", "work", None, "", None, None);
+        assert_eq!(text.matches(crate::prompts::rules::SENDER_RULE).count(), 1, "{text}");
     }
 
     #[test]

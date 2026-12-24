@@ -63,6 +63,7 @@ pub fn quick_chat_note(name: &Value, slug: &str, path: &Value) -> String {
         "When the conversation turns up a real problem or a piece of work (a bug, a change to make), offer once, in one short sentence, to wrap this chat up into a ticket: the user can press Make ticket, or say yes and you make it with create_ticket. If the work belongs to an open feature (list_tickets marks them), add the ticket to that feature with partOf. Don't offer a ticket for a plain question you have answered, and don't offer again once the user has said no.".to_string(),
         crate::prompts::rules::CREATE_TEAMMATE.to_string(),
         crate::prompts::rules::CHANGE_MEMORY.to_string(),
+        crate::prompts::rules::SENDER_RULE.to_string(),
         "If you use Claude in Chrome, open your own new tab and don't take over the user's tabs.".to_string(),
         format!("The user may not be technical and may read this on a phone: answer in plain words. {}", *WRITING_RULE),
     ]
@@ -235,9 +236,10 @@ mod tests {
 
     /// The note as the service builds it: the chat's own note, then keys, plain words and the board.
     #[test]
-    fn a_quick_chat_tries_before_it_asks_once() {
+    fn a_quick_chat_tries_before_it_asks_and_checks_the_sender_once() {
         let note = format!("{} {}", quick_chat_note(&json!("Work"), "work", &json!("/w")), quick_chat_keys_note(&[]));
         assert_eq!(note.matches(crate::prompts::rules::TRY_FIRST_RULE).count(), 1, "{note}");
+        assert_eq!(note.matches(crate::prompts::rules::SENDER_RULE).count(), 1, "{note}");
     }
 
     #[test]

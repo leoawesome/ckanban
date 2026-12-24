@@ -171,8 +171,8 @@ mod tests {
         let typed = planning(&Ticket { from_link: None, ..ticket("Help me reply") }, "");
         assert!(typed.contains(PLANNING_GO_AHEAD_RULE) && !typed.contains("started from a link"));
         // The Send card: each kind of Planning chat is told once, in its own words.
-        assert_eq!([typed.matches(MESSAGE_CARD_RULE).count(), typed.matches(MESSAGES).count()], [1, 0]);
-        assert_eq!([p.matches(MESSAGE_CARD_RULE).count(), p.matches(MESSAGES).count()], [0, 1]);
+        assert_eq!([typed.matches(MESSAGE_CARD_RULE.as_str()).count(), typed.matches(MESSAGES).count()], [1, 0]);
+        assert_eq!([p.matches(MESSAGE_CARD_RULE.as_str()).count(), p.matches(MESSAGES).count()], [0, 1]);
     }
 
     #[test]
