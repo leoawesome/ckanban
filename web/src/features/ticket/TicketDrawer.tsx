@@ -33,7 +33,7 @@ import { useStop } from "../chat/useStop";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DeleteTicketDialog } from "./DeleteTicketDialog";
 import { DescriptionEditor, useDescriptionCommands } from "./DescriptionEditor";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronUpIcon, CloseIcon, ExternalIcon, LinkIcon, PinIcon, SparkIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, ExternalIcon, LinkIcon, PinIcon, SparkIcon } from "../../components/icons";
 import { useImagePaste } from "../../lib/imagePaste";
 import { useFocusTrap, useLayer } from "../../lib/layers";
 import { ticketBeside } from "../chat/sideChatLayout";
@@ -61,6 +61,7 @@ import { ChatTeammate } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
 import { useDeskRun } from "./useDeskRun";
 import { TicketMenu } from "./TicketMenu";
+import { UsedVersion } from "./ModelWarning";
 import { UsagePanel, usageChipText, usageChipTitle, usagePlanOf } from "../usage/UsagePanel";
 import { planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
@@ -426,9 +427,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [showDetails, setShowDetails] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   useEffect(() => { setShowDetails(false); setBriefOpen(false); }, [ticket.id]);
-  // Phones' title sheet: the "Status" fold (null: the default, open on a feature only).
-  const [statusOpen, setStatusOpen] = useState<boolean | null>(null);
-  const statusShown = statusOpen ?? whereShown;
   const briefFolded = whereShown && !briefOpen && !editing;
   // Direct actions in the ticket menu.
   const [deskPanel, setDeskPanel] = useState<DeskPanel>(null);
@@ -686,7 +684,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const usagePlan = usagePlanOf(ai.id);
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
-  const colHelp = !resume && !rests && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
+  // Nor on Tracking only: it never asks for the user.
+  const colHelp = !resume && !rests && !ticket.tracking?.on && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
   // What the ticket waits on, for the status pill's tooltip (the pill itself only says "Your turn").
   const attLabel = att ? (att.kind === "limit" ? limitLabel(ticket) : att.label) : "";
   // Someone rests here: the desk's bar says that and what to do, so the header and the phone's turn bar don't.
@@ -694,7 +693,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Nor while a meeting looks at the work: there is nothing to check until it answers.
   const inMeeting = !!ticket.desk?.meeting;
   const colLabel = placeLabel(boardColumnOf(ticket));
-  const shortStatus = att && !resume ? "Your turn" : ps.label;
   // The details sheet's line under the teammate: what it does now. Its own run: the time and the current step (as the
   // card shows it, quiet lines left out); tasks or a huddle at work: the status words; else Paused, Waiting to start or Idle.
   const nowStep = ticket.lastActivity && !quietActivity(ticket.lastActivity) ? ticket.lastActivity : null;
@@ -727,9 +725,22 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const workDetails = ticket.branch && <TicketWorkDetails key={ticket.id} branch={ticket.branch} />;
   const teammate = ticket.desk?.state === "empty" ? "Empty desk" : claude;
   const planChip = usage && hasUsage ? usageChipText(usage, ai.id) : null;
+  // A ticket that never had a chat holds nothing in mind: no "Chat memory used", no "Context" in ⋯.
+  const hadChat = !!(ticket.sessionStarted || ticket.running || ticket.runCount > 0 || ticket.session || ticket.earlierSessions?.length);
+  const onContext = hadChat && (ai.capabilities.contextPanel || ai.capabilities.contextTotal) ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined;
+  // What the next reply runs on; a tap opens the window "Teammate and model" in ⋯ opens. Nobody at the desk: nothing.
+  const seated = ticket.desk?.state !== "empty" && !!settings.who;
+  const modelLink = seated && (
+    <button type="button" className={`ts-row model-link${phone ? "" : " model-row"}`} aria-haspopup="dialog"
+      aria-label={`Model: ${settings.known ? settings.effective.text : "loading"}`} title={phone ? undefined : "Change the teammate, model or effort"} onClick={() => setDeskPanel("switch")}>
+      {!phone && <span>Model</span>}
+      <span className="ts-row-value">{settings.known && settings.effective.text}<ChevronRightIcon size={12} aria-hidden /></span>
+    </button>
+  );
+  const modelUsed = seated && settings.known && settings.usedOther && <span className="model-used"><UsedVersion model={settings.usedOther} /></span>;
   const extras: React.ComponentProps<typeof TicketExtras> = {
     slug, ticketId: ticket.id, cost: phone ? planChip : null, onCost: () => openTab("usage"),
-    onContext: ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined,
+    onContext,
   };
   const notices = <>
     {otherAi && <AiNote name={aiName} caps={ai.capabilities} />}
@@ -750,7 +761,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
     meetingOpen={meetingOpen} onHuddle={() => setDeskPanel(meetingOpen ? "look" : "meeting")}
     onCarry={() => setDeskPanel("carry")} onInvite={() => { openTab("chat"); setAskRequest({ handle: "", n: Date.now() }); }}
-    onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
+    onContext={onContext}
     onDelete={() => setConfirmDelete(true)} />;
   const footer = <>
     <div className="ticket-overrides">
@@ -797,6 +808,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <textarea rows={1} ref={titleRef} className="title-input" data-saved={ticket.title} {...titleProps} />
           </div>
           <div className="details-tags-top">{tagEditor}</div>
+          {modelLink}
+          {modelUsed}
           {detailsShown && <StatusPill details ticket={ticket} paused={resume} onPick={setStatus} />}
         </div>}
         {ticket.runPlan && <Steps ticket={ticket} plan={ticket.runPlan}
@@ -923,35 +936,28 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         </div>}
         {!editing && <div className="ticket-status">
           {!phone && <>{noteLine}{notices}</>}
-          {phone && (
-            <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
-              <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus !== colLabel && shortStatus !== doingWords && shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
-            </button></h3>
+          {/* Phones: Claude's note ("did X, next is Y") sits here too; the header keeps the title and one status line. */}
+          {phone && note && (
+            <div className="field-row">
+              <span className="field-key">Note</span>
+              {noteLine}
+            </div>
           )}
-          {(!phone || statusShown) && <>
-            {/* Phones: Claude's note ("did X, next is Y") sits here too; the header keeps the title and one status line. */}
-            {phone && note && (
-              <div className="field-row">
-                <span className="field-key">Note</span>
-                {noteLine}
-              </div>
-            )}
-            {/* Phones: the header has room for the title only, so "Done check on" sits here. */}
-            {phone && checkOn && (
-              <div className="field-row">
-                <span className="field-key">Done check</span>
-                <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done`}>On · skip it in the ⋯ menu</span>
-              </div>
-            )}
-            {/* Not while the desk says otherwise: nobody sits here, or whoever does rests. */}
-            {colHelp && !restsHere && !inMeeting && ticket.desk?.state !== "empty" && (
-              <p className="field-help">
-                {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
-                  : <>{col!.claude && <SparkIcon className="icon spark" />}{columnHint(col!.hint, claude)}</>}
-              </p>
-            )}
-
-          </>}
+          {/* Phones: the header has room for the title only, so "Done check on" sits here. */}
+          {phone && checkOn && (
+            <div className="field-row">
+              <span className="field-key">Done check</span>
+              <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done`}>On · skip it in the ⋯ menu</span>
+            </div>
+          )}
+          {/* Not while the desk says otherwise: nobody sits here, or whoever does rests. The phone's sheet says the status
+              already (what the teammate does, Change status): there only a waiting task's line adds something. */}
+          {colHelp && (!phone || taskWait) && !restsHere && !inMeeting && ticket.desk?.state !== "empty" && (
+            <p className="field-help">
+              {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
+                : <>{col!.claude && <SparkIcon className="icon spark" />}{columnHint(col!.hint, claude)}</>}
+            </p>
+          )}
         </div>}
       </div>
       {!phone && !editing && <div className="ticket-footer">{footer}</div>}
@@ -1157,7 +1163,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             }
           }}
           renderDetails={phone && sheet ? (desk) => (
-            <TicketSheet face={face} tags={tagEditor} menu={menu} footer={footer} editing={editing} teammate={teammate} doing={doing} title={title || ticket.title} focusMove={sheet === "move"}
+            <TicketSheet face={face} tags={tagEditor} menu={menu} footer={footer} editing={editing} teammate={teammate} model={modelLink} modelUsed={modelUsed} doing={doing} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
               guard={!description.busy && dirtyDescription} onClose={() => { if (description.busy) return; if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>

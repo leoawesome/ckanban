@@ -12,10 +12,11 @@ mock.module("../chat/Chat", () => ({ Chat: ({ formRequest, onFormCount }: { form
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketDrawer } = await import("./TicketDrawer");
+const { aliasVersion } = await import("../../lib/models");
 const { onlyBaseLayers } = await import("../../lib/layers");
 
 const profile = { slug: "sample", provider: "claude" } as Profile;
-const ticket = { id: "sample", teammate: "claude", title: "A full title", body: "Original", status: "planning", tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
+const ticket = { id: "sample", teammate: "claude", title: "A full title", body: "Original", status: "planning", sessionStarted: true, tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
 const writes: unknown[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (init?.method === "PATCH") writes.push(JSON.parse(String(init.body)));
@@ -329,20 +330,19 @@ test("Ultracode is the board's only: no per-ticket row in the menu or under the 
 });
 
 for (const [status, action] of [["backlog", "Refine"], ["in_progress", "Stop"], ["review", "Mark done"]] as const) {
-  test(`phone keeps ${action} available when Status is closed`, async () => {
+  test(`phone keeps ${action} available without a Status row`, async () => {
     await mount(390);
     const current = { ...ticket, status };
     await act(async () => root.render(createElement(TicketDrawer, {
       profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
     })));
     await click(".phone-who .ticket-title");
-    expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
     expect(find(".ticket-footer").textContent).toContain(action);
     expect(find(".ticket-footer").closest(".ts-body")).toBeNull();
   });
 }
 
-test("phone questions and Stop all confirmation stay reachable with Status closed", async () => {
+test("phone questions and Stop all confirmation stay reachable in the phone sheet", async () => {
   await mount(390);
   const current = { ...ticket, main: true, familyCard: { running: ["task"], tools: 1 },
     attention: { kind: "questions", label: "Answer 1 question" } } as Ticket;
@@ -352,7 +352,6 @@ test("phone questions and Stop all confirmation stay reachable with Status close
   expect(find(".question-link").textContent).toBe("Answer 1 question");
   expect(find(".pw-status .ticket-face")).toBeNull();
   await click(".phone-who .ticket-title");
-  expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
   expect(find(".ticket-footer .goal-btn")).toBeNull();
   await click(".ticket-footer .danger");
   expect(find(".confirm").textContent).toContain("Stop all");
@@ -520,7 +519,6 @@ for (const width of [390, 1280]) {
     const trigger = phone ? ".ticket-sheet .ts-row[aria-expanded]" : ".details-intro .select-trigger";
     expect(find(trigger)?.textContent).toContain("Change status");
     expect(find(trigger).textContent).toContain("Planning");
-    if (phone) expect(find(".status-fold").textContent).not.toContain("Planning");
     await click(trigger);
     expect(find(trigger).getAttribute("aria-expanded")).toBe("true");
     await click(trigger);
@@ -557,4 +555,82 @@ test("Mark done that didn't reach the board says so, though the ticket has close
     boardDown.answered();
     act(() => box.unmount());
   }
+});
+
+// Round 32: the ticket says its model where he looks.
+const runsOn = { model: "sonnet", effort: "high" } as Partial<Ticket>;
+const openDetails = async (width: number, changes: Partial<Ticket> = {}) => {
+  await mount(width, undefined, { ...ticket, ...changes } as Ticket);
+  if (width < 720) await click(".phone-who .ticket-title");
+};
+for (const width of [390, 1280]) {
+  test(`the ticket's model is in its details; a tap opens Switch teammate and closing gives the keyboard back, at ${width}px`, async () => {
+    await openDetails(width, runsOn);
+    const model = find(".model-link");
+    expect(model.textContent).toMatch(width < 720 ? /^Sonnet [\d.]+ · high$/ : /^ModelSonnet [\d.]+ · high$/);
+    expect(model.getAttribute("aria-label")).toMatch(/^Model: Sonnet [\d.]+ · high$/);
+    // Phone: on the teammate's line, before what it does now. Desktop: above Change status.
+    const after = find(width < 720 ? ".ts-who .ts-doing" : ".details-intro .status-pill");
+    expect(model.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(!!find(".model-used")).toBe(false);
+    expect(find(".ts-who b")?.closest("button") ?? null).toBe(null);
+    await click(".model-link");
+    expect(find(".run-sheet")).toBeTruthy();
+    await click('.run-sheet [aria-label="Close"]');
+    expect(!!find(".run-sheet")).toBe(false);
+    expect(document.activeElement === find(".model-link")).toBe(true);
+    // He learned it in the ⋯ menu: the entry stays.
+    await click(width < 720 ? ".ticket-sheet .more-btn" : ".more-btn");
+    expect(find(".ticket-menu").textContent).toContain("Teammate and model");
+  });
+
+  test(`the last reply's model is named only when it was another one, at ${width}px`, async () => {
+    await openDetails(width, { ...runsOn, lastModel: `claude-sonnet-${aliasVersion("sonnet")!.replace(".", "-")}-20250929` });
+    expect(!!find(".model-used")).toBe(false);
+    await act(async () => root.render(createElement(TicketDrawer, { profile, ticket: { ...ticket, ...runsOn, lastModel: "claude-opus-4-1-20250805" } as Ticket, tickets: [], onOpenTicket() {}, onClose() {} })));
+    expect(find(".model-used").textContent).toBe("Last run used Opus 4.1");
+  });
+
+  test(`nobody at the desk: no model, at ${width}px`, async () => {
+    await openDetails(width, { ...runsOn, lastModel: "claude-opus-4-1", desk: { who: null, state: "empty" } as unknown as Ticket["desk"] });
+    expect(find(width < 720 ? ".ts-who" : ".details-intro")).toBeTruthy();
+    expect(!!find(".model-link")).toBe(false);
+    expect(!!find(".model-used")).toBe(false);
+  });
+
+  test(`a ticket on Tracking doesn't say it is your turn, at ${width}px`, async () => {
+    await openDetails(width, { status: "review", tracking: { on: true, since: ticket.createdAt } });
+    expect(document.body.textContent).not.toContain("Your turn: answer, check or unblock");
+  });
+
+  test(`Chat memory and Context wait for the ticket's first chat, at ${width}px`, async () => {
+    await openDetails(width, { status: "backlog", sessionStarted: false, runCount: 0 });
+    await click(".view-details");
+    expect(find(".details-pinned").textContent).not.toContain("Chat memory used");
+    // Nothing to show under "Chat and work": an empty box, which the styles hide with its heading.
+    expect(document.querySelectorAll(".details-pinned .details-group")[1].childNodes.length).toBe(0);
+    await click(width < 720 ? ".ticket-sheet .more-btn" : ".more-btn");
+    expect([...document.querySelectorAll(".ticket-menu .tm-q")].some((b) => b.textContent === "Context")).toBe(false);
+  });
+}
+
+test("phone: no Status fold; the note and Done check stand as plain lines, only when there is one", async () => {
+  await openDetails(390, { status: "in_progress" });
+  expect(!!find(".status-fold")).toBe(false);
+  expect(find(".ticket-status").childElementCount).toBe(0);
+  act(() => root.unmount());
+  document.body.innerHTML = "";
+  window.happyDOM.setViewport({ width: 390, height: 844 });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const noted = { ...ticket, status: "review", runNote: "Built the form; next: the phone" } as Ticket;
+  await act(async () => root.render(createElement(TicketDrawer, { profile: { ...profile, doneCheck: "bun test" }, ticket: noted, tickets: [noted], onOpenTicket() {}, onClose() {} })));
+  await click(".phone-who .ticket-title");
+  expect([...document.querySelectorAll(".ticket-status .field-key")].map((k) => k.textContent)).toEqual(["Note", "Done check"]);
+  expect(find(".ticket-status").textContent).toContain("Built the form; next: the phone");
+  expect(!!find(".ticket-status .field-help")).toBe(false);
+});
+
+test("phone: a waiting task keeps the line that says who starts it", async () => {
+  await openDetails(390, { status: "backlog", tool: true, parentId: "main", planKey: "a", mainTicket: { id: "main", title: "Shop", plan: "running" } } as unknown as Partial<Ticket>);
+  expect(find(".ticket-status .field-help").textContent).toMatch(/main ticket (starts it when its turn comes|can start it too)/);
 });

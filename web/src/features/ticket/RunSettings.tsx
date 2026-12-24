@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, showTicket, type Profile, type Ticket } from "../../lib/api";
 import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
-import { claudeDefaultEffort, type ClaudeDefaults, type ProviderId } from "../../lib/models";
+import { claudeDefaultEffort, usedVersion, type ClaudeDefaults, type ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { CheckIcon } from "../../components/icons";
@@ -54,7 +54,7 @@ function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate
 export function useTicketSettings(profile: Profile, ticket: Ticket) {
   const providers = useProviders();
   const saved = useSavedAvatars();
-  const { mates } = useTeammates(profile.slug);
+  const { mates, error: noMates } = useTeammates(profile.slug);
   const ai = ticketProvider(ticket, profile);
   const who = deskWho(ticket, ai);
   const list = mates?.teammates ?? [];
@@ -62,7 +62,13 @@ export function useTicketSettings(profile: Profile, ticket: Ticket) {
   const draft = { model: ticket.model ?? null, effort: level(ticket.effort) ?? null };
   const claude = useClaudeDefaults(profile.slug);
   const effective = values(profile, ticket, ai, current, draft, providers, claude);
-  return { claude, providers, saved, list, ai, who, draft, effective };
+  // The last reply's model, only when it isn't the one set for the next reply ("Opus 5.6 (1M)" is Opus 5.6).
+  const used = ticket.lastModel && effective.model ? usedVersion(ticket.lastModel)?.label : null;
+  const plain = (label: string) => label.replace(/\s*\(?1M\b.*$/i, "").toLowerCase();
+  const names = [usedVersion(effective.model)?.label, effective.label].flatMap(l => l ? [plain(l)] : []);
+  const usedOther = used && !names.includes(plain(used)) && !names.includes(plain(aiModelLabel(ai, ticket.lastModel!, providerInfo(providers, ai)))) ? ticket.lastModel! : null;
+  // Until the teammates are in, the text may still name the board's model instead of the teammate's own.
+  return { claude, providers, saved, list, ai, who, draft, effective, usedOther, known: !!mates || !!noMates };
 }
 
 export type Settings = ReturnType<typeof useTicketSettings>;

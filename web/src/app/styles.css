@@ -2070,20 +2070,26 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .details-intro { padding: var(--sp-3) var(--sp-5) 0; }
 .details-intro .status-pill { display: block; }
 .details-intro .status-pill .select-value { flex: 1; justify-content: space-between; white-space: normal; }
-.details-intro .status-pill .select-trigger, .ticket-sheet .ts-controls .change-status {
+.details-intro :is(.status-pill .select-trigger, .model-row), .ticket-sheet .ts-controls .change-status {
   width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border);
   background: var(--surface); color: var(--text); font-size: var(--fs-md); font-weight: 600; border-radius: var(--r-md);
   -webkit-tap-highlight-color: transparent;
 }
-.details-intro .status-pill .select-trigger:hover, .ticket-sheet .ts-controls .change-status:hover { border-color: var(--border-strong); }
-.details-intro .status-pill .select-trigger:active, .ticket-sheet .ts-controls .change-status:active { background: var(--surface-2); }
-.details-intro .status-pill .select-trigger:focus-visible, .ticket-sheet .ts-controls .change-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.details-intro :is(.status-pill .select-trigger, .model-row):hover, .ticket-sheet .ts-controls .change-status:hover { border-color: var(--border-strong); }
+.details-intro :is(.status-pill .select-trigger, .model-row):active, .ticket-sheet .ts-controls .change-status:active { background: var(--surface-2); }
+.details-intro :is(.status-pill .select-trigger, .model-row):focus-visible, .ticket-sheet .ts-controls .change-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The ticket's model: a row above Change status here, on the teammate's line in the phone's sheet (.ts-who-top). */
+.details-intro .model-row { gap: 0 var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-3); }
+.model-row .ts-row-value { max-width: 100%; margin-left: auto; font-weight: 400; }
+.model-link .ts-row-value svg { flex: none; }
+.model-used { display: block; }
+.details-intro .model-used { margin: 0 var(--sp-1) var(--sp-3); }
 .details-intro .title-input { min-width: 0; width: calc(100% + var(--sp-2h)); field-sizing: content; resize: none; overflow-wrap: anywhere; }
 .details-upper:has(.desc-edit), .details-desc:has(.desc-edit) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .details-pinned, .ticket-status { display: flex; flex-direction: column; padding: var(--sp-5); gap: var(--sp-3); }
 .ticket-status:empty, .ticket-footer:not(:has(.ts-row, .action-stack > *)) { display: none; }
 .details-group { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3h); border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-md); overflow-wrap: anywhere; }
-.details-group:empty { display: none; }
+.details-group:empty, .sec-h:has(+ .details-group:empty) { display: none; }
 .details-desc > .brief-tabs { justify-content: flex-start; gap: var(--sp-3); margin: 0 var(--sp-5) var(--sp-3); border-bottom: 1px solid var(--border); }
 .details-desc > .brief-tabs [aria-pressed] { font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; background: transparent; border: 0; border-bottom: 2px solid transparent; min-height: var(--tap); padding: 0 var(--sp-2); }
 .details-desc > .brief-tabs [aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
@@ -5596,7 +5602,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ticket-sheet .ts-body .ts-details:has(.editing) { display: flex; flex: 1; min-height: 0; margin-bottom: 0; }
   .ts-controls { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
   .ts-controls .ts-row { min-width: 0; width: auto; border: 0; padding: 0; gap: var(--sp-2); overflow-wrap: anywhere; }
-  .ts-controls .ts-row:first-child { margin-right: auto; }
   .ts-controls .ts-row-value { max-width: none; }
   /* Tags under the teammate: 32px chips that wrap, each ×, ✓ and "+ tag" a 44px tall tap area. */
   .ts-tags .tag-editor { gap: var(--sp-3); }
@@ -6509,7 +6514,8 @@ label.bset-row.disabled { cursor: default; }
 .mini-link:hover:not(:disabled) { color: var(--text); }
 .field-row > .mini-link:first-of-type { margin-left: 0; }
 .part-of-row > .field-key { flex: none; white-space: nowrap; }
-.part-of-value { display: inline-flex; align-items: baseline; min-width: 0; max-width: 100%; }
+.part-of-value { display: inline-flex; flex-wrap: wrap; gap: 0 var(--sp-2); justify-content: flex-end; align-items: baseline; min-width: 0; max-width: 100%; }
+.part-of-value > .mini-link { flex: none; white-space: nowrap; }
 /* The board's suggestion: one quiet dashed chip `Suggested: X ▾` (FeatureChoice's .fc-chip look); a tap lists
    Add it / Pick another / Not related as plain rows in a small card. Right-aligned on desktop, stacked on phones. */
 .part-of-row:has(> .part-suggest) { align-items: flex-start; }
@@ -6530,6 +6536,7 @@ label.bset-row.disabled { cursor: default; }
   .fc.part-suggest { align-items: flex-start; }
   .part-suggest .fc-chip, .part-suggest .fc-row { min-height: 44px; }
   .part-suggest .fc-row { justify-content: center; }
+  .parent-option { min-height: var(--tap); }
 }
 .parent-picker { display: flex; flex-direction: column; gap: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); }
 .parent-picker input { width: 100%; box-sizing: border-box; }
@@ -7470,17 +7477,13 @@ button.composer-old:hover { color: var(--text); }
 .md .path-fold.open .path-fold-list { display: inline; }
 .md .path-fold.open .path-fold-btn { margin-right: var(--sp-2h); }
 @media (max-width: 720px) { .md .path-fold-btn { min-height: 36px; padding: 0 var(--sp-4); } }
-/* Phones' title sheet (TicketDrawer details in TicketSheet): the description first, then one "Status" row that folds the status blocks;
-   field rows stack the label above a full-width control. */
-.status-fold-sum { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; margin-left: auto; }
-.status-fold[aria-expanded="true"] .fold-chev.side { transform: rotate(90deg); }
+/* Phones' title sheet (TicketDrawer details in TicketSheet): the description first, then the AI's note and Done check as
+   plain lines when there is one; field rows stack the label above a full-width control. */
 @media (max-width: 720px) {
   .ticket-work-details summary, .ticket-copy-row .btn { min-height: var(--tap); }
   .ticket-work-details summary { line-height: var(--tap); padding: 0; }
   .panel-ticket .details-desc { flex: none; border-top: 0; }
   .panel-ticket .details-pinned { border-top: 1px solid var(--border); }
-  .panel-ticket .status-fold { width: 100%; min-height: 44px; margin: calc(-1 * var(--sp-2h)) 0; }
-  .panel-ticket .status-fold h4 { margin: 0; }
   /* Inline code and paths in the description: a bit smaller, broken anywhere, each wrapped line keeping its rounded box. */
   .panel-ticket .md :not(pre) > code { font-size: var(--fs-xs); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .panel-ticket .field-row { flex-direction: column; align-items: stretch; gap: var(--sp-2); }
@@ -7646,7 +7649,15 @@ button.composer-old:hover { color: var(--text); }
 .ts-title:active { background: var(--surface-2); }
 .ts-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The teammate, and under it what it does now. */
-.ts-who-text { display: flex; flex-direction: column; min-width: 0; }
+.ts-who-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+/* The name, and at the right the model it runs on; a long name takes its own line. The button's tap area is 44px high:
+   the room above it is the title's margin, below it what the teammate does (plain text). */
+.ts-who-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--sp-4); }
+.ts-who-top b { min-width: 0; overflow-wrap: anywhere; }
+.ts-who-top .model-link { position: relative; flex: none; max-width: 100%; min-height: 0; margin-left: auto; color: var(--muted); border-radius: var(--r-sm); -webkit-tap-highlight-color: transparent; }
+.ts-who-top .model-link::after { content: ""; position: absolute; inset: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3)) auto; height: var(--tap); }
+.ts-who-top .model-link:active { background: var(--surface-2); }
+.ts-who-top .model-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ts-doing { color: var(--muted); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .ts-doing .ts-live { color: var(--info); }
 .ts-rows summary { cursor: pointer; border-top: 1px solid var(--border); padding-block: var(--sp-3); min-height: var(--tap); font-size: var(--fs-md); }
@@ -7831,8 +7842,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* B11: section headings are h3 around their fold button, in the same small look as before. */
 .sec-h { margin: 0; font-size: inherit; font-weight: 600; }
 .details-desc .sec-h, .details-desc .fold-title { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-.status-fold-h { width: 100%; }
-.status-fold-h .fold-title { font-weight: 600; }
 /* B14: step dots are 24px buttons with an 8px dot inside; the current one is wider. */
 .qstep { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: var(--r-sm); background: none; }
 .qstep.on { width: 24px; background: none; border-radius: var(--r-sm); }

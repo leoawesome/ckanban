@@ -21,16 +21,19 @@ interface Extras {
   /** The plan used, "6% of 5-hour · 1.2% of week", or null before the plan numbers are known. */
   cost: string | null;
   onCost: () => void;
-  /** Missing: the ticket's AI has no Context panel (the row is left out). */
+  /** Missing: the ticket's AI has no Context panel, or the ticket had no chat yet (the row is left out). */
   onContext?: () => void;
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, doing, editing, face, tags, menu, footer, pin }: {
+  teammate, model, modelUsed, doing, editing, face, tags, menu, footer, pin }: {
   /** The ticket's tag editor, under the teammate line. */
   tags?: ReactNode;
   pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
+  /** The model button at the right of the teammate's name, and the "Last run used …" line under what it does now. */
+  model?: ReactNode;
+  modelUsed?: ReactNode;
   /** What the teammate does now, under its name: "Working for 3m: editing Chat.tsx", "Idle". */
   doing: ReactNode;
   editing: boolean;
@@ -117,7 +120,11 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
         </>}
         {!editing && !renaming && <>
           <div className="ts-controls">
-            <div className="ts-row static ts-who">{face}<span className="ts-who-text"><b>{teammate}</b><span className="ts-doing">{doing}</span></span></div>
+            <div className="ts-row static ts-who">{face}<span className="ts-who-text">
+              <span className="ts-who-top"><b>{teammate}</b>{model}</span>
+              <span className="ts-doing">{doing}</span>
+              {modelUsed}
+            </span></div>
             {tags && <div className="ts-tags">{tags}</div>}
             <button aria-label={`Change status: ${column}`} ref={moveButton} type="button" className="ts-row change-status" aria-expanded={moving} onClick={() => setMoving(!moving)}>
               <span>Change status</span><span className="ts-row-value">{column} <ChevronDownIcon size={12} /></span>
@@ -164,6 +171,8 @@ export function TicketExtras({ slug, ticketId, cost, onCost, onContext, onClose 
     return () => { live = false; };
   }, [slug, ticketId, hasContext]);
   const go = (fn: () => void) => () => { onClose?.(); fn(); };
+  // Nothing to say (no chat yet): the box and its heading go too (styles.css, .details-group:empty).
+  if (!cost && !onContext && !alert) return null;
   const memory = ctx?.result ? chipText(ctx) : null;
   return (
     <div className="ts-rows">

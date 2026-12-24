@@ -230,12 +230,12 @@ export function StatusBlock({ slug, ticket, tickets, status, plan, onChanged, on
     });
   }
   if (f.paused?.length) rows.push({ label: "Paused", body: <PausedSteps slug={slug} paused={f.paused} onChanged={onChanged} onOpenTicket={onOpenTicket} /> });
-  // Each sub-feature in one line: its own state and its status's next step (its tasks are its own).
+  // Each sub-feature in one line: its own state (a stopped one says so, once its ticket is loaded) and its status's next step (its tasks are its own).
   if (f.subFeatures?.length) {
     rows.push({
       label: "Sub-features", body: <div className="ws-lines">
         {f.subFeatures.map((s) => (
-          <span key={s.id}>{link(s.id, s.title)} · {s.state in STATE_WORDS ? shownState(s.state as FamilyState) : s.state}{s.headline ? ` · ${s.headline}` : ""}</span>
+          <span key={s.id}>{link(s.id, s.title)} · {s.state in STATE_WORDS ? shownState(s.state as FamilyState, tickets.find((t) => t.id === s.id)) : s.state}{s.headline ? ` · ${s.headline}` : ""}</span>
         ))}
       </div>,
     });

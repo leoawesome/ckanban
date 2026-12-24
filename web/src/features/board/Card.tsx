@@ -348,9 +348,15 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {facts.map((f, i) => <Fragment key={f.key}>{i > 0 && <span className="card-facts-sep" aria-hidden> · </span>}{f.node}</Fragment>)}
     </span>
   );
+  // A stuck plan: the card's line says so and why, so the chip is left out. The chip stays where no line does: a row,
+  // another wait first (a question), its own run or a task at work.
+  const planStuck = ticket.plan?.state === "stuck";
+  const stuckWhy = planStuck ? ticket.plan!.reason ? `Stuck: ${ticket.plan!.reason}` : "Plan stuck" : null;
+  const stuckLine = !row && (att ? att.label === "Plan stuck" : !working) ? stuckWhy : null;
+  const saysStuck = !!stuckLine || (underWay && !att && !!fc?.line?.text.startsWith("Stuck: "));
   // A main ticket's plan runs in the background: its card shows In progress instead, unless it stopped.
-  const planPill = ticket.plan && ticket.plan.state !== "done" && !(ticket.main && (ticket.plan.state === "running" || ticket.plan.state === "finishing")) && (
-    <span className={`badge plan ${ticket.plan.state}`} title="This ticket's plan runs its tasks">
+  const planPill = ticket.plan && ticket.plan.state !== "done" && !(planStuck && saysStuck) && !(ticket.main && (ticket.plan.state === "running" || ticket.plan.state === "finishing")) && (
+    <span className={`badge plan ${ticket.plan.state}`} title={stuckWhy ?? "This ticket's plan runs its tasks"}>
       Plan {ticket.plan.state === "finishing" ? "final check" : ticket.plan.state}
     </span>
   );
@@ -409,7 +415,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     </div>
   ) : null;
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
-  const attWhy = att?.kind === "limit" ? limitLabel(ticket) : att?.label;
+  const attWhy = att && stuckLine ? stuckLine : att?.kind === "limit" ? limitLabel(ticket) : att?.label;
   // The board already gets the open form in its session summary. A child's wait is a different conversation.
   const session: typeof ticket.session & { openForm?: { question: string }[] } | null | undefined = ticket.session;
   const question = att?.kind === "questions" && !att.step ? session?.openForm?.[0]?.question : undefined;
@@ -475,6 +481,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         <div className="card-last card-message" title={message} id={a11yId && `${a11yId}-line`}>{message}</div>
       ) : failed ? (
         <div className="card-note" title={failed} id={a11yId && `${a11yId}-line`}>{failed}</div>
+      ) : stuckLine ? (
+        <div className="card-note" title={stuckLine} id={a11yId && `${a11yId}-line`}>{stuckLine}</div>
       ) : needsDetail ? (
         <div className="card-note" id={a11yId && `${a11yId}-line`}>{question || attWhy || desk.note}</div>
       ) : tryIt && (!att || att.kind === "review") ? (
