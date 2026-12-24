@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { gapOf, jumpAfterScroll, NEAR_BOTTOM, onContentChange, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
+import { endTop, FORM_GAP, gapOf, jumpAfterScroll, NEAR_BOTTOM, onContentChange, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
 
 test("gapOf: distance from the bottom of the view to the bottom of the content, never negative", () => {
   expect(gapOf({ scrollHeight: 1000, scrollTop: 600, clientHeight: 400 })).toBe(0);
@@ -55,4 +55,14 @@ test("jumpAfterScroll: scrolling up drops the New word, the arrow stays", () => 
 
 test("onContentChange: the user's own click opening something near the bottom doesn't scroll it away", () => {
   expect(onContentChange({ before: 0, after: 500, stuck: true, pressing: false, userCaused: true })).toBe("none");
+});
+
+test("endTop: the bottom, but a form taller than the view shows from its top, and reading on in it isn't undone", () => {
+  const view = { scrollHeight: 2000, clientHeight: 400 };
+  expect(endTop({ ...view, scrollTop: 900 }, null)).toBe(1600);
+  // It fits: its top is below where the bottom puts the view.
+  expect(endTop({ ...view, scrollTop: 900 }, 800)).toBe(1600);
+  // It starts at 1200 and ends at 2000: 800 high.
+  expect(endTop({ ...view, scrollTop: 900 }, 300)).toBe(1200 - FORM_GAP);
+  expect(endTop({ ...view, scrollTop: 1350 }, -150)).toBe(1350);
 });

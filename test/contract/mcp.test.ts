@@ -467,7 +467,7 @@ describe("family group", () => {
 
 describe("forms group", () => {
   test("card tools validate and answer with the card text", async () => {
-    const SHOWN = "Shown to the user as a card. End your turn and wait for their reply.";
+    const SHOWN = "Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.";
     expect((await user.call("propose_ticket", { title: "Better title", description: "Better words" })).text).toBe(SHOWN);
     expect((await user.call("propose_ticket", { title: "", description: "x" })).text).toBe("title is required. Fix it and call propose_ticket again.");
     expect((await user.call("propose_branch", {})).text).toBe(SHOWN);
@@ -481,7 +481,7 @@ describe("forms group", () => {
     expect((await user.call("propose_teammate", { name: "checker", prompt: "Check it.", why: "needed" })).text).toBe(SHOWN);
 
     const q = { questions: [{ question: "A or B?", options: [{ label: "A", recommended: true }, { label: "B" }] }] };
-    expect((await run.call("ask_questions", q)).text).toBe("Shown to the user as a form. End your turn and wait for their reply.");
+    expect((await run.call("ask_questions", q)).text).toBe("Shown to the user as a form. It shows under your reply. End your turn and wait for their reply.");
     expect((await run.call("ask_questions", { questions: [] })).text).toBe("questions must be a non-empty list. Fix it and call ask_questions again.");
     const keys = await user.call("ask_keys", { keys: [{ name: "SENTRY_TOKEN" }], reason: "r" });
     expect(keys.text).toStartWith("ask_keys works only in a board ticket's chat");
@@ -495,7 +495,7 @@ describe("forms group", () => {
     const r = await ask([png]);
     expect(r.isError).toBe(false);
     const [shown, line] = r.text.split("\n");
-    expect(shown).toBe("Shown to the user as a form. End your turn and wait for their reply.");
+    expect(shown).toBe("Shown to the user as a form. It shows under your reply. End your turn and wait for their reply.");
     const name = line.match(/^Photo saved: (.+) -> \/api\/attachments\/([0-9a-f]{32}\.png)$/)!;
     expect(name[1]).toBe(png);
     expect((await d.api("GET", `/api/attachments/${name[2]}/info`)).data).toEqual({ size: bytes.length });
@@ -553,7 +553,7 @@ describe("connections group", () => {
     expect(trial.text).toContain("- [a1] First item");
 
     const card = await user.call("propose_automation", { name: "Inbox", summary: "Checks the inbox", script: "echo" });
-    expect(card.text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
+    expect(card.text).toBe("Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.");
   });
 });
 
@@ -668,8 +668,8 @@ describe("huddles group", () => {
     for (const trigger of ["asked", "important", "security", "data", "payments"]) {
       expect((await run.call("start_huddle", { trigger, reason: "r" })).text).toStartWith("trigger can only be user (or left out)");
     }
-    expect((await user.call("propose_huddle", { template: "auto-review" })).text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
-    expect((await user.call("propose_squad", { name: "pair", roster: [{ preset: "reviewer" }], why: "w" })).text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
+    expect((await user.call("propose_huddle", { template: "auto-review" })).text).toBe("Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.");
+    expect((await user.call("propose_squad", { name: "pair", roster: [{ preset: "reviewer" }], why: "w" })).text).toBe("Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.");
   });
 });
 

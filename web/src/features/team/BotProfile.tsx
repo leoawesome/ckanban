@@ -117,8 +117,8 @@ export function BotEditor({
             <AccessList value={preview.to} />
             <p>
               After an Agent change, {label} starts fresh with a short handover from this board. Its home chat and instructions stay
-              with {label}. New work and schedules following this teammate use the new Agent across boards. Active work and other
-              chats keep theirs.
+              with {label}. New work, schedules following this teammate and its jobs (such as watching alerts) use the new Agent
+              across boards. Active work and other chats keep theirs.
             </p>
             <button className="btn" onClick={() => setPreview(undefined)}>
               Back to settings

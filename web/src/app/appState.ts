@@ -26,13 +26,21 @@ export const FILTERS = [
 ] as const;
 export type FilterId = (typeof FILTERS)[number]["id"];
 
-export const DISMISSED = "ckanban.dismissedBanners";
+const DISMISSED = "ckanban.dismissedBanners";
+/** The line about git and gh (App.tsx) stays closed for good on this device; other banners until the tab closes. */
+const FOR_GOOD = "path:";
 export function readDismissed(): Set<string> {
-  try {
-    return new Set(JSON.parse(sessionStorage.getItem(DISMISSED) ?? "[]"));
-  } catch {
-    return new Set();
-  }
+  const read = (where: () => Storage): string[] => {
+    try { return JSON.parse(where().getItem(DISMISSED) ?? "[]"); } catch { return []; }
+  };
+  return new Set([...read(() => localStorage), ...read(() => sessionStorage)]);
+}
+export function saveDismissed(all: Set<string>) {
+  const save = (where: () => Storage, good: boolean) => {
+    try { where().setItem(DISMISSED, JSON.stringify([...all].filter((k) => k.startsWith(FOR_GOOD) === good))); } catch { /* storage unavailable */ }
+  };
+  save(() => localStorage, true);
+  save(() => sessionStorage, false);
 }
 
 export const tildePath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");

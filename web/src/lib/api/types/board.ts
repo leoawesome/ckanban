@@ -201,9 +201,8 @@ export interface TicketRow {
   tracking?: true;
   /** A main ticket whose tasks work (columns.ts familyBusy), so its card can sit in In Progress. */
   familyWorks?: true;
-  /** A hidden tool ticket: its main ticket, whose card the bar shows instead ("via" this one). */
+  /** A hidden tool ticket: its main ticket, over which the bar opens it. */
   mainTicket?: { id: string; title: string } | null;
-  via?: string;
 }
 
 /** Some of a board's tickets and how many cards the Done column has in all. */

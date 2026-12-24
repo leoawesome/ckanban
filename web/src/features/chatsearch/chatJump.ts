@@ -1,4 +1,5 @@
-// A jump to one message of a ticket's chat, asked for by ⌘K's "In chats" group (CommandBar.tsx).
+// A jump to one message of a ticket's chat, asked for by ⌘K's "In chats" group (CommandBar.tsx). Without a message it
+// only opens a task found by its title, in the same place.
 //
 // The jump outlives the click: the ticket panel may still be opening (or another board loading). The panel switches to
 // its Chat tab, the chat loads older pages until the message is there, then scrolls to it and rings it (Chat.tsx). A
@@ -12,7 +13,8 @@ export interface ChatJump {
   ticket: string;
   /** Where it opens: the ticket itself, or the main ticket whose chat shows the task. */
   openIn: string;
-  uuid: string;
+  /** The message; null: open the task and stay at its chat's end. */
+  uuid: string | null;
   query: string;
   /** Moves on with every request, so asking for the same message again jumps again. */
   n: number;

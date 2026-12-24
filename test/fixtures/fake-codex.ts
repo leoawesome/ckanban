@@ -16,9 +16,11 @@
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), JOB (a shell in a session of its own starts a background `bun` job and exits, as
-// `server &` does, and a shared `sccache` ({sharedPid}), then waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
+// `server &` does, and a shared `sccache` ({sharedPid}), then waits to be interrupted), RESULT-DONE (the answer ends with a done result line), LONG-REPLY (an answer long enough for Say it simpler), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
 // with modelNotFound / usageLimitExceeded; LIMIT first reports the 5 hour window full, resetting in 2 hours from now,
 // LIMIT-QUIET sends no plan report at all). The final answer is "Done: <message>" plus "+ <steer>" per steer.
+// The board's locked job call (thread/start with isolatedDynamicTools) answers "In plain words: it is done.", or {}
+// when it asks for JSON.
 // Thread ids are UUIDv7, as Codex's, and each thread keeps a small rollout file (its messages, each with its turn's
 // id) under <CODEX_HOME or HOME/.codex>/sessions/YYYY/MM/DD, so the board can find and read its chat. thread/fork
 // writes the copy's rollout as Codex does: a first line whose `history_base` names the thread and how many bytes of
@@ -164,6 +166,7 @@ async function runTurn(text: string) {
   if (text.includes("SLOW")) await sleep(1500);
   if (t.interrupted) return;
   let words = `Done: ${text.slice(0, 60)}${t.steers.map((s) => ` + ${s}`).join("")}`;
+  if (text.includes("LONG-REPLY")) words += `\n${"a lot of words ".repeat(20)}`;
   if (text.includes("RESULT-DONE")) words += '\nCKANBAN_RESULT: {"status":"done","prUrl":null,"summary":"fake codex done"}';
   const fin = item("agentMessage", { text: words, phase: "final_answer" });
   note("item/started", { item: { ...fin, text: "" } });
@@ -174,6 +177,8 @@ async function runTurn(text: string) {
   turn = null;
 }
 
+/// The board's locked job call this process serves, if it does (its thread/start).
+let locked: any = null;
 function threadReply(id: string, params: any) {
   threadId = id;
   if (params?.model) model = params.model;
@@ -217,6 +222,12 @@ rl.on("line", (line) => {
         nextCursor: null,
       });
     case "thread/start":
+      if (m.params?.isolatedDynamicTools) {
+        // The board's locked job call (`routines::codex_job`): a temporary thread without tools of its own.
+        locked = m.params;
+        threadId = uuid7();
+        return reply({ isolatedDynamicTools: true, thread: { id: threadId, ephemeral: true, model: m.params.model, environments: [] } });
+      }
       reply(threadReply(uuid7(), m.params));
       record(threadId, { type: "session_meta", payload: { id: threadId, cwd: m.params?.cwd ?? process.cwd(), originator: "ckanban" } });
       return note("thread/started", { thread: { id: threadId } });
@@ -228,6 +239,12 @@ rl.on("line", (line) => {
       }
       return reply(threadReply(m.params.threadId, m.params));
     case "turn/start": {
+      if (locked) {
+        reply({});
+        const text = String(locked.developerInstructions).startsWith("Return only one JSON value") ? "{}" : "In plain words: it is done.";
+        note("item/completed", { threadId, item: { type: "agentMessage", id: uuid(), text } });
+        return note("turn/completed", { threadId, turn: { id: uuid(), status: "completed" } });
+      }
       if (turn) return fail("a turn is already running");
       const text = (m.params.input ?? []).map((i: any) => i.text).join("");
       turn = { id: uuid(), steers: [], interrupted: false };

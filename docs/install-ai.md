@@ -8,12 +8,12 @@ Supported: **macOS** (Apple Silicon or Intel) and **Linux** (x64 or arm64). If `
 
 ```bash
 uname -s && uname -m
-command -v claude codex gemini grok   # any one of them is enough
+for c in claude codex agy grok; do command -v $c; done   # any one of them is enough; agy is Gemini
 git --version   # Mac: xcode-select -p must also succeed, else /usr/bin/git is only a placeholder
 command -v gh && gh auth status
 ```
 
-- None of `claude`, `codex`, `gemini` and `grok` found → tell the user to install and sign in to one they already pay for, for example Claude Code (https://claude.com/claude-code), then continue. One AI is enough; the board can't run tickets without any.
+- None of `claude`, `codex`, `agy` (Gemini) and `grok` found → tell the user to install and sign in to one they already pay for, for example Claude Code (https://claude.com/claude-code), then continue. One AI is enough; the board can't run tickets without any.
 - `git` missing → optional. Without it, tickets edit the folder directly. If the user wants version history (each ticket works in its own copy of the folder), suggest `xcode-select --install` on a Mac (they accept the dialog themselves), or their package manager on Linux (for example `sudo apt install git`, which the user runs).
 - `gh` missing or not logged in → optional. Without it the board cannot open pull requests. Suggest `brew install gh && gh auth login` on a Mac, or https://cli.github.com on Linux (interactive; the user must run the login themselves).
 
@@ -44,13 +44,14 @@ If you appended to `~/.zshrc` (or `~/.bashrc`), tell the user to open a new term
 ```bash
 ~/.local/bin/ckanban --version
 curl -s http://localhost:7777/api/health
+curl -s http://localhost:7777/api/providers   # each AI with "installed" and "signedIn"
 launchctl print gui/$(id -u)/io.ckanban.daemon | grep -E "state|pid"   # Mac
 systemctl --user status ckanban --no-pager | head -3                    # Linux
 ```
 
-Expected: a version number, JSON like `{"claude":true,"git":true,"gh":true,"pty":true}`, and `state = running` (Mac) or `active (running)` (Linux). On Linux, if the user wants the board to keep running after they log out, suggest `loginctl enable-linger`. Only `"claude"` must be true; `git` and `gh` are optional, and `"pty":false` only means the built-in terminal is off.
+Expected: a version number, JSON like `{"claude":true,"git":true,"gh":true,"pty":true}`, and `state = running` (Mac) or `active (running)` (Linux). On Linux, if the user wants the board to keep running after they log out, suggest `loginctl enable-linger`. In that JSON nothing has to be true for the board to work: `"claude"` only says whether Claude Code was found (`false` is fine for a user with another AI), `git` and `gh` are optional, and `"pty":false` only means the built-in terminal is off. What counts is `/api/providers`: at least one of `claude`, `codex`, `gemini` and `grok` must have `"installed":true`, and `"signedIn"` not `false` (`null` means the board can't tell yet).
 
-- Health shows `"claude":false` → the service cannot find the `claude` binary on its PATH. Make sure `claude` works in the user's shell, then re-run `~/.local/bin/ckanban install` from that shell (it records the current PATH).
+- The AI the user has shows `"installed":false` → the service cannot find its program (`claude`, `codex`, `agy` or `grok`) on its PATH. Make sure the program works in the user's shell, then re-run `~/.local/bin/ckanban install` from that shell (it records the current PATH). `"signedIn":false` → the user signs in to that AI themselves.
 - `curl` fails to connect → check `~/.claude-kanban/daemon.log`. If port 7777 is in use by something else, tell the user. To use another port, set `"port": 7790` (for example) in `~/.claude-kanban/config.json`, run `ckanban restart`, and open that port instead.
 
 ## 5. Hand over to the user

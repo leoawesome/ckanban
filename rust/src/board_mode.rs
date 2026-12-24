@@ -2234,6 +2234,12 @@ impl BoardMode {
                 core.send(m, out, None).await;
             });
         }));
+        let (team, catalog) = (self.team.clone(), self.catalog.clone());
+        claude.set_needed(Arc::new(move || {
+            let list = catalog.kept();
+            // Asked only when there is something to tell.
+            crate::outside::claude_signin::needed(list.as_ref().map(|l| l.as_slice()), || team.claude_in_use())
+        }));
         claude.start();
         let mut rx = self.core.bus.subscribe();
         tokio::spawn(async move {

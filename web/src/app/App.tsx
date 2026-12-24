@@ -79,6 +79,7 @@ import { NewTicketDialog } from "../features/board/NewTicketDialog";
 import { AlreadyMade } from "../features/board/unsentTicket";
 import { useUnsentTicket } from "../features/board/useUnsentTicket";
 import { useShareIn } from "../features/board/useShareIn";
+import { keptDraft } from "../features/board/shareIn";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
 import { SchedulesPage } from "../features/schedules/SchedulesPage";
@@ -118,7 +119,7 @@ import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, noticeDue, setHelpe
 import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
-import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, quiet, readLast, checkinOffer } from "./appState";
+import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, readDismissed, saveDismissed, quiet, readLast, checkinOffer } from "./appState";
 import { focusedCardId, parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
@@ -847,9 +848,7 @@ export function App() {
 
   const dismiss = (key: string) => setDismissed((d) => {
     const next = new Set(d).add(key);
-    try {
-      sessionStorage.setItem(DISMISSED, JSON.stringify([...next]));
-    } catch {}
+    saveDismissed(next);
     return next;
   });
 
@@ -1159,7 +1158,16 @@ export function App() {
   const mcpAttention = mcp?.servers.filter((s) => s.attention).length ?? 0;
   const scheduleFails = schedules?.failures ?? 0;
   // A missing Claude Code has its own red strip (ClaudeSignInStrip: checked every 10 minutes, How to fix), not this banner.
-  const missing = health ? (["git", "gh"] as const).filter((k) => !health[k]) : [];
+  // gh is only of use for a folder with an online copy, so the board asks about the folder only where gh is missing.
+  const askRepo = health?.git && !health.gh && profile?.path || null;
+  const [online, setOnline] = useState<string | null>(null);
+  useEffect(() => {
+    if (!askRepo) return;
+    let live = true;
+    api.versionHistory(askRepo).then((v) => { if (live) setOnline(v.repo === "remote" ? askRepo : null); }, () => {});
+    return () => { live = false; };
+  }, [askRepo]);
+  const missing = !health || !profile ? null : !health.git ? "git" : askRepo && online === askRepo ? "gh" : null;
   // Every active ticket run (chat replies and Planning too); slots: the working runs, as the server counts them.
   const running = useMemo(() => runCounts(tickets, huddles), [tickets, huddles]);
   // A huddle that has sat finished-looking for hours asks "Finished?" and stops counting as live.
@@ -1181,7 +1189,7 @@ export function App() {
 
   const updateKey = `update:${version?.latest}`;
   const pill = !boardDown && !phone && version?.install.state !== "installed" && restartPill(restart);
-  const pathKey = `path:${missing.join(",")}`;
+  const pathKey = `path:${missing}`;
   const folderKey = `folder:${profile?.slug}`;
   const toggleFilter = (id: FilterId) => setFilters((f) => {
     const next = new Set(f);
@@ -1239,7 +1247,9 @@ export function App() {
   };
 
   // The one-time notice about alerts waits for this board's first ticket that finished or needs the user (noticeDue).
-  const noticeShown = !!helper.status?.notice && ticketsLoaded && noticeDue(tickets, doneUnseen);
+  // Never beside this device's own question about alerts (PushPrompt): after its answer.
+  const [asksAlerts, setAsksAlerts] = useState(true);
+  const noticeShown = !asksAlerts && !!helper.status?.notice && ticketsLoaded && noticeDue(tickets, doneUnseen);
   // The helper's part of the Inbox (helper.ts): its status line, Should have pinged me.
   const inboxHelper: InboxHelper | undefined = helper.status ? {
     status: helper.status,
@@ -1517,20 +1527,19 @@ export function App() {
       <BoardDownStrip state={downState} />
       <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
-      <PushPrompt profile={slug} />
+      <PushPrompt profile={slug} onAsking={setAsksAlerts} />
       <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} phone={phone} hidden={boardDown} />
-      {missing.length > 0 && !dismissed.has(pathKey) && (
-        <div className="banner info" role="status">
+      {missing && !dismissed.has(pathKey) && (
+        <div className="banner info tools-banner" role="status">
           <span>
-            {missing.includes("git") && <><b>git</b> isn't installed: tickets still run, editing the board folder directly instead of a copy per ticket. </>}
-            {missing.includes("gh") && (
+            {missing === "git" ? "Tickets change the files in your folder directly." : (
               <>
                 <b>gh</b> (GitHub CLI) is optional: tickets run without it; it is only needed to open and track pull requests.
-                {" "}To add it: {hostKind() === "mac" ? <code>brew install gh</code> : "install it from the link"}, then <code>gh auth login</code> (<a href="https://cli.github.com" target="_blank" rel="noreferrer">cli.github.com</a>).
+                {!phone && <>{" "}To add it: {hostKind() === "mac" ? <code>brew install gh</code> : "install it from the link"}, then <code>gh auth login</code> (<a href="https://cli.github.com" target="_blank" rel="noreferrer">cli.github.com</a>).</>}
               </>
             )}
           </span>
-          <button className="icon-btn" aria-label="Dismiss" title="Hide until next time" onClick={() => dismiss(pathKey)}><CloseIcon size={12} /></button>
+          <button className="icon-btn" aria-label="Dismiss" title="Don't show this again" onClick={() => dismiss(pathKey)}><CloseIcon size={12} /></button>
         </div>
       )}
       {profile && profile.pathExists === false && !dismissed.has(folderKey) && (
@@ -1763,8 +1772,9 @@ export function App() {
         <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} inbox={inbox} needYou={perBoard} actions={commandActions}
           initial={typeof commandBar === "string" ? commandBar : ""}
           onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
-          onOpenTicket={(board, id) => {
+          onOpenTicket={(board, id, task) => {
             if (board !== slug && !switchBoard(board)) return;
+            if (task) requestChatJump({ board, ticket: task, openIn: id, uuid: null, query: "" });
             openTicket(id, board);
           }}
           onOpenChat={(hit, query) => {
@@ -1855,6 +1865,14 @@ export function App() {
         <NewTicketDialog reopened={!share.form && unsent.found?.unsent.profile === profile.slug ? unsent.found : undefined} initial={share.form ?? (botDraft?.profile === profile.slug ? botDraft : undefined)} shared={share.form?.shared} key={"new-ticket:" + profile.slug}
           slug={profile.slug}
           profile={profile}
+          boards={profiles ?? []}
+          onBoard={(to, form) => {
+            const name = profiles?.find((p) => p.slug === to)?.name;
+            // The form would take the place of the words kept there.
+            if (keptDraft(to)) return toast(`${name ?? to} has an unsaved ticket. This one stays here: save it for later, then move it.`, { tone: "error" });
+            if (!name || !switchBoard(to)) return toast(`Couldn't switch to ${name ?? to}. This ticket is still on ${profile.name}.`, { tone: "error" });
+            share.carry(form);
+          }}
           mates={mates}
           onAddMate={() => setAddMate(true)}
           onSetup={openSetup}

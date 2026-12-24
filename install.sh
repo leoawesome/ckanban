@@ -61,7 +61,9 @@ trap - EXIT
 echo "✓ Installed $BIN_DIR/ckanban ($("$BIN_DIR/ckanban" --version))"
 
 missing=0
-command -v claude >/dev/null 2>&1 || { warn "Claude Code not found. Install it and sign in: https://claude.com/claude-code"; missing=1; }
+# One AI is enough. Gemini's command is `agy`.
+command -v claude >/dev/null 2>&1 || command -v codex >/dev/null 2>&1 || command -v agy >/dev/null 2>&1 || command -v grok >/dev/null 2>&1 ||
+  { warn "No AI found. Install one of these and sign in: Claude Code (https://claude.com/claude-code), Codex (https://developers.openai.com/codex/cli), Gemini (https://antigravity.google) or Grok (https://x.ai/cli)"; missing=1; }
 if [ "$OS" = "darwin" ]; then
   # A new Mac has a /usr/bin/git placeholder that only works once Apple's developer tools are installed.
   if ! command -v git >/dev/null 2>&1 || { [ "$(command -v git)" = "/usr/bin/git" ] && ! xcode-select -p >/dev/null 2>&1; }; then
@@ -167,4 +169,4 @@ else
   bold "Done. Board: $BOARD"
 fi
 echo "Update later with: $CKANBAN update"
-[ "$missing" = 0 ] || [ -n "${CKANBAN_NO_DAEMON:-}" ] || warn "Install Claude Code (above), then run: $CKANBAN restart"
+[ "$missing" = 0 ] || [ -n "${CKANBAN_NO_DAEMON:-}" ] || warn "Install one of the AIs above and sign in, then run: $CKANBAN restart"

@@ -11,6 +11,7 @@ use super::gallery;
 use super::jsv::Obj;
 use super::presets;
 use super::store::{Fail, Team};
+use super::who::Who;
 use crate::provider::choice::{self, AiInfo};
 use crate::provider::{CLAUDE, provider_name};
 
@@ -83,7 +84,33 @@ fn one(p: &Obj, ais: &[AiInfo], faces: &Map<String, Value>, work: &Work, default
     })
 }
 
+/// `needs_first` with personal teammates: nobody was ever made, hidden ones count.
+fn personal_needs_first(who: &Who) -> bool {
+    who.core_revision == 1 && who.rows.is_empty() && !who.archive.iter().any(|r| r.contains_key("botId"))
+}
+
 impl Team {
+    /// Whether any board works on Claude (`uses_claude`). Blocking: a few small files per board.
+    pub fn claude_in_use(&self) -> bool {
+        self.boards().iter().any(|b| self.uses_claude(b))
+    }
+
+    /// Whether board `slug` works on Claude: a teammate runs on it, or the board has no default one and follows its
+    /// settings. The page's sign-in strip asks the same (`App.tsx`, `ClaudeSignInStrip`), but only of the teammates it
+    /// lists; here a hidden one counts too, as its schedules and jobs go on. A list that can't be read counts as Claude.
+    /// Blocking, as `ais`.
+    pub fn uses_claude(&self, slug: &str) -> bool {
+        let who = self.who(slug);
+        if who.bot_error.is_some() {
+            return true;
+        }
+        let ais = self.ais();
+        let no_default = who.starter().is_none() && (who.personal || who.default().is_none());
+        let hidden = who.archive.iter().filter(|r| r.contains_key("botId"));
+        who.rows.iter().chain(hidden).any(|r| super::jobs::ai_of_row(&runs_on(r, &ais)) == CLAUDE)
+            || (no_default && !(if who.personal { personal_needs_first(&who) } else { needs_first(&who) }) && self.profile_map(slug).and_then(|p| text(&p, "provider").and_then(choice::ai_id)).unwrap_or(CLAUDE) == CLAUDE)
+    }
+
     /// The list: the default teammate first, then by name. Empty (`default` null) before the first teammate exists.
     /// Blocking: a few small files.
     pub fn people(&self, slug: &str) -> Result<Value, Fail> {
@@ -136,7 +163,7 @@ impl Team {
                 _ => Value::Null,
             };
             return Ok(
-                json!({"defaultProblem":why,"default":default,"coreAgent":who.core_agent,"boardOverride":who.board_override,"coreRevision":who.core_revision,"needsFirst":who.core_revision==1 && !who.archive.iter().any(|r| r.contains_key("botId")) && list.is_empty(),"teammates":list,"legacyOwners":legacy}),
+                json!({"defaultProblem":why,"default":default,"coreAgent":who.core_agent,"boardOverride":who.board_override,"coreRevision":who.core_revision,"needsFirst":personal_needs_first(&who),"teammates":list,"legacyOwners":legacy}),
             );
         }
         Ok(json!({ "default": default, "needsFirst": who.starter().is_none() && needs_first(&who), "teammates": list,

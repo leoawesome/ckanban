@@ -20,7 +20,6 @@ const TEXT_PROPS = new Set(["label", "hint", "title"]);
  * no longer matches anything fails the test, so the list can't hide new leaks.
  */
 const ALLOWED: [string, string, string][] = [
-  ["app/App.tsx", "git", "names the missing program to install"],
   ["features/usage/PlanUsage.tsx", "5h", "the plan usage column label the user chose in the mockup; the meter's hover spells out the 5-hour window"],
   ["features/settings/CloudflareAccess.tsx", "Create Token", "names the button on Cloudflare's own key page"],
   ["features/files/ShareMenu.tsx", "Copy markdown", "names the copy format"],

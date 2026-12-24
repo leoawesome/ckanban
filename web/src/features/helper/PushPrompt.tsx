@@ -35,20 +35,28 @@ export function deviceNoun(): "phone" | "iPad" | "computer" {
  * to unblock), or impossible here (not https, no push, an iPhone Safari tab before Add to Home Screen). Not now / ×
  * hide it for 7 days on this device. Turn on asks the browser, then sends a test alert to this device only.
  */
-export function PushPrompt({ profile }: { profile: string | null }) {
+export function PushPrompt({ profile, onAsking }: {
+  profile: string | null;
+  /** Whether it asks, or may in a moment (it isn't known yet): the notice about alerts waits for the answer. */
+  onAsking?: (asking: boolean) => void;
+}) {
   const phone = usePhone();
-  const [show, setShow] = useState(false);
+  /** Null: not known yet. */
+  const [show, setShow] = useState<boolean | null>(null);
+  useEffect(() => onAsking?.(show !== false), [show]);
   const [busy, setBusy] = useState(false);
   // On phones the card sits just above the bottom tabs (PhoneNav), which stay usable.
   const [above, setAbove] = useState<number | null>(null);
 
   useEffect(() => {
-    if (pushSupport() !== "ok") return;
+    if (pushSupport() !== "ok") return setShow(false);
     let live = true;
+    const never = () => snoozed() || Notification.permission === "denied";
     const check = () => {
-      if (snoozed() || Notification.permission === "denied") { setShow(false); return; }
-      pushState().then((s) => { if (live) setShow(s.status === "off"); }).catch(() => {});
+      if (never()) { setShow(false); return; }
+      pushState().then((s) => { if (live) setShow(s.status === "off"); }).catch(() => { if (live) setShow((now) => now ?? false); });
     };
+    if (never()) setShow(false);
     const timer = setTimeout(check, SHOW_DELAY_MS);
     // Turned on (or off) in the Notifications settings: follow along.
     const onChanged = () => check();

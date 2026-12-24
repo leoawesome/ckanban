@@ -234,6 +234,8 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     handlers, pick, shoot, remove, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
     uploading: chat ? !!requests?.size || tokens.length > 0 : uploading,
     interrupted: !!warning,
+    /** The files `error` names as left out, for `pick`'s `left` in a form that takes this one's place. */
+    leftOut: () => (error ? failures.current.filter((f) => f.startsWith(NOT_ADDED)).map((f) => f.slice(NOT_ADDED.length)) : []),
     clearError: () => {
       if (warning) acknowledge(null);
       setError(null);

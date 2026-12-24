@@ -241,7 +241,7 @@
  },
  {
   "label": "run ask_questions",
-  "value": "{\"name\":\"ask_questions\",\"isError\":false,\"text\":\"Shown to the user as a form. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"ask_questions\",\"isError\":false,\"text\":\"Shown to the user as a form. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "run ask_questions",
@@ -269,11 +269,11 @@
  },
  {
   "label": "run propose_delete",
-  "value": "{\"name\":\"propose_delete\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"propose_delete\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "run propose_delete",
-  "value": "{\"name\":\"propose_delete\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply. Not on board par, shown as skipped: <ticket0>.\"}"
+  "value": "{\"name\":\"propose_delete\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply. Not on board par, shown as skipped: <ticket0>.\"}"
  },
  {
   "label": "run propose_delete",
@@ -425,7 +425,7 @@
  },
  {
   "label": "user propose_teammate",
-  "value": "{\"name\":\"propose_teammate\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"propose_teammate\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "user propose_teammate",
@@ -457,7 +457,7 @@
  },
  {
   "label": "user propose_huddle",
-  "value": "{\"name\":\"propose_huddle\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"propose_huddle\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "user propose_huddle",
@@ -545,7 +545,7 @@
  },
  {
   "label": "user propose_huddle",
-  "value": "{\"name\":\"propose_huddle\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"propose_huddle\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "user list_huddle_presets",
@@ -553,7 +553,7 @@
  },
  {
   "label": "user propose_squad",
-  "value": "{\"name\":\"propose_squad\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"propose_squad\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "user propose_helper_rule",
@@ -657,7 +657,7 @@
  },
  {
   "label": "user propose_automation",
-  "value": "{\"name\":\"propose_automation\",\"isError\":false,\"text\":\"Shown to the user as a card. End your turn and wait for their reply.\"}"
+  "value": "{\"name\":\"propose_automation\",\"isError\":false,\"text\":\"Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.\"}"
  },
  {
   "label": "run propose_automation",

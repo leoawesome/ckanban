@@ -1,7 +1,8 @@
 import type { SessionEntry } from "../../lib/api/types/chat";
 
-/** tools: a run of tool calls folded into one line; agents: a run of subagent rows. */
-export type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "tools"; items: SessionEntry[] } | { kind: "agents"; items: SessionEntry[] }
+/** tools: a run of tool calls folded into one line; agents: a run of subagent rows. card: only the cards of `e` (a form,
+ *  a ticket card...), drawn after the last reply of the turn (chatTimeline). */
+export type Block = { kind: "entry"; e: SessionEntry; index: number; card?: true } | { kind: "tools"; items: SessionEntry[] } | { kind: "agents"; items: SessionEntry[] }
   | { kind: "workflows"; items: SessionEntry[] };
 
 // How the chat groups messages into turns and where time dividers go (kept DOM-free so tests can import it).
@@ -189,16 +190,24 @@ export function stepsSummary(items: { text: string; error?: true }[], live: "ste
 
 /** Both chats lay out one loaded page. Each step group stays where it happened, between the replies of its turn
  * (steps with no message between them make one group); agent rows go to the end of their turn, before the turn's
- * last step group when nothing came after it (the live line while it works). */
+ * last step group when nothing came after it (the live line while it works). Cards (`card`) go after the agent rows, in
+ * the order they came: the chat follows its end, so a reply under a card pushes it out of view. They wait past a pause
+ * (a new face and name, the same speaker); only another speaker ends their turn. blank: a block that draws nothing, so
+ * the turn's face and name go to the next one. */
 export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string, isReply: (b: B) => boolean,
-  streaming: boolean, history?: (b: B) => boolean) {
-  const turns = layoutTurns(source.map(b => {
+  streaming: boolean, history?: (b: B) => boolean, blank?: (b: B) => boolean) {
+  const said = source.map(b => {
     const e = b.kind === "entry" ? b.e : b.items.at(-1)!;
     return { speaker: who(b), face: e.chatFace ?? null, history: history?.(b), at: e.at };
-  }));
+  });
+  const turns = layoutTurns(said);
+  const goesOn = (i: number) => i < said.length && said[i].speaker === said[i - 1].speaker && said[i].face === said[i - 1].face && said[i].history === said[i - 1].history;
   const blocks: B[] = [];
   const layout: TurnLayout[] = [];
   let deferredAt = source.length;
+  let cards: B[] = [];
+  // The time divider of a part that held only cards, which moved on.
+  let lost: string | null = null;
   for (let i = 0; i < source.length;) {
     const first = turns[i];
     const start = blocks.length;
@@ -215,6 +224,7 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
           blocks.push(steps);
         }
       } else if (b.kind === "agents") agents.push(b);
+      else if (b.kind === "entry" && b.card) cards.push(b);
       else {
         blocks.push(b);
         steps = undefined;
@@ -224,11 +234,21 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
     const tail = steps && blocks.at(-1) === steps ? blocks.pop() : undefined;
     if (streaming && i === source.length) deferredAt = blocks.length;
     for (const agent of agents) blocks.push(agent);
+    if (!goesOn(i)) {
+      for (const card of cards) blocks.push(card);
+      cards = [];
+    }
     if (tail) blocks.push(tail);
+    const divider: string | null = first.divider ?? lost;
+    lost = blocks.length === start ? divider : null;
+    let named = start;
+    while (named < blocks.length && blank?.(blocks[named])) named++;
+    if (named === blocks.length) named = start;
     let lastReply = -1;
     for (let j = start; j < blocks.length; j++) {
-      layout.push({ start: j === start, divider: j === start ? first.divider : null, lastReply: false });
-      if (isReply(blocks[j])) lastReply = j;
+      const b = blocks[j];
+      layout.push({ start: j === named, divider: j === start ? divider : null, lastReply: false });
+      if (isReply(b) && !(b.kind === "entry" && b.card)) lastReply = j;
     }
     if (lastReply >= 0) layout[lastReply].lastReply = !(streaming && i === source.length);
   }

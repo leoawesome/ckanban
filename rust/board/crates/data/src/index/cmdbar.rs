@@ -170,6 +170,40 @@ pub fn fuzzy_match(text: &str, query: &str) -> Option<(f64, Vec<usize>)> {
     Some((score, at))
 }
 
+/// The typed words, lower case, as `best_match` takes them (split once per search, not per title).
+fn query_words(query: &str) -> Vec<Vec<u16>> {
+    query.split(is_space).filter(|w| !w.is_empty()).map(lower16).collect()
+}
+
+/// `bestMatch`'s score: typed words with spaces between them count as found when the title has them as a phrase, or
+/// each one at the start of a word, in any order; otherwise `fuzzy_match`.
+fn best_match(text: &str, query: &str, words: &[Vec<u16>]) -> Option<f64> {
+    let loose = || fuzzy_match(text, query).map(|(s, _)| s);
+    if words.len() < 2 {
+        return loose();
+    }
+    let t = lower16(text);
+    // As on the page, where the marked letters would be the wrong ones.
+    if t.len() != len16(text) {
+        return loose();
+    }
+    let word_start = |i: usize| i == 0 || non_word(t[i - 1]);
+    if let Some(d) = index_of(&t, &words.join(&(b' ' as u16)), 0) {
+        return Some((if word_start(d) { -1000.0 } else { -500.0 } + d as f64).min(-1.0));
+    }
+    let starts_a_word = |w: &Vec<u16>| {
+        let mut from = 0;
+        while let Some(i) = index_of(&t, w, from) {
+            if word_start(i) {
+                return true;
+            }
+            from = i + 1;
+        }
+        false
+    };
+    if words.iter().all(starts_a_word) { Some(-1.0) } else { loose() }
+}
+
 fn match_tier(score: f64) -> u8 {
     if score < -500.0 {
         0
@@ -234,22 +268,20 @@ pub fn rank(rows: Vec<CmdRow>, query: &str, current: Option<&str>, limit: usize)
     let id = super::text::js_trim(query).to_lowercase();
     // Kinds, as on the page: -1 the exact ID, 0-1 title substring, 2 PR/summary/description, 3 title letters in order.
     let mut hits: Vec<(i8, f64, CmdRow)> = Vec::new();
+    let words = query_words(query);
     for row in rows {
         if row.id.to_lowercase() == id {
             hits.push((-1, 0.0, row));
             continue;
         }
-        let m = fuzzy_match(&row.title, query);
-        let tier = m.as_ref().map(|(s, _)| match_tier(*s));
-        if let (Some((s, _)), Some(t)) = (&m, tier) {
-            if t != 2 {
-                hits.push((t as i8, *s, row));
-                continue;
-            }
+        let m = best_match(&row.title, query, &words);
+        if let Some(s) = m.filter(|s| match_tier(*s) != 2) {
+            hits.push((match_tier(s) as i8, s, row));
+            continue;
         }
         if let Some(s) = other_score(&row, query) {
             hits.push((2, s, row));
-        } else if let Some((s, _)) = m {
+        } else if let Some(s) = m {
             hits.push((3, s, row));
         }
     }
@@ -336,6 +368,22 @@ mod tests {
         assert_eq!(fuzzy_match("abc", "zz"), None);
         assert_eq!(snippet_score("the quick  brown fox", "quick brown"), Some(-996.0));
         assert_eq!(cap(&"é".repeat(4001)).chars().count(), 4000);
+    }
+
+    #[test]
+    fn done_search_finds_title_words_in_any_order() {
+        let l = board(vec![
+            json!({"id": "office", "title": "Office: one merged mockup", "status": "done"}),
+            json!({"id": "both", "title": "Mockup office", "status": "done"}),
+            json!({"id": "body", "title": "Other", "body": "A mockup office plan", "status": "done"}),
+            json!({"id": "one", "title": "Office chairs", "status": "done"}),
+            json!({"id": "middle", "title": "Backoffice mockup", "status": "done"}),
+        ]);
+        let rows: Vec<_> = l.tickets.iter().map(|t| (CmdRow::new("b", &Value::Null, t, false, None), &**t)).collect();
+        let mut s = DoneSearch { query: "mockup  Office", current: Some("b"), n: CMD_SEARCH_LIMIT, best: Vec::new() };
+        s.flush(rows, &l);
+        // As on the page: the phrase, then every word at a word's start, then a description.
+        assert_eq!(s.best.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["both", "office", "body"]);
     }
 
     #[test]

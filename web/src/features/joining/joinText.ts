@@ -28,10 +28,10 @@ const pick = <T,>(list: readonly T[], not: T | undefined, random: () => number):
 };
 /** The line after a pat: never the one shown now. */
 export const patLine = (animal: AvatarAnimal, shown: string, random = Math.random): string => pick([...PATS, HELLO[animal]], shown, random);
-/** What the first teammate does, for setup. Only Claude gets all the jobs that read text from outside by itself (the
- *  server's `ONLY_WHEN_PICKED`), so with nobody on Claude these aren't promised. */
-export const firstJobs = (ais: (ProviderId | null)[]): string[] =>
-  ["Starts at every new ticket", ...(ais.includes("claude") ? ["Tells you when something needs you", "Writes ticket titles and notes"] : [])];
+/** What the first teammate does, for setup. On Claude or Codex, Welcome also gives it the board's jobs that read text
+ *  from outside (the server's `make_first`); on Gemini or Grok it doesn't, so these aren't promised. */
+export const firstJobs = (ai: ProviderId | null): string[] =>
+  ["Starts at every new ticket", ...(ai === "claude" || ai === "codex" ? ["Tells you when something needs you", "Writes ticket titles and notes"] : [])];
 
 /** "Surprise me": another animal, on any tile. */
 export const surpriseLook = (now: AvatarLook, random = Math.random): AvatarLook => ({ animal: pick(AVATAR_ANIMALS, now.animal, random), tile: pick(AVATAR_TILES, undefined, random) });

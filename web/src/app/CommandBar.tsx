@@ -28,7 +28,7 @@ export interface CommandAction {
 }
 
 /** A row and where its card sits on its board. */
-type PlacedRow = TicketRow & { place: Place };
+type PlacedRow = TicketRow & { place: Place; /** Something in it waits on the user. */ waits?: boolean };
 
 type Item =
   | { kind: "ticket"; key: string; row: PlacedRow; at: number[]; snippet?: Snippet }
@@ -36,9 +36,11 @@ type Item =
   | { kind: "more"; key: string }
   | { kind: "action"; key: string; action: CommandAction; at: number[] }
   | { kind: "chat"; key: string; hit: ChatHit; at: number[] }
+  /** Loads the older chat messages into this row's place. */
+  | { kind: "moreChats"; key: string }
   | { kind: "board"; key: string; profile: Profile; num: number | null; at: number[] };
 
-const GROUP_TITLE = { ticket: "Tickets", more: "Tickets", chat: "In chats", action: "Actions", board: "Boards" } as const;
+const GROUP_TITLE = { ticket: "Tickets", more: "Tickets", chat: "In chats", moreChats: "In chats", action: "Actions", board: "Boards" } as const;
 const SWITCH = "Switch to ";
 const SNIPPET_LABEL = { summary: "Result", body: "Description", pr: "Pull request" } as const;
 
@@ -50,7 +52,7 @@ function Marked({ text, at, offset = 0 }: { text: string; at: number[]; offset?:
 // The live list has no result summaries; they come from the all-boards rows.
 const rowOf = (p: Profile, t: Ticket, summary: string, mainTicket?: { id: string; title: string } | null): PlacedRow => ({
   profile: p.slug, profileName: p.name, id: t.id, title: t.title, status: t.status, running: !!t.running, updatedAt: t.updatedAt,
-  body: t.body, summary, prUrl: t.prUrl, place: placeOf(t), ...(mainTicket ? { mainTicket } : {}),
+  body: t.body, summary, prUrl: t.prUrl, place: placeOf(t), waits: !!t.attention && t.attention.kind !== "review", ...(mainTicket ? { mainTicket } : {}),
 });
 
 /** Where another board's ticket sits, by the board's own rule: `waits` is its Inbox row (snoozed ones left out). */
@@ -78,6 +80,12 @@ const CHAT_HITS = 8;
 const TICKETS_OVER_CHATS = 5, TICKETS_OVER_CHATS_PHONE = 2;
 /** The board's chat line asks again this often while the daemon still reads older chats. */
 const INDEXING_WAIT_MS = 3000;
+
+/** Chat messages after "More messages": the most the daemon sends. */
+const CHAT_HITS_MORE = 50;
+/** The words a result was opened with: opened again soon, the bar has them back, selected, to try the next result. In memory only. */
+const KEEP_WORDS_MS = 10 * 60_000;
+let keptWords: { text: string; at: number } | null = null;
 
 const noTickets: TicketRow[] = [];
 const noInbox: InboxItem[] = [];
@@ -109,12 +117,14 @@ function useSearchSource<T>(label: string, cache: Map<string, T>, key: string | 
     failed: settled && answer.failed, retry: () => retry(n => n + 1) };
 }
 
-/** The chat search for what is typed (2 letters or more): one wait and one cache for ⌘K and the board's chat line. */
-function useChatSearch(text: string) {
+/** The chat search for what is typed (2 letters or more): one wait and one cache for ⌘K and the board's chat line.
+ *  `more`: up to CHAT_HITS_MORE messages, asked for at once. */
+function useChatSearch(text: string, more = false) {
   const trimmed = text.trim();
   const query = trimmed.length >= 2 ? trimmed : "";
-  return { query, ...useSearchSource("chats", chatFound, query.toLowerCase() || null,
-    useMemo(() => () => api.chatSearch(query, CHAT_HITS), [query]), SEARCH_WAIT_MS) };
+  const limit = more ? CHAT_HITS_MORE : CHAT_HITS;
+  return { query, ...useSearchSource(more ? "older chat messages" : "chats", chatFound, query ? `${limit}\u0000${query.toLowerCase()}` : null,
+    useMemo(() => () => api.chatSearch(query, limit), [query, limit]), more ? 0 : SEARCH_WAIT_MS) };
 }
 
 /**
@@ -158,21 +168,28 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
   actions: CommandAction[];
   /** Words typed before it opened (the board's search). */
   initial?: string;
-  onOpenTicket: (board: string, id: string) => void;
+  /** `task`: a task of `id` without a card of its own, to open over it. */
+  onOpenTicket: (board: string, id: string, task?: string) => void;
   /** Opens a ticket's chat at one message (a hit of the chat search). */
   onOpenChat: (hit: ChatHit, query: string) => void;
   onSwitchBoard: (slug: string) => void;
   onClose: () => void;
 }) {
-  const [q, setQ] = useState(initial);
+  const [kept] = useState(() => (!initial && keptWords && Date.now() - keptWords.at < KEEP_WORDS_MS ? keptWords.text : ""));
+  const [q, setQ] = useState(initial || kept);
   const [active, setActive] = useState(0);
   const [allTickets, setAllTickets] = useState(false);
+  const [moreChats, setMoreChats] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useLayer(onClose);
   useFocusTrap(box);
-  // Words that came along: typing goes on after them.
-  useEffect(() => input.current?.setSelectionRange(initial.length, initial.length), []);
+  useEffect(() => {
+    keptWords = null;
+    // Words that came along: typing goes on after them. Kept ones: typing replaces them.
+    if (kept) input.current?.select();
+    else input.current?.setSelectionRange(initial.length, initial.length);
+  }, []);
   const backdrop = useBackdropClose(onClose);
   const phone = usePhone();
 
@@ -181,13 +198,18 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
   const done = useSearchSource("Done tickets", doneFound, query ? `${current ?? ""}\u0000${query.toLowerCase()}` : null,
     useMemo(() => () => api.findDoneTickets(query, current), [query, current]), SEARCH_WAIT_MS);
   const chat = useChatSearch(q);
+  const older = useChatSearch(moreChats ? q : "", true);
   const chatQuery = chat.query;
   const others = open.data;
   const found = done.data ?? noTickets;
-  const chats = chat.data ?? noChats;
+  const chats = older.data ?? chat.data ?? noChats;
+  // Not every message is listed: a row loads more, once; after that only another word helps (at most 2 a ticket come).
+  const chatsCut = chats.total > chats.hits.length;
+  const canLoadChats = chatsCut && !older.data && chats.hits.length >= CHAT_HITS;
   const sources = [open, done, chat];
   const pending = sources.some(source => source.pending);
-  const failures = sources.filter(source => source.failed);
+  // The older messages have their own row to wait in.
+  const failures = [...sources, older].filter(source => source.failed);
 
   const here = profiles.find((p) => p.slug === current) ?? null;
   const rows = useMemo<PlacedRow[]>(() => {
@@ -209,28 +231,23 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
         if ((r.profile === current && held.has(r.id)) || listed.has(key)) return false;
         listed.add(key);
         return true;
-      }).map((r) => ({ ...r, place: rowPlace(r, waiting.get(`${r.profile}/${r.id}`)) })),
+      }).map((r) => {
+        const asks = waiting.get(`${r.profile}/${r.id}`);
+        return { ...r, place: rowPlace(r, asks), waits: !!asks && asks.attention?.kind !== "review" };
+      }),
     ];
   }, [here, tickets, others, found, current, inbox]);
 
   const items = useMemo<Item[]>(() => {
-    // Tool tickets are found (by query only) but open their main ticket; a tool ticket without one isn't listed.
+    // Tool tickets are found by query only and open over their main ticket; a tool ticket without one isn't listed.
     const ranked = rankTickets(rows.filter((r) => r.mainTicket !== null && (query || !r.mainTicket)), query, current, query ? 30 : 8);
+    // One row a feature: its best match, a task or the main ticket itself.
     const seen = new Set<string>();
-    // A hidden task's row opens its main ticket, so it says where that one sits. All open tickets are listed: one that
-    // isn't there is Done (unless the list hasn't loaded).
-    const cards = new Map(rows.map((r) => [`${r.profile}/${r.id}`, r]));
-    const sits = (r: PlacedRow): Pick<PlacedRow, "place" | "running" | "status"> => {
-      const card = cards.get(`${r.profile}/${r.mainTicket!.id}`);
-      const { place, running, status } = card ?? (others ? { place: "done", running: false, status: "done" } as const : r);
-      return { place, running, status };
-    };
     const listed: Item[] = ranked.flatMap(({ row, at, snippet }): Item[] => {
-      const shown = row.mainTicket ? { ...row, ...sits(row), id: row.mainTicket.id, title: row.mainTicket.title, via: row.title } : row;
-      const key = `t:${shown.profile}/${shown.id}`;
-      if (seen.has(key)) return [];
-      seen.add(key);
-      return [{ kind: "ticket", key, row: shown, at: row.mainTicket ? [] : at, snippet: row.mainTicket ? undefined : snippet }];
+      const feature = `${row.profile}/${row.mainTicket?.id ?? row.id}`;
+      if (seen.has(feature)) return [];
+      seen.add(feature);
+      return [{ kind: "ticket", key: `t:${row.profile}/${row.id}`, row, at, snippet }];
     }).slice(0, query ? 15 : 8);
     // An action or a board with the typed words.
     let real = false;
@@ -251,6 +268,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
       const hit = phone ? { ...h, snippet: fromHit(h.snippet, chatQuery) } : h;
       return { kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit, at: wordHits(hit.snippet, chatQuery) };
     }) : [];
+    if (chatItems.length && canLoadChats) chatItems.push({ kind: "moreChats", key: "more-chats" });
     // Titles that only hold the letters scattered are a last resort: they wait for every search to answer, so no row
     // takes their place under the pointer.
     const shown = ranked[0]?.loose && (real || pending || chatItems.length) ? [] : listed;
@@ -267,15 +285,30 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
         : [...actionItems, ...ticketItems, ...boardItems];
     }
     return [...ticketItems, ...chatItems, ...actionItems, ...boardItems];
-  }, [query, rows, others, current, actions, profiles, chats, chatQuery, pending, chat.pending, allTickets, phone]);
+  }, [query, rows, current, actions, profiles, chats, canLoadChats, chatQuery, pending, chat.pending, allTickets, phone]);
 
   const at = Math.min(active, Math.max(0, items.length - 1));
+  // Only when the selection moves: a redraw must not pull back a list the user scrolled.
+  const activeKey = items[at]?.key;
+  useEffect(() => { box.current?.querySelector(".cmdbar-item.active")?.scrollIntoView({ block: "nearest" }); }, [at, activeKey]);
   const run = (item: Item | undefined) => {
     if (!item) return;
     // The first of the added tickets takes this row's place, so it is the one selected.
     if (item.kind === "more") { setActive(items.indexOf(item)); setAllTickets(true); return; }
+    // The first of the older messages takes this row's place, as above.
+    if (item.kind === "moreChats") {
+      setActive(items.indexOf(item));
+      if (older.failed) older.retry();
+      setMoreChats(true);
+      return;
+    }
+    if (query && (item.kind === "ticket" || item.kind === "chat")) keptWords = { text: q, at: Date.now() };
     onClose();
-    if (item.kind === "ticket") onOpenTicket(item.row.profile, item.row.id);
+    if (item.kind === "ticket") {
+      const { profile, id, mainTicket } = item.row;
+      if (mainTicket) onOpenTicket(profile, mainTicket.id, id);
+      else onOpenTicket(profile, id);
+    }
     else if (item.kind === "chat") onOpenChat(item.hit, chatQuery);
     else if (item.kind === "action") item.action.run();
     else onSwitchBoard(item.profile.slug);
@@ -293,7 +326,9 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
 
   const boardName = (slug: string) => profiles.find((p) => p.slug === slug)?.name ?? slug;
   const works = (r: PlacedRow) => r.running && r.place !== "done";
-  const status = (r: PlacedRow) => works(r) && r.status !== "in_progress" ? "Running"
+  // A task has no card in Need me: one that is only waiting to be checked is in review.
+  const checked = (r: PlacedRow) => !!r.mainTicket && r.place === "review" && !r.waits;
+  const status = (r: PlacedRow) => works(r) && r.status !== "in_progress" ? "Running" : checked(r) ? "In review"
     : r.place === "tracking" ? "Tracking" : COLUMNS.find((c) => c.id === r.place)?.label ?? r.place;
   const optionId = (item: Item) => `cmd-${item.key.replace(/[^\w-]/g, "_")}`;
 
@@ -305,7 +340,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
           <input ref={input} autoFocus value={q} placeholder={phone ? "Search tickets and chats" : "Search tickets and chats on every board, actions and boards…"} aria-label="Search tickets, chats, actions and boards"
             role="combobox" aria-expanded aria-controls="cmdbar-list" aria-autocomplete="list"
             aria-activedescendant={items[at] ? optionId(items[at]) : undefined}
-            onChange={(e) => { setQ(e.target.value); setActive(0); setAllTickets(false); }} onKeyDown={onKey} />
+            onChange={(e) => { setQ(e.target.value); setActive(0); setAllTickets(false); setMoreChats(false); }} onKeyDown={onKey} />
           {phone ? <button type="button" className="link-btn cmdbar-cancel" onClick={onClose}>Cancel</button> : <kbd aria-hidden>esc</kbd>}
         </div>
         <div role="status" style={{ overflowY: "auto" }}>
@@ -334,13 +369,12 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
                   </div>
                 )}
                 <div id={optionId(item)} role="option" aria-selected={on} className={`cmdbar-item${on ? " active" : ""}`}
-                  onMouseMove={() => { if (!on) setActive(i); }} onMouseDown={(e) => e.preventDefault()} onClick={() => run(item)}
-                  ref={(el) => { if (el && on) el.scrollIntoView({ block: "nearest" }); }}>
+                  onMouseMove={() => { if (!on) setActive(i); }} onMouseDown={(e) => e.preventDefault()} onClick={() => run(item)}>
                   {item.kind === "ticket" && (
                     <>
                       <span className="cmdbar-title">
                         <Marked text={item.row.title} at={item.at} />
-                        {item.row.via && <span className="cmdbar-snippet"><span className="cmdbar-snippet-label">via</span> {item.row.via}</span>}
+                        {item.row.mainTicket && <span className="cmdbar-snippet"><span className="cmdbar-snippet-label">Task of</span> {item.row.mainTicket.title}</span>}
                         {item.snippet && (
                           <span className="cmdbar-snippet">
                             <span className="cmdbar-snippet-label">{SNIPPET_LABEL[item.snippet.field]}</span> <Marked text={item.snippet.text} at={item.snippet.at} />
@@ -348,7 +382,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
                         )}
                       </span>
                       <span className={`cmdbar-board${item.row.profile === current ? " here" : ""}`}>{item.row.profileName}</span>
-                      <span className={`cmdbar-status st-${works(item.row) ? "running" : item.row.place}`}>{status(item.row)}</span>
+                      <span className={`cmdbar-status st-${works(item.row) ? "running" : checked(item.row) ? "checked" : item.row.place}`}>{status(item.row)}</span>
                     </>
                   )}
                   {item.kind === "more" && (
@@ -371,6 +405,12 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
                       {item.hit.at && <time className="cmdbar-when" dateTime={item.hit.at} title={fullTime(item.hit.at)}>{timeAgo(item.hit.at)}</time>}
                     </>
                   )}
+                  {item.kind === "moreChats" && (
+                    <>
+                      <span className="cmdbar-icon" aria-hidden>{older.pending ? <span className="spinner" /> : <ChevronDownIcon size={14} />}</span>
+                      <span className="cmdbar-title">{older.pending ? "Searching…" : "More messages"}</span>
+                    </>
+                  )}
                   {item.kind === "action" && (
                     <>
                       <span className="cmdbar-icon" aria-hidden>{item.action.icon ?? <ChevronRightIcon size={14} />}</span>
@@ -388,6 +428,9 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
                     </>
                   )}
                 </div>
+                {item.kind === "chat" && chatsCut && !canLoadChats && !chats.indexing && GROUP_TITLE[items[i + 1]?.kind] !== GROUP_TITLE.chat && (
+                  <div className="cmdbar-group" role="presentation"><span className="cmdbar-group-note">Add a word to narrow it down</span></div>
+                )}
               </Fragment>
             );
           })}

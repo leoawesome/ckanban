@@ -21,7 +21,8 @@
 //!   sign-in: the same steps in that account's folder, and it counts only once Claude Code confirms it there. While
 //!   another account does the work of a signed-out main one, there is no "signed out" strip.
 //! - One phone notification when the sign-in will run out within 3 days (once per expiry date), and one when Claude is
-//!   signed out (again only after a sign-in); what was sent is in `claude-signin.json`.
+//!   signed out (again only after a sign-in); what was sent is in `claude-signin.json`. None while no board works on Claude
+//!   and another AI is ready.
 //!
 //! Claude-only: Claude Code's own account (`claude auth ...`); another provider brings its own sign-in (`Provider::setup`).
 
@@ -45,7 +46,19 @@ use super::{Answer, Call, Emit};
 /// Sends one notification to the user's phone and other channels: (title, body).
 pub type Tell = Arc<dyn Fn(String, String) + Send + Sync>;
 
+/// Whether anything on the board needs Claude (the rule of the page's strip): Some(false) when no board works on it and
+/// another AI is ready; None while the board doesn't know its AIs yet. Blocking.
+pub type Needed = Arc<dyn Fn() -> Option<bool> + Send + Sync>;
+
+/// `Needed` from what the board knows: `list` is `GET /api/providers`, `used` whether a board works on Claude.
+pub fn needed(list: Option<&[Value]>, used: impl FnOnce() -> bool) -> Option<bool> {
+    let other = list?.iter().any(|p| p["id"] != "claude" && p["installed"] == true && p["signedIn"] != false);
+    Some(!other || used())
+}
+
 const DAY_MS: f64 = 86_400_000.0;
+/// How soon the status is checked again while a notification waits for the board to know its AIs.
+const UNKNOWN_EVERY: Duration = Duration::from_secs(5);
 /// How often the status is checked while Claude is signed out.
 const SIGNED_OUT_EVERY: Duration = Duration::from_secs(60);
 const TERMINAL: &str = if ckanban_core::host::MAC { "Open Terminal on the Mac and run: claude auth login" } else { "Open a terminal on the computer and run: claude auth login" };
@@ -185,6 +198,10 @@ pub struct ClaudeSignIn {
     root: PathBuf,
     emit: Emit,
     tell: OnceLock<Tell>,
+    /// None (tests): Claude is always needed.
+    needed: OnceLock<Needed>,
+    /// A notification waits until the board knows its AIs.
+    waits: AtomicBool,
     status: Mutex<Status>,
     readiness: Mutex<Readiness>,
     login: Mutex<Option<Login>>,
@@ -366,6 +383,8 @@ impl ClaudeSignIn {
             root,
             emit,
             tell: OnceLock::new(),
+            needed: OnceLock::new(),
+            waits: AtomicBool::new(false),
             status: Mutex::new(Status::default()),
             readiness: Mutex::new(Readiness::default()),
             login: Mutex::new(None),
@@ -383,6 +402,11 @@ impl ClaudeSignIn {
         let _ = self.tell.set(tell);
     }
 
+    /// Whether anything needs Claude: without that nobody is told (set once by the board).
+    pub fn set_needed(&self, needed: Needed) {
+        let _ = self.needed.set(needed);
+    }
+
     /// The status check: soon after start, then every `every`.
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
@@ -396,7 +420,8 @@ impl ClaudeSignIn {
                     p.refresh(false).await;
                 }
                 let out = me.readiness.lock().signed_in == Some(false);
-                tokio::time::sleep(if out { me.o.every.min(SIGNED_OUT_EVERY) } else { me.o.every }).await;
+                let every = if me.waits.load(Ordering::SeqCst) { UNKNOWN_EVERY } else if out { SIGNED_OUT_EVERY } else { me.o.every };
+                tokio::time::sleep(every.min(me.o.every)).await;
             }
         });
     }
@@ -554,7 +579,9 @@ impl ClaudeSignIn {
         Some(Read::Answer { logged_in, expires_at, auth_method, who: claude_accounts::who_of(&v) })
     }
 
-    /// The two notifications, each once: the coming expiry (per expiry date) and being signed out (until signed in).
+    /// The notifications, each once: no Claude Code, the coming expiry (per expiry date) and being signed out (until
+    /// signed in). None while nothing needs Claude (`Needed`), and then it isn't marked as told: it comes once
+    /// something does.
     async fn maybe_tell(&self) {
         let st = self.status_json();
         let file = self.root.join("claude-signin.json");
@@ -600,6 +627,25 @@ impl ClaudeSignIn {
             _ => {
                 if st["loggedIn"] == json!(true) {
                     told["signedOutTold"] = false.into();
+                }
+            }
+        }
+        self.waits.store(false, Ordering::SeqCst);
+        if say.is_some()
+            && let Some(f) = self.needed.get().cloned()
+        {
+            let needed = tokio::task::spawn_blocking(move || f()).await.unwrap_or(Some(true));
+            if needed != Some(true) {
+                self.waits.store(needed.is_none(), Ordering::SeqCst);
+                say = None;
+                let mark = match st["warning"].as_str() {
+                    Some("missing") => "missingTold",
+                    Some("signed-out") => "signedOutTold",
+                    _ => "warnedFor",
+                };
+                match before.get(mark) {
+                    Some(v) => told[mark] = v.clone(),
+                    None => drop(told.as_object_mut().and_then(|m| m.remove(mark))),
                 }
             }
         }
@@ -1225,6 +1271,50 @@ exit 1
         s.check().await;
         assert_eq!(s.status_json()["warning"], "signed-out");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn claude_is_needed_as_the_strip_says() {
+        let ai = |id: &str, installed: bool, signed_in: Value| json!({ "id": id, "installed": installed, "signedIn": signed_in });
+        let codex = |ok: Value| vec![ai("claude", false, Value::Null), ai("codex", true, ok)];
+        // Only Codex; one that can't tell before a run counts as ready.
+        assert_eq!(needed(Some(&codex(json!(true))), || false), Some(false));
+        assert_eq!(needed(Some(&codex(Value::Null)), || false), Some(false));
+        // Both, with a teammate on Claude.
+        assert_eq!(needed(Some(&codex(json!(true))), || true), Some(true));
+        // Only Claude: no other AI, or one that is signed out.
+        assert_eq!(needed(Some(&codex(json!(false))), || false), Some(true));
+        assert_eq!(needed(Some(&[ai("claude", true, json!(true)), ai("grok", false, Value::Null)]), || false), Some(true));
+        assert_eq!(needed(None, || true), None);
+    }
+
+    #[tokio::test]
+    async fn nobody_is_told_while_nothing_needs_claude() {
+        for missing in [true, false] {
+            let d = tmp(if missing { "quiet-missing" } else { "quiet-out" });
+            let (s, _) = sign(&d, "#!/bin/sh\necho '{\"loggedIn\": false}'\n");
+            if missing {
+                std::fs::remove_file(d.join("claude")).unwrap();
+            }
+            let told = Arc::new(Mutex::new(0));
+            let (t2, need) = (told.clone(), Arc::new(Mutex::new(None)));
+            s.set_tell(Arc::new(move |_, _| *t2.lock() += 1));
+            let n2 = need.clone();
+            s.set_needed(Arc::new(move || *n2.lock()));
+            // The AIs aren't known yet: it waits. Only another AI is used: silent, and not marked as told.
+            for (now, waits) in [(None, true), (Some(false), false)] {
+                *need.lock() = now;
+                s.check().await;
+                assert_eq!((*told.lock(), s.waits.load(Ordering::SeqCst)), (0, waits));
+                assert!(!std::fs::read_to_string(d.join("claude-signin.json")).unwrap_or_default().contains("Told\":true"));
+            }
+            // A teammate on Claude came: told, once.
+            *need.lock() = Some(true);
+            s.check().await;
+            s.check().await;
+            assert_eq!(*told.lock(), 1);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[tokio::test]

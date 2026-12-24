@@ -34,7 +34,7 @@ In plain files on your Mac, under `~/.claude-kanban/`: tickets, chats, run logs,
 
 ### What leaves my machine?
 
-Your code and prompts go to Anthropic through your own Claude Code, the same as when you use Claude Code yourself. ckanban itself only contacts: GitHub's releases page to check for updates (at most every 6 hours), Anthropic to show your Claude plan usage in the header, GitHub through `gh` to read and merge your pull requests, and your project's own online copy (if it has one) to get its latest version when a ticket starts.
+Your code and prompts go to the maker of the AI a teammate runs on, through your own copy of it, the same as when you use it yourself: Anthropic for Claude Code, OpenAI for Codex, Google for Gemini, xAI for Grok. ckanban itself only contacts: GitHub's releases page to check for updates (at most every 6 hours), Anthropic to show your Claude plan usage in the header, GitHub through `gh` to read and merge your pull requests, and your project's own online copy (if it has one) to get its latest version when a ticket starts.
 
 ### What is only sent when I turn it on?
 

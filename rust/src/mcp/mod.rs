@@ -668,8 +668,8 @@ pub fn with_you_tool(t: Option<&Value>) -> bool {
     t.is_some_and(|t| js::t(t, "tool") && js::s(t, "kind") == Some("with_you"))
 }
 
-/// What a card tool answers (SHOWN).
-pub const SHOWN: &str = "Shown to the user as a card. End your turn and wait for their reply.";
+/// What a card tool answers (SHOWN). The chat draws every card after the turn's last reply (chatTimeline in web/src/features/chat).
+pub const SHOWN: &str = "Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.";
 
 #[cfg(test)]
 mod tests {

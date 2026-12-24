@@ -1233,8 +1233,9 @@ impl Tickets {
         Ok(())
     }
 
-    /// `Board.moveTicket`: a fresh Backlog ticket on `target` with the same title, description and tags, then the
-    /// original goes. Refused while it is linked to other tickets or has work in a copy of the folder.
+    /// `Board.moveTicket`: a fresh Backlog ticket on `target` with the same title, description, tags and start
+    /// (`mode`, `fromLink`), then the original goes; its teammate stays behind. Refused while it is linked to other
+    /// tickets or has work in a copy of the folder.
     pub fn move_to(&self, slug: &str, id: &str, target: &str) -> Result<Arc<Tk>, Refusal> {
         let t = self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
         if ckanban_core::DataDir::new(&self.root).profile(target).is_none() {
@@ -1250,6 +1251,15 @@ impl Tickets {
         input.insert("status".into(), "backlog".into());
         if let Some(tags) = t.get("tags") {
             input.insert("tags".into(), tags.clone());
+        }
+        // How it starts: Ask first or Just do it, and that a link or a picture is looked at first.
+        if let Some(mode) = t.get("mode") {
+            input.insert("mode".into(), mode.clone());
+        }
+        // The chat stays behind, so a step picked in it doesn't count there.
+        let link = super::from_link::set_asked(&t.json, false).or_else(|| t.get(super::from_link::FIELD).cloned());
+        if let Some(link) = link.filter(Value::is_object) {
+            input.insert(EXTRA_FIELDS.into(), json!({ (super::from_link::FIELD): link }));
         }
         // Create first, delete second: a failure in between leaves the original in place.
         let copy = self.create(target, input)?;
@@ -1583,6 +1593,44 @@ mod tests {
         assert_eq!(moved.title, "A");
         assert!(t.get("b", &a.id).is_none());
         assert!(t.get("o", &moved.id).is_some());
+    }
+
+    #[test]
+    fn a_moved_ticket_starts_the_way_it_would_have() {
+        use super::super::from_link;
+        let (d, t) = board();
+        std::fs::create_dir_all(d.path().join("profiles/o")).unwrap();
+        std::fs::write(d.path().join("profiles/o/profile.json"), "{\"name\":\"O\",\"slug\":\"o\",\"path\":\"/tmp\",\"createdAt\":\"x\"}\n").unwrap();
+        let moved = |mode: &str, body: &str, link: Option<Value>| {
+            let mut i = input("A", "backlog");
+            i.insert("mode".into(), mode.into());
+            i.insert("body".into(), body.into());
+            if let Some(l) = link {
+                i.insert(EXTRA_FIELDS.into(), json!({ (from_link::FIELD): l }));
+            }
+            let a = t.create("b", i).unwrap();
+            let id = t.move_to("b", &a.id, "o").unwrap().id.clone();
+            // As its file says it.
+            tfile::read(&t.ticket_file("o", &id)).unwrap().unwrap().unwrap().meta
+        };
+        let plain = moved("interview", "Which colour?", None);
+        assert_eq!((plain.get("mode"), plain.get(from_link::FIELD)), (Some(&json!("interview")), None));
+        assert_eq!(moved("auto", "Paint it red", None).get("mode"), Some(&json!("auto")));
+
+        let img = format!("![image](/api/attachments/{}.png)", "a".repeat(32));
+        let picture = from_link::picture(&img).unwrap();
+        let m = moved("interview", &img, Some(picture.clone()));
+        assert_eq!((&m["mode"], &m[from_link::FIELD]), (&json!("interview"), &picture));
+        assert!(from_link::start_refusal(&m, &img, false).is_some());
+
+        let url = "https://a.b/c";
+        let mut link = from_link::field(&json!(url), "b link", url).unwrap();
+        let bare = link.clone();
+        // Its chat stays behind, and the pick made in it too.
+        link["asked"] = true.into();
+        let m = moved("interview", url, Some(link));
+        assert_eq!((&m["mode"], &m[from_link::FIELD]), (&json!("interview"), &bare));
+        assert!(from_link::start_refusal(&m, url, from_link::asked(&m)).is_some());
     }
 
     #[test]

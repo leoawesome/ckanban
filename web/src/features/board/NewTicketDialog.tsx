@@ -19,7 +19,9 @@ import { AlreadyMade, ALREADY, dropUnsent, expired, followUnsent, GONE, here, pu
 import type { Reopened } from "./useUnsentTicket";
 import { ALERT_OPENS } from "../helper/push";
 import { refused } from "../../lib/refused";
-import { useSettled } from "./useShareIn";
+import { useSettled, type SharedForm } from "./useShareIn";
+import { afterBackSteps } from "../../app/backEntry";
+import { orderBoards } from "../../lib/boardOrder";
 import { linkBody, linkOnly, picturesOnly, ticketBody, ownWords } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
@@ -35,8 +37,8 @@ function effortLabel(value: string) {
   return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function NewTicketDialog({ initial, reopened, shared, slug, profile, mates, onAddMate, onSetup, onClose, onOpenTicket, onCreate }: {
-  initial?: { title: string; body: string; teammate?: string; files?: string; lost?: Lost };
+export function NewTicketDialog({ initial, reopened, shared, slug, profile, boards = [], onBoard, mates, onAddMate, onSetup, onClose, onOpenTicket, onCreate }: {
+  initial?: { title: string; body: string; teammate?: string; files?: string; mode?: TicketMode; lost?: Lost };
   /** A save of this form that got no answer (useUnsentTicket.ts): it opens as it was. */
   reopened?: Reopened;
   /** Filled in from another app's Share (shareIn.ts): what to attach, and the form says where it came from. */
@@ -45,6 +47,10 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, mate
   /** The board: its model, Main ticket model and effort (and its AI with each other AI's model and effort) are what
    *  "Board default" means here. */
   profile?: Pick<Profile, "name" | "model" | "effort" | "provider" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort"> | null;
+  /** Every board: a shared form can go to another one. */
+  boards?: Pick<Profile, "slug" | "name" | "lessUsed">[];
+  /** Another board picked there: opens this form on it, as it is now. */
+  onBoard?: (slug: string, form: SharedForm & { shared: SharedFiles }) => void;
   /** Who can start at the desk (null: not known, the board's default does). */
   mates: Teammates | null;
   /** "Who joins next?" over this form. */
@@ -59,7 +65,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, mate
   onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string; fromLink?: string; fromPicture?: true }, signal: AbortSignal, once: { requestId: string; changed: boolean }) => Promise<void>;
 }) {
   const back = reopened?.unsent.form;
-  const [mode, setMode] = useState<TicketMode>(back?.mode ?? "interview");
+  const [mode, setMode] = useState<TicketMode>(back?.mode ?? initial?.mode ?? "interview");
   // What a New ticket on this board was cut off with (a reload), unless this one comes filled in.
   const [kept, setKept] = useState(() => (initial || back || shared ? null : keptDraft(slug)));
   const start = back ?? initial ?? kept;
@@ -187,6 +193,15 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, mate
   };
   useLayoutEffect(() => autoGrow(noteRef.current, 10), [note]);
 
+  // Which board a shared form is for. Not while something of it is on its way, or may be on this board already.
+  const pickBoard = outside && !!onBoard && boards.length > 1;
+  const boardLocked = busy || images.uploading || !!unsent.current || !!made;
+  /** This form on another board, as it is now. The teammate, model and effort stay behind: each board has its own. */
+  const takeTo = useRef<(to: string) => void>(() => {});
+  takeTo.current = (to) => {
+    if (!boardLocked) onBoard?.(to, { title: subject, body: note, files, mode, lost, shared: { pictures: [], left: images.leftOut() } });
+  };
+  useEffect(() => () => { takeTo.current = () => {}; }, []);
   const disabled = busy || !settled || !picked || (!title && !pictures) || images.uploading;
   const submit = (status: Status) => {
     if (disabled) return;
@@ -230,7 +245,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, mate
   };
 
   return (<>
-    <Modal title="New ticket" subtitle={outside && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) { settleUnsent(); onClose(); } }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
+    <Modal title="New ticket" subtitle={outside && !pickBoard && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) { settleUnsent(); onClose(); } }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -250,6 +265,17 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, mate
         )}
         {outside && <p id="new-ticket-shared" className="new-ticket-shared">Shared from another app, check it before you start.</p>}
         {lost && <p id="new-ticket-lost" className="new-ticket-shared">{lostWords(lost)}</p>}
+        {pickBoard && (
+          <fieldset disabled={boardLocked} key={"board:" + boardLocked} style={{ display: "contents" }} {...(boardLocked && { inert: "" })}>
+            <div className="new-ticket-board">
+              <span className="field-label">Board</span>
+              <Select ariaLabel="Board" value={slug} menuClassName="new-ticket-run-menu"
+                options={orderBoards(boards).map((b) => ({ value: b.slug, label: b.name }))}
+                // Once the list's own Back step is gone, or it would stay behind under the new form.
+                onChange={(to) => { if (to !== slug) afterBackSteps(() => takeTo.current(to)); }} />
+            </div>
+          </fieldset>
+        )}
         <label>Title, link or picture
           <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared", lost && "new-ticket-lost"].filter(Boolean).join(" ") || undefined} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"

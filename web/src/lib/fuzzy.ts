@@ -30,8 +30,9 @@ export function fuzzyMatch(text: string, query: string): FuzzyMatch | null {
 
 /**
  * fuzzyMatch, but typed words with spaces between them count as found when the text has them as a phrase, or each one
- * at the start of a word, in any order. fuzzyMatch alone (kept the same as the daemon's, cmdbar.rs) drops the spaces,
- * so "holiday hours" would only be scattered letters in "Holiday hours on every page".
+ * at the start of a word, in any order. fuzzyMatch alone drops the spaces, so "holiday hours" would only be scattered
+ * letters in "Holiday hours on every page". The daemon searches the Done titles by the same two rules (best_match and
+ * fuzzy_match in rust/board/crates/data/src/index/cmdbar.rs): change both.
  */
 export function bestMatch(text: string, query: string): FuzzyMatch | null {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -85,6 +86,8 @@ export interface RankRow {
   /** Its last result summary (Claude's last comment). */
   summary?: string;
   prUrl?: string | null;
+  /** Set for a task without a card of its own: after a card that matches just as well. */
+  mainTicket?: { id: string } | null;
 }
 
 /** Where a ticket matched when it wasn't its title: a short excerpt with the match marked. */
@@ -197,7 +200,7 @@ export function rankTickets<R extends RankRow>(rows: R[], query: string, current
   const real = hits.filter((h) => h.rank < 3);
   return (real.length ? real : hits)
     .sort((a, b) => a.rank - b.rank || here(a.row) - here(b.row) || a.score - b.score
-      || b.row.updatedAt.localeCompare(a.row.updatedAt))
+      || Number(!!a.row.mainTicket) - Number(!!b.row.mainTicket) || b.row.updatedAt.localeCompare(a.row.updatedAt))
     .slice(0, limit)
     .map(({ row, at, snippet, loose }) => ({ row, at, ...(snippet ? { snippet } : {}), ...(loose ? { loose } : {}) }));
 }

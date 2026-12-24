@@ -10,6 +10,19 @@ export type Box = { scrollHeight: number; scrollTop: number; clientHeight: numbe
 /** Pixels between the bottom of the view and the bottom of the content. */
 export const gapOf = (b: Box) => Math.max(0, b.scrollHeight - b.scrollTop - b.clientHeight);
 
+/** Space above a form the chat shows from its top. */
+export const FORM_GAP = 12;
+
+/**
+ * Where the chat's end is for following it: the bottom, but never past the top of the open form at its end. A form
+ * taller than the view so shows its first question, not its last buttons. formTop: from the top of the view, in pixels;
+ * null without such a form. Someone who read on into the form stays where they are.
+ */
+export function endTop(b: Box, formTop: number | null): number {
+  const bottom = Math.max(0, b.scrollHeight - b.clientHeight);
+  return formTop === null ? bottom : Math.min(bottom, Math.max(b.scrollTop, b.scrollTop + formTop - FORM_GAP));
+}
+
 /**
  * After the user (or the chat) scrolled: does the chat still follow new content?
  * Near the bottom it does. Moving down while it followed keeps following (a smooth scroll to the bottom, or content

@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use super::ai_rows::plan;
+use super::jobs::{ALERTS, SMALL};
 use super::jsv::Obj;
 use super::layers::{self, Level};
 use super::presets;
@@ -66,7 +67,13 @@ impl Team {
             if !also.is_empty() {
                 return Err(Fail::new(400, "Add other teammates separately"));
             }
-            self.save_bot(slug, None, &serde_json::json!({"name":handle,"label":label,"provider":ai}), true)?;
+            let made = self.save_bot(slug, None, &json!({"name":handle,"label":label,"provider":ai}), true)?;
+            // Its permanent ID, so a new handle keeps the jobs.
+            let id = made.get("name").and_then(Value::as_str).filter(|_| matches!(ai, CLAUDE | CODEX));
+            // The teammate is there by now and can't be made again: the jobs can still be given in Team.
+            if let Some(Err(e)) = id.map(|id| self.first_jobs(Some(id), Some(id))) {
+                eprintln!("[team] the first teammate didn't get the jobs: {}", e.message);
+            }
             return Ok(());
         }
         // It was mentioned before setup, or an earlier try stopped halfway: that one gets the name.
@@ -116,18 +123,7 @@ impl Team {
         let claude = (ai == CLAUDE || also.contains(&CLAUDE)).then(|| self.who(slug).name_of_ai(CLAUDE));
         let first = matches!(ai, CLAUDE | CODEX).then(|| handle.clone());
         let (alerts, small) = (first.clone().or_else(|| claude.clone()), claude.or(first));
-        {
-            let _w = WRITES.lock();
-            self.patch_global(|m| {
-                let mut jobs = m.get("jobs").and_then(Value::as_object).cloned().unwrap_or_default();
-                for (k, v) in [("alerts", &alerts), ("small", &small)] {
-                    if let Some(v) = v {
-                        jobs.entry(k).or_insert(json!(v));
-                    }
-                }
-                m.insert("jobs".into(), Value::Object(jobs));
-            })?;
-        }
+        self.first_jobs(alerts.as_deref(), small.as_deref())?;
         // A board that already picked another AI keeps it: that AI's teammate is its default.
         for b in self.boards().into_iter().filter(|b| b != slug && !self.who(b).is_waiting() && self.who(b).default().is_none()) {
             let picked = self.profile_map(&b).and_then(|p| p.get("provider").and_then(Value::as_str).and_then(ai_id)).filter(|p| *p != ai);
@@ -139,5 +135,19 @@ impl Team {
         self.set_default(slug, &handle, Level::Global)?;
         self.teammate_changed(slug, Level::Global, (label != provider_name(ai)).then_some((ai, label)));
         Ok(())
+    }
+
+    /// Saves who does the two jobs for all boards. Welcoming the first teammate is the user's pick; one saved already stays.
+    fn first_jobs(&self, alerts: Option<&str>, small: Option<&str>) -> Result<(), Fail> {
+        let _w = WRITES.lock();
+        self.patch_global(|m| {
+            let mut jobs = m.get("jobs").and_then(Value::as_object).cloned().unwrap_or_default();
+            for (k, v) in [(ALERTS, alerts), (SMALL, small)] {
+                if let Some(v) = v {
+                    jobs.entry(k).or_insert(json!(v));
+                }
+            }
+            m.insert("jobs".into(), Value::Object(jobs));
+        })
     }
 }

@@ -78,7 +78,7 @@ import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, pla
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
-import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
+import { FORM_GAP, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
@@ -264,7 +264,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const tailApplied = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   // Follows new content at the bottom; the jump state is declared above.
-  const { stickToBottom, lastGap, pressing, noteScroll } = useChatFollow(scroller, () => setJump((j) => (j?.fresh ? j : { fresh: true })));
+  /** The open form is the last thing said (set below, once the timeline is known). */
+  const formEnds = useRef(false);
+  const { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf } = useChatFollow(scroller, () => setJump((j) => (j?.fresh ? j : { fresh: true })),
+    () => formEnds.current ? openFormEl() : undefined);
   const keepOffset = useRef<number | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const running = !!ticket.running;
@@ -526,7 +529,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       const form = [...el.querySelectorAll<HTMLElement>(".qcard:not(.answered)")].at(-1);
       if (form) {
         el.scrollTop = el.scrollHeight;
-        el.scrollTop += form.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
+        el.scrollTop += form.getBoundingClientRect().top - el.getBoundingClientRect().top - FORM_GAP;
         stickToBottom.current = stickAfterScroll({ gap: gapOf(el), stuck: false, movedDown: false });
         lastGap.current = gapOf(el);
         return;
@@ -537,7 +540,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (keepOffset.current !== null) {
       el.scrollTop = el.scrollHeight - keepOffset.current;
       keepOffset.current = null;
-    } else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
+    } else if (stickToBottom.current && !pressing.current) el.scrollTop = endOf(el);
     else if (newReply && !stickToBottom.current) {
       // A simultaneous rewrap can hide a real arrival from the gap observer.
       setJump((j) => j && !j.fresh ? { fresh: true } : j);
@@ -564,8 +567,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         for (const t of ["wheel", "touchstart", "mousedown", "keydown"]) el.removeEventListener(t, quit);
         return;
       }
-      el.scrollTop += form.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
-      stickToBottom.current = false;
+      el.scrollTop += form.getBoundingClientRect().top - el.getBoundingClientRect().top - FORM_GAP;
+      // At the chat's end it goes on following: that never pulls past the form's top (endTop).
+      stickToBottom.current = formEnds.current;
       lastGap.current = gapOf(el);
       requestAnimationFrame(hold);
     };
@@ -573,11 +577,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     hold();
   });
 
-  const toBottom = () => {
+  /** To the chat's end (endTop: a tall open form shows from its top); past: to the very bottom, under such a form. */
+  const toBottom = (past = false) => {
     const el = scroller.current;
     if (!el) return;
     stickToBottom.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
+    el.scrollTo({ top: past ? el.scrollHeight : endOf(el), behavior: reducedMotion() ? "auto" : "smooth" });
     setJump(null);
   };
 
@@ -615,17 +620,21 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (!hitJump || hitJump.board !== slug || hitJump.openIn !== ticket.id && hitJump.ticket !== ticket.id) return;
     if (hitJump.ticket !== ticket.id) {
       if (sheet.id !== hitJump.ticket) sheet.open(hitJump.ticket);
+      // No message to find: the open panel is all, and Back out of it must not open it again.
+      if (hitJump.uuid === null) finishJump(hitJump);
       return;
     }
+    const uuid = hitJump.uuid;
+    if (uuid === null) return finishJump(hitJump);
     if (!page) return;
-    if (page.entries.some((e) => e.uuid === hitJump.uuid)) {
+    if (page.entries.some((e) => e.uuid === uuid)) {
       // Drawn on the next frames (a long page can take a few): look for up to 2 seconds.
       const until = performance.now() + 2000;
       let frame = 0;
       const look = () => {
         if (pendingJump() !== hitJump) return;
         const log = scroller.current;
-        const el = log?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(hitJump.uuid)}"]`);
+        const el = log?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(uuid)}"]`);
         if (log && el) {
           stickToBottom.current = false;
           revealPassage(log, el, hitJump.query, center => flash(el, center ? "center" : null));
@@ -724,7 +733,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     }
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
     const e = b.e;
-    if (CARDS.some((k) => e[k]) || e.mockups || e.unreadable) return null;
+    if (b.card || e.mockups || e.unreadable) return null;
     if (e.kind === "board" && e.handoff) return [...base, e, ticket.desk?.undo?.at, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at),
       // What its "Try this" cards link to.
       ...(foldedTries.has(blocks.indexOf(b)) ? [files, ticket.outputDir, runUndo.runs.map((r) => r.id).join()] : [])];
@@ -736,10 +745,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     return [...base, e, simpler.sig(e.uuid), mine ? mine.map((f) => `${f.name}:${f.size}:${f.updatedAt}`).join("|") : "",
       !!ticket.canCopyFile, !!onOpenOutput];
   };
+  /** The row that draws a message's text and files; its cards draw them too when there is no text (group gives them a row of their own). */
+  const ownRow = (b: Extract<Block, { kind: "entry" }>) => !b.card || !replyText(b.e.text);
+  /** Only the run's result line (as after a question form): draws nothing, so no empty bubble and lone face. */
+  const isBlank = (b: Block) => b.kind === "entry" && blankReply(b.e, !!cards.get(b.e.uuid)?.length);
   /** One block of the conversation; old = copied history of a branched ticket (shown dimmed); l: its place in its turn. */
   const renderBlock = (b: Block, old: boolean, l: TurnLayout, newest: boolean) => {
     const el = renderEntry(b, old, l, newest);
-    if (b.kind !== "entry" || !b.e.setup) return el;
+    if (b.kind !== "entry" || !b.e.setup || !ownRow(b)) return el;
     // The setup Claude asked for (`ckanban ticket setup`): just the row.
     if (b.e.kind === "board" && !b.e.text) return <SetupRow key={b.e.uuid} setup={b.e.setup} old={old} />;
     return <Fragment key={b.e.uuid}><SetupRow setup={b.e.setup} old={old} />{el}</Fragment>;
@@ -846,15 +859,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           // A pending bubble can still fail. Keep the saved picks until the reply reaches the conversation.
           const pendingReply = (form?.state === "answered" || form?.state === "replied") && form.by === undefined;
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
-          // Only the result line (as after a question form): no empty bubble and lone face.
-          if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
+          if (isBlank(b)) return null;
+          const own = ownRow(b);
           return (
-            <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
-              {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts guarded={simpler.textFor(e.uuid) !== null} /></div>}
-              {replyText(e.text) && (
+            <Turn key={e.uuid} entry={own ? e.uuid : undefined} start={l.start} at={e.at} className={inherited}>
+              {!b.card && !!shown() && <div className="reply-text"><Markdown text={shown()} drafts guarded={simpler.textFor(e.uuid) !== null} /></div>}
+              {!b.card && replyText(e.text) && (
                 <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
                   newest={newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />
               )}
+              {b.card && <>
               {e.questions && (
                 <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
                   replaced={replacedBy(b.index)} closed={form?.state === "closed"} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
@@ -914,7 +928,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 <HuddleCard owner={ownerId} slug={slug} ticket={ticket} tickets={tickets} uuid={e.uuid} at={e.at} roster={e.huddle.roster} reason={e.huddle.reason} template={e.huddle.template} maxCostUsd={e.huddle.maxCostUsd} topic={e.huddle.topic}
                   huddle={huddle} old={old} onOpen={() => onOpenHuddle?.()} onError={onError} />
               )}
-              {e.mockups && (
+              </>}
+              {own && e.mockups && (
                 <div className="chat-mockups">
                   {e.mockups.map((m) => (
                     <button key={m} className="chat-mockup" onClick={() => onOpenOutput?.(`mockups/${m}`)} title="Preview in the Outputs tab">
@@ -923,12 +938,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   ))}
                 </div>
               )}
-              {!!cards.get(e.uuid)?.length && (
+              {own && !!cards.get(e.uuid)?.length && (
                 <ChatFiles files={cards.get(e.uuid)!} canCopy={!!ticket.canCopyFile}
                   pictureUrl={(f) => `${api.outputUrl(slug, ticket.id, f.name)}?v=${encodeURIComponent(f.updatedAt)}`} onOpen={(n) => latest.current.onOpenOutput?.(n)}
                   onCopy={(n) => copyFile(slug, ticket.id, n)} onDownload={(n) => downloadFile(slug, ticket.id, n)} />
               )}
-              {e.unreadable && (
+              {own && e.unreadable && (
                 <div className="chat-unreadable" role="status">
                   <span>Couldn't read {claude}'s {UNREADABLE[e.unreadable]}.</span>
                   {e.unreadable !== "tickets" && !answeredAfter(b.index) && (
@@ -936,7 +951,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   )}
                 </div>
               )}
-              {e.moved === "planning" && (
+              {own && e.moved === "planning" && (
                 <div className="chat-moved">
                   Moved to <b>Planning</b>: this was a planning request, so nothing was changed. Answer or refine here, then
                   drag the card to In Progress when you want {claude} to do it.
@@ -956,9 +971,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const branchedFrom = ticket.branchedFrom ? tickets.find((t) => t.id === ticket.branchedFrom) : undefined;
   const grouped = group(entries, bp?.at);
   const streaming = !!live || waitingHandoff.length > 0;
+  // A message of the user's still on its way ended the turn: the steps and cards before it stay above it.
+  const ended = pending.some((p) => !p.steer);
   const { blocks, layout, deferredAt, liveStarts } = chatTimeline(grouped, speaker,
     b => b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text),
-    streaming, b => before(b.kind === "entry" ? b.e : b.items[0], bp?.at));
+    streaming && !ended, b => before(b.kind === "entry" ? b.e : b.items[0], bp?.at), isBlank);
+  const formBlock = openAt < 0 ? -1 : blocks.findIndex((b) => b.kind === "entry" && b.index === openAt && !!b.card);
+  formEnds.current = formBlock >= 0 && !ended && !queued.length && blocks.slice(formBlock).every((b) => speaker(b) === "claude");
   // Divider before the first block after the branch point (after all of them while nothing new was said yet).
   const firstNew = bp ? blocks.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
   const dividerAt = !bp || page === null || page.start > 0 && firstNew === 0 ? -1 : firstNew < 0 ? blocks.length : firstNew;
@@ -1101,7 +1120,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
   const newestReply = layout.findLastIndex((_, i) => {
     const b = blocks[i];
-    return b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text);
+    return b.kind === "entry" && !b.card && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text);
   });
   // Rows after the saved conversation (sent messages, the reply being written, the working row) continue Claude's turn
   // only when Claude spoke last.
@@ -1232,7 +1251,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const toLive = () => {
     const list = scroller.current?.querySelector("[data-live-line]")?.closest("details");
     if (list?.open) list.open = false;
-    toBottom();
+    toBottom(true);
   };
   // An AI that reads messages only between turns (Gemini, Grok): Send now ends its turn early.
   const waitsForTurn = (q: QueuedMessage) => running && !caps.steer && q.state !== "unsent" && !q.slash && !editable(q);
@@ -1337,7 +1356,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const author = authorOf(first.at ?? "", authors);
     const newest = b.kind === "tools" ? i === blocks.length - 1 : i === newestReply;
     return (
-      <Fragment key={first.uuid}>
+      <Fragment key={b.kind === "entry" && b.card ? `${first.uuid}-card` : first.uuid}>
         {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {taskResults(i)}
         {undoCards(i)}
@@ -1431,10 +1450,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             )}
           </div>
         )}
-        {blocks.map((b, i) => {
-          if (i >= deferredAt) return null;
-          return drawRow(b, i);
-        })}        {dividerAt === blocks.length && divider}
+        {/* One keyed list: a row that moves to the other side of the reply being written keeps its state (a note being typed). */}
+        {[...blocks.slice(0, deferredAt).map(drawRow),
+        <Fragment key="beside">
+        {dividerAt === blocks.length && divider}
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {taskResults(blocks.length)}
         {undoCards(blocks.length)}
@@ -1446,6 +1465,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {sideView(blocks.length)}
         {guestView(blocks.length)}
         {meetingView(blocks.length)}
+        </Fragment>,
+        <Fragment key="live">
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}
         {pending.filter((p) => !p.steer).map((p, i) => {
           tail = "user";
@@ -1481,7 +1502,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </div>
           </Turn>
         )}
-        {blocks.slice(deferredAt).map((b, i) => drawRow(b, deferredAt + i))}
+        </Fragment>,
+        ...blocks.slice(deferredAt).map((b, i) => drawRow(b, deferredAt + i))]}
         <ReplyAnnouncer live={!!live} />
         <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} place="chat" />
         {!running && ticket.outcome === "stopped" && blocks.length > 0 && speaker(blocks[blocks.length - 1]) === "claude" && !pending.length && (
@@ -1580,7 +1602,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       </div>
       <div className="chat-jump">
         {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
-        {jump && !docked && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}
+        {jump && !docked && <JumpLatest fresh={jump.fresh} onClick={() => toBottom()} />}
         <AskAbout log={scroller} box={composer} setDraft={setDraft} />
       </div>
 

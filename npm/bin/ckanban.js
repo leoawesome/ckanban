@@ -23,7 +23,9 @@ function check(cmd, hint) {
 
 async function setup() {
   await installBinary({ version: process.env.CKANBAN_VERSION || pkg.version, dir });
-  check("command -v claude", "Claude Code not found. Install it and sign in: https://claude.com/claude-code");
+  // One AI is enough. Gemini's command is `agy`.
+  check("command -v claude || command -v codex || command -v agy || command -v grok",
+    "No AI found. Install one of these and sign in: Claude Code (https://claude.com/claude-code), Codex (https://developers.openai.com/codex/cli), Gemini (https://antigravity.google) or Grok (https://x.ai/cli)");
   if (mac) {
     // A new Mac has a /usr/bin/git placeholder that only works once Apple's developer tools are installed.
     check('command -v git && { [ "$(command -v git)" != /usr/bin/git ] || xcode-select -p; }',

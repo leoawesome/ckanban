@@ -312,9 +312,8 @@ test("setup with only Codex: filled in, one tap makes it, then a first ticket; C
   let started = 0, done = 0;
   await render(createElement(FirstTeammate, { slug: "b", step: true, onMade: () => {}, onStarted: () => { started++; }, onClose: () => { done++; } }));
   expect(words()).not.toMatch(/claude/i);
-  // Codex can't have the jobs that read text from outside, so nobody promises them.
-  expect(document.body.textContent).toContain("Starts at every new ticket");
-  expect(document.body.textContent).not.toMatch(/Tells you when something needs you|Writes ticket titles/);
+  // Welcome gives a first teammate on Codex the board's jobs too, so the screen says so before the tap.
+  for (const job of ["Starts at every new ticket", "Tells you when something needs you", "Writes ticket titles and notes"]) expect(document.body.textContent).toContain(job);
   await click(button("Welcome Codex"));
   expect(sent[0]).toEqual({ method: "POST", path: "/api/profiles/b/teammates/first", body: { ai: "codex", name: "Codex", also: [] } });
   expect(document.body.textContent).toContain("Give Codex a first ticket");

@@ -34,3 +34,9 @@ test("automation script disclosure has a full tap target on phones", () => {
   const phone = css.split("@media (max-width: 720px) {").slice(1).map(block => block.split("\n}")[0]).join("\n");
   expect(/\.auto-card \.link-btn\s*\{[^}]*min-height: var\(--tap\)/.test(phone)).toBe(true);
 });
+
+test("only the ticket panel puts its main part before the details: a task's panel keeps its title bar on top", async () => {
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  const moved = [...css.matchAll(/^\s*([^{}\n]*\.panel-main)\s*\{[^}]*\border:/gm)].map((m) => m[1]);
+  expect(moved).toEqual([".panel-body > .panel-main", ".panel-body > .panel-main"]);
+});

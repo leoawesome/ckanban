@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FIRST_IDEAS, handleOf, ideaBody, MAX_NAME, nameProblem, patLine, roleHello, shortList, startsOn, surpriseLook } from "./joinText";
+import { FIRST_IDEAS, firstJobs, handleOf, ideaBody, MAX_NAME, nameProblem, patLine, roleHello, shortList, startsOn, surpriseLook } from "./joinText";
 import { AVATAR_ANIMALS } from "../avatar/avatarLook";
 
 test("a name makes the server's handle", () => {
@@ -14,6 +14,11 @@ test("a name is refused when it is taken, the board's, or another AI's", () => {
   expect(nameProblem("claude", [], "codex")).toBe("@claude is kept for Claude");
   expect(nameProblem("codex", [], "codex")).toBeNull();
   expect(nameProblem("mo", ["lily"])).toBeNull();
+});
+
+test("the first teammate's jobs are promised on Claude and Codex, never on Gemini or Grok", () => {
+  expect([firstJobs("claude"), firstJobs("codex")].map((j) => j.length)).toEqual([3, 3]);
+  expect([firstJobs("gemini"), firstJobs("grok"), firstJobs(null)].map((j) => j.length)).toEqual([1, 1, 1]);
 });
 
 test("a pat never repeats the line shown, Surprise me never keeps the animal", () => {

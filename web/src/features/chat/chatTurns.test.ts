@@ -155,6 +155,31 @@ test("chatTimeline: steps with no message between them stay one line; agent rows
   expect(t.layout[2].lastReply).toBe(false);
 });
 
+test("chatTimeline: cards go after the last reply of the turn, past a pause, never past another speaker", () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 24, 8, min)).toISOString();
+  const row = (text: string, min: number, role = "assistant") => ({ kind: "entry", e: { text, role, at: at(min) } });
+  const card = (text: string, min: number) => ({ ...row(text, min), card: true });
+  const steps = (text: string, min: number) => ({ kind: "tools", items: [{ text, role: "assistant", at: at(min) }] });
+  const who = (b: Block) => b.kind === "entry" ? b.e.role : "assistant";
+  const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant";
+  const line = (list: object[], streaming = false) => {
+    const t = chatTimeline(list as Block[], who, isReply, streaming);
+    return { ...t, names: t.blocks.map((b) => b.kind === "entry" ? b.e.text : b.kind === "tools" ? b.items[0].text : "") };
+  };
+  const u = row("u", 0, "user");
+  expect(line([u, card("form", 1), row("r", 2), row("note", 3, "board"), row("r2", 4)]).names).toEqual(["u", "r", "form", "note", "r2"]);
+  // 20 minutes later the same speaker goes on: a new face and name, and the card is under that reply.
+  const paused = line([u, row("r", 1), card("form", 2), row("later", 22)]);
+  expect(paused.names).toEqual(["u", "r", "later", "form"]);
+  expect(paused.layout.map((l) => l.start)).toEqual([true, true, true, false]);
+  expect(paused.layout.map((l) => l.lastReply)).toEqual([false, true, true, false]);
+  // Nothing but the card before the pause: its time divider isn't lost.
+  expect(line([row("u", 0, "user"), card("form", 90), row("later", 110)]).layout[1].divider).toBeTruthy();
+  // Still working: the live steps line stays last; the reply being written comes before the card.
+  const live = line([u, row("r", 1), card("form", 2), steps("s", 3)], true);
+  expect([live.names, live.deferredAt]).toEqual([["u", "r", "form", "s"], 2]);
+});
+
 test("shortStep: a file tool's path becomes its file name; other steps stay as they are", () => {
   expect(shortStep("Read: /Users/leo/.claude-kanban/attachments/a8418c183597423b947f9bfe86c6a56c.png")).toBe("Read: a8418c183597423b947f9bfe86c6a56c.png");
   expect(shortStep("Edit: ~/dev/app/src/api.ts")).toBe("Edit: api.ts");

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { scrollForDesk } from "./useShrinkHeader";
-import { gapOf, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS } from "../features/chat/chatFollow";
+import { endTop, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS } from "../features/chat/chatFollow";
 
 /**
  * Keeps a chat log pinned to the bottom while it was at the bottom, like a chat app. Shared by the ticket chat and the
@@ -8,8 +8,16 @@ import { gapOf, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS }
  * a picture finishing loading, and the log getting shorter because the message box grew (typing several lines).
  * Scrolled up to read, nothing moves: `onNew` is called instead (the "New messages" button).
  * While the user presses in the log (selecting text, dragging, touching), new content waits until they let go.
+ * endForm: the open form at the end of the chat, if any; the chat then follows no further than its top (endTop).
  */
-export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew: () => void) {
+export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew: () => void, endForm?: () => HTMLElement | undefined) {
+  const endFormRef = useRef(endForm);
+  endFormRef.current = endForm;
+  const endOf = (el: HTMLElement) => {
+    const form = endFormRef.current?.();
+    return endTop(el, form ? form.getBoundingClientRect().top - el.getBoundingClientRect().top : null);
+  };
+  const gapOf = (el: HTMLElement) => Math.max(0, endOf(el) - el.scrollTop);
   const stickToBottom = useRef(true);
   // Bottom gap and scroll position as last seen, to tell new content below the view from a scroll.
   const lastGap = useRef(0);
@@ -56,8 +64,8 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
       const userCaused = Date.now() - releasedAt.current < USER_CHANGE_MS;
       const what = onContentChange({ before: lastGap.current, after, stuck: stickToBottom.current, pressing: pressing.current, userCaused });
       if (userCaused && after > lastGap.current) stickToBottom.current = after < NEAR_BOTTOM;
-      if (what === "scroll" && shift) scrollForDesk(el, el.scrollHeight);
-      else if (what === "scroll") el.scrollTop = el.scrollHeight;
+      if (what === "scroll" && shift) scrollForDesk(el, endOf(el));
+      else if (what === "scroll") el.scrollTop = endOf(el);
       else if (what === "hold") held.current = true;
       else if (what === "button") onNewRef.current();
       lastGap.current = gapOf(el);
@@ -73,7 +81,7 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
       if (!pressing.current) return;
       pressing.current = false;
       releasedAt.current = Date.now();
-      if (held.current && stickToBottom.current) el.scrollTop = el.scrollHeight;
+      if (held.current && stickToBottom.current) el.scrollTop = endOf(el);
       held.current = false;
       lastGap.current = gapOf(el);
     };
@@ -106,5 +114,5 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
     return { gap, movedUp };
   };
 
-  return { stickToBottom, lastGap, pressing, noteScroll };
+  return { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf };
 }

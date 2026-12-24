@@ -6,7 +6,7 @@ cloud provider gets no strip, nor does a board none of whose teammates runs on C
 Sign in opens `ClaudeSignInSheet`, three
 steps (open the sign-in page, approve and copy the code, paste it and Finish sign-in). The server side is
 `rust/src/outside/claude_signin.rs` (`/api/claude-signin*`, event `claude-signin.updated`): it checks the status in the
-background and runs `claude auth login` on the Mac. Start, paste and cancel are for the user only. `signinText.ts`
+background and runs `claude auth login` on the Mac; its alerts follow the strip's rule too (nothing on Claude and another AI ready: none). Start, paste and cancel are for the user only. `signinText.ts`
 holds the strip's words and the pasted code's check. With `account` the sheet signs in another Claude account (Team →
 Defaults, `../settings/ClaudeAccounts.tsx`) and says to open the link where that account is signed in.
 

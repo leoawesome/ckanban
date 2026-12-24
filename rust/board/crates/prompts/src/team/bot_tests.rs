@@ -338,3 +338,79 @@ fn a_board_with_codex_as_its_default_keeps_its_small_jobs() -> io::Result<()> {
     assert!(matches!(team.job_run(Some("red"), "small"), JobRun::Off(_)));
     Ok(())
 }
+
+/// Welcome is the user's pick: a first teammate on Claude or Codex gets both jobs under its permanent ID, one on Gemini
+/// or Grok none, and a job saved before stays.
+#[test]
+fn the_first_teammate_gets_the_jobs_only_on_claude_or_codex() -> io::Result<()> {
+    let jobs = |ai: &str, before: Value| -> io::Result<(String, Value)> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        save(&root.join("profiles/red/profile.json"), &json!({"name":"red","slug":"red","path":"/tmp/x","createdAt":"2026-11-01T00:00:00.000Z"}))?;
+        let file = root.join("teammates.json");
+        if !before.is_null() {
+            save(&file, &json!({ "jobs": before }))?;
+        }
+        Store::new(root).initialize()?;
+        let team = super::super::store::Team::new(root);
+        team.make_first("red", &json!({ "ai": ai, "name": "Pip" })).map_err(|e| io::Error::other(e.message))?;
+        let id = Store::new(root).list(None)?.default.unwrap_or_default();
+        let saved: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        // Welcoming twice changes nothing.
+        assert_eq!(team.make_first("red", &json!({ "ai": "claude" })).err().map(|e| e.status), Some(409));
+        assert_eq!(std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null), saved);
+        Ok((id, saved["jobs"].clone()))
+    };
+    for ai in ["claude", "codex"] {
+        let (id, saved) = jobs(ai, Value::Null)?;
+        assert_eq!((id.len(), saved), (32, json!({ "alerts": id, "small": id })), "{ai}");
+        let (id, saved) = jobs(ai, json!({ "small": "helper" }))?;
+        assert_eq!(saved, json!({ "small": "helper", "alerts": id }), "{ai}");
+    }
+    for ai in ["gemini", "grok"] {
+        assert_eq!(jobs(ai, Value::Null)?.1, Value::Null, "{ai}");
+    }
+    Ok(())
+}
+
+/// Data 0.23.0 saved (jobs under the teammate's name) keeps its jobs through the move to permanent IDs.
+#[test]
+fn jobs_saved_by_0_23_stay_with_their_teammate() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    save(&root.join("profiles/red/profile.json"), &json!({"name":"red","slug":"red","path":"/tmp/x","createdAt":"2026-11-01T00:00:00.000Z","provider":"codex"}))?;
+    let saved = json!({ "default": "pip", "jobs": { "alerts": "pip", "small": "pip" } });
+    save(&root.join("teammates.json"), &saved)?;
+    save(&root.join("teammates-moved.json"), &json!({ "at": "2026-11-01T00:00:00.000Z", "left": [] }))?;
+    save(&root.join("huddle-presets.json"), &json!([{ "name": "pip", "label": "Pip", "prompt": "", "provider": "codex", "aiOf": "codex" }]))?;
+    Store::new(root).initialize()?;
+    let team = super::super::store::Team::new(root);
+    team.set_ais(std::sync::Arc::new(ClaudeAndCodex));
+    assert_eq!(team.make_first("red", &json!({ "ai": "codex" })).err().map(|e| e.status), Some(409));
+    assert_eq!((team.job_handle(None, "alerts").as_deref(), team.job_handle(Some("red"), "small").as_deref()), (Some("pip"), Some("pip")));
+    assert_eq!(read::<Value>(&root.join("teammates.json"))?, saved);
+    Ok(())
+}
+
+/// The strip's rule, asked by the sign-in alert too.
+#[test]
+fn a_board_uses_claude_when_a_teammate_runs_on_it() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    save(&root.join("profiles/red/profile.json"), &json!({"name":"red","slug":"red","path":"/tmp/x","createdAt":"2026-11-01T00:00:00.000Z"}))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let team = super::super::store::Team::new(root);
+    team.set_ais(std::sync::Arc::new(ClaudeAndCodex));
+    assert!(!team.uses_claude("red"), "nobody welcomed yet");
+    put(&s, 1, None, profile("fox", "codex"))?;
+    assert!(!team.uses_claude("red"));
+    let pip = put(&s, 2, None, profile("pip", "claude"))?;
+    assert!(team.uses_claude("red"));
+    // A hidden one still runs its schedules and keeps its jobs.
+    team.hide_bot("red", &pip, true, 3).map_err(|e| io::Error::other(e.message))?;
+    let who = team.who("red");
+    assert_eq!((who.rows.len(), who.archive.len()), (1, 1));
+    assert!(team.uses_claude("red"), "hidden");
+    Ok(())
+}

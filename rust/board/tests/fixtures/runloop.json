@@ -447,7 +447,7 @@
    {"error":"Failed To Start: Claude","expect":"null"},
    {"error":"Executable not found in $PATH: \"claude\"","expect":"\"Claude Code isn't installed, or the board can't find it. Install it from https://claude.com/claude-code and sign in, then start the ticket again. If it still fails, run `ckanban install` in Terminal so the board finds Claude Code.\""},
    {"error":"executable not found in $path: claude","expect":"\"Claude Code isn't installed, or the board can't find it. Install it from https://claude.com/claude-code and sign in, then start the ticket again. If it still fails, run `ckanban install` in Terminal so the board finds Claude Code.\""},
-   {"error":"Please run /login · API key","expect":"\"Claude Code isn't signed in. Open Terminal, type `claude`, sign in, then start the ticket again.\""},
+   {"error":"Please run /login · API key","expect":"\"Claude Code isn't signed in. Tap Sign in on the board, then start the ticket again.\""},
    {"error":"failed to start\nclaude","expect":"null"},
    {"error":"something else","expect":"null"},
    {"error":"","expect":"null"},

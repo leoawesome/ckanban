@@ -118,11 +118,13 @@ export const OLD_LINE_MIN_TOKENS = 100_000;
 export { before } from "./branchPoint";
 import { before } from "./branchPoint";
 
+/** The cards that come with a reply. One rule for all: each is drawn after the last reply of its turn (group, chatTimeline). */
 export const CARDS = ["questions", "proposal", "branch", "huddle", "deletion", "scheduleDeletion", "helperRule", "teammate", "squad", "automation", "keys", "connect"] as const;
 
 /**
  * Tool calls (and subagents) in a row fold into one block; a branch point (splitAt) starts a new one. A reply that
- * only repeats the questions form just above it in the same run is left out: the form already says it.
+ * only repeats the questions form of the same run is left out: the form already says it. A message's cards are a block of
+ * their own (`card`), so they can go after the turn's last reply while its text stays where it was said.
  */
 export function group(entries: SessionEntry[], splitAt?: string): Block[] {
   const out: Block[] = [];
@@ -136,7 +138,11 @@ export function group(entries: SessionEntry[], splitAt?: string): Block[] {
       const kind = e.kind === "tool" ? "tools" : e.kind === "agent" ? "agents" : "workflows";
       if (prev?.kind === kind && before(prev.items[0], splitAt) === before(e, splitAt)) prev.items.push(e);
       else out.push({ kind, items: [e] });
-    } else out.push({ kind: "entry", e, index });
+    } else {
+      const card = e.role === "assistant" && CARDS.some((k) => e[k]);
+      if (!card || replyText(e.text)) out.push({ kind: "entry", e, index });
+      if (card) out.push({ kind: "entry", e, index, card: true });
+    }
   });
   return out;
 }

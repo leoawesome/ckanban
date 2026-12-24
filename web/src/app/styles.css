@@ -2087,7 +2087,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .sidebar-resize:focus-visible { outline: none; }
 .sidebar-toggle { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; }
 .sidebar-toggle.on { color: var(--text); }
-.panel-main { order: -1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.panel-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+/* The details come first in the page. Not in a task's panel (.task-sheet-body), whose title bar stays on top. */
+.panel-body > .panel-main { order: -1; }
 .panel-scroll { flex: 1; overflow-y: auto; padding: var(--sp-5) var(--sp-6); }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .field-key { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
@@ -2790,7 +2792,7 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 /* Short landscape windows need the chat height even with details open. */
 @media (max-width: 720px), (max-width: 900px) and (height > 500px) {
   .panel-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .panel-main { order: 0; }
+  .panel-body > .panel-main { order: 0; }
   .panel-details { max-height: 40vh; border-left: 0; border-bottom: 1px solid var(--border); }
   .sidebar-resize { display: none; }
   .panel-body.details-closed { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
@@ -5382,7 +5384,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   }
   .modal.new-ticket-modal::before { content: ""; display: block; width: 40px; height: 5px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--muted) 45%, transparent); margin: var(--sp-3) auto 0; }
   .new-ticket-modal .modal-head { padding-top: var(--sp-2h); }
-  .new-ticket-run-panel .select-trigger { font-size: var(--fs-lg); }
+  :is(.new-ticket-run-panel, .new-ticket-board) .select-trigger { font-size: var(--fs-lg); }
   .new-ticket-actions .btn.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
   .new-ticket-actions .btn.ghost:disabled { opacity: 0.55; }
 
@@ -5835,6 +5837,9 @@ a.tk-link:hover { text-decoration-style: solid; }
 .new-ticket-link:empty { display: none; }
 .new-ticket-link p, .new-ticket-shared { margin: 0; padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .new-ticket-shared { background: var(--warn-soft); color: var(--warn); }
+.new-ticket-board { display: flex; flex-direction: column; gap: var(--sp-2); }
+.new-ticket-board .select-trigger { width: 100%; min-height: var(--tap); }
+.new-ticket-board .select-trigger:disabled { opacity: 0.55; cursor: default; }
 .new-ticket-kept { display: flex; align-items: center; gap: var(--sp-3); margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 @media (max-width: 720px), (pointer: coarse) {
   .new-ticket-kept { margin: calc(-1 * var(--sp-3)) 0; }

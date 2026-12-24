@@ -117,7 +117,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   const originalFace = NEW_LOOK;
   const dirty = name !== aiName || on !== (initialAi.current ?? first)
     || face.animal !== originalFace.animal;
-  const jobs = firstJobs([on]);
+  const jobs = firstJobs(on);
   const model = startModel(gallery.ais, on, gallery.default);
   return (
     <Modal dirtyRef={visit.dirtyRef} title="Meet your first teammate" guard={!busy && dirty} guardKind="changes" onClose={() => { if (!busy) onClose(); }} className="jn-full" bare focusDialog>
@@ -137,7 +137,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
               </div>
             )}
             <FaceGrid picked={face.animal} onPick={pickFace} />
-            {phone ? <p className="jn-jobs-line">{jobs.length > 1 ? "Starts every ticket and tells you when something needs you." : "Starts every ticket."}</p> : (
+            {phone ? <p className="jn-jobs-line">{jobs.length > 1 ? "Starts every ticket, writes titles and notes, and tells you when something needs you." : "Starts every ticket."}</p> : (
               <ul className="jn-jobs">
                 {jobs.map((t) => <li key={t}><CheckIcon size={14} />{t}</li>)}
               </ul>

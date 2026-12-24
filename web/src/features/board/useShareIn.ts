@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "../../components/toast";
 import { isStandalone } from "../helper/push";
 import { sharedFields, sharedInto } from "./newTicketText";
+import type { TicketMode } from "../../lib/api";
 import { dropDraft, dropShare, readDraft, stored, sweepDrafts, sweepShares, takeShare, type Draft, type Lost, type Shared, type SharedFiles } from "./shareIn";
 
 const WAITING = "ckanban.share";
@@ -31,12 +32,14 @@ function arrived(): string | null {
   return session.get(WAITING);
 }
 
-export type SharedForm = { title: string; body: string; files?: string; shared?: SharedFiles; lost?: Lost };
+export type SharedForm = { title: string; body: string; files?: string; mode?: TicketMode; shared?: SharedFiles; lost?: Lost };
 
 /**
  * A share waiting for this page: `open` shows New ticket (on `board`, when an unsaved ticket was being written there)
  * with `form` filled in, once `ready` (a board is shown and no New ticket is open). `ask`: an unsaved ticket was cut off
- * by the share, so the user picks what to do with both. `done`: the form closed.
+ * by the share, so the user picks what to do with both. `carry`: the form as it is now, for the one another board opens
+ * in its place (its Board field); with `shared` in it that one says where it came from and waits its second anew.
+ * `done`: the form closed.
  */
 export function useShareIn(ready: boolean, open: (board?: string) => void) {
   const [form, setForm] = useState<SharedForm | null>(null);
@@ -81,6 +84,7 @@ export function useShareIn(ready: boolean, open: (board?: string) => void) {
   return {
     form, settled: settled && !asking,
     ask: asking && { title: asking.draft.title.trim(), add: () => answer(true), keep: () => answer(false) },
+    carry: (now: SharedForm & { shared: SharedFiles }) => setForm(now),
     done: () => setForm(null),
   };
 }

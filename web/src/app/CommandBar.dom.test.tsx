@@ -214,7 +214,7 @@ test("on a phone two tickets come before the chat messages, so they stay above t
   }
 });
 
-/** Each found ticket's title and place, as "Title: Place" (a hidden task's row: its main ticket's title). */
+/** Each found ticket's title and place, as "Title: Place". */
 async function places(words: string, { tickets = [], inbox = [], rows = [] }: { tickets?: object[]; inbox?: object[]; rows?: object[] }) {
   const original = globalThis.fetch;
   let loaded = false;
@@ -285,15 +285,158 @@ test("another board's tickets say it too, from the Inbox list and the row", asyn
   });
 });
 
-test("a hidden task's row says where its main ticket's card sits, the ticket it opens", async () => {
-  const task = (id: string, main: string) => ({ profile: "west", profileName: "West", id, title: "Peridot step", status: "review", running: true, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, mainTicket: { id: main, title: `Main ${main}` } });
-  expect(await places("peridot", { rows: [
-    task("t_1", "m1"), task("t_2", "m2"),
-    { profile: "west", profileName: "West", id: "m1", title: "Main m1", status: "review", running: false, tracking: true, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null },
-  ] })).toEqual({
-    // m2 isn't among the open tickets: it is Done.
-    "Main m1via Peridot step": "Tracking", "Main m2via Peridot step": "Done",
+/** The bar on the west board's rows and a chat search that answers per limit; what was opened is noted. */
+async function searched(o: { rows?: object[]; initial?: string; chats?: (limit: number) => object | null },
+  run: (b: { host: HTMLElement; root: ReturnType<typeof createRoot>; opened: unknown[][]; asked: number[]; input: HTMLInputElement; options: () => HTMLElement[]; key: (k: string) => void; type: (v: string) => void }) => Promise<void>) {
+  const original = globalThis.fetch;
+  const asked: number[] = [];
+  globalThis.fetch = (async (url: string) => {
+    const params = new URL(url, location.href).searchParams;
+    if (url.includes("chat-search")) {
+      asked.push(Number(params.get("limit")));
+      const answer = o.chats?.(asked.at(-1)!) ?? (o.chats ? null : { hits: [], total: 0, indexing: false });
+      return answer ? Response.json(answer) : new Response("Unavailable", { status: 503 });
+    }
+    return Response.json(params.get("scope") === "open" ? (o.rows ?? []).map((r) => ({ profile: "west", profileName: "West", status: "done", running: false, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, ...r })) : []);
+  }) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const opened: unknown[][] = [];
+  const noop = () => {};
+  try {
+    root.render(createElement(CommandBar, { profiles: [{ slug: "west", name: "Westside" }] as any, current: "east", tickets: [], needYou: new Map(), actions: [], ...(o.initial === undefined ? {} : { initial: o.initial }),
+      onOpenTicket: (...a: unknown[]) => { opened.push(a); }, onOpenChat: (hit: { uuid: string }) => { opened.push(["chat", hit.uuid]); }, onSwitchBoard: noop, onClose: noop }));
+    const input = await wait(() => host.querySelector("input"));
+    await run({ host, root, opened, asked, input,
+      options: () => [...host.querySelectorAll<HTMLElement>('[role="option"]')],
+      key: (k) => input.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })),
+      type: (v) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      } });
+  } finally {
+    root.unmount();
+    host.remove();
+    globalThis.fetch = original;
+  }
+}
+const settled = (host: HTMLElement) => wait(() => host.querySelector('[role="option"]') && !host.textContent!.includes("Searching"));
+
+test("a task without a card says its own title, state and main ticket, and opens over that one; one row a feature", async () => {
+  const main = (id: string) => ({ mainTicket: { id, title: `Shop ${id}` } });
+  await searched({ initial: "mockup peridot", rows: [
+    { id: "a", title: "Peridot: one merged mockup", ...main("m1") },
+    { id: "b", title: "A mockup peridot", status: "review", ...main("m1") },
+    { id: "c", title: "Peridot mockup", running: true, status: "in_progress", ...main("m2") },
+    // The main ticket's own title matches better than its task's, or as well.
+    { id: "m3", title: "Mockup peridot" }, { id: "d", title: "Peridot mockup again", ...main("m3") },
+    { id: "m4", title: "Peridot and a mockup", updatedAt: "2026-12-01" }, { id: "e", title: "The peridot, a mockup", ...main("m4") },
+  ] }, async ({ host, opened, options }) => {
+    await settled(host);
+    const rows = options().filter((o) => o.querySelector(".cmdbar-status"));
+    const said = (r: HTMLElement) => `${r.querySelector(".cmdbar-title")!.textContent}: ${r.querySelector(".cmdbar-status")!.textContent}`;
+    expect(rows.map(said).sort()).toEqual(["A mockup peridotTask of Shop m1: In review", "Mockup peridot: Done", "Peridot and a mockup: Done", "Peridot mockupTask of Shop m2: In Progress"]);
+    const task = rows.find((r) => r.textContent!.includes("Shop m1"))!;
+    expect(task.querySelector("mark")!.textContent).toBe("mockup peridot");
+    task.click();
+    rows.find((r) => r.textContent!.startsWith("Mockup"))!.click();
+    expect(opened).toEqual([["west", "m1", "b"], ["west", "m3"]]);
   });
+});
+
+const hits = (n: number) => Array.from({ length: n }, (_, i) => ({ board: "west", ticketId: `t_${i}`, title: `Chat ${i}`, snippet: "x", uuid: `u${i}`, at: "", who: "you" }));
+
+test("More messages loads up to 50 in place, with the first new one selected, then says to add a word", async () => {
+  await searched({ initial: "jade", chats: (limit) => ({ hits: hits(limit), total: 70, indexing: false }) }, async ({ host, opened, asked, options, key, type }) => {
+    await settled(host);
+    expect(options().at(-1)!.textContent).toBe("More messages");
+    expect(options()).toHaveLength(9);
+    expect(host.textContent).not.toContain("Add a word");
+    for (let i = 0; i < 8; i++) key("ArrowDown");
+    await wait(() => options()[8].getAttribute("aria-selected") === "true");
+    key("Enter");
+    await wait(() => options().length === 50);
+    expect(asked).toEqual([8, 50]);
+    expect(host.querySelector('[aria-selected="true"]')!.textContent).toContain("Chat 8");
+    expect(host.textContent).toContain("50 of 70 messages");
+    expect(host.textContent).toContain("Add a word to narrow it down");
+    key("Enter");
+    expect(opened).toEqual([["chat", "u8"]]);
+    // Other words start at 8 again.
+    type("jade ring");
+    await wait(() => options().length === 9);
+  });
+});
+
+test("no More messages when all are listed, and a failed load keeps the first ones with a Retry", async () => {
+  await searched({ initial: "onyx", chats: () => ({ hits: hits(8), total: 8, indexing: false }) }, async ({ host, options }) => {
+    await settled(host);
+    expect(options()).toHaveLength(8);
+    expect(host.textContent).not.toContain("Add a word");
+  });
+  let down = true;
+  await searched({ initial: "agate", chats: (limit) => (limit === 50 && down ? null : { hits: hits(Math.min(limit, 20)), total: 20, indexing: false }) }, async ({ host, options }) => {
+    await settled(host);
+    options().at(-1)!.click();
+    const retry = await wait(() => host.querySelector<HTMLButtonElement>('button[aria-label="Retry searching older chat messages"]'));
+    expect(options()).toHaveLength(9);
+    down = false;
+    retry.click();
+    await wait(() => options().length === 20);
+    expect(host.textContent).not.toContain("Add a word");
+  });
+});
+
+test("a redraw leaves the list where it was scrolled; moving the selection brings its row into view", async () => {
+  const original = Element.prototype.scrollIntoView;
+  let scrolls = 0;
+  await searched({ initial: "topaz", chats: () => ({ hits: hits(8), total: 8, indexing: false }) }, async ({ host, root, key }) => {
+    await settled(host);
+    // Chrome's answers with a promise, which an effect must not hand on to React.
+    Element.prototype.scrollIntoView = (() => { scrolls++; return Promise.resolve(); }) as unknown as typeof original;
+    try {
+      const noop = () => {};
+      root.render(createElement(CommandBar, { profiles: [], current: "east", tickets: [], needYou: new Map(), actions: [], onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(scrolls).toBe(0);
+      key("ArrowDown");
+      await wait(() => scrolls === 1);
+      key("ArrowDown");
+      await wait(() => scrolls === 2);
+      expect(host.querySelectorAll('[role="option"]')).toHaveLength(8);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});
+
+test("the words come back selected for 10 minutes after a result was opened, and only then", async () => {
+  const rows = [{ id: "k", title: "Kunzite" }];
+  const now = Date.now;
+  /** Opens the bar, notes its words, then types and leaves by Enter (a result) or without one. */
+  const visit = async (open: boolean, initial?: string) => {
+    let words = "", selected = "";
+    await searched({ rows, initial }, async ({ host, input, key, type }) => {
+      words = input.value;
+      selected = input.value.slice(input.selectionStart!, input.selectionEnd!);
+      type("kunzite");
+      await settled(host);
+      if (open) key("Enter");
+    });
+    return [words, selected];
+  };
+  try {
+    expect(await visit(false)).toEqual(["", ""]);
+    expect(await visit(true)).toEqual(["", ""]);
+    expect(await visit(false)).toEqual(["kunzite", "kunzite"]);
+    expect(await visit(true)).toEqual(["", ""]);
+    // Words that came along win.
+    expect(await visit(true, "opal")).toEqual(["opal", ""]);
+    Date.now = () => now() + 10 * 60_000 + 1;
+    expect(await visit(false)).toEqual(["", ""]);
+  } finally {
+    Date.now = now;
+  }
 });
 
 test("a found chat's text starts near the word on a phone, and as sent on a computer", async () => {

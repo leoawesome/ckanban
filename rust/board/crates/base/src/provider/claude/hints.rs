@@ -46,7 +46,7 @@ pub fn claude_setup_hint(error: &str) -> Option<&'static str> {
         return Some("Claude Code isn't installed, or the board can't find it. Install it from https://claude.com/claude-code and sign in, then start the ticket again. If it still fails, run `ckanban install` in Terminal so the board finds Claude Code.");
     }
     if login_re().is_match(error) {
-        return Some("Claude Code isn't signed in. Open Terminal, type `claude`, sign in, then start the ticket again.");
+        return Some("Claude Code isn't signed in. Tap Sign in on the board, then start the ticket again.");
     }
     None
 }
