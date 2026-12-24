@@ -13,7 +13,9 @@ use crate::provider::CLAUDE;
 use crate::provider::run::DEFAULT_STALL_MINUTES;
 use crate::runs::js::truthy;
 
-fn due(t: &Tk, now: f64, delay_ms: f64, claude_ready: impl FnOnce() -> bool) -> bool {
+/// `claude_ready`: Claude can work now. `moves`: this board's Claude work may use another account, so a wait ends as
+/// soon as one of them can work, also before the reset it was given.
+fn due(t: &Tk, now: f64, delay_ms: f64, claude_ready: impl FnOnce() -> bool, moves: impl FnOnce() -> bool) -> bool {
     if !desk::waits_for_limit(t) {
         return false;
     }
@@ -22,10 +24,15 @@ fn due(t: &Tk, now: f64, delay_ms: f64, claude_ready: impl FnOnce() -> bool) -> 
         return false;
     }
     let picked = truthy(l.get("userSet"));
-    if !picked && truthy(l.get("recheckClaude")) && l.get("provider").and_then(Value::as_str).unwrap_or(CLAUDE) == CLAUDE {
+    let claude = !picked && l.get("provider").and_then(Value::as_str).unwrap_or(CLAUDE) == CLAUDE;
+    if claude && truthy(l.get("recheckClaude")) {
         return claude_ready();
     }
-    l.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + if picked { 0.0 } else { delay_ms } <= now)
+    let Some(r) = l.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms) else { return false };
+    if claude && r > now && moves() {
+        return claude_ready();
+    }
+    r + if picked { 0.0 } else { delay_ms } <= now
 }
 
 impl RunLoop {
@@ -126,11 +133,12 @@ impl RunLoop {
         // Read availability outside the decision lock. Recheck the current wait inside it
         // in case the user picked a later time while the snapshot was taken.
         let claude_ready = auto && self.work(CLAUDE).can;
+        let moves = auto && self.claude_moves(slug);
         // One decision: Continue now and the automatic continue can't both send "continue".
         let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         if auto {
-            if !due(&t, self.now(), CONTINUE_DELAY_MS, || claude_ready) || self.is_running(slug, id) {
+            if !due(&t, self.now(), CONTINUE_DELAY_MS, || claude_ready, || moves) || self.is_running(slug, id) {
                 return Ok(t);
             }
             let day = day_key(self.now());
@@ -142,7 +150,8 @@ impl RunLoop {
                 1 => "sent the message that waited.".to_string(),
                 n => format!("sent the {n} messages that waited."),
             };
-            self.note(slug, id, &format!("The usage limit has reset: {sent}"));
+            let early = moves && t.get("limit").and_then(|l| l.get("resetAt")).and_then(Value::as_str).is_some_and(|r| super::followup::iso_ms(r) > self.now());
+            self.note(slug, id, &format!("{}: {sent}", if early { "Claude can work again" } else { "The usage limit has reset" }));
         }
         self.go_on(slug, id, None)
     }
@@ -167,12 +176,12 @@ impl RunLoop {
     /// `dueContinues`: tickets waiting for a usage limit to reset whose automatic continue is due.
     pub fn due_continues(&self, slug: &str, delay_ms: f64) -> Vec<String> {
         let now = self.now();
-        let mut ready = None;
+        let (mut ready, mut moves) = (None, None);
         self.tickets
             .list(slug)
             .tickets
             .iter()
-            .filter(|t| due(t, now, delay_ms, || *ready.get_or_insert_with(|| self.work(CLAUDE).can)) && !self.is_running(slug, &t.id))
+            .filter(|t| due(t, now, delay_ms, || *ready.get_or_insert_with(|| self.work(CLAUDE).can), || *moves.get_or_insert_with(|| self.claude_moves(slug))) && !self.is_running(slug, &t.id))
             .map(|t| t.id.clone())
             .collect()
     }

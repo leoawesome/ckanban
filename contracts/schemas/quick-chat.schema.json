@@ -121,6 +121,7 @@
       "description": "The teammate the current conversation is with; another one starts a fresh conversation."
     },
     "accountSwaps": {
+      "description": "The board's lines about Claude carrying on with another account.",
       "type": "array",
       "maxItems": 50,
       "items": {

@@ -71,6 +71,9 @@ After bringing in new main commits, repeat related checks even when conflicts ne
 - `usage.test.ts`: `GET /api/usage` against a local fake of Anthropic's endpoint (first call, cache hits counted on
   the fake, `fresh=1`, the one-call-a-minute gap, Anthropic failing with and without saved numbers, a 429, no
   credentials) and `GET /api/spend` (an empty board; runs, side calls, huddle agents, quick chats and the helper).
+- `claude-accounts.test.ts`: several Claude accounts with stand-in config folders: the list, sign-in and Remove (the
+  shared folder stays untouched), the move at a limit and back after the reset, both full, "Switch by itself" off, a
+  signed-out second account, a visitor, a meeting, a quick chat, a small job and a run with the user's own Chrome.
 - `callers.test.ts`: a board run (the fake Claude in `call` mode, calling the API without the run header) gets 403 on
   user-only routes while a program outside the board may delete a schedule; behind a front server its internal port
   refuses requests without the secret; the event stream delivers events while it stays open; the terminal's WebSocket.

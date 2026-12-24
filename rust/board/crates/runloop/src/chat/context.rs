@@ -556,6 +556,12 @@ impl ContextUsage {
     async fn call(&self, spec: &ContextSpec, fork_id: &str) -> Result<Value, String> {
         let mut cmd = tokio::process::Command::new(&self.opts.claude_bin);
         cmd.args(context_args(&spec.args, fork_id)).current_dir(&spec.cwd).envs(&spec.env);
+        // The account in use, as for the chat's next message (a small state in memory, a few file stamps).
+        if !spec.env.contains_key("CLAUDE_CONFIG_DIR")
+            && let Ok(Some(dir)) = tokio::task::spawn_blocking(ckanban_core::claude_accounts::dir_in_use).await
+        {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
         // Closed stdin: otherwise Claude Code waits a few seconds for input.
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let starting = crate::provider::tools::ready(crate::provider::CLAUDE).await;

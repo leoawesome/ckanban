@@ -16,6 +16,7 @@ server and no proxy: the `ckanban-rs` front server in `rust/` calls it (`src/rou
 | `record.rs` (`JsonRecord`) | `JSON.parse` + rewrite: fields Rust doesn't know stay, in place |
 | `usage.rs` (`UsageClient`) | `src/usage/usage.ts`: credentials (keychain unless `CKANBAN_NO_KEYCHAIN=1`, then `$CLAUDE_CONFIG_DIR/.credentials.json`), `CKANBAN_USAGE_URL`, the async request (reqwest, 10 s timeout) |
 | `usage_cache.rs` (`UsageCache`) | `src/usage/usage-cache.ts`: 4 min reuse, 1 min gap, 429 backoff, `usage-last.json` in Bun's exact format |
+| `claude_accounts.rs` (`Pool`) | the user's Claude accounts: their folders, which one new work uses, moving on at a limit, safe removal (`claude-accounts.json`) |
 | `usage_windows.rs` | `recordWindow` in `src/usage/ticket-usage.ts` (`usage-windows.json`) |
 | `spend.rs` (`SpendIndex`) | `SpendIndex.today()`/`recent()` in `src/usage/spend.ts`, `readSideSpend` in `src/runs/side-call.ts`, compressed logs from `src/runs/run-log.ts` |
 | `time.rs`, `jsnum.rs` | `toISOString`, `Date.parse`, `dayKey`, and how `JSON.stringify` writes numbers |

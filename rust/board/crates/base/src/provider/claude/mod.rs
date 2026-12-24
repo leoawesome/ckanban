@@ -5,6 +5,7 @@
 //! | File | What |
 //! | --- | --- |
 //! | `runner.rs` | `build_args`, `control_response`, `start_run` (the process, its stdin queue and timers) |
+//! | `accounts.rs` | a run with several Claude accounts: the one it starts on, and going on with another at a limit |
 //! | `install.rs` | finding `claude`, its projects and sessions, its defaults, sessions open in a terminal |
 //! | `default_model.rs` | the model a new chat gets when nothing picks one, named when a chat is resumed |
 //! | `effort.rs` | the effort Claude Code uses for a model when nothing picks one |
@@ -12,6 +13,7 @@
 //! | `side_call.rs` | a side call: one `claude -p --output-format json` answer |
 //! | this file | `ClaudeProvider`, and a ticket run's command line and environment (`run_args`, `run_env`) |
 
+pub mod accounts;
 pub mod default_model;
 pub mod effort;
 pub mod hints;
@@ -70,6 +72,33 @@ pub fn launch_options(s: &RunSetup) -> (Vec<String>, BTreeMap<String, String>) {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
     // A refresh between the two reads could otherwise enable everything with an empty deny list.
     (run_args(s, connectors.disallowed, connectors.selected), run_env(s, connectors.env))
+}
+
+/// A run's flags and its whole environment, the artifacts switch included.
+fn command_line(s: &RunSetup) -> (Vec<String>, BTreeMap<String, String>) {
+    let (args, mut env) = launch_options(s);
+    runner::artifact_env(&mut env, s.features.artifacts);
+    (args, env)
+}
+
+/// What `runner::start_run` takes for this run.
+fn options(bin: &str, setup: &RunSetup, watch: RunWatch) -> RunOptions {
+    let (args, env) = command_line(setup);
+    let mut o = RunOptions::new(bin, setup.cwd.clone(), args, watch.on_event);
+    o.input = setup.prompt.clone();
+    o.input_local = setup.prompt_is_command;
+    o.env = env;
+    o.idle_ms = setup.keep_open_ms;
+    o.stall_ms = watch.stall_ms;
+    o.on_stall = watch.on_stall;
+    o.on_waiting = watch.on_waiting;
+    o.on_tasks = watch.on_tasks;
+    o
+}
+
+/// Claude Code has saved this conversation, so it can be resumed. Blocking.
+fn saved_conversation(id: &str) -> bool {
+    ClaudeHistory.transcript(id).is_some()
 }
 
 /// Slack's "send a message" tools, whatever the connection is called; not its drafts or scheduled messages.
@@ -233,18 +262,11 @@ impl Provider for ClaudeProvider {
     }
 
     fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
-        let (args, env) = launch_options(&setup);
-        let mut o = RunOptions::new(self.bin.clone(), setup.cwd.clone(), args, watch.on_event);
-        o.input = setup.prompt.clone();
-        o.input_local = setup.prompt_is_command;
-        o.env = env;
-        runner::artifact_env(&mut o.env, setup.features.artifacts);
-        o.idle_ms = setup.keep_open_ms;
-        o.stall_ms = watch.stall_ms;
-        o.on_stall = watch.on_stall;
-        o.on_waiting = watch.on_waiting;
-        o.on_tasks = watch.on_tasks;
-        runner::start_run(o)
+        if let Some(pool) = accounts::for_run(&setup.env) {
+            let (bin, open) = (self.bin.clone(), setup.prompt.is_some());
+            return super::run::spawn_run(open, move |ctl| accounts::run(bin, setup, watch, pool, ctl));
+        }
+        runner::start_run(options(&self.bin, &setup, watch))
     }
 
     fn fork(&self, from: &str, cwd: &Path) -> Result<String, String> {
@@ -305,7 +327,11 @@ impl Provider for ClaudeProvider {
     }
 
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {
-        crate::runs::retry::limit_message(events, stderr).map(|message| LimitHit { message, resets_at_ms: None })
+        crate::runs::retry::limit_message(events, stderr).map(|message| {
+            // With several accounts the wait is until the first of them is free, not until this one is.
+            let pool = ckanban_core::claude_accounts::pool().filter(|p| p.several());
+            LimitHit { message, resets_at_ms: pool.and_then(|p| p.full_until(ckanban_core::time::now_ms())) }
+        })
     }
 
     fn transient_error(&self, events: &[Value], stderr: &str) -> Option<String> {
@@ -329,7 +355,7 @@ impl Provider for ClaudeProvider {
     }
 
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {
-        let caller = SideCaller { bin: Some(self.bin.clone()), cwd: None, env: None };
+        let caller = SideCaller { bin: Some(self.bin.clone()), ..Default::default() };
         async move { caller.call(input).await }.boxed()
     }
 }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const DEFAULT_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
+pub(crate) const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 pub const RATE_LIMITED: &str = "Anthropic is limiting usage checks";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -190,13 +190,15 @@ pub struct UsageClient {
     pub keychain: bool,
     /// `CLAUDE_CONFIG_DIR`, else `~/.claude`; the file is `.credentials.json` in it.
     pub claude_dir: PathBuf,
+    /// The Keychain item's name: Claude Code's own, or an added account's (`claude_accounts.rs`).
+    service: String,
     http: reqwest::Client,
 }
 
 impl UsageClient {
     pub fn new(url: impl Into<String>, keychain: bool, claude_dir: impl Into<PathBuf>) -> Self {
         let http = reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().expect("http client");
-        Self { url: url.into(), keychain, claude_dir: claude_dir.into(), http }
+        Self { url: url.into(), keychain, claude_dir: claude_dir.into(), service: KEYCHAIN_SERVICE.into(), http }
     }
 
     pub fn from_env() -> Self {
@@ -207,9 +209,15 @@ impl UsageClient {
         Self::new(url, keychain, claude_dir)
     }
 
-    async fn read_keychain(account: Option<&str>) -> Option<String> {
+    /// The client of an added account: its folder, and the Keychain item Claude Code keeps for that folder.
+    pub fn for_account(dir: PathBuf) -> Self {
+        let service = crate::claude_accounts::keychain_service(&dir);
+        Self { service, claude_dir: dir, ..Self::from_env() }
+    }
+
+    async fn read_keychain(&self, account: Option<&str>) -> Option<String> {
         let mut cmd = tokio::process::Command::new("security");
-        cmd.args(["find-generic-password", "-s", KEYCHAIN_SERVICE]);
+        cmd.args(["find-generic-password", "-s", &self.service]);
         if let Some(a) = account {
             cmd.args(["-a", a]);
         }
@@ -224,9 +232,9 @@ impl UsageClient {
         let mut raws = Vec::new();
         if self.keychain {
             if let Some(user) = crate::home::user_name() {
-                raws.push(Self::read_keychain(Some(&user)).await);
+                raws.push(self.read_keychain(Some(&user)).await);
             }
-            raws.push(Self::read_keychain(None).await);
+            raws.push(self.read_keychain(None).await);
         }
         let file = self.claude_dir.join(".credentials.json");
         raws.push(tokio::task::spawn_blocking(move || std::fs::read_to_string(file).ok()).await.ok().flatten());

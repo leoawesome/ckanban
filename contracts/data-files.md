@@ -138,7 +138,8 @@ it listed).
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
   spend-days.json  helper-spend.jsonl  usage-windows.json                                       CORE (history)
   plan-windows.json                                                                               CORE (history, plan %)
-  messages.json  waits.json  helper-state.json  claude-signin.json                                 STATE
+  messages.json  waits.json  helper-state.json  claude-signin.json  claude-accounts.json            STATE
+  claude-accounts/<id>/  claude-accounts/usage-<id>.json                                          STATE (added Claude accounts), CACHE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json  chat-index/<sessionId>.json
   claude-commands.json  model-versions.json  claude-models.json  automation-bin/ckanban           CACHE
   ai-models-seen.json  ai-update-<id>.json                                                        STATE (which models are new)
@@ -263,6 +264,9 @@ plan-windows.json
 messages.json
 claude-signin.json
 claude-signin-child.json
+claude-accounts.json
+claude-accounts/<id>/**              # an added Claude account's config folder: mostly links into the main one
+claude-accounts/usage-<id>.json
 waits.json
 waits.json.corrupt-<ms>
 helper-state.json
@@ -700,7 +704,7 @@ Fix it.
   only from when each Claude account had its own face, and isn't used to pick one any more);
   `teammate`: the handle of the teammate it is with when that isn't an AI's own, with `teammateAt` (when it was picked,
   so a rename is followed) and `teammateLabel` (its plain name then); `conversationWith`: the teammate the current
-  conversation is with. Archived sessions keep their own `conversationWith` when known. Older chats may include `accountSwaps` lines, kept as history.
+  conversation is with. Archived sessions keep their own `conversationWith` when known. `accountSwaps` are the lines `{at, text}` about Claude carrying on with another account (the last 50).
   `provider`: the AI its current conversation is on (missing for Claude).
   `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
   shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`; `state` is `connected`, `skipped` or `carried`, a
@@ -1060,7 +1064,9 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | --- | --- | --- |
 | `messages.json` | compact JSON +nl `{ version: 1, messages: StoredMessage[] }` (helper's sent and held alerts; each new one with `by: {name, label, face}`, the teammate that told you; optional `signIn: {browserId, browserName, site}`, `automation: {board, boardName, loopId, name}` and, on an urgent one about no ticket that is over by itself, `endedAt`) | `MessageStore.save` (`helper/messages.ts`), fixed-tmp |
 | `claude-signin.json` | compact JSON `{ warnedFor?: string, signedOutTold?: boolean, missingTold?: boolean }` (which sign-in notifications were sent) | `claude_signin.rs`, atomic | read at each status check |
-| Legacy `claude-accounts.json` and `claude-accounts/<id>/` | Ignored. Leave these folders intact because older versions linked them to Claude Code's history. | none | never |
+| `claude-accounts.json` | JSON `{ accounts: [{ id, email?, org?, ready }], chosen, auto, limits: { <id>: { until, at } } }` (times in epoch ms). `default` is Claude Code's own sign-in and always there. `ready` is set only after the user signed in here and Claude Code said so; a list from an older board has none, so its accounts show as signed out. Never a token. A file that isn't such a list is renamed `claude-accounts.json.corrupt-<ms>-<id>`; one that can't be read is left alone and nothing is saved over it | `claude_accounts.rs`, atomic | read at daemon start |
+| `claude-accounts/<id>/` | An added account's `CLAUDE_CONFIG_DIR`, mode 0700: links to the main folder's `projects`, `skills`, `settings.json` and so on, plus Claude Code's own `.claude.json` and, off a Mac, `.credentials.json`. Folders not in the list are never used or deleted. Remove signs the account out, then deletes the folder and its links, never what they point at | `claude_accounts.rs`, Claude Code | each run on it |
+| `claude-accounts/usage-<id>.json` | like `usage-last.json`, for that account | `UsageCache` | like `usage-last.json` |
 | `claude-signin-child.json` | compact JSON `{ pid, startedAt, daemon }`, only while a sign-in from the board runs | `claude_signin.rs`, atomic | read at daemon start: a sign-in left by a daemon killed hard is stopped if that pid is still a `claude auth login --claudeai` group leader started at `startedAt` (±10 s); removed |
 | `waits.json` | JSON (indent 1) +nl `{ version: 1, records, notifyUserAt, firstSummaryPending? }`; unreadable file renamed `waits.json.corrupt-<ms>` | `WaitStore.save` (`helper/waits.ts`), fixed-tmp |
 | `helper-state.json` | JSON (indent 1) +nl `RunnerState` (`helper/runner.ts`) | atomic |

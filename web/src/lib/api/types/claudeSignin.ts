@@ -28,10 +28,40 @@ export interface ClaudeSignInLogin {
   url: string | null;
   error: string | null;
   startedAt: string | null;
+  /** The added account it signs in; missing for Claude Code's own sign-in. */
+  account?: string;
 }
 
 /** `GET /api/claude-signin`, the answers of start, paste and cancel, and the `claude-signin.updated` event's `state`. */
 export interface ClaudeSignInState {
   status: ClaudeSignInStatus;
   login: ClaudeSignInLogin | null;
+}
+
+/** One of the user's Claude accounts, as `GET /api/claude-signin/accounts` lists them (the main one first). */
+export interface ClaudeAccount {
+  id: string;
+  /** "Main account", "Second account". */
+  name: string;
+  /** Claude Code's own sign-in: it can't be removed on the board. */
+  main: boolean;
+  email: string | null;
+  /** Null: not checked yet (the main account only). */
+  signedIn: boolean | null;
+  /** The user's pick: new runs use it while it has usage left. */
+  chosen: boolean;
+  /** Where new runs start now. */
+  inUse: boolean;
+  /** When a limit it reached is over; null when it has usage left. */
+  fullUntil: string | null;
+  /** Its plan usage as /api/usage gives it; null before the first check. */
+  usage: { windows?: { key: string; percent: number; resetsAt: string | null }[] } | null;
+}
+
+/** The answer of every `/api/claude-signin/accounts` call. */
+export interface ClaudeAccounts {
+  accounts: ClaudeAccount[];
+  /** "Switch by itself". */
+  auto: boolean;
+  canAdd: boolean;
 }

@@ -16,8 +16,12 @@ const message = (e: unknown) => (e as Error)?.message || "The board didn't answe
  * sheet left open on another device can't cancel or fill in a newer one; it says it was replaced instead. The code goes
  * straight to the Mac's Claude and is cleared from the field once sent.
  */
-export function ClaudeSignInSheet({ onClose, first }: {
+export function ClaudeSignInSheet({ onClose, first, account, name }: {
   onClose: () => void;
+  /** Another Claude account than Claude Code's own sign-in: its id, or "new" for one more. */
+  account?: string;
+  /** That account's name in the list ("Second account"). */
+  name?: string;
   /** Setup: signed in for the first time, not "again". */
   first?: boolean;
 }) {
@@ -40,7 +44,7 @@ export function ClaudeSignInSheet({ onClose, first }: {
     const mine = ++seq.current;
     setLogin(null); setUrl(null); setOpened(false); setCode(""); setFieldError(null); setError(null);
     try {
-      const s = await api.claudeSignInStart();
+      const s = await api.claudeSignInStart(account);
       if (closed.current) {
         if (s.login) api.claudeSignInCancel(s.login.id).catch(() => {});
         return;
@@ -119,8 +123,8 @@ export function ClaudeSignInSheet({ onClose, first }: {
         <div className="cs-done" role="status">
           <span className="cs-n cs-ok" aria-hidden><CheckIcon size={16} /></span>
           <div>
-            <b>{first ? "Claude is signed in." : "Claude is signed in again."}</b>
-            <p className="cs-hint">{first ? "Your first teammate sits down now." : "Tasks can run now. Cards that stopped with Sign-in needed can be retried."}</p>
+            <b>{account ? "The account is signed in." : first ? "Claude is signed in." : "Claude is signed in again."}</b>
+            <p className="cs-hint">{account ? "It is in the Accounts list. Choose it there to use it for new runs." : first ? "Your first teammate sits down now." : "Tasks can run now. Cards that stopped with Sign-in needed can be retried."}</p>
           </div>
         </div>
         <div className="cs-actions">
@@ -146,6 +150,7 @@ export function ClaudeSignInSheet({ onClose, first }: {
           <span className="cs-n" aria-hidden>{opened ? <CheckIcon size={14} /> : "1"}</span>
           <div className="cs-body">
             <b>Open the Claude sign-in page{opened && <span className="sr-only"> (done)</span>}</b>
+            {account && <span className="cs-hint">Open it where the other account is signed in, such as a private window.</span>}
             {url && (
               <a className="btn" href={url} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
                 {opened ? "Open again" : "Open sign-in page"}
@@ -188,9 +193,9 @@ export function ClaudeSignInSheet({ onClose, first }: {
   }
 
   return (
-    <Modal title={first ? "Sign in to Claude" : "Sign Claude back in"} onClose={close} className="cs-sheet">
+    <Modal title={account ? (name ? `Sign in to ${name.toLowerCase()}` : "Add a Claude account") : first ? "Sign in to Claude" : "Sign Claude back in"} onClose={close} className="cs-sheet">
       <div className="cs-content">
-        <p className="cs-sub">{`This signs in Claude on your ${machine()}. You can do it from here.`}</p>
+        <p className="cs-sub">{account ? `This signs in another Claude account on your ${machine()}. Your main account stays signed in.` : `This signs in Claude on your ${machine()}. You can do it from here.`}</p>
         {body}
       </div>
     </Modal>

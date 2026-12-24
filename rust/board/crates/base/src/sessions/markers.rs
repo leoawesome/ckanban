@@ -30,6 +30,12 @@ pub fn board_resume(text: &str) -> String {
     crate::prompts::js::context("Board: the user answered the box; carry on", text, &[(HIDDEN_ATTR, HIDDEN_RESUME.to_string())])
 }
 
+/// The board's message that a conversation goes on with another Claude account (`provider/claude/accounts.rs`).
+pub fn account_moved(content: &str) -> bool {
+    let tag = content.trim_start().strip_prefix(CONTEXT_TAG).and_then(|t| t.split_once('>')).map_or("", |(tag, _)| tag);
+    tag.contains(&format!(" {HIDDEN_ATTR}=\"{}\"", crate::provider::claude::accounts::MOVED))
+}
+
 static HIDDEN_BLOCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?s)<ckanban-context\b[^>]*\shidden="[^"]*"[^>]*>.*?</ckanban-context>"#).expect("valid regex"));
 

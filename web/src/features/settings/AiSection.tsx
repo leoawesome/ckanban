@@ -9,6 +9,7 @@ import { AI_NAMES, boardAiModel, boardAiEffort, aiEfforts, aiModelOptions, defau
 import { useAiTools } from "../../hooks/useAiTools";
 import { timeAgo } from "../../lib/time";
 import { AiVersion } from "./AiVersion";
+import { ClaudeAccounts } from "./ClaudeAccounts";
 import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
@@ -172,6 +173,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
                 options={[{ value: "", label: inherit(defaults.effort, "Default effort") }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
             </div>
           </Row>
+          <ClaudeAccounts />
         </div>
         {cards.map((id) => {
           const info = providerInfo(list, id);

@@ -22,6 +22,11 @@ fn login_re() -> &'static Regex {
     LOGIN.get_or_init(|| Regex::new(r"(?i-u:Please run /login)").expect("login regex"))
 }
 
+/// Claude Code's own message (never Claude's) says it isn't signed in.
+pub fn login_words(text: &str) -> bool {
+    login_re().is_match(text)
+}
+
 /// A run's event says Claude isn't signed in: its error result ("Not logged in · Please run /login"). Claude's own
 /// answers that only quote those words are no error results.
 pub fn signed_out(ev: &Value) -> bool {

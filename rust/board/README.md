@@ -95,7 +95,10 @@ satellite, Bun answering a route or board mode being off, that is how it was bef
 Since the provider layer (milestones 1 and 2 of Codex), `runner`, `claude` and the side caller live in
 `src/provider/claude/` (`runner.rs`, `install.rs`, `side_call.rs`) and `RunHandle` in `src/provider/run.rs`;
 `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still name them for the launch tests. Every run the
-board starts goes through the provider; Claude-only features are listed in `src/provider/README.md`.
+board starts goes through the provider; Claude-only features are listed in `src/provider/README.md`. `claude/accounts.rs`
+starts a run on the Claude account in use and carries the same conversation on with another one at a usage limit
+(`ckanban_core::claude_accounts`); the run loop, quick chats and meetings write the one line about it from its
+`ckanban_account` event (`runloop/account_note.rs`).
 
 A library for the run loop (R7a); nothing calls it at run time yet except `LiveCut` (the event stream's
 `ActivityCut`). One file per Bun file, listed in `src/runs/mod.rs`. What R7a calls:

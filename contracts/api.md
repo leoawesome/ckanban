@@ -203,7 +203,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
 `learned.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
-`chat.draft`, `chat.activity`, `context.updated`, `claude-signin.updated`, `run-undo` (`{profile, id}`: a run of that ticket was undone or redone), `disk.freeup` (`{status}`: Free up space moved on, the same object
+`chat.draft`, `chat.activity`, `context.updated`, `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `update.updated` (the fields of
 `UpdateInstall`, flat like `restart.updated`: sent on each change of Update now), `ai-tools.updated` (`{tools}`: the list of
@@ -988,9 +988,13 @@ keeps visibility. A save preserves choices for absent IDs. Hiding a floating cha
 | POST | `/api/agents/:id/install` | `:id` in `AGENT_IDS`; user only | 200 status | 403, 404 unknown id, `AgentError` |
 | POST | `/api/agents/:id/uninstall` | same; user only | 200 status | same |
 | GET | `/api/claude-signin` | | 200 `{status, login}` (`claude_signin.rs`) | |
-| POST | `/api/claude-signin/start` | body ignored | 200 `{status, login}` with `login.url` once Claude printed its link (waits up to 20 s) | 403 not the user |
+| POST | `/api/claude-signin/start` | `{account?}`: an added account's id, or `new` for one more; none: Claude Code's own sign-in | 200 `{status, login}` with `login.url` once Claude printed its link (waits up to 20 s) | 403 not the user, 404 unknown account, 409 no more accounts fit or its folder can't be used |
 | POST | `/api/claude-signin/paste` | `{id, code}` (`CODE#STATE`) | 200 `{status, login}` after Claude's verdict (up to 45 s) | 400 no id, empty or no `#`; 403 not the user; 409 sign-in `id` replaced or not waiting for a code |
 | POST | `/api/claude-signin/cancel` | `{id}` | 200 `{status, login}` (`id` stopped if it is the current one; a newer one is left alone) | 400 no id, 403 not the user |
+| GET | `/api/claude-signin/accounts` | query `check=1`: also ask each account's sign-in and usage again in the background (the news comes as `claude-accounts.updated`) | 200 `{accounts, auto, canAdd}`, see "Claude's accounts" below | |
+| POST | `/api/claude-signin/accounts/choose` | `{id}`: new runs use it | 200 the new list | 403 not the user, 404 unknown, 409 signed out |
+| POST | `/api/claude-signin/accounts/auto` | `{on: boolean}`: "Switch by itself" | 200 the new list | 400, 403 |
+| POST | `/api/claude-signin/accounts/remove` | `{id}` | 200 the new list | 400 the main account, 403, 404, 409 Claude works with it now. A sign-in still open for it is stopped first |
 | GET | `/api/snippets` | query `profile?` | 200 `Snippet[]` (global plus that board's); the first call on a data folder adds the starter snippets (`continue`, `run-the-tests`, `land-it`, `what-is-left`, global) unless one of that name exists, then writes `snippet-starters.json` so deleted starters never come back | |
 | POST | `/api/snippets` | snippet fields (`name`, `text`, `scope`, optional `button` boolean: the old "Show as button" flag, still stored when sent; the page no longer sets or uses it) | 201 `Snippet` | `SnippetError`, 500 `snippets.json` can't be read and couldn't be copied beside itself (nothing changed) |
 | PATCH | `/api/snippets/:id` | snippet fields | 200 `Snippet` | `SnippetError`, 500 `snippets.json` can't be read (nothing changed) |
@@ -1072,8 +1076,26 @@ Account connectors (names starting with `claude.ai `) are read-only. Named MCP m
   Cancel or a new start stop its whole process group. Start, paste and cancel are user only (`userOnly`): a run's or huddle helper's header, the MCP server and the
   CLI are refused. The code goes to the child's stdin only, never to a log, a file or an answer. Event
   `claude-signin.updated` `{state}` (without `url`).
-- Every Claude run inherits Claude Code's normal environment. Old account assignments and switches are ignored.
-  A usage limit waits for its reset. Old sign-in requests naming an account return 400. Browser choices are independent of sign-in.
+  `login.account` is the added account it signs in, missing for Claude Code's own sign-in.
+- **Claude's accounts** (`rust/core/src/claude_accounts.rs`). The main account (`default`) is Claude Code's own sign-in;
+  the user can add up to five more. An `accounts` row is `{id, name ("Main account", "Second account"…), main, email,
+  signedIn: boolean | null, chosen, inUse, fullUntil: ISO | null, usage: UsageView | null}`. One choice counts for every
+  board and all Claude work: tickets, tasks, visitors, meetings, quick chats, schedules and small jobs.
+  - With one account a run's options and environment are Claude Code's normal ones. A run on an added account gets that
+    account's folder as `CLAUDE_CONFIG_DIR`; chats, skills and settings there are links to the main folder's, so a
+    conversation goes on with any account. Nothing changes when an API key, token or cloud provider is set.
+  - The account in use is worked out for each start: the chosen one while it is signed in and has usage left, else (with
+    `auto`) the next in the list that is. Only an account the user signed in here, and that Claude Code itself then
+    reported as signed in, counts; one found signed out during a run is out until it is
+    signed in again, and one Claude Code gives no clear answer about is passed over until it does.
+  - A run that hits its limit goes on by itself in the same conversation with the next account that can work, and the
+    chat gets one line: "Claude reached its limit at 17:42 and carried on with your second account." (a ticket's
+    `boardNotes`, a quick chat's `accountSwaps`, a system line in a meeting). A ticket that isn't to continue by itself
+    stays at its limit. With no account left, or `auto` off, the work waits as with one account, until the earliest reset.
+    Runs under way stay on the account they started with when the user chooses another.
+  - `/api/usage`, `/api/plan` and `/api/providers` give the account in use.
+  - Known limits: a tool server's own online sign-in (OAuth) is kept per account by Claude Code; the artifact helper and
+    claude.ai routines always use the main account.
 - `GET /api/mcp/:name/config` returns the saved settings (env values, headers) to the user only, for the edit form;
   saved key values in it are still masked like every answer.
 - Every non-GET `/api/mcp/...` and `/api/agents/...` request is user only, checked before the route is matched (a run
@@ -1183,7 +1205,7 @@ A chat with a teammate runs with its instructions, model, effort and memory. Cod
 chats get the same access as a Claude chat (read and change files and run commands in the board's folder, the board's
 connections and keys).
 
-Claude replies use the normal sign-in. Old account changes remain in conversation history.
+Claude replies use the account in use ("Claude's accounts" above); `accountSwaps` holds the lines about a move, `{at, text}`.
 
 PATCH `{ai}` changes who answers next (also while a reply is under way: that one finishes as it was). A new agent or
 teammate starts a fresh conversation at the next reply: the old one is listed in `earlierSessions` (`{sessionId,
@@ -1784,7 +1806,7 @@ For POST `/huddles/:hid/participants`, send one entry as the body.
 Use `{botId,roleId}`, `{botId,role,prompt}` for one custom job, or `{botId}` for the bot alone.
 `role` is a public label. `prompt` is explicitly reusable. Put ticket-specific instructions in `focus`.
 The optional fields are `handle,count,mode,lead,host,canEdit,workspace,focus,huddleEffort`.
-A role never supplies any of these settings. The bot supplies the Agent. Claude Code uses its normal sign-in.
+A role never supplies any of these settings. The bot supplies the Agent. Claude work uses the account in use, for every teammate.
 Missing roles or bots return 409. Conflicting roles return 400. Never retry with the role removed.
 
 Each expanded agent participant has `botId,preset,role,handle,sessionId,status,running,gone,ai` and optional `roleId`.

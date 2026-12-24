@@ -84,10 +84,11 @@ async function runTicket(title: string, body = "", more: Record<string, unknown>
   return { id, call: runOf(id) };
 }
 
-test("old account settings are inert and management routes are gone", async () => {
-  expect((await d.api("GET", "/api/claude-signin/accounts")).status).toBe(404);
+test("an old second account is listed as signed out and stays unused until the user signs in to it", async () => {
+  const list = (await d.api("GET", "/api/claude-signin/accounts")).data.accounts;
+  expect(list.map((a: any) => [a.id, a.signedIn !== false, a.inUse])).toEqual([["default", true, true], ["b", false, false]]);
+  expect((await phone(d, "POST", "/api/claude-signin/accounts/choose", { id: "b" })).status).toBe(409);
   expect((await phone(d, "POST", "/api/claude-signin/accounts/active", {id:"default"})).status).toBe(404);
-  expect((await phone(d, "POST", "/api/claude-signin/start", { account: "b" })).status).toBe(400);
   const { id, call } = await runTicket("Plain ticket");
   expect(call.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
   expect((await view(d, SLUG, id)).claudeAccount).toBeUndefined();

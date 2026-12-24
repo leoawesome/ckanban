@@ -7,6 +7,7 @@ Sign in opens `ClaudeSignInSheet`, three
 steps (open the sign-in page, approve and copy the code, paste it and Finish sign-in). The server side is
 `rust/src/outside/claude_signin.rs` (`/api/claude-signin*`, event `claude-signin.updated`): it checks the status in the
 background and runs `claude auth login` on the Mac. Start, paste and cancel are for the user only. `signinText.ts`
-holds the strip's words and the pasted code's check.
+holds the strip's words and the pasted code's check. With `account` the sheet signs in another Claude account (Team →
+Defaults, `../settings/ClaudeAccounts.tsx`) and says to open the link where that account is signed in.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

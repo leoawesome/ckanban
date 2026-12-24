@@ -23,7 +23,7 @@ import type { ProviderInfo } from "./types/providers";
 import type { AiTool } from "./types/aiTools";
 import type { GuestOptions, GuestsView, PickedMention } from "./types/guests";
 import type { ClaudeDefaults, ProviderId } from "../models";
-import type { ClaudeSignInState } from "./types/claudeSignin";
+import type { ClaudeAccounts, ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { FloatingAi } from "./types/floatingAis";
 import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, ConnectionsState, McpAddInput, McpConfig, McpState } from "./types/connections";
@@ -221,9 +221,15 @@ export const api = {
   freeUp: () => req<FreeUp>("POST", "/api/disk/free-up", {}),
   /** Claude Code's own sign-in on the Mac: the strip's status, and the sheet's start, paste and cancel (user only). */
   claudeSignIn: () => req<ClaudeSignInState>("GET", "/api/claude-signin"),
-  claudeSignInStart: () => req<ClaudeSignInState>("POST", "/api/claude-signin/start", {}),
+  /** `account`: an added Claude account's id, or "new" for one more; left out for Claude Code's own sign-in. */
+  claudeSignInStart: (account?: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/start", account ? { account } : {}),
   claudeSignInPaste: (id: number, code: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/paste", { id, code }),
   claudeSignInCancel: (id: number) => req<ClaudeSignInState>("POST", "/api/claude-signin/cancel", { id }),
+  /** The user's Claude accounts. `check`: also ask Claude Code and the plan again; the news comes as an event. */
+  claudeAccounts: (check = false) => req<ClaudeAccounts>("GET", `/api/claude-signin/accounts${check ? "?check=1" : ""}`),
+  claudeAccountChoose: (id: string) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/choose", { id }),
+  claudeAccountAuto: (on: boolean) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/auto", { on }),
+  claudeAccountRemove: (id: string) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/remove", { id }),
   bugDraft: (ref: { profile: string; ticketId: string } | null) =>
     req<{ blocks: BugBlock[]; screenshots: string[] }>("POST", "/api/bug-report/draft", ref ?? {}),
   reportBug: (input: { title: string; description: string; include: BugBlockId[]; profile?: string; ticketId?: string }) =>

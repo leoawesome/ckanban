@@ -368,7 +368,7 @@ impl QuickChats {
                 let error = if talk.face == talk.ai { format!("{} is signed out.", talk.name) } else { format!("{} can't answer now: Claude is signed out.", talk.name) };
                 return Err(ai::block(&talk.face, "account-signed-out", error, None));
             }
-            return match ckanban_core::usage::full_until(&self.dir.root, now) {
+            return match ckanban_core::claude_accounts::full_until(&self.dir.root, now) {
                 Some(t) => Err(self.other_out(talk, Some(t), &clock)),
                 None => Ok(()),
             };
@@ -1286,6 +1286,17 @@ impl QuickChats {
         self.patch(slug, id, obj(json!({ "error": error, "accountBlock": block })));
     }
 
+    /// The line a chat shows when its reply went on with another Claude account (`accountSwaps`), off the run's task.
+    fn account_line(&self, slug: &str, id: &str, at: String, text: String) {
+        let (me, slug, id) = (self.arc(), slug.to_string(), id.to_string());
+        self.rt.spawn_blocking(move || {
+            let Some(chat) = me.get(&slug, &id) else { return };
+            let mut swaps = chat.get("accountSwaps").and_then(Value::as_array).cloned().unwrap_or_default();
+            swaps.push(json!({ "at": at, "text": text }));
+            let from = swaps.len().saturating_sub(50);
+            let _ = me.patch(&slug, &id, obj(json!({ "accountSwaps": swaps[from..].to_vec() })));
+        });
+    }
 
     /// One event of a chat's run: drafts, the run log, the activity line. Runs on the run's task: no waiting.
     fn on_event(&self, run: &Arc<ActiveChat>, ev: &Value) {
@@ -1330,6 +1341,9 @@ impl QuickChats {
         // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
         // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
         self.append_log(slug, id, ev);
+        if let Some((at, text)) = crate::runloop::account_note::line_of(ev) {
+            self.account_line(slug, id, at, text);
+        }
         if let Some(sum) = summarize_event(ev, false)
             && !st.stop_requested
         {

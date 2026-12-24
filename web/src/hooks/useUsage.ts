@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type PlanTotals } from "../lib/api";
+import { api, subscribe, type PlanTotals } from "../lib/api";
 import type { UsageResult } from "../features/usage/usage";
 import { refreshPlanTotals, usePlanTotals } from "./usePlanTotals";
+import { reloadProviders } from "./useProviders";
 
 export interface UsageState {
   usage: UsageResult | null;
@@ -38,6 +39,13 @@ export function useUsage(): UsageState {
   const load = useCallback(() => fetchUsage(true), [fetchUsage]);
   // Page open: the server's cached answer (it asks Anthropic only when that is a few minutes old).
   useEffect(() => fetchUsage(false), [fetchUsage]);
+  // Claude work moved to another account (or back): every place with Claude's usage shows the one in use.
+  useEffect(() => subscribe((e) => {
+    if (e.type !== "claude-accounts.updated") return;
+    fetchUsage(false);
+    refreshPlanTotals(true);
+    reloadProviders();
+  }), [fetchUsage]);
 
   return { usage, loading, load, plan };
 }

@@ -9,6 +9,8 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use ckanban_core::claude_accounts::Why;
+
 use super::install as claude;
 use crate::runs::js;
 use crate::runs::side_call::{SideCallInput, SideCallResult};
@@ -61,7 +63,39 @@ pub struct SideCaller {
 }
 
 impl SideCaller {
+    /// The answer. With several Claude accounts, a call that hits a limit is asked again with the next one.
     pub async fn call(&self, i: SideCallInput) -> SideCallResult {
+        let own_env = self.env.is_some();
+        let Some(pool) = super::accounts::for_run(&Default::default()).filter(|_| !own_env) else { return self.ask(&i, None).await };
+        let (mut seat, mut spent, mut left) = (pool.seat().await, 0.0, ckanban_core::claude_accounts::MAX_ACCOUNTS);
+        loop {
+            let r = self.ask(&i, seat.dir.as_deref()).await;
+            let (error, cost) = match r {
+                SideCallResult::Ok { text, cost_usd, model, by } => return SideCallResult::Ok { text, cost_usd: cost_usd + spent, model, by },
+                SideCallResult::Err { error, cost_usd } => (error, cost_usd),
+            };
+            spent += cost.unwrap_or(0.0);
+            left -= 1;
+            let why = if crate::runs::retry::is_limit_text(&error) {
+                Some(Why::Limit)
+            } else {
+                super::hints::login_words(&error).then_some(Why::SignedOut)
+            };
+            if let Some(why) = why {
+                let (p, id, e) = (pool.clone(), seat.id.clone(), error.clone());
+                let _ = tokio::task::spawn_blocking(move || p.ran_out(&id, why, None, &e, ckanban_core::time::now_ms())).await;
+                if left > 0
+                    && let Some(next) = pool.seat_after(&seat.id, why).await
+                {
+                    seat = next;
+                    continue;
+                }
+            }
+            return SideCallResult::Err { error, cost_usd: Some(spent).filter(|s| *s > 0.0) };
+        }
+    }
+
+    async fn ask(&self, i: &SideCallInput, account: Option<&std::path::Path>) -> SideCallResult {
         let cwd = i.cwd.clone().or_else(|| self.cwd.clone()).unwrap_or_else(|| ckanban_core::DataDir::from_env().root.join("side-calls"));
         let _ = tokio::fs::create_dir_all(&cwd).await;
         let bin = self.bin.clone().or_else(|| std::env::var("CKANBAN_CLAUDE_BIN").ok()).unwrap_or_else(|| "claude".into());
@@ -69,7 +103,10 @@ impl SideCaller {
             std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect()
         });
         let mut cmd = tokio::process::Command::new(&bin);
-        cmd.args(side_call_args(&i)).current_dir(&cwd).env_clear().envs(helper_env(env));
+        cmd.args(side_call_args(i)).current_dir(&cwd).env_clear().envs(helper_env(env));
+        if let Some(dir) = account {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let starting = crate::provider::tools::ready(crate::provider::CLAUDE).await;
         let Ok(mut child) = cmd.spawn() else {

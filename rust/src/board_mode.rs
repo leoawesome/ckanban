@@ -329,6 +329,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     core.on_stop("plans", move || f.shutdown());
     // R7a: the run loop (chat, runs, queue, slots, limits, follow-ups, stop, the restart gate, recovery).
     let mut opts = RunLoopOptions::from_env();
+    // The user's Claude accounts, before anything can start a run (`provider/claude/accounts.rs`).
+    let words = ckanban_core::claude_accounts::Words { reset: ckanban_board::runloop::limit::parse_reset, clock: ckanban_board::runloop::limit::clock_time };
+    ckanban_core::claude_accounts::install(ckanban_core::claude_accounts::Pool::open(root, opts.claude_bin.clone(), words));
     let key_root = root.to_path_buf();
     opts.key_env = Arc::new(move |slug: &str| passes::board_key_env(&key_root, slug));
     opts.mask = text_masker(root);
@@ -2088,7 +2091,12 @@ impl BoardMode {
         signin.set_claims(self.connections.clone());
         let (m2, cat) = (mcp.clone(), self.catalog.clone());
         signin.set_lists(Arc::new(move || m2.claude_list()), Arc::new(move || cat.kept().map(|v| (*v).clone()).unwrap_or_default()));
-        let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone());
+        let accounts = ckanban_core::claude_accounts::pool().cloned();
+        if let Some(p) = &accounts {
+            let emit = emit.clone();
+            p.on_change(move || emit(json!({ "type": "claude-accounts.updated" })));
+        }
+        let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone(), accounts);
         // Whether Claude is signed in, for the AI list, the hand-off, the gallery and huddles.
         let login = Arc::new(outside::claude_signin::CanRun(claude.clone()));
         self.catalog.set_claude_login(login.clone());

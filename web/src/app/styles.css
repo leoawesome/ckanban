@@ -9511,6 +9511,28 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bset-fold-body > .bset-grp { margin-top: var(--sp-4); }
 @media (prefers-reduced-motion: reduce) { .bset-fold-chev { transition: none; } }
 
+/* Accounts at the bottom of the Claude card: the same fold, then the accounts as radio rows (.dk-opt). */
+.bset-acc { border-top: 1px solid var(--border); }
+.bset-acc > .bset-fold-head[aria-expanded="false"] { border-radius: 0 0 var(--r-md) var(--r-md); }
+.bset-acc > .bset-fold-head[aria-expanded="true"] { border-radius: 0; }
+.bset-acc-end { display: inline-flex; align-items: center; gap: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.bset-acc-list { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+.bset-acc-row { display: flex; align-items: center; gap: var(--sp-3); }
+.bset-acc-row > .dk-opt { flex: 1; min-width: 0; padding: var(--sp-3); border: 0; border-radius: var(--r-md); }
+.bset-acc-row > .dk-opt[aria-checked="true"] { background: var(--accent-soft); }
+.bset-acc-row .dk-opt-n small > span { display: block; font-variant-numeric: tabular-nums; }
+.bset-acc-row > :is(.btn, .icon-btn) { flex: none; min-height: var(--tap-desk); }
+.bset-acc-row > .icon-btn { width: var(--tap-desk); }
+.bset-acc-note { margin: 0; padding: 0 var(--sp-5) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+.bset-acc-add { padding: var(--sp-2) var(--sp-3h); border-top: 1px solid var(--border); }
+.bset-acc-add > .bset-link { min-height: var(--tap-desk); font-size: var(--fs-sm); }
+@media (max-width: 720px) {
+  .bset-acc-row > :is(.btn, .icon-btn), .bset-acc-add > .bset-link { min-height: var(--tap); }
+  .bset-acc-row > .icon-btn { width: var(--tap); }
+  .bset-acc-row:has(> .btn) { flex-wrap: wrap; justify-content: flex-end; }
+  .bset-acc-row:has(> .btn) > .dk-opt { flex-basis: 100%; }
+}
+
 /* Shared editor for Team and a board's exceptions. */
 .bset-content { max-width: 800px; margin-inline: auto; }
 .bset-content > .bset-grp:first-child, .bset-heading:first-child { margin-top: 0; }

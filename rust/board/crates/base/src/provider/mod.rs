@@ -358,6 +358,9 @@ pub struct RunSetup {
     /// Tool name prefixes the run must not get (Claude: `--disallowedTools`): the claude.ai connector a ckanban
     /// connection on for this run replaces, so the run doesn't get the same service twice.
     pub hide_tools: Vec<String>,
+    /// With several Claude accounts: at a limit this run ends instead of going on with another one (a ticket the user
+    /// told not to continue by itself).
+    pub stay_on_account: bool,
 }
 
 /// A run with narrower rights than a chat's (ask_ticket's chat reader). Tool names are the provider's own.

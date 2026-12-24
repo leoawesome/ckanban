@@ -45,11 +45,24 @@ const args = process.argv.slice(2);
 // 2.1.328, then reads one line: a code with "good" in it succeeds, any other code is refused; one without "#" is asked again.
 // A `.fake-auth` file in the run's CLAUDE_CONFIG_DIR wins over it (one account's own state, with several accounts).
 // "bad" makes the status check itself fail (no JSON, exit 1).
+// An added account's folder (<data>/claude-accounts/<id>) always has its own state and starts signed out; a code
+// "good:<email>#x" signs it in as that address (`.fake-email`, which any config folder may hold; `status` says it).
+// `auth logout` only marks that folder signed out. A `.fake-limit` file in the config folder (epoch seconds) puts that
+// account at its usage limit until then, for runs and side calls; `.fake-signed-out` makes its runs end "Not logged in".
+const configDir = process.env.CLAUDE_CONFIG_DIR ?? "";
+const added = configDir.includes("/claude-accounts/");
+// With `.fake-side-free` beside it only runs hit that limit, never a small job.
+const accountLimit = (() => {
+  if (!configDir || !existsSync(`${configDir}/.fake-limit`)) return null;
+  const until = Number(require("node:fs").readFileSync(`${configDir}/.fake-limit`, "utf8"));
+  return until * 1000 > Date.now() ? until : null;
+})();
+const accountOut = !!configDir && existsSync(`${configDir}/.fake-signed-out`);
 if (args[0] === "auth") {
   const { readFileSync, writeFileSync } = await import("node:fs");
-  const own = process.env.CLAUDE_CONFIG_DIR ? `${process.env.CLAUDE_CONFIG_DIR}/.fake-auth` : "";
-  const file = own && existsSync(own) ? own : process.env.FAKE_AUTH_STATE_FILE;
-  let state = "ok";
+  const own = configDir ? `${configDir}/.fake-auth` : "";
+  const file = own && (added || existsSync(own)) ? own : process.env.FAKE_AUTH_STATE_FILE;
+  let state = added ? "out" : "ok";
   try { if (file) state = readFileSync(file, "utf8").trim() || "ok"; } catch { /* no file: signed in */ }
   if (args[1] === "status" && state === "bad") {
     process.stderr.write("something went wrong\n");
@@ -57,9 +70,14 @@ if (args[0] === "auth") {
   }
   if (args[1] === "status") {
     const days = state === "soon" ? 2.5 : 30;
-    const out = state === "out" ? { loggedIn: false, authMethod: "none" } : { loggedIn: true, authMethod: "claude.ai", loginExpiresAt: process.env.FAKE_AUTH_EXPIRES_AT ?? new Date(Date.now() + days * 86_400_000).toISOString() };
+    const out = state === "out" ? { loggedIn: false, authMethod: "none" } : { loggedIn: true, authMethod: "claude.ai", loginExpiresAt: process.env.FAKE_AUTH_EXPIRES_AT ?? new Date(Date.now() + days * 86_400_000).toISOString(), ...(existsSync(`${configDir}/.fake-email`) ? { email: readFileSync(`${configDir}/.fake-email`, "utf8"), orgId: "org-1" } : {}) };
     process.stdout.write(JSON.stringify(out, null, 2) + "\n");
     process.exit(state === "out" ? 1 : 0);
+  }
+  if (args[1] === "logout") {
+    if (file) writeFileSync(file, "out");
+    process.stdout.write("Successfully logged out from your Anthropic account.\n");
+    process.exit(0);
   }
   if (args[1] === "login") {
     process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=fake\nPaste code here if prompted > ");
@@ -74,6 +92,8 @@ if (args[0] === "auth") {
         if (!line.includes("#")) { process.stdout.write("That doesn't look like the full code. Copy all of it, including the # in the middle.\n"); continue; }
         if (line.includes("good")) {
           if (file) writeFileSync(file, "ok");
+          const email = /good:([^#]+)#/.exec(line)?.[1];
+          if (email) writeFileSync(`${configDir}/.fake-email`, email);
           process.stdout.write("Login successful.\n");
           process.exit(0);
         }
@@ -100,6 +120,10 @@ if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && args[args.
   if (process.env.FAKE_ARGS_FILE && process.env.FAKE_ARGS_SIDE) {
     const env = recordedEnv();
     appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: process.env.FAKE_SIDE_STDIN ? await Bun.stdin.text() : null, side: true, ...(env ? { env } : {}) }) + "\n");
+  }
+  if (accountLimit && !existsSync(`${configDir}/.fake-side-free`)) {
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: `You've hit your session limit · resets |${accountLimit}`, total_cost_usd: 0, session_id: "side" }) + "\n");
+    process.exit(1);
   }
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: process.env.FAKE_SIDE_TEXT ?? "In plain words: it is done.", total_cost_usd: 0.002, session_id: "side" }) + "\n");
   process.exit(0);
@@ -183,13 +207,14 @@ type Step = { mode?: string; status?: string; summary?: string; text?: string; t
   calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string; limitResetInS?: number };
 let scriptName: string | null = null;
 let step: Step | null = null;
+// A run on an account at its limit takes no step: the next account's run does.
 if (process.env.FAKE_SCRIPT_DIR && process.env.CKANBAN_TICKET && !sideCall) {
   const { readFileSync, writeFileSync } = await import("node:fs");
   const dir = process.env.FAKE_SCRIPT_DIR;
   const tie = `${dir}/${process.env.CKANBAN_TICKET.replace("/", "--")}.name`;
   scriptName = /\[fake:([\w-]+)\]/.exec(first ?? "")?.[1] ?? (existsSync(tie) ? readFileSync(tie, "utf8").trim() : null);
-  if (scriptName) {
-    writeFileSync(tie, scriptName);
+  if (scriptName) writeFileSync(tie, scriptName);
+  if (scriptName && !accountLimit && !accountOut) {
     const file = `${dir}/${scriptName}.json`;
     const steps: Step[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
     step = steps.shift() ?? null;
@@ -237,7 +262,7 @@ const limitAgent = (() => {
 const signedOutAgent = !!process.env.FAKE_SIGNED_OUT_AGENT && process.env.CKANBAN_HUDDLE_AGENT?.split("/")[1] === process.env.FAKE_SIGNED_OUT_AGENT;
 // `[limit:<n>]` in the first prompt: a run without a script (a chat guest has none) hits the limit, reset in n seconds.
 const limitToken = /\[limit:(-?\d+)\]/.exec(first ?? "")?.[1];
-const mode = signedOutAgent ? "signedout" : limitAgent ? "limit" : step?.mode ?? (limitToken ? "limit" : process.env.FAKE_BLOCK_MATCH && first?.includes(process.env.FAKE_BLOCK_MATCH) ? "blocked"
+const mode = signedOutAgent || accountOut ? "signedout" : limitAgent || accountLimit ? "limit" : step?.mode ?? (limitToken ? "limit" : process.env.FAKE_BLOCK_MATCH && first?.includes(process.env.FAKE_BLOCK_MATCH) ? "blocked"
   : process.env.FAKE_CALL_MATCH ? (first?.includes(process.env.FAKE_CALL_MATCH) ? "call" : "ok")
   : process.env.FAKE_MODE ?? "ok");
 const idx = Math.max(args.indexOf("--session-id"), args.indexOf("--resume"));
@@ -355,9 +380,14 @@ if (mode === "limit") {
   const partial = process.env.FAKE_LIMIT_PARTIAL;
   if (partial) emit({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: partial }] } });
   // FAKE_LIMIT_RESET_IN_S=<n> (or a step's limitResetInS): the limit resets n seconds from now ("resets |<epoch seconds>").
-  const resetIn = step?.limitResetInS ?? limitToken ?? process.env.FAKE_LIMIT_RESET_IN_S;
+  if (accountLimit && process.env.FAKE_LIMIT_WAIT_FILE) while (!existsSync(process.env.FAKE_LIMIT_WAIT_FILE)) await Bun.sleep(25);
+  const resetIn = accountLimit ? accountLimit - Math.floor(Date.now() / 1000) : step?.limitResetInS ?? limitToken ?? process.env.FAKE_LIMIT_RESET_IN_S;
   const text = resetIn !== undefined && resetIn !== "" ? `You've hit your session limit · resets |${Math.floor(Date.now() / 1000) + Number(resetIn)}` : process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";
   emit({ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, error: "rate_limit", is_api_error_message: true });
+  // The real CLI saves its limit message in the conversation too.
+  if (accountLimit && transcriptFile && !process.env.FAKE_TRANSCRIPT && !plan) {
+    appendFileSync(transcriptFile, JSON.stringify({ type: "assistant", ...lineIds(), sessionId, timestamp: new Date().toISOString(), isApiErrorMessage: true, message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] } }) + "\n");
+  }
   emit({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: text, session_id: sessionId });
   process.exit(1);
 }

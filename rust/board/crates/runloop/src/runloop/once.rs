@@ -941,6 +941,8 @@ impl RunLoop {
         setup.prompt = Some(prep.prompt.clone());
         setup.prompt_is_command = slash.as_deref() == Some("local") && !resumed;
         setup.features.artifacts = prep.artifacts;
+        // The ticket's own "don't continue automatically" counts for another account too.
+        setup.stay_on_account = t.get("autoContinue") == Some(&Value::Bool(false));
         let (me, r) = (self.clone(), run.clone());
         let profile = prep.profile.clone();
         let on_stall: OnStall = Box::new(move |stalled: bool| me.on_stall(&r, &profile, stalled));
@@ -1077,6 +1079,7 @@ impl RunLoop {
                 self.patch_quiet(slug, id, obj(json!({ "sessionId": real })));
             }
         }
+        self.account_note(slug, id, ev);
         self.watch_workflows(slug, id, ev, spend, provider.as_ref());
         // Claude summarized the conversation: the chat rules it had may be gone, so the next message sends them again.
         if ty == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {

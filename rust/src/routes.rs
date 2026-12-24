@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ckanban_core::claude_accounts;
 use ckanban_core::{DataDir, SpendIndex, UsageCache, UsageClient};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -36,7 +37,7 @@ pub struct Native {
     /// The board's port as callers see it (this server's), for the Host and Origin checks.
     public_port: u16,
     root: PathBuf,
-    usage: UsageCache,
+    usage: Arc<UsageCache>,
     spend: Arc<SpendIndex>,
     passes: Arc<Passes>,
     /// None when Bun's own command line can't be known for sure: Bun answers `GET /api/agents` then.
@@ -48,9 +49,13 @@ impl Native {
     /// the Bun child about a file Rust changed; `bun` and `repo` are how the child was started.
     pub fn new(root: PathBuf, public_port: u16, notify: passes::Notify) -> Arc<Self> {
         let dir = DataDir::new(root.clone());
+        let usage = Arc::new(UsageCache::for_daemon(&dir, UsageClient::from_env()));
+        if let Some(p) = claude_accounts::pool() {
+            p.set_main_usage(usage.clone());
+        }
         Arc::new(Native {
             public_port,
-            usage: UsageCache::for_daemon(&dir, UsageClient::from_env()),
+            usage,
             spend: Arc::new(SpendIndex::new(dir)),
             passes: Arc::new(Passes::new(root.clone(), notify)),
             agents: Some(Arc::new(Agents::new(&std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ckanban-rs"))))),
@@ -58,14 +63,20 @@ impl Native {
         })
     }
 
+    /// The numbers of the Claude account in use: the main one's, unless another account does the work now.
+    async fn in_use(&self) -> Arc<UsageCache> {
+        let other = tokio::task::spawn_blocking(|| claude_accounts::pool().and_then(|p| p.usage_in_use())).await.ok().flatten();
+        other.unwrap_or_else(|| self.usage.clone())
+    }
+
     /// The plan usage answer (`GET /api/usage`), shared with the board's routes (a ticket's Usage tab).
     pub async fn plan_usage(&self) -> serde_json::Value {
-        self.usage.get(false).await
+        self.in_use().await.get(false).await
     }
 
     /// The last plan usage answer the cache has, without asking Anthropic.
     pub fn plan_cached(&self) -> serde_json::Value {
-        self.usage.cached()
+        claude_accounts::pool().and_then(|p| p.usage_in_use()).unwrap_or_else(|| self.usage.clone()).cached()
     }
 
     /// The answer when Rust answers this request itself; otherwise the request (its body read or not) goes to Bun.
@@ -89,7 +100,7 @@ impl Native {
         }
         Ok(match route {
             // Waits for Anthropic only inside this request's own task: other requests (and the proxy) go on.
-            Route::Usage { fresh } => passes::json_answer(StatusCode::OK, &self.usage.get(fresh).await, &passes::current_secrets(&self.root)),
+            Route::Usage { fresh } => passes::json_answer(StatusCode::OK, &self.in_use().await.get(fresh).await, &passes::current_secrets(&self.root)),
             Route::Spend => match self.spend.recent().await {
                 Ok(s) => passes::json_answer(StatusCode::OK, &s.to_json(), &passes::current_secrets(&self.root)),
                 Err(e) => {

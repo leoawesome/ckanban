@@ -8,6 +8,7 @@
 //! - `limit`: `usage/limit.ts` (when a usage limit resets, the day key, the clock text).
 //! - `followup`: `schedules/followup.ts` and the `parseAt`/`formatAt` of `schedules/jobs.ts`.
 
+pub mod account_note;
 pub mod followup;
 pub mod limit;
 pub mod rules;

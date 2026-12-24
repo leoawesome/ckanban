@@ -197,6 +197,20 @@ fn status_after(cur: Option<&Obj>, otherwise: &str) -> Value {
     }
 }
 
+/// The room's line about Claude's account having changed: once, also when several seats changed together.
+fn account_line(h: &Huddles, slug: &str, hid: &str, text: &str) {
+    const TOGETHER_MS: f64 = 10.0 * 60_000.0;
+    let end = |t: &str| t.rsplit_once(" and carried on ").map(|(_, e)| e.to_string());
+    let since = now_ms() - TOGETHER_MS;
+    let said = h.files.messages(slug, hid).iter().rev().take(100).any(|m| {
+        m.get("ts").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).is_some_and(|at| at > since)
+            && end(m.get("text").and_then(Value::as_str).unwrap_or("")).is_some_and(|e| Some(e) == end(text))
+    });
+    if !said {
+        let _ = h.system(slug, hid, text, &[]);
+    }
+}
+
 impl Agents {
     pub fn new(huddles: &Arc<Huddles>, board: Arc<RunLoop>, sessions: Option<Arc<crate::sessions::service::Sessions>>, opts: AgentOptions) -> Arc<Agents> {
         Arc::new_cyclic(|me| Agents {
@@ -627,6 +641,10 @@ impl Agents {
                     return;
                 }
                 let (sl, hi, ha) = (slug.clone(), hid.clone(), handle.clone());
+                if let Some((_, text)) = crate::runloop::account_note::line_of(ev) {
+                    let _ = wtx.send(Box::new(move |h: &Huddles| account_line(h, &sl, &hi, &text)));
+                    return;
+                }
                 if ty == "result" {
                     let signed_out = claude_run && crate::provider::claude::hints::signed_out(ev);
                     let (pending, ctx) = {
@@ -793,7 +811,12 @@ impl Agents {
             let name = crate::provider::provider_name(on.ai);
             let words = if let Some(hit) = hit {
                 let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
-                self.limits.lock().insert(on.ai, super::seat_ai::limit_hold(reset, now_ms()));
+                // With several Claude accounts the accounts' own marks say whether Claude can go on (`ais_now`).
+                let (board, b) = (self.board.clone(), slug.to_string());
+                let moves = claude_run && tokio::task::spawn_blocking(move || board.claude_moves(&b)).await.unwrap_or(false);
+                if !moves {
+                    self.limits.lock().insert(on.ai, super::seat_ai::limit_hold(reset, now_ms()));
+                }
                 format!("{name} hit its usage limit")
             } else {
                 self.claude_signed_out();

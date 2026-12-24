@@ -71,6 +71,13 @@ fn event_text(ev: &Value) -> String {
     }
 }
 
+/// The words of Claude Code's own error message or result (`is_api_error`), trimmed.
+pub fn own_words(ev: &Value) -> String {
+    let result = ev.get("type").and_then(Value::as_str) == Some("result");
+    let text = if result { ev.get("result").and_then(Value::as_str).unwrap_or("").to_string() } else { event_text(ev) };
+    js::trim(&text).to_string()
+}
+
 /// An assistant API-error message or an error result: the only events whose words are the CLI's own.
 pub fn is_api_error(ev: &Value) -> bool {
     match ev.get("type").and_then(Value::as_str) {
@@ -114,14 +121,9 @@ pub fn limit_message(events: &[Value], stderr: &str) -> Option<String> {
             continue;
         }
         // limit.ts reads a result's text without its errors.
-        let text = if ev.get("type").and_then(Value::as_str) == Some("result") {
-            ev.get("result").and_then(Value::as_str).unwrap_or("").to_string()
-        } else {
-            event_text(ev)
-        };
-        let text = js::trim(&text);
-        if !text.is_empty() && is_limit_text(text) {
-            return Some(text.to_string());
+        let text = own_words(ev);
+        if !text.is_empty() && is_limit_text(&text) {
+            return Some(text);
         }
     }
     stderr.split('\n').map(js::trim).rfind(|l| !l.is_empty() && is_limit_text(l)).map(str::to_string)

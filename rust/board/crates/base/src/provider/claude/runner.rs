@@ -22,6 +22,7 @@ use tokio::time::Instant;
 use super::install as claude;
 use crate::provider::run::{Cmd, Ctl, ControlReply};
 use crate::runs::{connectors, js};
+pub use ckanban_core::claude_accounts::Why;
 pub use crate::provider::run::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWaiting, RunHandle, RunOutput};
 
 /// How long `stop_task` waits for Claude Code's answer.
@@ -216,6 +217,40 @@ pub struct RunOptions {
     /// Watchdog: no output for this long marks the run stalled (`on_stall(true)`); output resumes it. 0: off.
     pub stall_ms: u64,
     pub on_stall: Option<OnStall>,
+    /// Set for a run that may move to another Claude account (`accounts.rs`).
+    pub hop: Option<Hop>,
+}
+
+/// How a run that may go on with another account is run (`accounts.rs`): its last words about a limit or a lost sign-in
+/// are kept back (`Cut`) while there is another account to go on with.
+pub struct Hop {
+    /// Another account could take over from here.
+    pub can: Box<dyn Fn(Why) -> bool + Send>,
+    /// The first message is the board's own "carry on": its echo isn't an event of the run.
+    pub own_first: bool,
+    /// What the run cost on the accounts before this one, added to every total it reports.
+    pub spent: f64,
+}
+
+/// A process that ended because its account can't go on, before anyone was told.
+pub struct Cut {
+    pub why: Why,
+    /// When Claude Code says the limit is over (epoch ms), if it does.
+    pub reset: Option<f64>,
+    pub message: String,
+    /// The events kept back: told after all when no other account takes over.
+    pub held: Vec<Value>,
+    /// Messages written to Claude that it never picked up.
+    pub unread: Vec<String>,
+}
+
+/// One process of a run: how it ended, its options back for the next one, and why it was cut off.
+pub struct Leg {
+    pub out: RunOutput,
+    pub opts: RunOptions,
+    pub cut: Option<Cut>,
+    /// What this process said it cost, all of its turns.
+    pub cost: f64,
 }
 
 impl RunOptions {
@@ -235,6 +270,7 @@ impl RunOptions {
             idle_ms: 0,
             stall_ms: 0,
             on_stall: None,
+            hop: None,
         }
     }
 }
@@ -288,6 +324,34 @@ struct Run {
     requests: u64,
     kill_at: Option<Instant>,
     exited: bool,
+    /// The account can't go on (`Hop`): kept back until the process has ended, or Claude works after all.
+    cut: Option<Cut>,
+    /// Input was closed to go on with another account: messages sent meanwhile wait for the next process.
+    hopping: bool,
+    /// The texts behind `unread` (only kept for a run that may move).
+    sent: std::collections::VecDeque<String>,
+    cost: f64,
+}
+
+/// Why Claude Code itself ended a turn of the main conversation, when another account could go on: its own message or
+/// error result about a limit or a missing sign-in, never Claude's words.
+pub(super) fn cut_by(ev: &Value) -> Option<(Why, String)> {
+    if !crate::runs::retry::is_api_error(ev) || ev.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+        return None;
+    }
+    let text = crate::runs::retry::own_words(ev);
+    if crate::runs::retry::is_limit_text(&text) {
+        Some((Why::Limit, text))
+    } else if super::hints::login_words(&text) {
+        Some((Why::SignedOut, text))
+    } else {
+        None
+    }
+}
+
+/// The reset in the limit message's own data (epoch seconds there), in ms.
+pub(super) fn reset_of(ev: &Value) -> Option<f64> {
+    ["/api_error_params/rate_limit_info/resetsAt", "/rate_limit_info/resetsAt"].iter().find_map(|p| ev.pointer(p)).and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).map(|s| s * 1000.0)
 }
 
 impl Run {
@@ -313,6 +377,9 @@ impl Run {
 
     /// Claude is done and nothing is waiting: end input (so it exits), or wait idle_ms for more messages first.
     fn finish(&mut self) {
+        if self.cut.is_some() {
+            return self.close_to_hop();
+        }
         if self.keep_ms == 0 {
             return self.close_input(false);
         }
@@ -351,6 +418,9 @@ impl Run {
             return false;
         }
         if !local {
+            if self.opts.hop.is_some() {
+                self.sent.push_back(text.to_string());
+            }
             self.unread += 1;
             self.idle_timer = None;
             self.sweep = None;
@@ -384,8 +454,57 @@ impl Run {
         self.writer = None;
     }
 
+    /// Ends input so the process exits, with the run still taking messages: another account goes on.
+    fn close_to_hop(&mut self) {
+        self.hopping = true;
+        self.grace = None;
+        self.sweep = None;
+        self.idle_timer = None;
+        self.writer = None;
+    }
+
+    /// Tells an event: kept with the run's, then handed to `on_event`.
+    fn tell(&mut self, ev: &Value) {
+        // Partial-message deltas are only for the live view; don't keep thousands of them in memory.
+        if ev.get("type").and_then(Value::as_str) != Some("stream_event") {
+            self.events.push(ev.clone());
+        }
+        (self.opts.on_event)(ev);
+    }
+
+    /// Keeps the event back when it says the account can't go on and another one could; true when it did.
+    fn keep_back(&mut self, ev: &Value, ty: &str) -> bool {
+        let Some(hop) = &self.opts.hop else { return false };
+        if let Some((why, message)) = cut_by(ev)
+            && (self.cut.is_some() || (hop.can)(why))
+        {
+            let cut = self.cut.get_or_insert_with(|| Cut { why, reset: None, message: message.clone(), held: Vec::new(), unread: Vec::new() });
+            (cut.why, cut.message) = (why, message);
+            cut.reset = reset_of(ev).or(cut.reset);
+            cut.held.push(ev.clone());
+            return true;
+        }
+        // Claude works after all: what was kept back is told first.
+        if (ty == "assistant" || ty == "result")
+            && let Some(cut) = self.cut.take()
+        {
+            cut.held.iter().for_each(|e| self.tell(e));
+        }
+        false
+    }
+
     /// Takes what the handle queued.
     fn drain(&mut self) {
+        if self.hopping {
+            // Messages wait for the next process; everything else is for this one.
+            let others: Vec<Cmd> = {
+                let mut g = self.ctl.shared.lock();
+                let (wait, others) = g.queue.drain(..).partition(|c| matches!(c, Cmd::Write { .. }));
+                g.queue = wait;
+                others.into_iter().collect()
+            };
+            return others.into_iter().for_each(|c| self.apply(c));
+        }
         let cmds: Vec<Cmd> = self.ctl.take();
         for c in cmds {
             self.apply(c);
@@ -480,7 +599,7 @@ impl Run {
         // Messages the handle sent before this line count before anything is decided on it.
         self.drain();
         self.output_seen();
-        let Some(ev) = js::parse(line) else { return };
+        let Some(mut ev) = js::parse(line) else { return };
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         // Permission asks and other requests to the host: answer them, they aren't part of the conversation.
         if ty == "control_request" {
@@ -503,12 +622,27 @@ impl Run {
                 return;
             }
         }
-        // Partial-message deltas are only for the live view; don't keep thousands of them in memory.
-        if ty != "stream_event" {
+        if ty == "result"
+            && let Some(total) = ev.get("total_cost_usd").and_then(Value::as_f64).filter(|c| c.is_finite() && *c > 0.0)
+        {
+            self.cost = total;
+            if let Some(before) = self.opts.hop.as_ref().map(|h| h.spent).filter(|s| *s > 0.0) {
+                ev["total_cost_usd"] = ckanban_core::jsnum::num(total + before);
+            }
+        }
+        let mut quiet = self.keep_back(&ev, &ty);
+        if !quiet && ty != "stream_event" {
             self.events.push(ev.clone());
         }
         if ty == "user" && js::truthy(ev.get("isReplay")) {
             self.unread = (self.unread - 1).max(0);
+            self.sent.pop_front();
+            if let Some(h) = self.opts.hop.as_mut()
+                && std::mem::take(&mut h.own_first)
+            {
+                self.events.pop();
+                quiet = true;
+            }
         }
         self.track_tasks(&ev);
         if ty == "assistant" && ev.get("parent_tool_use_id").is_none_or(Value::is_null) {
@@ -533,14 +667,16 @@ impl Run {
             } else if self.tasks.is_empty() && self.grace.is_none() && self.idle_timer.is_none() {
                 // The last task finished after the result: Claude normally starts a turn for it at once.
                 self.grace = Some(Instant::now() + Duration::from_millis(self.opts.grace_ms.unwrap_or(BACKGROUND_GRACE_MS)));
-            } else if ty == "result" && !self.tasks.is_empty() && self.sweep.is_none() && self.has_result_line(&ev) {
+            } else if ty == "result" && !self.tasks.is_empty() && self.sweep.is_none() && (self.cut.is_some() || self.has_result_line(&ev)) {
                 // Claude reported its result but left tasks running: they get a grace period, then the board stops
                 // them. Without a result line Claude may still be waiting on real work, so it keeps waiting.
                 self.sweep = Some(Instant::now() + Duration::from_millis(self.opts.result_grace_ms.unwrap_or(RESULT_TASK_GRACE_MS)));
             }
         }
         self.report();
-        (self.opts.on_event)(&ev);
+        if !quiet {
+            (self.opts.on_event)(&ev);
+        }
     }
 
     /// The turn's final text (the result's, else Claude's last message) holds a valid CKANBAN_RESULT line.
@@ -625,9 +761,21 @@ impl Run {
     }
 }
 
-async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
+async fn run(opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
+    let mut temp = None;
+    let leg = leg(opts, &ctl, &mut temp).await;
+    if let Some(t) = temp {
+        t.finish().await;
+    }
+    leg.out
+}
+
+/// One process of a run. `temp`: the ticket's temp folder, made by the run's first process and kept for the next ones
+/// (the caller removes it).
+pub async fn leg(mut opts: RunOptions, ctl: &Arc<Ctl>, temp: &mut Option<crate::runs::run_temp::RunTemp>) -> Leg {
+    let failed = |opts: RunOptions, stderr: String| Leg { out: RunOutput { code: -1, stderr, events: Vec::new() }, opts, cut: None, cost: 0.0 };
     let Some(starting) = crate::provider::tools::ready_unless(crate::provider::CLAUDE, &ctl.stopped).await else {
-        return RunOutput { code: -1, stderr: "stopped before it started".into(), events: Vec::new() };
+        return failed(opts, "stopped before it started".into());
     };
     // Claude Code installed after the board started, or where the service's PATH doesn't look.
     if opts.bin == "claude" {
@@ -636,13 +784,15 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
     let mut cmd = tokio::process::Command::new(&opts.bin);
     // A ticket's process gets a temp folder of its own, removed when it ends (`run_temp.rs`).
     let ticket = opts.env.get("CKANBAN_TICKET").cloned().or_else(|| opts.env.get("CKANBAN_ASK").and_then(|a| crate::provider::ask_ticket(a)));
-    let temp = match ticket.as_deref() {
-        Some(t) if !opts.env.contains_key("TMPDIR") => crate::runs::run_temp::RunTemp::make(t),
-        _ => None,
-    };
+    if let Some(t) = ticket.as_deref()
+        && temp.is_none()
+        && !opts.env.contains_key("TMPDIR")
+    {
+        *temp = crate::runs::run_temp::RunTemp::make(t);
+    }
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }));
     cmd.args(&opts.args).current_dir(&opts.cwd).env_clear().envs(env).envs(&opts.env);
-    if let Some(t) = &temp {
+    if let Some(t) = temp.as_ref() {
         cmd.env("TMPDIR", t.path());
     }
     cmd.stdin(if opts.input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -650,7 +800,10 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
     cmd.process_group(0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return RunOutput { code: -1, stderr: format!("failed to start {}: {e}", opts.bin), events: Vec::new() },
+        Err(e) => {
+            let words = format!("failed to start {}: {e}", opts.bin);
+            return failed(opts, words);
+        }
     };
     drop(starting);
     let pid = child.id().unwrap_or(0);
@@ -699,6 +852,10 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
         requests: 0,
         kill_at: None,
         exited: false,
+        cut: None,
+        hopping: false,
+        sent: Default::default(),
+        cost: 0.0,
     };
     r.arm_stall();
     if let Some(text) = input {
@@ -749,9 +906,6 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
         }
     }
     let stderr = stderr_task.await.unwrap_or_default();
-    if let Some(t) = temp {
-        t.finish().await;
-    }
     r.stall_at = None;
     for (_, (reply, _)) in r.pending.drain() {
         let _ = reply.send(Err("the run ended".into()));
@@ -762,10 +916,21 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
             f(false);
         }
     }
-    r.close_input(true);
+    if r.cut.is_some() {
+        r.close_to_hop();
+    } else {
+        r.close_input(true);
+    }
     r.idle = false;
     r.report();
-    RunOutput { code: code.unwrap_or(-1), stderr: js::tail16(&stderr, STDERR_TAIL).to_string(), events: std::mem::take(&mut r.events) }
+    let out = RunOutput { code: code.unwrap_or(-1), stderr: js::tail16(&stderr, STDERR_TAIL).to_string(), events: std::mem::take(&mut r.events) };
+    let mut cut = r.cut.take();
+    if let Some(c) = cut.as_mut() {
+        c.unread = r.sent.drain(..).collect();
+    }
+    // A monitor told to end when idle stays told in the next process.
+    r.opts.idle_ms = r.keep_ms;
+    Leg { out, cut, cost: r.cost, opts: r.opts }
 }
 
 #[cfg(test)]

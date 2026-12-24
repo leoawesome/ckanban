@@ -158,7 +158,7 @@ impl Agents {
             if !held {
                 break;
             }
-            if now_ms() < due && !(waiting && stalled) {
+            if now_ms() < due && !(waiting && stalled) && !self.claude_is_back(&slug).await {
                 continue;
             }
             self.timers.lock().remove(&Huddles::key(&slug, &hid, &handle));
@@ -169,6 +169,12 @@ impl Agents {
             return;
         }
         self.timers.lock().remove(&Huddles::key(&slug, &hid, &handle));
+    }
+
+    /// With several Claude accounts Claude may be free before the time a seat waits for: it looks again on each pass.
+    async fn claude_is_back(&self, slug: &str) -> bool {
+        let (board, slug) = (self.board.clone(), slug.to_string());
+        tokio::task::spawn_blocking(move || board.claude_moves(&slug) && board.can_run(CLAUDE)).await.unwrap_or(false)
     }
 
     /// Every held seat of huddle `hid` looks again now (after a resume that added budget: Claude may run again).

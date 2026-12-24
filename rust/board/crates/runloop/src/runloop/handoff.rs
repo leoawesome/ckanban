@@ -222,7 +222,7 @@ impl RunLoop {
 
     fn claude_limit(&self, now: f64) -> (bool, Option<String>) {
         let root = &self.root;
-        let reset = ckanban_core::usage::full_until(root, now);
+        let reset = ckanban_core::claude_accounts::full_until(root, now);
         (reset.is_some(), reset.map(ckanban_core::time::iso))
     }
 

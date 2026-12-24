@@ -249,7 +249,9 @@ impl RunLoop {
                     // After a restart another AI's meter says nothing until it is asked: the reset it named still counts.
                     let no_meter = on.ai != crate::provider::CLAUDE && self.providers.get(on.ai).is_some_and(|p| p.usage().is_null());
                     let named = stub.get("restsTill").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).is_some_and(|r| r > now);
-                    if !free || (same && (!cut_over(&stub, now) || no_meter && named)) {
+                    // With several Claude accounts another one may be free long before the reset it was told.
+                    let moved = named && on.ai == crate::provider::CLAUDE && self.claude_moves(&slug);
+                    if !free || (same && !moved && (!cut_over(&stub, now) || no_meter && named)) {
                         continue;
                     }
                     if let Err(e) = self.release_held_guest(&slug, &t.id, &stub) {

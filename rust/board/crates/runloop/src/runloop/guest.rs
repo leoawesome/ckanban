@@ -1476,7 +1476,9 @@ impl RunLoop {
         let mut last_write = 0.0;
         let on_event: crate::provider::OnEvent = {
             let (started, tx, pv, status) = (started.clone(), tx.clone(), provider.clone(), status.to_string());
+            let (me, s, i) = (self.clone(), slug.to_string(), id.to_string());
             Box::new(move |ev: &Value| {
+                me.account_note(&s, &i, ev);
                 let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
                 if ty == "stream_event" {
                     return;

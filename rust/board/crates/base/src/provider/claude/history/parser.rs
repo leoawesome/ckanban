@@ -65,6 +65,9 @@ pub struct SessionParser {
     /// send_file calls by tool_use id: the call's input, so its answer can show the file with the caption.
     sent_files: HashMap<String, Value>,
     hide_output: bool,
+    /// Claude Code's own error messages since Claude last spoke (their entries): hidden when the run went on with
+    /// another Claude account, which the chat says in one line of its own.
+    error_rows: Vec<String>,
     cache: ChatCacheTracker,
     tail: Vec<u8>,
     snapshot: Option<Arc<Parsed>>,
@@ -383,6 +386,10 @@ impl SessionParser {
                 Value::Array(a) => joined_text(a),
                 _ => String::new(),
             };
+            if markers::account_moved(&note) {
+                self.failed.extend(std::mem::take(&mut self.error_rows));
+                return;
+            }
             self.notified(&note, &at);
             if let Value::Array(blocks) = content {
                 let tool_use_result = ev.get("toolUseResult").unwrap_or(&null);
@@ -464,6 +471,10 @@ impl SessionParser {
         }
 
         self.hide_output = false;
+        let own_error = truthy(ev.get("isApiErrorMessage")) || truthy(ev.get("is_api_error_message"));
+        if !own_error {
+            self.error_rows.clear();
+        }
         let Value::Array(blocks) = content else { return };
         for (i, b) in blocks.iter().enumerate() {
             let is_use = str_at(b, "type") == Some("tool_use");
@@ -487,6 +498,9 @@ impl SessionParser {
             let name = js::string_or_empty(b.get("name"));
             let text = if str_at(b, "type") == Some("text") { b.get("text").and_then(Value::as_str).map(js::trim).filter(|t| !t.is_empty()) } else { None };
             if let Some(t) = text {
+                if own_error {
+                    self.error_rows.push(id.clone());
+                }
                 let cleaned = self.rules.unwrap_or(&crate::provider::claude::TEXT_RULES).clean(t);
                 if cleaned.has_text() {
                     let mut e = Self::base(&id, &at, "assistant", "text", "");
@@ -770,6 +784,23 @@ mod tests {
 
     // Bug t_20261215_xdgw: a note the user sent while the run still worked (`queued_command`, written after the form)
     // closed the run's form, so the page said "Replied in chat instead" and Claude was never told.
+    #[test]
+    fn a_change_of_account_hides_the_limit_message_before_it() {
+        let user = |id: &str, t: &str| json!({ "type": "user", "uuid": id, "timestamp": "2026-12-24T09:00:00Z", "message": { "role": "user", "content": [{ "type": "text", "text": t }] } });
+        let says = |id: &str, t: &str, error: bool| json!({ "type": "assistant", "uuid": id, "isApiErrorMessage": error, "timestamp": "2026-12-24T09:00:00Z", "message": { "role": "assistant", "content": [{ "type": "text", "text": t }] } });
+        let moved = crate::prompts::js::context("Board: x", "Carry on.", &[(markers::HIDDEN_ATTR, crate::provider::claude::accounts::MOVED.into())]);
+        let shown = |lines: &[Value]| {
+            let raw = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
+            parse_session(&raw).entries.iter().map(|e| e["uuid"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let limit = |id| says(id, "You've hit your session limit", true);
+        let mut chat = vec![user("u1", "hi"), limit("e0"), user("u2", "again"), says("a1", "Working", false), limit("e1"), user("u3", "faster"), limit("e2")];
+        assert_eq!(shown(&chat), ["u1", "e0", "u2", "a1", "e1", "u3", "e2"]);
+        chat.extend([user("m", &moved), says("a2", "Done", false)]);
+        // Only this limit's; an older one that ended a run stays.
+        assert_eq!(shown(&chat), ["u1", "e0", "u2", "a1", "u3", "a2"]);
+    }
+
     #[test]
     fn a_message_sent_mid_run_leaves_the_runs_form_open() {
         let qs = json!([{ "question": "Which avatar?", "options": [{ "label": "Old" }, { "label": "New" }] }]);
