@@ -278,16 +278,20 @@ export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   );
 }
 
-/** A run that ended with an error, on Claude's side: the first line, Retry and the full text behind Details. */
-export function ErrorTurn({ error, onRetry, retryDisabled }: { error: string; onRetry?: () => void; retryDisabled?: boolean }) {
+/**
+ * A run that ended with an error, on Claude's side: the first line, Retry and the full text behind Details.
+ * why: a ticket's failed run, only the reason in plain words, with "Try again" as a real button (without onRetry the
+ * phone's bar above the message box has it).
+ */
+export function ErrorTurn({ error, why, onRetry, retryDisabled }: { error: string; why?: string; onRetry?: () => void; retryDisabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const first = error.trim().split("\n")[0].slice(0, 240);
   return (
     <Turn start className="error">
       <div className="error-line" role="alert">
-        <span>The run stopped with an error: {first}</span>
-        <span className="error-actions">
-          {onRetry && <button type="button" className="act-btn" disabled={retryDisabled} onClick={onRetry}>Retry</button>}
+        <span className="error-why">{why || `The run stopped with an error: ${first}`}</span>
+        <span className={`error-actions${why ? " below" : ""}`}>
+          {onRetry && <button type="button" className={why ? "btn primary" : "act-btn"} disabled={retryDisabled} onClick={onRetry}>{why ? "Try again" : "Retry"}</button>}
           <button type="button" className="act-btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide details" : "Details"}</button>
         </span>
       </div>

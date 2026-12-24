@@ -168,7 +168,7 @@ fn coalesce(vals: &[Option<&Value>]) -> String {
 }
 
 /// `recoveryFor`: run errors the board offers a one-click fix for.
-fn recovery_for(error: Option<&str>) -> Value {
+pub(super) fn recovery_for(error: Option<&str>) -> Value {
     const SESSION_OPEN_MSG: &str = "This ticket's chat is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
     let Some(e) = error.filter(|e| !e.is_empty()) else { return Value::Null };
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();

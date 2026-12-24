@@ -59,7 +59,7 @@ export function BoardPicker({ boards, current, needYou, routines, onPick, onPick
           <span className="profile-check" aria-hidden>{selected && <CheckIcon size={14} />}</span>
         </>
       )}
-      renderValue={() => (routines?.all ? "All boards" : profile?.name)}
+      renderValue={() => (routines?.all ? "All boards" : profile?.name ?? "Boards")}
       badge={<KeyHint keys="⌘B" />}
       footer={[
         ...(profile ? [{

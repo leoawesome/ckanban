@@ -3,6 +3,7 @@
 //! is `<sessionId>:<index>`, the index of its entry in the parsed transcript.
 
 use super::js;
+use crate::index::text::is_chinese;
 use ckanban_core::jsnum::js_string;
 use regex::Regex;
 use serde::Serialize;
@@ -101,7 +102,7 @@ fn entry_text(e: &Value, src: &ChatSource, tools: bool) -> Option<String> {
     if js::trim(text).is_empty() { None } else { Some(text.to_string()) }
 }
 
-/// The query's words, lower case; whole words, no stemming.
+/// The query's words, lower case; whole words (a Chinese one anywhere, see `WordRe`), no stemming.
 pub fn query_words(query: &str) -> Vec<String> {
     let lower = query.to_lowercase();
     let mut seen = HashSet::new();
@@ -121,20 +122,29 @@ fn is_word_char(c: char) -> bool {
     WORD_CHAR.is_match(c.encode_utf8(&mut b))
 }
 
-/// `(?<![\p{L}\p{N}_])word(?![\p{L}\p{N}_])` with flags `iu`.
-struct WordRe(Regex);
+/// `(?<![\p{L}\p{N}_])word(?![\p{L}\p{N}_])` with flags `iu`, without the check on a side where the word itself has a
+/// Chinese character (no spaces between words there).
+struct WordRe {
+    re: Regex,
+    open_start: bool,
+    open_end: bool,
+}
 
 impl WordRe {
     fn new(w: &str) -> Self {
-        WordRe(Regex::new(&format!("(?i){}", regex::escape(w))).unwrap())
+        WordRe {
+            re: Regex::new(&format!("(?i){}", regex::escape(w))).unwrap(),
+            open_start: w.chars().next().is_some_and(is_chinese),
+            open_end: w.chars().next_back().is_some_and(is_chinese),
+        }
     }
 
     fn test(&self, text: &str) -> bool {
         let mut from = 0;
         while from <= text.len() {
-            let Some(m) = self.0.find_at(text, from) else { return false };
-            let before = text[..m.start()].chars().next_back().is_none_or(|c| !is_word_char(c));
-            let after = text[m.end()..].chars().next().is_none_or(|c| !is_word_char(c));
+            let Some(m) = self.re.find_at(text, from) else { return false };
+            let before = self.open_start || text[..m.start()].chars().next_back().is_none_or(|c| !is_word_char(c));
+            let after = self.open_end || text[m.end()..].chars().next().is_none_or(|c| !is_word_char(c));
             if before && after {
                 return true;
             }
@@ -299,4 +309,23 @@ pub fn read_text(ticket_id: &str, r: &(Vec<ReadLine>, bool)) -> String {
         String::new()
     };
     format!("{} message{} from {ticket_id}'s chat:\n\n{body}{tail}", lines.len(), if lines.len() == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chinese_word_is_found_inside_a_sentence() {
+        let has = |word: &str, text: &str| WordRe::new(word).test(text);
+        assert!(has("手把", "普通手把也包了"));
+        assert!(has("手把", "手把"));
+        assert!(!has("手把", "普通把手"));
+        // Each side by the typed word's own character there.
+        assert!(!has("A4纸", "用A4纸做") && has("A4纸", "用 A4纸做"));
+        assert!(has("柜A", "衣柜A 好") && !has("柜A", "衣柜A4"));
+        // English stays whole words, also right beside Chinese.
+        assert!(has("menu", "the menu, here") && !has("menu", "menus") && !has("menu", "submenu"));
+        assert!(!has("plywood", "用plywood做") && has("plywood", "用 plywood 做"));
+    }
 }

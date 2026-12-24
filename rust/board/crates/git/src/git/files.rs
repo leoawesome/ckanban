@@ -68,7 +68,8 @@ pub fn ticket_folder(board_path: &Path, id: &str, worktree: Option<&str>) -> (Pa
 
 /// `openWithSystem`: opens a file inside `root` with the system's default app (argv only, never a shell).
 pub fn open_with_system(root: &Path, rel: &str, bin: Option<&str>) -> Result<PathBuf, FileError> {
-    let file = resolve_inside(root, rel)?;
+    // Its own words: to the page a bare "not found" to a tap means that this board is older than the page.
+    let file = resolve_inside(root, rel).map_err(|e| if e.message == "not found" { ferr(404, "this file isn't there any more") } else { e })?;
     let bin = bin.map(str::to_string).unwrap_or_else(|| if cfg!(target_os = "macos") { "open".into() } else { "xdg-open".into() });
     let spawned = std::process::Command::new(&bin)
         .arg(&file)
@@ -431,6 +432,17 @@ mod tests {
         assert_eq!(resolve_inside(&root, "nope").unwrap_err(), ferr(404, "not found"));
         assert_eq!(resolve_inside(&root, "link").unwrap_err(), ferr(403, "path is outside the board folder"));
         assert_eq!(resolve_inside(&t.path().join("gone"), "x").unwrap_err(), ferr(404, "board folder not found"));
+    }
+
+    #[test]
+    fn opening_a_missing_file_has_its_own_words() {
+        // The page reads a bare "not found" to a tap as "this board is older than the page".
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        write(&root, "a.txt", "x");
+        let gone = open_with_system(&root, "nope.txt", Some("true")).unwrap_err();
+        assert_eq!(gone, ferr(404, "this file isn't there any more"));
+        assert_eq!(open_with_system(&root, "../x", Some("true")).unwrap_err().status, 400);
     }
 
     #[test]

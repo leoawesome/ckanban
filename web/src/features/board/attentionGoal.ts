@@ -25,8 +25,16 @@ export const CHECK = "Check";
 /** The labels of a message's card (data/src/tickets/send_cards.rs `waiting_label`). */
 const MESSAGE_LABEL = /^(Send (to .+|\d+ messages)\?|A message was not sent|Check if a message went out)$/s;
 
-/** The thing to do for a ticket that waits on the user, or null when there is nothing to lead to. */
-export function attentionGoal(att: { kind: string; label: string } | null | undefined): AttentionGoal | null {
+interface FailedRun { outcome?: string | null; error?: string | null; recovery?: string | null }
+/** Its last run failed and says why, with no banner of its own (a recovery, a corrupt file). */
+export const failedRun = (t: FailedRun): boolean =>
+  t.outcome === "failed" && !!t.error?.trim() && !t.recovery && !t.error.startsWith("corrupt");
+/** It waits on the user for that (data/src/index/routes.rs `ask_of`), not for a main ticket's failed task (`step`). */
+export const runFailed = (t: FailedRun & { attention?: { kind: string; label: string; step?: string } | null }): boolean =>
+  failedRun(t) && t.attention?.kind === "failed" && t.attention.label === "Run failed" && !t.attention.step;
+
+/** The thing to do for a ticket that waits on the user, or null when there is nothing to lead to. own: runFailed. */
+export function attentionGoal(att: { kind: string; label: string } | null | undefined, own = false): AttentionGoal | null {
   if (!att) return null;
   switch (att.kind) {
     case "questions":
@@ -44,6 +52,8 @@ export function attentionGoal(att: { kind: string; label: string } | null | unde
       if (att.label === "Plan stuck") return { button: "Open plan", tab: "family", targets: [".plan-waiting", ".plan-reason", ".plan-panel"] };
       return { button: "See what is needed", tab: "chat", targets: [".reply-text", ".conv-msg"], find: "ask" };
     case "failed":
+      // The chat's red line says why. Not its buttons: jumping there must not leave the keyboard on Try again.
+      if (own) return { button: "See what went wrong", tab: "chat", targets: [".error-why"] };
       return { button: "See what went wrong", tab: "chat", targets: [".reply-text", ".conv-msg"] };
     case "huddle":
       return { button: "Open huddle", tab: "huddle", targets: [".huddle-close-ask", ".for-you", ".hd-banner"] };

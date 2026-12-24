@@ -234,3 +234,29 @@ test("take_devices and claim: a browser off the run's board list is refused", as
   expect(claim.data.error).toBe(refusal("Fatt WhatsApp", "Fatt", "Work"));
   await stopRun(FATT, f);
 }, MANY_USER_REQUESTS_MS);
+
+test("the list of shared devices leaves out a shared board browser's name, and a run that asks for it still gets it", async () => {
+  // An AI once took "chrome-everyday": the name was saved, though that browser gives every task its own tabs.
+  const names = ["chrome-everyday", `chrome-${wa}`, "chrome-rednote", "chrome-kanban", "everyday-phone"];
+  for (const name of names) expect((await d.api("POST", "/api/devices", { name })).status).toBe(200);
+  const t = await ticket(KANBAN, "Devices", { status: "review" });
+  const listed = async () => {
+    const c = await runOf(KANBAN, t);
+    const system = c.args[c.args.indexOf("--append-system-prompt") + 1] as string;
+    return system.split("\n").filter((l) => l.endsWith("(one ticket at a time)")).map((l) => l.slice(2).split(" ")[0]);
+  };
+  // Shared: left out. One task at a time (WhatsApp), and names of no board browser: listed.
+  expect(await listed()).toEqual(names.slice(1));
+  const run = { [RUN]: `${KANBAN}/${t}` };
+  const take = await d.api("POST", `${T(KANBAN, t)}/devices`, { action: "take", names: ["chrome-everyday"], waitMs: 0 }, run);
+  expect(take.status).toBe(200);
+  const saved = (await d.api("GET", "/api/devices")).data;
+  expect(saved.map((x: any) => x.name)).toEqual(expect.arrayContaining(names));
+  expect(saved.find((x: any) => x.name === "chrome-everyday").using.map((u: any) => u.id)).toEqual([t]);
+  await stopRun(KANBAN, t);
+  // Set to one task at a time, it is on the list again.
+  expect((await user("PATCH", "/api/board-browsers/everyday", { sharing: "single" })).status).toBe(200);
+  expect(await listed()).toEqual(names);
+  await stopRun(KANBAN, t);
+  expect((await user("PATCH", "/api/board-browsers/everyday", { sharing: "shared" })).status).toBe(200);
+}, MANY_USER_REQUESTS_MS);

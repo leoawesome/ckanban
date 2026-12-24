@@ -923,6 +923,12 @@ impl BoardBrowsers {
         self.state.lock().browsers.iter().map(|b| b.id.clone()).collect()
     }
 
+    /// Whether a shared device's name only means a board browser several tasks use at once, each in its own tab
+    /// ("chrome-" and its id, a name AIs made up): nobody has to wait for a turn there.
+    pub fn needs_no_turn(&self, device: &str) -> bool {
+        device.strip_prefix("chrome-").and_then(|id| self.get(id)).is_some_and(|b| b.sharing == Sharing::Shared)
+    }
+
     /// Every browser as (id, is the default), in list order (what a run's browser plan reads).
     pub fn list_defaults(&self) -> Vec<(String, bool)> {
         self.state.lock().browsers.iter().map(|b| (b.id.clone(), b.default)).collect()

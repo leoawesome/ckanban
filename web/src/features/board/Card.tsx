@@ -28,8 +28,9 @@ import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, featureUnderWay, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
-import { ASKED_IN_WORDS } from "./attentionGoal";
+import { ASKED_IN_WORDS, runFailed } from "./attentionGoal";
 import { askLine } from "../../lib/askLine";
+import { failedLine } from "../../lib/failedLine";
 import { messageLine, needAction, needKind } from "./needMe";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
@@ -414,6 +415,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ask = last?.role === "assistant" && !signIn && (asked || att?.kind === "reply") ? askLine(last.text) : null;
   const needsDetail = question || !asked && att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
   const message = messageLine(ticket);
+  // Why its own run failed; the red chip below says that it did.
+  const failed = att && runFailed(ticket) ? failedLine(ticket.error) : "";
   const tasks = fc && taskProgress ? taskCount(fc) : null;
   const footDesk = tasks ? { ...desk, state: "working" as const, word: "Working", note: taskProgress!, edge: { steps: tasks.total, done: tasks.done, kind: "working" as const } } : desk;
   const stalled = !!limit && !dragging && stallWait(ticket);
@@ -466,6 +469,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       )}
       {!aiWait && (message ? (
         <div className="card-last card-message" title={message} id={a11yId && `${a11yId}-line`}>{message}</div>
+      ) : failed ? (
+        <div className="card-note" title={failed} id={a11yId && `${a11yId}-line`}>{failed}</div>
       ) : needsDetail ? (
         <div className="card-note" id={a11yId && `${a11yId}-line`}>{question || attWhy || desk.note}</div>
       ) : tryIt && (!att || att.kind === "review") ? (

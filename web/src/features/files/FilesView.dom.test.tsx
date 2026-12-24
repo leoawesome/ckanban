@@ -184,3 +184,14 @@ test("a new board or ticket visit starts with its own root even with an unchange
   await act(async () => folders[2].result.reject(new Error("late")));
   expect(document.body.textContent).toContain("Current");
 });
+
+test("an empty folder says so in one line, on a phone too, and has nothing to filter or pick", async () => {
+  for (const narrow of [false, true]) {
+    deferFolders = true;
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root.render(createElement(FilesView, { slug: "b", refreshSignal: 0, narrow })));
+    await act(async () => folders.at(-1)!.result.resolve({ entries: [] }));
+    expect([narrow, document.querySelector(".files-view")!.textContent]).toEqual([narrow, "No files to show here."]);
+    if (!narrow) act(() => root.unmount());
+  }
+});

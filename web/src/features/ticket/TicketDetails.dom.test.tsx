@@ -536,3 +536,25 @@ test("Current steps uses the same side spacing as the Brief tabs", async () => {
   const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
   expect(css.match(/\.dk-steps \{([^}]*)\}/)?.[1]).toContain("padding-inline: var(--sp-5)");
 });
+
+test("Mark done that didn't reach the board says so, though the ticket has closed and the strip holds other errors back", async () => {
+  const { Toaster } = await import("../../components/toast");
+  const { boardDown } = await import("../../lib/boardDown");
+  const { PANEL_LEAVE_MS } = await import("../../lib/motion");
+  const board = globalThis.fetch, closed = mock(() => {});
+  const box = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => box.render(createElement(Toaster)));
+  try {
+    await mount(1280, closed, { ...ticket, status: "review" } as Ticket);
+    globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+    boardDown.suspect();
+    const done = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.startsWith("Mark done"))!;
+    await act(async () => { done.click(); await Bun.sleep(PANEL_LEAVE_MS + 20); });
+    expect(closed).toHaveBeenCalled();
+    expect([...document.querySelectorAll(".toast-text")].map((t) => t.textContent)).toEqual([`Couldn't mark ${ticket.title} done: the board isn't answering.`]);
+  } finally {
+    globalThis.fetch = board;
+    boardDown.answered();
+    act(() => box.unmount());
+  }
+});

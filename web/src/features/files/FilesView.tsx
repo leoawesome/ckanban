@@ -242,6 +242,12 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
     );
   };
 
+  // Nothing in the folder and no file open: one line, without a filter or a place to read.
+  const root = dirs.get("");
+  if (Array.isArray(root) && !root.length && !selected) {
+    return <div className={`files-view${narrow ? " narrow" : ""}`}><div className="empty small">No files to show here.</div></div>;
+  }
+
   const current = file && file !== "loading" && !("error" in file) ? file : null;
 
   return (

@@ -32,8 +32,8 @@ api.updateTicket = (async (_slug: string, _id: string, patch: any) => {
 function Page({ first }: { first: Ticket }) {
   const [tickets, setTickets] = useState([first]);
   const slugRef = useRef<string | null>("b");
-  const base = { loadInbox() {}, loadTickets: async () => {}, setError: () => 0, setTickets, slugRef };
-  const track = useTracking(base);
+  const base = { loadInbox() {}, loadTickets: async () => {}, setTickets, slugRef };
+  const track = useTracking({ ...base, inbox: [], tickets });
   const { move } = useCardMoves({ ...base, live: { current: { tickets } } as any, slug: "b", tickets, track });
   hooks = { track, move };
   shown = tickets;

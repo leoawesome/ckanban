@@ -299,7 +299,7 @@ for (const missing of [[locationRead], [addressRead], [locationRead, addressRead
 }
 
 test("retry on Tailscale keeps the selected tab when the location is confirmed nonlocal", async () => {
-  const { posts } = await open(true, true, {}, Promise.resolve(new Response("", { status: 503 })));
+  const { posts } = await open(true, true, {}, Promise.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
   await click(tail);
   expect(retryButton()).toBeDefined();
   const pending = Promise.withResolvers<Response>();
@@ -347,7 +347,7 @@ for (const failed of [true, false]) {
   test(`a ${failed ? "failed" : "malformed"} recheck locks both tabs and retry preserves drafts`, async () => {
     const { pending, calls } = await recheckDown();
     await click(web);
-    await act(async () => pending.resolve(failed ? new Response("", { status: 503 }) : Response.json({ enabled: false })));
+    await act(async () => pending.resolve(failed ? Response.json({ error: "Unavailable" }, { status: 503 }) : Response.json({ enabled: false })));
     expect(input(host).disabled).toBe(true);
     expect(get(".pa-actions .primary")).toBeNull();
     expect(retryButton()).toBeDefined();
@@ -365,7 +365,7 @@ for (const failed of [true, false]) {
   test(`late ${failed ? "error" : "success"} cannot replace Turn off`, async () => {
     const { pending, calls } = await recheckDown();
     await act(async () => turnOff()!.click());
-    await act(async () => pending.resolve(failed ? new Response("", { status: 503 }) : Response.json(down)));
+    await act(async () => pending.resolve(failed ? Response.json({ error: "Unavailable" }, { status: 503 }) : Response.json(down)));
     expect(get(".pa-state").textContent).toContain("Off");
     expect(!!get("[role=alert]")).toBe(false);
     expect(calls).toEqual(["GET /api/remote/status", "POST /api/remote"]);
@@ -390,7 +390,7 @@ test("after a failed Turn off a newer check wins over a delayed status", async (
   const calls: string[] = [];
   globalThis.fetch = (async (url, options) => {
     calls.push(options?.method + " " + url);
-    return options?.method === "POST" ? new Response("", { status: 503 }) : Response.json({ enabled: false, local: false });
+    return options?.method === "POST" ? Response.json({ error: "Unavailable" }, { status: 503 }) : Response.json({ enabled: false, local: false });
   }) as typeof fetch;
   await act(async () => turnOff()!.click());
   await act(async () => retryButton()!.click());

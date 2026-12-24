@@ -24,7 +24,7 @@ export type DownTimers = {
   clearTimeout(id: unknown): void;
 };
 export type DownDeps = {
-  /** True when the board answered at all (any HTTP status), false when nothing came back in time. */
+  /** True when the board itself answered (see `fromBoard`), false when nothing did in time. */
   probe: () => Promise<boolean>;
   timers?: DownTimers;
 };
@@ -118,12 +118,21 @@ export function createBoardDown(deps: DownDeps) {
 /** Network errors from fetch (Chrome "Failed to fetch", Safari "Load failed", Firefox "NetworkError…"). */
 export const isNoAnswer = (e: unknown) => e instanceof TypeError;
 
+/** What a request says when the board gave no answer. */
+export const NO_ANSWER = "The board isn't answering.";
+
+/**
+ * Whether an answer is the board's own. With its computer off, the tunnel in front of it answers for it: a page with 530
+ * or another number from 500 up. The board's own errors are JSON. `json`: whether the body could be read as JSON.
+ */
+export const fromBoard = (status: number, json: boolean) => status < 500 || json;
+
 async function probeBoard(): Promise<boolean> {
   const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
   const t = setTimeout(() => ac?.abort(), PROBE_TIMEOUT_MS);
   try {
-    await fetch("/api/restart", { cache: "no-store", signal: ac?.signal });
-    return true;
+    const r = await fetch("/api/restart", { cache: "no-store", signal: ac?.signal });
+    return fromBoard(r.status, r.status < 500 || await r.json().then(() => true, () => false));
   } catch {
     return false;
   } finally {

@@ -49,7 +49,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     };
     type("Quartz");
     await wait(() => requests.length === 1);
-    requests[0].reply(new Response("", { status: 503 }));
+    requests[0].reply(Response.json({ error: "Unavailable" }, { status: 503 }));
     await settled(30);
     expect(has("No matching tickets")).toBe(false);
     expect(has("0 of 1")).toBe(false);
@@ -68,7 +68,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     type("#gem");
     await wait(() => requests.length === 4);
     expect(requests[3].url.searchParams.get("tags")).toBe("gem");
-    requests[3].reply(new Response("", { status: 503 }));
+    requests[3].reply(Response.json({ error: "Unavailable" }, { status: 503 }));
     await wait(() => !!retry());
     expect(has("Opal") && has("Quartz finished")).toBe(true);
     type("Opal #gem");
@@ -77,7 +77,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     expect(requests[4].url.searchParams.get("tags")).toBe("gem");
     type("");
     await wait(() => !has("Searching Done"));
-    requests[4].reply(new Response("", { status: 503 }));
+    requests[4].reply(Response.json({ error: "Unavailable" }, { status: 503 }));
     await settled(30);
     expect(retry()).toBeNull();
 
@@ -251,7 +251,7 @@ for (const width of [1280, 390]) test(`chats have the typed word: one line says 
     expect(document.body.textContent).not.toContain("till reading older chats");
   }, (q) => {
     asked.push(q);
-    return q === "Rosa" ? found(2) : q === "later" ? found(indexing ? 0 : 1, indexing) : q === "broken" ? new Response("", { status: 503 }) : found(0);
+    return q === "Rosa" ? found(2) : q === "later" ? found(indexing ? 0 : 1, indexing) : q === "broken" ? Response.json({ error: "Unavailable" }, { status: 503 }) : found(0);
   });
 }, 15000);
 
@@ -283,6 +283,7 @@ test("Connections stays available before the first board is created", async () =
 });
 
 test("phone chat Back keeps the current routine and list position", async () => {
+  history.replaceState(null, "", "#/west");
   const original = globalThis.fetch;
   globalThis.fetch = (async (path: string) => {
     const p = new URL(path, location.href).pathname;
@@ -316,6 +317,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
 });
 
 test("phone: the faces float over the board only, a face opens its chat, and Inbox sits in the bottom bar", async () => {
+  history.replaceState(null, "", "#/west");
   const original = globalThis.fetch;
   globalThis.fetch = (async (path: string) => {
     const p = new URL(path, location.href).pathname;
@@ -351,6 +353,7 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
 });
 
 test("the dock names activity and failures, the ⋯ menu flags Connections, and Team shows once on phones", async () => {
+  history.replaceState(null, "", "#/west");
   window.happyDOM.setInnerWidth(1280);
   const original = globalThis.fetch;
   globalThis.fetch = (async (path: string) => {

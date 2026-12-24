@@ -1,8 +1,8 @@
 // Need me (the Review tile): what kind of wait each card is, and its one button. Pure: no React, no api.ts.
 import type { SendCard } from "../../lib/api";
-import { CHECK, attentionGoal } from "./attentionGoal";
+import { CHECK, attentionGoal, runFailed } from "./attentionGoal";
 
-interface Waiting { status: string; outcome?: string | null; attention?: { kind: string; label: string } | null; }
+interface Waiting { status: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null; }
 
 /** The kind chip in a Need me card's bottom line, its one status ("Review", "Stopped", "Questions", "Failed"…). */
 export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "stop" | "ask" } {
@@ -37,10 +37,11 @@ const SHORT: Record<string, string> = { "Answer questions": "Answer", "See what 
 
 /**
  * The card's one button: Mark done for work that is ready to check (a row click opens it), else what attentionGoal()
- * says the ticket needs ("Answer", "See why"), else Open.
+ * says the ticket needs ("Answer", "See why"), else Open. A failed run's card says why itself: Open.
  */
 export function needAction(t: Waiting): { label: string; done: boolean } {
   if (t.attention?.kind === "review" || (t.status === "review" && !t.attention)) return { label: "Mark done", done: true };
+  if (runFailed(t)) return { label: "Open", done: false };
   const goal = attentionGoal(t.attention);
   if (goal) return { label: SHORT[goal.button] ?? goal.button, done: false };
   return { label: t.attention?.kind === "reply" ? "Reply" : "Open", done: false };

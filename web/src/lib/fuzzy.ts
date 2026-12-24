@@ -30,7 +30,8 @@ export function fuzzyMatch(text: string, query: string): FuzzyMatch | null {
 
 /**
  * fuzzyMatch, but typed words with spaces between them count as found when the text has them as a phrase, or each one
- * at the start of a word, in any order. fuzzyMatch alone drops the spaces, so "holiday hours" would only be scattered
+ * at the start of a word (a word that begins with a Chinese character: anywhere, as Chinese has no spaces), in any
+ * order. fuzzyMatch alone drops the spaces, so "holiday hours" would only be scattered
  * letters in "Holiday hours on every page". The daemon searches the Done titles by the same two rules (best_match and
  * fuzzy_match in rust/board/crates/data/src/index/cmdbar.rs): change both.
  */
@@ -46,8 +47,9 @@ export function bestMatch(text: string, query: string): FuzzyMatch | null {
   if (direct >= 0) return { score: Math.min((wordStart(direct) ? -1000 : -500) + direct, -1), at: span(direct, phrase.length) };
   const at = new Set<number>();
   for (const w of words) {
+    const chinese = /^\p{Script=Han}/u.test(w);
     let i = t.indexOf(w);
-    while (i >= 0 && !wordStart(i)) i = t.indexOf(w, i + 1);
+    while (i >= 0 && !chinese && !wordStart(i)) i = t.indexOf(w, i + 1);
     if (i < 0) return fuzzyMatch(text, query);
     for (const k of span(i, w.length)) at.add(k);
   }

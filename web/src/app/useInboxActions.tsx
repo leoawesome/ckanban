@@ -1,18 +1,24 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { api, type InboxItem, type Status, type Ticket } from "../lib/api";
+import { api, COLUMNS, type InboxItem, type Status, type Ticket } from "../lib/api";
 import { toast } from "../components/toast";
+import { tapFailed } from "../components/tapFailed";
 import { noteOwnAction } from "../features/helper/sounds";
 import { snoozeBody, snoozeUntil, snoozeWords, type SnoozeLength } from "../lib/snooze";
 
+/** One line for a tap on several tickets, with the first one's reason. */
+function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
+  const failed = all.filter((r) => r.status === "rejected");
+  if (failed.length) tapFailed(failed[0].reason, `${what} ${failed.length} of ${all.length} tickets`);
+}
+
 /** Inbox triage on any board: Done, snooze, snooze all, Tracking only and open (moved from App.tsx). */
 export function useInboxActions({
-  loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
+  loadInbox, loadTickets, move, openTicket, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
 }: {
   loadInbox: () => void;
   loadTickets: (board: string, touched?: string[], full?: boolean) => Promise<void>;
   move: (id: string, status: Status, order?: number | undefined, undo?: boolean, confirmed?: boolean) => Promise<void>;
   openTicket: (id: string, board?: string | null) => void;
-  setError: (msg: string) => number;
   setInbox: Dispatch<SetStateAction<InboxItem[]>>;
   setSlug: Dispatch<SetStateAction<string | null>>;
   setSnoozed: Dispatch<SetStateAction<InboxItem[]>>;
@@ -35,11 +41,11 @@ export function useInboxActions({
         action: {
           label: "Undo",
           run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order, ...(tracked ? { tracking: true } : {}) }).then(loadInbox,
-            (e: any) => setError(`Couldn't move the ticket back: ${e.message}`)); },
+            (e) => tapFailed(e, "move", i.title, ` to ${COLUMNS.find((c) => c.id === before.status)?.label ?? before.status}`)); },
         },
       } : undefined);
     } catch (e: any) {
-      setError(`Couldn't move the ticket: ${e.message}`);
+      tapFailed(e, "mark", i.title, " done");
       loadInbox();
     }
   };
@@ -58,11 +64,14 @@ export function useInboxActions({
     try {
       const t = await (on ? api.snooze(i.profile, i.id, snoozeBody(len)) : api.unsnooze(i.profile, i.id));
       const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
-      if (on) toast(<>Snoozed <b>{i.title}</b> {snoozeWords(len)}</>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, () => {}); } } });
+      if (on) toast(<>Snoozed <b>{i.title}</b> {snoozeWords(len)}</>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, (e) => tapFailed(e, "unsnooze", i.title)); } } });
       merge(t);
     } catch (e: any) {
-      setError(`Couldn't ${on ? "snooze" : "unsnooze"} the ticket: ${e.message}`);
-      if (i.profile === slugRef.current) loadTickets(i.profile).catch(() => {});
+      tapFailed(e, on ? "snooze" : "unsnooze", i.title);
+      if (i.profile === slugRef.current) {
+        setTickets((ts) => ts.map((t) => (t.id === i.id ? { ...t, attention: on ? i.attention : null, snoozed: on ? null : { attention: i.attention, until: i.snoozedUntil ?? until } } : t)));
+        loadTickets(i.profile).catch(() => {});
+      }
     }
     loadInbox();
   };
@@ -87,14 +96,17 @@ export function useInboxActions({
     }));
     const done = await Promise.allSettled(list.map((i) => api.snooze(i.profile, i.id)));
     const ok = list.filter((_, n) => done[n].status === "fulfilled");
-    if (ok.length < list.length) setError(`Couldn't snooze ${list.length - ok.length} of ${list.length} tickets.`);
+    const lost = new Set(list.filter((i) => !ok.includes(i) && i.profile === slugRef.current).map((i) => i.id));
+    if (lost.size) setTickets((ts) => ts.map((t) => (lost.has(t.id) ? { ...t, attention: here.get(t.id)?.attention ?? t.attention, snoozed: null } : t)));
+    someFailed("snooze", done);
     if (ok.length) {
       toast(<>Snoozed {ok.length} {ok.length === 1 ? "ticket" : "tickets"} for a day</>, {
         action: {
           label: "Undo",
           run: () => {
             noteOwnAction(ok.map((i) => `${i.profile}/${i.id}`));
-            void Promise.allSettled(ok.map((i) => api.unsnooze(i.profile, i.id))).then(() => {
+            void Promise.allSettled(ok.map((i) => api.unsnooze(i.profile, i.id))).then((back) => {
+              someFailed("unsnooze", back);
               loadInbox();
               if (slugRef.current) loadTickets(slugRef.current).catch(() => {});
             });

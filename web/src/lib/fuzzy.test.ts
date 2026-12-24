@@ -74,6 +74,20 @@ test("rankTickets: a title with the typed words is a real match, also with space
   expect(bestMatch("Print the menu", "in menu")!.score).toBeGreaterThan(0);
 });
 
+// The same cases as cmdbar.rs (chinese_words_are_found_inside_a_title).
+test("Chinese words are found inside a title, in any order", () => {
+  expect(bestMatch("普通手把也包了", "手把")!.score).toBe(-998);
+  for (const q of ["厨房 衣柜", "衣柜 厨房"]) {
+    expect(bestMatch("新家厨房和衣柜报价", q)).toEqual({ score: -1, at: [2, 3, 5, 6] });
+    // Right after a Latin letter or a digit too.
+    expect(bestMatch("L厨房, 2门衣柜", q)).toEqual({ score: -1, at: [1, 2, 7, 8] });
+  }
+  // English words still start a word.
+  expect(bestMatch("Print the menu", "in menu")!.score).toBeGreaterThan(0);
+  expect(bestMatch("Backoffice mockup", "mockup office")).toBeNull();
+  expect(bestMatch("Office: one merged mockup", "mockup office")!.score).toBe(-1);
+});
+
 test("rankTickets puts the ticket with exactly the typed ID first", () => {
   const rows = [row("here", "t_1 is mentioned"), row("other", "Shop", { id: "t_1" })];
   expect(rankTickets(rows, " T_1 ", "here").map((h) => h.row.title)).toEqual(["Shop", "t_1 is mentioned"]);

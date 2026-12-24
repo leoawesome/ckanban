@@ -40,7 +40,7 @@ import { ticketBeside } from "../chat/sideChatLayout";
 import { escLeavesField, isStopKey, nextStep, stepTab, type DrawerTab } from "../../app/keynav";
 import { afterBar, provideTicketActions } from "../board/ticketActions";
 import type { CommandAction } from "../../app/CommandBar";
-import { attentionGoal, REPLY } from "../board/attentionGoal";
+import { attentionGoal, REPLY, runFailed } from "../board/attentionGoal";
 import { KeyHint } from "../../components/KeyHint";
 import { MOD } from "../../app/Shortcuts";
 import { PlanFinished, planDone } from "../family/PlanPanel";
@@ -74,7 +74,7 @@ import { HuddlePanel } from "../huddle/HuddlePanel";
 import type { HuddleSeed, TeamRequest } from "../team/Team";
 import { usePhone } from "../../hooks/usePhone";
 import { TicketViews } from "./TicketViews";
-import { toast } from "../../components/toast";
+import { tapFailed } from "../../components/tapFailed";
 import { FollowUpChip } from "./FollowUpChip";
 import { SameFilesChip } from "../board/SameFilesChip";
 import { BigChangeChip } from "../board/BigChangeChip";
@@ -395,7 +395,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const att = formClosed || (working && !waitsForHuddle(ticket)) || (resume && ticket.attention?.kind === "review") ? null : ticket.attention ?? null;
   const mark = useFinishMark(working, ticket);
   const finish = resume ? null : mark;
-  const goal = attentionGoal(att);
+  // Its own run failed: the chat says why and has Try again.
+  const failed = !!att && runFailed(ticket);
+  const goal = attentionGoal(att, failed);
   const questionLabel = currentForm?.count
     ? `Answer ${currentForm.count} question${currentForm.count === 1 ? "" : "s"}`
     : formAttention ? att?.label : null;
@@ -518,7 +520,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (leaves && status !== "done") return;
     if (status !== "done" || ticket.status === "done") return act(() => api.updateTicket(slug, ticket.id, { status }));
     const title = ticket.title;
-    if (!leaves) api.updateTicket(slug, ticket.id, { status }).catch((e) => toast(<>Couldn't mark <b>{title}</b> done: {e.message}</>, { tone: "error" }));
+    if (!leaves) api.updateTicket(slug, ticket.id, { status }).catch((e) => tapFailed(e, "mark", title, " done"));
     const next = nav?.afterDone ? nav.afterDone(ticket.id) : nav?.next;
     if (next) step(next, true);
     else if (!editing) onClose();
@@ -975,8 +977,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const turnBar = !resume && !(questionLabel && formAttention) && turn && (phone || turn.kind === "done") && !restsHere && !inMeeting && !need?.found ? {
     inline: turn.kind === "done",
     start: turn.kind === "start",
+    retry: turn.kind === "goal" && failed,
     forForm: turn.kind === "goal" && goal?.targets[0] === ".qcard:not(.answered)",
-    render: (openForm: (() => void) | null) => turn.kind === "done" ? (
+    render: (openForm: (() => void) | null, retry: { run: () => void; off: boolean } | null) => turn.kind === "done" ? (
       <div className="ticket-review">
         <button className="btn" onClick={stepRun}><CheckIcon size={16} aria-hidden />Mark done</button>
         <span>After you review the result</span>
@@ -984,7 +987,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     ) : (
       <div className={`turn-bar tone-${turn.tone}`} role="status">
         <span className="turn-bar-text"><b>{att ? "Your turn:" : "Next:"}</b> {turn.text}</span>
-        <button type="button" className="btn small turn-bar-btn" onClick={openForm ?? stepRun}>{turn.label}</button>
+        {retry ? <button type="button" className="btn small turn-bar-btn" disabled={retry.off} onClick={retry.run}>Try again</button>
+          : <button type="button" className="btn small turn-bar-btn" onClick={openForm ?? stepRun}>{turn.label}</button>}
       </div>
     ),
   } : null;
@@ -1127,7 +1131,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {timed && <TimeBar bar={timed} head />}
         </header>
 
-        <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} hideFormPrompt={!!questionLabel || !!formClosed} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
+        <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} hideFormPrompt={!!questionLabel || !!formClosed} failureShown={failed && tab === "chat"} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
           sheet={deskPanel} selectSheet={setDeskPanel} settings={settings}
           locked={locked} pausing={pending || stopping} onPause={pause ? changeRun : undefined} onStarted={() => void huddleState.reload()} onError={onError}
           onOpenMeeting={openMeeting}

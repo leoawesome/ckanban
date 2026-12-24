@@ -245,6 +245,7 @@ describe("the board's Files panel", () => {
     const want = JSON.stringify({ bin: "open", args: [real(join(d.project, "README.md"))] });
     await until(() => readFileSync(join(root, "open-calls.jsonl"), "utf8").includes(want), 10_000, "open to be called");
     expect((await d.api("POST", `/api/profiles/${B}/open-file`, { path: "../x" })).status).toBe(400);
+    expect(await d.api("POST", `/api/profiles/${B}/open-file`, { path: "nope" })).toMatchObject({ status: 404, data: { error: "this file isn't there any more" } });
   });
 
   test("detect-setup finds git-ignored .env files and tracked lockfiles; a plain folder has none", async () => {

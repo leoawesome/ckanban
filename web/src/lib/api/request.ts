@@ -1,5 +1,5 @@
 import { type ChannelLike, LIVE_NAME, type LocksLike, type PageLike, type SourceLike, createLive } from "../../app/liveEvents";
-import { boardDown, isNoAnswer } from "../boardDown";
+import { NO_ANSWER, boardDown, fromBoard, isNoAnswer } from "../boardDown";
 import type { BusEvent } from "./types/board";
 import type { Ticket } from "./types/ticket";
 
@@ -9,6 +9,9 @@ export { NotStarted, serverConfirmOf, resendBody, type ConfirmAnswer, type Serve
 let askConfirm: ((q: ServerConfirm) => Promise<ConfirmAnswer>) | null = null;
 /** ParallelConfirm registers the dialog that answers ServerConfirm questions (null: unregister). */
 export function setServerConfirm(fn: typeof askConfirm) { askConfirm = fn; }
+
+/** The board has no such route. The page can be newer than the board: it is live once built, the board after its restart. */
+const NOT_YET = "The board doesn't know this yet. New buttons work after the board has restarted.";
 
 export async function req<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
@@ -24,18 +27,26 @@ export async function req<T>(method: string, url: string, body?: unknown, signal
     // No answer at all: the board may be down (restarting). The page checks and shows its strip if it stays down.
     if (signal?.aborted || !isNoAnswer(e)) throw e;
     boardDown.suspect();
-    throw new Error("The board isn't answering.");
+    throw new Error(NO_ANSWER);
+  }
+  const read: { data: unknown } | null = r.status === 204 ? { data: undefined } : await r.json().then((data) => ({ data }), () => null);
+  if (!fromBoard(r.status, !!read)) {
+    // Stopped by the page while the answer came in: that says nothing about the board.
+    if (!signal?.aborted) boardDown.suspect();
+    throw new Error(NO_ANSWER);
   }
   boardDown.answered();
   if (r.status === 204) return undefined as T;
-  const data = await r.json().catch(() => ({}));
+  const data = read ? read.data : {};
   // The daemon asks first (409 + confirm): resend with the user's yes, or stop with nothing started.
   if (r.status === 409 && askConfirm && body && typeof body === "object") {
     const asked = await askAndResend(data, body, askConfirm, (again) => req<T>(method, url, again, signal));
     if (asked) return asked.value;
   }
   if (!r.ok) {
-    const e = new Error((data as any).error ?? `${r.status} ${r.statusText}`) as Error & { code?: string; status?: number; body?: unknown };
+    const said = (data as any).error;
+    // Only for a change (a tap): reading also gets "not found" for a missing file. A missing thing has its own words.
+    const e = new Error(r.status === 404 && said === "not found" && method !== "GET" ? NOT_YET : said ?? `${r.status} ${r.statusText}`) as Error & { code?: string; status?: number; body?: unknown };
     e.status = r.status;
     // The whole answer, for errors that carry more than a message (a quick chat's AccountBlock offer).
     e.body = data;

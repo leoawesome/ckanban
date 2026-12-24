@@ -31,8 +31,8 @@ export interface InboxHelper {
  */
 export const saidAsk = (i: InboxItem | undefined) => i?.attention.kind === "review" && !!i.ask && !i.ask.startsWith("Try this: ") && i.ask !== TRY_MISSING;
 
-/** What to try, what the last reply said or why it is blocked: a hint, so at most two lines on a phone (a question gets three). */
-export const briefAsk = (i: InboxItem | undefined) => i?.attention.kind === "review" || i?.attention.kind === "blocked";
+/** What to try, what the last reply said or why it is blocked or failed: a hint, so at most two lines on a phone (a question gets three). */
+export const briefAsk = (i: InboxItem | undefined) => ["review", "blocked", "failed"].includes(i?.attention.kind ?? "");
 
 const keyOf = (i: InboxItem) => `${i.profile}/${i.id}`;
 /** Touch screens have no keys to press: tooltips there leave out the "(d)"-style key text. */

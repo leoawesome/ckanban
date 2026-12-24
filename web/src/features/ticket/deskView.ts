@@ -6,6 +6,7 @@ import { ASKED_IN_WORDS } from "../board/attentionGoal";
 import type { DeskState, EdgeKind } from "../desk/desk";
 import { planLive, progressLine, type PlanLike } from "../board/runPlan";
 import { canResume } from "./deskLock";
+import { failedLine } from "../../lib/failedLine";
 import { clockTime } from "../usage/limitText";
 
 /** The ticket fields read here. */
@@ -117,14 +118,13 @@ export function losesLine(o: DeskOption | null | undefined, handle = (id: string
 function needWords(who: string, t: DeskTicket, need: DeskSeen["need"]): { title: string; sub: string; echo?: boolean } {
   const a = t.attention;
   if (need) return { title: `@${who} needs your answer`, sub: need.detail, echo: true };
-  if (a?.kind === "failed" || t.outcome === "failed") return { title: `@${who} got stuck`, sub: firstLine(t.error) || "The last try stopped with a problem" };
+  if (a?.kind === "failed" || t.outcome === "failed") return { title: `@${who} got stuck`, sub: cut(failedLine(t.error), 80) || "The last try stopped with a problem" };
   // The header line shows the attention's own label: a sub that is that label only repeats it.
   if (a?.kind === "proposal") return { title: `@${who} has a proposal for you`, sub: a.label, echo: true };
   if (a?.kind === "reply") return { title: `@${who} answered`, sub: "Read it and say what's next", echo: true };
   if (a?.kind === "blocked" && a.label !== "Blocked") return { title: `@${who} can't go on`, sub: a.label, echo: true };
   return { title: `@${who} needs your answer`, sub: a && !ASKED_IN_WORDS.has(a.label) && a.label !== "Blocked" ? a.label : "It asked you something", echo: true };
 }
-const firstLine = (s: string | null | undefined) => cut((s ?? "").trim().split("\n")[0], 80);
 
 /** The strip on top of the open ticket. `ai`: the ticket's AI, for an old server without a desk block. */
 export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {

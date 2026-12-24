@@ -7,6 +7,14 @@ pub fn is_space(c: char) -> bool {
         | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
 }
 
+/// A Chinese character (Unicode's Han script: the ideographs, 々 and 〇; not kana, Hangul or punctuation). Chinese has no
+/// spaces between words, so the searches ask for no word edge beside one. JS: `\p{Script=Han}`.
+pub fn is_chinese(c: char) -> bool {
+    static HAN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{Han}$").unwrap());
+    // Nothing below U+2E80 is Han: the usual letters skip the pattern.
+    c >= '\u{2E80}' && HAN.is_match(c.encode_utf8(&mut [0u8; 4]))
+}
+
 pub fn js_trim(s: &str) -> &str {
     s.trim_matches(is_space)
 }

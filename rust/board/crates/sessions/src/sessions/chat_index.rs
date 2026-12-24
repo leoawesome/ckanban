@@ -7,7 +7,7 @@
 //! doesn't parse gigabytes of transcripts again (the first pass after the update does that once, one file at a time).
 //!
 //! A search runs over the index in memory (on a blocking thread, no lock held while it scans): every word of the
-//! query must start a word of the message, in any order. Newest first, at most a few hits per ticket.
+//! query must start a word of the message (a Chinese word may stand anywhere), in any order. Newest first, at most a few hits per ticket.
 //!
 //! Memory: the index keeps every indexed message's text (tens of MB on a board with thousands of tickets). Fine at
 //! today's sizes; a board with far more text would want the text on disk and only a word index in memory.
@@ -26,6 +26,7 @@ use super::cache::{SessionCache, mtime_ms};
 use super::search::who_wrote;
 use super::ticket_files::{earlier_sessions, session_id};
 use super::js;
+use crate::index::text::is_chinese;
 use crate::index::ticket::Tk;
 use crate::provider::HistoryFiles;
 
@@ -174,8 +175,8 @@ impl Word {
             let first = text[m.start()..].chars().next();
             let before = text[..m.start()].chars().next_back();
             // A word starts here when the character before isn't a letter or digit (or the word itself starts with
-            // punctuation, e.g. "#123" or ".rs").
-            let starts = first.is_none_or(|c| !c.is_alphanumeric()) || before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            // punctuation, e.g. "#123" or ".rs", or with a Chinese character: no spaces between words there).
+            let starts = first.is_none_or(|c| !c.is_alphanumeric() || is_chinese(c)) || before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
             if starts {
                 return Some(m.start());
             }
@@ -474,6 +475,17 @@ mod tests {
         assert_eq!(Word::new("ü").unwrap().find("über"), Some(0));
         assert_eq!(words(&"x".repeat(100_000))[0].len(), 64);
         assert_eq!(words("  SQLite  index sqlite \"quoted\" "), ["sqlite", "index", "quoted"]);
+    }
+
+    #[test]
+    fn a_chinese_word_is_found_inside_a_sentence() {
+        let text = "普通手把也包了";
+        assert_eq!(Word::new("手把").unwrap().find(text), text.find("手把"));
+        assert_eq!(Word::new("柜").unwrap().find("A4柜"), Some(2));
+        // The typed word's first character decides; English words still start a word.
+        assert_eq!(Word::new("把A").unwrap().find("手把A4"), Some(3));
+        assert_eq!(Word::new("dex").unwrap().find("index 手把"), None);
+        assert_eq!(Word::new("plywood").unwrap().find("用plywood做"), None);
     }
 
     #[test]

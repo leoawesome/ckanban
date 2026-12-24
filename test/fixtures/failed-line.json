@@ -1,0 +1,22 @@
+{
+  "about": "Why a run failed, as one line for the card, the Inbox row and the open ticket (web/src/lib/failedLine.ts and rust/board/crates/base/src/provider/claude/hints.rs answer the same): [case, error, line].",
+  "cases": [
+    ["plain words stay", "The 'sonnet' model is not supported when using Codex with a ChatGPT account.", "The 'sonnet' model is not supported when using Codex with a ChatGPT account."],
+    ["only the first line", "\n  boom:   something failed\n    at main.ts:3\n", "boom: something failed"],
+    ["the board's own hint stays", "Claude Code isn't signed in. Tap Sign in on the board, then start the ticket again.", "Claude Code isn't signed in. Tap Sign in on the board, then start the ticket again."],
+    ["a refused request", "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad field\"}}", "The AI's service refused the request (error 400)."],
+    ["a chat that is too long", "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long\"}}", "This chat is too long for the AI."],
+    ["overloaded", "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}", "The AI's service is busy or down. Try again in a few minutes."],
+    ["down", "API Error: 503 Service Unavailable", "The AI's service is busy or down. Try again in a few minutes."],
+    ["too many requests", "API Error: 429 rate_limit_error", "The AI's service is busy or down. Try again in a few minutes."],
+    ["a refused sign-in", "API Error: 401 {\"type\":\"error\"}", "The AI's service didn't accept the sign-in. Sign in again first."],
+    ["no way to the service", "API Error: Can't reach the API server — check your internet or DNS settings (ENOTFOUND)", "The AI's service couldn't be reached. Check the internet connection."],
+    ["a network error without the words API Error", "connect ECONNREFUSED 127.0.0.1:443", "The AI's service couldn't be reached. Check the internet connection."],
+    ["another error of the service", "API Error: something odd", "The AI's service answered with an error."],
+    ["a silent end", "claude exited with code 1", "The AI stopped without saying why."],
+    ["bare data", "{\"error\":\"x\"}", "The AI stopped with a technical error."],
+    ["a program's own error", "TypeError: undefined is not a function", "The AI stopped with a technical error."],
+    ["words that only mention an API", "The API key for the shop is missing.", "The API key for the shop is missing."],
+    ["nothing", " \n ", ""]
+  ]
+}

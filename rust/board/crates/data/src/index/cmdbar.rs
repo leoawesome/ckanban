@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use super::attention::tracking_on;
 use super::card::{family_working, steps_running};
 use super::store::BoardList;
-use super::text::{is_space, len16, slice16};
+use super::text::{is_chinese, is_space, len16, slice16};
 use super::ticket::Tk;
 
 pub const CMD_SEARCH_LIMIT: usize = 20;
@@ -176,7 +176,7 @@ fn query_words(query: &str) -> Vec<Vec<u16>> {
 }
 
 /// `bestMatch`'s score: typed words with spaces between them count as found when the title has them as a phrase, or
-/// each one at the start of a word, in any order; otherwise `fuzzy_match`.
+/// each one at the start of a word (a word that begins with a Chinese character: anywhere), in any order; otherwise `fuzzy_match`.
 fn best_match(text: &str, query: &str, words: &[Vec<u16>]) -> Option<f64> {
     let loose = || fuzzy_match(text, query).map(|(s, _)| s);
     if words.len() < 2 {
@@ -192,9 +192,10 @@ fn best_match(text: &str, query: &str, words: &[Vec<u16>]) -> Option<f64> {
         return Some((if word_start(d) { -1000.0 } else { -500.0 } + d as f64).min(-1.0));
     }
     let starts_a_word = |w: &Vec<u16>| {
+        let chinese = char::decode_utf16(w.iter().copied()).next().is_some_and(|c| c.is_ok_and(is_chinese));
         let mut from = 0;
         while let Some(i) = index_of(&t, w, from) {
-            if word_start(i) {
+            if chinese || word_start(i) {
                 return true;
             }
             from = i + 1;
@@ -384,6 +385,22 @@ mod tests {
         s.flush(rows, &l);
         // As on the page: the phrase, then every word at a word's start, then a description.
         assert_eq!(s.best.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["both", "office", "body"]);
+    }
+
+    /// The same cases as `fuzzy.test.ts` ("Chinese words").
+    #[test]
+    fn chinese_words_are_found_inside_a_title() {
+        let score = |title: &str, q: &str| best_match(title, q, &query_words(q));
+        assert_eq!(score("普通手把也包了", "手把"), Some(-998.0));
+        for q in ["厨房 衣柜", "衣柜 厨房"] {
+            assert_eq!(score("新家厨房和衣柜报价", q), Some(-1.0), "{q}");
+            // Right after a Latin letter or a digit too.
+            assert_eq!(score("L厨房, 2门衣柜", q), Some(-1.0), "{q}");
+        }
+        // English words still start a word.
+        assert!(score("Print the menu", "in menu").unwrap() > 0.0);
+        assert_eq!(score("Backoffice mockup", "mockup office"), None);
+        assert_eq!(score("Office: one merged mockup", "mockup office"), Some(-1.0));
     }
 
     #[test]

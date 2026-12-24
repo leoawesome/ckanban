@@ -38,7 +38,7 @@ export interface ChatNeed {
 
 export type DeskPanel = null | "switch" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, hideFormPrompt, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAddMate, onError, onStartWork }: {
+export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, hideFormPrompt, failureShown, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAddMate, onError, onStartWork }: {
   closeDetails: () => void;
   renderDetails?: (desk: React.ReactNode) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
@@ -48,6 +48,8 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   need: ChatNeed | null;
   /** What the ticket waits for when the chat can't say (another tab is open): the button and where it leads. */
   hideFormPrompt: boolean;
+  /** The chat is open and its red line says why the run failed: no strip that says it again. */
+  failureShown: boolean;
   goalLabel: string | null;
   onGoal: () => void;
   sheet: DeskPanel;
@@ -174,7 +176,8 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   // meeting: the strip there only repeats it unless it has people, a warning or another action.
   const sheetRepeats = !!renderDetails && (v.state === "working" || v.state === "plain" || v.state === "done")
     && (v.act === "call" || v.act === "look" || v.act === null) && !v.warn && !visits.length && !meeting.length && !huddle?.forYou;
-  const strip = (hideFormPrompt && v.act === "answer") || (repeats && !renderDetails) || sheetRepeats ? null : (
+  const told = failureShown && !renderDetails && v.state === "needs" && !need && !visits.length && !huddle?.forYou;
+  const strip = told || (hideFormPrompt && v.act === "answer") || (repeats && !renderDetails) || sheetRepeats ? null : (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
       title={acknowledge ? `@${v.who} has the review` : v.title}

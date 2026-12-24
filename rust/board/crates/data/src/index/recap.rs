@@ -95,11 +95,11 @@ pub fn group_of(list: &BoardList, card: usize, members: &[usize], since: &str, n
 }
 
 /// A Needs you row's line: what the ticket asks, to try or is blocked by, as the Inbox says it, else its label. A blocked
-/// ticket keeps the word: its button only says "Open".
+/// or failed ticket keeps the word: its button only says "Open".
 fn needs_line(t: &Tk, attention: &Value, session: Option<&Value>) -> String {
     let label = attention.get("label").and_then(Value::as_str).unwrap_or("");
     match ask_of(t, attention, session) {
-        Some(why) if attention.get("kind").and_then(Value::as_str) == Some("blocked") => format!("{label}: {why}"),
+        Some(why) if matches!(attention.get("kind").and_then(Value::as_str), Some("blocked" | "failed")) => format!("{label}: {why}"),
         Some(ask) => ask,
         None => label.to_string(),
     }
@@ -217,6 +217,7 @@ mod tests {
             json!({"id": "try", "title": "Cart", "status": "review", "order": 1, "tryIt": {"text": "Open the cart"}}),
             json!({"id": "why", "title": "Pay", "status": "review", "order": 2, "outcome": "blocked"}),
             json!({"id": "old", "title": "Old", "status": "review", "order": 3}),
+            json!({"id": "bad", "title": "Bad", "status": "review", "order": 4, "outcome": "failed", "error": "boom\nmore"}),
         ]);
         let said = |text: &str| json!({"lastMessage": {"role": "assistant", "text": text}});
         let line = |id: &str, kind: &str, label: &str, session: Option<Value>| {
@@ -229,6 +230,8 @@ mod tests {
         assert_eq!(line("old", "review", "Ready for review", None), "Ready for review");
         assert_eq!(line("why", "blocked", "Plan stuck", Some(said("I need a login."))), "Plan stuck");
         assert_eq!(line("why", "blocked", "Blocked", None), "Blocked");
+        // A failure keeps the word too, before its reason.
+        assert_eq!(line("bad", "failed", "Run failed", None), "Run failed: boom");
     }
 
     #[test]

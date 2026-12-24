@@ -98,6 +98,7 @@ import { pageCover, panelPlace, type PanelId } from "./panelState";
 import { usePanels, useWindowWidth } from "../hooks/usePanels";
 
 import { toast, Toaster } from "../components/toast";
+import { tapFailed } from "../components/tapFailed";
 import { clearArrival, noteServerMove } from "../features/board/arrivals";
 import { AddTeammate } from "../features/joining/AddTeammate";
 import { SetupNavigation, type SetupVisit } from "../features/joining/setupVisit";
@@ -177,7 +178,8 @@ const PhonePanels = lazy(() => panelsModule().then((m) => ({ default: m.PhonePan
 
 export function App() {
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
-  const [slug, setSlug] = useState<string | null>(parseHash().slug ?? readLast());
+  const [startSlug] = useState(() => parseHash().slug);
+  const [slug, setSlug] = useState<string | null>(startSlug ?? readLast());
   const [tickets, setTickets] = useState<Ticket[]>([]);
   // The board whose tickets are in `tickets`: until it matches the board shown, the list is still loading (not empty).
   const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
@@ -500,11 +502,14 @@ export function App() {
   const versionRef = useRef(version);
   versionRef.current = version;
 
+  // The board the address asked for (typed, a link, Back), not one the page wrote there itself.
+  const named = useRef(startSlug);
   const loadProfiles = useCallback(async () => {
     // Main boards first, then Less used: every board list and key reads this one order.
     const ps = orderBoards(await api.profiles());
     setProfiles(ps);
-    setSlug((cur) => (cur && ps.some((p) => p.slug === cur) ? cur : ps[0]?.slug ?? null));
+    // Gone, but the address names it: that is said on the page. A board only remembered from last time isn't.
+    setSlug((cur) => (cur && (ps.some((p) => p.slug === cur) || (ps.length && cur === named.current)) ? cur : ps[0]?.slug ?? null));
   }, []);
 
   const slugRef = useRef(slug);
@@ -587,7 +592,10 @@ export function App() {
       setMsgRoute(messagesRoute(location.hash));
       if (location.hash.startsWith("#/~")) return;
       const h = parseHash();
-      if (h.slug) setSlug(h.slug);
+      if (h.slug) {
+        named.current = h.slug;
+        setSlug(h.slug);
+      }
       setOpenId(h.ticket);
       stepped.current = false;
     };
@@ -1130,18 +1138,18 @@ export function App() {
         const t = await api.moveTicketToBoard(slug!, id, to.slug);
         toast(<>Moved <b>{t.title}</b> to {to.name}. It is in that board's Backlog.</>);
         return true;
-      } catch (e: any) {
-        toast(e.message, { tone: "error" });
+      } catch (e) {
+        tapFailed(e, "move", ticketsRef.current.find((t) => t.id === id)?.title ?? "the ticket", ` to ${to.name}`);
         return false;
       }
     },
   }), [profiles, slug]);
 
-  const track = useTracking({ loadInbox, loadTickets, setError, setTickets, slugRef });
+  const track = useTracking({ inbox, loadInbox, loadTickets, setTickets, slugRef, tickets });
   const {
     markDone, move, parkAsk, pin, setParkAsk, togglePin,
   } = useCardMoves({
-    live, loadTickets, setError, setTickets, slug, slugRef, tickets, track,
+    live, loadTickets, setTickets, slug, slugRef, tickets, track,
   });
   live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"), openTeam: () => openTeam(),
     goPage: (page) => goPage(page), addNew: () => addNew(), needsYou: () => { if (boardShown) toggleFilter("you"); },
@@ -1238,7 +1246,7 @@ export function App() {
   const {
     inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
   } = useInboxActions({
-    loadInbox, loadTickets, move, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
+    loadInbox, loadTickets, move, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
     openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox"), !phone && !msgRoute && paged),
   });
 
@@ -1592,6 +1600,14 @@ export function App() {
             setPhoneTab("board");
             runInTerminal(cmd);
           }) : undefined} />
+      ) : !profile && profiles.length ? (
+        <div className="empty">
+          <h2>This board isn't here any more</h2>
+          <p>It was deleted, or the address is wrong.</p>
+          <button className="btn primary" onClick={() => setBoardSwitcher(true)}>
+            Choose a board
+          </button>
+        </div>
       ) : !profile ? (
         <div className="empty">
           <h2>No boards yet</h2>

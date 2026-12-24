@@ -14,6 +14,8 @@ interface Toast {
   action?: { label: string; run: () => void };
   /** How long it stays (ms): the bar under an Undo shrinks over this time. */
   ms: number;
+  /** A newer message with the same `same` takes this one's place (for a text with markup; plain text compares itself). */
+  same?: string;
   /** Fading out; removed after LEAVE_MS. */
   leaving?: boolean;
 }
@@ -101,18 +103,25 @@ export function holdHidden(ids: number[]) {
 }
 
 /** Small message at the bottom of the screen. Info goes after 4s, one with Undo after 8s; errors stay until closed. */
-export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number; always?: boolean } = {}): number {
+export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number; always?: boolean; same?: string } = {}): number {
   const tone = opts.tone ?? "info";
   // The board isn't answering: its strip under the header says so once, instead of an error per failed request.
-  // `always`: shown anyway, for an edit that was lost (nothing else on the screen says so).
+  // `always`: shown anyway, for an edit or a tap that was lost (nothing else on the screen says so; tapFailed.tsx).
   if (tone === "error" && !opts.always && boardDown.state() !== "up") return 0;
   const id = nextId++;
   // 0 = stays until closed (errors, MASTER §9 Toasts).
   const ms = opts.ms ?? (tone === "error" ? 0 : opts.action ? 8000 : 4000);
   // Same text twice in a row (e.g. a retry that fails again): replace instead of stacking.
-  const replaced = toasts.filter((t) => typeof text === "string" && t.text === text);
+  const same = opts.same ?? (typeof text === "string" ? text : undefined);
+  const replaced = toasts.filter((t) => same !== undefined && t.same === same);
   for (const t of replaced) forget(t.id);
-  toasts = [...toasts.filter((t) => !replaced.includes(t)), { id, text, tone, action: opts.action, ms }].slice(-3);
+  toasts = [...toasts.filter((t) => !replaced.includes(t)), { id, text, tone, action: opts.action, ms, same }];
+  // Three at most. The oldest one with a clock makes room first: one that stays until closed must not vanish unread.
+  while (toasts.length > 3) {
+    const out = toasts.find((t) => t.ms > 0 && t.id !== id) ?? toasts[0];
+    forget(out.id);
+    toasts = toasts.filter((t) => t !== out);
+  }
   emit();
   if (ms > 0) arm(id, ms);
   return id;

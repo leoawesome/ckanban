@@ -3,6 +3,7 @@ import { useState, type Dispatch, type MutableRefObject, type SetStateAction } f
 import { api, COLUMNS, NotStarted, type Status, type Ticket } from "../lib/api";
 import { parkNeedsConfirm } from "../features/family/familyActions";
 import { toast } from "../components/toast";
+import { tapFailed } from "../components/tapFailed";
 import { clearArrival } from "../features/board/arrivals";
 import { boardColumnOf, leavesTracking, placeLabel } from "../features/board/columns";
 import { noteOwnAction } from "../features/helper/sounds";
@@ -10,10 +11,9 @@ import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
 /** Moving, marking done, starring and pinning cards, with the feature park confirm (moved from App.tsx). */
-export function useCardMoves({ live, loadTickets, setError, setTickets, slug, slugRef, tickets, track }: {
+export function useCardMoves({ live, loadTickets, setTickets, slug, slugRef, tickets, track }: {
   live: ReturnType<typeof useAppKeys>["live"];
   loadTickets: (board: string, touched?: string[], full?: boolean) => Promise<void>;
-  setError: (msg: string) => number;
   setTickets: Dispatch<SetStateAction<Ticket[]>>;
   slug: string | null;
   slugRef: MutableRefObject<string | null>;
@@ -60,7 +60,13 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
       }
     } catch (e: any) {
       // Not now in the daemon's start box is a quiet cancel: the card just goes back.
-      if (!(e instanceof NotStarted)) setError(`Couldn't move the ticket: ${e.message}`);
+      if (!(e instanceof NotStarted)) {
+        if (status === "done") tapFailed(e, "mark", before?.title ?? "the ticket", " done");
+        else tapFailed(e, "move", before?.title ?? "the ticket", ` to ${COLUMNS.find((c) => c.id === status)?.label ?? status}`);
+      }
+      // Back at once: without a connection the reload below fails too, and the card would stay where it isn't.
+      if (before && slugRef.current === board) setTickets((ts) => ts.map((t) => (t.id === id
+        ? { ...t, status: before.status, order: before.order, tracking: before.tracking, attention: before.attention } : t)));
       // Its id goes along: a Done card beyond the first page comes back where it was.
       loadTickets(board, [id]).catch(() => {});
     }
@@ -84,7 +90,8 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
         action: { label: "Undo", run: () => { if (slugRef.current === board) pin(id, !on, false); } },
       });
     }, (e) => {
-      setError(`Couldn't ${on ? "pin" : "unpin"} the ticket: ${e.message}`);
+      tapFailed(e, on ? "pin" : "unpin", t.title);
+      if (slugRef.current === board) setTickets((ts) => ts.map((x) => (x.id === id ? { ...x, pinnedAt: t.pinnedAt } : x)));
       loadTickets(board, [id]).catch(() => {});
     });
   };

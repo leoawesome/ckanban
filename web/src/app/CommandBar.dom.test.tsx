@@ -14,7 +14,7 @@ test("incomplete searches keep partial answers and retry only failed sources", a
   globalThis.fetch = ((url: string) => new Promise<Response>((resolve) => {
     const params = new URL(url, location.href).searchParams;
     requests.push({ source: params.get("scope") ?? "chat", query: params.get("q") ?? "",
-      reply: data => resolve(data === undefined ? new Response("Unavailable", { status: 503 }) : Response.json(data)) });
+      reply: data => resolve(data === undefined ? Response.json({ error: "Unavailable" }, { status: 503 }) : Response.json(data)) });
   })) as unknown as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -96,7 +96,7 @@ test("all three failures have separate controls and retrying open tickets keeps 
     if (calls === 4 && url.includes("scope=open")) return Response.json([
       { profile: "west", profileName: "West", id: "t_2", title: "Jasper draft", status: "ready", body: "", summary: "" },
     ]);
-    return new Response("Unavailable", { status: 503 });
+    return Response.json({ error: "Unavailable" }, { status: 503 });
   }) as unknown as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -295,7 +295,7 @@ async function searched(o: { rows?: object[]; initial?: string; chats?: (limit: 
     if (url.includes("chat-search")) {
       asked.push(Number(params.get("limit")));
       const answer = o.chats?.(asked.at(-1)!) ?? (o.chats ? null : { hits: [], total: 0, indexing: false });
-      return answer ? Response.json(answer) : new Response("Unavailable", { status: 503 });
+      return answer ? Response.json(answer) : Response.json({ error: "Unavailable" }, { status: 503 });
     }
     return Response.json(params.get("scope") === "open" ? (o.rows ?? []).map((r) => ({ profile: "west", profileName: "West", status: "done", running: false, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, ...r })) : []);
   }) as unknown as typeof fetch;

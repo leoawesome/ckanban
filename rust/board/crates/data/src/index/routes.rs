@@ -17,7 +17,7 @@ use super::scope::{DONE_PAGE, ListQuery, board_scope, count_scope, done_page, do
 use super::store::{BoardList, Index};
 use super::text::js_trim;
 use super::ticket::Tk;
-use super::view::{Live, Viewer, attention_of};
+use super::view::{Live, Viewer, attention_of, recovery_for};
 
 pub const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", "review", "done"];
 
@@ -76,8 +76,8 @@ pub fn path_parts(path: &str) -> Option<Vec<String>> {
 const TRY_MISSING: &str = "No way to try this given. Check the work before you rely on it.";
 
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
-/// `ASKED_IN_WORDS`). A form, a Send card or a failure says what it needs itself. Work to check says what to try,
-/// else the start of its last reply, and a blocked ticket why, as their cards do. Reads no file: all of it is in memory.
+/// `ASKED_IN_WORDS`). A form or a Send card says what it needs itself. Work to check says what to try,
+/// else the start of its last reply, and a blocked or failed ticket why, as their cards do. Reads no file: all of it is in memory.
 pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
     let short = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(super::ask::MAX).collect::<String>();
@@ -98,6 +98,13 @@ pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Opti
             Some(e) => Some(short(e)),
             None => reply(),
         };
+    }
+    // Its own failed run (the page's `runFailed`): a failed task's label is the reason, a recovery or a corrupt file has
+    // a banner of its own.
+    if s("kind") == Some("failed") {
+        let error = t.s("error").filter(|e| !e.starts_with("corrupt") && recovery_for(Some(e)).is_null())?;
+        let own = s("label") == Some("Run failed") && attention.get("step").is_none_or(Value::is_null);
+        return Some(crate::provider::claude::hints::failed_line(error)).filter(|x| own && !x.is_empty());
     }
     if !(s("kind") == Some("reply") || s("kind") == Some("questions") && matches!(s("label"), Some("Needs your answer" | "Answer Claude"))) {
         return None;
@@ -563,6 +570,25 @@ pub(super) mod tests {
         // The board stopped it itself: its own words, not the reply from before.
         let own = json!({ "id": "a", "status": "review", "outcome": "blocked", "error": "The chat is open in a terminal." });
         assert_eq!(ask(own, Some(&said)).as_deref(), Some("The chat is open in a terminal."));
+    }
+
+    #[test]
+    fn a_failed_ticket_says_why() {
+        let own = json!({ "kind": "failed", "label": "Run failed" });
+        let said = json!({ "lastMessage": { "role": "assistant", "text": "**Shall I send it now?**" } });
+        let ask = |more: Value, a: &Value| {
+            let mut t = json!({ "id": "a", "status": "review", "outcome": "failed" });
+            t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            ask_of(&tk(t), a, Some(&said))
+        };
+        assert_eq!(ask(json!({ "error": "boom: something failed\n  at x" }), &own).as_deref(), Some("boom: something failed"));
+        assert_eq!(ask(json!({ "error": "API Error: 400 {\"type\":\"error\"}" }), &own).as_deref(), Some("The AI's service refused the request (error 400)."));
+        // No reason, a banner of its own, or a main ticket whose task failed: as before.
+        for e in ["", "No conversation found with session ID: 1", "corrupt ticket file: x"] {
+            assert_eq!(ask(json!({ "error": e }), &own), None, "{e}");
+        }
+        assert_eq!(ask(json!({ "error": "boom" }), &json!({ "kind": "failed", "label": "Cart failed: x", "step": "t_2" })), None);
+        assert_eq!(ask(json!({ "error": "boom", "outcome": "limit" }), &json!({ "kind": "limit", "label": "Limit hit" })), None);
     }
 
     #[test]

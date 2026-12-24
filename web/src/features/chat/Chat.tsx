@@ -78,7 +78,8 @@ import { ideaGroups } from "../ideas/ideasText";
 import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
-import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
+import { ASKED_IN_WORDS, attentionGoal, failedRun, REPLY } from "../board/attentionGoal";
+import { failedLine } from "../../lib/failedLine";
 import { FORM_GAP, jumpAfterScroll, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { FileLinkContext } from "../../lib/fileLinkContext";
@@ -167,9 +168,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   /**
    * The review action in the log, or the phone's "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
-   * start: it offers Start work, which gives way to ready answers.
+   * start: it offers Start work, which gives way to ready answers. retry: the ticket's run failed, so its button is
+   * "Try again" (render gets what it does) and the red line in the chat has none.
    */
-  turnBar?: { inline?: boolean; start?: boolean; forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
+  turnBar?: { inline?: boolean; start?: boolean; retry?: boolean; forForm: boolean; render: (openForm: (() => void) | null, retry: { run: () => void; off: boolean } | null) => ReactNode } | null;
   /** Told what this chat waits for (null: nothing), for the desk's bar on top of the ticket, which says it and has its
    *  button. Without it (a task's side sheet) the chat keeps its own "Answer N questions" chip. */
   onNeed?: (need: ChatNeed | null) => void;
@@ -1239,6 +1241,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention) : null;
   // While ready answers show, the next step is an answer: Start work waits (it stays in the ticket's sheet).
   const turnBarShown = !need && !!turnBar && !(turnBar.start && quickShown.length > 0);
+  // Try again sends once: off until the run shows, or the message couldn't go out.
+  const tryAgain = {
+    run: () => void send(RETRY),
+    off: stopping || pending.length > 0 || userQueued.some((q) => q.state !== "unsent") || images.uploading || images.interrupted,
+  };
+  const barRetries = turnBarShown && !!turnBar?.retry;
   // Only a plain question or a block waits on words typed in the message box; keys or a service
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat"
@@ -1648,7 +1656,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {userQueued.filter((q) => q.state === "unsent").map(userBubble)}
         {!running && ticket.recovery && <RecoveryBanner slug={slug} ticket={ticket} onError={onError} />}
         {!running && !ticket.recovery && ticket.error && ticket.outcome !== "limit" && !ticket.error.startsWith("corrupt") && (
-          <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
+          failedRun(ticket)
+            ? <ErrorTurn error={ticket.error} why={failedLine(ticket.error)} onRetry={barRetries ? undefined : tryAgain.run} retryDisabled={tryAgain.off} />
+            : <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
         )}
         {!running && ai.id === "claude" && (
           <ModelWarningBanner warning={ticketModelWarning(ticket)}
@@ -1661,7 +1671,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
           </div>
         )}
-        {turnBarShown && turnBar?.inline && turnBar.render(null)}
+        {turnBarShown && turnBar?.inline && turnBar.render(null, null)}
         {/* Sticky inside the log, so it floats just above the composer. */}
         {chip && !onFormCount && !need && (
           <button className="form-chip" onClick={() => showOpenForm("start")} aria-label={`${chip}: scroll up to the questions form`}>
@@ -1704,7 +1714,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           undo={(files) => api.undoRewind(slug, ticket.id, files)} />
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
-      {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
+      {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null, barRetries ? tryAgain : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       {running && !!ticket.waitingOn?.length && <BackgroundBar tasks={ticket.waitingOn} />}
