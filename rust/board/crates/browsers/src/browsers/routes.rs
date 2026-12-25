@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
 use super::Browsers;
+use super::cdp::ShotSize;
 use super::devices::{TAKE_WAIT_MS, TakeResult};
 use super::js;
 use super::shell::{Shell, ShellEvent};
@@ -460,9 +461,10 @@ impl Browsers {
     }
 
     /// `POST /api/profiles/:p/tickets/:id/devices`: take_devices / release_devices.
-    /// `GET /api/profiles/:p/tickets/:id/live-tab`: a small JPEG of the tab the ticket's own run works in now in a
+    /// `GET /api/profiles/:p/tickets/:id/live-tab`: a JPEG of the tab the ticket's own run works in now in a
     /// board browser, for the user watching the ticket (never for a run, helper or other program). 204 when that run
     /// has no tab in a running board browser now. The picture is taken on each request and never kept.
+    /// `?size=big`: the enlarged view's sharp picture; else the card's small one.
     async fn live_tab(&self, req: Request<Incoming>, p: &[String], peer: u16, ctx: &RouteCtx) -> Answer {
         let (slug, id) = (&p[1], &p[3]);
         ctx.user_only(&Method::GET, req.headers(), peer, "The live picture of a task's browser tab").await?;
@@ -471,7 +473,9 @@ impl Browsers {
             return Err(http(404, format!("ticket {id} not found")));
         }
         let be = |e: super::board_browsers::BrowserError| http(e.status, e.message);
-        let Some(tab) = self.board_browsers.live_tab(slug, id).await.map_err(be)? else {
+        let big = req.uri().query().is_some_and(|q| q.split('&').any(|x| x == "size=big"));
+        let size = if big { ShotSize::Big } else { ShotSize::Small };
+        let Some(tab) = self.board_browsers.live_tab(slug, id, size).await.map_err(be)? else {
             let mut r = Response::new(Full::new(Bytes::new()).map_err(|n| match n {}).boxed());
             *r.status_mut() = StatusCode::NO_CONTENT;
             r.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));

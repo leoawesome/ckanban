@@ -32,7 +32,7 @@ use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::cdp::{self, PORT_FILE, PageTarget, PortFile};
+use super::cdp::{self, PORT_FILE, PageTarget, PortFile, ShotSize};
 use super::js;
 use super::sign_in::{self, ByAddress, PageSignIn};
 use crate::prompts::js::{slice16, trim};
@@ -72,9 +72,6 @@ const POLL_MS: u64 = 200;
 const RETRY_BASE_MS: f64 = 60_000.0;
 const NAME_MAX: usize = 40;
 const WINDOW: &str = "1280,900";
-/// The ticket's live picture of a run's tab: this wide (half the hidden browser's window), JPEG at this quality.
-const LIVE_WIDTH: f64 = 640.0;
-const LIVE_QUALITY: u32 = 50;
 const LIVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A logged-out page must be seen this many ticks in a row before a signed-in site counts as logged out.
 const OUT_TICKS: u32 = 2;
@@ -272,7 +269,7 @@ pub struct BrowserDeps {
     /// Runs a read-only expression in a tab (the sign-in check); None when it fails.
     pub probe: ProbeFn,
     /// A small JPEG of one tab (the ticket's live picture, `live_tab`), in memory only.
-    pub shot: Arc<dyn Fn(u16, String) -> Fut<Result<Vec<u8>, String>> + Send + Sync>,
+    pub shot: Arc<dyn Fn(u16, String, ShotSize) -> Fut<Result<Vec<u8>, String>> + Send + Sync>,
     /// A daemon.log line. Never page contents or full addresses.
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Chrome's major version, for the hidden browser's user agent.
@@ -305,7 +302,7 @@ impl BrowserDeps {
             close: Arc::new(|pf| Box::pin(async move { cdp::request_browser_close(&pf).await.map_err(|e| e.0) })),
             pages: Arc::new(|port| Box::pin(cdp::list_pages(port, Duration::from_secs(2)))),
             probe: Arc::new(|port, target, expr| Box::pin(async move { cdp::evaluate_in_page(port, &target, expr, PROBE_TIMEOUT).await })),
-            shot: Arc::new(|port, target| Box::pin(async move { cdp::page_shot(port, &target, LIVE_WIDTH, LIVE_QUALITY, LIVE_TIMEOUT).await.map_err(|e| e.0) })),
+            shot: Arc::new(|port, target, size| Box::pin(async move { cdp::page_shot(port, &target, size, LIVE_TIMEOUT).await.map_err(|e| e.0) })),
             log: Arc::new(|line| println!("{line}")),
             chrome_major: Arc::new(|| Box::pin(real_chrome_major(find_chrome()))),
             windows: Arc::new(|pid| Box::pin(plain::mac_windows(pid))),
@@ -2566,10 +2563,10 @@ impl BoardBrowsers {
     }
 
     /// The ticket's live picture (`live_tab`): the tab the ticket's own run works in now, in a running board browser,
-    /// with a small JPEG of it (in memory only, never saved). None when that run has no such tab now (no run, no
+    /// with a JPEG of it in the asked size (in memory only, never saved). None when that run has no such tab now (no run, no
     /// browser call yet, the browser stopped or the tab closed). A huddle helper's tab is not the ticket's run's.
     /// The state lock is never held across the browser calls.
-    pub async fn live_tab(&self, slug: &str, ticket: &str) -> Result<Option<LiveTab>, BrowserError> {
+    pub async fn live_tab(&self, slug: &str, ticket: &str, size: ShotSize) -> Result<Option<LiveTab>, BrowserError> {
         let found = {
             let s = self.state.lock();
             let tab = s.grants.iter().filter(|(_, g)| g.holder.kind == "task" && g.holder.slug == slug && g.holder.id == ticket).find_map(|(k, g)| g.tab.clone().map(|t| (k.clone(), t)));
@@ -2586,7 +2583,7 @@ impl BoardBrowsers {
         };
         let Some((id, name, port, target)) = found else { return Ok(None) };
         let Some(page) = (self.d.pages)(port).await.and_then(|p| p.into_iter().find(|x| x.id == target)) else { return Ok(None) };
-        let jpeg = (self.d.shot)(port, target).await.map_err(|_| err(504, "The browser didn't send a picture of the tab in time. Trying again…"))?;
+        let jpeg = (self.d.shot)(port, target, size).await.map_err(|_| err(504, "The browser didn't send a picture of the tab in time. Trying again…"))?;
         Ok(Some(LiveTab { id, name, url: page.url, title: page.title, jpeg }))
     }
 
@@ -2942,7 +2939,7 @@ pub(crate) mod tests {
             close: Arc::new(|_| Box::pin(async { Ok(()) })),
             pages: Arc::new(|_| Box::pin(async { None })),
             probe: Arc::new(|_, _, _| Box::pin(async { None })),
-            shot: Arc::new(|_, _| Box::pin(async { Err("no Chrome".to_string()) })),
+            shot: Arc::new(|_, _, _| Box::pin(async { Err("no Chrome".to_string()) })),
             log: Arc::new(|_| {}),
             chrome_major: Arc::new(|| Box::pin(async { None })),
             windows: Arc::new(|_| Box::pin(async { None })),
@@ -3006,8 +3003,8 @@ pub(crate) mod tests {
         });
         let shots = Arc::new(Mutex::new(Vec::new()));
         let s2 = shots.clone();
-        deps.shot = Arc::new(move |port, target| {
-            s2.lock().push((port, target.clone()));
+        deps.shot = Arc::new(move |port, target, size| {
+            s2.lock().push((port, target.clone(), size));
             Box::pin(async move { Ok(format!("jpeg of {target}").into_bytes()) })
         });
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
@@ -3016,7 +3013,7 @@ pub(crate) mod tests {
         let token = bb.grant("b/t1", &[id.to_string()], holder("t1"));
         let helper = bb.grant("huddle:b/h1/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t1".into() });
         // Nothing reported yet: no picture, and nothing was taken.
-        assert_eq!(bb.live_tab("b", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t1", ShotSize::Small).await.unwrap(), None);
         // Only the run's secret, for a browser it picked, with a real tab id.
         assert_eq!(bb.report_tab("", id, "TAB-RUN").unwrap_err().status, 403);
         assert_eq!(bb.report_tab("nope", id, "TAB-RUN").unwrap_err().status, 403);
@@ -3024,32 +3021,33 @@ pub(crate) mod tests {
         assert_eq!(bb.report_tab(&token, id, "../x").unwrap_err().status, 400);
         // A huddle helper's tab is not the ticket's run's.
         bb.report_tab(&helper, id, "TAB-OTHER").unwrap();
-        assert_eq!(bb.live_tab("b", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t1", ShotSize::Small).await.unwrap(), None);
         bb.report_tab(&token, id, "TAB-RUN").unwrap();
         // Not held yet (no browser call since the grant): no picture.
-        assert_eq!(bb.live_tab("b", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t1", ShotSize::Small).await.unwrap(), None);
         bb.claim(&token, id).await.unwrap();
-        let live = bb.live_tab("b", "t1").await.unwrap().unwrap();
+        let live = bb.live_tab("b", "t1", ShotSize::Small).await.unwrap().unwrap();
         assert_eq!((live.id.as_str(), live.name.as_str(), live.url.as_str()), (id, "Biz WhatsApp", "https://notion.so/q4"));
         assert_eq!(live.jpeg, b"jpeg of TAB-RUN");
-        assert_eq!(*shots.lock(), vec![(53111, "TAB-RUN".to_string())]);
+        assert_eq!(*shots.lock(), vec![(53111, "TAB-RUN".to_string(), ShotSize::Small)]);
         // Another ticket, or another board, sees nothing.
-        assert_eq!(bb.live_tab("b", "t2").await.unwrap(), None);
-        assert_eq!(bb.live_tab("c", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t2", ShotSize::Small).await.unwrap(), None);
+        assert_eq!(bb.live_tab("c", "t1", ShotSize::Small).await.unwrap(), None);
         // A tab that closed has no picture.
         bb.report_tab(&token, id, "TAB-GONE").unwrap();
-        assert_eq!(bb.live_tab("b", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t1", ShotSize::Small).await.unwrap(), None);
         // The run's hold ends (idle, or it let go of the browser): no picture, though the tab is still there.
         bb.report_tab(&token, id, "TAB-RUN").unwrap();
         bb.drop_hold(id, "b/t1");
-        assert_eq!(bb.live_tab("b", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t1", ShotSize::Small).await.unwrap(), None);
         // Its next browser call holds it again.
         bb.claim(&token, id).await.unwrap();
-        assert!(bb.live_tab("b", "t1").await.unwrap().is_some());
+        assert!(bb.live_tab("b", "t1", ShotSize::Big).await.unwrap().is_some());
         // The run ends: its tab is forgotten.
         bb.release("b/t1");
-        assert_eq!(bb.live_tab("b", "t1").await.unwrap(), None);
+        assert_eq!(bb.live_tab("b", "t1", ShotSize::Small).await.unwrap(), None);
         assert_eq!(shots.lock().len(), 2);
+        assert_eq!(shots.lock()[1].2, ShotSize::Big);
     }
 
     /// The real picture call against a real Chrome (hidden, a background tab): `cargo test -- --ignored live_shot`.
@@ -3076,14 +3074,14 @@ pub(crate) mod tests {
         // Open a second tab in front of it: the first one is now in the background.
         let _ = cdp::http("PUT", port, "/json/new?about:blank", Duration::from_secs(2)).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let jpeg = cdp::page_shot(port, &first, LIVE_WIDTH, LIVE_QUALITY, LIVE_TIMEOUT).await.unwrap();
+        let jpeg = cdp::page_shot(port, &first, ShotSize::Small, LIVE_TIMEOUT).await.unwrap();
         let _ = child.kill();
         assert_eq!(&jpeg[..2], &[0xff, 0xd8], "a JPEG");
         assert!(jpeg.len() > 1500, "not blank: {} bytes", jpeg.len());
-        // 640 px wide: the JPEG's frame header holds the size.
+        // The window's own width: the JPEG's frame header holds the size.
         let sof = jpeg.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
         let w = u16::from_be_bytes([jpeg[sof + 7], jpeg[sof + 8]]);
-        assert_eq!(w, 640);
+        assert_eq!(w, 1280);
     }
 
     #[tokio::test]

@@ -654,7 +654,7 @@ mod tests {
             }),
             pages: Arc::new(|_| Box::pin(async { Some(vec![crate::browsers::cdp::PageTarget { id: "TAB1".into(), title: "".into(), url: "about:blank".into() }]) })),
             probe: Arc::new(|_, _, _| Box::pin(async { None })),
-            shot: Arc::new(|_, _| Box::pin(async { Err("no".to_string()) })),
+            shot: Arc::new(|_, _, _| Box::pin(async { Err("no".to_string()) })),
             log: Arc::new(|_| {}),
             chrome_major: Arc::new(|| Box::pin(async { None })),
             windows: Arc::new(move |_| {

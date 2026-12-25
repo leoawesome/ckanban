@@ -193,30 +193,52 @@ pub async fn page_call(port: u16, target: &str, calls: &[(&str, Value)], timeout
     result.map(|_| out)
 }
 
-/// A small JPEG of what a tab shows now (the ticket's live picture): `width` px wide at `quality`, the top of the page
-/// at most 3:4 tall, kept in memory only. Chrome paints a background tab or a hidden or minimised window's tab for
-/// this too (checked with Chrome 14x: the board's flags keep renderers from going to sleep), so no tab is brought to
-/// the front. Two calls on one connection: the page's size, then the picture scaled to `width`.
-pub async fn page_shot(port: u16, target: &str, width: f64, quality: u32, timeout: Duration) -> Result<Vec<u8>, CdpError> {
+/// Which picture of a tab: the light one on the ticket's card, or the sharp one of the enlarged view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShotSize {
+    Small,
+    Big,
+}
+
+impl ShotSize {
+    /// The JPEG qualities to try, best first, and the most bytes a picture may have.
+    fn limits(self) -> (&'static [u32], usize) {
+        match self {
+            ShotSize::Small => (&[15, 5], 500_000),
+            ShotSize::Big => (&[90, 60, 30], 2_000_000),
+        }
+    }
+}
+
+/// A JPEG of what a tab shows now (the ticket's live picture), kept in memory only: all of what is on its screen, in the
+/// pixels it has. Chrome paints a background tab or a hidden or minimised window's tab for this too (checked with Chrome
+/// 14x: the board's flags keep renderers from going to sleep), so no tab is brought to the front.
+///
+/// Never with `clip` (a part of the page, or another scale). Its place counts from the page's top, so a scrolled page
+/// gave the wrong part, and Chrome gives the tab another size while it takes one: an AI's own screenshot came out in
+/// that size, its phone size got lost, and two at once or one cut off left the tab that way for good.
+pub async fn page_shot(port: u16, target: &str, size: ShotSize, timeout: Duration) -> Result<Vec<u8>, CdpError> {
     use base64::Engine;
     if !TAB_RE.is_match(target) {
         return Err(CdpError("not a tab id".into()));
     }
     let mut ws = connect(&format!("ws://127.0.0.1:{port}/devtools/page/{target}"), timeout).await?;
+    let (qualities, most) = size.limits();
     let r = async {
-        let m = call(&mut ws, 1, "Page.getLayoutMetrics", &json!({}), timeout).await?;
-        let vp = m.get("cssVisualViewport");
-        let num = |k: &str| vp.and_then(|v| v.get(k)).and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
-        let (w, h) = (num("clientWidth").unwrap_or(1280.0), num("clientHeight").unwrap_or(900.0));
-        let h = h.min(w * 0.75);
-        let clip = json!({ "x": 0, "y": 0, "width": w, "height": h, "scale": (width / w).min(1.0) });
-        let p = json!({ "format": "jpeg", "quality": quality, "clip": clip, "fromSurface": true });
-        call(&mut ws, 2, "Page.captureScreenshot", &p, timeout).await
+        for (i, quality) in qualities.iter().enumerate() {
+            let r = call(&mut ws, i as u64 + 1, "Page.captureScreenshot", &json!({ "format": "jpeg", "quality": quality }), timeout).await?;
+            let data = r.get("data").and_then(Value::as_str).ok_or_else(|| CdpError("no picture".into()))?;
+            // Base64: 4 characters for 3 bytes.
+            if data.len() / 4 * 3 <= most {
+                return Ok(data.to_string());
+            }
+        }
+        Err(CdpError("the picture is too big".into()))
     }
     .await;
     let _ = ws.close(None).await;
-    let data = r?.get("data").and_then(Value::as_str).map(str::to_string).ok_or_else(|| CdpError("no picture".into()))?;
-    // Decoded off the async workers (a few dozen KB, but never on the server's request threads).
+    let data = r?;
+    // Decoded off the async workers (up to 2 MB, but never on the server's request threads).
     tokio::task::spawn_blocking(move || base64::engine::general_purpose::STANDARD.decode(data.as_bytes()))
         .await
         .ok()
@@ -352,6 +374,45 @@ impl Cdp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stand-in Chrome for one connection: answers every call with a picture of `sizes[n]` bytes, and hands back the calls.
+    async fn fake_chrome(sizes: Vec<usize>) -> (u16, tokio::task::JoinHandle<Vec<Value>>) {
+        use base64::Engine;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let calls = tokio::spawn(async move {
+            let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            let mut calls = Vec::new();
+            while let Some(Ok(Message::Text(t))) = ws.next().await {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                let data = base64::engine::general_purpose::STANDARD.encode(vec![7; sizes[calls.len()]]);
+                ws.send(Message::text(json!({ "id": v["id"], "result": { "data": data } }).to_string())).await.unwrap();
+                calls.push(json!([v["method"], v["params"]]));
+            }
+            calls
+        });
+        (port, calls)
+    }
+
+    /// `clip` counts from the top of the page, so a scrolled page came out as its top or blank; it also resizes the
+    /// AI's tab. Without it Chrome gives what is on the screen, whole.
+    #[tokio::test]
+    async fn a_live_picture_is_what_is_on_screen_never_a_part_of_the_page() {
+        for (size, quality) in [(ShotSize::Small, 15), (ShotSize::Big, 90)] {
+            let (port, calls) = fake_chrome(vec![3000]).await;
+            assert_eq!(page_shot(port, "TAB", size, Duration::from_secs(5)).await.unwrap().len(), 3000);
+            assert_eq!(calls.await.unwrap(), vec![json!(["Page.captureScreenshot", { "format": "jpeg", "quality": quality }])], "{size:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_over_the_limit_is_taken_lighter_and_never_sent() {
+        let (port, calls) = fake_chrome(vec![2_100_000, 900_000]).await;
+        assert_eq!(page_shot(port, "TAB", ShotSize::Big, Duration::from_secs(5)).await.unwrap().len(), 900_000);
+        assert_eq!(calls.await.unwrap()[1][1]["quality"], 60);
+        let (port, _) = fake_chrome(vec![600_000, 600_000]).await;
+        assert_eq!(page_shot(port, "TAB", ShotSize::Small, Duration::from_secs(5)).await.unwrap_err().0, "the picture is too big");
+    }
 
     #[test]
     fn port_file_like_bun() {

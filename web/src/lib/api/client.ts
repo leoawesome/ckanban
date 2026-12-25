@@ -174,8 +174,8 @@ export const api = {
    * The live picture of the tab a ticket's run works in now in a board browser (an object URL; revoke it when
    * replaced), or null when the run has no such tab now. Taken by the board on each call, never kept.
    */
-  liveTab: async (slug: string, id: string): Promise<LiveTabShot | null> => {
-    const r = await fetch(`/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(id)}/live-tab`, { cache: "no-store" });
+  liveTab: async (slug: string, id: string, big = false): Promise<LiveTabShot | null> => {
+    const r = await fetch(`/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(id)}/live-tab${big ? "?size=big" : ""}`, { cache: "no-store" });
     if (r.status === 204) return null;
     if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`);
     const h = (k: string) => { try { return decodeURIComponent(r.headers.get(k) ?? ""); } catch { return ""; } };

@@ -6,8 +6,8 @@
 //! take seconds on a real page.
 //!
 //! The pictures have a session of their own and no `clip`. For a picture with a clip, or in a session that gave the tab
-//! phone size, Chrome changes the tab's size and puts it back afterwards; two such pictures at once (the board's live
-//! picture, browser_take_screenshot) left the page 1x1 pixel small.
+//! phone size, Chrome changes the tab's size and puts it back afterwards; two such pictures at once
+//! left the page 1x1 pixel small. (The board's live picture has no clip either: `page_shot` in cdp.rs.)
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

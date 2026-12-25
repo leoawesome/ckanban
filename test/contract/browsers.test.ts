@@ -404,6 +404,7 @@ describe("board browsers (/api/board-browsers)", () => {
 
     // The picture is the user's only: a plain program, a run (even this ticket's own) or a huddle helper gets 403.
     expect((await d.api("GET", live)).status).toBe(403);
+    expect((await d.api("GET", `${live}?size=big`)).status).toBe(403);
     expect((await d.api("GET", live, undefined, { [RUN]: `${SLUG}/${t}` })).status).toBe(403);
     expect((await d.api("GET", live, undefined, { ...origin(), [HUDDLE]: "h1/qa" })).status).toBe(403);
     expect((await user("GET", `/api/profiles/${SLUG}/tickets/t_20260101_none/live-tab`)).status).toBe(404);
@@ -416,7 +417,8 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await tab(secret, "../x")).status).toBe(400);
     expect((await tab(secret, "ABC123", "no-such-browser")).status).toBe(403);
     expect((await tab(secret, "ABC123")).data).toEqual({ ok: true });
-    // The browser isn't running (the test's Chrome is a stub), so there is no picture of that tab.
+    // The browser isn't running (the test's Chrome is a stub), so there is no picture of that tab, in either size.
+    expect((await user("GET", `${live}?size=big`)).status).toBe(204);
     expect((await user("GET", live)).status).toBe(204);
 
     await stopRun(t);

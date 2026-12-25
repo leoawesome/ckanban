@@ -196,6 +196,10 @@
   --term-text: #ecebe6;
   --term-muted: #9c998f;
   --term-prompt: #e0805e;
+  /* On that always-dark surface: live, a problem, and a control's colour. */
+  --term-ok: #62d39c;
+  --term-warn: #ffc062;
+  --term-info: #8fb2ff;
   --file-any: #74716a;
   --file-pdf: #d0453a;
   --file-doc: #2b5fb8;
@@ -2631,7 +2635,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .qcontext > .qmd { margin-top: var(--sp-2h); }
 /* The live picture of the task's browser tab (LiveTabCard.tsx), at the top of the chat: picture left, browser name,
-   address and "live · 3 s ago" right; a tap enlarges it in .live-tab-modal (a bottom sheet on phone). */
+   address and "live · 3 s ago" right; a tap opens it over the whole window (.live-view, below). */
 .live-tab { flex: none; display: flex; gap: var(--sp-4); align-items: flex-start; margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-3);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
 .live-tab-thumb { position: relative; flex: none; width: var(--live-thumb-w); aspect-ratio: 4 / 3; padding: 0; overflow: hidden; cursor: zoom-in;
@@ -2650,27 +2654,55 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .live-tab-when.on { color: var(--ok); }
 .live-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .live-tab-error { color: var(--warn); font-size: var(--fs-xs); }
-.modal.live-tab-modal { display: flex; flex-direction: column; max-height: 100%; overscroll-behavior: contain; }
-.live-tab-body { display: flex; flex-direction: column; min-height: 0; padding: var(--sp-3) var(--sp-5) var(--sp-5); }
-/* Grow with zoom up to the available height. The image fits both axes of this box at 100%. */
-.live-tab-stage { container-type: size; width: 100%; min-height: 0; max-height: 70dvh; background: var(--term-bg);
-  border-radius: var(--r-sm); overflow: auto; overscroll-behavior: contain; user-select: none; }
-.live-tab-full { display: block; margin: auto; }
-.live-tab-stage:active img { cursor: grabbing !important; }
 /* The zoom slider under a picture (ZoomPicture.tsx): the live browser picture and the photo viewer. */
 .zoom-bar { display: flex; flex: none; justify-content: center; align-items: center; gap: var(--sp-3);
   margin-top: var(--sp-3); font-variant-numeric: tabular-nums; }
 .zoom-bar input { width: 45%; height: var(--tap); padding: 0; accent-color: var(--accent); cursor: pointer; }
 .zoom-bar .btn { min-height: var(--tap); min-width: var(--tap); }
-.live-tab-stage:has(.live-tab-empty) { height: 200px; }
-.live-tab-stage .live-tab-empty { position: static; color: var(--term-muted); }
-.live-tab-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-xs); }
 @media (max-width: 720px) {
   .live-tab { margin: var(--sp-3) var(--sp-4) 0; gap: var(--sp-3); }
   .live-tab-thumb { width: var(--live-thumb-w-sm); }
   .live-tab-head .btn { min-height: var(--tap); }
-  .live-tab-stage { max-height: 60dvh; }
-  .live-tab-body { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+}
+/* The live picture over the whole board window (LiveView.tsx), dark in both themes like a video player. */
+.modal-overlay:has(> .live-view-modal) { padding: 0; overflow: hidden; }
+.modal-overlay > .modal.live-view-modal:not(.auto-modal) { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
+  border: 0; border-radius: 0; overflow: hidden; background: var(--term-bg); color: var(--term-text); animation: none; }
+/* A pinch is the picture's (usePinch), never the page's zoom. */
+.live-view { position: relative; display: flex; flex-direction: column; height: 100%; touch-action: pan-x pan-y;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.live-view :focus-visible { outline-color: var(--term-info); }
+.live-view .btn { min-height: var(--tap); background: transparent; border-color: var(--term-muted); color: inherit; position: relative; }
+.live-view .btn:hover { background: color-mix(in srgb, var(--term-text) 12%, transparent); }
+.live-view .btn:active { background: color-mix(in srgb, var(--term-text) 24%, transparent); }
+.live-view-top { flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); }
+.live-view-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.live-view-who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-view-who span { font-size: var(--fs-xs); color: var(--term-muted); }
+.live-view-only { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-pill);
+  background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.live-view-stage { container-type: size; flex: 1; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; user-select: none; cursor: default; }
+.live-view-stage:focus-visible { outline-offset: -2px; }
+.live-view-stage img { flex: none; margin: auto; }
+.live-view-stage img:not([style]) { width: 100%; height: 100%; object-fit: contain; }
+.live-view-stage.big:active img { cursor: grabbing !important; }
+.live-view-stage .live-tab-empty { position: static; color: var(--term-muted); font-size: var(--fs-md); }
+.live-view-foot { flex: none; display: grid; grid-template-columns: 1fr minmax(0, 420px) 1fr; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); }
+.live-view-status { display: flex; flex-direction: column; font-size: var(--fs-xs); }
+.live-view .live-tab-when { color: var(--term-muted); }
+.live-view .live-tab-when.on { color: var(--term-ok); }
+.live-view .live-tab-error { color: var(--term-warn); }
+.live-view .zoom-bar { margin: 0; }
+.live-view .zoom-bar input { flex: 1; min-width: 0; accent-color: var(--term-info); }
+.live-view .zoom-bar strong { min-width: 4ch; text-align: right; }
+.live-view-note { position: absolute; inset: auto 0 calc(var(--tap) + var(--sp-7) + env(safe-area-inset-bottom)); display: flex; justify-content: center; padding: 0 var(--sp-4); pointer-events: none; }
+.live-view-note span { padding: var(--sp-3h) var(--sp-5); border-radius: var(--r-md); background: var(--paper); color: var(--term-bg); font-weight: 600;
+  text-align: center; box-shadow: var(--shadow-pop); animation: fade-in var(--dur-fast) var(--ease-out); }
+@media (max-width: 720px) {
+  .live-view-top { gap: var(--sp-3); padding: var(--sp-3); }
+  .live-view-foot { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4) var(--sp-3); }
+  .live-view-status { align-items: center; text-align: center; }
+  .live-view-note { bottom: calc(var(--tap) + var(--sp-7) + var(--sp-6) + env(safe-area-inset-bottom)); }
 }
 
 /* A question's photos (QuestionPhotos.tsx): square thumbnails, "+N" on the 4th; a tap opens .photo-modal. */

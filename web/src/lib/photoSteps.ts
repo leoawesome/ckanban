@@ -15,6 +15,12 @@ export const MAX_ZOOM = 400;
 export const realZoom = (natural: number, whole: number) =>
   Math.min(MAX_ZOOM, Math.max(200, Math.round((natural / whole) * 10) * 10 || 200));
 
+/** The zoom of a pinch that began at `from` and made the fingers `scale` times as far apart. */
+export const pinchZoom = (from: number, scale: number) => Math.min(MAX_ZOOM, Math.max(100, from * scale));
+
+/** The zoom after one wheel step of a trackpad pinch. A mouse wheel's big steps count as a smaller one. */
+export const wheelZoom = (from: number, deltaY: number) => pinchZoom(from, Math.exp(-Math.min(50, Math.max(-50, deltaY)) * 0.01));
+
 /** Has a finger or the mouse stayed close enough to where it went down for a tap (not a drag)? */
 export const isTap = (dx: number, dy: number, max = 8) => Math.hypot(dx, dy) <= max;
 
