@@ -11,7 +11,7 @@ const done = () => {
 };
 
 /**
- * On the phone's Alerts page in an iPhone Safari tab, which can't get alerts until the board is on the Home Screen:
+ * In the Inbox in an iPhone Safari tab, which can't get alerts until the board is on the Home Screen:
  * Show me how opens the Notifications dialog with those steps. Gone for good after Show me how, Not now or ×.
  */
 export function PushHint({ onSetup }: { onSetup: () => void }) {

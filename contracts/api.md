@@ -213,7 +213,7 @@ moves by a tenth of a GB at the minute check, or after Free up space finishes), 
 `GET /api/ai-tools`).
 
 `messages.updated` is `{unread, alerts}`, both the open-alert count (see `GET /api/messages/alerts`; `unread` for
-pages from before the Alerts page). It is sent only when that number changes, about 0.2 s after the message or wait
+older pages). It is sent only when that number changes, about 0.2 s after the message or wait
 record write that changed it (a message, a tap, the user opening a ticket, a ticket that stops waiting or is
 deleted), and once at start. `helper.message` is `{id, level ("urgent"|"reminder"|"summary"), oneLine, ticket}`;
 `ticket` is `{board, ticketId}` when an urgent alert or reminder is about one ticket, else null.
@@ -903,7 +903,7 @@ ignored, and an old `telegram` part in `notify.json` is kept in the file as it w
 | POST | `/api/notify` | settings patch (`Notifier.update`); user only | 200 new state plus `local` | 403 user only, 400 invalid |
 | POST | `/api/notify/test` | `{profile?}` | 200 `Notifier.test()` result plus `state`; the test is saved in `messages.json` with level `"test"` | |
 | GET | `/api/messages` | query `tab` (`needs`\|`all`\|`summaries`\|`quiet`, default all), `limit` (1..100, default 30), `beforeAt`+`beforeId` or `afterAt`+`afterId` | 200 `{rows, hasMore, needs, unread}`; `needs` is a number; `unread` is the open-alert count (in every `/api/messages` answer); rows are `{id, at, level, oneLine, readAt, needsYou?, held?, practice?}` (no ticket id) | |
-| GET | `/api/messages/alerts` | query `count=1`: only the number | 200 `{open, waiting: [card], handled: [row]}`, see below; with `count=1` 200 `{open}` (no rows, no board names: the bell's first number) | |
+| GET | `/api/messages/alerts` | query `count=1`: only the number | 200 `{open, waiting: [card], handled: []}`, see below; with `count=1` 200 `{open}` (no rows, no board names; the page no longer asks for it, kept for old pages) | |
 | POST | `/api/messages/read-all` | body ignored | 200 `{marked, unread}` | |
 | GET | `/api/messages/:id` | | 200 message with its states, and `by`: the teammate that told you (see "Jobs") | 404 |
 | GET | `/api/messages/:id/near` | query `tab`, `keep` | 200 `nearOf()` result (newer and older message); the page no longer uses it, kept for old pages | 404 |
@@ -937,16 +937,16 @@ its messages and one of its tickets still waits: the ticket exists, its wait rec
 the newest urgent message. A tap with a `key` on an alert about several tickets settles that ticket alone (it leaves
 `each`; the rest of the alert stays) until no other one waits. A practice alert is open until its tap, a newer practice alert or a day after it was sent.
 An urgent alert about no ticket (no items, like "Browser logged out") is open until its tap, until it is over by
-itself (`endedAt` on the message; handled as `stopped`) or a day after its newest
+itself (`endedAt` on the message) or a day after its newest
 message; another one with exactly the same `oneLine` while it is open joins its card as a reminder. A ticket's own
 `notify` with `urgent: true` while the helper is off opens a wait record too (kind `message`, told `direct`, its key on
 the message item), so it waits like any alert about one ticket: until the ticket is opened, a tap, or the ticket is
-deleted (`removed`). A sign-in alert (a task waited 2 minutes in a sign-in pause) is one too: wait record
+deleted. A sign-in alert (a task waited 2 minutes in a sign-in pause) is one too: wait record
 `<board>/<ticket>|signin:<browserId>`, one per browser, so two pauses on one ticket (its run and a huddle helper) are
 two alerts (kind `message`, told `direct`), message item `{key, board, boardName, ticketId, title}` and a top-level
 `signIn: {browserId, browserName, site}` on the message (and on its card). It is sent only while the pause still waits.
-When that browser's pause ends (the sign-in window closed or I'm signed in; the 30-minute stop; its run ends) it settles as `stopped` (record
-closed `cleared`: "No longer waiting" on Alerts and Details), or `opened` when the ticket is opened. Alerts
+When that browser's pause ends (the sign-in window closed or I'm signed in; the 30-minute stop; its run ends) it settles (record
+closed `cleared`: "No longer waiting" on Details), as it does when the ticket is opened. Alerts
 from before per-browser keys (`<board>/<ticket>|signin`) settle once the ticket waits on no sign-in. Older sign-in
 alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 "Browser logged out" has no items either, but carries `signIn` too; it is over when the user signs that browser in to
@@ -957,10 +957,8 @@ Automations) and opens it: their notification goes to `#/<board>?automation=<loo
   tickets (0 for practice and for an alert about no ticket, whose key, board, boardName, ticketId and title are null),
   practice?: true, signIn?: {browserId, browserName, site}, automation?: {board, boardName, loopId, name}, each?: [{key, board, boardName, ticketId, title}]}`.
   `each` only on an alert about several tickets: the ones still waiting (the Inbox draws one card for each).
-- handled row (stopped waiting in the last 7 days, newest first, at most 50): `{id, key, oneLine, board, boardName,
-  ticketId, title, how, at, practice?}`. `how`: `got-it`, `not-urgent`, `opened` (ticket opened or its message wait
-  closed by opening), `stopped` (answered, moved, done, cleared, or its wait record gone), `expired` (a practice
-  alert or an alert about no ticket that ended by time, or a practice alert ended by a newer one), `removed` (ticket deleted or gone); `at` when it stopped (the earlier of the tap and the last ticket to stop).
+- `handled` is always `[]`: the list of handled alerts went with the Alerts page (25 Dec 2026), and a page opened before
+  that reads its length. Which alerts of `waiting` show is the page's choice: the Inbox leaves out those of a snoozed ticket.
 - A summary's or digest's tap on a phone or browser notification opens its own page (`#/~messages/<id>`: `web/public/sw.js`
   puts it in place of the board's address in the push). The ntfy Click link and the JSON web address's `url` open
   `#/<board>` when all its tickets are on
@@ -2379,7 +2377,7 @@ shows `stepsNote` in its session view instead of steps, and the model it runs on
 `showOnBoard`, `pinned`, `tracking` (true or false, else 400), `skipDoneCheck` (user or live run), `provider` (user or live run, see "Which AI"), `model`, `effort`, `ultracode` (user or live run), `chrome`,
 `browsers` (user or live run), `confirmParallel`, `closeHuddle` (user or live run; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
-- `tracking` (Tracking only; the user or a run): `true` stores `tracking: {on: true, since}` (kept when it is already on, unless a follow-up's request is showing: then `since` is renewed and the ticket goes quiet again); `false` removes it. Nothing else clears it: edits, messages, runs, outcomes and moves (Done included, and the move by hand that clears `snooze`) keep it. A tracked ticket has no `attention` (Need me, counts, badge, Alerts) and the helper sends it no alert, reminder or `notify_user` message (`reason: "tracking"`), except a follow-up: when one wakes it the board writes `tracking.wokeAt` (a missed one counts by `followUp.missedAt`), and the ticket asks as usual until the user opens it (`POST .../seen` without `auto` writes `tracking.seenAt`). Turning it off shows what it waits on now in Need me without a sound or push for it.
+- `tracking` (Tracking only; the user or a run): `true` stores `tracking: {on: true, since}` (kept when it is already on, unless a follow-up's request is showing: then `since` is renewed and the ticket goes quiet again); `false` removes it. Nothing else clears it: edits, messages, runs, outcomes and moves (Done included, and the move by hand that clears `snooze`) keep it. A tracked ticket has no `attention` (Need me, counts, badge, Inbox) and the helper sends it no alert, reminder or `notify_user` message (`reason: "tracking"`), except a follow-up: when one wakes it the board writes `tracking.wokeAt` (a missed one counts by `followUp.missedAt`), and the ticket asks as usual until the user opens it (`POST .../seen` without `auto` writes `tracking.seenAt`). Turning it off shows what it waits on now in Need me without a sound or push for it.
 - A ticket's saved `ultracode` is kept and returned but runs ignore it: every run uses the board's `ultracode` (and the board's old `effort: "ultracode"`). `/effort ultracode` in a ticket's chat changes nothing and says it is a board setting.
 - There is no spending cap any more (removed 2026-12-22): `runCapUsd` in a PATCH body is ignored like any unknown field, and an old ticket's `runCapUsd`, `capHit` or `capNextUsd` is dropped when it is read (never returned, never an error; a run never stops at a cap).
 - Saved while it works: `model`, `effort`, `ultracode`, `chrome` and `browsers` save at any time. The reply in progress, with every try the board makes of it and every message sent into it, keeps the settings it started with; the next reply starts with the new ones. Work the board starts again after a usage limit or a restart is a new run and uses the new ones. Only another AI (`provider`) returns 409 while a run is working or stopping, since its new chat starts from a summary of the finished work.

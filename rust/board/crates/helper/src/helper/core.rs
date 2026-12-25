@@ -193,8 +193,8 @@ impl HelperCore {
         })
     }
 
-    /// The Alerts page as it stands now. The stores are copied under the lock (only the alert messages and the wait
-    /// records, both capped), and the page is worked out after it is let go.
+    /// The alerts that still wait. The stores are copied under the lock (only the alert messages and the wait
+    /// records, both capped), and the rest is worked out after it is let go.
     pub fn alerts(&self) -> super::alerts::Alerts {
         let (newest, recs) = self.alert_inputs();
         let board = self.board.clone();
@@ -203,7 +203,7 @@ impl HelperCore {
         super::alerts::compute(&newest, &recs, self.now(), &title, &|b: &str| board.board_name(b))
     }
 
-    /// Open alerts: the bell's number, `unread` in every `/api/messages` answer. Reads ticket files: call it off the
+    /// How many alerts wait: `unread` in every `/api/messages` answer. Reads ticket files: call it off the
     /// async runtime (`spawn_blocking`).
     pub fn open_alerts(&self) -> usize {
         let (newest, recs) = self.alert_inputs();

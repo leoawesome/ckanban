@@ -329,15 +329,17 @@ test("G opens the Go to list, V the Needs you filter: plain keys only", () => {
 });
 
 test("goStep: a page's letter opens it, any other key closes the list, a modifier or a held key leaves it", () => {
-  expect(["b", "S", "a", "m", ",", "l", "c", "u"].map((key) => goStep({ ...bare, key }, true)))
-    .toEqual(["board", "schedules", "automations", "memory", "settings", "alerts", "connections", "usage"]);
+  expect(["b", "S", "a", "m", ",", "c", "u"].map((key) => goStep({ ...bare, key }, true)))
+    .toEqual(["board", "schedules", "automations", "memory", "settings", "connections", "usage"]);
   for (const key of ["n", "g", "Escape", "Enter", "Tab"]) expect(goStep({ ...bare, key }, true)).toBe("close");
   expect(goStep({ ...bare, key: "c", metaKey: true }, true)).toBe("close");
   expect(goStep({ ...bare, key: "Shift" }, true)).toBeNull();
   expect(goStep({ ...bare, key: "g", repeat: true }, true)).toBeNull();
   // Without a board only the pages that need none.
   expect(goStep({ ...bare, key: "s" }, false)).toBe("close");
-  expect(goStep({ ...bare, key: "l" }, false)).toBe("alerts");
+  // L opened the Alerts page, which is gone.
+  expect(goStep({ ...bare, key: "l" }, true)).toBe("close");
+  expect(goStep({ ...bare, key: "c" }, false)).toBe("connections");
 });
 
 test("stepCard starts at the given first stop when nothing is selected", () => {

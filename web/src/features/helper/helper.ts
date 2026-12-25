@@ -66,10 +66,8 @@ export const helperApi = {
   noticeSeen: () => req<HelperStatus>("POST", "/api/helper/notice-seen", {}),
   /** A pretend urgent alert: one now, one reminder a minute later unless Stop reminders stops it. */
   practice: () => req<{ messageId: string }>("POST", "/api/helper/practice", {}),
-  /** Urgent alerts still waiting on the user, then the ones handled in the last 7 days (the Alerts page). */
+  /** The urgent alerts still waiting on the user, for the Inbox. */
   alerts: () => req<AlertsView>("GET", "/api/messages/alerts"),
-  /** Just the bell's number (the server skips building the rows; an older one ignores count=1 and still sends open). */
-  alertCount: () => req<Pick<AlertsView, "open">>("GET", "/api/messages/alerts?count=1"),
   /** A message page's up/down: the newer and older message in a tab's order. */
   message: (id: string) => req<Message>("GET", `/api/messages/${encodeURIComponent(id)}`),
   markRead: (id: string) => req<{ message: Message; unread: number }>("POST", `/api/messages/${encodeURIComponent(id)}/read`, {}),
@@ -81,13 +79,11 @@ export const helperApi = {
 
 interface Shared {
   status: HelperStatus | null;
-  /** Urgent alerts still waiting on the user (the bell's number): the server's `alerts`, or `unread` before it sent one. */
-  unread: number;
   /** Bumped when messages change, so open lists reload. */
   messagesRev: number;
 }
 
-let shared: Shared = { status: null, unread: 0, messagesRev: 0 };
+let shared: Shared = { status: null, messagesRev: 0 };
 const subs = new Set<() => void>();
 let started = false;
 let loading: Promise<void> | null = null;
@@ -97,12 +93,9 @@ function set(patch: Partial<Shared>) {
   subs.forEach((f) => f());
 }
 
-/** Refetch the status and the unread count (one request each at a time). */
+/** Refetch the status (one request at a time). */
 export function reloadHelper(): Promise<void> {
-  loading ??= Promise.all([
-    helperApi.status().then((status) => set({ status }), () => {}),
-    helperApi.alertCount().then((r) => set({ unread: r.open }), () => {}),
-  ]).then(() => { loading = null; });
+  loading ??= helperApi.status().then((status) => set({ status }), () => {}).then(() => { loading = null; });
   return loading;
 }
 
@@ -118,7 +111,6 @@ export const READ_TAKEN = "ck:read-taken";
  * The address came from a tap on an urgent alert about one ticket (#/<board>/<ticketId>?read=<id>): marks that
  * message read and drops "?read=…" from the address (same history entry). The ticket view opening stops its reminders
  * and clears the alert; a drawer already showing that ticket hears READ_TAKEN and tells the server again.
- * The bell isn't set from this answer: it races the seen call, and messages.updated brings the settled number.
  */
 export function takeReadFromHash() {
   takeCardFromHash();
@@ -129,20 +121,15 @@ export function takeReadFromHash() {
   window.dispatchEvent(new CustomEvent(READ_TAKEN, { detail: r.hash }));
 }
 
-/** The server said how many messages are unread now (mark read, Stop reminders). */
-export function setUnread(unread: number) {
-  set({ unread });
-}
-
 function start() {
   if (started) return;
   started = true;
   void reloadHelper();
   subscribe((e) => {
     if (e.type === "helper.updated") void reloadHelper();
-    else if (e.type === "messages.updated") set({ unread: e.alerts ?? e.unread, messagesRev: shared.messagesRev + 1 });
+    else if (e.type === "messages.updated") set({ messagesRev: shared.messagesRev + 1 });
     // messages.updated only comes when the open-alert count changes: a new reminder on an alert that is already open
-    // (its "reminded N times") or a fresh alert's text also has to refresh the Alerts page.
+    // (its "reminded N times") or a fresh alert's text also has to refresh the Inbox.
     else if (e.type === "helper.message" && (e.level === "urgent" || e.level === "reminder")) set({ messagesRev: shared.messagesRev + 1 });
   });
   onReconnect(() => {
@@ -157,7 +144,7 @@ function subscribeShared(fn: () => void) {
   return () => subs.delete(fn);
 }
 
-/** The helper's status, the unread count and a counter that moves when messages change. */
+/** The helper's status and a counter that moves when messages change. */
 export function useHelper(): Shared {
   return useSyncExternalStore(subscribeShared, () => shared);
 }

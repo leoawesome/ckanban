@@ -102,7 +102,6 @@ test("found something but its ticket can't be made: one alert at once, and the r
   // A ticket is made again: the alert is over, and the next failure is a new case.
   expect((await check(id)).lastItems[0]).toMatchObject({ id: "o2", state: "new" });
   await until(async () => (await alerts()).open === 0, 5_000, "the alert to end");
-  expect((await alerts()).handled[0]).toMatchObject({ how: "stopped" });
   chmodSync(tickets(), 0o555);
   try {
     items("o3");

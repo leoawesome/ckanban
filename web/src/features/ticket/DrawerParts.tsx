@@ -6,6 +6,7 @@ import { oldChat } from "../chat/cacheNote";
 import { PausedSteps, useFeatureStatus } from "./StatusBlock";
 import { taskProgress } from "./tasksText";
 import { messageHash } from "../helper/helper";
+import { onAlertLink } from "../helper/push";
 import { useHelperLine } from "./TicketSheet";
 
 /**
@@ -37,7 +38,7 @@ export function HelperIcon({ slug, ticketId }: { slug: string; ticketId: string 
   const { line, msg } = alert;
   const cls = `icon-btn helper-icon${line.startsWith("Urgent") ? " urgent" : ""}`;
   return msg
-    ? <a className={cls} href={messageHash(msg)} title={`${line} · open the message`} aria-label={`${line}. Open the message`}><BellIcon size={14} /></a>
+    ? <a className={cls} href={messageHash(msg)} onClick={onAlertLink} title={`${line} · open the message`} aria-label={`${line}. Open the message`}><BellIcon size={14} /></a>
     : <span className={cls} role="img" tabIndex={0} title={line} aria-label={line}><BellIcon size={14} /></span>;
 }
 

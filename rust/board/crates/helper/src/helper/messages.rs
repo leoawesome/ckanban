@@ -220,7 +220,7 @@ impl MessageStore {
         }
         let out = m.clone();
         self.save();
-        // Every tap can end an alert (even one already read), so the bell is worked out again each time.
+        // Every tap can end an alert (even one already read), so the count is worked out again each time.
         self.changed();
         Some(out)
     }

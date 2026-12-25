@@ -1,5 +1,6 @@
 // Phone notifications on this device (Web Push, src/helper/push.ts): what this browser supports, turning it on/off,
 // and the heartbeat that tells the daemon when the board is on screen here (no push while you look at it).
+import type { MouseEvent } from "react";
 import { ALERT_OPENS } from "../../lib/alertOpens";
 import { api, type DroppedPushDevice, type PushDevice } from "../../lib/api";
 import { openFromNotification } from "../chat/msgNav";
@@ -154,6 +155,13 @@ export function openAlert(hash: string): void {
     history.pushState({ ckDepth: depth + 1, ckLayers: kept }, "", hash);
     hashMoved(from);
   });
+}
+
+/** A link to a message's page: a plain click opens it as a tapped notification does, over the page the user is on. */
+export function onAlertLink(e: MouseEvent<HTMLAnchorElement>): void {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  openAlert(e.currentTarget.hash);
 }
 
 /**

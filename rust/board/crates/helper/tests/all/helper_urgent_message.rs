@@ -350,9 +350,9 @@ async fn a_night_held_alert_is_not_closed_by_an_open() {
     assert!(rec.get("closedAt").is_none_or(Value::is_null) && rec.get("openedAt").is_none_or(Value::is_null), "it still goes out in the morning: {rec:?}");
 }
 
-/// A sign-in alert names its task (15 Dec: stored with `items: []`, so the Alerts card couldn't tell which task waits)
-/// and the browser it waits in; it waits on the Alerts page until the pause ends, then moves to Handled as "no longer
-/// waiting" (QA 15 Dec: it closed as "opened", so Alerts said "You opened the ticket").
+/// A sign-in alert names its task (15 Dec: stored with `items: []`, so its card couldn't tell which task waits)
+/// and the browser it waits in; it waits in the Inbox until the pause ends, then settles as "no longer waiting" (QA
+/// 15 Dec: it closed as "opened", so Details said "You opened the ticket").
 #[tokio::test]
 async fn a_sign_in_alert_carries_its_task_and_settles_when_the_pause_ends() {
     let rig = Rig::new("sign-in", true, None);
@@ -371,9 +371,7 @@ async fn a_sign_in_alert_carries_its_task_and_settles_when_the_pause_ends() {
     rig.h.core.sign_in_ended("p", "t2", Some("b_1"));
     let a = rig.h.core.alerts();
     assert_eq!(a.open, 0, "{:?}", a.to_json());
-    assert_eq!(a.handled[0]["ticketId"], json!("t2"));
-    // Not "opened": the user didn't open the ticket. Alerts reads "No longer waiting", and so do Details.
-    assert_eq!(a.handled[0]["how"], json!("stopped"), "{:?}", a.to_json());
+    // Not "opened": the user didn't open the ticket. Details reads "No longer waiting".
     let rec = rig.h.core.lock().waits.get("p/t2|signin:b_1").cloned().expect("the record");
     assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "closedWhy says why: {rec:?}");
     let states = rig.h.core.item_states(&m);
@@ -400,7 +398,8 @@ async fn a_sign_in_alert_for_a_pause_that_already_ended_does_not_wait() {
     assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so", &still).await.is_none());
     let a = rig.h.core.alerts();
     assert_eq!(a.open, 0, "{:?}", a.to_json());
-    assert_eq!(a.handled[0]["how"], json!("stopped"), "{:?}", a.to_json());
+    let rec = rig.h.core.lock().waits.get("p/t2|signin:b_1").cloned().expect("the record");
+    assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "{rec:?}");
 }
 
 /// Two pauses on one ticket at once (its run and a huddle helper, each in its own browser) are two alerts, each
@@ -492,14 +491,15 @@ async fn a_logged_out_alert_ends_when_its_browser_is_signed_in_again() {
     rig.h.core.browser_signed_in("b_1", "x.com");
     assert_eq!(rig.h.core.alerts().open, 1, "another browser or site says nothing about this one");
     rig.h.core.browser_signed_in("b_1", "WhatsApp");
-    let a = rig.h.core.alerts();
-    assert_eq!((a.open, &a.handled[0]["how"], &a.handled[0]["at"]), (0, &json!("stopped"), &json!("2026-11-29T03:37:00.000Z")));
+    assert_eq!(rig.h.core.alerts().open, 0);
+    let m = rig.h.core.lock().messages.list_newest(false).into_iter().next().expect("the stored alert");
+    assert_eq!(m["endedAt"], json!("2026-11-29T03:37:00.000Z"));
 
     // Logged out once more within the day: a new alert, not a reminder of the one that is over.
     rig.advance(MIN);
     rig.h.watch.browser_logged_out("b_1", "Work", "WhatsApp", Some("p"), &boards).await;
     let a = rig.h.core.alerts();
-    assert_eq!((a.open, a.handled.len(), &a.waiting[0]["reminders"]), (1, 1, &json!(0)));
+    assert_eq!((a.open, &a.waiting[0]["reminders"]), (1, &json!(0)));
 }
 
 /// A sign-in alert about a ticket is not ended by the browser check: its pause does that.
@@ -694,7 +694,7 @@ fn shared_alert(rig: &Rig) -> (String, String, String) {
 
 fn still_waiting(rig: &Rig) -> Vec<String> {
     let a = rig.h.core.alerts();
-    assert_eq!(a.open, rig.h.core.open_alerts(), "the bell counts the same");
+    assert_eq!(a.open, rig.h.core.open_alerts(), "the count alone is the same");
     a.waiting.iter().flat_map(|c| c["each"].as_array().cloned().unwrap_or_default()).map(|e| e["ticketId"].as_str().unwrap().to_string()).collect()
 }
 
@@ -717,9 +717,8 @@ async fn stopping_one_ticket_of_a_shared_alert_leaves_the_other_waiting() {
         let newest = rig.h.core.alerts().waiting[0]["id"].as_str().unwrap().to_string();
         assert_ne!(newest, id);
         assert_eq!(stop(&newest, Some(&k3))["text"].as_str().unwrap().contains("Cabinet"), true);
-        let a = rig.h.core.alerts();
-        assert_eq!((a.open, a.handled.len(), a.handled[0]["how"].clone()), (0, 1, json!(if urgent { "got-it" } else { "not-urgent" })));
-        assert!(rig.h.core.message(&id).unwrap()["tapped"].is_object(), "the alert's own page has no buttons left");
+        assert_eq!(rig.h.core.alerts().open, 0);
+        assert_eq!(rig.h.core.message(&id).unwrap()["tapped"]["how"], json!(if urgent { "got-it" } else { "not-urgent" }), "the alert's own page has no buttons left");
     }
 }
 

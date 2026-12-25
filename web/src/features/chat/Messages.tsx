@@ -2,10 +2,11 @@ import { rememberAlertControl, useAlertReturn } from "./useAlertReturn";
 import { useEffect, useRef, useState } from "react";
 import {
   alertExtra, anyItemOpen, asksNight, clock, dayLabel, helperApi, itemStateKey, itemStateLabel, levelLabel, levelTone, nightQuestion, openedLine, endedLine,
-  asOpenedHistory, messageHash, rowsByBoard, setHelperStatus, setUnread, stillWaitingLine, tapWord, useHelper, userTrail, withoutLinks,
+  asOpenedHistory, messageHash, rowsByBoard, setHelperStatus, stillWaitingLine, tapWord, useHelper, userTrail, withoutLinks,
   type HelperStatus, type ItemState, type Message, type SummaryRow, type SummaryView,
 } from "../helper/helper";
 import { CheckIcon } from "../../components/icons";
+import { openAlert } from "../helper/push";
 import { backLabel } from "./msgNav";
 import { useSwipeBack } from "../../lib/sheet";
 import { useNow } from "../../hooks/useNow";
@@ -24,7 +25,7 @@ import { watchLineBare, watchLineWithTotal, alertsMateWords } from "../helper/al
  */
 export function HelperStatusLine({ status, reach = true, compact, total, bare }: {
   status: HelperStatus | null; reach?: boolean; compact?: boolean;
-  /** Leave out the helper's own count ("11 wait on you"): the Alerts page counts only urgent alerts. */
+  /** Leave out the helper's own count ("11 wait on you"). */
   bare?: boolean;
   /** What needs you on every board (the Inbox's count): said in place of the helper's own count, so the numbers match. */
   total?: number;
@@ -93,7 +94,7 @@ export function TellHelper({ hint = TELL_HINT, multiline, initial = "", onDraft 
   );
 }
 
-/** Whether a message is on the Alerts page: urgent, a reminder, or a practice alert. */
+/** Whether a message is an alert: urgent, a reminder, or a practice alert. */
 const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "reminder" || !!m.practice;
 
 /**
@@ -102,7 +103,7 @@ const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "remi
  * about one ticket; ⋯ by the tickets' heading for one about several, whose tickets come before the reason; Sign in (I'm
  * signed in while its window is open), Open task and ⋯ for a sign-in alert; for one about no ticket Sign in or Open automation and ⋯, or Stop reminders and Not urgent with nothing else to tap. Opening the page only marks the message read.
  */
-export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; draft: React.MutableRefObject<{ id: string; text: string }>; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
+export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; draft: React.MutableRefObject<{ id: string; text: string }>; onBack: () => void; onOpenTicket: (board: string, ticketId: string) => void }) {
   const { status } = useHelper();
   const [m, setM] = useState<Message | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,11 +112,8 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
   const now = useNow();
   // Swipe right to go back (phone).
   const pageRef = useRef<HTMLElement>(null);
-  // Back goes to Alerts for an alert, to the board for any other message (a gone or loading one counts as an alert).
   useAlertReturn(!!m || !!error);
-  const isAlert = !m || isAlertMessage(m);
-  const back = () => onBack(isAlert);
-  const swipe = useSwipeBack(pageRef, back);
+  const swipe = useSwipeBack(pageRef, onBack);
   useEffect(() => {
     let live = true;
     setM(null);
@@ -126,7 +124,6 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
       setM(msg);
       if (!msg.readAt) {
         const r = await helperApi.markRead(id).catch(() => null);
-        // The bell comes from messages.updated: reading a message doesn't settle an alert.
         if (r && live) setM(r.message);
       }
     }, (e) => live && setError(/not found/i.test(e.message) ? "This message is gone: messages are kept for 30 days (the last 500), and what was kept quiet for 7 days (the last 200)." : e.message));
@@ -145,7 +142,6 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
     try {
       const r = await helperApi.stop(id, how);
       setM(r.message);
-      setUnread(r.unread);
       setDone(r.text);
       toast(r.text, { tone: "ok" });
     } catch (e) {
@@ -158,7 +154,7 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
   if (error) {
     return (
       <main className="messages-page message-page" ref={pageRef} {...swipe}>
-        <div className="messages-top"><button className="link-btn msg-back" onClick={back}>{backLabel(history.state, isAlert)}</button><span /><span /></div>
+        <div className="messages-top"><button className="link-btn msg-back" onClick={onBack}>{backLabel(history.state)}</button><span /><span /></div>
         <div className="messages-body"><p className="muted">{error}</p></div>
       </main>
     );
@@ -204,7 +200,7 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
   return (
     <main className="messages-page message-page" ref={pageRef} {...swipe}>
       <div className="messages-top">
-        <button className="link-btn msg-back" onClick={back}>{backLabel(history.state, isAlert)}</button>
+        <button className="link-btn msg-back" onClick={onBack}>{backLabel(history.state)}</button>
         <span />
         <span />
       </div>
@@ -350,7 +346,7 @@ export function PracticeAlert({ compact }: { compact?: boolean }) {
     try {
       const r = await helperApi.practice();
       toast("Pretend alert sent. Leave it unanswered for a minute to get its reminder, then tap Stop reminders.", { tone: "ok" });
-      location.hash = messageHash(r.messageId);
+      openAlert(messageHash(r.messageId));
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
     } finally {

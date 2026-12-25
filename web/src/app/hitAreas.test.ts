@@ -124,7 +124,7 @@ test("the night and come-back switches sit in one label a full tap tall", () => 
   expect(rulesFor(css, ".helper-settings .ch-switch-row").some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
 });
 
-test("desktop Inbox and Alerts each reserve 40px in the layout, so their click areas can't overlap", () => {
+test("desktop Inbox reserves 40px in the layout, so its click area can't overlap its neighbour's", () => {
   const base = rulesFor(css, ".topbar-btn").join("}");
   expect(base).toMatch(/width: var\(--tap-desk\); height: var\(--tap-desk\)/);
   // An invisible ring wider than the button would reach into its neighbour.
@@ -174,7 +174,7 @@ for (const selector of [
   ".sp-head .sp-icon",                         // Files, Terminal, Team: More, Close
   ".qc-float-head .qc-hbtn",                   // floating chat: Bigger or Smaller window, Minimise
   ".qc-float-head .header-menu .icon-btn",     // floating chat: Chat actions
-  ".alert-more-btn",                           // Inbox and Alerts: More for this alert
+  ".alert-more-btn",                           // Inbox: More for this alert
   ".output-row .share-dots",                   // Outputs: Share
   ".image-pick-group .btn.image-pick.shot-pick", // composer: Screenshot part of the screen
 ]) {

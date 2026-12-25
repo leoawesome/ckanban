@@ -32,11 +32,11 @@ export function menuTabSays(connections: number, scheduleFails: number, usage: s
 }
 
 /**
- * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu). Search, Alerts and New ticket sit in
+ * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu). Search and New ticket sit in
  * the top bar; the chats open from the teammates' faces floating over the board (FloatingChats.tsx).
  */
 export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews }: {
-  /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
+  /** The tab showing; null while a message's page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
   /** How many of the Inbox's rows are urgent: its badge turns red. */

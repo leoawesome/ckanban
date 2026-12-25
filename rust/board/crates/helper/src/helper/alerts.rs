@@ -1,4 +1,4 @@
-//! The Alerts page and its number: urgent alerts that still wait on the user (`GET /api/messages/alerts`, `unread`
+//! The urgent alerts that still wait on the user, for the Inbox, and their number (`GET /api/messages/alerts`, `unread`
 //! in every `/api/messages` answer and in `messages.updated`).
 //!
 //! An alert is a non-held `urgent` message, or a practice alert. Reminders fold into their alert (by the wait record
@@ -22,32 +22,28 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use ckanban_core::time::{iso, parse_date};
+use ckanban_core::time::parse_date;
 use serde_json::{Map, Value, json};
 
 use super::messages::{Msg, held, items};
 use super::waits::{self, Rec, is_open, ro, rs};
 
-/// How long the Alerts page lists alerts that stopped waiting.
-pub const HANDLED_KEEP_MS: f64 = 7.0 * 24.0 * 3_600_000.0;
-/// At most this many handled rows.
-pub const HANDLED_MAX: usize = 50;
 /// A practice alert nobody tapped ends on its own after a day.
 pub const PRACTICE_END_MS: f64 = 24.0 * 3_600_000.0;
 /// An alert about no ticket nobody tapped ends a day after its newest message.
 pub const TICKETLESS_END_MS: f64 = 24.0 * 3_600_000.0;
 
-/// The Alerts page: `{open, waiting, handled}`.
+/// The alerts still waiting: `{open, waiting, handled}`.
 #[derive(Clone, Debug, Default)]
 pub struct Alerts {
     pub open: usize,
     pub waiting: Vec<Value>,
-    pub handled: Vec<Value>,
 }
 
 impl Alerts {
     pub fn to_json(&self) -> Value {
-        json!({ "open": self.open, "waiting": self.waiting, "handled": self.handled })
+        // `handled` stays, always empty: a page opened before the handled list went reads its length.
+        json!({ "open": self.open, "waiting": self.waiting, "handled": [] })
     }
 }
 
@@ -83,14 +79,6 @@ struct Group<'a> {
     /// An urgent alert about no ticket (no items): it ends by its tap or by time.
     ticketless: bool,
     reminders: usize,
-}
-
-/// Where an alert stands.
-#[derive(Clone, Debug, PartialEq)]
-enum State {
-    Open,
-    /// How and when it stopped waiting (`at` None: not known, the alert's last message time is used).
-    Settled(&'static str, Option<f64>),
 }
 
 /// The wait records by base key (the part before `#`), for `record_for_message`.
@@ -187,49 +175,21 @@ fn groups<'a>(newest: &'a [Msg], recs: &Records) -> Vec<Group<'a>> {
     out
 }
 
-/// The first Stop reminders or Not urgent tapped on any of the alert's messages.
-fn tap(g: &Group) -> Option<(&'static str, f64)> {
-    g.msgs
-        .iter()
-        .filter_map(|m| waits::tap_of(m))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
+/// When Stop reminders or Not urgent was first tapped on any of the alert's messages.
+fn tap(g: &Group) -> Option<f64> {
+    g.msgs.iter().filter_map(|m| waits::tap_of(m)).map(|(_, at)| at).min_by(f64::total_cmp)
 }
 
-/// How and when an alert about no ticket stopped waiting before its day was over: the tap, or what it is about ended.
-fn ticketless_end(g: &Group) -> Option<(&'static str, f64)> {
-    let ended = g.msgs.iter().filter_map(|m| ro(m, "endedAt").and_then(parse_date)).min_by(f64::total_cmp).map(|at| ("stopped", at));
-    tap(g).into_iter().chain(ended).min_by(|a, b| a.1.total_cmp(&b.1))
+/// When an alert about no ticket stopped waiting before its day was over: the tap, or what it is about ended.
+fn ticketless_end(g: &Group) -> Option<f64> {
+    let ended = g.msgs.iter().filter_map(|m| ro(m, "endedAt").and_then(parse_date));
+    tap(g).into_iter().chain(ended).min_by(f64::total_cmp)
 }
 
 /// Whether an alert about no ticket still waited at `at`: not ended by then, and within a day of its newest message.
 fn ticketless_open_at(g: &Group, at: f64) -> bool {
-    let ended = ticketless_end(g).is_some_and(|(_, t)| !(t > at));
+    let ended = ticketless_end(g).is_some_and(|t| !(t > at));
     !ended && at < at_ms(g.msgs[g.msgs.len() - 1]) + TICKETLESS_END_MS
-}
-
-/// One ticket of a real alert: open, or how and when it stopped waiting.
-fn ticket_state(rec: Option<&Rec>, exists: bool, alert_at: &str) -> State {
-    let closed_at = |r: &Rec| ro(r, "closedAt").and_then(parse_date);
-    if let Some(r) = rec
-        && ro(r, "closedWhy") == Some("deleted")
-    {
-        return State::Settled("removed", closed_at(r));
-    }
-    if !exists {
-        return State::Settled("removed", rec.and_then(closed_at));
-    }
-    // No record: it closed more than a week ago (closed records are kept a week), or never existed.
-    let Some(r) = rec else { return State::Settled("stopped", None) };
-    if !is_open(r) {
-        return State::Settled(if ro(r, "closedWhy") == Some("opened") { "opened" } else { "stopped" }, closed_at(r));
-    }
-    if let Some(o) = waits::opened_after(r, alert_at) {
-        return State::Settled("opened", parse_date(o));
-    }
-    if let Some((how, at)) = waits::tapped_since(r, alert_at) {
-        return State::Settled(how, Some(at));
-    }
-    State::Open
 }
 
 /// The distinct tickets of a message's items, last item of each kept.
@@ -245,54 +205,26 @@ fn tickets(m: &Msg) -> Vec<&Value> {
     seen.into_iter().map(|(_, v)| v).collect()
 }
 
-fn state_of(g: &Group, recs: &Records, newer_practice_at: Option<f64>, now: f64, exists: &dyn Fn(&str, &str) -> bool) -> State {
-    let tapped = tap(g);
+/// Whether an alert still waits on the user. `newer_practice`: a practice alert came after this one.
+fn waits_on_user(g: &Group, recs: &Records, newer_practice: bool, now: f64, exists: &dyn Fn(&str, &str) -> bool) -> bool {
     if g.practice {
-        if let Some((how, at)) = tapped {
-            return State::Settled(how, Some(at));
-        }
-        if let Some(at) = newer_practice_at {
-            return State::Settled("expired", Some(at));
-        }
-        let end = at_ms(g.msgs[0]) + PRACTICE_END_MS;
-        return if end <= now { State::Settled("expired", Some(end)) } else { State::Open };
+        return tap(g).is_none() && !newer_practice && !(at_ms(g.msgs[0]) + PRACTICE_END_MS <= now);
     }
     if g.ticketless {
-        if let Some((how, at)) = ticketless_end(g) {
-            return State::Settled(how, Some(at));
-        }
-        let end = at_ms(g.msgs[g.msgs.len() - 1]) + TICKETLESS_END_MS;
-        return if end <= now { State::Settled("expired", Some(end)) } else { State::Open };
+        return ticketless_end(g).is_none() && !(at_ms(g.msgs[g.msgs.len() - 1]) + TICKETLESS_END_MS <= now);
     }
-    let alert_at = rs(g.alert, "at");
-    let mut settled: Vec<(&'static str, Option<f64>)> = Vec::new();
-    let mut open = false;
-    for it in tickets(g.alert) {
-        let rec = item_key(it).and_then(|k| recs.of(k, g.alert));
-        match ticket_state(rec, exists(istr(it, "board"), istr(it, "ticketId")), alert_at) {
-            State::Open => open = true,
-            State::Settled(how, at) => settled.push((how, at)),
-        }
-    }
-    let last = at_ms(g.msgs[g.msgs.len() - 1]);
-    // When every ticket had stopped waiting: the last of them.
-    let all = if open { None } else { settled.iter().map(|(h, a)| (*h, a.unwrap_or(last))).max_by(|a, b| a.1.total_cmp(&b.1)) };
-    match (tapped, all) {
-        (Some((how, at)), Some((h2, a2))) => {
-            if at <= a2 {
-                State::Settled(how, Some(at))
-            } else {
-                State::Settled(h2, Some(a2))
-            }
-        }
-        (Some((how, at)), None) => State::Settled(how, Some(at)),
-        (None, Some((how, at))) => State::Settled(how, Some(at)),
-        (None, None) if settled.is_empty() && !open => State::Settled("stopped", None),
-        (None, None) => State::Open,
-    }
+    tap(g).is_none() && tickets(g.alert).into_iter().any(|it| still_waits(g, it, recs, exists))
 }
 
-/// What the page shows of an alert's ticket: (key, board, boardName, ticketId, title); all null for a practice
+/// Whether this ticket of the alert still waits. No record: it closed more than a week ago (closed records are kept a
+/// week), or never existed.
+fn still_waits(g: &Group, it: &Value, recs: &Records, exists: &dyn Fn(&str, &str) -> bool) -> bool {
+    let at = rs(g.alert, "at");
+    let open = |r: &Rec| is_open(r) && waits::opened_after(r, at).is_none() && waits::tapped_since(r, at).is_none();
+    item_key(it).and_then(|k| recs.of(k, g.alert)).is_some_and(open) && exists(istr(it, "board"), istr(it, "ticketId"))
+}
+
+/// What a card shows of an alert's ticket: (key, board, boardName, ticketId, title); all null for a practice
 /// alert or one about several tickets.
 fn about(g: &Group, title: &dyn Fn(&str, &str) -> Option<String>, board_name: &dyn Fn(&str) -> String) -> (usize, [Value; 5]) {
     let list = tickets(g.alert);
@@ -311,13 +243,13 @@ fn about_one(it: &Value, title: &dyn Fn(&str, &str) -> Option<String>, board_nam
     [key, b.into(), name.into(), t.into(), ttl.into()]
 }
 
-/// The Alerts page. `newest`: the store's messages newest first (only the alert parts matter); `recs`: every wait
+/// The alerts still waiting. `newest`: the store's messages newest first (only the alert parts matter); `recs`: every wait
 /// record; `title`: a ticket's title when it still exists; `board_name`: a board's name.
 pub fn compute(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Option<String>, board_name: &dyn Fn(&str) -> String) -> Alerts {
     pass(newest, recs, now, title, board_name, true)
 }
 
-/// Only the number of open alerts (`open`; no rows, no board names): the bell.
+/// Only the number of open alerts (`open`; no rows, no board names).
 pub fn count(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Option<String>) -> usize {
     pass(newest, recs, now, title, &|_: &str| String::new(), false).open
 }
@@ -347,91 +279,62 @@ fn pass(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Op
     let gs = groups(newest, &records);
     let exists = |b: &str, t: &str| title(b, t).is_some();
     let mut out = Alerts::default();
-    let mut handled: Vec<(f64, Value)> = Vec::new();
-    let cut = now - HANDLED_KEEP_MS;
     for (i, g) in gs.iter().enumerate() {
-        let newer_practice = if g.practice { gs[i + 1..].iter().find(|x| x.practice).map(|x| at_ms(x.msgs[0])) } else { None };
-        let state = state_of(g, &records, newer_practice, now, &exists);
-        let newest_msg = g.msgs[g.msgs.len() - 1];
-        match state {
-            State::Open => {
-                out.open += 1;
-                if !rows {
-                    continue;
-                }
-                let (n, [key, board, bname, ticket, ttl]) = about(g, &title, &board_name);
-                let mut row = Map::new();
-                row.insert("id".into(), newest_msg.get("id").cloned().unwrap_or(Value::Null));
-                row.insert("firstId".into(), g.msgs[0].get("id").cloned().unwrap_or(Value::Null));
-                row.insert("key".into(), key);
-                row.insert("at".into(), g.msgs[0].get("at").cloned().unwrap_or(Value::Null));
-                row.insert("lastAt".into(), newest_msg.get("at").cloned().unwrap_or(Value::Null));
-                row.insert("oneLine".into(), g.alert.get("oneLine").cloned().unwrap_or(Value::Null));
-                row.insert("board".into(), board);
-                row.insert("boardName".into(), bname);
-                row.insert("ticketId".into(), ticket);
-                row.insert("title".into(), ttl);
-                row.insert("reminders".into(), g.reminders.into());
-                row.insert("tickets".into(), n.into());
-                if n > 1 {
-                    // About several tickets: the ones still waiting, each with its key (the Inbox shows one card per ticket).
-                    let each = tickets(g.alert).into_iter().filter(|it| {
-                        let rec = item_key(it).and_then(|k| records.of(k, g.alert));
-                        ticket_state(rec, exists(istr(it, "board"), istr(it, "ticketId")), rs(g.alert, "at")) == State::Open
-                    });
-                    let each = each.map(|it| about_one(it, &title, &board_name)).map(|[key, board, name, id, title]| {
-                        json!({ "key": key, "board": board, "boardName": name, "ticketId": id, "title": title })
-                    });
-                    row.insert("each".into(), each.collect());
-                }
-                if g.practice {
-                    row.insert("practice".into(), true.into());
-                }
-                if let Some(by) = g.alert.get("by") {
-                    row.insert("by".into(), by.clone());
-                }
-                // A sign-in alert: its browser, for the card's Sign in and I'm signed in.
-                if let Some(s) = g.alert.get("signIn").filter(|s| s.is_object()) {
-                    row.insert("signIn".into(), s.clone());
-                }
-                if let Some(a) = g.alert.get("automation").filter(|a| a.is_object()) {
-                    row.insert("automation".into(), a.clone());
-                }
-                out.waiting.push(Value::Object(row));
-            }
-            State::Settled(how, at) => {
-                let at = at.filter(|a| a.is_finite()).unwrap_or_else(|| at_ms(newest_msg));
-                if !rows || !(at >= cut) {
-                    continue;
-                }
-                let (_, [key, board, bname, ticket, ttl]) = about(g, &title, &board_name);
-                let mut row = Map::new();
-                row.insert("id".into(), newest_msg.get("id").cloned().unwrap_or(Value::Null));
-                row.insert("key".into(), key);
-                row.insert("oneLine".into(), g.alert.get("oneLine").cloned().unwrap_or(Value::Null));
-                row.insert("board".into(), board);
-                row.insert("boardName".into(), bname);
-                row.insert("ticketId".into(), ticket);
-                row.insert("title".into(), ttl);
-                row.insert("how".into(), how.into());
-                row.insert("at".into(), iso(at).into());
-                if g.practice {
-                    row.insert("practice".into(), true.into());
-                }
-                handled.push((at, Value::Object(row)));
-            }
+        let newer_practice = g.practice && gs[i + 1..].iter().any(|x| x.practice);
+        if !waits_on_user(g, &records, newer_practice, now, &exists) {
+            continue;
         }
+        let newest_msg = g.msgs[g.msgs.len() - 1];
+        out.open += 1;
+        if !rows {
+            continue;
+        }
+        let (n, [key, board, bname, ticket, ttl]) = about(g, &title, &board_name);
+        let mut row = Map::new();
+        row.insert("id".into(), newest_msg.get("id").cloned().unwrap_or(Value::Null));
+        row.insert("firstId".into(), g.msgs[0].get("id").cloned().unwrap_or(Value::Null));
+        row.insert("key".into(), key);
+        row.insert("at".into(), g.msgs[0].get("at").cloned().unwrap_or(Value::Null));
+        row.insert("lastAt".into(), newest_msg.get("at").cloned().unwrap_or(Value::Null));
+        row.insert("oneLine".into(), g.alert.get("oneLine").cloned().unwrap_or(Value::Null));
+        row.insert("board".into(), board);
+        row.insert("boardName".into(), bname);
+        row.insert("ticketId".into(), ticket);
+        row.insert("title".into(), ttl);
+        row.insert("reminders".into(), g.reminders.into());
+        row.insert("tickets".into(), n.into());
+        if n > 1 {
+            // About several tickets: the ones still waiting, each with its key (the Inbox shows one card per ticket).
+            let each = tickets(g.alert).into_iter().filter(|it| still_waits(g, it, &records, &exists));
+            let each = each.map(|it| about_one(it, &title, &board_name)).map(|[key, board, name, id, title]| {
+                json!({ "key": key, "board": board, "boardName": name, "ticketId": id, "title": title })
+            });
+            row.insert("each".into(), each.collect());
+        }
+        if g.practice {
+            row.insert("practice".into(), true.into());
+        }
+        if let Some(by) = g.alert.get("by") {
+            row.insert("by".into(), by.clone());
+        }
+        // A sign-in alert: its browser, for the card's Sign in and I'm signed in.
+        if let Some(s) = g.alert.get("signIn").filter(|s| s.is_object()) {
+            row.insert("signIn".into(), s.clone());
+        }
+        if let Some(a) = g.alert.get("automation").filter(|a| a.is_object()) {
+            row.insert("automation".into(), a.clone());
+        }
+        out.waiting.push(Value::Object(row));
     }
     // Waiting: newest alert first.
     out.waiting.reverse();
-    handled.sort_by(|a, b| b.0.total_cmp(&a.0));
-    out.handled = handled.into_iter().take(HANDLED_MAX).map(|(_, v)| v).collect();
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ckanban_core::time::iso;
 
     const T0: &str = "2026-12-06T08:00:00.000Z";
 
@@ -494,18 +397,15 @@ mod tests {
         assert_eq!(c["title"], "Now t1");
         assert_eq!(c["boardName"], "Board p");
         assert!(c.get("practice").is_none());
-        assert!(out.handled.is_empty());
     }
 
     #[test]
     fn a_reminder_without_its_record_folds_by_key() {
         let a = item("p", "t1", "reply");
         let out = run(vec![msg("m1", "urgent", 0, vec![a.clone()]), msg("m2", "reminder", 10, vec![a])], Vec::new(), 30, &[]);
-        // No record: it closed long ago, so the alert isn't open, and it is older than a week only by its time.
+        // No record: it closed long ago, so the alert isn't open.
         assert_eq!(out.open, 0);
-        assert_eq!(out.handled.len(), 1);
-        assert_eq!(out.handled[0]["id"], "m2");
-        assert_eq!(out.handled[0]["how"], "stopped");
+        assert!(out.waiting.is_empty());
     }
 
     #[test]
@@ -519,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_rule_and_how_each_alert_stopped() {
+    fn only_the_alert_nothing_settled_still_waits() {
         let ids = ["got", "calm", "opened", "openedLater", "answered", "deleted", "gone", "open"];
         let mut msgs = Vec::new();
         let mut recs = Vec::new();
@@ -554,15 +454,10 @@ mod tests {
         }
         let out = run(msgs, recs, 60, &["gone"]);
         assert_eq!(out.open, 1);
+        assert_eq!(out.waiting.len(), 1);
         assert_eq!(out.waiting[0]["ticketId"], "open");
-        let how: Vec<(String, String)> = out.handled.iter().map(|h| (h["ticketId"].as_str().unwrap().to_string(), h["how"].as_str().unwrap().to_string())).collect();
-        // Newest first; a ticket gone with no known time sorts by its alert's time.
-        assert_eq!(
-            how,
-            [("deleted", "removed"), ("answered", "stopped"), ("openedLater", "opened"), ("opened", "opened"), ("calm", "not-urgent"), ("got", "got-it"), ("gone", "removed")]
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-        );
-        assert_eq!(out.handled[2]["at"], t(41));
+        // The answer keeps an empty handled list for pages opened before that list went.
+        assert_eq!(out.to_json()["handled"], json!([]));
     }
 
     #[test]
@@ -588,14 +483,12 @@ mod tests {
         assert!(c["board"].is_null() && c["ticketId"].is_null() && c["title"].is_null() && c["key"].is_null());
         // Only the one that still waits is named.
         assert_eq!(c["each"].as_array().unwrap().iter().map(|x| [x["key"].clone(), x["board"].clone(), x["ticketId"].clone()]).collect::<Vec<_>>(), [[json!("q/t2|review"), json!("q"), json!("t2")]]);
-        // Both stopped: handled at the later one, how it stopped.
+        // Both stopped: the alert is over.
         let mut r2 = r2;
         set(&mut r2, "closedAt", t(8).into());
         set(&mut r2, "closedWhy", "opened".into());
         let out = run(vec![msg("m1", "urgent", 0, vec![a, b])], vec![r1, r2], 10, &[]);
         assert_eq!(out.open, 0);
-        assert_eq!(out.handled[0]["how"], "opened");
-        assert_eq!(out.handled[0]["at"], t(8));
     }
 
     #[test]
@@ -611,20 +504,19 @@ mod tests {
         assert_eq!(out.waiting[0]["reminders"], 1);
         assert_eq!(out.waiting[0]["tickets"], 0);
         assert_eq!(out.waiting[0]["id"], "p1r");
-        // Tapped on the reminder: handled.
+        // Tapped on the reminder: over.
         let mut tapped = p1r.clone();
         set(&mut tapped, "tapped", json!({ "how": "got-it", "at": t(2) }));
         let out = run(vec![p1.clone(), tapped], Vec::new(), 3, &[]);
-        assert_eq!((out.open, out.handled[0]["how"].clone(), out.handled[0]["practice"].clone()), (0, json!("got-it"), json!(true)));
+        assert_eq!(out.open, 0);
         // A newer practice alert ends the older one; a day ends it too.
         let mut p2 = msg("p2", "test", 5, vec![]);
         set(&mut p2, "practice", true.into());
         let out = run(vec![p1.clone(), p2], Vec::new(), 6, &[]);
         assert_eq!(out.open, 1);
         assert_eq!(out.waiting[0]["id"], "p2");
-        assert_eq!(out.handled[0]["how"], "expired");
         let out = run(vec![p1], Vec::new(), 25 * 60, &[]);
-        assert_eq!((out.open, out.handled[0]["how"].clone()), (0, json!("expired")));
+        assert_eq!(out.open, 0);
     }
 
     #[test]
@@ -641,22 +533,20 @@ mod tests {
         let card = out.waiting.iter().find(|c| c["firstId"] == "b1").unwrap();
         assert_eq!((card["id"].clone(), card["reminders"].clone(), card["tickets"].clone()), (json!("b2"), json!(1), json!(0)));
         assert!(card["board"].is_null() && card["boardName"].is_null() && card["ticketId"].is_null() && card["title"].is_null() && card["key"].is_null());
-        assert!(out.handled.is_empty());
         // A day after its newest message (b2 at 60 min), not its first: still open at 24h + 30 min.
         assert_eq!(run(vec![a.clone(), a2.clone()], Vec::new(), 24 * 60 + 30, &[]).open, 1);
         let out = run(vec![a.clone(), a2.clone()], Vec::new(), 25 * 60 + 1, &[]);
         assert_eq!(out.open, 0);
-        assert_eq!((out.handled[0]["how"].clone(), out.handled[0]["at"].clone()), (json!("expired"), json!(t(25 * 60))));
         // After it expired, the same line is a new alert.
         let mut late = msg("b3", "urgent", 26 * 60, vec![]);
         set(&mut late, "oneLine", "line b1".into());
         let out = run(vec![a.clone(), a2.clone(), late.clone()], Vec::new(), 26 * 60 + 1, &[]);
-        assert_eq!((out.open, out.waiting[0]["firstId"].clone(), out.handled.len()), (1, json!("b3"), 1));
+        assert_eq!((out.open, out.waiting[0]["firstId"].clone()), (1, json!("b3")));
         // Stop reminders ends it; the same line after the tap is a new alert.
         let mut tapped = a.clone();
         set(&mut tapped, "tapped", json!({ "how": "got-it", "at": t(10) }));
         let out = run(vec![tapped.clone()], Vec::new(), 20, &[]);
-        assert_eq!((out.open, out.handled[0]["how"].clone()), (0, json!("got-it")));
+        assert_eq!(out.open, 0);
         let out = run(vec![tapped, a2], Vec::new(), 70, &[]);
         assert_eq!((out.open, out.waiting[0]["firstId"].clone(), out.waiting[0]["reminders"].clone()), (1, json!("b2"), json!(0)));
     }
@@ -707,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn held_rows_tests_and_old_handled_alerts_stay_off_the_page() {
+    fn held_rows_tests_and_old_alerts_do_not_wait() {
         let a = item("p", "t1", "reply");
         let mut h = msg("h1", "urgent", 0, vec![a.clone()]);
         set(&mut h, "held", true.into());
@@ -718,7 +608,6 @@ mod tests {
         let old = msg("old", "urgent", 0, vec![a]);
         let out = run(vec![h, test, old], vec![r], 8 * 24 * 60, &[]);
         assert_eq!(out.open, 0);
-        assert!(out.handled.is_empty());
     }
 
     /// A ticket's own urgent notify with the helper off: a `message` record told "direct", its key on the item.
@@ -762,7 +651,6 @@ mod tests {
         w.opened("p", "t1");
         let out = run(vec![m], w.all_values().into_iter().filter_map(|v| v.as_object().cloned()).collect(), 6, &[]);
         assert_eq!(out.open, 0);
-        assert_eq!(out.handled[0]["how"], "opened");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -772,7 +660,6 @@ mod tests {
         w.close(&[key], "deleted");
         let out = run(vec![m], w.all_values().into_iter().filter_map(|v| v.as_object().cloned()).collect(), 6, &["t1"]);
         assert_eq!(out.open, 0);
-        assert_eq!(out.handled[0]["how"], "removed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,7 +7,7 @@ const ICONS: Record<PanelId, () => JSX.Element> = {
 };
 
 /**
- * The top bar's icon buttons on computers, after Inbox and Alerts: Terminal and Files each show their panel over the
+ * The top bar's icon buttons on computers, after Inbox: Terminal and Files each show their panel over the
  * board (one at a time; the open one is tinted, and its icon closes it), then Browsers opens its window. Hovering or
  * focusing one shows its name and key.
  */

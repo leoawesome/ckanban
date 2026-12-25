@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { alertMeta, alertTarget, asOpenedHistory, asksNight, handledWord, isSignInCard, tapWord, openedLine, isHeldLine, rowLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, whenLine, type Message } from "./helperText";
+import { alertMeta, alertTarget, asOpenedHistory, asksNight, isSignInCard, tapWord, openedLine, isHeldLine, rowLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, type Message } from "./helperText";
 
 const msg = (over: Partial<Message>): Message => ({
   id: "m_1", at: "2026-11-09T14:10:00", level: "urgent", oneLine: "Stop the old webhook?", text: "full", why: null, items: [], sends: [], readAt: null, ...over,
@@ -18,7 +18,7 @@ test("message pages live under #/~messages, apart from board slugs", () => {
   expect(messagesRoute("")).toBeNull();
 });
 
-test("Alerts cards: how long it waited, the board and reminders in plain words", () => {
+test("Urgent cards: how long it waited, the board and reminders in plain words", () => {
   const now = Date.parse("2026-12-06T10:00:00Z");
   const ago = (min: number) => new Date(now - min * 60_000).toISOString();
   expect(waitedFor(ago(0), now)).toBe("1 min");
@@ -35,25 +35,8 @@ test("Alerts cards: how long it waited, the board and reminders in plain words",
   expect(alertMeta({ boardName: null, tickets: 0, reminders: 3 })).toEqual({ where: null, reminded: "reminded 3 times" });
 });
 
-test("Alerts: handled rows say how each alert was settled; taps go to the ticket, else Details", () => {
-  expect(handledWord("got-it")).toBe("You tapped Stop reminders");
-  expect(handledWord("not-urgent")).toBe("You marked it not urgent");
-  expect(handledWord("opened")).toBe("You opened the ticket");
-  // A sign-in alert whose pause ended, or a ticket that stopped waiting: the same words as Details.
-  expect(handledWord("stopped")).toBe("No longer waiting");
-  expect(handledWord("stopped", true)).toBe("Practice ended");
-  expect(handledWord("removed")).toBe("Ticket removed");
-  expect(handledWord("expired")).toBe("Ended after a day");
-  expect(handledWord("expired", true)).toBe("Practice ended");
-  const th = (b: string, t: string) => `#/${b}/${t}`;
-  expect(alertTarget({ id: "m 1", board: "fi", ticketId: "t_1" }, th, { read: true })).toBe("#/fi/t_1?read=m%201");
-  expect(alertTarget({ id: "m1", board: "fi", ticketId: "t_1" }, th)).toBe("#/fi/t_1");
-  expect(alertTarget({ id: "m1", board: null, ticketId: null }, th)).toBe(messageHash("m1"));
-  expect(alertTarget({ id: "m1", board: "fi", ticketId: "t_1" }, th, { removed: true })).toBe(messageHash("m1"));
-  const now = new Date(2026, 11, 6, 15, 0).getTime();
-  expect(whenLine(new Date(2026, 11, 6, 10, 42).toISOString(), now)).not.toMatch(/^(Today|Yesterday|Sat)/);
-  expect(whenLine(new Date(2026, 11, 5, 21, 10).toISOString(), now)).toMatch(/^Yesterday /);
-  expect(whenLine(new Date(2026, 11, 4, 15, 31).toISOString(), now)).toMatch(/^Fri /);
+test("an urgent card's tap goes to its ticket and marks the message read", () => {
+  expect(alertTarget({ id: "m 1", board: "fi", ticketId: "t_1" }, (b, t) => `#/${b}/${t}`)).toBe("#/fi/t_1?read=m%201");
 });
 
 test("badges name each kind of message in plain words", () => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { messageHash, useHelper } from "../helper/helper";
+import { onAlertLink } from "../helper/push";
 import { PinIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { placeLabel, type Place } from "../board/columns";
 import { Modal } from "../../components/Modal";
@@ -180,7 +181,7 @@ export function TicketExtras({ slug, ticketId, cost, onCost, onContext, onClose 
       {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
       {alert && <details><summary>Alerts</summary>
         {alert.msg
-          ? <a className="ts-row" href={messageHash(alert.msg)} onClick={onClose}><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span><span className="ts-row-value">Open <ChevronRightIcon size={12} /></span></a>
+          ? <a className="ts-row" href={messageHash(alert.msg)} onClick={(e) => { onAlertLink(e); onClose?.(); }}><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span><span className="ts-row-value">Open <ChevronRightIcon size={12} /></span></a>
           : <div className="ts-row static"><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span></div>}
       </details>}
     </div>

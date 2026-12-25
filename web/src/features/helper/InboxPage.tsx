@@ -8,11 +8,11 @@ import { briefAsk, InboxList, saidAsk, type InboxProps } from "./Inbox";
 import type { InboxRows, UrgentRow } from "./inboxRows";
 import { PushHint } from "./PushHint";
 import { SwipeRow } from "./SwipeRow";
-import { MESSAGES_HASH, rowLine } from "./helper";
+import { rowLine } from "./helper";
 
 /**
  * The Inbox of both layouts: everything that waits on the user in one screen, each ticket once (inboxRows.ts). Urgent
- * alerts first (the cards of the Alerts page, with the ticket's ask, Mark done and Snooze), then the other tickets that
+ * alerts first (`WaitingCard`, with the ticket's ask, Mark done and Snooze), then the other tickets that
  * need you on every board (InboxList, with Mark done, Snooze and swipes).
  */
 export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & {
@@ -26,7 +26,6 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
   const phone = usePhone();
   const { clear, leaving } = useSafeClear();
   const { urgent, rest, total } = rows;
-  const handled = alerts.view?.handled.length ?? 0;
   const urgentCard = ({ key, card, item }: UrgentRow) => {
     const done = item && (() => clear(key, () => onMarkDone(item)));
     const snooze = item && (() => clear(key, () => onSnooze(item, true)));
@@ -43,7 +42,7 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
     return (
       <div key={key} className={`urgent-row${leaving(key) ? " leaving" : ""}`} onKeyDown={onKey}>
         <SwipeRow on={phone && !!item} allowed={{ done: true, snooze: true }} onAction={(a) => (a === "done" ? done : snooze)?.() ?? false}>
-          <WaitingCard card={card} now={now} onDone={alerts.load} fromInbox inbox={extra} />
+          <WaitingCard card={card} now={now} onDone={alerts.load} inbox={extra} />
         </SwipeRow>
       </div>
     );
@@ -67,7 +66,6 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
         </section>
       )}
       <PushHint onSetup={onSetupPush} />
-      {handled > 0 && <a className="link-btn phone-inbox-history" href={MESSAGES_HASH}>Alerts handled in the last 7 days ›</a>}
     </main>
   );
 }

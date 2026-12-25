@@ -90,14 +90,13 @@ export interface InboxItem {
 }
 
 /**
- * GET /api/messages/alerts (rust/board/crates/helper/src/helper/alerts.rs): the urgent alerts still waiting on the user, then the ones
- * handled in the last 7 days. Both lists are capped by the server (its message list keeps 30 days).
+ * GET /api/messages/alerts (rust/board/crates/helper/src/helper/alerts.rs): the urgent alerts still waiting on the user.
+ * Capped by the server (its message list keeps 30 days). It also sends `handled`, always empty, for older pages.
  */
 export interface AlertsView {
-  /** The bell's number: how many cards wait. */
+  /** How many alerts wait. */
   open: number;
   waiting: AlertCard[];
-  handled: HandledAlert[];
 }
 
 /** One urgent alert with its reminders folded in. board, boardName, ticketId, title and key are null unless it is about one ticket. */
@@ -143,24 +142,4 @@ export interface AutomationInfo {
   boardName: string;
   loopId: string;
   name: string;
-}
-
-/**
- * How an alert stopped waiting: Stop reminders ("got-it"), Not urgent, the user opened the ticket, the ticket stopped waiting, it was
- * removed, or it timed out (a ticketless alert 24 h after its newest message; a practice alert that ended).
- */
-export type AlertHow = "got-it" | "not-urgent" | "opened" | "stopped" | "removed" | "expired";
-
-export interface HandledAlert {
-  id: string;
-  key: string | null;
-  oneLine: string;
-  board: string | null;
-  boardName: string | null;
-  ticketId: string | null;
-  title: string | null;
-  how: AlertHow;
-  /** When it stopped waiting. */
-  at: string;
-  practice?: boolean;
 }

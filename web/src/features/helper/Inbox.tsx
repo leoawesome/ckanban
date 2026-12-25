@@ -16,7 +16,7 @@ import { isHeldLine, rowLine, type HelperStatus } from "./helper";
 import { alertsMateWords } from "./alertsMateText";
 import { HelperStatusLine, NoticeWords } from "../chat/Messages";
 
-/** What the Inbox shows of the helper: its status line, the line per row, the one-time notice (Alerts is the bell). */
+/** What the Inbox shows of the helper: its status line, the line per row, the one-time notice. */
 export interface InboxHelper {
   status: HelperStatus | null;
   /** The one-time notice is due (`noticeDue` in helper.ts). */

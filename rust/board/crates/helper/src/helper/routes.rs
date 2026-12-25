@@ -94,8 +94,8 @@ async fn messages(h: &Helper, r: &Req) -> Answer {
         return Ok(json!({ "rows": rows.iter().map(|x| to_row(x, &needs)).collect::<Vec<_>>(), "hasMore": more, "needs": needs_shown(&newest, &needs), "unread": unread }));
     }
     if p.len() == 2 && p[1] == "alerts" && m == "GET" {
-        // The Alerts page: open urgent alerts and the ones handled in the last week (see `alerts.rs`).
-        // `?count=1`: only `{open}`, no rows (the bell's first number).
+        // The urgent alerts still waiting, for the Inbox (see `alerts.rs`).
+        // `?count=1`: only `{open}`, no rows (pages opened before the Alerts bell went ask for it).
         if q(&r.query, "count").as_deref() == Some("1") {
             return Ok(json!({ "open": open_alerts(core).await? }));
         }

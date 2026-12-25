@@ -307,8 +307,8 @@ describe("alerts", () => {
     const after = (await d.api("GET", "/api/messages/alerts")).data;
     expect(after.open).toBe(0);
     expect(after.waiting).toEqual([]);
-    expect(after.handled[0]).toMatchObject({ id, key: null, board: null, ticketId: null, how: "got-it", practice: true });
-    expect(typeof after.handled[0].at).toBe("string");
+    // Always empty: only pages opened before the handled list went read it.
+    expect(after.handled).toEqual([]);
 
     // Another message (the test send) changes nothing: no new count goes out.
     const n = events.filter((e) => e.type === "messages.updated").length;
@@ -345,12 +345,11 @@ describe("alerts", () => {
     await updatedTo(0, seenFrom, "messages.updated with 0 after opening the ticket");
     const after = (await d.api("GET", "/api/messages/alerts")).data;
     expect(after.open).toBe(0);
-    expect(after.handled.find((h: any) => h.ticketId === t.id)).toMatchObject({ id: card.id, how: "opened" });
     expect((await d.api("GET", "/api/messages/alerts?count=1")).data).toEqual({ open: 0 });
   }, 60_000);
 
   test("an urgent alert is over once the AI took its question back, also after its run ended", async () => {
-    const { t, card } = await urgentTicket("Pay the baker");
+    const { t } = await urgentTicket("Pay the baker");
     // Its next run settles the question (a step of the stand-in AI, tied to this ticket by name).
     const s = new Scripts(join(dirname(bannerLog), "fake-scripts"));
     s.set("settle", [{ status: "done", summary: "Paid already.", calls: [{ method: "POST", path: p("/tickets/{ticket}/close-question"), body: { why: "The baker was paid in cash this morning." } }] }]);
@@ -364,12 +363,11 @@ describe("alerts", () => {
     await Bun.sleep(1500);
     const later = await alerts();
     expect(later.waiting.some((c: any) => c.ticketId === t.id)).toBe(false);
-    expect(later.handled.find((h: any) => h.ticketId === t.id)).toMatchObject({ id: card.id });
   }, 60_000);
 
   test("a real urgent alert clears with an event when its ticket is deleted", async () => {
     const before = events.length;
-    const { t, card } = await urgentTicket("Ship the order");
+    const { t } = await urgentTicket("Ship the order");
     // The 1 has gone out first, so the 0 after the delete is a change.
     await updatedTo(1, before, "messages.updated with 1 open alert");
     const from = events.length;
@@ -377,7 +375,6 @@ describe("alerts", () => {
     await updatedTo(0, from, "messages.updated with 0 after deleting the ticket");
     const after = (await d.api("GET", "/api/messages/alerts")).data;
     expect(after.open).toBe(0);
-    expect(after.handled.find((h: any) => h.id === card.id)).toMatchObject({ how: "removed" });
   }, 60_000);
 
   test("a ticket's own urgent notify with the helper off counts, then clears when its ticket is opened or deleted", async () => {
@@ -396,7 +393,6 @@ describe("alerts", () => {
       await updatedTo(0, endFrom, `messages.updated with 0 after ${end}`);
       const after = (await d.api("GET", "/api/messages/alerts")).data;
       expect(after.open).toBe(0);
-      expect(after.handled.find((h: any) => h.id === card.id)).toMatchObject({ how: end === "seen" ? "opened" : "removed" });
     }
   }, 60_000);
 

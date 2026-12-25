@@ -20,6 +20,8 @@ export interface CommandAction {
   label: string;
   /** Muted words after the label, e.g. what the action opens. */
   hint?: string;
+  /** Other words that find it, when the label doesn't have them. */
+  words?: string;
   /** Keys shown on the right, e.g. ["N"], ["Ctrl", "`"] or ["G", "then", "S"]. */
   keys?: string[];
   icon?: ReactNode;
@@ -258,15 +260,17 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
     // An action or a board with the typed words.
     let real = false;
     // Keep the list order when nothing is typed; otherwise best match first.
-    const matched = <T,>(list: T[], text: (x: T) => string) => {
+    const matched = <T,>(list: T[], text: (x: T) => string, words?: (x: T) => string | undefined) => {
       const out = list.flatMap((x, i) => {
-        const m = bestMatch(text(x), query);
+        const also = words?.(x);
+        // Found by its other words: nothing in the label is marked.
+        const m = also && namesAction(also, query) ? { score: bestMatch(also, query)?.score ?? 0, at: [] } : bestMatch(text(x), query);
         if (m && query && matchTier(m.score) < 2) real = true;
         return m ? [{ x, i, at: m.at, score: m.score }] : [];
       });
       return query ? out.sort((a, b) => a.score - b.score) : out;
     };
-    const actionItems: Item[] = matched(query ? actions : actions.filter((a) => !a.searchOnly), (a) => a.label)
+    const actionItems: Item[] = matched(query ? actions : actions.filter((a) => !a.searchOnly), (a) => a.label, (a) => a.words)
       .map(({ x, at }) => ({ kind: "action", key: `a:${x.id}`, action: x, at }));
     const boardItems: Item[] = matched(profiles, (p) => p.name)
       .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 ? i + 1 : null, at }));
@@ -280,7 +284,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
     const shown = ranked[0]?.loose && (real || pending || chatItems.length) ? [] : listed;
     // Typing an action's name ("Board settings") lists the actions first, so Enter runs it rather than a ticket. They
     // take the room of some tickets, and the ones that don't have the name go last, so a chat message stays in sight.
-    const named = actionItems.filter((a) => a.kind === "action" && namesAction(a.action.label, query));
+    const named = actionItems.filter((a) => a.kind === "action" && (namesAction(a.action.label, query) || namesAction(a.action.words ?? "", query)));
     const withChats = chatItems.length > 0 || chat.pending;
     const first = Math.max(1, (phone ? TICKETS_OVER_CHATS_PHONE : TICKETS_OVER_CHATS) - named.length);
     // Folded while the chat search runs too: with no chat message the rest simply joins below.

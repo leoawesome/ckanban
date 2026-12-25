@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-// The page remounts and fetches fresh alerts on Back. Remember the control on its own
+// A message's page remounts and loads again on Back. Remember the control on its own
 // history entry so repeated Back/Forward and different reminders stay independent.
 export function rememberAlertControl(key: string) {
   history.replaceState({

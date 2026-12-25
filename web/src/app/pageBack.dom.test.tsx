@@ -17,7 +17,7 @@ const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 const button = (words: string, on = "button, [role=menuitem], [role=option]") => all(on).find((b) => b.textContent?.trim().startsWith(words) || b.getAttribute("aria-label")?.startsWith(words));
 const press = (key: string) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 const page = () => get(".routine-page") ? get(".routine-page .segmented [aria-pressed=true]")?.textContent ?? "detail" : get(".settings-page") ? "Settings" : get(".phone-inbox") ? "Inbox"
-  : get(".team-page") ? get(".team-page")!.getAttribute("aria-label") : get(".alerts-page") ? "Alerts" : get(".connections-page") ? "Connections" : get(".board") ? "Board" : null;
+  : get(".team-page") ? get(".team-page")!.getAttribute("aria-label") : get(".connections-page") ? "Connections" : get(".board") ? "Board" : null;
 const at = (name: string) => wait(() => page() === name, 5000, `the page ${name}, not ${page()}`);
 const back = async () => { history.back(); await settled(30); };
 /** Opens a page as a person does: the phone's Menu, or G then a letter. The phone has Automations only behind its tab and in links. */

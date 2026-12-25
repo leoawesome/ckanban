@@ -258,14 +258,13 @@ export function stepChat(ids: (string | null)[], current: string | null, delta: 
 }
 
 /** The pages G then a letter opens, in the order the "Go to…" list shows them. `board`: only while a board is open. */
-export type GoPage = "board" | "schedules" | "automations" | "memory" | "settings" | "alerts" | "connections" | "usage";
+export type GoPage = "board" | "schedules" | "automations" | "memory" | "settings" | "connections" | "usage";
 export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true }[] = [
   { id: "board", key: "B", label: "Board", board: true },
   { id: "schedules", key: "S", label: "Schedules", board: true },
   { id: "automations", key: "A", label: "Automations", board: true },
   { id: "memory", key: "M", label: "Memory", board: true },
   { id: "settings", key: ",", label: "Board settings", board: true },
-  { id: "alerts", key: "L", label: "Alerts" },
   { id: "connections", key: "C", label: "Connections" },
   { id: "usage", key: "U", label: "Usage" },
 ];

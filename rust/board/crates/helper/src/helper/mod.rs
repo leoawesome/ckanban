@@ -83,7 +83,7 @@ impl Helper {
         let b = bus.clone();
         let emit: Emit = Arc::new(move |v: Value| b.emit_json(v));
         let b = bus.clone();
-        // The open-alert count: `unread` for pages from before the Alerts page, `alerts` for new ones.
+        // The open-alert count: `alerts`, and `unread` for old pages.
         let on_alerts: messages::Unread = Arc::new(move |n| b.emit_json(json!({ "type": "messages.updated", "unread": n, "alerts": n })));
         let core = HelperCore::new(root, board.clone(), sender, now.clone(), Some(on_alerts), on_closed);
         let clock = now.clone();

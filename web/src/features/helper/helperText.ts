@@ -1,5 +1,5 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
-import type { AlertCard, AlertHow, AutomationInfo, ByTeammate, SignInInfo } from "../../lib/api/types/helper";
+import type { AlertCard, AutomationInfo, ByTeammate, SignInInfo } from "../../lib/api/types/helper";
 import { aboutPct } from "../../lib/plan";
 import { machine } from "../../lib/host";
 
@@ -171,7 +171,7 @@ export function alertExtra(m: Pick<Message, "oneLine" | "why" | "items">, text: 
 
 // ---- words ----
 
-/** Messages pages: #/~messages and #/~messages/<id> ("~" can't start a board slug). */
+/** The Inbox's address (old links) and a message's page, #/~messages/<id> ("~" can't start a board slug). */
 export const MESSAGES_HASH = "#/~messages";
 export const messageHash = (id: string) => `${MESSAGES_HASH}/${encodeURIComponent(id)}`;
 
@@ -189,7 +189,7 @@ export function readFromHash(hash: string): { id: string; hash: string } | null 
   return id ? { id, hash: m[1] } : null;
 }
 
-/** The message route in a hash: null when it isn't one; id null for the history. */
+/** The message route in a hash: null when it isn't one; id null for the Inbox. */
 export function messagesRoute(hash: string): { id: string | null } | null {
   const m = /^#\/~messages(?:\/([^/?#]+))?\/?$/.exec(hash);
   if (!m) return null;
@@ -201,6 +201,12 @@ export function messagesRoute(hash: string): { id: string | null } | null {
   }
   return { id };
 }
+
+/** The message whose page a hash names, or null. */
+export const messagePageOf = (hash: string): { id: string } | null => {
+  const id = messagesRoute(hash)?.id;
+  return id ? { id } : null;
+};
 
 /** The badge word for each kind of message. */
 export function levelLabel(level: MessageLevel, held?: boolean, practice?: boolean): string {
@@ -339,7 +345,7 @@ export function spendLine(today: { checks: number; costUsd: number } | undefined
   return `Today: ${today.checks} check${today.checks === 1 ? "" : "s"}${about ? `, ${about} of a 5-hour window` : ""}`;
 }
 
-// ---- the Alerts page ----
+// ---- the Inbox's urgent cards ----
 
 /** "46 min", "3 h", "3 h 20 min", "2 days": how long an alert has waited. */
 export function waitedFor(sinceIso: string, now = Date.now()): string {
@@ -358,33 +364,6 @@ export function alertMeta(c: Pick<AlertCard, "boardName" | "tickets" | "reminder
   return { where, reminded };
 }
 
-/** How a handled alert was settled, as its row says it. */
-export function handledWord(how: AlertHow, practice?: boolean): string {
-  switch (how) {
-    case "got-it": return "You tapped Stop reminders";
-    case "not-urgent": return "You marked it not urgent";
-    case "opened": return "You opened the ticket";
-    case "removed": return "Ticket removed";
-    // A ticketless alert (like "Browser logged out") or a practice alert that timed out.
-    case "expired": return practice ? "Practice ended" : "Ended after a day";
-    // The ticket stopped waiting by itself (a sign-in pause ended, a question was answered): as Details says.
-    default: return practice ? "Practice ended" : "No longer waiting";
-  }
-}
-
-/** "10:42" today, "Fri 15:31" earlier in the week (handled rows are at most 7 days old). */
-export function whenLine(iso: string, now = Date.now()): string {
-  const day = dayLabel(iso, now);
-  if (day === "Today") return clock(iso);
-  const d = new Date(iso);
-  return `${day === "Yesterday" ? "Yesterday" : d.toLocaleDateString([], { weekday: "short" })} ${clock(iso)}`;
-}
-
-/**
- * Where an alert's tap goes: its ticket when it is about one that still exists (a waiting card adds ?read=<id>, like a
- * push tap, so the message is marked read), else its full message page (Details).
- */
-export function alertTarget(a: Pick<AlertCard, "id" | "board" | "ticketId">, ticketHash: (board: string, ticketId: string) => string, o: { read?: boolean; removed?: boolean } = {}): string {
-  if (!a.board || !a.ticketId || o.removed) return messageHash(a.id);
-  return `${ticketHash(a.board, a.ticketId)}${o.read ? `?read=${encodeURIComponent(a.id)}` : ""}`;
-}
+/** Where an urgent card's tap goes: its ticket, with ?read=<id> like a push tap, so the message is marked read. */
+export const alertTarget = (a: Pick<AlertCard, "id" | "board" | "ticketId">, ticketHash: (board: string, ticketId: string) => string): string =>
+  `${ticketHash(a.board!, a.ticketId!)}?read=${encodeURIComponent(a.id)}`;

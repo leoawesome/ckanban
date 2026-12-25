@@ -119,10 +119,9 @@ import { runCounts } from "../features/board/boardStats";
 import { ParallelConfirm } from "../features/ticket/ParallelConfirm";
 import { AvatarEditorHost } from "../features/avatar/AvatarEditor";
 import { closeSteps, openDepth } from "../features/board/ticketHistory";
-import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, noticeDue, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
-import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
+import { hashMoved, helperApi, messagePageOf, messagesRoute, noticeDue, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
+import { backFromMessage, marker, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
-import { AlertsPage } from "../features/chat/Alerts";
 import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, readDismissed, saveDismissed, quiet, readLast, checkinOffer } from "./appState";
 import { focusedCardId, parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
@@ -154,6 +153,8 @@ type Routine = "schedules" | "automations";
 /** What the page puts back after it loaded a new version by itself; the address has the board, the ticket and its tab. */
 type KeptPlace = { board: string; tab: PhoneTab; routine: Routine | null; team: TeamRequest; filters: FilterId[]; tags: string[] };
 const isRoutine = (page: PhoneTab | Routine): page is Routine => page === "schedules" || page === "automations";
+/** The address in front names the Inbox (#/~messages), not one message. */
+const isInboxAddress = () => messagesRoute(location.hash)?.id === null;
 /** Where a page was opened from. */
 interface PageFrom {
   tab: PhoneTab;
@@ -193,8 +194,8 @@ export function App() {
   // The one panel floating over the board on computers (SidePanels.tsx): Terminal or Files; its width is kept per board.
   const panels = usePanels(slug);
   const [selectedId, setOpenId] = useState<string | null>(parseHash().ticket);
-  // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
-  const [msgAsked, setMsgRoute] = useState(() => messagesRoute(location.hash));
+  // A message's page (#/~messages/<id>): shown in place of the board, under the same top bar.
+  const [msgAsked, setMsgRoute] = useState(() => messagePageOf(location.hash));
   const phone = usePhone();
   // A page with unsaved edits stays until they are saved or dropped (asked below): an alert's page takes
   // its place, and the edits would go with it. The alert then shows, or Back leaves it.
@@ -205,8 +206,6 @@ export function App() {
   // Keep the current reminder note in memory across a trip to its ticket.
   const reminderDraft = useRef({ id: "", text: "" });
   const helper = useHelper();
-  // Urgent alerts still waiting on the user: the bell's number (helper.ts keeps the server's `alerts ?? unread`).
-  const alerts = helper.unread;
   // Close went Back over the tickets opened in a row: if it lands on a ticket we didn't open (a pasted link), show the board instead.
   const closing = useRef(false);
   // The open ticket was reached with prev/next: the drawer stays put instead of sliding in again.
@@ -358,7 +357,7 @@ export function App() {
   const pageDirty = useRef(false);
   pageDirty.current = settingsDirty;
   const discard = useDiscardAsk(settingsDirty);
-  const msgWaits = msgAsked && !msgRoute ? msgAsked.id ?? "list" : null;
+  const msgWaits = msgAsked && !msgRoute ? msgAsked.id : null;
   useEffect(() => { if (msgWaits) leavePage.current(() => setSettingsDirty(false)); }, [msgWaits]);
   // The open ticket's description has unsaved edits: G then a letter asks before leaving it.
   const [ticketDirty, setTicketDirty] = useState(false);
@@ -422,7 +421,10 @@ export function App() {
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // The page showing, on both layouts ("ask", the full-screen chat, only on phones).
-  const [phoneTab, setPhoneTab] = useState<PhoneTab>("board");
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>(() => (isInboxAddress() ? "inbox" : "board"));
+  // Started on the Inbox's own address (#/~messages: a bookmark, an old link): the board goes under it, before the
+  // page's Back step below.
+  useEffect(() => { if (isInboxAddress()) history.replaceState(null, "", hashFor(slug)); }, []);
   // The phone chat's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
   const connections = phoneTab === "connections";
@@ -453,7 +455,24 @@ export function App() {
   // After the page's own Back step above, so the item's comes on top of it.
   useEffect(() => { if (routineItem) { setRoutineItem(null); routineItem(); } }, [routineItem]);
   // A reload keeps the address but not the page: step back over what the page had added, or Back does nothing later.
-  useEffect(() => { if (!parseHash().ticket && !messagesRoute(location.hash) && leaveOldLayers()) boardUnder.current = "*"; }, []);
+  // The Inbox opens again: its entry says it was that page (ckInbox).
+  const leaveOldPage = useCallback(() => {
+    if (parseHash().ticket || messagesRoute(location.hash)) return false;
+    const inbox = !!history.state?.ckInbox;
+    if (!leaveOldLayers()) return false;
+    if (inbox) afterBackSteps(() => { if (!parseHash().ticket && !messagesRoute(location.hash)) setPhoneTab("inbox"); });
+    return true;
+  }, []);
+  useEffect(() => { if (leaveOldPage()) boardUnder.current = "*"; }, []);
+  const onInbox = useRef(false);
+  onInbox.current = phoneTab === "inbox" && !routine;
+  useEffect(() => {
+    if (paged) afterBackSteps(() => {
+      const { ckInbox, ...state } = history.state ?? {};
+      if (!!ckInbox === onInbox.current || !layersOf(state).length || parseHash().ticket || messagesRoute(location.hash)) return;
+      history.replaceState(onInbox.current ? { ...state, ckInbox: true } : state, "");
+    });
+  }, [paged, phoneTab, routine]);
   const [teamRequest, setTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const cameFrom = useRef<PageFrom | null>(null);
   /** What Team shows now (it reports it). */
@@ -557,14 +576,16 @@ export function App() {
     setProfileDialog("new");
   }, [profiles]);
 
+  /** The Inbox, asked for by its address: opened once that address is gone (below, where openPage is). */
+  const inboxNext = useRef(false);
+  const [inboxAsked, askInbox] = useState(0);
   // Browser Back/Forward and pasted links drive the open board and ticket.
   useEffect(() => {
-    // A Messages page opened by a fresh load (a link): the list and the board go under it, so Back works. A notification
-    // that launched the app (sw.js adds ?from=notif) puts only the board under its message: Back returns to the board.
-    const fromNotif = new URLSearchParams(location.search).get("from") === "notif";
-    if (fromNotif) history.replaceState(history.state, "", location.pathname + location.hash);
-    settleMessagesEntry(history, location.hash, null, hashFor(slugRef.current), fromNotif);
-    setMsgRoute(messagesRoute(location.hash));
+    // sw.js adds ?from=notif when a tapped notification started the app.
+    if (new URLSearchParams(location.search).get("from") === "notif") history.replaceState(history.state, "", location.pathname + location.hash);
+    // A message's page opened by a fresh load: the Inbox goes under it, so Back lands there.
+    settleMessagesEntry(history, location.hash, true);
+    setMsgRoute(messagePageOf(location.hash));
     // Remember only the last push. On Cancel, replacing its URL alone would leave an
     // extra Back step above the sheet. Never step back again for a traversal or replace.
     const navigation = (window as Window & { navigation?: EventTarget }).navigation;
@@ -600,8 +621,28 @@ export function App() {
         if (pageDirty.current && !window.confirm("Discard unsaved changes?")) return history.forward();
         returnTo.current(from);
       }
-      settleMessagesEntry(history, location.hash, prev, hashFor(slugRef.current));
-      setMsgRoute(messagesRoute(location.hash));
+      if (isInboxAddress()) {
+        // Put under a message that started the app: this entry becomes the Inbox, with the board under it.
+        if (marker(history.state) === "list") {
+          history.replaceState(null, "", hashFor(slugRef.current));
+          cameFrom.current = null;
+          changeRoutine(null);
+          setPhoneTab("inbox");
+          setMsgRoute(null);
+          return setOpenId(null);
+        }
+        // Typed or an old link: the Inbox opens over the page it was opened on, without a step of its own for the
+        // address. Over unsaved edits the page stays where it is and asks.
+        inboxNext.current = true;
+        if (!pageDirty.current) return history.back();
+        history.replaceState(history.state, "", hashFor(slugRef.current));
+      }
+      settleMessagesEntry(history, location.hash, false);
+      setMsgRoute(messagePageOf(location.hash));
+      if (inboxNext.current) {
+        inboxNext.current = false;
+        askInbox((n) => n + 1);
+      }
       if (location.hash.startsWith("#/~")) return;
       const h = parseHash();
       if (h.slug) {
@@ -610,6 +651,8 @@ export function App() {
       }
       setOpenId(h.ticket);
       stepped.current = false;
+      // Back onto a page the board no longer has open (a reload, or an address typed over it).
+      leaveOldPage();
     };
     const onPop = () => {
       if (!closing.current) return;
@@ -649,7 +692,7 @@ export function App() {
       // A page stays open (Schedules) or steps back by itself: its Back step is kept, and the address under it is put right then.
       const layers = history.state?.ckDepth === undefined ? layersOf(history.state) : [];
       if (layers.length) boardUnder.current ??= parseHash().slug;
-      history.replaceState(layers.length ? { ckLayers: layers } : null, "", hashFor(slug, openId));
+      history.replaceState(layers.length ? { ckLayers: layers, ...(history.state.ckInbox ? { ckInbox: true } : {}) } : null, "", hashFor(slug, openId));
     }
   }, [slug]);
 
@@ -841,9 +884,9 @@ export function App() {
     setSlug(to);
     return true;
   }, [leaveSetup]);
-  // Whether the Schedules page is on screen: Alerts and the phone's chat cover it without closing it.
+  // Whether the Schedules page is on screen: a message and the phone's chat cover it without closing it.
   const routineShown = !!routine && !msgRoute && !(phone && phoneTab === "ask");
-  // Only explicit board picks leave Alerts here. Ticket and chat results set their own destination.
+  // Only explicit board picks leave a message here. Ticket and chat results set their own destination.
   // On the Schedules page a pick changes whose items it shows and stays on the page and tab.
   const pickBoard = useCallback((to: string) => {
     if (routineShown && !allBoards && to === slugRef.current) return;
@@ -938,12 +981,12 @@ export function App() {
           return;
         }
         // An urgent message (or its reminder) from the helper: a toast on the board. Open goes straight to its ticket
-        // (marking the message read through ?read=), or to Alerts when it is about no one ticket.
+        // (marking the message read through ?read=), or to the Inbox when it is about no one ticket.
         if (e.type === "helper.message") {
           if ((e.level === "urgent" || e.level === "reminder") && messagesRoute(location.hash)?.id !== e.id) {
             const t = e.ticket;
-            const go = t ? `${hashFor(t.board, t.ticketId)}?read=${encodeURIComponent(e.id)}` : MESSAGES_HASH;
-            toast(<><b>Urgent:</b> {e.oneLine}</>, { tone: "error", ms: 20_000, action: { label: "Open", run: () => { location.hash = go; } } });
+            const go = () => { if (t) location.hash = `${hashFor(t.board, t.ticketId)}?read=${encodeURIComponent(e.id)}`; else askInbox((n) => n + 1); };
+            toast(<><b>Urgent:</b> {e.oneLine}</>, { tone: "error", ms: 20_000, action: { label: "Open", run: go } });
           }
           return;
         }
@@ -1339,17 +1382,31 @@ export function App() {
     onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
     onTrack: (i: InboxItem) => { inboxRows.settle(i); void inboxTrack(i); },
   };
-  // A navigation tab. Alerts or a message page covering the tabs is left the way ‹ Board does. The phone's Team page
-  // opens on the meetings while one is live, and on its cards when it is tapped again.
-  const showPhoneTab = (t: PhoneTab) => !phone && (t === "inbox" || t === "settings" || t === "connections") ? openPage(t, () => {}) : leavePage.current(() => offTicket.current(() => {
-    const again = t === phoneTab && !msgRoute && !routine;
+  // A navigation tab. A message's page covering the tabs is left by Back first, so no step of it stays behind. The
+  // phone's Team page opens on the meetings while one is live, and on its cards when it is tapped again.
+  const showPhoneTab = (t: PhoneTab) => !phone && (t === "inbox" || t === "settings" || t === "connections") ? openPage(t, () => {}) : leavePage.current(() => {
+    if (!msgRoute) return toTab.current(t);
+    tabNext.current = t;
+    leaveMessage();
+  });
+  const tabNext = useRef<PhoneTab | null>(null);
+  const leaveMessage = () => { if (backFromMessage(history) === "replace") hashMoved(); };
+  useEffect(() => {
+    const t = tabNext.current;
+    if (!t) return;
+    if (msgRoute) return leaveMessage(); // One message opened over another.
+    tabNext.current = null;
+    withoutTicket(() => toTab.current(t));
+  }, [msgRoute]);
+  const toTab = useRef((_t: PhoneTab) => {});
+  toTab.current = (t) => offTicket.current(() => {
+    const again = t === phoneTab && !routine;
     cameFrom.current = null;
     setRoutine(null);
     if (!phone && panels.state.open) panels.close();
     if (t === "team") setTeamRequest(again ? { action: "show", view: "teammates", n: Date.now() } : liveHuddles ? { action: "huddles", n: Date.now() } : null);
-    if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
     setPhoneTab(t);
-  }));
+  });
   /**
    * Opens a page from a button, key or link and notes where from, so Back returns there. `show` tells the page
    * what to show. From a ticket or an alert the page gets an entry of its own above that one.
@@ -1378,6 +1435,9 @@ export function App() {
     if (here && !isRoutine(page)) over ? afterBackSteps(go) : go();
     else leavePage.current(() => (over ? afterBackSteps(go) : go()));
   };
+  /** The Inbox over whatever is open: Back returns there. */
+  const openInbox = () => openPage("inbox", () => {});
+  useEffect(() => { if (inboxAsked) openInbox(); }, [inboxAsked]);
   openRoutine.current = (page, link) => openPage(page, () => { if (link) setRoutineItem(() => link); });
   const openTeam = (r: TeamRequest = { action: "show", view: "teammates" }) => {
     // Already on Team: the teammate opens over its cards, so Back shows them again.
@@ -1414,7 +1474,7 @@ export function App() {
   };
   /**
    * G then a letter: the same handlers as the dock and top bar buttons. Those can't be reached with a ticket open, so
-   * these also take the ticket out of the way (Memory, Alerts and a new Schedules tab do by themselves, and Back returns
+   * these also take the ticket out of the way (Memory and a new Schedules tab do by themselves, and Back returns
    * to it), and ask first when its description has unsaved edits.
    */
   const goPage = (page: GoPage) => ticketDiscard.leave(() => {
@@ -1425,7 +1485,6 @@ export function App() {
   const showPage = (page: GoPage) => {
     switch (page) {
       case "memory": return openMemory();
-      case "alerts": return openAlerts();
       case "schedules": return routine === "schedules" ? withoutTicket(() => openSchedules()) : openSchedules();
       case "automations": return routine === "automations" ? withoutTicket(() => setRoutine("automations")) : setRoutine("automations");
       case "usage": return withoutTicket(() => setUsageRequest({ at: Date.now() }));
@@ -1433,15 +1492,6 @@ export function App() {
     }
   };
   const openMemory = () => openPage("memory", () => {});
-  // Alerts opened over a page keep it underneath, so Back returns to it.
-  const openAlerts = () => {
-    if (!paged || openId || msgRoute) { location.hash = MESSAGES_HASH; return; }
-    // The page is built again on the way back: it shows what it shows now, not what it was last asked for.
-    setTeamRequest({ ...teamPlace.current, n: Date.now() });
-    const previous = location.href;
-    history.pushState({ ckLayers: keptLayers(history.state).slice(0, 1) }, "", MESSAGES_HASH);
-    hashMoved(previous);
-  };
 
   // ⌘K actions run the same handlers as their buttons, keys and menu items. An open ticket's own entries come first
   // (ticketActions.ts); with a card focused on the board, that card's.
@@ -1474,7 +1524,7 @@ export function App() {
       { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openTeam({ action: "huddles" }) },
       { id: "new-teammate", label: "Add teammate…", ...(newOn === "team" ? { keys: ["Shift", "N"] } : {}), icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
     ] : []),
-    { id: "inbox", label: "Open Inbox", keys: ["I"], run: () => showPhoneTab("inbox") },
+    { id: "inbox", label: "Open Inbox", words: "Alerts", icon: <InboxIcon size={14} />, hint: "alerts and tickets that need you", keys: ["I"], run: openInbox },
     ...(profile ? [{ id: "schedules", label: "Schedules", keys: goKeys("schedules"), icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),
     ...(profile ? [{ id: "automations", label: "Automations", keys: goKeys("automations"), icon: <LoopIcon size={14} />, run: () => setRoutine("automations") }] : []),
     ...(newOn && newOn !== "team" ? [{ id: "new-routine", label: newOn === "schedules" ? "New schedule" : "New automation", keys: ["Shift", "N"], icon: <PlusIcon size={14} />, run: afterBar(addNew) }] : []),
@@ -1487,7 +1537,6 @@ export function App() {
     { id: "usage", label: "Usage", keys: goKeys("usage"), run: () => setUsageRequest({ at: Date.now() }) },
     ...(profile ? [{ id: "settings", label: "Board settings", keys: goKeys("settings"), icon: <SlidersIcon size={14} />, run: () => showPhoneTab("settings") }] : []),
     { id: "new-board", label: "New board", icon: <PlusIcon size={14} />, run: () => setProfileDialog("new") },
-    { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", keys: goKeys("alerts"), run: openAlerts },
     { id: "notifications", label: "Notifications", icon: <BellIcon size={14} />, hint: "on your phone when a ticket needs you", run: () => setNotifications(true) },
     { id: "phone", label: "Phone access", icon: <DeviceIcon size={14} />, hint: "open the board from your phone", run: () => setPhoneAccess(true) },
     { id: "shortcuts", label: "Keyboard shortcuts", keys: ["?"], icon: <KeyboardIcon size={14} />, run: () => setShortcuts(true) },
@@ -1535,7 +1584,7 @@ export function App() {
     <TicketLinkContext.Provider value={ticketLinks}>
     <PageTakesBack.Provider value={paged}>
     <KnownTags.Provider value={knownTags}>
-    {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
+    {/* A phone's message page draws its own header (‹ Inbox), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
@@ -1546,7 +1595,7 @@ export function App() {
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
           {boardPicker}
-          {profile && (msgRoute || (!routine && phoneTab !== "board" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
+          {profile && (msgRoute || (!routine && phoneTab !== "board" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{PHONE_TAB_NAMES[msgRoute ? "inbox" : phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest}
@@ -1568,9 +1617,6 @@ export function App() {
           ) : (
             <button className="btn ghost phone-only topbar-icon" aria-label="Search tickets and actions" onClick={() => setCommandBar(true)}><SearchIcon size={20} /></button>
           )}
-          <button className="btn ghost phone-only topbar-icon" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} onClick={openAlerts}>
-            <BellIcon size={20} />{alerts > 0 && <span className="topbar-dot" aria-hidden />}
-          </button>
           {profile && <button className="btn phone-only topbar-icon new-ticket-btn" aria-label="New ticket" onClick={() => setNewTicket(true)}><PlusIcon size={20} /></button>}
         </>}
         {!phone && <>
@@ -1578,10 +1624,6 @@ export function App() {
             aria-label={total ? `Inbox, ${inboxSays(total, urgentRows)}` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
             <InboxIcon size={16} />{!!total && <span className={`topbar-count${urgentRows > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
           </button>}
-          <button className="icon-btn topbar-btn" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} title="Alerts: urgent things that wait on you (G then L)"
-            onClick={openAlerts}>
-            <BellIcon size={16} />{alerts > 0 && <span className="topbar-count urgent" aria-hidden>{alerts}</span>}
-          </button>
           <PanelButtons open={active} board={!!profile} onToggle={togglePanelIcon}
             onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} />
           <HeaderMenu icon={<MoreIcon />} items={desktopMore} footer={menuFooter} />
@@ -1637,7 +1679,7 @@ export function App() {
 
       {slug && ticketsLoaded && openId && (!open || open.status === "done") && (
         <TicketLookup key={hashFor(slug, openId)} board={slug} id={openId} held={!!open}
-          takeExtra={takeExtra} close={closeTicket} />
+          takeExtra={takeExtra} close={closeTicket} toInbox={() => withoutTicket(() => askInbox((n) => n + 1))} />
       )}
 
       {helper.status && noticeShown && !msgRoute && (
@@ -1648,9 +1690,7 @@ export function App() {
       {/* The page's one h1 (screen readers jump by headings); columns and Now's sections are h2 under it. */}
       {!msgRoute && profile && <h1 className="sr-only">{profile.name}</h1>}
       {msgRoute ? (
-        msgRoute.id
-          ? <MessagePage draft={reminderDraft} key={msgRoute.id} id={msgRoute.id} onBack={(alert) => { if (backFromMessage(history, hashFor(slug), alert) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
-          : <AlertsPage backText={phone && phoneTab !== "board" ? PHONE_TAB_NAMES[phoneTab] : "Board"} onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} onSetupPush={() => setNotifications(true)} />
+        <MessagePage draft={reminderDraft} key={msgRoute.id} id={msgRoute.id} onBack={leaveMessage} onOpenTicket={openFrom} />
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>
       ) : connections ? (
@@ -1899,8 +1939,7 @@ export function App() {
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
       {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
-        backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message"
-          : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : routineBackLabel}
+        backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         onWrite={writeIn === open.id ? () => setWriteIn(null) : undefined}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
@@ -1981,12 +2020,13 @@ const matchLine = (n: number) => `${n} ${n === 1 ? "ticket matches" : "tickets m
 
 // A linked Done ticket and its family may be outside the loaded pages. Keep one
 // request per opening, including when its own result turns an absent card into Done.
-function TicketLookup({ board, id, held, takeExtra, close }: {
+function TicketLookup({ board, id, held, takeExtra, close, toInbox }: {
   board: string;
   id: string;
   held: boolean;
   takeExtra: ReturnType<typeof useBoardData>["takeExtra"];
   close: () => void;
+  toInbox: () => void;
 }) {
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<"loading" | "missing" | "error" | "found">("loading");
@@ -2006,12 +2046,8 @@ function TicketLookup({ board, id, held, takeExtra, close }: {
   const alert = history.state?.ckAlertLink;
   const leave = () => {
     if (from) history.back();
-    else if (alert) {
-      // No known Alerts entry to return to. Close the broken link in place
-      // before opening Alerts, so its Board button has the right destination.
-      history.replaceState(null, "", hashFor(board));
-      location.hash = MESSAGES_HASH;
-    } else close();
+    else if (alert) toInbox();
+    else close();
   };
   return (
     <div className="banner info update-banner has-action">
@@ -2019,7 +2055,7 @@ function TicketLookup({ board, id, held, takeExtra, close }: {
         : result === "error" ? "Couldn’t load this ticket." : "We couldn’t find this ticket on this board."}</span>
       {result === "error" && <button className="btn primary" onClick={() => { setResult("loading"); retry(n => n + 1); }}>Try again</button>}
       <button className="btn" onClick={leave}>
-        {from === "inbox" ? "Back to Inbox" : from === "message" ? "Back to message" : from === "list" ? "Back to Alerts" : alert ? "Open Alerts" : "Back to board"}
+        {from === "inbox" ? "Back to Inbox" : from === "message" ? "Back to message" : alert ? "Open Inbox" : "Back to board"}
       </button>
     </div>
   );

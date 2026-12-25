@@ -8,9 +8,10 @@ Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { openAlert } = await import("../features/helper/push");
 const { App } = await import("./App");
 
-const get = (s: string) => document.querySelector<HTMLElement>(s);
+const get = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 /** A key press where the keyboard is (or in `on`), as the browser sends it. */
 const press = (key: string, init: KeyboardEventInit = {}, on: Element = document.activeElement ?? document.body) => {
   const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
@@ -84,7 +85,7 @@ test("G then a letter opens each page, typed fast or from the list", async () =>
   expect(list()).toBeNull();
   press("g");
   await wait(list);
-  expect([...document.querySelectorAll(".goto kbd")].map((k) => k.textContent)).toEqual(["B", "S", "A", "M", ",", "L", "C", "U"]);
+  expect([...document.querySelectorAll(".goto kbd")].map((k) => k.textContent)).toEqual(["B", "S", "A", "M", ",", "C", "U"]);
   press("m");
   await wait(() => current() === "Memory");
   press("g"); press(",");
@@ -133,13 +134,28 @@ test("the new keys stay quiet while typing, composing or with a modifier held", 
   expect(get(".overlay")).toBeNull();
 });
 
-test("a page opened again from Alerts over it can be left for another page", async () => {
+test("typing alerts in the command bar finds Inbox first", async () => {
+  for (const words of ["alerts", "Alert"]) {
+    press("k", { metaKey: true });
+    const box = await wait(() => get<HTMLInputElement>(".cmdbar input"));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, words);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(() => get(".cmdbar-item")?.textContent?.startsWith("Open Inbox"));
+    expect([...document.querySelectorAll(".cmdbar-item")].filter((r) => /^Alerts/.test(r.textContent!))).toEqual([]);
+    press("Enter", {}, box);
+    await wait(() => get(".phone-inbox") && !get(".cmdbar"));
+    press("g"); press("b");
+    await wait(() => get(".board.bento"));
+  }
+});
+
+test("a page opened from a message over it can be left for another page", async () => {
   const go = async (key: string, ready: () => unknown) => { press("g"); press(key); await wait(ready); await settled(30); };
-  const alerts = () => get("header strong")?.textContent === "Alerts";
   await go("m", () => current() === "Memory");
-  await go("l", alerts);
+  openAlert("#/~messages/m_1");
+  await wait(() => get(".messages-page"));
   await go("m", () => current() === "Memory");
   await go(",", () => current() === "Board settings");
-  expect(alerts()).toBe(false);
+  expect(get(".messages-page")).toBeNull();
   expect(current()).toBe("Board settings");
 });

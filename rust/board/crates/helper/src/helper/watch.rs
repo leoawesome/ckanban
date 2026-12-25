@@ -573,7 +573,7 @@ impl Watcher {
         let notify = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "kind": "message", "label": label, "url": url });
         let mut item = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "question": label });
         // An urgent one is an alert about its ticket: it gets a wait record (already told, so no fallback or digest),
-        // which keeps it on the bell until the user opens the ticket, taps Stop reminders or Not urgent, or the ticket goes.
+        // which keeps it in the Inbox until the user opens the ticket, taps Stop reminders or Not urgent, or the ticket goes.
         // The board sends it itself, helper on or off: the record is told ("direct") before the send, so the helper
         // never sends it again, and `from` is the ticket whose history gets the "opened" line.
         let rec_key = urgent.then(|| {
@@ -677,7 +677,7 @@ impl Watcher {
     /// It is an alert about its task, like an urgent notify_user: a wait record `<slug>/<id>|signin:<browserId>` (one
     /// per browser, so two pauses on one ticket are two alerts; already told, so
     /// no fallback, digest or helper send) names the task on the message's item, and the message carries
-    /// `signIn: {browserId, browserName, site}` for the Alerts card's buttons. It waits on the Alerts page until the
+    /// `signIn: {browserId, browserName, site}` for its card's buttons. It waits in the Inbox until the
     /// pause ends (`HelperCore::sign_in_ended`) or the user opens the task or taps Stop reminders / Not urgent.
     ///
     /// `still` says whether the pause still waits: the 2-minute tick and this call are apart, so a pause that ended

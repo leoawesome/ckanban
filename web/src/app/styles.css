@@ -3349,13 +3349,6 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .btn.ghost.icon-label { color: var(--text); }
 .header-menu { position: relative; }
 .more-btn { width: 32px; height: 32px; position: relative; }
-/* The phone's Inbox button (Inbox.tsx, next to the Alerts bell): the "need you" number, in the need-you colour. */
-.inbox-phone-btn { position: relative; flex: none; }
-.inbox-count {
-  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 var(--sp-1); border-radius: var(--r-pill);
-  background: var(--warn); color: var(--on-warn); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center;
-  font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
-}
 .more-dot {
   position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--warn); box-shadow: 0 0 0 1.5px var(--surface);
@@ -3442,7 +3435,7 @@ body:has(.dock) .toaster { bottom: var(--dock-room); }
 @keyframes toast-out { to { opacity: 0; transform: translateY(4px); } }
 /* Phone: a light card at the top (clear of the bottom tabs and the message box), full width, a tone stripe on the left. */
 @media (max-width: 720px) {
-  /* Under the phone top bar (its Inbox, Alerts and New ticket stay reachable) and clear of the bottom tabs. */
+  /* Under the phone top bar (its Search and New ticket stay reachable) and clear of the bottom tabs. */
   .toaster { top: calc(var(--shell-phone) + var(--sp-2) + env(safe-area-inset-top)); bottom: auto; left: 10px; right: 10px; transform: none; align-items: stretch; gap: var(--sp-2h); }
   .toast {
     max-width: none; min-height: 48px; padding: var(--sp-2h) var(--sp-2h) var(--sp-2h) var(--sp-4); gap: var(--sp-2h); border-radius: var(--r-md); font-size: var(--fs-md); line-height: 1.35;
@@ -5312,7 +5305,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .inbox-page-list .row-more-btn { width: var(--tap); }
   .inbox-page-list .swipe-row { background: var(--surface); }
   .inbox-page-list .inbox-empty { margin: 0; padding: var(--sp-4); text-align: center; }
-  .phone-inbox-history { align-self: center; min-height: var(--tap); font-size: var(--fs-md); }
 
 @media (max-width: 720px) {
   /* Bottom sheets: the Menu and the plain action lists (PhoneNav.tsx). */
@@ -7027,7 +7019,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .board-back { flex: none; margin-right: var(--sp-1); }
 /* While the floating panel shows, the ticket panel starts under the top bar, so the panel icons stay usable. */
 .drawer-wrap.below-top { top: var(--drawer-top); }
-/* The top bar's panel icons (PanelButtons.tsx): Team, Terminal, Files, then Browsers, after a thin line beside Alerts.
+/* The top bar's panel icons (PanelButtons.tsx): Team, Terminal, Files, then Browsers, after a thin line beside Inbox.
    The open panel's icon is tinted; hover or focus shows the name and key under it. */
 .panel-icons { display: flex; align-items: center; gap: var(--sp-1); padding-left: var(--sp-2h); margin-left: var(--sp-1); border-left: 1px solid var(--border); }
 .panel-icon {
@@ -7169,9 +7161,7 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 /* An alert the user settled by opening its ticket: "✓ You opened the ticket at 11:52. No more reminders." */
 .msg-opened { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4); border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-md); font-weight: 600; line-height: 1.4; }
 .msg-opened svg { flex: none; }
-/* Alerts (#/~messages, Alerts.tsx): "Waiting on you" cards with a red edge, then "Handled · last 7 days" rows. */
-.alerts-sec { display: flex; flex-direction: column; gap: var(--sp-3); }
-.alerts-head { margin: var(--sp-3) 0 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+/* The Inbox's urgent cards (WaitingCard in Alerts.tsx), with a red edge. */
 .alert-card { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--err); border-radius: var(--r-md); box-shadow: var(--shadow-sm); }
 .alert-ic { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--err-soft); color: var(--err); font-size: var(--fs-md); font-weight: 700; }
 .alert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
@@ -7189,20 +7179,6 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .alert-task { margin: 0; align-self: stretch; font-size: var(--fs-sm); line-height: 1.45; padding: var(--sp-3) var(--sp-4); background: var(--surface-2); border-radius: var(--r-sm); overflow-wrap: anywhere; }
 .alert-task span { color: var(--muted); }
 .alert-gone { margin: 0; font-size: var(--fs-sm); color: var(--err); }
-.alerts-done { padding: 0; gap: 0; overflow: hidden; }
-.alert-row { display: flex; align-items: flex-start; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-3h) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--text); text-decoration: none; }
-.alert-row:last-child { border-bottom: 0; }
-.alert-row:hover, .alert-row:focus-visible { background: var(--surface-2); }
-.alert-row-ic { flex: none; width: 20px; height: 20px; margin-top: var(--sp-1); border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
-.alert-row-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
-.alert-row-t { font-size: var(--fs-md); line-height: 1.4; overflow-wrap: anywhere; }
-.alert-row-s { font-size: var(--fs-xs); color: var(--muted); }
-.alert-row-t .alert-practice { margin-right: var(--sp-3); }
-.alerts-empty { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-7) var(--sp-6) var(--sp-3); text-align: center; color: var(--muted); font-size: var(--fs-md); line-height: 1.45; }
-.alerts-empty b { font-size: var(--fs-xl); font-weight: 600; color: var(--text); text-wrap: balance; }
-.alerts-empty-ic { width: var(--tap); height: var(--tap); margin-bottom: var(--sp-2); border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
-.alerts-foot { margin: 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
-.alerts-page .push-hint { margin: 0; }
 /* Phone: the buttons go on their own full-width row under the text, 44px tall; Open ticket takes the room left. */
 @media (max-width: 720px) {
   .alert-card { flex-wrap: wrap; padding: var(--sp-4); }
@@ -7211,7 +7187,6 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
   .alert-acts .btn { min-height: var(--tap); font-size: var(--fs-lg); padding-left: var(--sp-5); padding-right: var(--sp-5); }
   .alert-acts .alert-open { flex: 1; }
   .alert-acts .alert-more-btn { width: var(--tap); padding: 0; }
-  .alert-row { padding: var(--sp-4); }
 }
 .tell-helper textarea, .tell-helper input { width: 100%; }
 .tell-row { display: flex; gap: var(--sp-3); }
@@ -9657,9 +9632,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 @keyframes need-clear-in { from { opacity: 0; } to { opacity: 1; } }
 
 
-/* Desktop top bar: brand, board picker, search, Inbox, Alerts, Terminal, Files, Browsers and ⋯. */
+/* Desktop top bar: brand, board picker, search, Inbox, Terminal, Files, Browsers and ⋯. */
 .silver-header .brand { font-size: var(--fs-lg); }
-/* Inbox and Alerts each hold a 40px square in the row, so a click near their shared edge opens the one it is on. */
+/* Inbox holds a 40px square in the row, so a click near its edge can't land on its neighbour. */
 .topbar-btn { position: relative; width: var(--tap-desk); height: var(--tap-desk); }
 .topbar-count {
   position: absolute; top: 0; right: 0; min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
@@ -9764,7 +9739,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .board.bento .card.is-row:not(.is-pinned):not(.dragging) { min-height: 48px; }
   .need-kind { font-size: var(--fs-xs); }
   .tile-more { font-size: var(--fs-md); }
-  /* Top bar: logo, board, search, Inbox, Alerts and New ticket, each a full tap. */
+  /* Top bar: logo, board, search and New ticket, each a full tap. */
   .topbar-icon { position: relative; width: var(--tap); height: var(--tap); }
   .topbar-icon .pn-badge { position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-2xs); font-weight: 700; border-radius: var(--r-pill); padding: 0 var(--sp-2); line-height: 16px; }
   .topbar-icon .pn-badge.urgent { background: var(--badge); color: var(--on-badge); }

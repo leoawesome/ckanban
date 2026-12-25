@@ -11,7 +11,7 @@ test("on computers with the dock, messages sit above the dock's strip", () => {
   expect(rule(css, "body:has(.dock) .toaster").some(r => /bottom: var\(--dock-room\)/.test(r))).toBe(true);
 });
 
-test("on phones, messages start under the top bar, so Inbox, Alerts and New ticket stay reachable", () => {
+test("on phones, messages start under the top bar, so Search and New ticket stay reachable", () => {
   expect(rule(phone, ".toaster").some(r => /top: calc\(var\(--shell-phone\) \+ [^;]*env\(safe-area-inset-top\)\)/.test(r))).toBe(true);
 });
 
