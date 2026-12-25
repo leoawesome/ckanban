@@ -76,7 +76,6 @@ import { HuddlePanel } from "../huddle/HuddlePanel";
 import type { HuddleSeed, TeamRequest } from "../team/Team";
 import { usePhone } from "../../hooks/usePhone";
 import { TicketViews } from "./TicketViews";
-import { tapFailed } from "../../components/tapFailed";
 import { FollowUpChip } from "./FollowUpChip";
 import { SameFilesChip } from "../board/SameFilesChip";
 import { BigChangeChip } from "../board/BigChangeChip";
@@ -99,7 +98,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onLeaveTracking, onWidth, onDirty, top, onWrite }: {
+export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -139,8 +138,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   onOpenJobs?: (ticketId: string) => void;
   /** Turn Tracking only on or off (with the message and Undo). */
   onTrack: (on: boolean) => void;
-  /** A move that also turns Tracking only off, in one save (with the message and Undo). */
-  onLeaveTracking: (status: Status) => void;
+  /** The board's own move, with its message and Undo: into Done, or out of the Tracking row in the same save. */
+  onMove: (status: Status) => void;
   /** 📌 Pin (true) or unpin this ticket (with the board's Undo note). */
   onPin?: (on: boolean) => void;
 }) {
@@ -530,11 +529,10 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     // A tracked or snoozed ticket: Need me brings it back, another column takes it out of the Tracking row with the move.
     if (status === "review" && (ticket.tracking?.on || ticket.snoozed)) return onTrack(false);
     const leaves = leavesTracking(ticket, status);
-    if (leaves) onLeaveTracking(status);
-    if (leaves && status !== "done") return;
-    if (status !== "done" || ticket.status === "done") return act(() => api.updateTicket(slug, ticket.id, { status }));
-    const title = ticket.title;
-    if (!leaves) api.updateTicket(slug, ticket.id, { status }).catch((e) => tapFailed(e, "mark", title, " done"));
+    const finishes = status === "done" && ticket.status !== "done";
+    if (leaves || finishes) onMove(status);
+    else return act(() => api.updateTicket(slug, ticket.id, { status }));
+    if (status !== "done") return;
     const next = nav?.afterDone ? nav.afterDone(ticket.id) : nav?.next;
     if (next) step(next, true);
     else if (!editing) onClose();

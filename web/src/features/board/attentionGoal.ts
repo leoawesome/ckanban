@@ -24,6 +24,18 @@ export type BoxKind = "keys" | "connect";
 /** Each kind's open box in the chat; the newest is the one that counts. */
 export const OPEN_BOX: Record<BoxKind, string> = { keys: ".keys-box:not(.done):not(.connect-box)", connect: ".connect-box:not(.done)" };
 
+/** The card each proposal's label (data/src/index/attention.rs `card_waiting`) asks about. */
+const PROPOSED: Record<string, string> = {
+  "Review proposal": ".ticket-proposal",
+  "Review proposed teammate": ".teammate-card",
+  "Review proposed squad": ".squad-card",
+  "Review proposed automation": ".auto-card",
+  "Confirm deleting a schedule": ".sched-delete-card",
+  "Review a suggestion for your alerts": ".helper-rule-card",
+};
+/** Still open; messages to send and snippet offers look like a proposal, but the ticket doesn't wait for them here. */
+const waitingCard = (card: string) => `${card}:not(.applied):not(.done):not(.send-card):not(.snippet-offer)`;
+
 /** The labels of a question asked in words, with no form: today's, and the one an older server sent. */
 export const ASKED_IN_WORDS = new Set(["Needs your answer", "Answer Claude"]);
 /** The button for such a question. */
@@ -60,7 +72,7 @@ function goalOf(att: { kind: string; label: string }, own: boolean): AttentionGo
       if (MESSAGE_LABEL.test(att.label)) return { button: CHECK, tab: "chat", targets: [".send-card:not(.done)", ".reply-text"] };
       return { button: "Answer questions", tab: "chat", targets: [".qcard:not(.answered)", ".task-card", ".reply-text"] };
     case "proposal":
-      return { button: att.label, tab: "chat", targets: [".proposal:not(.applied)", ".reply-text"] };
+      return { button: att.label, tab: "chat", targets: [waitingCard(PROPOSED[att.label] ?? ".proposal"), waitingCard(".proposal"), ".reply-text"] };
     case "blocked":
       if (att.label === "Plan stuck") return { button: "Open plan", tab: "family", targets: [".plan-waiting", ".plan-reason", ".plan-panel"] };
       return { button: "See what is needed", tab: "chat", targets: [".reply-text", ".conv-msg"], find: "ask" };

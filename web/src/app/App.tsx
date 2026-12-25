@@ -1957,7 +1957,7 @@ export function App() {
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
         onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void trackHere(profile.slug, open.id, on)}
-        onLeaveTracking={(status) => void move(open.id, status, undefined, true, true)} />}
+        onMove={(status) => void move(open.id, status, undefined, true, true)} />}
       {profileDialog === "new" && (
         <ProfileDialog
           onClose={() => setProfileDialog(null)}

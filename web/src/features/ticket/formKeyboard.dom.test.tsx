@@ -161,7 +161,7 @@ test("a held Cmd+Shift+Enter marks one ticket done; a second press marks the nex
   const tickets = [review("one"), review("two"), review("three")];
   let open = 0;
   const show = () => root.render(createElement(TicketDrawer, { key: tickets[open].id, profile: { slug: "sample", provider: "claude" } as Profile, ticket: tickets[open], tickets,
-    onOpenTicket() {}, onClose() {}, nav: { afterDone: () => tickets[open + 1]?.id, go: () => { open++; show(); } } } as never));
+    onOpenTicket() {}, onClose() {}, onMove: (status: string) => updates.push({ id: tickets[open].id, status }), nav: { afterDone: () => tickets[open + 1]?.id, go: () => { open++; show(); } } } as never));
   const wait = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
   const hit = async (repeat: boolean) => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, shiftKey: true, repeat, bubbles: true, cancelable: true })); });

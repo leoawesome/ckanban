@@ -18,6 +18,7 @@ const { onlyBaseLayers } = await import("../../lib/layers");
 const profile = { slug: "sample", provider: "claude" } as Profile;
 const ticket = { id: "sample", teammate: "claude", title: "A full title", body: "Original", status: "planning", sessionStarted: true, tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
 const writes: unknown[] = [];
+const moves: string[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (init?.method === "PATCH") writes.push(JSON.parse(String(init.body)));
   return url.endsWith("/tickets/sample") ? Response.json(ticket) : new Response("", { status: 404 });
@@ -42,7 +43,7 @@ function type(selector: string, value: string) {
 async function mount(width: number, onClose = () => {}, current = ticket) {
   window.happyDOM.setViewport({ width, height: 844 });
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(createElement(TicketDrawer, { profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose })));
+  await act(async () => root.render(createElement(TicketDrawer, { profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose, onMove: (to: string) => moves.push(to) })));
 }
 afterEach(() => {
   act(() => root.unmount());
@@ -537,35 +538,15 @@ for (const width of [390, 1280]) {
     expect(writes).toEqual([]);
     await click(trigger);
     await click(phone ? ".ts-col.sp-col-done" : ".status-pill-menu .sp-col-done");
-    expect(writes).toEqual([{ status: "done" }]);
+    // The board's own move, which has the message with Undo (onePress.dom.test.tsx).
+    expect(moves.splice(0)).toEqual(["done"]);
+    expect(writes).toEqual([]);
   });
 }
 
 test("Current steps uses the same side spacing as the Brief tabs", async () => {
   const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
   expect(css.match(/\.dk-steps \{([^}]*)\}/)?.[1]).toContain("padding-inline: var(--sp-5)");
-});
-
-test("Mark done that didn't reach the board says so, though the ticket has closed and the strip holds other errors back", async () => {
-  const { Toaster } = await import("../../components/toast");
-  const { boardDown } = await import("../../lib/boardDown");
-  const { PANEL_LEAVE_MS } = await import("../../lib/motion");
-  const board = globalThis.fetch, closed = mock(() => {});
-  const box = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => box.render(createElement(Toaster)));
-  try {
-    await mount(1280, closed, { ...ticket, status: "review" } as Ticket);
-    globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
-    boardDown.suspect();
-    const done = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.startsWith("Mark done"))!;
-    await act(async () => { done.click(); await Bun.sleep(PANEL_LEAVE_MS + 20); });
-    expect(closed).toHaveBeenCalled();
-    expect([...document.querySelectorAll(".toast-text")].map((t) => t.textContent)).toEqual([`Couldn't mark ${ticket.title} done: the board isn't answering.`]);
-  } finally {
-    globalThis.fetch = board;
-    boardDown.answered();
-    act(() => box.unmount());
-  }
 });
 
 // Round 32: the ticket says its model where he looks.

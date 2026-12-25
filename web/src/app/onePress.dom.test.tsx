@@ -133,6 +133,42 @@ test("Undo works at once after Mark done", async () => {
   expect(saves.map(([, c]) => c.status)).toEqual(["done", "review"]);
 });
 
+// Inside an opened ticket, which leads on to the next one or back to the board, the same message with Undo.
+test.each([[1280, 2], [390, 2], [1280, 1]])("Mark done inside a ticket shows the message with Undo, which takes it back (width %p, %p tickets)", async (width, n) => {
+  await board(cards(n, chat), { width, entries: said });
+  // Messages of the test before live on in the module.
+  for (const x of document.querySelectorAll<HTMLElement>(".toast [aria-label=Dismiss]")) x.click();
+  await wait(() => !get(".toast"));
+  get(".sortable-card .card")!.click();
+  (await wait(() => buttons(".ticket-review", "Mark done")[0])).click();
+  const undo = await wait(() => get(".toast .toast-action"), 3000);
+  expect(document.querySelectorAll(".toast")).toHaveLength(1);
+  expect(get(".toast")!.textContent).toContain("Shipped: Cake 1");
+  undo.click();
+  await settled(60);
+  expect(saves).toEqual([["t_r1", { status: "done" }], ["t_r1", { status: "review", order: 1 }]]);
+});
+
+test("Mark done inside a ticket that didn't reach the board says so, though the ticket has closed and the strip holds other errors back", async () => {
+  const { boardDown } = await import("../lib/boardDown");
+  await board(cards(1, chat), { entries: said });
+  for (const x of document.querySelectorAll<HTMLElement>(".toast [aria-label=Dismiss]")) x.click();
+  await wait(() => !get(".toast"));
+  get(".sortable-card .card")!.click();
+  const done = await wait(() => buttons(".ticket-review", "Mark done")[0]);
+  globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+  boardDown.suspect();
+  try {
+    done.click();
+    await wait(() => get(".toast"), 3000);
+    await wait(() => !get(".ticket-footer"), 3000);
+    expect([...document.querySelectorAll(".toast-text")].map((t) => t.textContent)).toEqual(["Couldn't mark Cake 1 done: the board isn't answering."]);
+    expect(buttons(".sortable-card", "Mark done")).toHaveLength(1);
+  } finally {
+    boardDown.answered();
+  }
+});
+
 const said = [{ uuid: "u1", at, role: "user", kind: "text", text: "Bake" }, { uuid: "a1", at, role: "assistant", kind: "text", text: "Baked." }];
 const chat = { sessionId: "s1", session: { lastMessage: { role: "assistant", text: "Baked.", at }, openQuestions: 0 } };
 for (const [name, width, where, over] of [
@@ -203,6 +239,25 @@ for (const [name, card, label] of [["a proposed ticket", ticketCard, "Proposed f
     press("Enter");
     await settled(60);
     expect(posted).toEqual([]);
+  });
+}
+
+// What else looks like a proposal below the one that waits: an answered card, a snippet offer.
+for (const [name, below] of [
+  ["an answered teammate card", "teammate-card done"],
+  ["a sent message's card", "send-card done"],
+  ["a snippet offer", "snippet-offer"],
+] as const) {
+  test(`key A rings the waiting proposal, not ${name} below it`, async () => {
+    await board([review(1, { ...chat, attention: { kind: "proposal", label: "Review the proposal", since: at } })], { entries: [said[0], { ...said[1], ...ticketCard }] });
+    get(".sortable-card .card")!.click();
+    const box = await wait(() => get(".panel-main .ticket-proposal"));
+    const other = document.createElement("section");
+    other.className = `proposal ${below}`;
+    box.closest(".panel-main")!.append(other);
+    press("a");
+    await wait(() => get(".panel-main .attn-flash"));
+    expect(box.classList.contains("attn-flash")).toBe(true);
   });
 }
 
