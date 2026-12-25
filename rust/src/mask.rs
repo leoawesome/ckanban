@@ -253,6 +253,9 @@ fn named_value(name: &str, v: &str) -> bool {
 /// A part of a saved secret this long, at a cut, is hidden too.
 const PART_MIN: usize = 4;
 
+/// Ends a value before a closing code mark, for the rules that go on to the next space; taken out again at the end.
+const APART: char = '\u{2028}';
+
 /// Hides keys in everything a colleague gets: saved keys, `mask_text`'s patterns, keys known by their shape and private
 /// key blocks, also a part of one where a text was cut. It hides too much rather than too little.
 pub struct ShareMask {
@@ -277,6 +280,54 @@ impl ShareMask {
         if text.len() < PART_MIN {
             return text.to_string();
         }
+        let out = self.hide(text);
+        let marks = |t: &str| t.bytes().filter(|b| *b == b'`').count();
+        // A mark went with a key: once more with the marks set apart.
+        if marks(&out) < marks(text) && !text.contains(APART) {
+            return self.hide(&self.set_marks_apart(text)).replace(&format!("{APART}`"), "`");
+        }
+        out
+    }
+
+    /// Hides the keys inside `code marks` on one line that end with one, and puts `APART` before the closing mark, as a
+    /// value goes on to the next space. Left alone where the mark may belong to the value: more than closing signs
+    /// follow it before the next space, or a quote is still open.
+    fn set_marks_apart(&self, text: &str) -> String {
+        // Whole saved keys first: one may hold a mark.
+        let text = self.secrets.iter().fold(text.to_string(), |t, s| t.replace(s.as_str(), "***"));
+        let whole = ShareMask::new(self.secrets.clone());
+        let mut out = String::with_capacity(text.len() + 16);
+        for line in text.split_inclusive('\n') {
+            // Where a single mark opened (just behind it), and up to where the line is copied.
+            let (mut open, mut copied): (Option<usize>, usize) = (None, 0);
+            for (i, _) in line.match_indices('`') {
+                let b = line.as_bytes();
+                if (i > 0 && b[i - 1] == b'`') || b.get(i + 1) == Some(&b'`') {
+                    continue;
+                }
+                let Some(from) = open.take() else {
+                    open = Some(i + 1);
+                    continue;
+                };
+                let inside = &line[from..i];
+                let closes = line[i + 1..].chars().take_while(|c| !c.is_whitespace()).all(|c| c.is_ascii_punctuation() || c == '…');
+                if !closes || inside.matches('"').count() % 2 == 1 || inside.matches('\'').count() % 2 == 1 {
+                    continue;
+                }
+                let hidden = whole.hide(inside);
+                if hidden.ends_with("***") {
+                    out.push_str(&line[copied..from]);
+                    out.push_str(&hidden);
+                    out.push(APART);
+                    copied = i;
+                }
+            }
+            out.push_str(&line[copied..]);
+        }
+        out
+    }
+
+    fn hide(&self, text: &str) -> String {
         let out = hide_blocks(text);
         let out = PEM_LINE.replace_all(&out, |c: &Captures| {
             let b = &c[2];
@@ -538,6 +589,33 @@ mod tests {
         // While it is typed the end may be hidden; the whole reply shows it.
         assert_eq!(share().growing().text("Use the token: prim"), "Use the token: ***");
         assert_eq!(share().growing().text("Use the token: primary for text"), "Use the token: primary for text");
+    }
+
+    /// Seen on the first shared ticket: the closing mark went with the key, and the words behind it showed as code.
+    #[test]
+    fn a_key_in_code_marks_leaves_the_marks() {
+        for (text, want) in [
+            ("one line `TRIAL_API_KEY=made-up-value-1234567890` (it tests `***`).", "one line `TRIAL_API_KEY=***` (it tests `***`)."),
+            ("`PAYMENT_KEY=abc123`, then `PAYMENT_KEY=abc124`.", "`PAYMENT_KEY=***`, then `PAYMENT_KEY=***`."),
+            ("run `tool --token abc123` now", "run `tool --token ***` now"),
+            ("**`PAYMENT_KEY=abc123`**", "**`PAYMENT_KEY=***`**"),
+        ] {
+            assert_eq!(share().text(text), want);
+            assert_eq!(share().growing().text(text), want);
+        }
+        // A mark that may be part of the value, or stands in an open quote, goes with it, as before.
+        for text in ["`PAYMENT_KEY=ab`cdef", "`PAYMENT_KEY=ab`cdef` x", "`PAYMENT_KEY=\"ab` cdef\" x", "PAYMENT_KEY=ab`cdef go"] {
+            let out = share().text(text);
+            assert!(!out.contains("ab") && !out.contains("cdef"), "{text} -> {out}");
+        }
+        let odd = ShareMask::new(std::sync::Arc::new(vec!["ab` cdef".to_string()]));
+        for text in ["`PAYMENT_KEY=ab` cdef x `PAYMENT_KEY=abc123` y", "`PAYMENT_KEY=abc123` y `PAYMENT_KEY=ab` cdef"] {
+            let out = odd.text(text);
+            assert!(!out.contains("cdef") && !out.contains("abc1"), "{text} -> {out}");
+        }
+        for text in ["use `--token` first", "the `password` field and `KEY`", "`a` `b` c"] {
+            assert_eq!(share().text(text), text);
+        }
     }
 
     #[test]
