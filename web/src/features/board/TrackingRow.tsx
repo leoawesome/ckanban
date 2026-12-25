@@ -49,18 +49,18 @@ function rowHint(tickets: Ticket[], now: Date, phone: boolean): string {
 
 /**
  * Tickets on Tracking only and snoozed ones, under In Progress: one calm line with the count and what comes next, that
- * opens to their cards (`children`). The board draws it only while there is such a card.
+ * opens to their cards (`children`). `lit`: the dragged card is over it. The board draws it only while there is such a card.
  */
-export function TrackingRow({ tickets, open, onToggle, drop, children }: {
-  tickets: Ticket[]; open: boolean; onToggle: () => void; drop: TrackDrop; children: ReactNode;
+export function TrackingRow({ tickets, open, onToggle, drop, lit, children }: {
+  tickets: Ticket[]; open: boolean; onToggle: () => void; drop: TrackDrop; lit: boolean; children: ReactNode;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: "col:tracking", data: { column: "tracking" } });
+  const { setNodeRef } = useDroppable({ id: "col:tracking", data: { column: "tracking" } });
   const list = useId();
   const timed = tickets.some((t) => t.followUp || t.snoozed);
   const hint = rowHint(tickets, new Date(useNow(timed)), usePhone());
   const n = tickets.length;
   return (
-    <section ref={setNodeRef} className={`column tile col-tracking${open ? "" : " calm-clear"}${isOver && drop === "take" ? " over" : ""}${drop ? " drag-on" : ""}`} aria-label="Tracking">
+    <section ref={setNodeRef} className={`column tile col-tracking${open ? "" : " calm-clear"}${lit && drop === "take" ? " over" : ""}${drop ? " drag-on" : ""}`} aria-label="Tracking">
       <h2 className="track-title">
         <button type="button" className="track-head" aria-expanded={open} aria-controls={open ? list : undefined} onClick={onToggle}
           title="Tickets on Tracking only: they never ask for you. Follow-ups still come. Snoozed tickets rest here too, until the snooze ends or something changes.">

@@ -80,6 +80,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 const { act, createElement, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { WebPages } = await import("./WebPages");
+const { Toaster, undoLatest } = await import("../../components/toast");
 const { webKey } = await import("./webMessage");
 const { changeComments } = await import("../files/commentStore");
 
@@ -390,10 +391,35 @@ test("the last comment gone takes the picture with it; a half-written one isn't 
   await click(button("Close the browser"));
   expect(q<HTMLTextAreaElement>(".mc-note")!.value).toBe("Half a tho");
   await click(button("Cancel"));
+  expect(q("[role=alertdialog] h3")!.textContent).toBe("Discard draft?");
+  await click(button("Discard"));
   await click(button("Delete comment 1"));
   await tick(10);
   expect([comments(), kept.size]).toEqual([[], 0]);
 });
+
+for (const how of ["kept", "that the browser won't keep"]) {
+  test(`Undo brings a deleted comment back with its picture, one ${how}`, async () => {
+    keeps = how === "kept";
+    await open();
+    await hold();
+    await add("Pay", "Say Pay now");
+    await add("Title", "Larger");
+    const before = [...kept.keys()];
+    await click(button("Delete comment 1"));
+    await click(button("Delete comment 1"));
+    await tick(10);
+    expect([comments(), kept.size]).toEqual([[], 0]);
+    await act(async () => { undoLatest(); });
+    await act(async () => { undoLatest(); });
+    await tick(10);
+    expect(comments()).toEqual(["Say Pay now", "Larger"]);
+    expect([...kept.keys()]).toEqual(before);
+    await click(button("Send 2 comments"));
+    await tick(20);
+    expect(posts[0].text).toContain("![image](/api/attachments/1.jpg)");
+  });
+}
 
 test("without a mouse: arrows move a cross, Enter comments on the part under it, Escape stops", async () => {
   await open();

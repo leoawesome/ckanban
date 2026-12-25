@@ -96,3 +96,36 @@ test("a tile that slides under the pointer after its last move still doesn't tak
   s.over({ tile: "in_progress" });
   expect(s.drop({ tile: "in_progress" })?.tile).toBe("done");
 });
+
+test("a finger that itself moved onto nothing lets go of the tile, though the board scrolls on", () => {
+  // A phone: up over In Progress onto the top bar, while the board keeps scrolling near its edge.
+  const s = new SteadyDrop();
+  s.move({ x: 200, y: 120 }, "in_progress");
+  s.over(busy);
+  s.scroll();
+  s.move({ x: 200, y: 30 }, null);
+  s.scroll();
+  s.over(null);
+  expect(s.drop(null)).toBeNull();
+});
+
+test("a tile that slides under a finger resting on nothing doesn't take the drop", () => {
+  const s = new SteadyDrop();
+  s.move({ x: 200, y: 120 }, "in_progress");
+  s.over(busy);
+  s.move({ x: 200, y: 400 }, null);
+  s.over(null);
+  s.scroll();
+  s.over(done);
+  expect(s.drop(done)).toBeNull();
+});
+
+test("a still finger keeps its tile when the board scrolls nothing under it", () => {
+  const s = new SteadyDrop();
+  s.move({ x: 318, y: 249 }, "done");
+  s.over(done);
+  s.scroll();
+  s.move({ x: 320, y: 250 }, null); // trembling, over a gap by now
+  s.over(null);
+  expect(s.drop(null)).toEqual(done);
+});

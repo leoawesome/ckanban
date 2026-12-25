@@ -21,6 +21,8 @@ import { isAutoPicture, isPicture, resultFiles } from "./fileCards";
 import { fileIcon } from "./fileIcon";
 import { Markdown } from "../chat/Transcript";
 import { CommentBar, CommentSwitch, useFileComments } from "./MockComments";
+import { useComments } from "./commentStore";
+import { mockKey, unsentLabel } from "./mockParts";
 import { WebPages } from "../webview/WebPages";
 
 function kb(n: number): string {
@@ -146,6 +148,13 @@ export function OpenInTab({ name, html }: { name: string; html: string | null })
       {phone ? <ExternalIcon /> : "Open in new tab"}
     </button>
   );
+}
+
+/** A file's name in its row, and under it how many comments on it wait to be sent (`comments`: where they are kept). */
+function RowName({ comments, children }: { comments: string | null; children: React.ReactNode }) {
+  const unsent = useComments(comments).length;
+  const name = <span className="output-name">{children}</span>;
+  return unsent ? <span className="output-two">{name}<span className="muted small">{unsentLabel(unsent)}</span></span> : name;
 }
 
 /** Where a link came from, as the row's tag; the ticket's own publishes need none. */
@@ -311,7 +320,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   useLoadAgain(result?.request === request ? result?.error ?? null : null, () => setReadAgain((n) => n + 1));
 
   // The path as the AI knows it: the message names the file by it.
-  const commentFile = kind === "html" && open && !look ? `${ticket.outputDir ?? "outputs"}/${open}` : null;
+  const commentPath = (name: string) => `${ticket.outputDir ?? "outputs"}/${name}`;
+  const commentFile = kind === "html" && open && !look ? commentPath(open) : null;
   const fitted = useMemo(() => (kind === "html" && text !== null ? withFit(text) : undefined), [kind, text]);
   const comments = useFileComments({ slug, chatId: ticketId, file: commentFile, html: result?.error ? undefined : fitted });
 
@@ -420,10 +430,10 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
             draggable={!look} onDragStart={(e) => dragFile(e, slug, ticketId, f.name)}>
             {caret && <span className="tree-caret" aria-hidden />}
             <span className="tree-icon" aria-hidden>{fileIcon(f.name)}</span>
-            <span className="output-name">
+            <RowName comments={!look && HTML.test(f.name) ? mockKey(slug, ticketId, commentPath(f.name)) : null}>
               {baseName(f.name)}
               {inGroup && f.name.includes("/") && <span className="output-dir"> {f.name.slice(0, f.name.lastIndexOf("/"))}</span>}
-            </span>
+            </RowName>
             <span className="output-age muted">{timeAgo(f.updatedAt)}</span>
           </button>
           {!look && <ShareMenu slug={slug} ticket={ticket} name={f.name} variant="dots" text={f.name === open ? text : undefined} />}
@@ -460,7 +470,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
           )}
           {!missing && (look
             ? <a className="btn small output-download" href={api.outputDownloadUrl(slug, ticketId, open)} download={baseName(open)}><DownloadIcon size={14} /> Download</a>
-            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" text={kind === "text" || kind === "html" ? text : undefined} />)}
+            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" plain={comments.on} text={kind === "text" || kind === "html" ? text : undefined} />)}
         </div>
       )}
       <div className="output-body" ref={bodyRef}>

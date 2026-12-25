@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { api, NotStarted } from "../../lib/api";
 import { CloseIcon } from "../../components/icons";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { useFocusTrap, useLayer } from "../../lib/layers";
-import { changeComments, sendComments, useComments, useSending } from "./commentStore";
+import { changeComments, deleteComment, sendComments, useComments, useSending } from "./commentStore";
 import { CK, MAX_COMMENTS, MAX_NOTE, mockKey, mockMessage, newMarkId, partLabel, readFrame, sendLabel, sentLabel, type MockComment, type MockPart, type PartRect, type ToFrame } from "./mockParts";
 import { withComments } from "./mockFrame";
 
@@ -158,6 +159,18 @@ export function useFrameComments({ html, file, list, save, remove, locked = fals
 
 const bare = ({ n: _, ...c }: Numbered): MockComment => c;
 
+/** Deletes a comment and says so, with Undo. `back` runs after an Undo. */
+export function deleteWithUndo(key: string, id: string, back?: () => void) {
+  const undo = deleteComment(key, id);
+  if (!undo) return;
+  // `same`: two comments deleted one after the other each keep their Undo.
+  const offer = (text: string) => toast(text, { same: `comment ${id}`, action: { label: "Undo", run: () => {
+    if (undo()) back?.();
+    else offer(`${MAX_COMMENTS} comments is the most for one message. Send these first, then Undo.`);
+  } } });
+  offer("Comment deleted");
+}
+
 /** The comments on a file: kept in the browser until the board has taken the message that carries them. */
 export function useFileComments({ slug, chatId, file, html }: {
   slug: string;
@@ -174,7 +187,7 @@ export function useFileComments({ slug, chatId, file, html }: {
   const save = useCallback((c: MockComment) => {
     if (key) changeComments(key, (all) => (all.some((x) => x.id === c.id) ? all.map((x) => (x.id === c.id ? c : x)) : [...all, c]));
   }, [key]);
-  const remove = useCallback((id: string) => { if (key) changeComments(key, (all) => all.filter((c) => c.id !== id)); }, [key]);
+  const remove = useCallback((id: string) => { if (key) deleteWithUndo(key, id); }, [key]);
   const c = useFrameComments({ html, file: key, list, save, remove, locked: sending });
 
   const send = async () => {
@@ -281,15 +294,18 @@ export function CommentEditor(props: EditorProps) {
     <div onClick={stop} onKeyDown={stop} onPointerDown={stop} onTouchStart={stop}>
       {phone
         ? <Modal title="Comment" onClose={props.onClose} guard={dirty}>{fields(<ModalCancel className="btn" />)}</Modal>
-        : <EditorWindow {...props}>{fields(<button type="button" className="btn" onClick={props.onClose}>Cancel</button>)}</EditorWindow>}
+        : <EditorWindow {...props} guard={dirty}>{(cancel) => fields(<button type="button" className="btn" onClick={cancel}>Cancel</button>)}</EditorWindow>}
     </div>,
     document.body,
   );
 }
 
-function EditorWindow({ part, place, onClose, children }: EditorProps & { children: ReactNode }) {
+/** `guard`: there are typed words to lose, so Escape and Cancel ask first, as `Modal` does on a phone. */
+function EditorWindow({ part, place, onClose, guard, children }: EditorProps & { guard: boolean; children: (cancel: () => void) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  useLayer(onClose);
+  const [asking, setAsking] = useState(false);
+  const tryClose = () => (guard ? setAsking(true) : onClose());
+  useLayer(tryClose);
   useFocusTrap(box);
   useLayoutEffect(() => {
     const put = () => {
@@ -308,5 +324,15 @@ function EditorWindow({ part, place, onClose, children }: EditorProps & { childr
     window.addEventListener("resize", put);
     return () => window.removeEventListener("resize", put);
   }, []);
-  return <div ref={box} className="mc-editor" role="dialog" aria-label={`Comment on ${partLabel(part)}`} tabIndex={-1}>{children}</div>;
+  return (
+    <div ref={box} className="mc-editor" role="dialog" aria-label={`Comment on ${partLabel(part)}`} tabIndex={-1}>
+      {children(tryClose)}
+      {/* Inside the window: it stands above the layer the shared question has. */}
+      {asking && (
+        <ConfirmDialog title="Discard draft?" confirmLabel="Discard" onCancel={() => setAsking(false)} onConfirm={onClose}>
+          <p>What you typed here will be lost.</p>
+        </ConfirmDialog>
+      )}
+    </div>
+  );
 }

@@ -20,7 +20,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardWindow, WINDOW_MIN } from "../../hooks/useCardWindow";
 import { shipLeaveMs, snapLeaving, tokenMs } from "../ship/shipFx";
-import { collision, isTile } from "./dropTarget";
+import { collision, GHOST, isTile, onBoard, tileNear } from "./dropTarget";
 import { SteadyDrop } from "./steadyDrop";
 import { keepQuietTiles, quietTiles, type QuietTile } from "./quietTiles";
 
@@ -345,7 +345,7 @@ function useCalmRow(on: boolean, empty: boolean, count: number, loading: boolean
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsElsewhere = false, worksElsewhere = false, noMatch = false, lead, slug, quiet = false }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsElsewhere = false, worksElsewhere = false, noMatch = false, lead, slug, quiet = false, lit = false }: {
   /** The board shown: folded Done asks for its first cards once per board. */
   slug?: string;
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
@@ -363,6 +363,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   done?: DonePaging;
   /** Phones while filtering: the column's count before the filter, and Clear filters. */
   match?: { total: number; clear: () => void };
+  /** The dragged card would land here if it were let go now. */
+  lit?: boolean;
   /** The card being dragged: a windowed column keeps it drawn, and every tile shows its drop label. */
   dragId?: string | null;
   /** Need me only: a drop here brings the dragged card back from Tracking; what then ends ("The snooze ends"). */
@@ -381,9 +383,9 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   // Need me takes no drops but a tracked card's (it turns Tracking only off): it is a view of what waits on you, with no
   // status to give a card. It is still measured, so a
   // card let go over it stays put (Board onDragEnd) and its hidden cards are known to be out of sight (dropTarget.ts).
-  const { setNodeRef, isOver: over } = useDroppable({ id: `col:${id}`, data: { status: id, column: id } });
+  const { setNodeRef } = useDroppable({ id: `col:${id}`, data: { status: id, column: id } });
   const noDrop = id === "review" && !takesBack;
-  const isOver = over && !noDrop;
+  const isOver = lit && !noDrop;
   const all = [...tickets, ...queue];
   const needYou = id === "review" ? 0 : all.filter((t) => t.attention).length;
   // Done counts the cards it hasn't loaded yet too.
@@ -597,12 +599,12 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
  * A phone's small tile (Planning, Backlog, Done): its count, its name and how many cards wait for the user, as one button that opens its list under the row.
  * While a card is dragged it is the tile's drop spot (`mini:` id, so it doesn't clash with the open list's tile).
  */
-function MiniTile({ id, label, count, unknown, needYou, open, onPick, dragging }: {
-  id: Status; label: string; count: number; unknown: boolean; needYou: number; open: boolean; onPick: () => void; dragging: boolean;
+function MiniTile({ id, label, count, unknown, needYou, open, onPick, dragging, lit }: {
+  id: Status; label: string; count: number; unknown: boolean; needYou: number; open: boolean; onPick: () => void; dragging: boolean; lit: boolean;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `mini:${id}`, data: { status: id, column: id } });
+  const { setNodeRef } = useDroppable({ id: `mini:${id}`, data: { status: id, column: id } });
   return (
-    <button ref={setNodeRef} className={`bento-mini col-${id}${open ? " on" : ""}${isOver ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-pressed={open}
+    <button ref={setNodeRef} className={`bento-mini col-${id}${open ? " on" : ""}${lit ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-pressed={open}
       aria-label={`${label}${unknown ? "" : `, ${count}`}${needYou ? `, ${waitWords(needYou)}` : ""}`} onClick={onPick}>
       <span className="tile-count" data-ship-count={id === "done" || undefined} aria-hidden>{unknown ? "·" : count}</span>
       <span className="bento-mini-label" aria-hidden>{dragging ? `Move to ${label}` : label}</span>
@@ -647,10 +649,13 @@ const AUTO_SCROLL = { threshold: { x: 0, y: 0.15 }, acceleration: 12 };
 type DropAim = { tile: string | null; over: Over };
 const aimOf = (over: Over | null): DropAim | null =>
   over ? { over, tile: (over.data.current as { column?: string } | undefined)?.column ?? (isTile(over.id) ? String(over.id) : null) } : null;
-/** The tile on screen at a spot, seen through the card being dragged. */
+/** The drop spot of the tile that takes the drop, also when the drop is on one of its cards: that tile is lit. */
+const litBy = (aim: DropAim | null | undefined): string | null => (aim ? (isTile(aim.over.id) ? String(aim.over.id) : `col:${aim.tile}`) : null);
+/** The tile a drop at this spot on screen goes to, by the same rule as `collision`: under it or just beside it. */
 const tileAt = (p: { x: number; y: number }): string | null => {
-  const tile = document.elementsFromPoint?.(p.x, p.y).map((e) => e.closest(".board .column, .board .bento-mini")).find(Boolean);
-  return (tile && /\bcol-(\w+)/.exec(tile.className)?.[1]) ?? null;
+  if (!onBoard(p)) return null;
+  const tiles = [...document.querySelectorAll(".board .column, .board .bento-mini")].map((el) => ({ el, rect: el.getBoundingClientRect() }));
+  return /\bcol-(\w+)/.exec(tileNear(p, tiles)?.el.className ?? "")?.[1] ?? null;
 };
 /** A drop on Need me brings this card back: it is on Tracking only or snoozed and isn't there already. */
 const comesBack = (t: Ticket): boolean => (!!t.tracking?.on || !!t.snoozed) && t.status !== "done" && boardColumnOf(t) !== "review";
@@ -770,6 +775,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
 
   // The drop goes to the tile the user aimed at, not one the board scrolled under a still finger (steadyDrop.ts).
   const steady = useRef<SteadyDrop<DropAim> | null>(null);
+  const [lit, setLit] = useState<string | null>(null);
   const unwatch = useRef<(() => void) | null>(null);
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
@@ -785,16 +791,21 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     unwatch.current?.();
     unwatch.current = null;
     setDragId(null);
+    setLit(null);
   };
   useEffect(() => () => unwatch.current?.(), []);
   const onDragStart = (e: DragStartEvent) => {
     unwatch.current?.();
     const s = (steady.current = new SteadyDrop<DropAim>());
     const start = e.activatorEvent as Partial<PointerEvent>;
-    if (typeof start.clientX === "number" && typeof start.clientY === "number") s.move({ x: start.clientX, y: start.clientY });
+    setDragId(String(e.active.id));
+    // A keyboard drag has no pointer: a mouse that moves meanwhile says nothing about the drop.
+    if (typeof start.clientX !== "number" || typeof start.clientY !== "number") return;
+    s.move({ x: start.clientX, y: start.clientY });
     const move = (ev: PointerEvent) => {
       const at = { x: ev.clientX, y: ev.clientY };
       s.move(at, tileAt(at));
+      setLit(litBy(s.aim));
     };
     const scroll = () => s.scroll();
     window.addEventListener("pointermove", move, { passive: true });
@@ -803,7 +814,6 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
       window.removeEventListener("pointermove", move);
       document.removeEventListener("scroll", scroll, { capture: true });
     };
-    setDragId(String(e.active.id));
   };
   // Phones: once a card is picked up the finger moves the card, not the page. The browser would start to scroll at the
   // first move and end the drag. The listener is there before the touch starts (a phone ignores one added during it).
@@ -817,12 +827,17 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     el.addEventListener("touchmove", hold, { passive: false });
     return () => el.removeEventListener("touchmove", hold);
   }, [phone]);
-  const onDragOver = (e: DragOverEvent) => steady.current?.over(aimOf(e.over));
+  const onDragOver = (e: DragOverEvent) => {
+    steady.current?.over(aimOf(e.over));
+    setLit(litBy(steady.current?.aim));
+  };
 
   const onDragEnd = (e: DragEndEvent) => {
     endDrag();
     const { active } = e;
-    const over = steady.current ? steady.current.drop(aimOf(e.over))?.over : e.over;
+    // Let go on the top bar, a message or the bottom bar: nothing, also when the tile behind it was the last one aimed at.
+    const at = steady.current?.at;
+    const over = at && !onBoard(at) ? null : steady.current ? steady.current.drop(aimOf(e.over))?.over : e.over;
     steady.current = null;
     if (!over) return;
     const ticket = tickets.find((t) => t.id === active.id);
@@ -985,7 +1000,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     const c = BOARD_COLUMNS.find((x) => x.id === id)!;
     const here = (byColumn.get(id)?.length ?? 0) + (id === "in_progress" ? byColumn.get("ready")?.length ?? 0 : 0) + (id === "done" ? done?.more ?? 0 : 0);
     return (
-      <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} quiet={wasQuiet.some((q) => q === id)} ctx={ctx} phone={phone}
+      <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} lit={lit === `col:${c.id}`} quiet={wasQuiet.some((q) => q === id)} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && dragging && comesBack(dragging) ? (dragging.tracking?.on ? "Tracking only goes off" : "The snooze ends") : undefined} top={c.id === "backlog" ? backlogTop : undefined}
         waitsElsewhere={c.id === "review" && [...byColumn].some(([place, list]) => place !== "review" && list.some((t) => t.attention))}
         worksElsewhere={c.id === "in_progress" && !!byColumn.get("review")?.some((t) => t.running || !!t.familyWorking)}
@@ -1000,12 +1015,12 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     const n = list.length + (id === "done" ? done?.more ?? 0 : 0);
     return (
       <MiniTile key={id} id={id} label={c.label} count={n} unknown={loading || (!!filter?.incomplete && id === "done" && !n)}
-        needYou={list.filter((t) => t.attention).length} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} />
+        needYou={list.filter((t) => t.attention).length} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} lit={lit === `mini:${id}`} />
     );
   };
 
   const tracking = !loading && tracked.length > 0 && (
-    <TrackingRow tickets={tracked} open={trackRow.open} onToggle={trackRow.toggle} drop={dragging ? trackDrop(dragging) : null}>
+    <TrackingRow tickets={tracked} open={trackRow.open} onToggle={trackRow.toggle} drop={dragging ? trackDrop(dragging) : null} lit={lit === "col:tracking"}>
       {leadFirst(tracked, lead).map((t) => <SortableCard key={t.id} ticket={t} onOpen={onOpen} ctx={ctx} />)}
     </TrackingRow>
   );
@@ -1027,7 +1042,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
           <div className="bento-stack">{columnOf("done")}</div>
         </>}
       </main>
-      <DragOverlay>{dragging ? <Card ticket={dragging} dragging usual={usual} /> : null}</DragOverlay>
+      <DragOverlay className={GHOST}>{dragging ? <Card ticket={dragging} dragging usual={usual} /> : null}</DragOverlay>
     </DndContext>
   );
 }

@@ -279,3 +279,33 @@ test("where the list fills the tab no row looks open, and no folder is held open
   await act(async () => resize(900));
   expect(first()).toBe("b.pdf");
 });
+
+test("the row of an HTML file says how many comments wait, until they are gone", async () => {
+  const { changeComments } = await import("./commentStore");
+  const { mockKey } = await import("./mockParts");
+  const c = { id: "m_a", kind: "button", words: "Pay", near: "", selector: "#pay", key: "button|Pay|", note: "Green" };
+  const key = mockKey("red", "one", "outputs/sub/b.html");
+  await act(async () => changeComments(key, () => [c, { ...c, id: "m_b" }]));
+  await render();
+  await settle(lists[0], ["a.html", "sub/b.html", "amber.txt"].map((name) => ({ name, size: 6, updatedAt: "2026-01-01T00:00:00Z" })));
+  const row = (name: string) => document.querySelector(`.output-file[title^="${name}"]`)!.textContent!;
+  await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.tree-row[aria-expanded="false"]')].forEach((b) => b.click()); });
+  expect(row("sub/b.html")).toContain("2 comments not sent");
+  expect(row("a.html") + row("amber.txt")).not.toContain("not sent");
+  await act(async () => changeComments(key, (all) => all.slice(1)));
+  expect(row("sub/b.html")).toContain("1 comment not sent");
+  await act(async () => changeComments(key, () => []));
+  expect(row("sub/b.html")).not.toContain("not sent");
+});
+
+test("while commenting is on, the switch is the one filled button in the bar; Share is a plain one", async () => {
+  await render();
+  await settle(lists[0], [{ name: "a.html", size: 6, updatedAt: "2026-01-01T00:00:00Z" }]);
+  await settle(reads[0], "<p>Hi</p>");
+  const filled = () => [...document.querySelectorAll(".output-bar .btn.primary")].map((b) => b.textContent!.trim());
+  expect(filled()).toEqual(["Share"]);
+  await click(".mc-switch");
+  expect(filled()).toEqual(["Commenting"]);
+  await click(".mc-switch");
+  expect(filled()).toEqual(["Share"]);
+});

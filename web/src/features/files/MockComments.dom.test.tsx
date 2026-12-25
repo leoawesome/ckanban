@@ -24,12 +24,13 @@ const { CommentBar, CommentSwitch, useFileComments } = await import("./MockComme
 const { commentsInFrame } = await import("./mockFrame");
 const { CK, KINDS, mockKey } = await import("./mockParts");
 const { changeComments } = await import("./commentStore");
+const { Toaster, dismissToast } = await import("../../components/toast");
 
 const FILE = "/out/a.html", KEY = mockKey("red", "t_1", FILE);
 let sentToFrame: Record<string, any>[] = [];
 function View() {
   const c = useFileComments({ slug: "red", chatId: "t_1", file: FILE, html: "<p>Hi</p>" });
-  return createElement(Fragment, null, createElement(CommentSwitch, { c }), createElement("iframe", { ref: c.frame, sandbox: "allow-scripts", srcDoc: "<p>Hi</p>" }), createElement(CommentBar, { c }), c.editor);
+  return createElement(Fragment, null, createElement(CommentSwitch, { c }), createElement("iframe", { ref: c.frame, sandbox: "allow-scripts", srcDoc: "<p>Hi</p>" }), createElement(CommentBar, { c }), c.editor, createElement(Toaster));
 }
 let root: ReturnType<typeof createRoot>;
 const q = <T extends HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -59,6 +60,12 @@ async function open() {
   await say({ ck: CK, type: "ready" });
 }
 const close = () => { act(() => root.unmount()); document.body.replaceChildren(); };
+/** Undo in the message that says it, and the other messages gone. */
+const toasts = () => [...document.querySelectorAll<HTMLElement>(".toast:not(.leaving)")];
+const clearToasts = () => act(async () => { for (const t of toasts()) dismissToast(Number(t.dataset.id)); });
+const undo = (at = -1) => click(toasts().at(at)!.querySelector(".toast-action"));
+const remove = (n: number) => click(q(`[aria-label='Delete comment ${n}']`));
+const escape = () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
 beforeEach(async () => {
   small = false;
   changeComments(KEY, () => []);
@@ -66,7 +73,7 @@ beforeEach(async () => {
   answer = () => Response.json({});
   await open();
 });
-afterEach(close);
+afterEach(async () => { await clearToasts(); close(); });
 
 test("three comments go out as one message to the ticket's chat, and only then leave", async () => {
   await click(button("Comment"));
@@ -207,6 +214,7 @@ test("only this frame counts, unfinished words survive a tap on another part, an
   expect(q(".mc-part")!.textContent).toBe("Button: Pay");
   expect(q<HTMLTextAreaElement>(".mc-note")!.value).toBe("Half a tho");
   await click(button("Cancel"));
+  await click(button("Discard"));
   expect(cards()).toEqual([]);
   await say({ ck: CK, type: "done" });
   expect(button("Comment")).not.toBeNull();
@@ -221,6 +229,84 @@ test("on a phone the editor is a sheet that asks before it drops words", async (
   await type("Green");
   await click(button("Cancel"));
   expect(q("[role=alertdialog] h3")!.textContent).toBe("Discard draft?");
+});
+
+const asks = () => q("[role=alertdialog] h3")?.textContent ?? null;
+test("on a computer Escape and Cancel ask before they drop words, and Escape goes back to them", async () => {
+  await pick("Pay");
+  await escape();
+  expect([q(".mc-editor"), asks()]).toEqual([null, null]); // nothing typed: closed at once
+  await pick("Pay");
+  await type("Green");
+  await escape();
+  expect(asks()).toBe("Discard draft?");
+  await escape();
+  expect(asks()).toBeNull();
+  expect(q<HTMLTextAreaElement>(".mc-note")!.value).toBe("Green");
+  await click(button("Cancel"));
+  expect(asks()).toBe("Discard draft?");
+  await click(button("Discard"));
+  expect([q(".mc-editor"), asks(), cards().length]).toEqual([null, null, 0]);
+  // Save and Delete never ask; a comment opened and left as it was doesn't either.
+  await add("Pay", "Green");
+  const open = () => say({ ck: CK, type: "open", id: sentToFrame.at(-1)!.list[0].id, rect });
+  await open();
+  await click(button("Cancel"));
+  expect([q(".mc-editor"), asks()]).toEqual([null, null]);
+  await open();
+  await type("Red");
+  await click(button("Delete"));
+  expect([q(".mc-editor"), asks(), cards().length]).toEqual([null, null, 0]);
+});
+
+test("a deleted comment comes back at its place with Undo, whatever else was deleted meanwhile", async () => {
+  for (const x of ["A", "B", "C", "D"]) await add(x, x.toLowerCase());
+  const all = cards();
+  await remove(2);
+  expect(toasts().map((t) => t.querySelector(".toast-text")!.textContent)).toEqual(["Comment deleted"]);
+  await undo();
+  expect(cards()).toEqual(all);
+  await clearToasts();
+  // Two beside each other, brought back in both orders: each has its own message.
+  for (const order of [[0, -1], [-1, -1]]) {
+    await remove(2);
+    await remove(2);
+    expect(cards()).toHaveLength(2);
+    expect(toasts()).toHaveLength(2);
+    for (const at of order) await undo(at);
+    expect(cards()).toEqual(all);
+    await clearToasts();
+  }
+  // Delete in the editor says it too, and words typed there but not saved are not what comes back.
+  await say({ ck: CK, type: "open", id: sentToFrame.at(-1)!.list[0].id, rect });
+  await type("half");
+  await click(button("Delete"));
+  await undo();
+  expect(cards()).toEqual(all);
+});
+
+test("Undo after the other comments were sent adds it as a new unsent one", async () => {
+  await add("Pay", "Green");
+  await add("Title", "Shorter");
+  await remove(1);
+  await click(button("Send 1 comment"));
+  await add("Card", "Bigger");
+  await undo(0);
+  expect(cards()).toEqual(["1. BiggerButton: Card", "2. GreenButton: Pay"]);
+  expect(posts).toHaveLength(1);
+});
+
+test("Undo with no room left keeps the comment's Undo until there is", async () => {
+  await add("Pay", "Green");
+  const [one] = JSON.parse(localStorage.getItem(KEY)!).v;
+  await remove(1);
+  await act(async () => changeComments(KEY, () => Array.from({ length: 50 }, (_, i) => ({ ...one, id: `m_x${i}` }))));
+  await undo();
+  expect(cards()).toHaveLength(50);
+  await remove(50);
+  await undo(0);
+  expect(cards()).toHaveLength(50);
+  expect(localStorage.getItem(KEY)).toContain(one.id);
 });
 
 test("the picking script: a tap picks instead of using the page, says what the part is, and finds it again", async () => {

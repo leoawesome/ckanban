@@ -28,7 +28,7 @@ While a board loads, Need me and In progress show grey cards, or their low row i
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
-Dragging keeps the drop on the tile the user aimed at (`steadyDrop.ts`): a tile the board scrolled under a still finger doesn't take it until the finger moves (the tile it last moved onto always does), and on phones edge scrolling pauses while the finger is on the small tiles. A list's cards that are scrolled out of sight never take a drop meant for the tile the user sees there (`dropTarget.ts`).
+Dragging keeps the drop on the tile the user aimed at (`steadyDrop.ts`): a tile the board scrolled under a still finger doesn't take it until the finger moves (the tile it last moved onto always does), and on phones edge scrolling pauses while the finger is on the small tiles. Nothing lit, nothing happens: a card let go more than 12px outside every tile, or on something that lies over the board (top bar, message, bottom bar), goes back; keyboard drags take the nearest card (`dropTarget.ts`). A list's cards that are scrolled out of sight never take a drop meant for the tile the user sees there (`dropTarget.ts`).
 
 On phones, tapping a small tile scrolls the row of tiles to the top, so the list that opens under it starts in view (`Board.tsx`, `opening`).
 

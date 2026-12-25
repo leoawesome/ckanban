@@ -168,6 +168,8 @@ const named = (kind: string, p: MockPart) => `${kind}${p.words ? ` ${code(p.word
 export const partLine = (c: MockPart) => `${named(`${c.kind[0].toUpperCase()}${c.kind.slice(1)}`, c)}${c.selector ? `, selector ${code(c.selector)}` : ""}`;
 
 export const count = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
+/** "2 comments not sent": in Outputs, on the row of a file or web page. */
+export const unsentLabel = (n: number) => `${count(n)} not sent`;
 export const sendLabel = (n: number) => (n ? `Send ${count(n)}` : "Send");
 export const sentLabel = (n: number) => `${count(n)} sent to the chat`;
 

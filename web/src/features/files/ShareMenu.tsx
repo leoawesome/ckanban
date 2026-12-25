@@ -18,7 +18,7 @@ const MENU_WIDTH = 340;
  * file list's scroll box doesn't clip it,
  * and portalled to the body so a transformed drawer doesn't offset it.
  */
-export function ShareMenu({ slug, ticket, name, text, variant }: {
+export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: {
   slug: string;
   ticket: Ticket;
   /** Path relative to the outputs folder. */
@@ -26,6 +26,8 @@ export function ShareMenu({ slug, ticket, name, text, variant }: {
   /** The file's text when the preview already loaded it. */
   text?: string | null;
   variant: "button" | "dots";
+  /** Another button beside it is the filled one now ("Commenting"). */
+  plain?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
@@ -88,7 +90,7 @@ export function ShareMenu({ slug, ticket, name, text, variant }: {
   return (
     <div className={`share-wrap ${variant}`} ref={root} onClick={(e) => e.stopPropagation()}>
       {variant === "button" ? (
-        <button ref={button} className="btn primary small share-btn" aria-haspopup="menu" aria-expanded={open}
+        <button ref={button} className={`btn${plain ? "" : " primary"} small share-btn`} aria-haspopup="menu" aria-expanded={open}
           onClick={() => (open ? close() : setOpen(true))}>
           Share <ChevronDownIcon size={12} />
         </button>

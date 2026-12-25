@@ -8,8 +8,9 @@ export const STILL_PX = 10;
 /**
  * Keeps a drag's target on the tile the user aimed at. While a card is dragged the board can scroll under a still
  * finger (edge auto-scroll), sliding another tile under it: that tile must not take the drop (a Done drop became a
- * queued run). A change of tile counts only once the finger itself moves; cards inside one tile follow the scroll, and
- * keyboard drags (no pointer) are left alone.
+ * queued run). A change of tile counts only once the finger itself moves, also a move onto nothing (the top bar, empty
+ * space): then the drop goes nowhere. Cards inside one tile follow the scroll, and keyboard drags (no pointer) are left
+ * alone.
  */
 export class SteadyDrop<A extends Aim = Aim> {
   /** The target the drop goes to. */
@@ -19,11 +20,14 @@ export class SteadyDrop<A extends Aim = Aim> {
   private pointer: Spot | null = null;
   /** Where the finger was when the board first scrolled under it; null once it moved on. */
   private scrolledAt: Spot | null = null;
-  /** The tile under the finger when it last moved: it takes the drop even when the board scrolls before `over` tells. */
-  private movedOnto: string | null = null;
+  /**
+   * The tile under the finger when it last moved (null: on nothing, undefined: not known): it takes the drop even when
+   * the board scrolls before `over` tells.
+   */
+  private movedOnto: string | null | undefined;
 
-  /** The finger moved to `p`, onto `tile` (null: none, or not known). */
-  move(p: Spot, tile: string | null = null) {
+  /** The finger moved to `p`, onto `tile` (null: on nothing; left out: not known). */
+  move(p: Spot, tile?: string | null) {
     this.pointer = p;
     const moved = !this.scrolledAt || Math.hypot(p.x - this.scrolledAt.x, p.y - this.scrolledAt.y) >= STILL_PX;
     if (moved) this.movedOnto = tile;
@@ -39,13 +43,21 @@ export class SteadyDrop<A extends Aim = Aim> {
     return this.pointer;
   }
 
+  /** Where the drop would go now. */
+  get aim(): A | null {
+    return this.held;
+  }
+
   scroll() {
     if (this.pointer) this.scrolledAt ??= this.pointer;
   }
 
   over(aim: A | null) {
     this.current = aim;
-    const slid = this.scrolledAt && this.held && (aim?.tile ?? null) !== this.held.tile && !(aim?.tile && aim.tile === this.movedOnto);
+    const tile = aim?.tile ?? null;
+    // Held by a tile, or by nothing the finger itself moved onto.
+    const holds = this.held || this.movedOnto === null;
+    const slid = this.scrolledAt && holds && tile !== (this.held?.tile ?? null) && tile !== this.movedOnto;
     if (!slid) this.held = aim;
   }
 

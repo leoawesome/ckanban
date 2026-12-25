@@ -186,7 +186,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
             {copied ? <><CheckIcon size={12} /> Copied</> : <><CopyIcon size={12} /> Copy</>}
           </button>
         )}
-        {ticket && shared && !look && <ShareMenu slug={slug} ticket={ticket} name={shared} variant="button" text={text} />}
+        {ticket && shared && !look && <ShareMenu slug={slug} ticket={ticket} name={shared} variant="button" plain={comments.on} text={text} />}
       </div>
       <div ref={body} className="output-body" tabIndex={kind === "html" || kind === "pdf" ? -1 : 0}>
         {error ? <div className="banner error inline" role="alert">Couldn't open this file: {error}</div>

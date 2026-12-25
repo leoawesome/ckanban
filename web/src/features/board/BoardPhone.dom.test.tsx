@@ -133,3 +133,50 @@ test("the Planning tile says in words how many cards wait for you, and nothing w
   draw(true, true);
   expect(tile("planning").querySelector(".tile-waits")!.textContent).toBe("2 wait for you");
 });
+
+test("the tile that takes the drop is lit, also over one of its cards; nothing lit, nothing happens", async () => {
+  const moves: unknown[][] = [];
+  flushSync(() => root.render(createElement(Board, {
+    slug: `b${board}`, tickets: [...cards("in_progress", 1), ...cards("backlog", 2)], collapsed: new Set<Status>(), temporary: null, setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {},
+    onMove: (...m: unknown[]) => { moves.push(m); },
+  })));
+  // dnd-kit swallows clicks for a moment after a drag (the test above): tap until the list is open.
+  await until(() => document.querySelector(".column.col-backlog") || void tap("backlog"));
+  // The page as laid out: the top bar covers the first 56px, In Progress (with its card) reaches up behind it, Backlog's list is far below.
+  const at = (el: Element): [number, number] =>
+    el.closest(".col-in_progress") ? (el.matches(".sortable-card") ? [20, 180] : [0, 200]) : el.closest(".column.col-backlog") ? (el.matches(".sortable-card") ? [450, 500] : [400, 600]) : [2000, 2010];
+  const measure = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) { const [t, b] = at(this); return new DOMRect(0, t, 390, b - t); };
+  const seen = document.elementsFromPoint;
+  document.elementsFromPoint = (_x: number, y: number) => (y < 56 ? [document.body] : [document.querySelector(".board")!]);
+  const send = (type: string, y: number, el: EventTarget = document) => flushSync(() => { el.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, clientX: 100, clientY: y })); });
+  const lit = () => [...document.querySelectorAll(".board .over")].map((e) => /col-\w+/.exec(e.className)![0]);
+  const pick = async () => {
+    send("pointerdown", 470, document.querySelector(".column.col-backlog .sortable-card")!);
+    await until(() => document.querySelector(".board.dragging"));
+  };
+  const letGo = async (y: number) => { send("pointerup", y); await until(() => !document.querySelector(".board.dragging")); };
+  try {
+    await pick();
+    send("pointermove", 100);
+    await until(() => lit().length === 1 && lit()[0] === "col-in_progress");
+    // On up to the top bar: In Progress lies behind it, and lets go.
+    send("pointermove", 30);
+    await until(() => lit().length === 0);
+    await letGo(30);
+    expect(moves).toEqual([]);
+    await pick();
+    send("pointermove", 300);
+    await until(() => lit().length === 0);
+    await letGo(300);
+    expect(moves).toEqual([]);
+    await pick();
+    send("pointermove", 100);
+    await until(() => lit().length === 1 && lit()[0] === "col-in_progress");
+    await letGo(100);
+    expect(moves.map((m) => m.slice(0, 2))).toEqual([["backlog0", "ready"]]);
+  } finally {
+    Element.prototype.getBoundingClientRect = measure;
+    document.elementsFromPoint = seen;
+  }
+});

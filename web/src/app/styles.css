@@ -1416,6 +1416,9 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .output-file { align-items: center; padding-top: var(--sp-2h); padding-bottom: var(--sp-2h); }
 .output-name { flex: 1; font-family: var(--mono); font-size: var(--fs-xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .output-file.selected .output-name { font-weight: 600; }
+/* The name with "2 comments not sent" under it. */
+.output-two { flex: 1; min-width: 0; display: grid; gap: var(--sp-1); }
+.output-two > .small { overflow: hidden; text-overflow: ellipsis; }
 .output-age { flex: none; margin-left: auto; padding-left: var(--sp-3); font-size: var(--fs-2xs); white-space: nowrap; }
 .output-group-head { padding: var(--sp-3) var(--sp-3) var(--sp-2); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
 .output-featured { padding-bottom: var(--sp-1); }
@@ -1429,6 +1432,11 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .output-bar { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-2h) var(--sp-3) var(--sp-2h) var(--sp-5); border-bottom: 1px solid var(--border); flex: none; }
 .output-bar-name { flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--fs-xs); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .output-bar > .link-btn { margin-top: 0; flex: none; }
+/* A page's bar has Comment beside the others: one height for all of them. */
+.output-view.html .output-bar > :is(.btn, .link-btn, .icon-btn, .output-back), .output-view.html .output-bar .share-btn { min-height: 32px; margin-top: 0; }
+@media (max-width: 720px), (pointer: coarse) {
+  .output-view.html .output-bar > :is(.btn, .link-btn, .icon-btn, .output-back), .output-view.html .output-bar .share-btn { min-height: var(--tap); }
+}
 .output-body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-5) var(--sp-5); }
 .output-row { position: relative; }
 .output-row .share-wrap { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
@@ -9825,17 +9833,18 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 .need-trace-title { color: var(--text); font-weight: 600; }
 @keyframes trace-out { 0%, 70% { opacity: 1; } to { opacity: 0; } }
-/* While a card is dragged: every tile shows a big label of what a drop there does; Need me says it takes none. */
+/* While a card is dragged: every tile shows a big label of what a drop there does; Need me says it takes none. The label
+   covers the cards under it fully, so no old text shines through. */
 .tile-drop {
   position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: var(--sp-2);
-  border-radius: inherit; border: 2px dashed var(--tile-c); background: color-mix(in srgb, var(--surface) 93%, transparent);
+  border-radius: inherit; border: 2px dashed var(--tile-c); background: var(--surface);
   text-align: center; padding: var(--sp-7) var(--sp-4) var(--sp-4); pointer-events: none; color: var(--text);
 }
 .tile-drop-label { position: sticky; top: var(--sp-5); display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
 .tile-drop b { font-size: var(--fs-lg); }
 .tile-drop span { font-size: var(--fs-sm); color: var(--muted); }
 .column.over .tile-drop { background: color-mix(in srgb, var(--tile-c) 16%, var(--surface)); border-style: solid; }
-.tile-drop.no-drop { border-color: var(--border-strong); background: color-mix(in srgb, var(--surface-2) 88%, transparent); }
+.tile-drop.no-drop { border-color: var(--border-strong); background: var(--surface-2); }
 .board.bento.dragging .column:not(.need-clear, .col-tracking) { min-height: 120px; }
 /* Need me with nothing waiting: one calm row on a plain tile (no amber, no count). It keeps its height while dragging, so
    the tiles under it don't move under the finger; its drop label fits the row. */

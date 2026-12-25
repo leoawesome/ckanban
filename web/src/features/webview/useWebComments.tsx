@@ -3,9 +3,9 @@ import { api, NotStarted } from "../../lib/api";
 import { browserStore, forget } from "../../lib/drafts";
 import { toast } from "../../components/toast";
 import { changeComments, sendComments, useComments, useSending } from "../files/commentStore";
-import { CommentEditor } from "../files/MockComments";
-import { count, MAX_COMMENTS, newMarkId, sentLabel, type MockPart, type PartRect } from "../files/mockParts";
-import { dropUnused, keepPicture, picturesKey, uploadPictures, type Shot } from "./pictures";
+import { CommentEditor, deleteWithUndo } from "../files/MockComments";
+import { MAX_COMMENTS, newMarkId, sentLabel, type MockPart, type PartRect } from "../files/mockParts";
+import { dropUnused, keepPicture, picturesKey, readPicture, uploadPictures, type Shot } from "./pictures";
 import { viewId, viewsOf, webComments, webKey, webMessage, type NumberedWeb, type WebComment } from "./webMessage";
 import type { WebSession } from "./webSession";
 import type { FromBoard, PictureHead, WebPage } from "./webTalk";
@@ -166,7 +166,14 @@ export function useWebComments({ slug, chatId, session, page, canvas, width, onS
 
   const moved = useCallback(() => { setRects(new Map()); setLook(null); }, []);
 
-  const remove = (id: string) => { if (!sending) change((all) => all.filter((c) => c.id !== id)); };
+  const remove = (id: string) => {
+    const c = list.find((x) => x.id === id);
+    if (!c || sending) return;
+    // Its picture goes when no other comment needs it. Undo has it as long as its message stands.
+    const picture = readPicture(key, c.view);
+    deleteWithUndo(key, id, () => { void picture.then((shot) => { if (shot) void keepPicture(key, c.view, shot); }); });
+    void dropUnused();
+  };
   const close = () => { typed.current = false; setEditing(null); };
   const busy = () => {
     if (typed.current) document.querySelector<HTMLElement>(".mc-note")?.focus();
@@ -233,6 +240,3 @@ export function useWebComments({ slug, chatId, session, page, canvas, width, onS
     ask, leave: () => { if (next.current?.why === "look") next.current = null; setLook(null); }, moved, edit, remove, send, editor, onSharp, onPart, onParts,
   };
 }
-
-/** "2 comments not sent": a page's line in Outputs. */
-export const unsentLabel = (n: number) => `${count(n)} not sent`;
