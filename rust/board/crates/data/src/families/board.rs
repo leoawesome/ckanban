@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use super::plan::{children, family_sig, finished_line, kid_waits_on_user, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
+use super::plan::{children, family_sig, finished_line, kid_waits_on_user, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, resumed_line, seen_after_stuck, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
 use super::rules::{MAX_LEVEL, Moved, groups_of, is_feature, link_problem, next_round_title, subtree_ids, would_loop, without_plan_link};
 use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
@@ -828,6 +828,9 @@ impl Families {
                 self.patch(slug, &k.id, one("mode", "auto".into()))?;
             }
         }
+        // Looked up before the board's lock is taken: the plan's next step needs them (`resumed_line`).
+        let working: HashSet<String> = kids.iter().filter(|k| self.is_running(slug, &k.id)).map(|k| k.id.clone()).collect();
+        let waits: HashMap<String, String> = kids.iter().filter_map(|k| Some((k.id.clone(), self.user_wait(k)?))).collect();
         // Worked out from the plan in the file now: only the plan's own fields change.
         let mut resuming = false;
         let out = self
@@ -838,13 +841,21 @@ impl Families {
                     Some(mut p) => {
                         let finishing = p.get("awaiting").and_then(Value::as_str) == Some("final") || p.get("state").and_then(Value::as_str) == Some("finishing");
                         let stuck = p.get("state").and_then(Value::as_str) == Some("stuck");
+                        let reason = or_empty(p.get("reason"));
                         p.insert("state".into(), if finishing { "finishing" } else { "running" }.into());
                         p.insert("reason".into(), Value::Null);
                         p.remove("ticketOnly");
                         if stuck {
                             p.insert("wakeups".into(), 0.into());
                             p.insert("awaiting".into(), Value::Null);
-                            p.insert("seen".into(), json!({}));
+                            // Else a plan stuck on wakes without progress is stuck again before its next wake.
+                            p.insert("noProgress".into(), json!(0));
+                            p.insert("progressSig".into(), Value::Null);
+                            p.insert("seen".into(), Value::Object(seen_after_stuck(&p, &kids)));
+                            let step = plan_step(&p, &kids, &|id| working.contains(id), &|t| waits.get(&t.id).cloned(), &|_| String::new(), &|_| None);
+                            if let Some(line) = resumed_line(&p, &reason, t.main, &kids, &step) {
+                                p.insert("inbox".into(), json!([line]));
+                            }
                         }
                         Value::Object(p)
                     }

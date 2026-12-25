@@ -15,10 +15,10 @@ export function sourceText({ source: s, date }: Pick<MemoryLine, "source" | "dat
   return date ? `${from}, ${shortDate(date)}` : from;
 }
 
-export function openedText(n: number, first = false): string {
-  const t = n === 0 ? "not opened yet" : n === 1 ? "opened once" : `opened ${n} times`;
-  return first ? t[0].toUpperCase() + t.slice(1) : t;
-}
+/** On a rule marked `withUser`: tasks that work alone and meeting seats don't get it. */
+export const WITH_YOU = "only when you’re there";
+
+export const openedText = (n: number): string => (n === 0 ? "not opened yet" : n === 1 ? "opened once" : `opened ${n} times`);
 
 /** Whether one of `texts` has what was typed. */
 export const inMemory = (find: string, ...texts: string[]): boolean => !find || texts.some((t) => t.toLowerCase().includes(find.toLowerCase()));
@@ -34,6 +34,10 @@ export function byTopic(facts: MemoryFact[]): [string, MemoryFact[]][] {
   return [...out.values()];
 }
 
+/** An edit listed with the same words before and after: only who gets the rule or its boards changed, or a fact's words
+ *  under the same title. The board doesn't record which, so the list doesn't claim new words. */
+export const sameWords = (c: MemoryChange): boolean => c.kind === "edited" && c.old.length === 1 && c.old[0] === c.text;
+
 /** What a change did, as one line. */
 export function changeText(c: MemoryChange): string {
   const q = `“${c.text}”`;
@@ -48,7 +52,7 @@ export function changeText(c: MemoryChange): string {
     case "renamed": return `Gave a fact the title ${q}`;
     case "moved": return `Made ${(c.moved ?? []).length === 1 ? "the oldest rule a fact" : "the oldest rules facts"}`;
     case "clash": return "These two rules don’t agree. Change or forget one of them.";
-    default: return `Changed to ${q}`;
+    default: return sameWords(c) ? `Changed ${q}` : `Changed to ${q}`;
   }
 }
 

@@ -10,8 +10,8 @@ The Team page has three tabs (saved in `ckanban.team.view`):
 A teammate on Claude has an Accounts row under "How it works": it opens Defaults for all boards at the Claude card with the accounts open, and Back returns to the teammate (`accounts` in `TeamRequest`).
 
 The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, then two columns (one on phones):
-- **Rules**: always in the prompt, This board then All boards. A row opens to Edit, Open the ticket and Forget with Undo.
-- **Facts**: by topic, only titles in the prompt, with how often each was opened. The last group is Claude's own memory of the project, to read only.
+- **Rules**: in the prompt in full, This board then All boards. One marked `withUser` ends its small line with "only when you’re there" (tasks that work alone and meetings don't get it); Edit can take that mark off, not put it on. A row opens to Edit, Open the ticket and Forget with Undo.
+- **Facts**: by topic, only titles in the prompt, with how often each was opened. The last group is Claude's own memory of the project, to read only and with no count (Claude opens those files itself).
 - **Clean-up and changes** (`CleanUp.tsx`): Clean up now, and every change with Undo and Redo, 20 at a time. Opening it clears the count on Memory.
 
 `LineSheet.tsx` is the dialog for Add and Edit; `memoryText.ts` has the words (where a line came from, what a change did), tested in `memoryText.test.ts`.

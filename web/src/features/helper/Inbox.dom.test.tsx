@@ -8,6 +8,7 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { InboxList } = await import("./Inbox");
 import type { InboxItem } from "../../lib/api";
+import { settled, until } from "../../lib/pageWait";
 
 test("a Need me row's ⋯ offers Tracking only below the Snooze items, and it clears the row", async () => {
   const tracked: string[] = [];
@@ -49,6 +50,47 @@ test("the Inbox shows the notice about alerts only when the board says so", () =
     expect(text(true)).toStartWith("@claude tells you when something needs you. Urgent things come at once, the rest in a summary.");
   } finally {
     act(() => root.unmount());
+    host.remove();
+  }
+});
+
+test("held d and s clear one row, and one press on the Older row snoozes it once; the arrows repeat", async () => {
+  const did: string[] = [];
+  const old = "2026-01-01T08:00:00.000Z";
+  const item = (id: string, since = new Date().toISOString()) => ({ profile: "p", profileName: "P", id, title: id, status: "review", attention: { kind: "review", label: "Ready for review", since } }) as unknown as InboxItem;
+  let items = [item("t_1"), item("t_2"), item("t_3"), item("t_4"), item("t_5", old), item("t_6", old)];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const gone = (word: string) => (i: InboxItem) => { did.push(`${word} ${i.id}`); items = items.filter((x) => x.id !== i.id); draw(); };
+  const draw = () => root.render(createElement(InboxList, {
+    inboxState: "ready", retryInbox: () => {}, items, onPick: () => {}, onMarkDone: gone("done"), onSnooze: gone("snooze"), onSnoozeAll: (all: InboxItem[]) => did.push(`all ${all.length}`),
+  } as any));
+  const key = (k: string, repeat = false) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, repeat, bubbles: true, cancelable: true }));
+  const hold = async (k: string) => {
+    key(k);
+    // Long enough for the row to go and the pause after it to end (useSafeClear).
+    for (let i = 0; i < 12; i++) { await Bun.sleep(100); key(k, true); }
+    await settled(500);
+  };
+  // As in the app: what a cleared row changes is drawn at once, not at the end of an act().
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    draw();
+    (await until(() => host.querySelector<HTMLButtonElement>("[data-entry]"))).focus();
+    await hold("d");
+    expect(did).toHaveLength(1);
+    await hold("s");
+    expect(did.map((d) => d.split(" ")[0])).toEqual(["done", "snooze"]);
+    const before = document.activeElement;
+    key("ArrowDown", true);
+    expect(document.activeElement === before).toBe(false);
+    host.querySelector<HTMLButtonElement>("[data-older]")!.focus();
+    await hold("s");
+    expect(did.slice(2)).toEqual(["all 2"]);
+  } finally {
+    root.unmount();
+    env.IS_REACT_ACT_ENVIRONMENT = true;
     host.remove();
   }
 });

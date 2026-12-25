@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use ckanban_core::jsnum::{js_string, num};
+use ckanban_core::jsnum::js_string;
 use serde_json::{Map, Value, json};
 
 use super::attention::{StepWait, step_name, step_wait};
@@ -42,9 +42,9 @@ fn line(text: String, tone: &str, until: Option<Value>) -> Value {
     Value::Object(m)
 }
 
-/// `Board.familyCard`: None unless `id` is a main ticket. cost: what the family spent so far (its main ticket and
-/// everything below it), already rounded to cents.
-pub fn family_card(list: &BoardList, id: &str, running: &dyn Fn(&str) -> bool, cost: f64) -> Option<Value> {
+/// `Board.familyCard`: None unless `id` is a main ticket. Without what the family spent: no screen
+/// shows it, and adding it up reads every task's run log.
+pub fn family_card(list: &BoardList, id: &str, running: &dyn Fn(&str) -> bool) -> Option<Value> {
     let main = list.get(id)?;
     if !main.main {
         return None;
@@ -152,7 +152,6 @@ pub fn family_card(list: &BoardList, id: &str, running: &dyn Fn(&str) -> bool, c
     m.insert("tasksDone".into(), tasks_done.into());
     m.insert("running".into(), names(&|t| t.tool).into());
     m.insert("working".into(), names(&|_| true).into());
-    m.insert("costUsd".into(), num(cost));
     m.insert("line".into(), out_line.unwrap_or(Value::Null));
     m.insert("waiting".into(), waiting.map(StepWait::to_json).unwrap_or(Value::Null));
     if !finish.is_null() {
@@ -213,14 +212,14 @@ mod tests {
             json!({"id": "a", "title": "checkout", "kind": "test", "status": "done", "tool": true, "parentId": "m", "createdAt": "2"}),
             json!({"id": "b", "title": "Build it", "kind": "build", "status": "ready", "tool": true, "parentId": "m", "createdAt": "3", "updatedAt": "9"}),
         ]);
-        let c = family_card(&l, "m", &|_| false, 1.5).unwrap();
+        let c = family_card(&l, "m", &|_| false).unwrap();
         assert_eq!(c["tools"], 2);
         assert_eq!(c["tasks"], 2);
         assert_eq!(c["tasksDone"], 1);
         assert_eq!(c["working"], json!(["Build it"]));
         assert_eq!(c["line"], json!({"text": "Build it", "tone": "work"}));
-        assert_eq!(c["costUsd"], json!(1.5));
-        assert!(family_card(&l, "a", &|_| false, 0.0).is_none());
+        assert!(c.get("costUsd").is_none());
+        assert!(family_card(&l, "a", &|_| false).is_none());
         assert_eq!(family_working(&l, "m", &|_| false), 1);
         assert_eq!(steps_running(&l, "m", &|x| x == "b"), 1);
     }
@@ -234,7 +233,7 @@ mod tests {
             json!({"id": "b", "title": "B", "kind": "build", "status": "in_progress", "tool": true, "parentId": "m", "createdAt": "3", "finishTime": time}),
             json!({"id": "c", "title": "C", "kind": "fix", "status": "in_progress", "tool": true, "parentId": "m", "createdAt": "4", "finishTime": {"kind": "fix", "from": "1"}}),
         ]);
-        let of = |on: &[&str]| family_card(&l, "m", &|x| on.contains(&x), 0.0).unwrap().get("finish").cloned().unwrap_or(Value::Null);
+        let of = |on: &[&str]| family_card(&l, "m", &|x| on.contains(&x)).unwrap().get("finish").cloned().unwrap_or(Value::Null);
         assert_eq!(of(&["a"]), json!([{"id": "a", "from": "1", "by": "2", "late": "3", "guess": "4"}]));
         assert_eq!(of(&["a", "b"]).as_array().unwrap().len(), 2);
         // Nothing runs, or one that runs has too few past runs: no time.
@@ -246,7 +245,7 @@ mod tests {
     fn a_main_card_has_the_time_all_its_tasks_are_done() {
         let of = |f: Value| {
             let l = board(vec![json!({"id": "m", "title": "Main", "status": "review", "main": true, "createdAt": "1", "featureTime": f})]);
-            family_card(&l, "m", &|_| false, 0.0).unwrap().get("finishAll").cloned()
+            family_card(&l, "m", &|_| false).unwrap().get("finishAll").cloned()
         };
         assert_eq!(of(json!({"from": "1", "tasks": 2, "by": "2", "late": "3", "guess": "4"})), Some(json!({"from": "1", "by": "2", "late": "3", "guess": "4"})));
         // Too few past features: only its start is known.

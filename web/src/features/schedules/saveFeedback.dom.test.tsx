@@ -177,3 +177,22 @@ test("Save this version closes and confirms too", () => open("loops", async t =>
   expect(document.querySelector(".modal")).toBeNull();
   expect(t.toasts()).toEqual(['Saved "Mail watcher"']);
 }, { state: "script_changed", problems: ["The script changed"] }));
+
+for (const kind of ["schedules", "loops"] as const) {
+  const put = kind === "schedules" ? "Put each run in" : "Put each new ticket in";
+  const select = () => document.querySelector<HTMLSelectElement>("select.feature-picker")!;
+  const options = () => [...select().options].map(o => o.text);
+
+  test(`${HEAD[kind]}: a finished feature the page didn't load is named, and stays in the list`, () => open(kind, async t => {
+    await t.click("Edit");
+    expect(select().selectedOptions[0].text).toBe(`${put}: Winter sale`);
+    await act(async () => { select().value = ""; select().dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(options()).toEqual(["Its own card", `${put}: Winter sale`]);
+    expect(select().value).toBe("");
+  }, { partOf: "t_old", partOfTitle: "Winter sale" }));
+
+  test(`${HEAD[kind]}: a deleted feature is still called gone`, () => open(kind, async t => {
+    await t.click("Edit");
+    expect(select().selectedOptions[0].text).toBe(`${put}: a ticket that no longer exists`);
+  }, { partOf: "t_old", partOfTitle: null }));
+}

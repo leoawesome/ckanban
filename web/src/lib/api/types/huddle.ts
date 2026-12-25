@@ -639,13 +639,13 @@ interface MemoryBase {
   changeId?: string | null;
   moved?: string[];
 }
-/** How to work: always in the prompt in full. */
+/** How to work: in the prompt in full; with `withUser` only in runs the user talks to. */
 export interface MemoryRule extends MemoryBase { kind: "rule"; withUser?: boolean }
 /** Something true about the project: only its title is in the prompt. */
 export interface MemoryFact extends MemoryBase { kind: "fact"; topic: string; title: string; opened: number }
 /** One line of the shared memory (contracts/api.md "Memory"). */
 export type MemoryLine = MemoryRule | MemoryFact;
-/** A file of Claude's own memory of the project, to read only. */
+/** A file of Claude's own memory of the project, to read only. `opened` misses Claude's own reads: it opens these files itself. */
 export interface MemoryOwn { id: string; kind: "claude"; title: string; about: string; opened: number }
 
 export interface MemoryView {
@@ -658,7 +658,7 @@ export interface MemoryView {
   titleMax: number;
   topicMax: number;
 }
-export interface MemoryPatch { kind?: "rule" | "fact"; text?: string; title?: string; topic?: string; scope?: "board" | "all" }
+export interface MemoryPatch { kind?: "rule" | "fact"; text?: string; title?: string; topic?: string; scope?: "board" | "all"; withUser?: boolean }
 
 export interface HuddleRoles {
   bots: { botId: string; name: string; label: string }[];

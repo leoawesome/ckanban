@@ -1,4 +1,4 @@
-// The Memory page: one memory for every teammate. A search and Add on top, then the rules (always in the prompt) and the
+// The Memory page: one memory for every teammate. A search and Add on top, then the rules (in the prompt in full) and the
 // facts by topic (only their titles are), side by side on desktop, and under them the clean-up with every change
 // (CleanUp.tsx). Claude's own memory of the project is the last group of facts, to read only.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -9,7 +9,7 @@ import { ChevronRightIcon, PlusIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { CleanUp } from "./CleanUp";
 import { LineSheet } from "./LineSheet";
-import { byTopic, inMemory, openedText, sourceText } from "./memoryText";
+import { byTopic, inMemory, openedText, sourceText, WITH_YOU } from "./memoryText";
 
 /** The rules a phone shows before "Show all". */
 const FIRST = 5;
@@ -139,13 +139,13 @@ export function MemoryPage({ slug, onOpenTicket, onOpenHuddle }: {
           <div className="mem-cols">
             <section aria-label="Rules">
               <h2 className="mem-h">Rules <span className="tp-muted">{rules.length}</span></h2>
-              <p className="tp-muted">Always in the prompt, for every teammate</p>
+              <p className="tp-muted">In the prompt in full</p>
               <div className="tp-box">
                 {!rules.length && nothing("No rules yet. They come from your corrections, or add one.")}
                 {shown.map((r: MemoryRule, i) => (
                   <div key={r.id} className="mem-item">
                     {r.scope !== shown[i - 1]?.scope && <h3 className="mem-pin">{r.scope === "all" ? "All boards" : "This board"}</h3>}
-                    <Row id={r.id} title={r.text} small={sourceText(r)} open={open === r.id} onToggle={() => toggle(r.id)}>{actions(r)}</Row>
+                    <Row id={r.id} title={r.text} small={[sourceText(r), r.withUser && WITH_YOU].filter(Boolean).join(", ")} open={open === r.id} onToggle={() => toggle(r.id)}>{actions(r)}</Row>
                   </div>
                 ))}
                 {rules.length > shown.length && <div className="mem-item"><button type="button" className="mem-line-b mem-all" onClick={() => setAll(true)}>Show all {rules.length}</button></div>}
@@ -163,7 +163,7 @@ export function MemoryPage({ slug, onOpenTicket, onOpenHuddle }: {
                   </Row>
                 ))))}
                 {own.length > 0 && group("From Claude’s own memory", own.length, () => own.map((o) => (
-                  <Row key={o.id} id={o.id} title={o.title} small={openedText(o.opened, true)} open={open === o.id} onToggle={() => toggle(o.id)}>
+                  <Row key={o.id} id={o.id} title={o.title} small="" open={open === o.id} onToggle={() => toggle(o.id)}>
                     <OwnText slug={slug} own={o} />
                   </Row>
                 )))}

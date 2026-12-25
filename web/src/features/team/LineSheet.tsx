@@ -5,7 +5,7 @@ import { FormError } from "../../components/formParts";
 import { Modal } from "../../components/Modal";
 import { sourceText } from "./memoryText";
 
-const KINDS = [["rule", "Rule", "Always in the prompt"], ["fact", "Fact", "Only its title is in the prompt, opened when needed"]] as const;
+const KINDS = [["rule", "Rule", "In the prompt in full"], ["fact", "Fact", "Only its title is in the prompt, opened when needed"]] as const;
 
 export function LineSheet({ slug, line, view, onClose, onSaved }: {
   slug: string; line: MemoryLine | null; view: MemoryView; onClose: () => void; onSaved: (l: MemoryLine) => void;
@@ -16,6 +16,9 @@ export function LineSheet({ slug, line, view, onClose, onSaved }: {
   const [title, setTitle] = useState<string>(was.title);
   const [topic, setTopic] = useState<string>(was.topic);
   const [scope, setScope] = useState<MemoryLine["scope"]>(was.scope);
+  // Only a rule that has the mark shows its box: it can be taken off here, not put on.
+  const marked = line?.kind === "rule" && !!line.withUser;
+  const [withUser, setWithUser] = useState(marked);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fact = kind === "fact";
@@ -24,6 +27,7 @@ export function LineSheet({ slug, line, view, onClose, onSaved }: {
     ...(kind !== was.kind || !line ? { kind } : {}),
     ...(now !== was.text || !line ? { text: now } : {}),
     ...(scope !== was.scope || !line ? { scope } : {}),
+    ...(!fact && withUser !== marked ? { withUser } : {}),
     ...(fact && title.trim() !== was.title ? { title: title.trim() } : {}),
     ...(fact && topic.trim() !== was.topic ? { topic: topic.trim() } : {}),
   };
@@ -53,6 +57,9 @@ export function LineSheet({ slug, line, view, onClose, onSaved }: {
           <label key={id} className="mem-pick"><input type="radio" name="mem-kind" value={id} checked={kind === id} onChange={() => setKind(id)} /><span>{name}<small>{note}</small></span></label>
         ))}
       </div>
+      {marked && !fact && (
+        <label className="mem-pick"><input type="checkbox" checked={withUser} onChange={(e) => setWithUser(e.target.checked)} /><span>Only when you’re there<small>Leaves out tasks that work alone, and meetings</small></span></label>
+      )}
       {fact && (
         <>
           <label className="tp-lab" htmlFor="mem-title">Title</label>

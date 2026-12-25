@@ -36,7 +36,8 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, ti
     if (goal.box) return askCard({ board: slug, ticket: ticket.id, card: null, box: goal.box, edit: false, focus: !phone && !isTouch() });
     const card = namedCard(ticket);
     if (card) return askCard({ board: slug, ticket: ticket.id, card: card.id, edit: false });
-    const onItself = opening || goal.button === CHECK;
+    // The same for a proposal, of a ticket or a teammate: Enter on its first button would start work or save it.
+    const onItself = opening || goal.button === CHECK || ticket.attention?.kind === "proposal";
     let until = performance.now() + 3000;
     const main = () => panelRef.current?.querySelector(".panel-main");
     const newest = (sels: string[]) => {

@@ -15,6 +15,7 @@ import { SignInPauseChip } from "../browsers/SignInPause";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
 import { cardPlan } from "./cardPlan";
 import { useNow } from "../../hooks/useNow";
+import { clickAfterDone, doneClick } from "../../hooks/useSafeClear";
 import { clearArrival, useArrival } from "./arrivals";
 import { useCardResult } from "./useCardResult";
 import { watchMotion } from "./cardMotion";
@@ -192,10 +193,10 @@ const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 /** The one button of a card that waits for the user. It only presses itself: its click, pointer and keys don't reach the card (no open, no drag). */
 function NeedButton({ ticket, need }: { ticket: Ticket; need: { open: () => void; done?: () => void } }) {
   const act = needAction(ticket);
-  const run = act.done && need.done ? need.done : need.open;
+  const run = () => { clearArrival(ticket.id); (act.done && need.done ? need.done : need.open)(); };
   return (
     <button className={`btn small card-act${act.done ? "" : " primary"}`} onPointerDown={stop} onKeyDown={stop}
-      onClick={(e) => { e.stopPropagation(); clearArrival(ticket.id); run(); }}>{act.label}</button>
+      onClick={(e) => { e.stopPropagation(); (act.done ? doneClick : clickAfterDone)(run); }}>{act.label}</button>
   );
 }
 

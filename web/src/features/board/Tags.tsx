@@ -156,7 +156,8 @@ export function TagEditor({ tags, suggested = [], known, onChange, onSuggested, 
                 e.preventDefault();
                 if (options[pick]) add(options[pick].name);
                 else if (typed) add(typed);
-              } else if (e.key === "Backspace" && !draft && list.length) change(list.slice(0, -1));
+              // Held down to clear a word, it stops there and takes no tags.
+              } else if (e.key === "Backspace" && !e.repeat && !draft && list.length) change(list.slice(0, -1));
             }} />
           {options.length > 0 && (
             <TagMenu label="Tags" options={options} on={pick} onHover={setSel} onPick={(name) => { add(name); inputRef.current?.focus(); }} />

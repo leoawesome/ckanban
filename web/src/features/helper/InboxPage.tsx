@@ -32,13 +32,13 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
     const snooze = item && (() => clear(key, () => onSnooze(item, true)));
     const line = card.board && helper?.status?.on ? helper.status.lines[`${card.board}/${card.ticketId}`] : undefined;
     const extra: InboxExtra = { ask: item?.ask, brief: briefAsk(item), said: saidAsk(item), told: line?.startsWith("Urgent") ? rowLine(line, []) : undefined, onDone: done, onSnooze: snooze };
-    // The same keys as on a row below: d marks done, s snoozes.
+    // The same keys as on a row below: d marks done, s snoozes; held down, once.
     const onKey = (e: KeyboardEvent) => {
       const act = e.key.toLowerCase() === "d" ? done : e.key.toLowerCase() === "s" ? snooze : undefined;
       if (!act || e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest("[role=menu]")) return;
       e.preventDefault();
       e.stopPropagation();
-      act();
+      if (!e.repeat) act();
     };
     return (
       <div key={key} className={`urgent-row${leaving(key) ? " leaving" : ""}`} onKeyDown={onKey}>

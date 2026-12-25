@@ -4,6 +4,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export const LEAVE_MS = 180;
 export const SETTLE_MS = 250;
 
+let doneUntil = 0;
+/**
+ * A click on a button that the next card or ticket may bring under the pointer once Mark done was clicked (its own Mark
+ * done, Answer, Start work): for as long as in the Inbox it does nothing. Clicks only: the keys and Undo don't wait.
+ */
+export function clickAfterDone(act: () => void) {
+  if (performance.now() >= doneUntil) act();
+}
+/** A click on Mark done. One lock for the page: the click may close the ticket over the board. */
+export function doneClick(act: () => void) {
+  clickAfterDone(() => {
+    doneUntil = performance.now() + LEAVE_MS + SETTLE_MS;
+    act();
+  });
+}
+
 /**
  * Clears Inbox rows safely: the row shrinks away over LEAVE_MS before the action runs (so the next row slides up
  * instead of jumping under the pointer), and every click is ignored until SETTLE_MS after it has gone.

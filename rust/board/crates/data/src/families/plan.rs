@@ -15,6 +15,10 @@ use crate::index::ticket::Tk;
 use crate::runs::result::MAX_IDEAS;
 use crate::tickets::writer::resolve_deps;
 
+/// How a stuck plan's reason starts when the main ticket's own run ended badly (questions have their own reason).
+pub const OWN_RUN: &str = "the run that plans the steps";
+/// Unfinished tasks named in the line of a resumed plan.
+const OPEN_SHOWN: usize = 8;
 /// Result cards kept per ticket.
 pub const RESULTS_KEEP: usize = 60;
 /// No-progress wakes in a row before a main ticket's plan is stuck.
@@ -295,7 +299,7 @@ pub fn stuck_cleared(plan: &Map<String, Value>, main: &Tk, main_asks: bool, kids
     }
     if reason == crate::index::attention::STUCK_ON_QUESTIONS {
         Some("Plan running again: nothing is waiting on you.")
-    } else if reason.starts_with("the run that plans the steps") {
+    } else if reason.starts_with(OWN_RUN) {
         Some("Plan running again: a later run of this ticket ended well.")
     } else if reason.starts_with("waiting for you:") || reason.starts_with("nothing can run") {
         Some("Plan running again: the blocked task was resolved.")
@@ -304,6 +308,72 @@ pub fn stuck_cleared(plan: &Map<String, Value>, main: &Tk, main_asks: bool, kids
     } else {
         None
     }
+}
+
+/// How a main ticket's own run made its plan stuck, for `resumed_line`; None when the plan is stuck for another reason.
+fn own_run_ended(reason: &str) -> Option<&'static str> {
+    if reason == crate::index::attention::STUCK_ON_QUESTIONS {
+        return Some("ended with questions for the user");
+    }
+    let how = reason.strip_prefix(OWN_RUN)?.trim_start();
+    Some(match how {
+        "hit the usage limit" => "hit the usage limit",
+        "is blocked" => "ended blocked",
+        "stopped" => "was stopped",
+        _ => "failed",
+    })
+}
+
+/// What a plan remembers of its tasks' results when it is resumed from "Stuck": finished tasks stay seen, the others'
+/// results come again. One whose result already waits in the inbox stays seen too, or it would be there twice.
+pub fn seen_after_stuck(plan: &Map<String, Value>, kids: &[Arc<Tk>]) -> Map<String, Value> {
+    let waiting: Vec<&str> = plan.get("inbox").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut seen = plan.get("seen").and_then(Value::as_object).cloned().unwrap_or_default();
+    seen.retain(|id, _| kids.iter().any(|k| k.id == *id && (is_complete(k) || waiting.iter().any(|l| l.starts_with(&format!("finished: {id} "))))));
+    seen
+}
+
+/// The one line a plan resumed from "Stuck" (for `reason`) puts in its inbox when nothing else would wake its main
+/// ticket: `step` is what the resumed `plan` does next. None when a result does, when a task starts or works, or when
+/// everything is finished and the plan just ends. A plan stuck on the main ticket's own run always needs the wake: that
+/// run may have ended before it dealt with what it was told.
+pub fn resumed_line(plan: &Map<String, Value>, reason: &str, main: bool, kids: &[Arc<Tk>], step: &PlanStep) -> Option<String> {
+    let told = plan.get("inbox").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) || !step.events.is_empty();
+    // A finished group gets its last wake anyway.
+    if told || (step.all_complete && !main) {
+        return None;
+    }
+    let own = own_run_ended(reason);
+    if own.is_none() && (step.all_complete || step.active > 0 || !step.start.is_empty()) {
+        return None;
+    }
+    let open: Vec<String> = kids
+        .iter()
+        .filter(|t| !is_complete(t))
+        .map(|t| {
+            let how = if let Some((_, why)) = step.user_wait.iter().find(|(id, _)| *id == t.id) {
+                why.clone()
+            } else if waits_to_start(t) {
+                "waits to be started".into()
+            } else {
+                match t.s("outcome").filter(|o| !o.is_empty()) {
+                    Some(o) => format!("{}, {o}", t.status),
+                    None => t.status.clone(),
+                }
+            };
+            format!("{} \"{}\" ({how})", t.id, t.title)
+        })
+        .collect();
+    let rest = if open.is_empty() {
+        "Every task is finished.".to_string()
+    } else {
+        let more = if open.len() > OPEN_SHOWN { format!(" and {} more (get_family lists them)", open.len() - OPEN_SHOWN) } else { String::new() };
+        format!("Not finished: {}{more}", open.iter().take(OPEN_SHOWN).cloned().collect::<Vec<_>>().join(", "))
+    };
+    Some(match own {
+        Some(how) => format!("The plan was resumed after your last run {how}, and there is no new result: go on from there (get_family lists the results you had). {rest}"),
+        None => format!("The plan was resumed, but nothing can start by itself and there is no new result. {rest}"),
+    })
 }
 
 /// `kid_waits` for `stuck_cleared`: a task not at work whose last run ended asking, blocked or failed, or that waits

@@ -195,7 +195,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -589,7 +588,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -1714,7 +1712,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -2108,7 +2105,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -3544,7 +3540,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -3938,7 +3933,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -6079,7 +6073,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -6473,7 +6466,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -12406,7 +12398,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -12800,7 +12791,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -13705,7 +13695,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -14099,7 +14088,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -14415,7 +14403,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -14970,7 +14957,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -16671,7 +16657,6 @@
        "working": [
         "Sub task"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Sub task",
         "tone": "work"
@@ -17226,7 +17211,6 @@
         "Test: sign in",
         "Sub feature"
        ],
-       "costUsd": 0,
        "line": {
         "text": "Phone check needs you",
         "tone": "warn"
@@ -18259,7 +18243,6 @@
        "Test: sign in",
        "Sub feature"
       ],
-      "costUsd": 0,
       "line": {
        "text": "Phone check needs you",
        "tone": "warn"
@@ -18653,7 +18636,6 @@
       "working": [
        "Sub task"
       ],
-      "costUsd": 0,
       "line": {
        "text": "Sub task",
        "tone": "work"
@@ -22088,7 +22070,6 @@
       "Test: sign in",
       "Sub feature"
      ],
-     "costUsd": 0,
      "line": {
       "text": "Phone check needs you",
       "tone": "warn"
@@ -22316,7 +22297,6 @@
      "working": [
       "Sub task"
      ],
-     "costUsd": 0,
      "line": {
       "text": "Sub task",
       "tone": "work"

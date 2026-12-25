@@ -7,7 +7,7 @@ import { LoadState } from "../../components/formParts";
 import { ChevronRightIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { Pager } from "../schedules/RoutinePage";
-import { changedBy, changeText, shortDate } from "./memoryText";
+import { changedBy, changeText, sameWords, shortDate } from "./memoryText";
 
 const PAGE = 20;
 
@@ -67,7 +67,7 @@ export function CleanUp({ slug, changes, onChanged, ...links }: Links & {
                 <div className="tp-grow">
                   <p className="mem-t">{changeText(c)}</p>
                   <p className="tp-muted"><time dateTime={c.at} title={fullTime(c.at)}>{shortDate(c.at)}</time><Why c={c} {...links} /></p>
-                  {c.kind !== "removed" && c.kind !== "forgot" && c.old.length > 0 && (
+                  {c.kind !== "removed" && c.kind !== "forgot" && c.old.length > 0 && !sameWords(c) && (
                     <details className="mem-old" open={c.kind === "clash"}>
                       <summary><ChevronRightIcon size={14} />{c.kind === "clash" ? "The two rules" : "What it said before"}</summary>
                       <ul>{c.old.map((o, i) => <li key={i}>{o}</li>)}</ul>

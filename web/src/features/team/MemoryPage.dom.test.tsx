@@ -83,12 +83,14 @@ test("rules by board, facts by topic, and a search opens what it finds", async (
 });
 
 test("Claude's own memory is there to read, and only when there is some", async () => {
-  const own = { id: "c_1", kind: "claude", title: "Kitchen rates", about: "Per foot", opened: 1 };
+  // `opened` counts only the board's own tool: Claude reads these files itself, so the row says nothing about it.
+  const own = { id: "c_1", kind: "claude", title: "Kitchen rates", about: "Per foot", opened: 0 };
   let some = true;
   const p = await page((url) => (url === "memory" ? view({ claude: some ? [own] : [] }) : url === "memory/c_1" ? { ...own, text: "RM330." } : learned()));
   try {
     await p.click("From Claude’s own memory 1");
     expect(p.host.textContent).not.toContain("RM330.");
+    expect(p.button("Kitchen rates").textContent).toBe("Kitchen rates");
     await p.click("Kitchen rates");
     expect(p.host.querySelector(".mem-text")!.textContent).toBe("RM330.");
     expect(p.button("Forget")).toBeUndefined();
@@ -134,6 +136,72 @@ test("a line is added, edited and forgotten, each with Undo", async () => {
       ["DELETE", "memory/r2"],
       ["POST", "learned/changes/c_gone/undo", {}],
     ]);
+  } finally { p.close(); }
+});
+
+test("a rule left out of work that runs alone says so, and can be given to every run", async () => {
+  let rules = [rule("r1", "Ask first", { withUser: true }), rule("r2", "Look twice")];
+  let refuse = true;
+  const p = await page((url, method, body) => {
+    if (method === "PUT" && refuse) return Response.json({ error: "Disk is full" }, { status: 500 });
+    if (method === "PUT") { rules = rules.map((r) => (r.id === "r1" ? { ...r, ...body } : r)); return { ...rules[0], changeId: "c", moved: [] }; }
+    return url === "memory" ? view({ rules }) : learned();
+  });
+  const box = () => p.dialog().querySelector<HTMLInputElement>("input[type=checkbox]");
+  const pick = async (kind: string) => { p.dialog().querySelector<HTMLInputElement>(`input[value=${kind}]`)!.click(); await settle(); };
+  try {
+    expect(p.button("Ask first").textContent).toBe("Ask firstYou wrote it, 17 Dec, only when you’re there");
+    expect(p.button("Look twice").textContent).toBe("Look twiceYou wrote it, 17 Dec");
+    expect(p.host.querySelector("[aria-label=Rules] p")!.textContent).toBe("In the prompt in full");
+    expect(p.host.textContent).not.toContain("every teammate");
+    // No box without the mark, nor on a new line.
+    await p.click("Look twice");
+    await p.click("Edit");
+    expect(box()).toBeNull();
+    expect(p.dialog().textContent).not.toContain("Always");
+    await p.click("Cancel");
+    await p.click("Add");
+    expect(box()).toBeNull();
+    await p.click("Cancel");
+
+    await p.click("Ask first");
+    await p.click("Edit");
+    expect(box()!.checked).toBe(true);
+    expect(box()!.closest("label")!.textContent).toContain("Only when you’re there");
+    expect(p.button("Save").disabled).toBe(true);
+    // A fact has no mark: the box goes, and comes back as he left it.
+    box()!.click();
+    await settle();
+    await pick("fact");
+    expect(box()).toBeNull();
+    await pick("rule");
+    expect(box()!.checked).toBe(false);
+    await p.click("Save");
+    expect(p.dialog().querySelector("[role=alert]")!.textContent).toContain("Disk is full");
+    expect(box()!.checked).toBe(false);
+    refuse = false;
+    await p.click("Save");
+    expect(p.writes).toEqual([["PUT", "memory/r1", { withUser: false }], ["PUT", "memory/r1", { withUser: false }]]);
+    expect(p.button("Ask first").textContent).toBe("Ask firstYou wrote it, 17 Dec");
+    await p.click("Edit");
+    expect(box()).toBeNull();
+  } finally { p.close(); }
+});
+
+test("a marked rule made a fact, or given new words, doesn't send its mark", async () => {
+  const p = await page((url, method, body) => (method !== "GET" ? { ...rule("r1", "x"), ...body, changeId: "c" } : url === "memory" ? view({ rules: [rule("r1", "Ask first", { withUser: true })] }) : learned()));
+  try {
+    await p.click("Ask first");
+    await p.click("Edit");
+    await p.type("#mem-text", "Ask before");
+    await p.click("Save");
+    await p.click("Edit");
+    p.dialog().querySelector<HTMLInputElement>("input[type=checkbox]")!.click();
+    await settle();
+    p.dialog().querySelector<HTMLInputElement>("input[value=fact]")!.click();
+    await settle();
+    await p.click("Save");
+    expect(p.writes).toEqual([["PUT", "memory/r1", { text: "Ask before" }], ["PUT", "memory/r1", { kind: "fact" }]]);
   } finally { p.close(); }
 });
 

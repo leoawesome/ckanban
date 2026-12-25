@@ -717,7 +717,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
       <ModelWarningBanner warning={modelWarning(model, initial?.model === model ? initial?.modelGone : null)} onSwitch={async (m) => setModelEdit(m)} />
       <label>
         Where each run goes
-        <FeaturePicker tickets={tickets} value={partOf} onChange={setPartOf} maker="schedule" />
+        <FeaturePicker tickets={tickets} value={partOf} saved={initial?.partOf ? { id: initial.partOf, title: initial.partOfTitle ?? null } : undefined} onChange={setPartOf} maker="schedule" />
       </label>
       {partOf && (
         <span className="muted small field-help-tight">

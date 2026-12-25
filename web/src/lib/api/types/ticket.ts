@@ -646,7 +646,6 @@ export interface FamilyCardInfo {
   running: string[];
   /** Every family ticket working or queued now (tool tickets and tickets the user added). */
   working?: string[];
-  costUsd: number;
   /** The feature's plan % (the main ticket and every ticket below it); null until worked out. */
   plan?: PlanUsed | null;
   line: { text: string; tone: "work" | "warn" | "fail"; until?: string | null } | null;

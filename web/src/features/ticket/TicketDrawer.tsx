@@ -20,6 +20,7 @@ import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
 import { timeBar, timeText } from "../board/finishTime";
 import { TimeBar, TimeWords } from "../board/TimeBar";
 import { useNow } from "../../hooks/useNow";
+import { clickAfterDone, doneClick } from "../../hooks/useSafeClear";
 import { TicketJobChip } from "../schedules/Jobs";
 import { limitLabel } from "../usage/limitText";
 import { planLive } from "../board/runPlan";
@@ -538,6 +539,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     if (next) step(next, true);
     else if (!editing) onClose();
   };
+  // Every Mark done button here: a second click must not finish the ticket this one opens.
+  const clickDone = () => doneClick(() => setStatus("done"));
   const col = COLUMNS.find((c) => c.id === ticket.status);
   // A task (tool ticket) isn't shaped in Planning: no Planning column, no Refine with Claude.
   const isTask = !!ticket.tool;
@@ -550,6 +553,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // oneSession and fresh-chat choice are kept, as with the card's own Start work.
   const startWork = () => (startTarget === "planning" ? setStatus("planning")
     : cardStartRef.current ? void cardStartRef.current() : setStatus("ready"));
+  // Its buttons stand where the Mark done of the ticket before stood.
+  const clickStart = () => clickAfterDone(startWork);
   // The chat's newest unapplied proposal (Chat reports it), so ⌘⇧Enter can apply it and start work in one go.
   const applyProposalRef = useRef<((start: boolean) => Promise<void>) | null>(null);
   const cardStartRef = useRef<(() => Promise<void>) | null>(null);
@@ -643,7 +648,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !panelKeysRef.current(e)) return;
-      if (letterRef.current(e.key.toLowerCase())) e.preventDefault();
+      const k = e.key.toLowerCase();
+      // Held down, P pins once.
+      if ((e.repeat && k === "p") || letterRef.current(k)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -792,7 +799,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
       {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
       {offersStart && (
         <button className={`btn ${goal ? "" : "primary"}`}
-          onClick={startWork} title={`${isTask ? `${claude} works on it now, like its main ticket's other tasks` : startTarget === "planning" ? `${claude} interviews you first` : `${claude} works on its own`} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
+          onClick={clickStart} title={`${isTask ? `${claude} works on it now, like its main ticket's other tasks` : startTarget === "planning" ? `${claude} interviews you first` : `${claude} works on its own`} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
           {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
         </button>
       )}
@@ -802,7 +809,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
         </button>
       )}
       {asksDone && (
-        <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={() => setStatus("done")} title={next === "done" ? `Mark done (${MOD}⇧Enter)` : "Mark done"}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Update ticket" : "⌘⇧↵"} />}</button>
+        <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={clickDone} title={next === "done" ? `Mark done (${MOD}⇧Enter)` : "Mark done"}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Update ticket" : "⌘⇧↵"} />}</button>
       )}
     </div>
 
@@ -1005,7 +1012,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.
   const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
     taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun, snoozed: rests ? ticket.snoozed!.attention.kind : undefined });
-  const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
+  const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? clickStart : clickDone;
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
   const turnBar = !resume && !(questionLabel && formAttention) && turn && (phone || turn.kind === "done") && !restsHere && !inMeeting && !need?.found ? {
     inline: turn.kind === "done",
@@ -1218,7 +1225,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             {tab === "family" ? (
               <div className="panel-scroll panel-tasks">
                 <FamilyTab slug={slug} profile={profile} ticket={ticket} tickets={tickets} planTasks={ownTasks} onOpenTicket={onOpenTicket} onError={onError}
-                  onMarkDone={resume ? undefined : () => setStatus("done")} onAddMore={addMoreTickets} />
+                  onMarkDone={resume ? undefined : clickDone} onAddMore={addMoreTickets} />
               </div>
             ) : tab === "huddle" ? (
               <HuddlePanel slug={slug} ticket={ticket} tickets={tickets} state={huddleState} onError={onError} seed={formSeed && (!huddleSeed || formSeed.n > huddleSeed.n) ? formSeed : huddleSeed ?? null} onSelect={setHuddlePick}

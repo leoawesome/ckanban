@@ -17,8 +17,10 @@ use serde_json::{Map, Value, json};
 
 /// No runs; `session` answers every session id with the summary set here.
 #[derive(Default)]
-struct TestLive {
+pub(super) struct TestLive {
     session: Mutex<Option<Value>>,
+    /// The tickets whose cost was asked for: in the real board each reads that ticket's whole run log.
+    pub(super) cost_of: Mutex<Vec<String>>,
 }
 
 impl Live for TestLive {
@@ -49,8 +51,9 @@ impl Live for TestLive {
     fn folder_wait(&self, _: &str, _: &Tk) -> bool {
         false
     }
-    fn cost(&self, _: &str, _: &str) -> f64 {
-        0.0
+    fn cost(&self, _: &str, id: &str) -> f64 {
+        self.cost_of.lock().unwrap().push(id.to_string());
+        1.5
     }
     fn huddle_spend(&self, _: &str, _: &str) -> f64 {
         0.0
@@ -63,7 +66,8 @@ impl Live for TestLive {
 pub(super) struct Board {
     _d: tempfile::TempDir,
     pub(super) tickets: Arc<Tickets>,
-    live: Arc<TestLive>,
+    pub(super) live: Arc<TestLive>,
+    pub(super) reads: Arc<Reads>,
     pub(super) f: Arc<Families>,
 }
 
@@ -79,8 +83,8 @@ pub(super) fn board() -> Board {
     let live = Arc::new(TestLive::default());
     let reads = Arc::new(Reads::new(index.clone(), live.clone()));
     let tickets = Tickets::new(index, Arc::new(Bus::new()), Arc::new(StandIn), Arc::new(|s: &str| s.to_string()));
-    let f = Families::new(tickets.clone(), reads);
-    Board { _d: d, tickets, live, f }
+    let f = Families::new(tickets.clone(), reads.clone());
+    Board { _d: d, tickets, live, reads, f }
 }
 
 pub(super) fn obj(v: Value) -> Map<String, Value> {

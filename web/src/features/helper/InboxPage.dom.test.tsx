@@ -45,6 +45,11 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
     act(() => { card.querySelector(".alert-open")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true })); });
     await wait();
     expect(did).toEqual(["done t_1", "snooze t_1"]);
+    // The same key still held (or held since the card above it went) does nothing.
+    act(() => { card.querySelector(".alert-open")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", repeat: true, bubbles: true })); });
+    act(() => { card.querySelector(".alert-open")!.dispatchEvent(new KeyboardEvent("keydown", { key: "d", repeat: true, bubbles: true })); });
+    await wait();
+    expect(did).toHaveLength(2);
   } finally {
     act(() => root.unmount());
     host.remove();

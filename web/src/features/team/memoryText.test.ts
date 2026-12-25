@@ -25,6 +25,9 @@ test("what a change did and who did it", () => {
   expect(changeText(change("merged", { old: ["a", "b", "c"] }))).toBe("Merged 3 lines into “Look twice”");
   expect(changeText(change("moved", { text: "", moved: ["x"] }))).toBe("Made the oldest rule a fact");
   expect(changeText(change("sharpened"))).toBe("Changed to “Look twice”");
+  // Only who gets it changed: the same words aren't shown as new ones.
+  expect(changeText(change("edited", { old: ["Look twice"] }))).toBe("Changed “Look twice”");
+  expect(changeText(change("edited", { old: ["Look once"] }))).toBe("Changed to “Look twice”");
   expect(changedBy(change("merged", { by: "claude" }))).toBe("Clean-up");
   expect(changedBy(change("added", { by: "you" }))).toBe("You, on this page");
   expect(changedBy(change("saved", { by: "chat" }))).toBe("Saved from a chat");

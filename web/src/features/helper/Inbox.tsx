@@ -263,6 +263,8 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     else if (e.key === "End") { e.preventDefault(); focusAt(-1); }
     else if (e.key === "Tab") onClose?.();
     else if ((e.key.toLowerCase() === "d" || e.key.toLowerCase() === "s") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // Held down, it clears one row: the keyboard is on the next one by then.
+      if (e.repeat) return e.preventDefault();
       // s on the "Older · N" row: Snooze all, like its button.
       if (list[at]?.dataset.older !== undefined) {
         if (e.key.toLowerCase() !== "s") return;

@@ -107,7 +107,8 @@ export function useAppKeys({
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e) || inDock(e)) return;
       // U: the newest toast's Undo (Moved…, Snoozed…), from the board, the ticket panel or the open Inbox; not over a dialog.
       if (isUndoKey(e)) {
-        if (!document.querySelector(".overlay") && undoLatest()) e.preventDefault();
+        // Held down, it takes back one move.
+        if (e.repeat || (!document.querySelector(".overlay") && undoLatest())) e.preventDefault();
         return;
       }
       if (profileDialog || newTicket || !onlyBaseLayers() || document.querySelector(".overlay")) return;
@@ -157,7 +158,9 @@ export function useAppKeys({
         return;
       }
       // S, P, M and D on a focused card (elsewhere they do nothing).
+      // One press is one card: D puts the keyboard on the next card, which the same press must not finish too.
       const card = cardKey(e);
+      if (card && e.repeat) return e.preventDefault();
       const cardId = card && focusedCardId();
       if (card && cardId) {
         e.preventDefault();

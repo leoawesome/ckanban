@@ -7,6 +7,8 @@
 mod fixture_update;
 mod families;
 mod families_race;
+mod feature_cost;
 mod loop_guard;
 mod plan_reopen;
+mod plan_resume;
 mod plan_unstick;

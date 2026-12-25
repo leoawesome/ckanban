@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::attention::{huddle_ask, huddle_busy, is_complete, ticket_attention, user_wait_reason, with_snooze};
 use super::card::{family_card, family_working, steps_running};
-use super::family::{family_below, feature_root, feature_rows, main_of, parent_in};
+use super::family::{feature_root, feature_rows, main_of, parent_in};
 use super::links::{Comments, collect_links};
 use super::store::{BoardList, Index};
 use super::ticket::Tk;
@@ -229,11 +229,6 @@ fn legacy_chrome(picks: &Value) -> Value {
     }
 }
 
-/// `Math.round(x * 100) / 100`.
-pub fn cents(x: f64) -> f64 {
-    (x * 100.0 + 0.5).floor() / 100.0
-}
-
 /// The schedules' ids of a board (only asked when a session waits on deleting one).
 pub fn schedule_ids(root: &Path, slug: &str) -> HashSet<String> {
     std::fs::read_dir(root.join("profiles").join(slug).join("schedules"))
@@ -298,12 +293,6 @@ fn big_change(profile: &Map<String, Value>, t: &Tk) -> Value {
 impl Viewer {
     pub fn new(index: Arc<Index>) -> Viewer {
         Viewer { index, comments: Arc::new(Comments::default()) }
-    }
-
-    /// The family's spend so far, rounded to cents (`Board.familyCard`'s cost).
-    fn family_cost(&self, slug: &str, list: &BoardList, id: &str, live: &dyn Live) -> f64 {
-        let cost: f64 = family_below(list, id).into_iter().map(|i| live.cost(slug, &list.at(i).id) + live.huddle_spend(slug, &list.at(i).id)).sum();
-        cents(cost)
     }
 
     /// The ticket's `TicketView`. profile: the board's `profile.json`; list: the board's listing (families).
@@ -399,7 +388,7 @@ impl Viewer {
             m.insert("taskFolderWait".into(), wait.into());
             m.insert("familyWorking".into(), family_working(list, id, &run).into());
             m.insert("stepsRunning".into(), steps_running(list, id, &run).into());
-            let card = if list.get(id).is_some_and(|x| x.main) { family_card(list, id, &run, self.family_cost(slug, list, id, live)) } else { None };
+            let card = if list.get(id).is_some_and(|x| x.main) { family_card(list, id, &run) } else { None };
             let card = card.map(|mut c| {
                 if let Value::Object(o) = &mut c {
                     o.insert("plan".into(), live.family_plan(slug, id));

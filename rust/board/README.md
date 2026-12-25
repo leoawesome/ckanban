@@ -432,6 +432,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   `advance_plans` (one pass per board at a time; a wake waits 3 s so results arriving together make one wake),
   `advance_after_run` (a run's end: a task that ran again after its plan was done opens that plan first, so its main
   ticket hears the result; not for a main ticket in Done or Backlog),
+  `start_plan` (from "Stuck": finished tasks stay in the plan's `seen`, so only new results and those of unfinished
+  tasks come; with none, and nothing to start, `plan::resumed_line` puts one line in the inbox, so it still wakes),
   `feature_status`, `update_status`, `add_status_note`, `refresh_status_file`, `record_milestone` (R6's land), and the
   saved changes list (git log by the `Ckanban-Feature` trailer, or the files the family's tickets edited) built on a
   thread of its own. status.json is changed under one lock. What needs a run goes through `PlanRuns` (wake, dispatch,

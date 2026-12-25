@@ -483,7 +483,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
                     : "It waits until you or the main ticket start it (pick Planning or Ready to start it right away)."} The main chat hears only when a task needs you, is blocked, failed or hit the usage limit. If the main ticket is in Done, each new task moves it back to Review.`
                   : "Each new ticket gets its own card on the board. Pick a feature to make them its tasks instead."} />
                 <div className="auto-val auto-where">
-                  <FeaturePicker tickets={tickets} value={partOf} onChange={setPartOf} maker="automation" ariaLabel="Where each new ticket goes" />
+                  <FeaturePicker tickets={tickets} value={partOf} saved={loop?.partOf ? { id: loop.partOf, title: loop.partOfTitle ?? null } : undefined} onChange={setPartOf} maker="automation" ariaLabel="Where each new ticket goes" />
                 </div>
               </div>
 
