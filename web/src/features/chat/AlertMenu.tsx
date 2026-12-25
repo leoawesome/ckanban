@@ -3,14 +3,15 @@ import { MoreIcon } from "../../components/icons";
 import { MenuSheet } from "../../components/MenuSheet";
 import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
+import { shortSnoozes, type SnoozeLength } from "../../lib/snooze";
 import { STOP_HINT } from "../helper/helper";
 
 /**
  * An alert's ⋯: Stop reminders ("Seen it, I'll do it later", when it isn't the main button), Not urgent and Details
- * (each only when given). In the Inbox it starts with the ticket's own Mark done and Snooze. A bottom sheet on a phone.
+ * (each only when given). In the Inbox it starts with the ticket's own Mark done and Snooze (an hour, the morning, a day). A bottom sheet on a phone.
  * Also the Details page's ⋯.
  */
-export function CardMenu({ disabled, onStop, onNotUrgent, onDetails, onDone, onSnooze }: { disabled: boolean; onStop?: () => void; onNotUrgent: () => void; onDetails?: () => void; onDone?: () => void; onSnooze?: () => void }) {
+export function CardMenu({ disabled, onStop, onNotUrgent, onDetails, onDone, onSnooze }: { disabled: boolean; onStop?: () => void; onNotUrgent: () => void; onDetails?: () => void; onDone?: () => void; onSnooze?: (len?: SnoozeLength) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -46,7 +47,9 @@ export function CardMenu({ disabled, onStop, onNotUrgent, onDetails, onDone, onS
         <MenuSheet onClose={() => setOpen(false)}>
           <div className="inbox-menu alert-menu" role="menu" ref={menu} onKeyDown={onKey}>
             {onDone && <button role="menuitem" className="menu-item" onClick={pick(onDone)}><span className="menu-label">Mark done</span></button>}
-            {onSnooze && <button role="menuitem" className="menu-item" onClick={pick(onSnooze)}><span className="menu-label">Snooze</span></button>}
+            {onSnooze && [...shortSnoozes(), { label: "Snooze for a day", title: "Hide it for a day, or until something changes", len: "day" as const }].map((s) => (
+              <button key={s.label} role="menuitem" className="menu-item" title={s.title} onClick={pick(() => onSnooze(s.len))}><span className="menu-label">{s.label}</span></button>
+            ))}
             {(onDone || onSnooze) && <div className="menu-sep" role="separator" />}
             {onStop && (
               <button role="menuitem" className="menu-item" onClick={pick(onStop)}>

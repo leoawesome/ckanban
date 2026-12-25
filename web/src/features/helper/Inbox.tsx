@@ -7,7 +7,7 @@ import { attentionGoal, CHECK } from "../board/attentionGoal";
 import { answers, groupInbox, marksDone } from "../board/inboxOrder";
 import { useSafeClear } from "../../hooks/useSafeClear";
 import { fullTime, waitedFor } from "../../lib/time";
-import { snoozeEndText, snoozeForever, type SnoozeLength } from "../../lib/snooze";
+import { shortSnoozes, snoozeEndText, snoozeForever, type SnoozeLength } from "../../lib/snooze";
 import { useNow } from "../../hooks/useNow";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { SwipeRow } from "./SwipeRow";
@@ -61,11 +61,14 @@ export function ShowMore({ total, shown, className = "", ...rest }: { total: num
   );
 }
 
+type RowAction = { label: string; title?: string; sub?: string; sep?: boolean; run: () => void };
+
 /**
  * The ⋯ next to a row's one button: the row's other actions (Snooze, ...) in a small menu, a bottom sheet on a phone.
- * Shown where there is no hover to reveal them (the Inbox on touch screens).
+ * Shown where there is no hover to reveal them (the Inbox on touch screens). `actions` is asked for when the menu is
+ * drawn: a label can name a time of day.
  */
-export function RowMore({ label, actions }: { label: string; actions: { label: string; title?: string; sub?: string; sep?: boolean; run: () => void }[] }) {
+export function RowMore({ label, actions }: { label: string; actions: () => RowAction[] }) {
   const [open, setOpen] = useState(false);
   // Opens upward when the list (or the window) has no room for it below, e.g. on the last row.
   const [up, setUp] = useState(false);
@@ -100,7 +103,7 @@ export function RowMore({ label, actions }: { label: string; actions: { label: s
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
           <div className={`inbox-menu row-more-menu${up ? " up" : ""}`} role="menu" ref={menu}>
-            {actions.map((a) => (
+            {actions().map((a) => (
               <Fragment key={a.label}>
                 {a.sep && <div className="menu-sep" role="separator" />}
                 <button className="menu-item" title={a.title} onClick={() => { setOpen(false); a.run(); }}>
@@ -319,17 +322,18 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const open = { label: attentionGoal(i.attention)?.button === CHECK ? CHECK : answers(i) ? "Answer" : "Open", title: tip("Open the ticket", "(Enter)"), run: () => pick(i, answers(i) ? onAnswer : onPick) };
     const markDone = { label: "Mark done", title: tip("Move it to Done", "(d)"), run: done };
     const snoozeIt = { label: "Snooze", title: tip("Hide it from the Inbox and counts for a day, or until something changes", "(s)"), run: snooze };
+    const short = () => shortSnoozes().map((s) => ({ label: s.label, title: s.title, run: () => clear(key, () => onSnooze(i, true, s.len)) }));
     const longer = [
       { label: "Snooze for a week", title: "Hide it for a week, or until something changes", run: () => clear(key, () => onSnooze(i, true, "week")) },
       { label: "Snooze until I unsnooze", title: "Hide it until you unsnooze it, or until something changes", run: () => clear(key, () => onSnooze(i, true, "forever")) },
-      ...(onTrack ? [{ label: "Tracking only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : []),
     ];
+    const track = onTrack ? [{ label: "Tracking only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : [];
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;
     const pinged = { label: "Should have pinged me", title: `Tell ${alertsMateWords(helper?.status?.by).who} you wanted to hear about this sooner`, run: () => helper?.onShouldHavePinged(i) };
     const said = rowLine(line, [i.attention.label, i.ask]);
-    const others = marksDone(i) ? [snoozeIt] : [markDone, snoozeIt];
-    const menu = [...longer.slice(0, 2), ...(isHeldLine(line) ? [pinged] : []), ...longer.slice(2)];
+    const others = marksDone(i) ? [] : [markDone];
+    const rest = [...longer, ...(isHeldLine(line) ? [pinged] : []), ...track];
     return (
       <div key={key} className={`inbox-entry${leaving(key) ? " leaving" : ""}`}>
         <div className="inbox-entry-in">
@@ -350,10 +354,10 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
             <span className="inbox-actions">
               <button className={`btn small${primary === markDone ? "" : " primary"}`} tabIndex={-1} onClick={primary.run} title={primary.title}>{primary.label}</button>
               <span className="inbox-secondary">
-                {others.map((a) => <button key={a.label} className="btn small ghost" tabIndex={-1} onClick={a.run} title={a.title}>{a.label}</button>)}
-                <RowMore label={i.title} actions={menu} />
+                {[...others, snoozeIt].map((a) => <button key={a.label} className="btn small ghost" tabIndex={-1} onClick={a.run} title={a.title}>{a.label}</button>)}
+                <RowMore label={i.title} actions={() => [...short(), ...rest]} />
               </span>
-              <RowMore label={i.title} actions={[...others, ...menu]} />
+              <RowMore label={i.title} actions={() => [...others, ...short(), { ...snoozeIt, label: "Snooze for a day" }, ...rest]} />
             </span>
           </SwipeRow>
         </div>

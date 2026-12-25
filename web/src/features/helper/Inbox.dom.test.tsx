@@ -23,7 +23,17 @@ test("a Need me row's ⋯ offers Tracking only below the Snooze items, and it cl
     const more = [...host.querySelectorAll<HTMLButtonElement>(".row-more-btn")].pop()!;
     act(() => more.click());
     const labels = [...document.querySelectorAll(".row-more-menu .menu-label")].map((l) => l.firstChild!.textContent);
-    expect(labels.slice(-3)).toEqual(["Snooze for a week", "Snooze until I unsnooze", "Tracking only"]);
+    const morning = expect.stringMatching(/^Snooze until (tomorrow 9:00|9:00 today)$/);
+    // The last ⋯ is the touch one; the first, beside the Snooze button on a computer, leaves out what has a button there.
+    expect(labels).toEqual(["Mark done", "Snooze for an hour", morning, "Snooze for a day", "Snooze for a week", "Snooze until I unsnooze", "Tracking only"]);
+    act(() => more.click());
+    const wide = host.querySelector<HTMLButtonElement>(".row-more-btn")!;
+    act(() => wide.click());
+    expect([...document.querySelectorAll(".row-more-menu .menu-label")].map((l) => l.firstChild!.textContent))
+      .toEqual(["Snooze for an hour", morning, "Snooze for a week", "Snooze until I unsnooze", "Tracking only"]);
+    expect([...wide.closest(".inbox-secondary")!.querySelectorAll(":scope > .btn")].map((b) => b.textContent)).toEqual(["Mark done", "Snooze"]);
+    act(() => wide.click());
+    act(() => more.click());
     const track = [...document.querySelectorAll<HTMLButtonElement>(".row-more-menu .menu-item")].pop()!;
     expect(track.textContent).toContain("Keep it on the board, stop asking until I turn it off");
     expect(track.previousElementSibling?.getAttribute("role")).toBe("separator");
@@ -55,7 +65,7 @@ test("the Inbox shows the notice about alerts only when the board says so", () =
 });
 
 test("held d and s clear one row, and one press on the Older row snoozes it once; the arrows repeat", async () => {
-  const did: string[] = [];
+  const did: string[] = [], lengths: unknown[] = [];
   const old = "2026-01-01T08:00:00.000Z";
   const item = (id: string, since = new Date().toISOString()) => ({ profile: "p", profileName: "P", id, title: id, status: "review", attention: { kind: "review", label: "Ready for review", since } }) as unknown as InboxItem;
   let items = [item("t_1"), item("t_2"), item("t_3"), item("t_4"), item("t_5", old), item("t_6", old)];
@@ -63,7 +73,7 @@ test("held d and s clear one row, and one press on the Older row snoozes it once
   const root = createRoot(host);
   const gone = (word: string) => (i: InboxItem) => { did.push(`${word} ${i.id}`); items = items.filter((x) => x.id !== i.id); draw(); };
   const draw = () => root.render(createElement(InboxList, {
-    inboxState: "ready", retryInbox: () => {}, items, onPick: () => {}, onMarkDone: gone("done"), onSnooze: gone("snooze"), onSnoozeAll: (all: InboxItem[]) => did.push(`all ${all.length}`),
+    inboxState: "ready", retryInbox: () => {}, items, onPick: () => {}, onMarkDone: gone("done"), onSnooze: (i: InboxItem, _on: boolean, len = "day") => { lengths.push(len); gone("snooze")(i); }, onSnoozeAll: (all: InboxItem[]) => did.push(`all ${all.length}`),
   } as any));
   const key = (k: string, repeat = false) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, repeat, bubbles: true, cancelable: true }));
   const hold = async (k: string) => {
@@ -82,6 +92,7 @@ test("held d and s clear one row, and one press on the Older row snoozes it once
     expect(did).toHaveLength(1);
     await hold("s");
     expect(did.map((d) => d.split(" ")[0])).toEqual(["done", "snooze"]);
+    expect(lengths).toEqual(["day"]);
     const before = document.activeElement;
     key("ArrowDown", true);
     expect(document.activeElement === before).toBe(false);

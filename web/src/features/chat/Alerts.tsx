@@ -11,6 +11,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardSignIn, useSignInActions } from "./signInAlert";
 import { CardMenu } from "./AlertMenu";
+import type { SnoozeLength } from "../../lib/snooze";
 import { soloAction } from "./soloAlert";
 
 /**
@@ -74,7 +75,8 @@ export interface InboxExtra {
   told?: string;
   /** In the card's ⋯, only while the ticket itself waits. */
   onDone?: () => void;
-  onSnooze?: () => void;
+  /** Without a length: a day. */
+  onSnooze?: (len?: SnoozeLength) => void;
 }
 
 /**

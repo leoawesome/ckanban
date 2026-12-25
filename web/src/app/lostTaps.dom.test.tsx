@@ -135,6 +135,7 @@ const done: [string, () => unknown, string][] = [
   ["Mark done", () => hooks.move("t1", "done"), "Shipped: Refund"],
   ["Mark done in the Inbox, another board", () => hooks.inboxDone(item("t1", "c")), "Shipped: Refund"],
   ["snooze", () => hooks.inboxSnooze(item("t1"), true, "week"), "Snoozed for a week: Refund"],
+  ["snooze for an hour", () => hooks.inboxSnooze(item("t1"), true, "hour"), "Snoozed for an hour: Refund"],
   ["snooze until undone", () => hooks.inboxSnooze(item("t1"), true, "forever"), "Snoozed until you unsnooze: Refund"],
 ];
 for (const [name, tap, says] of done) {

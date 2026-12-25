@@ -1,36 +1,78 @@
 // Inbox snooze lengths and how a snooze's end reads (no browser APIs, so tests can load it).
 import { timeUntil } from "./time";
 
-/** Snooze (1 day, the s key), Snooze for a week, Snooze until I unsnooze. Any of them ends when the ticket changes. */
-export type SnoozeLength = "day" | "week" | "forever";
+/**
+ * Snooze (1 day, the s key), for an hour, for a week, until I unsnooze, or until a set moment (`snoozeMorning`), which
+ * a menu entry carries so that its label and the tap mean the same one. Any of them ends when the ticket changes.
+ */
+export type SnoozeLength = "hour" | "day" | "week" | "forever" | { until: string };
 
 /** "Until I unsnooze" is stored as this far-off end (src/helper/attention.ts SNOOZE_FOREVER). */
 export const SNOOZE_FOREVER = "9999-12-31T23:59:59.000Z";
-const DAY_MS = 24 * 3600_000;
+const HOUR_MS = 3600_000;
+const DAY_MS = 24 * HOUR_MS;
+const HOURS = { hour: 1, day: 24, week: 7 * 24 };
 
 export const snoozeForever = (until: string | null | undefined) => !!until && Date.parse(until) >= Date.parse("9000-01-01T00:00:00.000Z");
+
+/** The next morning's 9:00 on this device's clock: before 5:00 the night isn't over, so that is the same day's. */
+export function snoozeMorning(now = Date.now()): { until: string } {
+  const d = new Date(now);
+  // By calendar day, not by adding 24 hours: a day is 23 or 25 hours long when the clocks change.
+  return { until: new Date(d.getFullYear(), d.getMonth(), d.getDate() + (d.getHours() < 5 ? 0 : 1), 9).toISOString() };
+}
+
+/** The lengths a menu offers above "for a day". Make them when the menu is drawn: the morning's label names its end. */
+export function shortSnoozes(now = Date.now()): { label: string; title: string; len: SnoozeLength }[] {
+  const morning = snoozeMorning(now);
+  return [
+    { label: "Snooze for an hour", title: "Hide it for an hour, or until something changes", len: "hour" },
+    { label: `Snooze ${snoozeWords(morning, now)}`, title: `Hide it ${snoozeWords(morning, now)}, or until something changes`, len: morning },
+  ];
+}
 
 /** When a snooze of this length that starts now ends. */
 export function snoozeUntil(len: SnoozeLength, now = Date.now()): string {
   if (len === "forever") return SNOOZE_FOREVER;
-  return new Date(now + (len === "week" ? 7 : 1) * DAY_MS).toISOString();
+  // A menu left open past the moment it names (the computer slept): the next morning.
+  if (typeof len === "object") return Date.parse(len.until) > now ? len.until : snoozeMorning(now).until;
+  return new Date(now + HOURS[len] * HOUR_MS).toISOString();
 }
 
-/** What the request body says: nothing for a day, hours for a week, forever for no end. */
-export function snoozeBody(len: SnoozeLength): Record<string, unknown> {
-  return len === "forever" ? { forever: true } : len === "week" ? { hours: 7 * 24 } : {};
+/** What the request body says: nothing for a day, forever for no end, else hours (a part of one too). */
+export function snoozeBody(len: SnoozeLength, now = Date.now()): Record<string, unknown> {
+  if (len === "forever") return { forever: true };
+  if (len === "day") return {};
+  return { hours: typeof len === "object" ? (Date.parse(snoozeUntil(len, now)) - now) / HOUR_MS : HOURS[len] };
 }
 
-/** "Snoozed X for a day" / "for a week" / "until you unsnooze". */
-export const snoozeWords = (len: SnoozeLength) => (len === "forever" ? "until you unsnooze" : len === "week" ? "for a week" : "for a day");
+/** "Snoozed X for an hour" / "for a day" / "for a week" / "until tomorrow 9:00" / "until you unsnooze". */
+export function snoozeWords(len: SnoozeLength, now = Date.now()): string {
+  if (typeof len === "object") return `until ${clockDay(Date.parse(snoozeUntil(len, now)), now)}`;
+  return { hour: "for an hour", day: "for a day", week: "for a week", forever: "until you unsnooze" }[len];
+}
 
-/** The Snoozed section's end: "until you unsnooze", "until 16 Nov" (over a day away), else "back in 5h". */
+/** "tomorrow 9:00" on the day before, else "9:00 today". */
+function clockDay(t: number, now: number): string {
+  const d = new Date(t);
+  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return isTomorrow(d, now) ? `tomorrow ${time}` : `${time} today`;
+}
+
+function isTomorrow(d: Date, now: number): boolean {
+  const n = new Date(now);
+  return d.toDateString() === new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).toDateString();
+}
+
+/** The Snoozed section's end: "until you unsnooze", "until 16 Nov" (over a day away; "until tomorrow 9:00" when that is tomorrow), else "back in 5h". */
 export function snoozeEndText(until: string, now = Date.now()): string {
   if (snoozeForever(until)) return "until you unsnooze";
   const t = Date.parse(until);
   // A minute of room: the page's clock (useNow) can be half a minute behind, and a day's snooze says "back in 24h" at once.
   if (t - now > DAY_MS + 60_000) {
-    const d = new Date(t);
+    // The server's clock adds the moment the request took: the nearest minute.
+    const d = new Date(Math.round(t / 60_000) * 60_000);
+    if (isTomorrow(d, now)) return `until ${clockDay(d.getTime(), now)}`;
     return `until ${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
   }
   return t - Date.now() >= DAY_MS - 60_000 ? "back in 24h" : `back ${timeUntil(until)}`;

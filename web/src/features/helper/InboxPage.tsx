@@ -9,6 +9,7 @@ import type { InboxRows, UrgentRow } from "./inboxRows";
 import { PushHint } from "./PushHint";
 import { SwipeRow } from "./SwipeRow";
 import { rowLine } from "./helper";
+import type { SnoozeLength } from "../../lib/snooze";
 
 /**
  * The Inbox of both layouts: everything that waits on the user in one screen, each ticket once (inboxRows.ts). Urgent
@@ -29,7 +30,7 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
   const { urgent, rest, total } = rows;
   const urgentCard = ({ key, card, item }: UrgentRow) => {
     const done = item && (() => clear(key, () => onMarkDone(item)));
-    const snooze = item && (() => clear(key, () => onSnooze(item, true)));
+    const snooze = item && ((len?: SnoozeLength) => clear(key, () => onSnooze(item, true, len)));
     const line = card.board && helper?.status?.on ? helper.status.lines[`${card.board}/${card.ticketId}`] : undefined;
     const extra: InboxExtra = { ask: item?.ask, brief: briefAsk(item), said: saidAsk(item), told: line?.startsWith("Urgent") ? rowLine(line, []) : undefined, onDone: done, onSnooze: snooze };
     // The same keys as on a row below: d marks done, s snoozes; held down, once.

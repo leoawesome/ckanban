@@ -24,7 +24,7 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
   act(() => root.render(createElement(InboxPage, {
     items, rows: inboxRows(items, [], view.waiting), alerts: { view, state: "ready", load: () => {}, retry: () => {} }, inboxState: "ready", retryInbox: () => {},
     helper: { status, onShouldHavePinged: () => {}, onNoticeSeen: () => {} },
-    onPick: () => {}, onMarkDone: (i: any) => did.push(`done ${i.id}`), onSnooze: (i: any) => did.push(`snooze ${i.id}`), onSnoozeAll: () => {}, onSetupPush: () => {},
+    onPick: () => {}, onMarkDone: (i: any) => did.push(`done ${i.id}`), onSnooze: (i: any, _on: boolean, len = "day") => did.push(`snooze ${i.id} ${len}`), onSnoozeAll: () => {}, onSetupPush: () => {},
   } as any)));
   try {
     const card = host.querySelector(".alert-card")!;
@@ -39,17 +39,23 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
     expect(card.querySelector(".alert-ask")!.className).toBe("alert-ask");
     const wait = () => act(() => new Promise((r) => setTimeout(r, 500)));
     act(() => card.querySelector<HTMLButtonElement>(".alert-more-btn")!.click());
-    expect([...card.querySelectorAll(".menu-item .menu-label")].map((e) => e.firstChild!.textContent)).toEqual(["Mark done", "Snooze", "Stop reminders", "Not urgent", "Details"]);
+    expect([...card.querySelectorAll(".menu-item .menu-label")].map((e) => e.firstChild!.textContent)).toEqual([
+      "Mark done", "Snooze for an hour", expect.stringMatching(/^Snooze until (tomorrow 9:00|9:00 today)$/), "Snooze for a day", "Stop reminders", "Not urgent", "Details",
+    ]);
     act(() => card.querySelector<HTMLButtonElement>(".menu-item")!.click());
     await wait();
     act(() => { card.querySelector(".alert-open")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true })); });
     await wait();
-    expect(did).toEqual(["done t_1", "snooze t_1"]);
+    expect(did).toEqual(["done t_1", "snooze t_1 day"]);
     // The same key still held (or held since the card above it went) does nothing.
     act(() => { card.querySelector(".alert-open")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", repeat: true, bubbles: true })); });
     act(() => { card.querySelector(".alert-open")!.dispatchEvent(new KeyboardEvent("keydown", { key: "d", repeat: true, bubbles: true })); });
     await wait();
     expect(did).toHaveLength(2);
+    act(() => card.querySelector<HTMLButtonElement>(".alert-more-btn")!.click());
+    act(() => card.querySelectorAll<HTMLButtonElement>(".menu-item")[1].click());
+    await wait();
+    expect(did[2]).toBe("snooze t_1 hour");
   } finally {
     act(() => root.unmount());
     host.remove();

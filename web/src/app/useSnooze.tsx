@@ -27,7 +27,9 @@ export function useSnooze({ loadInbox, loadTickets, profileName, setInbox, setSn
 }) {
   /** says: Unsnooze also says where the card went, with Undo (the board; in the Inbox the row is seen coming back). */
   const inboxSnooze = async (i: InboxItem, on: boolean, len: SnoozeLength = "day", says = false) => {
-    const until = snoozeUntil(len);
+    // One moment for the end, the request and the message, so all three name the same end.
+    const now = Date.now();
+    const until = snoozeUntil(len, now), body = snoozeBody(len, now), words = snoozeWords(len, now);
     const other = (x: InboxItem) => x.profile !== i.profile || x.id !== i.id;
     // Your own action: the row coming back (Unsnooze, Undo) plays no "needs you" sound.
     noteOwnAction(`${i.profile}/${i.id}`);
@@ -36,8 +38,8 @@ export function useSnooze({ loadInbox, loadTickets, profileName, setInbox, setSn
     if (i.profile === slug) setTickets((ts) => ts.map((t) => (t.id === i.id ? { ...t, attention: on ? null : i.attention, snoozed: on ? { attention: i.attention, until } : null } : t)));
     const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
     try {
-      const t = await (on ? api.snooze(i.profile, i.id, snoozeBody(len)) : api.unsnooze(i.profile, i.id));
-      if (on) toast(<>Snoozed {snoozeWords(len)}: <b>{i.title}</b></>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, (e) => tapFailed(e, "unsnooze", i.title)); } } });
+      const t = await (on ? api.snooze(i.profile, i.id, body) : api.unsnooze(i.profile, i.id));
+      if (on) toast(<>Snoozed {words}: <b>{i.title}</b></>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, (e) => tapFailed(e, "unsnooze", i.title)); } } });
       else if (says) {
         const again = () => {
           const body = i.snoozedUntil ? snoozeAgainBody(i.snoozedUntil) : null;
