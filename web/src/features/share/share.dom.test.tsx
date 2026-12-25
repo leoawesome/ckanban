@@ -27,6 +27,7 @@ const { api, copyLater } = await import("../../lib/api");
 const store = await import("./store");
 const { OwnerMessage } = await import("./PersonMessage");
 const { ShareWindows } = await import("./ShareWindows");
+const { TicketMenu } = await import("../ticket/TicketMenu");
 type ShareMessage = import("../../lib/api").ShareMessage;
 
 let stop: (() => void)[] = [];
@@ -104,6 +105,48 @@ test("Done asks first while someone is in the ticket, on any way there", async (
   expect(await may).toBe(true);
   await act(async () => { await api.updateTicket("b", "t1", { status: "done" }); });
   expect(patches()).toBe(1);
+});
+
+const noop = () => {};
+/** The ticket's ⋯, opened: each row's name and value, and whether a line follows the first. */
+async function menu(ticket: object, more: object = { shareAs: "@pip" }) {
+  const host = await render(createElement(TicketMenu, { slug: "b", ticket: { id: "t1", status: "review", ...ticket }, working: false, live: false, onBranch: noop, onCheckPr: noop, onDelete: noop, ...more } as any));
+  await act(async () => host.querySelector<HTMLButtonElement>(".more-btn")!.click());
+  return {
+    rows: [...host.querySelectorAll(".menu-item")].map((r) => [r.querySelector(".menu-label")!.textContent, r.querySelector(".menu-value")?.textContent ?? null]),
+    line: host.querySelectorAll(".ticket-menu > *")[1]?.className === "menu-sep",
+    first: host.querySelector<HTMLButtonElement>(".menu-item")!,
+  };
+}
+
+test("a phone's ⋯ starts with Share, which opens the share window; a computer's has no such row", async () => {
+  await board(null);
+  const { rows, line, first } = await menu({});
+  expect([rows[0], line]).toEqual([["Share", null], true]);
+  await act(async () => first.click());
+  await settle();
+  expect(document.querySelector("[role=dialog]")).not.toBeNull();
+  expect((await menu({}, {})).rows[0]).toEqual(["Copy ID", null]);
+});
+
+test("while shared the row says Sharing with who is in, or Link, and opens the people", async () => {
+  await board({ ...SHARE, people: [SHARE.people[0], { ...SHARE.people[0], id: "p2", name: "Tom" }] });
+  const { rows, line, first } = await menu({});
+  expect([rows[0], line]).toEqual([["Sharing", "Maya and Tom"], true]);
+  await act(async () => first.click());
+  await settle();
+  expect(document.querySelector("[role=dialog]")!.textContent).toContain("Tom");
+  stop.splice(0).forEach((f) => f());
+  await board({ ...SHARE, people: [] });
+  expect((await menu({})).rows[0]).toEqual(["Sharing", "Link"]);
+  // A Done ticket that is still shared keeps it.
+  expect((await menu({ status: "done" })).rows[0]).toEqual(["Sharing", "Link"]);
+});
+
+test("no Share row on a task, or on a Done ticket that isn't shared", async () => {
+  await board(null);
+  expect((await menu({ tool: { main: "t0" } })).rows[0]).toEqual(["Copy ID", null]);
+  expect((await menu({ status: "done" })).rows[0]).toEqual(["Copy ID", null]);
 });
 
 test("nothing is asked for another change, another ticket, or a ticket that isn't shared", async () => {

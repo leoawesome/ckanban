@@ -118,17 +118,37 @@ test("next and previous: from the menu and the keys, greyed at the ends", async 
   expect(went).toEqual([]);
 });
 
-test("phone: Pin is in ⋯ and leaves the details open; Next and Previous are not there", async () => {
+test("phone: Pin is in the top bar's ⋯, the keyboard goes back to it, and . opens it; Next and Previous are not there", async () => {
   const pins: boolean[] = [];
   await mount(390);
   await render(ticket, { onPin: (on) => { pins.push(on); }, nav: { prev: "before", next: "after", go() {} } });
-  await click(".phone-who .ticket-title");
-  await click(".ticket-sheet .more-btn");
+  await click(".head-row1 .more-btn");
   expect(menuRow("Next ticket") ?? menuRow("Previous ticket")).toBeUndefined();
   await act(async () => menuRow("Pin to top").click());
   expect(pins).toEqual([true]);
   expect(!!find(".ticket-menu")).toBe(false);
-  expect(find(".ticket-sheet")).toBeTruthy();
+  expect(document.activeElement === find(".head-row1 .more-btn")).toBe(true);
+  await key(".");
+  expect(!!find(".ticket-menu")).toBe(true);
+});
+
+test("phone: Back closes the top bar's ⋯ and gives the keyboard back to it", async () => {
+  await mount(390);
+  await click(".head-row1 .more-btn");
+  await act(async () => { await new Promise((r) => setTimeout(r, 30)); history.back(); await new Promise((r) => setTimeout(r, 30)); });
+  expect(!!find(".ticket-menu")).toBe(false);
+  expect(document.activeElement === find(".head-row1 .more-btn")).toBe(true);
+});
+
+test("phone: a window opened from the top bar's ⋯ gives the keyboard back to ⋯", async () => {
+  await mount(390);
+  await click(".head-row1 .more-btn");
+  await act(async () => { menuRow("Delete ticket…").click(); await new Promise((r) => setTimeout(r, 30)); });
+  expect(!!find(".ticket-menu")).toBe(false);
+  expect(find(".confirm h3").textContent).toContain("Delete");
+  await act(async () => { [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent!.startsWith("Cancel"))!.click(); await new Promise((r) => setTimeout(r, 30)); });
+  expect(find(".confirm")).toBeNull();
+  expect(document.activeElement === find(".head-row1 .more-btn")).toBe(true);
 });
 
 for (const width of [390, 1280]) test(`the details hold what left the top: the plan used and the alert with its message, at ${width}px`, async () => {
@@ -312,19 +332,20 @@ test("phone: Escape in the title's edit box cancels the edit and keeps the sheet
   expect(writes).toEqual([]);
 });
 
-test("phone header: two-line title, no status row while its own run works; the sheet has ⋯ and × above the title and the teammate's activity", async () => {
+test("phone header: two-line title, no status row while its own run works; ⋯ is in the top bar; the sheet has only × above the title and the teammate's activity", async () => {
   const running = { ...ticket, status: "in_progress", runStartedAt: new Date(Date.now() - 180_000).toISOString(), lastActivity: "Editing Chat.tsx" } as Ticket;
   await mount(390, undefined, running);
   expect(find(".phone-who .ticket-face")).toBeNull();
   expect(find(".phone-who").textContent).not.toContain("@claude");
   // The chat shows the run working, so the header has no status row under the title.
   expect(find(".phone-who .pw-status")).toBeNull();
-  expect(find(".head-row1 .ticket-menu-wrap")).toBeNull();
+  expect([...document.querySelectorAll(".head-row1 > .icon-btn, .head-row1 .ticket-menu-wrap > button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Back to the board", "Ticket actions"]);
+  expect(find(".head-row1 .more-btn svg").getAttribute("width")).toBe("20");
   await click(".phone-who .ticket-title");
   const sheet = find(".ticket-sheet");
   expect(sheet.getAttribute("aria-label") ?? sheet.querySelector("h3")?.textContent).toContain(running.title);
   expect(sheet.textContent).not.toContain("Ticket details");
-  expect([...sheet.querySelectorAll(".modal-head button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Ticket actions", "Close"]);
+  expect([...sheet.querySelectorAll(".modal-head button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Close"]);
   expect(sheet.querySelector(".modal-head")!.compareDocumentPosition(find(".ts-title")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect([...sheet.querySelectorAll("button")].some((b) => b.textContent === "Rename")).toBe(false);
   expect(find(".ts-who").textContent).toContain("@claude");
@@ -678,7 +699,7 @@ for (const width of [390, 1280]) {
     expect(!!find(".run-sheet")).toBe(false);
     expect(document.activeElement === find(".model-link")).toBe(true);
     // He learned it in the ⋯ menu: the entry stays.
-    await click(width < 720 ? ".ticket-sheet .more-btn" : ".more-btn");
+    await click(".head-row1 .more-btn");
     expect(find(".ticket-menu").textContent).toContain("Teammate and model");
   });
 
@@ -707,7 +728,7 @@ for (const width of [390, 1280]) {
     expect(find(".details-pinned").textContent).not.toContain("Chat memory used");
     // Nothing to show under "Chat and work": an empty box, which the styles hide with its heading.
     expect(document.querySelectorAll(".details-pinned .details-group")[1].childNodes.length).toBe(0);
-    await click(width < 720 ? ".ticket-sheet .more-btn" : ".more-btn");
+    await click(".head-row1 .more-btn");
     expect([...document.querySelectorAll(".ticket-menu .menu-item")].some((b) => b.textContent!.startsWith("Context"))).toBe(false);
   });
 }

@@ -668,9 +668,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     trigger?.focus();
     trigger?.click();
   };
-  // "." opens the ⋯ menu, which puts the keyboard on its first item (on a phone it is in the title sheet: no key).
+  // "." opens the ⋯ menu, which puts the keyboard on its first item.
   const openMenu = () => {
-    const trigger = phone ? null : panelRef.current?.querySelector<HTMLButtonElement>(".ticket-menu-wrap > .more-btn");
+    const trigger = panelRef.current?.querySelector<HTMLButtonElement>(".ticket-menu-wrap > .more-btn");
     trigger?.click();
     return !!trigger;
   };
@@ -775,7 +775,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const { choices, dialog } = useRunChoices(profile, ticket, onError);
   const meetingOpen = !!huddle && !huddle.cancelledAt && huddle.status !== "closed"
     && (!ticket.desk?.meeting || ticket.desk.meeting.id === huddle.id);
-  const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} live={!!(ticket.terminalOpen || linked?.live)}
+  const menu = <TicketMenu ticket={ticket} working={working} shareAs={phone ? claude : undefined} live={!!(ticket.terminalOpen || linked?.live)}
     slug={slug} pin={canPin ? { on: pinned, toggle: togglePin } : undefined}
     nav={phone ? undefined : { next: nav?.next ? () => step(nav.next) : undefined, prev: nav?.prev ? () => step(nav.prev) : undefined,
       off: editing ? "Save or cancel the description first" : undefined }}
@@ -1000,7 +1000,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
   // Phones: the title on up to two lines, then only the status words (dot, words, run time or the question link), left
-  // out while the ticket's own run replies (the chat shows that); the teammate and the ⋯ menu are in the details sheet the title opens.
+  // out while the ticket's own run replies (the chat shows that); the teammate is in the details sheet the title opens.
   const phoneDot = <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
   const phoneWho = (
     <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
@@ -1133,8 +1133,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
               </div>
             )}
             <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
-            <ShareButton slug={slug} ticket={ticket} ai={claude} phone={phone} />
-            {!phone && menu}
+            {!phone && <ShareButton slug={slug} ticket={ticket} ai={claude} />}
+            {menu}
             {dialog}
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
@@ -1164,7 +1164,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             }
           }}
           renderDetails={phone && sheet ? (desk) => (
-            <TicketSheet face={face} tags={tagEditor} menu={menu} footer={footer} editing={editing} teammate={teammate} model={modelLink} modelUsed={modelUsed} doing={doing} title={title || ticket.title} focusMove={sheet === "move"}
+            <TicketSheet face={face} tags={tagEditor} footer={footer} editing={editing} teammate={teammate} model={modelLink} modelUsed={modelUsed} doing={doing} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
               guard={!description.busy && dirtyDescription} onClose={() => { if (description.busy) return; if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>

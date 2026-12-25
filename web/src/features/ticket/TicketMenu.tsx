@@ -1,21 +1,24 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
-import { ArrowDownIcon, ArrowUpIcon, AtIcon, BoardIcon, BranchIcon, CheckIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
+import { ArrowDownIcon, ArrowUpIcon, AtIcon, BoardIcon, BranchIcon, CheckIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon, UserPlusIcon } from "../../components/icons";
 import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
 import { KeyHint } from "../../components/KeyHint";
 import { MenuSheet } from "../../components/MenuSheet";
+import { usePhone } from "../../hooks/usePhone";
+import { useTicketShare } from "../share/ShareButton";
 import { useChatMemory } from "./TicketSheet";
 
 /**
- * The ticket's ⋯ actions: one plain list with thin lines between its groups (moving around, how the teammate works and
- * who helps, the ticket itself, Delete). A row that doesn't apply is left out, and a group with no rows takes its line
+ * The ticket's ⋯ actions, in its top bar: one plain list with thin lines between its groups (Share on a phone, moving
+ * around, how the teammate works and who helps, the ticket itself, Delete). A row that doesn't apply is left out, and a group with no rows takes its line
  * along. What a row needs explained is its tooltip, which screen readers read too.
  * ↑↓ move through every row, a row's own key (J, K, P) picks it, Esc closes only the menu.
  */
-export function TicketMenu({ onPick, pin, nav, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, slug, doneCheck, tracking, canBranch = true }: {
-  onPick?: () => void;
+export function TicketMenu({ shareAs, pin, nav, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, slug, doneCheck, tracking, canBranch = true }: {
+  /** Phones: who works on the ticket ("@pip"), for a Share row at the top. A computer has a Share button instead. */
+  shareAs?: string;
   /** Pin to the top of its column, or unpin; missing when it can't be pinned (Done). */
   pin?: { on: boolean; toggle: () => void };
   /** Computers: the neighbouring tickets of the column, each missing at its end. `off`: why none can be opened now. */
@@ -96,10 +99,11 @@ export function TicketMenu({ onPick, pin, nav, runSettings, ticket, working, liv
     setCopied(key);
     closeTimer.current = setTimeout(() => close(), 700);
   };
-  // With onPick the details sheet under this menu closes too: two Back steps go, and a window opened at once would take
-  // over only one of them, leaving a Back that does nothing.
-  const pick = (fn: () => void) => () => { close(false); if (onPick) { onPick(); afterBackSteps(fn); } else fn(); };
-  // Stays in the ticket: the keyboard goes back to the ⋯ button, and on a phone the details stay open.
+  // On a phone the menu is a sheet with a Back step of its own. What a row does waits until that step is gone: a new tab
+  // in the address would land on it and be lost. The keyboard waits on ⋯, so a window opened here gives it back there.
+  const phone = usePhone();
+  const pick = (fn: () => void) => () => { close(phone); if (phone) afterBackSteps(fn); else fn(); };
+  // Stays in the ticket: the keyboard goes back to the ⋯ button.
   const stay = (fn: () => void) => () => { close(); fn(); };
   const copyRow = (key: string, label: string, text: string) => (
     <Row icon={copied === key ? <CheckIcon size={16} /> : <CopyIcon size={16} />} title={text} onClick={() => copyItem(key, text)}
@@ -108,7 +112,12 @@ export function TicketMenu({ onPick, pin, nav, runSettings, ticket, working, liv
 
   const { who: ai } = useDeskName();
   const wait = `Wait until ${ai} is done`;
+  const share = useTicketShare(slug ?? "", ticket, shareAs ?? "");
   const groups: ReactNode[][] = [
+    [
+      shareAs && share && <Row icon={<UserPlusIcon size={16} />} label={share.on ? "Sharing" : "Share"} title={share.label}
+        end={share.on && <span className="menu-value">{share.who}</span>} onClick={pick(share.open)} />,
+    ],
     [
       pin && <Row icon={<PinIcon size={16} />} label={pin.on ? "Unpin" : "Pin to top"} keyName="P" title={pin.on ? "It is at the top of its column" : "Keep it at the top of its column"} onClick={stay(pin.toggle)} />,
       nav && <Row icon={<ArrowDownIcon size={16} />} label="Next ticket" keyName="J" off={nav.off ?? (nav.next ? undefined : "No ticket after this one in its column")} title="The one below it in its column (↓ or J)" onClick={stay(() => nav.next?.())} />,
@@ -145,12 +154,12 @@ export function TicketMenu({ onPick, pin, nav, runSettings, ticket, working, liv
       <button ref={button} className={`icon-btn more-btn ${open ? "on" : ""}`} aria-haspopup="menu" aria-expanded={open}
         aria-label={live ? "Ticket actions (open in a terminal)" : "Ticket actions"}
         title="Ticket actions (.)" onClick={() => (open ? close() : setOpen(true))}>
-        <MoreIcon size={16} />
+        <MoreIcon size={phone ? 20 : 16} />
         {live && <span className="more-dot" aria-hidden />}
         <KeyHint keys="." />
       </button>
       {open && (
-        <MenuSheet onClose={() => close(false)}>
+        <MenuSheet onClose={() => close(false)} onBack={() => close()}>
           <div className="inbox-menu ticket-menu" role="menu" aria-label="Ticket actions" ref={menu} onKeyDown={onKey}>
             {groups.map((rows) => rows.filter(Boolean)).filter((rows) => rows.length).map((rows, i) => (
               <Fragment key={i}>

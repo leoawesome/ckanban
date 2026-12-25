@@ -5772,8 +5772,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ticket-sheet .editing .details-upper { flex: 1; overflow: hidden; }
   .ticket-sheet .desc-editor.fill textarea { min-height: 0; font-size: var(--fs-lg); }
   .ticket-sheet .ticket-footer { flex: none; }
-  /* Top row: only ⋯ and ×, on the right (the title is under them). */
-  .ticket-sheet .modal-head { justify-content: flex-end; gap: var(--sp-1); padding-top: var(--sp-2); padding-bottom: 0; }
+  /* Top row: only ×, on the right (the title is under it). */
+  .ticket-sheet .modal-head { justify-content: flex-end; padding-top: var(--sp-2); padding-bottom: 0; }
   .ticket-sheet .section-head [aria-pressed] { min-width: var(--tap); }
 
   .new-ticket-actions .btn { min-height: 46px; }
@@ -10162,7 +10162,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .share-float.closes { padding-right: var(--sp-2); }
 .share-float > .icon-btn { flex: none; align-self: flex-start; width: var(--tap-desk); height: var(--tap-desk); margin: calc(-1 * var(--sp-3)) 0 0 calc(-1 * var(--sp-2)); color: var(--muted); }
 
-/* Share at the top of a ticket, and who is in. */
+/* Share at the top of a ticket on a computer, and who is in. */
 .btn.share-btn { display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: 32px; flex: none; }
 .share-with { display: inline-flex; align-items: center; gap: var(--sp-2h); flex: none; min-height: 32px; max-width: 220px; padding: 0 var(--sp-3h) 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .share-with > svg { margin-left: var(--sp-2h); }
@@ -10257,8 +10257,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .person-file { min-height: var(--tap); }
 }
 @media (prefers-reduced-motion: reduce) { .share-float { animation: none; } }
-.icon-btn.share-btn { width: auto; min-width: var(--tap); }
-.icon-btn.share-btn:has(.person-stack) { padding-inline: var(--sp-3h); }
 
 /* ---- The page of someone a ticket was shared with (features/sharepage, share.html) ---- */
 .door { min-height: 100dvh; display: grid; place-items: center; padding: var(--sp-6) var(--sp-5); background: var(--bg); }

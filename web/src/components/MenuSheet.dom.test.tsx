@@ -80,14 +80,12 @@ test("a window opened from the menu: Back closes just that window", async () => 
   expect(location.hash).toBe("#/demo");
 });
 
-test("a pick that also closes the window under the menu leaves no Back step behind", async () => {
-  function Details() {
-    const [sheet, setSheet] = useState(true);
+test("the ticket's ⋯: a pick that changes the page's address and opens a window leaves no Back step or old address behind", async () => {
+  function Ticket() {
     const [ask, setAsk] = useState(false);
     return <>
-      {sheet && <Modal title="Under" onClose={() => setSheet(false)}>
-        <TicketMenu ticket={{ id: "t_1", status: "review" } as never} working={false} onPick={() => setSheet(false)} canBranch={false} onBranch={() => {}} onCheckPr={() => {}} onDelete={() => setAsk(true)} />
-      </Modal>}
+      <TicketMenu ticket={{ id: "t_1", status: "review" } as never} working={false} canBranch={false} onBranch={() => {}} onCheckPr={() => {}}
+        onDelete={() => { history.replaceState(history.state, "", "#/demo?tab=chat"); setAsk(true); }} />
       {ask && <Modal title="Sure?" onClose={() => setAsk(false)}>Delete</Modal>}
     </>;
   }
@@ -95,14 +93,14 @@ test("a pick that also closes the window under the menu leaves no Back step behi
   history.replaceState(null, "", "#/before");
   history.pushState(null, "", "#/demo");
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(<Details />));
+  await act(async () => root.render(<Ticket />));
   await act(async () => document.querySelector<HTMLButtonElement>(".more-btn")!.click());
   await later();
   await act(async () => document.querySelector<HTMLButtonElement>(".menu-sheet .danger")!.click());
   await later();
-  expect([windows(), layers()]).toEqual([["Sure?"], 1]);
+  expect([sheet(), windows(), layers()]).toEqual([false, ["Sure?"], 1]);
   await back();
-  expect(windows()).toEqual([]);
+  expect([windows(), location.hash]).toEqual([[], "#/demo?tab=chat"]);
   await back();
   expect(location.hash).toBe("#/before");
 });

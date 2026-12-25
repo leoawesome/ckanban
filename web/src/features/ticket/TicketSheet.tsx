@@ -41,7 +41,7 @@ interface Extras {
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, model, modelUsed, doing, editing, face, tags, menu, footer }: {
+  teammate, model, modelUsed, doing, editing, face, tags, footer }: {
   /** The ticket's tag editor, under the teammate line. */
   tags?: ReactNode;
   teammate: string;
@@ -52,7 +52,6 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   doing: ReactNode;
   editing: boolean;
   face: ReactNode;
-  menu: ReactNode;
   footer: ReactNode;
   title: string;
   desk?: ReactNode;
@@ -102,9 +101,8 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   };
   const column = columns.find(c => c.value === current)?.label ?? placeLabel(current);
   return (
-    // The top row holds only ⋯ and ×; the title is the dialog's name and sits under them, a tap to edit it.
+    // The top row holds only ×; the title is the dialog's name and sits under them, a tap to edit it.
     <Modal title={title} hideTitle onClose={onClose} className="ticket-sheet" focusDialog
-      beforeClose={!editing && !renaming && menu}
       guard={guard || (renaming && name !== title)}>
       <div ref={box} className="ts-body">
         {!editing && <>
