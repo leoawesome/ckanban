@@ -12,6 +12,10 @@
 // `--related` runs only the test files a change can affect. See scripts/test-plan.ts. (The 10,000-ticket freeze check
 // is `bun run speedcheck` since P4 removed Bun's daemon.)
 //
+// The run is made of groups (the Rust packages, the tests linked to the changed files, the ones picked by area). Each one
+// runs also after another failed; the last lines say how each went and name what failed (scripts/test-groups.ts), and the
+// run ends as failed when any did.
+//
 // The contract tests (test/contract) start the Rust server, so the run first gets one (scripts/test-server.ts): the
 // already built server when rust/ is unchanged, otherwise a quick dev build that `cargo test` shares; the release
 // build (scripts/build-rust.sh) only in CI or with CKANBAN_TEST_RELEASE=1. It prints which. CKANBAN_TEST_NO_RUST_BUILD=1
@@ -21,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedFiles, codeKey, passedAt, recordPass, relatedBase, relatedPlan, rustPackages, SAMPLE } from "./test-plan";
+import { groupRunner, summary } from "./test-groups";
 import { chooseServer } from "./test-server";
 
 const cwd = process.cwd();
@@ -29,13 +34,17 @@ const force = rest.includes("--force") || process.env.CKANBAN_TEST_FORCE === "1"
 const full = rest.includes("--full");
 rest = rest.filter(a => !["--force", "--related", "--full"].includes(a));
 const TEST_ROOTS = ["./web/src", "./scripts", "./test"];
-const runs: string[][] = [];
+const NO_CONTRACT = "--path-ignore-patterns=**/test/contract/**";
+const isContract = (f: string) => f.startsWith("./test/contract/");
+const byArea = (list: string[]) => `Tests picked by area (${files(list)})`;
+const files = (list: string[]) => `${list.length} file${list.length === 1 ? "" : "s"}`;
+const runs: { name: string; target: string[] }[] = [];
 let packages: string[] = [];
 if (full) {
-  runs.push(TEST_ROOTS);
+  runs.push({ name: "All Bun tests", target: TEST_ROOTS });
 } else if (rest.length) {
   if (!rest.some(a => !a.startsWith("-"))) throw new Error("Specify a test path or --full with these options.");
-  runs.push([]);
+  runs.push({ name: "The tests you named", target: [] });
 } else {
   const base = process.env.CKANBAN_TEST_BASE || relatedBase(cwd);
   const changed = base ? changedFiles(cwd, base) : [];
@@ -44,9 +53,9 @@ if (full) {
   for (const reason of plan.why) console.error(reason);
   // Shared startup code is imported by every contract test. Use the explicit selection for those files.
   if (base && changed.some(f => !f.startsWith("rust/") && !f.endsWith(".md"))) {
-    runs.push([`--changed=${base}`, "--path-ignore-patterns=**/test/contract/**"]);
+    runs.push({ name: "Tests linked to the changed files", target: [`--changed=${base}`, NO_CONTRACT] });
   }
-  if (plan.extra.length) runs.push(plan.extra.map(f => `./${f}`));
+  if (plan.extra.length) runs.push({ name: byArea(plan.extra), target: plan.extra.map(f => `./${f}`) });
   if (!runs.length && !packages.length) {
     console.log("No related tests for these files.");
     process.exit(0);
@@ -133,41 +142,63 @@ const fromEnv = Number(process.env.CKANBAN_TEST_WORKERS);
 const workers = fromEnv > 0 ? Math.floor(fromEnv) : Math.max(2, Math.floor(cores / (others + 1)));
 if (workers < cores) console.error(`${others > 1 ? `${others} other test runs are` : "Another test run is"} going on: using ${workers} of ${cores} cores.`);
 
+const groups = groupRunner();
+/** Groups that can't run without the server, named at the end. */
+const blocked: string[] = [];
+
 // The Rust server the contract tests start (scripts/test-server.ts): reused when rust/ is unchanged, else a quick
 // build; a release build only in CI or with CKANBAN_TEST_RELEASE=1. A server set by hand (CKANBAN_CONTRACT_DAEMON)
 // or CKANBAN_TEST_NO_RUST_BUILD=1 skips this.
-if ((full || rest.length || runs.some(run => run.some(f => f.startsWith("./test/contract/")))) && process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1" && !process.env.CKANBAN_CONTRACT_DAEMON) {
+if ((full || rest.length || runs.some(run => run.target.some(isContract))) && process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1" && !process.env.CKANBAN_CONTRACT_DAEMON) {
   const server = chooseServer(cwd, !!process.env.CI || process.env.CKANBAN_TEST_RELEASE === "1");
   console.error(server.line);
   if (server.exitCode !== 0) {
-    release();
-    console.error("The Rust server didn't build (see above); the contract tests need it.");
-    process.exit(server.exitCode);
+    groups.outcomes.push({ name: "Rust server build", state: "failed", code: server.exitCode, failed: [] });
+    // Only the contract tests need the server; the rest of each group still runs. Named tests may be either kind.
+    for (const run of runs.splice(0)) {
+      const contract = run.target.filter(isContract);
+      const others = full && !rest.length ? [...run.target, NO_CONTRACT] : run.target.filter(f => !isContract(f));
+      if (rest.length) blocked.push(run.name);
+      else {
+        if (others.length) runs.push({ name: full ? "All Bun tests but the server's" : contract.length ? byArea(others) : run.name, target: others });
+        if (full) blocked.push("Server contract tests");
+        else if (contract.length) blocked.push(`Server contract tests (${files(contract)})`);
+      }
+    }
+  } else {
+    // The test files read these when they load (test/contract/daemon.ts).
+    process.env.CKANBAN_CONTRACT_DAEMON = JSON.stringify([server.bin, "dev"]);
+    process.env.CKANBAN_CONTRACT_CLI = JSON.stringify([server.bin]);
   }
-  // The test files read these when they load (test/contract/daemon.ts).
-  process.env.CKANBAN_CONTRACT_DAEMON = JSON.stringify([server.bin, "dev"]);
-  process.env.CKANBAN_CONTRACT_CLI = JSON.stringify([server.bin]);
 }
 
-let child: ReturnType<typeof Bun.spawn> | null = null;
-for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => child?.kill(sig));
-let code = 0;
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => groups.stop(sig));
+// Lets a Ctrl+C that ended the server build arrive before the first group starts.
+await Bun.sleep(0);
 if (packages.length) {
   console.error("Testing Rust packages:", packages.join(", "));
   const cargo = join(homedir(), ".cargo/bin/cargo");
-  child = Bun.spawn([existsSync(cargo) ? cargo : "cargo", "test", "--locked", ...packages.flatMap(name => ["-p", name])], {
-    cwd: join(cwd, "rust"), stdio: ["inherit", "inherit", "inherit"],
+  await groups.run({
+    name: `Rust packages: ${packages.join(", ")}`, cwd: join(cwd, "rust"), results: "stdout",
+    // Without --no-fail-fast cargo itself stops at the first package with a failing test.
+    cmd: [existsSync(cargo) ? cargo : "cargo", "test", "--locked", "--no-fail-fast", ...packages.flatMap(name => ["-p", name])],
   });
-  code = await child.exited;
-  if (code !== 0) process.exit(code);
 }
-for (const target of runs) {
-  const args = ["test", ...target, `--parallel=${workers}`, "--timeout=60000", "--timings=test/timings.json", ...rest];
-  child = Bun.spawn([process.execPath, ...args], { env: process.env, stdio: ["inherit", "inherit", "inherit"] });
-  code = await child.exited;
-  if (code !== 0) break;
+for (const { name, target } of runs) {
+  await groups.run({
+    name, cwd, results: "stderr",
+    cmd: [process.execPath, "test", ...target, `--parallel=${workers}`, "--timeout=60000", "--timings=test/timings.json", ...rest],
+  });
 }
 release();
+const stopped = groups.stopped();
+if (stopped) {
+  console.error("Stopped: the remaining tests didn't run.");
+  process.exit({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[stopped as "SIGINT" | "SIGTERM" | "SIGHUP"]);
+}
+for (const name of blocked) groups.outcomes.push({ name, state: "not run", why: "the Rust server didn't build" });
+const code = groups.outcomes.flatMap(o => (o.state === "failed" ? [o.code] : []))[0] ?? 0;
 // Remember the pass only if the code didn't change while the tests ran.
 if (code === 0 && full && !rest.length && key && codeKey(cwd) === code0) recordPass(key);
+await new Promise<void>(done => process.stdout.write(`\n${summary(groups.outcomes)}`, () => done()));
 process.exit(code);

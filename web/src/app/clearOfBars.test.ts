@@ -55,9 +55,20 @@ test("pages end at an open side panel, so it hides none of their buttons", () =>
 // A phone on its side: the faces cover the right edge from top to bottom, so scrolling can't free a button there.
 test("on short screens Team, Memory and Dreaming end left of the faces, their top row and Defaults too", () => {
   const short = Array.from(css.matchAll(/@media \(max-height: 480px\) and \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
-  expect(short).toMatch(/\.team-page \{ --faces-w: calc\([^;]*var\(--ai-face\)/);
+  expect(short).toMatch(/\.team-page[^{]*\{ --faces-w: calc\([^;]*var\(--ai-face\)/);
   expect(short).toMatch(/\.team-page :is\(\.tp-list, \.tp-side, \.tp-single\) \{ padding-right: var\(--faces-w\)/);
   expect(short).toMatch(/\.team-page :is\(\.tp-top, \.bset-scope, \.bset-pane\) \{ padding-right: calc\(var\(--faces-w\)/);
+});
+
+// The same screens: a notice strip's buttons sit at its right end, under the faces. The strips stand beside the pages in
+// the column, so a page that already ends left of the faces gets the room once.
+test("on short screens the notice strips under the top bar end left of the faces, on every page", () => {
+  const short = Array.from(css.matchAll(/@media \(max-height: 480px\) and \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+  expect(short).toMatch(/\.app-col > :is\(\.team-page, \.banner, \.access-open\) \{ --faces-w: calc\([^;]*var\(--ai-face\)/);
+  expect(short).toMatch(/\.app-col > :is\(\.banner, \.access-open\) \{ padding-right: [^;]*var\(--faces-w\)/);
+  expect(short).not.toMatch(/\.app-col (?:> )?\{[^}]*padding-right/);
+  // An open ticket covers the page behind it: counting its width would squeeze the strips' words and move the page.
+  expect(short).toMatch(/\.app:has\(\.dock\):has\(\.ai-fab\):has\(\.drawer-wrap\) \.app-col > :is\(\.banner, \.access-open\) \{ --faces-w: calc\(var\(--ai-face\) \+ var\(--sp-5\)\)/);
 });
 
 // "Get alerts on this phone?" is fixed above the bottom bar, where a page keeps Save.

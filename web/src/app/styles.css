@@ -10013,11 +10013,16 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .app-col > .routine-page { height: 100%; }
 }
 /* Short screens: the faces stand as high as the page itself, so nothing at the right edge can scroll clear of them. Team, Memory
-   and Dreaming end left of the faces instead (a scroller's column brings its own --sp-5). */
+   and Dreaming end left of the faces instead (a scroller's column brings its own --sp-5), and so do the notice strips on every page.
+   The strips stand beside the page in the column, not in it, so no page gets the room twice; they run under a side panel, so theirs
+   starts at the window's edge (--page-cover). */
 @media (max-height: 480px) and (min-width: 721px) {
-  .app:has(.dock):has(.ai-fab) .app-col > .team-page { --faces-w: calc(var(--right-cover, 0px) - var(--page-cover) + var(--ai-face) + var(--sp-5)); }
+  .app:has(.dock):has(.ai-fab) .app-col > :is(.team-page, .banner, .access-open) { --faces-w: calc(var(--right-cover, 0px) - var(--page-cover) + var(--ai-face) + var(--sp-5)); }
   .app:has(.dock):has(.ai-fab) .app-col > .team-page :is(.tp-list, .tp-side, .tp-single) { padding-right: var(--faces-w); }
   .app:has(.dock):has(.ai-fab) .app-col > .team-page :is(.tp-top, .bset-scope, .bset-pane) { padding-right: calc(var(--faces-w) + var(--sp-5)); }
+  .app:has(.dock):has(.ai-fab) .app-col > :is(.banner, .access-open) { padding-right: calc(var(--page-cover) + var(--faces-w) + var(--sp-5)); }
+  /* An open ticket dims and covers the whole page: its width doesn't count, or the strips' words would be squeezed and the page move. */
+  .app:has(.dock):has(.ai-fab):has(.drawer-wrap) .app-col > :is(.banner, .access-open) { --faces-w: calc(var(--ai-face) + var(--sp-5)); }
 }
 /* Short screens: the open chat window may also use the dock's strip (it covers the dock only while open; minimise
    brings it back), so a draft, Send and a few lines of the conversation all fit. */
