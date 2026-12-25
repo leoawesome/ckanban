@@ -6,7 +6,8 @@ import { browserStore, forget, loadSaved } from "../../lib/drafts";
 import { type Answer, answersMessage, answerText, carriedProgress, fresh, parseAnswers, type Progress, startProgress } from "./questionForms";
 import { CheckIcon } from "../../components/icons";
 import { keyboardTaken } from "./formKeyboard";
-import { mockupOptions, pickAnswer, pickButton, typeAnswer } from "./formPreview";
+import { markAnswer, mockupOptions, pickAnswer, pickButton, typeAnswer } from "./formPreview";
+import { dropMark, marksIn, saveMark } from "../files/mockParts";
 import { MockupViewer } from "./MockupViewer";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { enterSends } from "../../lib/enterSends";
@@ -167,7 +168,8 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
   const otherRef = useRef<HTMLTextAreaElement | null>(null);
   const typeOther = (v: string) => {
     clearTimeout(autoTimer.current);
-    update(step, (x) => typeAnswer(x, v, q.multiSelect));
+    // A comment whose line was changed by hand becomes plain words.
+    update(step, (x) => markAnswer(x, { other: v, marks: marksIn({ other: v, marks: x.marks }) }, q.multiSelect));
   };
 
   // A send in flight: the buttons and keys are off until it is done (the ref also stops a second tap in the same tick).
@@ -390,7 +392,10 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
       </div>
 
       {mockAt !== null && loadMockup && mocks[mockAt] && !summary && (
-        <MockupViewer options={mocks} start={mockAt} loadMockup={loadMockup} disabled={disabled} onClose={() => setMockAt(null)}
+        <MockupViewer options={mocks} start={mockAt} marks={marksIn(a)}
+          onMark={(mark) => update(step, (x) => markAnswer(x, saveMark(x, mark), q.multiSelect))}
+          onUnmark={(id) => update(step, (x) => markAnswer(x, dropMark(x, id), q.multiSelect))} 
+          loadMockup={loadMockup} disabled={disabled} onClose={() => setMockAt(null)}
           button={(label) => pickButton(sendsOnPick(total, q.multiSelect, a.other), a.picked.includes(label))}
           remark={<AnswerBox value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""}
             placeholder="What should change?" label="What should change?" onChange={typeOther} onEnter={() => setMockAt(null)} />}

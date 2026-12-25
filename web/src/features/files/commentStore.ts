@@ -1,0 +1,83 @@
+import { useSyncExternalStore } from "react";
+import { browserStore, forget, loadSaved, save } from "../../lib/drafts";
+import { isMockComments, type MockComment } from "./mockParts";
+
+/**
+ * Unsent comments on mockups, kept in the browser. One store for the page, not a state per view: the same file can be
+ * open in Outputs and in the file reader, and a send clears its comments also after its view closed.
+ */
+const NONE: MockComment[] = [];
+const cache = new Map<string, MockComment[]>();
+const subs = new Set<() => void>();
+
+const emit = () => subs.forEach((f) => f());
+
+export function readComments(key: string): MockComment[] {
+  let list = cache.get(key);
+  if (!list) {
+    const saved = loadSaved<unknown>(browserStore(), key);
+    cache.set(key, (list = isMockComments(saved) && saved.length ? saved : NONE));
+  }
+  return list;
+}
+
+/** Lists the browser wouldn't save (storage full or blocked): only this page has them. */
+const unsaved = new Set<string>();
+
+export function changeComments(key: string, change: (list: MockComment[]) => MockComment[]) {
+  // Read again: another tab may have added some since, and its event can be late or never come (a page put to sleep).
+  if (!unsaved.has(key)) cache.delete(key);
+  const next = change(readComments(key));
+  cache.set(key, next.length ? next : NONE);
+  const store = browserStore();
+  if (next.length) save(store, key, next);
+  else forget(store, key);
+  if (next.length && JSON.stringify(loadSaved(store, key)) !== JSON.stringify(next)) unsaved.add(key);
+  else unsaved.delete(key);
+  emit();
+}
+
+/** Another tab of the browser changed them. Listens as long as the page is open: views come and go, the cache stays. */
+if (typeof window !== "undefined") window.addEventListener("storage", (e) => {
+  if (e.key === null) cache.clear();
+  else if (!cache.delete(e.key)) return;
+  emit();
+});
+
+function subscribe(fn: () => void) {
+  subs.add(fn);
+  return () => { subs.delete(fn); };
+}
+
+/** `key` null: no file is open. */
+export const useComments = (key: string | null): MockComment[] =>
+  useSyncExternalStore(subscribe, () => (key === null ? NONE : readComments(key)));
+
+/** Files whose comments are on their way to the board now, whatever view sent them. */
+const sending = new Set<string>();
+export const useSending = (key: string | null): boolean => useSyncExternalStore(subscribe, () => key !== null && sending.has(key));
+
+/**
+ * Send all comments of a file as one message (`post`). They leave only once the board took it, each only if its words
+ * are still those that were sent. The message's id is saved before it goes: the board takes a message tried again
+ * once, also from another view, another tab or after a reload. Null when there is nothing to send or it is on its way.
+ */
+export async function sendComments(key: string, write: (list: MockComment[]) => string, post: (text: string, id: string) => Promise<unknown>): Promise<number | null> {
+  const going = readComments(key);
+  if (!going.length || sending.has(key)) return null;
+  sending.add(key);
+  emit();
+  const text = write(going), at = `${key}|send`;
+  try {
+    let last = loadSaved<{ text: string; id: string }>(browserStore(), at);
+    if (last?.text !== text) save(browserStore(), at, (last = { text, id: crypto.randomUUID() }));
+    await post(text, last.id);
+    forget(browserStore(), at);
+    const sent = new Map(going.map((c) => [c.id, c.note]));
+    changeComments(key, (all) => all.filter((c) => sent.get(c.id) !== c.note));
+    return going.length;
+  } finally {
+    sending.delete(key);
+    emit();
+  }
+}

@@ -6,11 +6,12 @@ import { fileFinder, FileLinkContext, type FileLinks } from "../../lib/fileLinkC
 import { CheckIcon, ChevronLeftIcon, CloseIcon, CopyIcon } from "../../components/icons";
 import { useAlertShuts, useLayer } from "../../lib/layers";
 import { useBackEntry } from "../../app/backEntry";
-import { forPopup, FRAME_CLOSE, openInTab } from "./Outputs";
+import { forPopup, FRAME_CLOSE, OpenInTab } from "./Outputs";
 import { PdfView } from "./PdfView";
 import { ShareMenu } from "./ShareMenu";
 import { baseName, HTML, IMAGE, MARKDOWN } from "../../lib/share";
 import { Markdown } from "../chat/Transcript";
+import { CommentBar, CommentSwitch, useFileComments } from "./MockComments";
 import { usePhone } from "../../hooks/usePhone";
 import { useWindowWidth } from "../../hooks/usePanels";
 import { filePlace } from "../../app/panelState";
@@ -64,15 +65,18 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
     <FileLinkContext.Provider value={links}>
       {children}
       {viewing && createPortal(
-        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} onClose={() => setViewing(null)} />,
+        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} chatId={ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} onClose={() => setViewing(null)} />,
         panel.current ?? document.body,
       )}
     </FileLinkContext.Provider>
   );
 }
 
-function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
-  slug: string; ticketId: string; ticket?: Ticket; back?: string; path: string; onClose: () => void;
+function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose }: {
+  slug: string; ticketId: string;
+  /** The ticket whose chat this was opened from: comments on a page go there, also for a file of one of its tasks. */
+  chatId: string;
+  ticket?: Ticket; back?: string; path: string; onClose: () => void;
   /** Its width beside the ticket; null: over the ticket. */
   width: number | null;
 }) {
@@ -116,8 +120,17 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
   useBackEntry(phone, close);
   useAlertShuts(close, phone);
 
+  const name = baseName(path);
+  const kind = IMAGE.test(name) ? "image" : PDF.test(name) ? "pdf" : HTML.test(name) ? "html" : MARKDOWN.test(name) ? "md" : "text";
+  const text = file?.content ?? null;
+  const shared = file ? outputName(ticket, path, file) : null;
+  // One path for a file of Outputs however it was opened, so its comments are the same ones there.
+  const commentFile = kind !== "html" || !file ? null : shared && ticket?.outputDir ? `${ticket.outputDir}/${shared}` : `${file.dir}/${file.path}`;
+  const page = useMemo(() => (kind === "html" && text !== null ? forPopup(text) : undefined), [kind, text]);
+  const comments = useFileComments({ slug, chatId, file: commentFile, html: page });
+
   // Esc pressed inside a page. The page in the frame is untrusted: only this frame, and only this one word, counts.
-  const frame = useRef<HTMLIFrameElement>(null);
+  const { frame } = comments;
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -128,12 +141,8 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  const name = baseName(path);
-  const kind = IMAGE.test(name) ? "image" : PDF.test(name) ? "pdf" : HTML.test(name) ? "html" : MARKDOWN.test(name) ? "md" : "text";
   const raw = api.ticketFileUrl(slug, ticketId, path);
   const download = api.ticketFileUrl(slug, ticketId, path, true);
-  const text = file?.content ?? null;
-  const shared = file ? outputName(ticket, path, file) : null;
   const folder = file ? file.path.split("/").slice(0, -1).join("/") : "";
 
   function openOnComputer(projectPath: string) {
@@ -166,11 +175,11 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
           {back && !beside ? <><ChevronLeftIcon size={14} /> {back}</> : <CloseIcon size={14} />}
         </button>
         <span className="output-bar-name" title={path}>{name}</span>
-        {kind === "html" && text !== null && (
-          <button className="link-btn small" onClick={() => openInTab(name, text)}>Open in new tab</button>
-        )}
-        {/* On a phone Copy is in Share; a file without Share keeps it. A PDF's text is raw data, no use pasted. */}
-        {text !== null && kind !== "pdf" && !(phone && shared) && (
+        {kind === "html" && text !== null && <CommentSwitch c={comments} />}
+        {kind === "html" && text !== null && <OpenInTab name={name} html={text} />}
+        {/* On a phone, and for a page beside the ticket (Comment needs the room), Copy is in Share; a file without Share
+            keeps it. A PDF's text is raw data, no use pasted. */}
+        {text !== null && kind !== "pdf" && !((phone || (beside && kind === "html")) && shared) && (
           <button className="btn small" onClick={() => void copy(text).then((ok) => { setCopied(ok); setTimeout(() => setCopied(false), 1500); })}>
             {copied ? <><CheckIcon size={12} /> Copied</> : <><CopyIcon size={12} /> Copy</>}
           </button>
@@ -183,10 +192,12 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
           : kind === "image" ? <div className="output-image"><img src={raw} alt={name} /></div>
           : kind === "pdf" ? <PdfView url={raw} name={name} downloadUrl={download} />
           : text === null ? noPreview
-          : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" ref={frame} srcDoc={forPopup(text)} title={`Preview of ${name}`} />
+          : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" ref={frame} srcDoc={comments.doc} title={`Preview of ${name}`} />
           : kind === "md" ? <Markdown text={text} wholeLinks />
           : <pre>{text}</pre>}
       </div>
+      {kind === "html" && <CommentBar c={comments} />}
+      {comments.editor}
       {file && (
         <div className="file-viewer-where muted small" title={`${file.dir}/${file.path}`}>
           {folder ? `${folder} · ` : ""}in {WHERE[file.root]} · read only

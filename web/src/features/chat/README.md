@@ -21,7 +21,7 @@ Messages an AI has ready for someone else (the ticket's `sendCards`): `SendCard.
 
 Copy on a Draft card (a quote in a reply): `draftText.ts` gives the plain text and, for a draft with bold, a list, a link or code, the same words formatted; `copyRich` in `lib/share.tsx` puts both on the clipboard. The AIs are told so in `FILE_LINK_RULE` (`rust/board/crates/prompts/src/prompts/rules.rs`): change both together.
 
-Words selected in an AI's answer (computers only): `AskAbout.tsx` shows a small "Ask" button by them, in the ticket chat and the floating chats, which adds them to the message box as a quote. `askQuote.ts` says what counts as a selection to ask about (inside one Draft card or code box, or outside all of them; not a diagram or a Copy button) and writes the quote.
+Words selected in an AI's answer: `AskAbout.tsx` shows a small "Ask" button by them on a computer (`AskButton`) and just above the message box on a phone or touch screen (`AskTouch`), in the ticket chat and the floating chats, which adds them to the message box as a quote. `askQuote.ts` says what counts as a selection to ask about (inside one Draft card or code box, or outside all of them; not a diagram or a Copy button) and writes the quote.
 
 "Try this" (`TryItCard.tsx`) and the run card (`RunUndoCard.tsx`) link web addresses and files that exist, through `Markdown` (its `names`) and the file links of `files/FileViewer.tsx`. `namedFiles` in `filePaths.ts` says which file a bare name may open.
 

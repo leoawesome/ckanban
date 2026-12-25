@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { usePhone } from "../../hooks/usePhone";
 import { stepPhoto } from "../../lib/photoSteps";
 import { FRAME_CLOSE, openInTab, forPopup } from "../files/Outputs";
+import { CommentCards, CommentSwitch, PICK_HINT, useFrameComments } from "../files/MockComments";
+import type { FormMark } from "../files/mockParts";
 import { DesignPickBar } from "./DesignPickBar";
 import { plainMarkdown } from "./miniMarkdown";
 
@@ -13,7 +15,7 @@ import { plainMarkdown } from "./miniMarkdown";
  * the question's options that have one, and the pick button. The form under it stays as it was; Modal closes it on Esc,
  * ×, a click outside and the phone's Back, and gives focus back to the Preview button.
  */
-export function MockupViewer({ options, start, loadMockup, button, disabled, remark, onUse, onClose }: {
+export function MockupViewer({ options, start, loadMockup, button, disabled, remark, marks, onMark, onUnmark, onUse, onClose }: {
   options: { label: string; mockup: string }[];
   start: number;
   loadMockup: (mockup: string) => Promise<string>;
@@ -22,6 +24,10 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
   disabled: boolean;
   /** The form's own box for typed words on this question, between the mockup and the pick button. */
   remark?: React.ReactNode;
+  /** Comments on this question's mockups. They are lines in `remark`'s box, so they go with the answers. */
+  marks: FormMark[];
+  onMark: (mark: Omit<FormMark, "n">) => void;
+  onUnmark: (id: string) => void;
   /** Pick the shown option in the form (and close). */
   onUse: (label: string) => void;
   onClose: () => void;
@@ -47,7 +53,12 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
   }, [mockup, loadMockup]);
 
   // Esc pressed inside the mockup. The page in the frame is untrusted: only this frame, and only this one word, counts.
-  const frame = useRef<HTMLIFrameElement>(null);
+  const shown = useMemo(() => (html === undefined ? undefined : forPopup(html)), [html]);
+  const c = useFrameComments({
+    html: shown, file: mockup, list: marks.filter((m) => m.file === mockup), locked: disabled,
+    save: (mark) => onMark({ ...mark, file: mockup }), remove: onUnmark,
+  });
+  const { frame } = c;
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -65,10 +76,11 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
   return createPortal(
     <div onClick={stop} onKeyDown={stop} onPointerDown={stop} onTouchStart={stop}>
       <Modal title={name} onClose={onClose} className="auto-modal mock-modal" focusDialog
-        beforeClose={!phone && (
-          <button type="button" className="icon-btn" disabled={html === undefined} onClick={() => html !== undefined && openInTab(mockup, html)}
-            aria-label="Open in new tab" title="Open in new tab"><ExternalIcon /></button>
-        )}
+        beforeClose={<>
+          <CommentSwitch c={c} />
+          {!phone && <button type="button" className="icon-btn" disabled={html === undefined} onClick={() => html !== undefined && openInTab(mockup, html)}
+            aria-label="Open in new tab" title="Open in new tab"><ExternalIcon /></button>}
+        </>}
         onKeys={(e) => {
           if ((e.target as HTMLElement).tagName === "TEXTAREA") return; // the arrows move in the words
           if (count < 2 || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -78,10 +90,18 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
         <div className="mock-stage">
           {/* A new frame per option: one frame changing its page would add a step to the browser's history, and Back would undo that instead of closing. */}
           {html !== undefined
-            ? <iframe key={at} ref={frame} className="mock-frame" sandbox="allow-scripts" srcDoc={forPopup(html)} title={`Mockup: ${name}`} />
+            ? <iframe key={at} ref={frame} className="mock-frame" sandbox="allow-scripts" srcDoc={c.doc} title={`Mockup: ${name}`} />
             : <div className="mock-note muted" role="status">{page?.error ? `This mockup couldn't be loaded: ${page.error}` : "Loading the mockup…"}</div>}
         </div>
-        {remark && <div className="mock-say">{remark}</div>}
+        {remark && (
+          <div className="mock-say">
+            {/* The box lists the comments; only one whose part is gone has no number on the page to tap. */}
+            {c.missing.size > 0 && <CommentCards c={c} list={c.list.filter((m) => c.missing.has(m.id))} />}
+            {c.on && !c.list.length && <p className="mc-hint muted small">{PICK_HINT}</p>}
+            {remark}
+          </div>
+        )}
+        {c.editor}
         <DesignPickBar at={at} count={count} onFlip={count > 1 ? go : undefined} picked={use.picked} label={use.label} disabled={disabled} onUse={() => onUse(label)} />
       </Modal>
     </div>,

@@ -95,7 +95,7 @@ test("a file of Outputs has Back to the chat, Share and a page's new tab; Copy s
     view = useContext(FileLinkContext)!.open;
     return null;
   }
-  const bar = () => [...document.querySelectorAll(".file-viewer .output-bar button")].map((b) => b.textContent!.trim());
+  const bar = () => [...document.querySelectorAll(".file-viewer .output-bar button")].map((b) => b.textContent!.trim() || b.getAttribute("aria-label"));
   const width = window.innerWidth;
   const show = async (path: string, w: number) => {
     (window as unknown as { happyDOM: { setViewport(v: object): void } }).happyDOM.setViewport({ width: w, height: 800 });
@@ -107,10 +107,10 @@ test("a file of Outputs has Back to the chat, Share and a page's new tab; Copy s
     return bar();
   };
   try {
-    expect(await show("/out/sample/outputs/sub/page.html", 1200)).toEqual(["Chat", "Open in new tab", "Copy", "Share"]);
-    expect(await show("/out/sample/outputs/sub/page.html", 390)).toEqual(["Chat", "Open in new tab", "Share"]);
+    expect(await show("/out/sample/outputs/sub/page.html", 1200)).toEqual(["Chat", "Comment", "Open in new tab", "Copy", "Share"]);
+    expect(await show("/out/sample/outputs/sub/page.html", 390)).toEqual(["Chat", "Comment", "Open in new tab", "Share"]);
     expect(await show("/out/sample/outputs/notes.md", 390)).toEqual(["Chat", "Share"]);
-    expect(await show("src/a.html", 390)).toEqual(["Chat", "Open in new tab", "Copy"]);
+    expect(await show("src/a.html", 390)).toEqual(["Chat", "Comment", "Open in new tab", "Copy"]);
     // A PDF's text is raw data: no Copy, with or without Share, at any width.
     expect(await show("/out/sample/outputs/prices.pdf", 1200)).toEqual(["Chat", "Share"]);
     expect(await show("/out/sample/outputs/prices.pdf", 390)).toEqual(["Chat", "Share"]);

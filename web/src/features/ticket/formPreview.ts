@@ -6,6 +6,7 @@
 import { forget, loadSaved, save, type Store } from "../../lib/drafts";
 import { type Answer, fresh, type Progress, startProgress } from "./questionForms";
 import { findOutput } from "../files/outputFind";
+import type { FormMark } from "../files/mockParts";
 
 // Only the fields used here (structurally the same as api.ts's), so the root typecheck and bun tests can load this file.
 interface Question {
@@ -74,6 +75,12 @@ export function pickAnswer(a: Answer, label: string, multiSelect?: boolean): Ans
 export function typeAnswer(a: Answer, other: string, multiSelect?: boolean): Answer {
   const words = !!other.trim();
   return { ...a, other, otherOn: words, picked: multiSelect || !words || a.tapped ? a.picked : [] };
+}
+
+/** The answer with its mockup comments changed (files/mockParts.ts): their lines are typed words like any other. */
+export function markAnswer(a: Answer, boxed: { other: string; marks: FormMark[] }, multiSelect?: boolean): Answer {
+  const { marks: _, ...rest } = typeAnswer(a, boxed.other, multiSelect);
+  return boxed.marks.length ? { ...rest, marks: boxed.marks } : rest;
 }
 
 /** The form's progress as it would show now: saved, or where a new form starts. */

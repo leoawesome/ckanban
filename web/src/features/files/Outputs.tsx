@@ -19,6 +19,7 @@ import { findOutput } from "./outputFind";
 import { isAutoPicture, isPicture, resultFiles } from "./fileCards";
 import { fileIcon } from "./fileIcon";
 import { Markdown } from "../chat/Transcript";
+import { CommentBar, CommentSwitch, useFileComments } from "./MockComments";
 
 function kb(n: number): string {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
@@ -132,6 +133,17 @@ export function openInTab(name: string, html: string) {
   const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
   window.open(url, "_blank", "noopener");
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Open in new tab in a reader's top bar: words on a computer, on a phone the icon, so Comment and Share stay on its line. */
+export function OpenInTab({ name, html }: { name: string; html: string | null }) {
+  const phone = usePhone();
+  return (
+    <button type="button" className={phone ? "icon-btn" : "link-btn small"} aria-label="Open in new tab" title={phone ? "Open in new tab" : undefined} disabled={html === null}
+      onClick={() => html !== null && openInTab(name, html)}>
+      {phone ? <ExternalIcon /> : "Open in new tab"}
+    </button>
+  );
 }
 
 /** Where a link came from, as the row's tag; the ticket's own publishes need none. */
@@ -293,6 +305,11 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   }, [slug, ticketId, request, readAgain]);
   useLoadAgain(result?.request === request ? result?.error ?? null : null, () => setReadAgain((n) => n + 1));
 
+  // The path as the AI knows it: the message names the file by it.
+  const commentFile = kind === "html" && open ? `${ticket.outputDir ?? "outputs"}/${open}` : null;
+  const fitted = useMemo(() => (kind === "html" && text !== null ? withFit(text) : undefined), [kind, text]);
+  const comments = useFileComments({ slug, chatId: ticketId, file: commentFile, html: result?.error ? undefined : fitted });
+
   const needle = filter.trim().toLowerCase();
   const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
   const tree = useMemo(() => buildTree(shown.filter(notAuto)), [shown]);
@@ -431,8 +448,9 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
             </button>
           )}
           <span className="output-bar-name" title={ticket.outputDir ? `${ticket.outputDir}/${open}` : open}>{baseName(open)}</span>
+          {kind === "html" && <CommentSwitch c={comments} />}
           {kind === "html" && (
-            <button className="link-btn small" disabled={text === null} onClick={() => text !== null && openInTab(open, text)}>Open in new tab</button>
+            <OpenInTab name={open} html={text} />
           )}
           {!missing && <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" text={kind === "text" || kind === "html" ? text : undefined} />}
         </div>
@@ -446,7 +464,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
         </div>
       ) : kind === "html" ? (
         text === null ? <div className="muted output-html-note">Loading…</div>
-          : <iframe className="output-html" sandbox="allow-scripts" srcDoc={withFit(text)} title={`Preview of ${open}`} />
+          : <iframe className="output-html" sandbox="allow-scripts" ref={comments.frame} srcDoc={comments.doc ?? withFit(text)} title={`Preview of ${open}`} />
       ) : kind === "pdf" ? (
         <PdfView key={`${open}@${current?.updatedAt ?? ""}`} url={rawUrl} name={baseName(open ?? "")} downloadUrl={api.outputDownloadUrl(slug, ticketId, open!)} />
       ) : kind === "image" ? (
@@ -457,6 +475,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
         : open && MARKDOWN.test(open) ? <Markdown text={text} wholeLinks />
         : <pre>{text.length > 200_000 ? text.slice(0, 200_000) + "\n…(truncated)" : text}</pre>}
       </div>
+      {kind === "html" && <CommentBar c={comments} />}
+      {comments.editor}
       {formAt >= 0 && from && (() => {
         const picked = isPicked(browserStore(), from, formFiles[formAt].label);
         return (

@@ -5,6 +5,8 @@ import { addQuote, pickedIn } from "./askQuote";
 
 /** The selection has to rest this long, so the button doesn't blink between a double and a triple click or while Shift+arrow runs. */
 const REST_MS = 150;
+/** After a finger lifts from the button its click may come late: until then a cleared selection doesn't take the button away. */
+const TAP_MS = 400;
 /** Space between the words and the button, and between the button and the chat's edge. */
 const GAP = 6;
 
@@ -15,14 +17,79 @@ type Props = {
 };
 
 /**
- * Computers only: words selected in an AI's answer get a small "Ask" button, which quotes them in the message box with
- * the cursor under the quote. Nothing is sent, and the selection is only read, so Copy still works. Phones and touch
- * screens show their own menu on a selection. Put it in the `.chat-jump` right after the log.
+ * Words selected in an AI's answer get a small "Ask" button, which quotes them in the message box with the cursor under
+ * the quote. Nothing is sent, and the selection is only read, so Copy still works. On a computer it stands by the words;
+ * phones and touch screens show their own menu there, so it stands just above the message box. Put it in the
+ * `.chat-jump` right after the log.
  */
 export function AskAbout(props: Props) {
   const phone = usePhone();
   const touch = useMedia("(pointer: coarse)");
-  return phone || touch ? null : <AskButton {...props} />;
+  return phone || touch ? <AskTouch {...props} /> : <AskButton {...props} />;
+}
+
+/** The words selected in the log now, when the message box can take them. */
+const pickedNow = ({ log, box }: Pick<Props, "log" | "box">) =>
+  log.current && box.current && !box.current.disabled ? pickedIn(log.current, document.getSelection()) : null;
+
+function cursorToEnd(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.scrollTop = el.scrollHeight; // a long quote scrolls inside the box: show the line to type on
+}
+
+/**
+ * Phones and touch screens. Only the selection decides: dragging its handles sends no taps, and scrolling keeps it.
+ * A touch can clear the selection before the click comes, so the words are kept from the moment the button is pressed.
+ */
+function AskTouch({ log, box, setDraft }: Props) {
+  const [words, setWords] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let held = false;
+    const look = (after: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        held = false;
+        setWords(pickedNow({ log, box })?.text ?? null);
+      }, after);
+    };
+    const onChange = () => { if (!held) look(REST_MS); };
+    const onDown = (e: PointerEvent) => {
+      if (!button.current?.contains(e.target as Node)) return;
+      held = true;
+      clearTimeout(timer);
+    };
+    const onUp = () => { if (held) look(TAP_MS); };
+    document.addEventListener("selectionchange", onChange);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("selectionchange", onChange);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onUp, true);
+    };
+  }, [log, box]);
+
+  const ask = () => {
+    if (words === null) return;
+    setDraft((d) => addQuote(d, words));
+    setWords(null);
+    document.getSelection()?.removeAllRanges(); // the phone's own menu goes with it
+    box.current?.focus(); // inside the tap, or an iPhone keeps its keyboard shut
+    requestAnimationFrame(() => cursorToEnd(box.current));
+  };
+
+  return words === null ? null : (
+    <button ref={button} type="button" className="btn ask-btn above-box" aria-label="Ask about the selected words"
+      onMouseDown={(e) => e.preventDefault()} onClick={ask}>Ask</button>
+  );
 }
 
 function AskButton({ log, box, setDraft }: Props) {
@@ -44,7 +111,7 @@ function AskButton({ log, box, setDraft }: Props) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         changed = false;
-        setPicked(log.current && box.current && !box.current.disabled ? pickedIn(log.current, document.getSelection()) : null);
+        setPicked(pickedNow({ log, box }));
       }, REST_MS);
     };
     const onChange = () => {
@@ -126,13 +193,7 @@ function AskButton({ log, box, setDraft }: Props) {
     if (!picked) return;
     setDraft((d) => addQuote(d, picked.text));
     setPicked(null);
-    requestAnimationFrame(() => {
-      const el = box.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-      el.scrollTop = el.scrollHeight; // a long quote scrolls inside the box: show the line to type on
-    });
+    requestAnimationFrame(() => cursorToEnd(box.current));
   };
 
   return (

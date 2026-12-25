@@ -28,10 +28,12 @@ const LOG = `
   <div class="guest-bubble" id="g"><div class="md"><p>A visitor answered.</p></div></div>`;
 
 let draftNow = "";
+let typeInto: (text: string) => void;
 function Page({ start }: { start: string }) {
   const log = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState(start);
   draftNow = draft;
+  typeInto = setDraft;
   return createElement("div", null,
     createElement("div", { ref: log, id: "log", dangerouslySetInnerHTML: { __html: LOG } }),
     createElement(AskAbout, { log, box, setDraft }),
@@ -137,13 +139,57 @@ test("Tab reaches the button, copying leaves it, and Escape there keeps the sele
   expect(document.getSelection()!.toString()).toBe("Second answer");
 });
 
-test("a phone never shows it", async () => {
+async function onPhone(start = "") {
   act(() => root.unmount());
   small = true;
   root = createRoot(document.body.firstElementChild!);
-  show();
+  show(start);
+}
+const pointer = (el: Element, type: string) => act(() => { el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: "touch" })); });
+
+test("phone: two places, each asked, give both quotes with what was typed between them", async () => {
+  await onPhone();
+  await select(words("#a p"), 4, words("#a p"), 18);
+  expect(ask()!.className).toContain("above-box");
+  await act(async () => { ask()!.click(); await new Promise((r) => requestAnimationFrame(() => r(null))); });
+  const box = document.querySelector("textarea")!;
+  expect(document.activeElement).toBe(box);
+  expect(box.selectionStart).toBe(draftNow.length);
+  expect(ask()).toBeNull();
+  act(() => typeInto(`${draftNow}Which part?`));
   await select(words("#b p"), 0, words("#b p"), 13);
-  expect(!!ask()).toBe(false);
+  await act(async () => { ask()!.click(); });
+  expect(draftNow).toBe("> oven is broken\n\nWhich part?\n\n> Second answer\n\n");
+});
+
+test("phone: a touch that clears the selection still asks about the words", async () => {
+  await onPhone();
+  await select(words("#b p"), 0, words("#b p"), 13);
+  pointer(ask()!, "pointerdown");
+  document.getSelection()!.removeAllRanges();
+  document.dispatchEvent(new Event("selectionchange"));
+  await rest();
+  pointer(ask()!, "pointerup");
+  await rest();
+  act(() => ask()!.click());
+  expect(draftNow).toBe("> Second answer\n\n");
+});
+
+test("phone: scrolling keeps it, letting the selection go takes it away, and the same words don't count", async () => {
+  await onPhone();
+  await select(words("#b p"), 0, words("#b p"), 13);
+  act(() => { document.querySelector("#log")!.dispatchEvent(new Event("scroll")); });
+  pointer(document.querySelector("#log")!, "pointerdown");
+  pointer(document.querySelector("#log")!, "pointercancel");
+  await rest();
+  expect(ask()).not.toBeNull();
+  expect(document.getSelection()!.toString()).toBe("Second answer");
+  document.getSelection()!.removeAllRanges();
+  document.dispatchEvent(new Event("selectionchange"));
+  await rest();
+  expect(ask()).toBeNull();
+  await select(words("#w p"), 0, words("#w p"), 9);
+  expect(ask()).toBeNull(); // still being written
 });
 
 test("the quote: every line marked, one empty line at most, table cells apart", () => {

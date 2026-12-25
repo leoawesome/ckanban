@@ -186,6 +186,10 @@
      icons on a saturated fill (avatars, file tiles), black for tints mixed with color-mix, the always-dark command
      block, and one colour per file type. */
   --paper: #ffffff;
+  /* On a previewed page, which has its own colours in both themes: a comment's number and the part it is about, and the
+     part a tap would pick. */
+  --pin: #955200;
+  --pick: #2353cc;
   --on-color: #ffffff;
   --shade: #000000;
   --term-bg: #1f1e1b;
@@ -1532,6 +1536,39 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
   padding: var(--sp-2) var(--sp-4) max(var(--sp-2h), env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
 }
 .output-pager .link-btn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 40px; font-size: var(--fs-md); font-weight: 600; }
+/* Comments on a mockup or HTML file (MockComments.tsx): the cards and Send under the page, and the editor: a small window
+   by the part, on a phone the shared bottom sheet. */
+.mc-switch { flex: none; }
+.mc-bar { flex: none; padding: var(--sp-3) var(--sp-4) max(var(--sp-3), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
+.mc-cards { display: flex; gap: var(--sp-3); margin: 0; padding: var(--sp-1) var(--sp-1) var(--sp-3); list-style: none; overflow-x: auto; }
+.mc-card { flex: none; width: 210px; display: flex; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
+.mc-open { flex: 1; min-width: 0; min-height: var(--tap); padding: var(--sp-3) 0 var(--sp-3) var(--sp-3h); border: 0; border-radius: var(--r-md); background: none; color: inherit; text-align: left; cursor: pointer; }
+.mc-open :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-open b { font-size: var(--fs-md); font-weight: 600; }
+.mc-open span { font-size: var(--fs-xs); color: var(--muted); }
+.mc-open .mc-gone { color: var(--warn); white-space: normal; }
+.mc-x { flex: none; width: var(--tap-desk); display: grid; place-items: center; border: 0; border-radius: var(--r-md); background: none; color: var(--muted); cursor: pointer; }
+:is(.mc-open, .mc-x):hover:not(:disabled) { background: var(--surface-2); }
+:is(.mc-open, .mc-x):active:not(:disabled) { opacity: 0.7; }
+:is(.mc-open, .mc-x):disabled { cursor: default; opacity: 0.5; }
+.mc-send { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); }
+.mc-send > span { margin-right: auto; }
+.mc-hint { margin: 0 0 var(--sp-2h); text-align: center; }
+.mc-editor {
+  position: fixed; z-index: var(--z-float); width: 340px; max-width: calc(100vw - var(--sp-5)); padding: var(--sp-4); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop); animation: fade-in var(--dur-base) var(--ease-out);
+}
+.mc-editor:focus { outline: none; }
+.modal .mc-form { padding: 0 var(--sp-5) var(--sp-5); }
+.mc-form label { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+.mc-form textarea { resize: none; }
+.mc-part {
+  margin-bottom: var(--sp-3); padding-left: var(--sp-3); border-left: 3px solid var(--warn); color: var(--muted); font-size: var(--fs-sm);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.mc-acts { display: flex; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-3h); }
+.mc-del { margin-right: auto; }
+@media (max-width: 720px) { .mc-x { width: var(--tap); } }
 /* A mockup previewed from a questions form: flip through that question's mockups, and pick the shown one. */
 .output-pickbar {
   flex: none; display: flex; align-items: center; gap: var(--sp-3); background: var(--surface);
@@ -2587,6 +2624,10 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   animation: ask-in var(--dur-fast) var(--ease-out);
 }
 .ask-btn:active { background: var(--border); }
+/* Phones and touch screens: in the middle just above the message box, clear of the phone's own menu at the words, and
+   over what else floats there (the way back to a form, "N waiting on you"). */
+.ask-btn.above-box { inset-inline: 0; bottom: var(--sp-3); margin-inline: auto; width: max-content; min-width: calc(3 * var(--sp-7)); min-height: var(--tap); font-size: var(--fs-lg); z-index: 1; }
+.chat-log:has(> .form-chip) + .chat-jump > .ask-btn.above-box, .chat-jump:has(> .waiting-wrap) > .ask-btn.above-box { bottom: calc(var(--tap) + var(--sp-4)); }
 @keyframes ask-in { from { opacity: 0; transform: translateY(var(--sp-1)); } }
 @media (prefers-reduced-motion: reduce) { .ask-btn { animation: none; } }
 .jump-latest.fresh { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }

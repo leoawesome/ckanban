@@ -1,4 +1,6 @@
 /** Questions forms in a chat: which are open, answered or asked again, and the progress that carries between them (no React, so it can be unit tested). */
+import type { FormMark } from "../files/mockParts";
+
 // Only the fields used here (structurally the same as api.ts's), so server tests can import this file.
 interface Question {
   question: string;
@@ -27,6 +29,8 @@ export interface Answer {
   other: string;
   /** Pick-one: the user picked the option (it wasn't only filled in beforehand), so it stays when they type. Missing in older saved progress. */
   tapped?: boolean;
+  /** Comments on this question's mockups. Each also stands as a line in `other`, which is what gets sent (files/mockParts.ts). */
+  marks?: FormMark[];
 }
 
 /** Progress saved while answering; `sig` ties it to these exact questions. */
@@ -105,7 +109,7 @@ export function carriedProgress(questions: Question[], before: Question[], saved
     if (ownPick(before[j], a)) return a;
     if (!a.other.trim()) return base.answers[i];
     // Only words: beside the picks of a "pick any" the new recommendation stands, on a pick-one they are the answer.
-    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: true, other: a.other };
+    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: true, other: a.other, ...(a.marks ? { marks: a.marks } : {}) };
   });
   return { ...base, answers, note: old.note };
 }
