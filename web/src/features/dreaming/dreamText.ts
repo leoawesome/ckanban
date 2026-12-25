@@ -26,6 +26,13 @@ export const STEP: Record<DreamStep, string> = {
   changing: "Making the changes",
 };
 
+/** Why a night that is due isn't running. */
+export const WAITING: Record<NonNullable<DreamingState["waiting"]>, string> = {
+  restart: "Tonight’s run waits for the board to restart. It starts right after.",
+  soon: "Tonight’s run is due and starts in a moment.",
+  failed: "Tonight’s run couldn’t start. The board keeps trying.",
+};
+
 /** A whole number, or one decimal: "4%", "0.4%", "less than 0.1%". */
 export const share = (percent: number): string => (percent > 0 && percent < 0.1 ? "less than 0.1%" : `${Math.round(percent * 10) / 10}%`);
 const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);

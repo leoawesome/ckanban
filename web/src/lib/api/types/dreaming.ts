@@ -6,6 +6,8 @@ export interface DreamingState {
   running: { at: string; step: DreamStep } | null;
   /** Null while no board is on. */
   nextAt: string | null;
+  /** Why a night that is due isn't running; null when none is due or one runs. */
+  waiting: "restart" | "soon" | "failed" | null;
   /** The newest date with a day, null when there is none. */
   latest: string | null;
   /** The nights of the last `days` days. `ai` null: no night used one; `weekPercent` null: that AI's share isn't known. */

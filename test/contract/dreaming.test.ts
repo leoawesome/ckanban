@@ -1,11 +1,12 @@
 /** Dreaming: settings, days, a night with stand-in AI answers, Undo and Redo (contracts/api.md, "Dreaming"). */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDaemon, type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
 import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { events, running, Scripts, scriptDir } from "./runs";
 import { asUser } from "./user-browser";
 
 describe("dreaming: settings and days", () => {
@@ -28,7 +29,7 @@ describe("dreaming: settings and days", () => {
     expect(r.status).toBe(200);
     expect(r.data).toEqual({
       settings: { at: "05:40", boards: [{ slug: "two", name: "TWO", on: false }, { slug: "one", name: "ONE", on: false }] },
-      running: null, nextAt: null, latest: null, used: { days: 7, nights: 0, ai: null, weekPercent: null, costUsd: null },
+      running: null, nextAt: null, waiting: null, latest: null, used: { days: 7, nights: 0, ai: null, weekPercent: null, costUsd: null },
     });
     expect(existsSync(file("settings.json"))).toBe(false);
     expect((await d.api("GET", "/api/dreaming/days/latest")).status).toBe(404);
@@ -1081,4 +1082,90 @@ describe("dreaming: what a night does today", () => {
     expect(card(v, "Dreaming: Note the watch")).toBeTruthy();
     expect((await facts())[0].text).toBe("Show each page on a phone, never on a watch.");
   }, 60_000);
+});
+
+describe("dreaming: a night that is due while a restart waits", () => {
+  let d: Daemon;
+  let s: Scripts;
+  let root = "";
+  const settings = () => join(d.home, "dreaming/settings.json");
+  const state = async () => (await d.api("GET", "/api/dreaming")).data;
+  const restart = async () => (await d.api("GET", "/api/restart")).data;
+  const nights = async () => (await d.api("GET", "/api/dreaming/days/latest")).data.nights ?? [];
+  const setup = async (env: Record<string, string> = {}) => {
+    root = mkdtempSync(join(tmpdir(), "ck-dream-restart-"));
+    s = new Scripts(scriptDir(root));
+    writeFileSync(join(root, "answers.json"), JSON.stringify([{ match: [], text: JSON.stringify({ changes: [], tickets: [], habits: [] }), waitFile: join(root, "answer") }]));
+    d = await startDaemon({
+      env: { FAKE_SCRIPT_DIR: s.dir, FAKE_SIDE_JSON: "1", FAKE_SIDE_FILE: join(root, "answers.json"), FAKE_ARGS_SIDE: "1", CKANBAN_TICK_MS: "200", ...env },
+      before({ home, project }) {
+        const t = join(home, "profiles/one/tickets/t_20260905_aaaa");
+        mkdirSync(t, { recursive: true });
+        writeFileSync(join(home, "profiles/one/profile.json"), JSON.stringify({ name: "one", slug: "one", path: project, baseBranch: "", createdAt: "2026-09-01T08:00:00.000Z" }));
+        writeFileSync(join(t, "ticket.md"), "---\nid: t_20260905_aaaa\ntitle: A\nstatus: done\ncreatedAt: 2026-09-05T08:00:00.000Z\n---\nA\n");
+        writeFileSync(join(t, "activity.jsonl"), JSON.stringify({ at: ago(10 * MIN), event: { type: "user", message: { role: "user", content: [{ type: "text", text: "always look at it on a phone too" }] } } }) + "\n");
+      },
+    });
+    expect((await d.api("PATCH", "/api/dreaming", { boards: { one: true } })).status).toBe(200);
+    // A run that works until the test lets it end, and a restart that waits for it.
+    const gate = s.gate("busy");
+    const busy = (await d.api("POST", "/api/profiles/one/tickets", { title: "Busy", body: `x ${s.set("busy", [{ waitFile: gate.file, summary: "Busy done." }])}`, status: "ready", mode: "auto" })).data;
+    await running(d, "one", busy.id, 60_000);
+    expect((await d.api("POST", "/api/restart", {})).status).toBe(200);
+    return gate;
+  };
+  const due = () => writeFileSync(settings(), JSON.stringify({ ...JSON.parse(readFileSync(settings(), "utf8")), nextAt: ago(5 * MIN) }));
+  afterEach(async () => {
+    await d?.stop();
+    rmSync(root, { recursive: true, force: true });
+  }, 30_000);
+
+  test("it starts on time while a run holds the restart back, and the restart waits for its end", async () => {
+    const gate = await setup();
+    due();
+    await until(async () => (await state()).running, 15_000, "the night");
+    expect((await state()).waiting).toBe(null);
+    expect((await restart()).mode).toBe("quiet");
+    // The run ends first: only the night holds the restart back now, and it isn't cut off.
+    gate.release();
+    await until(async () => (await restart()).waiting === 1, 60_000, "the run's end");
+    expect(await Promise.race([d.exited(), Bun.sleep(1_500).then(() => "still running")])).toBe("still running");
+    expect((await state()).running).toBeTruthy();
+    writeFileSync(join(root, "answer"), "");
+    expect(await Promise.race([d.exited(), Bun.sleep(60_000).then(() => "still running")])).toBe(0);
+    await d.respawn();
+    expect((await nights()).map((n: any) => n.state)).toEqual(["nothing"]);
+  }, 180_000);
+
+  test("it waits when the restart is about to hold new work, says so, and starts right after", async () => {
+    const gate = await setup({ CKANBAN_RESTART_QUIET_MAX_MS: "4000" });
+    const ev = await events(d);
+    expect((await state()).waiting).toBe(null);
+    due();
+    expect(await until(async () => (await state()).waiting, 15_000, "the reason")).toBe("restart");
+    await until(() => ev.all.some((e) => e.type === "dreaming.updated" && e.date === null), 15_000, "the page's event");
+    await until(async () => (await restart()).mode === "holding", 30_000, "the hold");
+    expect(await state()).toMatchObject({ running: null, waiting: "restart" });
+    // Run now would be cut off as well.
+    const run = await d.api("POST", "/api/dreaming/run", {});
+    expect([run.status, run.data]).toEqual([409, { error: "The board restarts in a moment. Try again after that." }]);
+    ev.close();
+    gate.release();
+    expect(await Promise.race([d.exited(), Bun.sleep(60_000).then(() => "still running")])).toBe(0);
+    expect(existsSync(join(d.home, "dreaming/days"))).toBe(false);
+    await d.respawn();
+    await until(async () => (await state()).running, 15_000, "the night after the restart");
+    expect((await state()).waiting).toBe(null);
+  }, 180_000);
+
+  test("one that can't start says so, and starts once it can", async () => {
+    await setup();
+    // The time comes a moment after the folder can't be written to any more.
+    writeFileSync(settings(), JSON.stringify({ ...JSON.parse(readFileSync(settings(), "utf8")), nextAt: ago(-1500) }));
+    chmodSync(join(d.home, "dreaming"), 0o555);
+    await until(async () => (await state()).waiting === "failed", 15_000, "the reason");
+    chmodSync(join(d.home, "dreaming"), 0o755);
+    await until(async () => (await state()).running, 15_000, "the night");
+    expect((await state()).waiting).toBe(null);
+  }, 120_000);
 });

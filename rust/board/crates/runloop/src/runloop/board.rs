@@ -597,6 +597,11 @@ impl RunLoop {
         self.state.lock().restart_want.is_some()
     }
 
+    /// When the wanted restart's quiet wait ends and it holds new work (epoch ms); None when no restart is wanted.
+    pub fn restart_hold_at(&self) -> Option<f64> {
+        self.state.lock().restart_want.map(|w| w.hold_at_ms)
+    }
+
     pub fn profile(&self, slug: &str) -> Option<Map<String, Value>> {
         ckanban_core::DataDir::new(self.root.clone()).work_profile(slug).map(|p| p.record.0)
     }

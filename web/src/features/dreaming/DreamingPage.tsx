@@ -8,7 +8,7 @@ import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useBoardRead } from "../team/MemoryPage";
 import { boardKey, DreamBoards } from "./DreamDayView";
 import { DreamSettings } from "./DreamSettings";
-import { dayLine, dayNote, dayText, STEP, whenText } from "./dreamText";
+import { dayLine, dayNote, dayText, STEP, WAITING, whenText } from "./dreamText";
 
 const readState = () => api.dreaming();
 
@@ -81,7 +81,7 @@ export function DreamingPage({ board, day: want, onDay, onOpenTicket }: {
         {!v ? <LoadState error={state.error} rows={4} onRetry={() => void state.load(true)} />
           : v.running ? <><div className="drm-head"><h1 className="tp-grow">The first night is running</h1>{gear}</div><p className="tp-box drm-note" role="status">{STEP[v.running.step]}. What it changes shows here.</p></>
           : on ? <EmptyState icon={<MoonIcon size={20} />} title="No night has run yet" actions={<button type="button" className="btn" onClick={() => setSettings(true)}>Boards and time</button>}>
-              {v.nextAt ? `The first one starts ${whenText(v.nextAt)}.` : "The first one starts tonight."} In the morning this page shows what it saw, changed and turned down.
+              {v.waiting ? WAITING[v.waiting] : v.nextAt ? `The first one starts ${whenText(v.nextAt)}.` : "The first one starts tonight."} In the morning this page shows what it saw, changed and turned down.
             </EmptyState>
           : <FirstUse board={v.settings.boards.find((b) => b.slug === board.slug)} onSaved={state.put} onChoose={() => setSettings(true)} />}
         {sheet}
@@ -110,6 +110,7 @@ export function DreamingPage({ board, day: want, onDay, onOpenTicket }: {
         {gear}
       </div>
       {v && !on && <p className="drm-why drm-mid">Dreaming is off on every board, so no new night comes. <button type="button" className="link-btn" onClick={() => setSettings(true)}>Choose boards</button></p>}
+      {v?.waiting && <p className="drm-why drm-mid" role="status">{WAITING[v.waiting]}</p>}
       {!here ? <LoadState error={error} rows={4} onRetry={() => void load(true)} /> : <div key={here.date} className="drm-day">
         <p className={`drm-why drm-mid${here.state === "failed" ? " bad" : ""}`}>{dayLine(here)}</p>
         {here.boards.length > 1 && (

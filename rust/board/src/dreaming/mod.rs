@@ -19,6 +19,7 @@ pub mod things;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -62,6 +63,8 @@ pub struct Dreaming {
     /// Around finishing the journal: at the start of the board, and in a night.
     pub(crate) finishing: Mutex<()>,
     pub(crate) running: Mutex<Option<Running>>,
+    /// The night that is due couldn't start at the last try.
+    pub(crate) failed: AtomicBool,
 }
 
 /// Tests only: `CKANBAN_TEST_DREAM_STOP` names a file, and the board dies at the moment written in it, as in a power cut.
@@ -78,7 +81,7 @@ pub(crate) fn test_stop(at: &str) {
 impl Dreaming {
     pub fn new(d: Deps) -> Arc<Dreaming> {
         let files = Files::new(&d.core.root);
-        Arc::new(Dreaming { d, files, lock: Mutex::new(()), acting: Mutex::new(()), finishing: Mutex::new(()), running: Mutex::new(None) })
+        Arc::new(Dreaming { d, files, lock: Mutex::new(()), acting: Mutex::new(()), finishing: Mutex::new(()), running: Mutex::new(None), failed: AtomicBool::new(false) })
     }
 
     pub(crate) fn data(&self) -> DataDir {
@@ -113,6 +116,7 @@ impl Dreaming {
             "settings": { "at": set["at"], "boards": boards },
             "running": running,
             "nextAt": if on { set["nextAt"].clone() } else { Value::Null },
+            "waiting": if on { self.waiting(&set) } else { None },
             "latest": self.files.dates().last(),
             "used": store::used(&set, time::now_ms()),
         }))

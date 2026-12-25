@@ -9336,7 +9336,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .drm-ic[aria-disabled="true"]:is(:hover, :active) { background: var(--surface); }
 .drm-day { display: flex; flex-direction: column; gap: var(--sp-5); }
 .drm-why { color: var(--muted); font-size: var(--fs-sm); }
-.drm-mid { text-align: center; }
+.drm-mid { text-align: center; text-wrap: balance; }
 .drm .bad { color: var(--err); }
 .drm :is(a, .link-btn) { font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .drm-chips { display: flex; gap: var(--sp-3); overflow-x: auto; scrollbar-width: none; }

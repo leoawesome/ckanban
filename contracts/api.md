@@ -1971,9 +1971,9 @@ with its pass; see [the user](#from-the-user)).
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/dreaming` | | 200 `{settings, running, nextAt, latest, used}` (below); reads no day | |
+| GET | `/api/dreaming` | | 200 `{settings, running, nextAt, waiting, latest, used}` (below); reads no day | |
 | PATCH | `/api/dreaming` | any of `{at, boards}`: `at` `"HH:MM"` (24 h, this Mac's time), `boards` `{"<slug>": true \| false}`, only the ones to change | 200 the new `GET` answer | 403, 400 bad time or not a boolean, 404 no such board (nothing changed) |
-| POST | `/api/dreaming/run` | | 202 the `GET` answer with `running` set: a night starts now, in the background; its results join today | 403, 409 one is running, 400 no board is on |
+| POST | `/api/dreaming/run` | | 202 the `GET` answer with `running` set: a night starts now, in the background; its results join today | 403, 409 one is running or a restart holds new work, 400 no board is on |
 | GET | `/api/dreaming/days/:date` | `:date` `YYYY-MM-DD`, or `latest` | 200 one day (below) | 400 not a date, 404 nothing is kept for that date (`latest`: no night yet) |
 | POST | `/api/dreaming/changes/:id/undo` | | 200 the change | 403, 404 no such change, 409 `{error}` already undone, or the text has changed since (nothing is overwritten; `error` says so in plain words) |
 | POST | `/api/dreaming/changes/:id/redo` | | 200 the change | same, the other way round |
@@ -1983,12 +1983,16 @@ with its pass; see [the user](#from-the-user)).
 ```json
 {"settings": {"at": "05:40", "boards": [{"slug": "kanban", "name": "kanban", "on": true}, {"slug": "personal", "name": "personal", "on": false}]},
  "running": {"at": "2026-12-26T21:40:00.000Z", "step": "reading"},
- "nextAt": "2026-12-27T21:40:00.000Z", "latest": "2026-12-26",
+ "nextAt": "2026-12-27T21:40:00.000Z", "waiting": null, "latest": "2026-12-26",
  "used": {"days": 7, "nights": 6, "ai": "Claude", "weekPercent": 4, "costUsd": 2.1}}
 ```
 
 - `settings.boards`: every board in the user's order, archived ones left out. A new board, and every board of a new user, is off.
 - `running`: null when no night runs. `step`: `reading`, `reviewing` or `changing`.
+- `waiting`: why a night that is due (`nextAt` has passed) isn't running; null when none is due, one runs or no board is on.
+  `restart`: the board restarts first, and the night starts right after. That is so only when nothing else is active, when the
+  restart holds new work, or less than an hour before it does; with other runs holding the restart back the night starts on time
+  and the restart waits for it too. `soon`: it starts within half a minute. `failed`: it couldn't start; the board keeps trying.
 - `nextAt`: null while no board is on. `latest`: the newest date with a day, null when there is none.
 - `used`: what the nights of the last 7 days took. `ai` is the AI that did them (null: no night used one). `weekPercent` is
   the share of that AI's weekly plan, rounded to one decimal; null when it isn't known (an AI without a weekly plan). `costUsd`
@@ -2035,8 +2039,8 @@ A day is the local date a night started on. A second night on the same date (Run
 - `turnedDown[].by`: `proof` (the reviewer that opened the records), `help` (the one that checks that it helps), `both`, or `board` (the board's
   own check refused it, for example because the words are there already or no record shows it).
 
-Event: `dreaming.updated` `{date}` when a night starts, moves on or ends, a change is undone or redone (`date`: that day), or the settings change
-(`date` null). A night never sends an alert, adds to a count or leaves a card.
+Event: `dreaming.updated` `{date}` when a night starts, moves on or ends, a change is undone or redone (`date`: that day), or the settings or `waiting`
+change (`date` null). A night never sends an alert, adds to a count or leaves a card.
 
 ## Huddles
 

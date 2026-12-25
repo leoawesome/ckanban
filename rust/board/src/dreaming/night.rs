@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
@@ -30,6 +31,10 @@ use crate::team::notes::note_key;
 
 /// A long prompt with a long answer.
 const CALL_MS: u64 = 900_000;
+/// A restart that waited too long holds new work and then goes on whatever runs. A night starts only with this much time
+/// left before that, and goes on to the next board or part only with `PART_ROOM_MS`: most parts take a few minutes.
+const NIGHT_ROOM_MS: f64 = 60.0 * 60_000.0;
+const PART_ROOM_MS: f64 = CALL_MS as f64;
 /// Records written in the last moment wait for the next night, so no half written line is missed.
 const SETTLE_MS: f64 = 30_000.0;
 /// A habit only watched and not seen for this long is dropped.
@@ -54,6 +59,13 @@ const NIGHTS_DAYS: f64 = 90.0;
 
 /// Why a night, or a board's part of it, didn't work: a code and one plain sentence.
 type Bad = (&'static str, String);
+
+/// Whether a restart that is wanted goes before a night that is due. `hold_in`: ms until it holds new work (None: no restart
+/// is wanted); `held`: it does so already; `others`: the work that holds it back now. With nothing else active the restart
+/// comes within a second.
+fn restart_first(hold_in: Option<f64>, held: bool, others: usize) -> bool {
+    held || hold_in.is_some_and(|ms| ms < NIGHT_ROOM_MS || others == 0)
+}
 
 fn failed(e: impl std::fmt::Display) -> Bad {
     eprintln!("[dreaming] {e}");
@@ -117,11 +129,27 @@ impl Dreaming {
             .await;
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(crate::schedules::tick_ms().unwrap_or(30_000)));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut told = None;
             loop {
                 tick.tick().await;
-                let d = me.clone();
-                if tokio::task::spawn_blocking(move || d.due()).await.unwrap_or(false) {
-                    let _ = me.begin().await;
+                let look = |d: Arc<Dreaming>| async move { tokio::task::spawn_blocking(move || d.files.settings().ok().and_then(|set| d.waiting(&set))).await.unwrap_or(None) };
+                let mut waits = look(me.clone()).await;
+                if matches!(waits, Some("soon" | "failed")) {
+                    let bad = match me.begin().await {
+                        // Held back or running after all: no failure.
+                        Ok(()) | Err((409, _)) => false,
+                        Err((_, e)) => {
+                            eprintln!("[dreaming] the night couldn't start: {e}");
+                            true
+                        }
+                    };
+                    me.failed.store(bad, Ordering::SeqCst);
+                    waits = look(me.clone()).await;
+                }
+                // The page shows why a due night isn't running.
+                if waits != told {
+                    told = waits;
+                    me.emit(None);
                 }
             }
         });
@@ -129,14 +157,21 @@ impl Dreaming {
         self.d.core.on_stop("dreaming", move || abort.abort());
     }
 
-    /// Whether a night is due now. A restart that waits comes first; the night starts right after it.
-    fn due(&self) -> bool {
-        if self.running.lock().is_some() || self.d.runs.restart_wanted() {
-            return false;
-        }
-        let Ok(set) = self.files.settings() else { return false };
+    /// Why a night that is due isn't running, None when none is due or one runs: `restart` (a restart goes first, and the
+    /// night starts right after it), `failed` (the last try to start it failed) or `soon` (it starts at the clock's next look).
+    pub(crate) fn waiting(&self, set: &Value) -> Option<&'static str> {
+        // Let go of before the work is counted: that asks for this lock too.
+        let running = self.running.lock().is_some();
         let on = set["boards"].as_object().is_some_and(|b| !b.is_empty());
-        on && value_ms(set.get("nextAt")).is_some_and(|t| t <= now_ms())
+        let now = now_ms();
+        if running || !on || value_ms(set.get("nextAt")).is_none_or(|t| t > now) {
+            return None;
+        }
+        let runs = &self.d.runs;
+        if restart_first(runs.restart_hold_at().map(|t| t - now), runs.restart_pending(), runs.active_work()) {
+            return Some("restart");
+        }
+        Some(if self.failed.load(Ordering::SeqCst) { "failed" } else { "soon" })
     }
 
     /// A night still marked running when the board starts was cut off by a stop.
@@ -159,7 +194,7 @@ impl Dreaming {
         }
     }
 
-    /// Starts a night now, in the background. Err when one runs or no board is on.
+    /// Starts a night now, in the background. Err when one runs, a restart holds new work or no board is on.
     pub async fn begin(self: &Arc<Self>) -> Result<(), Fail> {
         let now = now_ms();
         let run = Running { at: iso(now), date: day_key(now), step: "reading" };
@@ -169,6 +204,11 @@ impl Dreaming {
                 return Err((409, "A night is running already.".into()));
             }
             *r = Some(run.clone());
+        }
+        // Looked at after the night counts as work: a restart either sees it and waits, or is seen here.
+        if self.d.runs.restart_pending() {
+            *self.running.lock() = None;
+            return Err((409, "The board restarts in a moment. Try again after that.".into()));
         }
         let d = self.clone();
         let (r2, first) = (run.clone(), tokio::task::spawn_blocking(move || d.open_night(&run, now)).await);
@@ -267,7 +307,8 @@ impl Dreaming {
                             }
                         }
                     }
-                    if took.parts >= NIGHT_PARTS && !work.is_empty() {
+                    let cut_soon = self.d.runs.restart_hold_at().is_some_and(|t| t - now_ms() < PART_ROOM_MS);
+                    if (took.parts >= NIGHT_PARTS || cut_soon) && !work.is_empty() {
                         took.more = true;
                         break;
                     }
@@ -1048,6 +1089,17 @@ fn count_habits(v: &mut Value, board: &str, seen: &[Value], cards: &[(String, Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_due_night_waits_only_for_a_restart_that_is_about_to_happen() {
+        let hours = |h: f64| Some(h * 3_600_000.0);
+        assert!(!restart_first(None, false, 0), "no restart");
+        assert!(!restart_first(hours(5.0), false, 2), "other runs hold it back for hours");
+        assert!(restart_first(hours(5.0), false, 0), "nothing else is active");
+        assert!(restart_first(hours(0.5), false, 2), "it would cut a long night off");
+        assert!(restart_first(hours(0.0), true, 2), "new work is held");
+        assert!(restart_first(None, true, 2));
+    }
 
     #[test]
     fn both_must_agree() {

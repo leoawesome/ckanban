@@ -16,7 +16,7 @@ const { flushSync } = await import("react-dom");
 // The contract's own examples (contracts/api.md, "Dreaming").
 const STATE = {
   settings: { at: "05:40", boards: [{ slug: "kanban", name: "kanban", on: true }, { slug: "personal", name: "personal", on: false }] },
-  running: null, nextAt: "2026-12-27T21:40:00.000Z", latest: "2026-12-26", used: { days: 7, nights: 6, ai: "Claude", weekPercent: 4, costUsd: 2.1 },
+  running: null, nextAt: "2026-12-27T21:40:00.000Z", waiting: null as string | null, latest: "2026-12-26", used: { days: 7, nights: 6, ai: "Claude", weekPercent: 4, costUsd: 2.1 },
 };
 const CHANGE = {
   id: "d_9k2m", kind: "file", action: "edited", target: "AGENTS.md", title: "The quick build works for one test file too",
@@ -191,4 +191,25 @@ test("a day that can't be read says so, tries again, and the way back stays", as
   broken = false;
   await p.click("Retry");
   expect(p.text()).toContain("Nothing worth changing.");
+});
+
+test("a night that is due but not running says why, on the day being read and before the first one", async () => {
+  let state: any = STATE;
+  const late = "Tonight’s run waits for the board to restart. It starts right after.";
+  const p = await page((path, method, body) => path ? answers()(path, method, body) : state);
+  expect(p.text()).not.toContain("Tonight");
+  state = { ...STATE, waiting: "restart" };
+  await p.event(null);
+  expect(p.text().split(late)).toHaveLength(2);
+  state = { ...STATE, waiting: "failed" };
+  await p.event(null);
+  expect(p.text()).toContain("Tonight’s run couldn’t start.");
+  expect(p.text()).not.toContain(late);
+  state = { ...STATE, running: { at: STATE.nextAt, step: "reading" } };
+  await p.event(null);
+  expect(p.text()).not.toContain("Tonight");
+  close();
+  const first = await page((path) => path ? refuse(404, "no night yet") : { ...STATE, latest: null, waiting: "restart" });
+  expect(first.text()).toContain(late);
+  expect(first.text()).not.toContain("The first one starts");
 });
