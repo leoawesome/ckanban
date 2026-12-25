@@ -24,6 +24,8 @@ export const PAUSE_MS = 1000;
 export const GATEWAY_MS = 5000;
 /** Uploads on their way at once. The browser has six connections to the board, and the live updates hold one. */
 export const AT_ONCE = 3;
+/** On a shared ticket: what its address takes in at a time from one person, so the rest wait here and not on the way. */
+export const AT_ONCE_SHARED = 2;
 
 /** `incomplete`: a photo that stops before its end; it is saved as it came. */
 export interface Uploaded { url: string; path: string; incomplete?: boolean }
@@ -42,6 +44,8 @@ export interface UploadDeps {
   /** Whether the board itself answers. May reject, which means no. */
   boardThere(signal: AbortSignal): Promise<boolean>;
   size: number;
+  /** Uploads on their way at once; AT_ONCE when left out. The same for every upload of a page. */
+  atOnce?: number;
   /** lib/boardDown. */
   board: { state(): string; suspect(): void; retry(): Promise<boolean>; subscribe(fn: () => void): () => void };
   timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(id: unknown): void };
@@ -68,9 +72,9 @@ function orAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 let going = 0;
 const waiting: (() => void)[] = [];
 /** A place among the uploads on their way; the answer gives it back. */
-async function place(signal: AbortSignal): Promise<() => void> {
+async function place(signal: AbortSignal, most: number): Promise<() => void> {
   if (signal.aborted) throw aborted();
-  if (going >= AT_ONCE) {
+  if (going >= most) {
     await new Promise<void>((yes, no) => {
       const go = () => { signal.removeEventListener("abort", stop); yes(); };
       const stop = () => { waiting.splice(waiting.indexOf(go), 1); no(aborted()); };
@@ -164,7 +168,7 @@ export async function steadyUpload(deps: UploadDeps, signal: AbortSignal, wanted
       again = true;
     }
     if (again && !(await orAbort(wanted(), signal))) throw aborted();
-    const leave = await place(signal);
+    const leave = await place(signal, deps.atOnce ?? AT_ONCE);
     let answer: Answer | null = null;
     let why = BROKEN;
     try {
@@ -182,7 +186,9 @@ export async function steadyUpload(deps: UploadDeps, signal: AbortSignal, wanted
       const { status } = answer;
       const body = answer.body as Partial<Uploaded> | null;
       if (status < 300 && typeof body?.url === "string") return body as Uploaded;
-      if (refused(answer)) throw new Error(errorOf(answer));
+      // A shared ticket's line for files was too long: nothing of it was taken in, so it lines up again.
+      const lineFull = status === 429 && (answer.body as { line?: unknown } | null)?.line === true;
+      if (refused(answer) && !lineFull) throw new Error(errorOf(answer));
       if (answer.body === null) {
         // Not the board: something in between answered for it. Wait for the board itself.
         for (let there = false; !there;) {

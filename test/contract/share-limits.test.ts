@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { until } from "./daemon";
 import { type Colleague, comesIn, readShares, restart, SHARE_HOST, share, type ShareBoard, shareBoard, sharesFile, T, ticket, user } from "./share";
@@ -169,4 +170,105 @@ test("a person has 4 reads at a time; more wait in line and are answered, others
   expect(fifth).toBe(200);
   slow.slice(1).forEach((s) => s.finish());
   await Promise.all(slow.map((s) => s.done));
+}, 60_000);
+
+/** An upload that stops halfway: its place is held until `finish` sends the rest. `size` over 100: all of it is offered at once. */
+function slowly(c: Colleague, size = 100) {
+  const s = connect(b.d.sharePort, "127.0.0.1");
+  let out = "", answered = (_: string) => {};
+  const answer = new Promise<string>((r) => (answered = r));
+  const it = {
+    status: 0, sent: false, answer,
+    finish: () => void ready.then(() => s.write("x".repeat(50))),
+    hangUp: () => s.destroy(),
+  };
+  s.on("data", (d) => {
+    out += d.toString("utf8");
+    it.status ||= Number(/^HTTP\/1\.1 (\d+)/.exec(out)?.[1] ?? 0);
+    if (/\r\n\r\n\{.*\}$/s.test(out)) answered(out.split("\r\n\r\n")[1]);
+  });
+  s.on("error", () => {});
+  s.on("close", () => answered(out));
+  const head = [`POST ${c.base}/attachments HTTP/1.1`, `host: ${SHARE_HOST}`, `origin: https://${SHARE_HOST}`, `cookie: ${c.cookie}`, "content-type: application/octet-stream", "x-file-name: a.txt", `content-length: ${size}`, "", ""].join("\r\n");
+  const ready = new Promise<void>((r) => s.on("connect", () => {
+    s.write(head);
+    s.write(size > 100 ? "x".repeat(size) : "x".repeat(50), () => (it.sent = true));
+    r();
+  }));
+  return it;
+}
+const LINE = "other files are still coming in; try this one again in a moment";
+
+test("uploads: a person sends 2 files at a time; the next waits unread and goes on by itself, others aren't held up", async () => {
+  const id = await ticket(b, "Two at a time");
+  const link = await share(b, id);
+  const [maya, ben] = [await comesIn(b, id, link, "Maya"), await comesIn(b, id, link, "Ben")];
+  const held = [slowly(maya), slowly(maya)];
+  await Bun.sleep(500);
+  const third = slowly(maya, 24 * MB);
+  await Bun.sleep(1500);
+  // Its bytes stay with the sender: only what the connection itself holds left.
+  expect([third.status, third.sent, third.status && await third.answer]).toEqual([0, false, 0]);
+  expect((await upload(ben, "hello")).status).toBe(201);
+  held[0].finish();
+  await third.answer;
+  expect([held[0].status, third.status, held[1].status]).toEqual([201, 201, 0]);
+  // Who hangs up leaves their place.
+  const other = slowly(maya);
+  await Bun.sleep(500);
+  const next = upload(maya, "next");
+  held[1].hangUp();
+  expect((await next).status).toBe(201);
+  other.finish();
+  await other.answer;
+  expect(other.status).toBe(201);
+}, 60_000);
+
+test("uploads: one that waited too long is told so and doesn't use up the 20 in 10 minutes", async () => {
+  const id = await ticket(b, "Long line");
+  const maya = await comesIn(b, id, await share(b, id), "Maya");
+  const held = [slowly(maya), slowly(maya)];
+  await Bun.sleep(500);
+  // More than 20 with the two: the last ones aren't even let into the line.
+  const line = Array.from({ length: 20 }, () => slowly(maya));
+  await until(() => line.filter((u) => u.status === 429).length === 2, 5_000, "the line is full");
+  for (const u of line) expect(JSON.parse(await u.answer)).toEqual({ error: LINE, line: true });
+  // The words also reach one who is still sending.
+  expect(JSON.parse(await slowly(maya, 24 * MB).answer)).toEqual({ error: LINE, line: true });
+  held.forEach((u) => u.finish());
+  for (const u of held) await u.answer;
+  for (let i = 2; i < 20; i++) expect([i, (await upload(maya, `n${i}`)).status]).toEqual([i, 201]);
+  const over = await upload(maya, "one more");
+  expect([over.status, over.data]).toEqual([429, { error: "too many tries; wait ten minutes and try again" }]);
+}, 90_000);
+
+test("uploads: 6 at a time on all shares together; Remove and Stop free their places at once", async () => {
+  const [one, two] = [await ticket(b, "Six, one"), await ticket(b, "Six, two")];
+  const [l1, l2] = [await share(b, one), await share(b, two)];
+  const [maya, ben, ada, tom] = [await comesIn(b, one, l1, "Maya"), await comesIn(b, one, l1, "Ben"), await comesIn(b, two, l2, "Ada"), await comesIn(b, one, l1, "Tom")];
+  const held = [maya, maya, ben, ben, ada, ada].map((c) => slowly(c));
+  await Bun.sleep(500);
+  const waits = slowly(tom);
+  waits.finish();
+  await Bun.sleep(1000);
+  expect(waits.status).toBe(0);
+  const person = (await share_(one)).people.find((p: any) => p.name === "Maya");
+  expect((await user(b, "DELETE", `${T(b, one)}/share/people/${person.id}`)).status).toBe(200);
+  await waits.answer;
+  expect(waits.status).toBe(201);
+  await Promise.all([held[0].answer, held[1].answer]);
+  expect([held[0].status, held[1].status]).toEqual([404, 404]);
+  // Tom takes the two free places, the third waits for Ada's.
+  const more = [slowly(tom), slowly(tom)];
+  await Bun.sleep(500);
+  const eve = await comesIn(b, one, l1, "Eve");
+  const last = slowly(eve);
+  last.finish();
+  await Bun.sleep(1000);
+  expect(last.status).toBe(0);
+  await user(b, "DELETE", `${T(b, two)}/share`);
+  await last.answer;
+  expect(last.status).toBe(201);
+  for (const u of [...more, held[2], held[3]]) u.finish();
+  for (const u of [...more, held[2], held[3]]) expect([await u.answer && u.status]).toEqual([201]);
 }, 60_000);

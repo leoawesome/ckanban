@@ -1,16 +1,68 @@
 //! The files people add to a shared ticket: one total for the whole share, none while the disk is nearly full, and the
 //! ones no message took go again (after a day, or when the share ends). All blocking.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ckanban_board::tickets::files;
+use parking_lot::Mutex;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{Refused, Shares, error, messages, refusal};
+use super::{Note, Refused, Shares, Visitor, error, messages, refusal};
 
 /// What the user's own work keeps free on the disk.
 const DISK_KEEPS: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Files that come in at a time, each held whole in memory (up to 25 MB): one person's, and all shares' together.
+const PERSON: usize = 2;
+const TOGETHER: usize = 6;
+/// One person's files on their way, those in line too. As many as they may send in ten minutes.
+const OPEN: usize = 20;
+/// Cloudflare gives up on a request whose bytes nobody takes for 30 seconds; this answer has to come before.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// The line for a place, by share and person.
+pub(super) struct Line {
+    together: Arc<Semaphore>,
+    people: Mutex<HashMap<(String, String), Arc<Semaphore>>>,
+}
+
+impl Default for Line {
+    fn default() -> Line {
+        Line { together: Arc::new(Semaphore::new(TOGETHER)), people: Mutex::default() }
+    }
+}
+
+/// Held until the file is saved or given up.
+pub(super) struct Place {
+    _own: OwnedSemaphorePermit,
+    _together: OwnedSemaphorePermit,
+}
+
+impl Line {
+    /// A place for one file. None: too many of theirs wait already, or none came free in time.
+    pub(super) async fn place(&self, who: &Visitor) -> Option<Place> {
+        let own = {
+            let mut all = self.people.lock();
+            if all.len() > 256 {
+                all.retain(|_, s| Arc::strong_count(s) > 1);
+            }
+            let own = all.entry((who.share.id.clone(), who.person.id.clone())).or_insert_with(|| Arc::new(Semaphore::new(PERSON)));
+            // Each file of theirs holds it once, and so does the list.
+            if Arc::strong_count(own) > OPEN {
+                return None;
+            }
+            own.clone()
+        };
+        // Their own place first, so one person's files never fill the line everybody shares.
+        let both = async { Some(Place { _own: own.acquire_owned().await.ok()?, _together: self.together.clone().acquire_owned().await.ok()? }) };
+        tokio::time::timeout(WAIT, both).await.ok()?
+    }
+}
 
 /// Bytes free where `dir` is; None when the system doesn't say. `CKANBAN_SHARE_DISK_FREE`: test hook.
 fn disk_free(dir: &Path) -> Option<u64> {
@@ -26,6 +78,22 @@ fn disk_free(dir: &Path) -> Option<u64> {
 }
 
 impl Shares {
+    /// Ends once this person isn't in any more: removed, left, or the share ended.
+    pub(super) async fn until_out(&self, v: &Visitor) {
+        let mut notes = self.notes.subscribe();
+        while self.is_in(&v.share.id, &v.person.id) {
+            loop {
+                match notes.recv().await {
+                    Ok(Note::Changed { share }) if share == v.share.id => break,
+                    Ok(_) => {}
+                    // Missed some: look.
+                    Err(RecvError::Lagged(_)) => break,
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        }
+    }
+
     /// Whether a file of this size may come in now.
     pub(super) fn room_for(&self, sid: &str, size: u64) -> Result<(), Refused> {
         if disk_free(self.store.root()).is_some_and(|free| free < DISK_KEEPS.saturating_add(size)) {

@@ -2,7 +2,7 @@ import { isImageFile } from "../attachText";
 import { boardDown } from "../boardDown";
 import { shareSid, therePath, uploadPath } from "../shareMode";
 import { subscribe, underway } from "./request";
-import { steadyUpload, type Answer, type Arrived, type Uploaded } from "../steadyUpload";
+import { AT_ONCE_SHARED, steadyUpload, type Answer, type Arrived, type Uploaded } from "../steadyUpload";
 
 /** XMLHttpRequest, not fetch: fetch doesn't say that a body is moving. */
 function send(file: File, id: string, signal: AbortSignal, moved: () => void): Promise<Answer> {
@@ -53,6 +53,6 @@ async function boardThere(signal: AbortSignal) {
 
 /** Uploads a photo or file, over a bad line too (see lib/steadyUpload.ts). `wanted`: whether it still has its place in the text. */
 export function uploadAttachment(file: File, signal?: AbortSignal, wanted?: () => Promise<boolean>): Promise<Uploaded> {
-  return underway(steadyUpload({ send: (id, s, moved) => send(file, id, s, moved), arrived, told, boardThere, size: file.size, board: boardDown },
+  return underway(steadyUpload({ send: (id, s, moved) => send(file, id, s, moved), arrived, told, boardThere, size: file.size, atOnce: shareSid() ? AT_ONCE_SHARED : undefined, board: boardDown },
     signal ?? new AbortController().signal, wanted));
 }

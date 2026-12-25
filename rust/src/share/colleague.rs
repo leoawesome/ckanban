@@ -265,6 +265,18 @@ impl Shares {
         if !files::is_image_type(&kind) && kind != "application/octet-stream" {
             return Some(answer(415, &json!({ "error": files::UNSUPPORTED })));
         }
+        if self.store.full("upload", &v.person.id, 20, now_ms()) {
+            return Some(too_often());
+        }
+        // Until here nothing of the body was read, and nothing is while it waits.
+        let place = tokio::select! {
+            p = self.line.place(&v) => p,
+            _ = self.until_out(&v) => return None,
+        };
+        let Some(place) = place else {
+            return Some(answer(429, &json!({ "error": "other files are still coming in; try this one again in a moment", "line": true })));
+        };
+        // Only now: one the line refused doesn't count.
         if !self.store.count("upload", &v.person.id, 20, now_ms()) {
             return Some(too_often());
         }
@@ -275,13 +287,20 @@ impl Shares {
             return Some(say(Err(e), 201));
         }
         let big = || answer(413, &json!({ "error": "file is larger than 25 MB" }));
-        let bytes = match tokio::time::timeout(std::time::Duration::from_secs(300), Limited::new(req.into_body(), files::MAX_ATTACHMENT_BYTES).collect()).await {
+        let comes = tokio::time::timeout(std::time::Duration::from_secs(300), Limited::new(req.into_body(), files::MAX_ATTACHMENT_BYTES).collect());
+        let got = tokio::select! {
+            g = comes => g,
+            _ = self.until_out(&v) => return None,
+        };
+        let bytes = match got {
             Ok(Ok(b)) => b.to_bytes(),
             Ok(Err(_)) => return Some(big()),
             Err(_) => return None,
         };
         let me = self.clone();
         let r = work(move || {
+            // Here, so a visitor who hangs up now doesn't free it before the file is saved.
+            let _place = place;
             // Removed while the file came in.
             if !me.is_in(&v.share.id, &v.person.id) {
                 return None;

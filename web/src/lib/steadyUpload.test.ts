@@ -1,6 +1,6 @@
 // One upload over a bad line (steadyUpload.ts), with a clock of its own: when a try is ended, repeated or given up.
 import { afterEach, expect, test } from "bun:test";
-import { AT_ONCE, STILL_MS, TICK_MS, steadyUpload, type Answer, type Arrived, type UploadDeps } from "./steadyUpload";
+import { AT_ONCE, AT_ONCE_SHARED, STILL_MS, TICK_MS, steadyUpload, type Answer, type Arrived, type UploadDeps } from "./steadyUpload";
 
 // Uploads share their places: one left open by a test would hold a place in the next.
 const opened: AbortController[] = [];
@@ -193,4 +193,38 @@ test("an abort ends it while sending, while waiting for the line and while waiti
   expect(next.tries.length).toBe(AT_ONCE);
   for (const t of next.tries) t.answer({});
   await flush();
+});
+
+test("a shared ticket: ten files go up two at a time, and one its full line refused lines up again before it is dropped", async () => {
+  const w = world({ arrived: () => "unknown" });
+  const deps = { ...w.deps, atOnce: AT_ONCE_SHARED };
+  const all = Array.from({ length: 10 }, () => ended(steadyUpload(deps, open())));
+  for (let done = 0; done < 10; done++) {
+    await w.pass(60_000);
+    expect([w.tries.length, w.tries.filter((t) => t.signal.aborted).length]).toEqual([Math.min(10, done + 2), done]);
+    w.tries[done].answer({});
+  }
+  await flush();
+  expect([w.tries.length, ...all.map((r) => r())]).toEqual([10, ...all.map(() => "up")]);
+
+  const full = { status: 429, body: { error: "other files are still coming in", line: true } };
+  const v = world();
+  const [late, never] = [ended(steadyUpload(v.deps, open())), ended(steadyUpload(v.deps, open()))];
+  await flush();
+  v.tries[0].answer(full);
+  v.tries[1].answer(full);
+  await v.pass(1000);
+  v.tries[2].answer({});
+  v.tries[3].answer(full);
+  await v.pass(2000);
+  v.tries[4].answer(full);
+  await flush();
+  expect([v.tries.length, late(), never()]).toEqual([5, "up", "other files are still coming in"]);
+  // Another 429 is a refusal as before.
+  const x = world();
+  const no = ended(steadyUpload(x.deps, open()));
+  await flush();
+  x.tries[0].answer({ status: 429, body: { error: "too many tries" } });
+  await flush();
+  expect([x.tries.length, no()]).toEqual([1, "too many tries"]);
 });

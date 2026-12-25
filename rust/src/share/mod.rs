@@ -90,6 +90,7 @@ pub struct Shares {
     telling: Arc<Mutex<()>>,
     /// One file is counted and saved at a time, so together they stay within the share's total.
     adding: Mutex<()>,
+    line: uploads::Line,
     asked: AtomicBool,
 }
 
@@ -128,6 +129,7 @@ impl Shares {
             missing: Mutex::default(),
             telling: Arc::default(),
             adding: Mutex::default(),
+            line: Default::default(),
             asked: AtomicBool::new(false),
         })
     }
