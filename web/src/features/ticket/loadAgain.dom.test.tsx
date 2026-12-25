@@ -14,6 +14,7 @@ const { boardDown } = await import("../../lib/boardDown");
 const { Chat } = await import("../chat/Chat");
 const { Outputs } = await import("../files/Outputs");
 const { Changes, useTicketDiff } = await import("../files/Changes");
+const { FilesView } = await import("../files/FilesView");
 const { UsagePanel, useTicketUsage } = await import("../usage/UsagePanel");
 
 const t = { id: "t1", title: "Test", status: "review", sessionId: "s", body: "", branch: "b", worktree: "/w" } as unknown as Ticket;
@@ -25,6 +26,7 @@ const tabs: [string, RegExp, () => unknown, () => ReturnType<typeof createElemen
   ["the chat", /\/conversation$/, () => ({ start: 0, entries: [{ uuid: "m", role: "assistant", kind: "text", text: "Hello again.", at: day }] }), () => createElement(Chat, { slug: "b", ticket: t, tickets: [t], onOpenTicket() {}, onError() {} })],
   ["Outputs", /\/outputs$/, () => [{ name: "a.txt", size: 1, updatedAt: day }], () => createElement(Outputs, { slug: "b", ticket: t })],
   ["Changes", /\/diff$/, () => ({ files: [], commits: [], base: "main" }), () => createElement(ChangesTab)],
+  ["Files", /\/files$/, () => ({ entries: [{ path: "a.txt", name: "a.txt", type: "file" }] }), () => createElement(FilesView, { slug: "b", ticket: "t1", refreshSignal: 0 })],
   ["Usage", /\/usage$/, () => ({ runs: [], teammates: null }), () => createElement(UsageTab)],
 ];
 
@@ -93,4 +95,57 @@ test("Outputs: a file that couldn't be read shows its words once the board answe
   up = true;
   boardDown.answered();
   await until(() => body() === "words of b.txt", 2000, "the file's words");
+});
+
+for (const what of ["file", "folder"] as const) test(`Files: an open ${what} loads again by itself, is asked once more when it keeps failing, and Retry works`, async () => {
+  const path = what === "file" ? "a.txt" : "sub";
+  const mine = (url: URL) => (what === "file" ? url.pathname.endsWith("/file") : url.pathname.endsWith("/files")) && url.searchParams.get("path") === path;
+  let up = false, asked = 0;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  globalThis.fetch = (async (u: string) => {
+    const url = new URL(u, location.href);
+    if (mine(url)) {
+      asked++;
+      if (!up) throw new TypeError("Failed to fetch");
+      return Response.json(what === "file" ? { path, content: "words here", size: 10, binary: false, tooLarge: false } : { entries: [{ path: "sub/in.txt", name: "in.txt", type: "file" }] });
+    }
+    return Response.json(url.pathname.endsWith("/files") ? { entries: [{ path, name: path, type: what === "file" ? "file" : "dir" }] } : {});
+  }) as unknown as typeof fetch;
+  root.render(createElement(FilesView, { slug: "b", ticket: "t1", refreshSignal: 0 }));
+  const row = await until(() => document.querySelector<HTMLElement>(`[data-path="${path}"]`));
+  row.click();
+  await until(error);
+  await settled(300);
+  // This address never answers though the board's own small check does: one new try, not a loop.
+  expect(asked).toBe(2);
+  expect(error()!.textContent).toContain("The board isn't answering.");
+  for (let i = 0; i < 3; i++) { boardDown.suspect(); await settled(50); }
+  expect(asked).toBe(2);
+  up = true;
+  error()!.querySelector("button")!.click();
+  await until(() => document.body.textContent!.includes(what === "file" ? "words here" : "in.txt"));
+  expect(error()).toBeNull();
+});
+
+test("Files: the open file and a folder both come back once the board answers", async () => {
+  let up = true;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  globalThis.fetch = (async (u: string) => {
+    if (!up) throw new TypeError("Failed to fetch");
+    const url = new URL(u, location.href), path = url.searchParams.get("path");
+    if (url.pathname.endsWith("/file")) return Response.json({ path, content: "words here", size: 10, binary: false, tooLarge: false });
+    if (path === "sub") return Response.json({ entries: [{ path: "sub/in.txt", name: "in.txt", type: "file" }] });
+    return Response.json(url.pathname.endsWith("/files") ? { entries: [{ path: "a.txt", name: "a.txt", type: "file" }, { path: "sub", name: "sub", type: "dir" }] } : {});
+  }) as unknown as typeof fetch;
+  root.render(createElement(FilesView, { slug: "b", ticket: "t1", refreshSignal: 0 }));
+  await until(() => document.querySelector('[data-path="sub"]'));
+  up = false;
+  boardDown.suspect();
+  document.querySelector<HTMLElement>('[data-path="a.txt"]')!.click();
+  document.querySelector<HTMLElement>('[data-path="sub"]')!.click();
+  await until(() => document.querySelectorAll(".load-error").length === 2);
+  up = true;
+  boardDown.answered();
+  await until(() => document.body.textContent!.includes("words here") && document.querySelector('[data-path="sub/in.txt"]'));
+  expect(error()).toBeNull();
 });

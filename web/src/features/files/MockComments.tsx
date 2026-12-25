@@ -4,7 +4,7 @@ import { api, NotStarted } from "../../lib/api";
 import { CloseIcon } from "../../components/icons";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal, ModalCancel } from "../../components/Modal";
-import { toast } from "../../components/toast";
+import { dismissToast, toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { useFocusTrap, useLayer } from "../../lib/layers";
 import { changeComments, deleteComment, sendComments, useComments, useSending } from "./commentStore";
@@ -205,13 +205,16 @@ export function useFileComments({ slug, chatId, file, html }: {
   const remove = useCallback((id: string) => { if (key) deleteWithUndo(key, id); }, [key]);
   const c = useFrameComments({ html, file: key, list, save, remove, locked: sending });
 
+  const failed = useRef(0);
   const send = async () => {
     if (!key || file === null) return;
     try {
       const n = await sendComments(key, (list) => mockMessage(file, list, c.missing), (text, requestId, own) => api.chat(slug, chatId, text, { typed: false, own, requestId }));
-      if (n) toast(sentLabel(n), { tone: "ok" });
+      if (!n) return;
+      dismissToast(failed.current);
+      toast(sentLabel(n), { tone: "ok" });
     } catch (e) {
-      if (!(e instanceof NotStarted)) toast(`Comments not sent: ${e instanceof Error ? e.message : e}`, { tone: "error" });
+      if (!(e instanceof NotStarted)) failed.current = toast(`Comments not sent: ${e instanceof Error ? e.message : e}`, { tone: "error" });
     }
   };
   return { ...c, sending, send };

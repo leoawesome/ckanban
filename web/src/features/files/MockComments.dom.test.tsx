@@ -106,6 +106,21 @@ test("three comments go out as one message to the ticket's chat, and only then l
   expect(posts[1].text).toContain("2. Button `Title`, selector `#Title`\n   Shorter");
 });
 
+test("a send that works takes its own earlier \"Comments not sent\" away", async () => {
+  await click(button("Comment"));
+  await add("Order", "Bigger");
+  answer = () => Response.json({ error: "busy" }, { status: 500 });
+  await click(button("Send 1 comment"));
+  const said = () => toasts().map((t) => t.querySelector(".toast-text")!.textContent);
+  expect(said()).toEqual(["Comments not sent: busy"]);
+  answer = () => Response.json({});
+  await click(button("Send 1 comment"));
+  expect(said()).toEqual(["1 comment sent to the chat"]);
+  // Messages fading out still count for the three that fit: the next test starts without them.
+  await clearToasts();
+  await act(() => Bun.sleep(150));
+});
+
 test("a send whose view closed still clears its comments, and two taps send once", async () => {
   await add("Pay", "Green");
   let done = (_: Response) => {};

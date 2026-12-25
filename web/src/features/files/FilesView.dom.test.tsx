@@ -79,7 +79,7 @@ for (const refresh of [false, true]) {
         await settle(reads[0], fails, "Outdated");
         expect(document.querySelector(".file-viewer-path")?.textContent).toBe(approved);
         expect(document.querySelector(".file-viewer-body .code-text, .file-viewer-body .empty")?.textContent)
-          .toBe(latest === "pending" ? (refresh ? "original" : "Loading…") : latest === "failure" ? "Unavailable" : "Ready");
+          .toBe(latest === "pending" ? (refresh ? "original" : "Loading…") : latest === "failure" ? "Unavailable Retry" : "Ready");
         expect(document.querySelector(".file-viewer-head .muted")?.textContent).toBe(latest === "success" ? "5 B" : latest === "pending" && refresh ? "8 B" : undefined);
         await click('[aria-label="Copy path"]');
         await click('[aria-label="Open in default app"]');

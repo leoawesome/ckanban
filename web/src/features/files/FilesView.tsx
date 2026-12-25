@@ -7,9 +7,26 @@ import {
 } from "../../components/icons";
 import { useBackEntry } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
+import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { tapFailed } from "../../components/tapFailed";
 
-type Dir = FileEntry[] | "loading" | { error: string };
+/** Not here yet, or not at all. A new try keeps the last one's error (see `LoadNote`). */
+type Missing = { loading: boolean; error: string | null };
+type Dir = FileEntry[] | Missing;
+
+/**
+ * In the place of a folder's rows or a file's text until they are there. It stays through a new try: `useLoadAgain` counts
+ * the tries while the error stays the same, and would ask for ever if it came back anew each time.
+ */
+function LoadNote({ state, load, className, style }: { state: Missing; load: () => void; className: string; style?: React.CSSProperties }) {
+  const retry = useLoadAgain(state.error, load);
+  if (state.loading || state.error === null) return <div className={`${className} muted`} style={style}>Loading…</div>;
+  return (
+    <div className={`${className} err-text load-note load-error`} style={style} role="alert">
+      {state.error} <button type="button" className="link-btn" onClick={retry}>Retry</button>
+    </div>
+  );
+}
 
 function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -90,7 +107,7 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
   const [more, setMore] = useState<Map<string, number>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
-  const [file, setFile] = useState<FileContent | { error: string } | "loading" | null>(null);
+  const [file, setFile] = useState<FileContent | Missing | null>(null);
   const [filter, setFilter] = useState("");
   const [copied, setCopied] = useState(false);
   // Narrow: one pane at a time, the tree, then the picked file with a way back.
@@ -115,7 +132,10 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
   const load = useCallback((path: string) => {
     const request = Symbol();
     pending.current.set(path, request);
-    setDirs((m) => new Map(m).set(path, "loading"));
+    setDirs((m) => {
+      const old = m.get(path);
+      return new Map(m).set(path, { loading: true, error: old && "error" in old ? old.error : null });
+    });
     api.files(slug, path, ticket).then(
       (r) => {
         if (pending.current.get(path) !== request) return;
@@ -126,22 +146,25 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
       (e) => {
         if (pending.current.get(path) !== request) return;
         pending.current.delete(path);
-        setDirs((m) => new Map(m).set(path, { error: e.message }));
+        setDirs((m) => new Map(m).set(path, { loading: false, error: e.message }));
       },
     );
   }, [slug, ticket]);
 
   // Refresh can read the same path twice, so compare requests by order.
   const latestRead = useRef(0);
+  const shown = useRef<string | null>(null);
   const openFile = useCallback((path: string, again = false) => {
     const request = ++latestRead.current;
     setSelected(path);
+    const same = path === shown.current;
+    shown.current = path;
     // Read again: the text stays until the new one is here, or the box would jump to the top.
-    setFile((now) => (again && now && now !== "loading" && !("error" in now) ? now : "loading"));
+    setFile((now) => (now && "error" in now ? { loading: true, error: same ? now.error : null } : again && now ? now : { loading: true, error: null }));
     setCopied(false);
     api.file(slug, path, ticket).then(
       (result) => { if (request === latestRead.current) setFile(result); },
-      (e) => { if (request === latestRead.current) setFile({ error: e.message }); },
+      (e) => { if (request === latestRead.current) setFile({ loading: false, error: e.message }); },
     );
   }, [slug, ticket]);
 
@@ -227,8 +250,7 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
   const renderDir = (path: string, depth: number): React.ReactNode => {
     const d = dirs.get(path);
     const pad = { paddingLeft: `calc(var(--sp-3) + ${depth} * var(--sp-4))` };
-    if (!d || d === "loading") return <div className="tree-note muted small" style={pad}>Loading…</div>;
-    if ("error" in d) return <div className="tree-note small err-text" style={pad}>{d.error}</div>;
+    if (!d || "error" in d) return <LoadNote state={d ?? { loading: true, error: null }} load={() => load(path)} className="tree-note small" style={pad} />;
     if (!d.length && depth > 0) return <div className="tree-note muted small" style={pad}>Empty</div>;
     const left = more.get(path) ?? 0;
     return (
@@ -254,7 +276,7 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
     return <div className={`files-view${narrow ? " narrow" : ""}`}><div className="empty small">No files to show here.</div></div>;
   }
 
-  const current = file && file !== "loading" && !("error" in file) ? file : null;
+  const current = file && !("error" in file) ? file : null;
 
   return (
     <div className={`files-view${narrow ? " narrow" : ""}`}>
@@ -301,8 +323,7 @@ function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phoneP
         {/* A box per file: the next one starts at its first line. */}
         <div key={selected} className="file-viewer-body" ref={body}>
           {!selected ? <div className="empty small">Pick a file to view it.</div>
-            : file === "loading" || file === null ? <div className="empty small">Loading…</div>
-            : "error" in file ? <div className="empty small err-text">{file.error}</div>
+            : !file || "error" in file ? <LoadNote state={file ?? { loading: true, error: null }} load={() => openFile(selected)} className="empty small" />
             : <CodeView file={file} scroller={body} />}
         </div>
       </div>

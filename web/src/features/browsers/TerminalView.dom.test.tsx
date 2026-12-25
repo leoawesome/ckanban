@@ -7,6 +7,8 @@ GlobalRegistrator.register({ url: "http://localhost:4000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => GlobalRegistrator.unregister());
 
+let coarse = false;
+window.matchMedia = ((q: string) => ({ get matches() { return coarse && q.includes("coarse"); }, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 let type = (_: string) => {};
 const off = { dispose() {} };
 mock.module("@xterm/xterm/css/xterm.css", () => ({}));
@@ -73,4 +75,14 @@ test("a shell that exits while the board runs stays as it was: no banner, any ke
   await act(async () => type("l"));
   expect(s.sent).toEqual([{ type: "restart" }]);
   expect(Socket.all).toHaveLength(1);
+});
+
+test("on a touch screen the banner has its own place between the terminal and the key row", async () => {
+  coarse = true;
+  try {
+    await restart(await open());
+    expect([...document.querySelector(".terminal-view.keys")!.children].map((e) => e.className)).toEqual(["terminal-host", "terminal-banner", "term-keys"]);
+  } finally {
+    coarse = false;
+  }
 });

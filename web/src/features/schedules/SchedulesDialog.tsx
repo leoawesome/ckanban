@@ -15,6 +15,7 @@ import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
 import { useSaveSend } from "./saveSend";
 import { EmptyState, FormError, SaveButton, LoadState } from "../../components/formParts";
+import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { afterPendingBack, useBackEntry } from "../../app/backEntry";
 import { ModeToggle } from "../../components/ModeToggle";
@@ -594,6 +595,9 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const current = result?.request === request ? result : undefined;
   const preview = current?.preview;
   const failed = preview === null;
+  // Kept while the timing is checked again: once it was gone, a check that keeps failing would count as a new error each time.
+  const [lost, setLost] = useState<{ expr: string; error: string } | null>(null);
+  const checkAgain = useLoadAgain(lost?.expr === expr ? lost.error : null, () => setAttempt(n => n + 1));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** The timing field was left once: only then does its error show (not while typing). */
@@ -608,8 +612,8 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     let live = true;
     const timer = setTimeout(() => {
       api.cronPreview(request.expr).then(
-        preview => { if (live) setResult({ request, preview }); },
-        () => { if (live) setResult({ request, preview: null }); },
+        preview => { if (live) { setResult({ request, preview }); setLost(null); } },
+        e => { if (live) { setResult({ request, preview: null }); setLost({ expr: request.expr, error: e.message }); } },
       );
     }, 200);
     return () => {
@@ -690,7 +694,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         </span>
         {failed && <button type="button" className="btn" onClick={() => {
           timingRef.current?.focus();
-          setAttempt(n => n + 1);
+          checkAgain();
         }}>Retry</button>}
       </div>
       <div className="field">

@@ -70,7 +70,8 @@ export function fileHref(stored: string, name: string, download = false): string
   return `/api/attachments/${stored}?${download ? "download=1&" : ""}name=${encodeURIComponent(name)}`;
 }
 
-const NAME = "[0-9a-f]{32}\\.[a-z0-9]+";
+/** The name an attachment is stored under. */
+export const NAME = "[0-9a-f]{32}\\.[a-z0-9]+";
 /** A stored attachment in a link or image source: the UI URL, or the absolute path Claude was given. */
 export const ATTACHMENT_SRC = new RegExp(`(?:^|/)attachments/(${NAME})(?:[?#].*)?$`);
 

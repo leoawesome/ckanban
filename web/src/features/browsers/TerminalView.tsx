@@ -230,6 +230,13 @@ export function TerminalView({ slug, ticket = null, active, focusSignal = 0, res
   return (
     <div className={`terminal-view${touch ? " keys" : ""}`}>
       <div ref={host} className="terminal-host" />
+      {/* Before the keys: on touch it takes a place of its own above them, on a computer it floats over the terminal. */}
+      {state === "closed" && (
+        <div className="terminal-banner" role="status">
+          Disconnected from the shell.{retryIn !== null && ` Reconnecting in ${retryIn}s…`}{" "}
+          <button className="link-btn" onClick={() => { retries.current = 0; setAttempt((n) => n + 1); }}>Reconnect now</button>
+        </div>
+      )}
       {touch && (
         <div className="term-keys" role="toolbar" aria-label="Terminal keys">
           {KEY_ROW.slice(0, 2).map((k) => (
@@ -240,12 +247,6 @@ export function TerminalView({ slug, ticket = null, active, focusSignal = 0, res
           {KEY_ROW.slice(2).map((k) => (
             <button key={k.label} className="term-key" aria-label={k.aria} onPointerDown={keep} onMouseDown={keep} onClick={() => inputRef.current(k.data)}>{k.label}</button>
           ))}
-        </div>
-      )}
-      {state === "closed" && (
-        <div className="terminal-banner" role="status">
-          Disconnected from the shell.{retryIn !== null && ` Reconnecting in ${retryIn}s…`}{" "}
-          <button className="link-btn" onClick={() => { retries.current = 0; setAttempt((n) => n + 1); }}>Reconnect now</button>
         </div>
       )}
     </div>

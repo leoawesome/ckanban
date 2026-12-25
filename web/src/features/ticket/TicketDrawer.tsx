@@ -22,6 +22,7 @@ import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
 import { timeBar, timeText } from "../board/finishTime";
 import { TimeBar, TimeWords } from "../board/TimeBar";
 import { useNow } from "../../hooks/useNow";
+import { usePanelError } from "./usePanelError";
 import { clickAfterDone, doneClick } from "../../hooks/useSafeClear";
 import { TicketJobChip } from "../schedules/Jobs";
 import { limitLabel } from "../usage/limitText";
@@ -156,7 +157,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const otherAi = ai.id === "claude" ? null : aiName;
   const settings = useTicketSettings(profile, ticket);
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
-  const [panelError, setPanelError] = useState<string | null>(null);
+  const [panelError, setPanelError] = usePanelError();
   const onError = (msg: string) => setPanelError(msg);
   // Once the ticket starts, "Still in Planning" and the like are over. At no other change: a run that ends by itself
   // would take away an error he hasn't read.

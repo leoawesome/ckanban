@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } f
 import type { RewindResult, RewindUndoState, UndoRewindResult } from "../../lib/api";
 import { CopyButton } from "./ConvTurn";
 import { copyText, forkPoints, forkTitle, rewoundLine, undoneLine } from "./messageText";
-import { RewindConfirm, type RewindPreview } from "../ticket/Rewind";
+import { RewindConfirm, useWholeInView, type RewindPreview } from "../ticket/Rewind";
 import { useShownMessage } from "./shownMessage";
 import { sentTime } from "../../lib/time";
 import { usePhone } from "../../hooks/usePhone";
@@ -148,6 +148,8 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
 /** "Start "<title> (fork)" from here?" with what forking keeps and what it doesn't. */
 function ForkConfirm({ fork, onClose, onError, onDone }: { fork: ForkSpec; onClose: () => void; onError: (m: string) => void; onDone: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useWholeInView(panel, true);
   const go = async () => {
     setBusy(true);
     try {
@@ -160,7 +162,7 @@ function ForkConfirm({ fork, onClose, onError, onDone }: { fork: ForkSpec; onClo
     }
   };
   return (
-    <div className="rewind-confirm fork-confirm" role="group" aria-label="Fork from here" onKeyDown={(e) => e.key === "Escape" && !busy && (e.stopPropagation(), onClose())}>
+    <div ref={panel} className="rewind-confirm fork-confirm" role="group" aria-label="Fork from here" onKeyDown={(e) => e.key === "Escape" && !busy && (e.stopPropagation(), onClose())}>
       <b>Start "{forkTitle(fork.title)}" from here?</b>
       <ul>{forkPoints(!!fork.chat).map((p) => <li key={p}>{p}</li>)}</ul>
       <div className="rewind-actions">

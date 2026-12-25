@@ -28,7 +28,7 @@ import { handedOver, liveProgress, norm, type Pending } from "../../lib/pendingB
 import { UndoBar, UndoneNote, UserMessage, undoFromRewind, undoFromState, type UndoInfo } from "../chat/MessageActions";
 import { draftAfterUndo } from "../chat/messageText";
 import { MoreSheet } from "../../app/PhoneNav";
-import { restoredDraft, rewindOff } from "../ticket/rewindText";
+import { ownLinks, restoredDraft, rewindOff } from "../ticket/rewindText";
 import { fullTime, timeAgo } from "../../lib/time";
 import { Select } from "../../components/Select";
 import { toast } from "../../components/toast";
@@ -937,7 +937,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
   // Fork from here: a new chat that ends before the message, with the message in its box.
   const forkFrom = async (uuid: string) => {
     const r = await api.chatFork(slug, id!, uuid);
-    save(browserStore(), chatDraftKey(slug, r.id, ai), { typed: r.text, face: ai });
+    save(browserStore(), chatDraftKey(slug, r.id, ai), { typed: ownLinks(r.text), face: ai });
     onForked(r.chat);
     return `Forked into "${r.chat.title}". It is open now.`;
   };

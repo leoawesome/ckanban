@@ -143,3 +143,21 @@ test("a newer layer takes Escape first and a busy rewind stays open", async () =
   escape(panel);
   expect(panel.isConnected).toBe(true);
 });
+
+test("once the question is there it comes into view, moving as little as possible; the same after a failed check", async () => {
+  const moves: unknown[] = [];
+  const real = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (o) { moves.push([this.className, o, this.textContent!.includes("Go back to before") || this.textContent!.includes("Offline")]); };
+  try {
+    const { requests } = open();
+    expect(moves).toEqual([]);
+    await act(async () => requests[0].reject(new Error("Offline")));
+    await act(() => Bun.sleep(5));
+    click("Retry");
+    await act(async () => requests[1].resolve(ready));
+    await act(() => Bun.sleep(5));
+    expect(moves).toEqual(Array(2).fill(["rewind-confirm", { block: "nearest" }, true]));
+  } finally {
+    Element.prototype.scrollIntoView = real;
+  }
+});

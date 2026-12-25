@@ -1,8 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useLayer } from "../../lib/layers";
 import { filesLine, laterLine, noFilesLine, type Change } from "./rewindText";
 
 export type RewindPreview = { blocked: string | null; files: Change[] | null; filesReason: "no-history" | "no-snapshot" | "quick-chat" | null };
+
+/**
+ * Moves the chat just enough to show the whole question once it is `ready`; not at all when it already fits. One turn
+ * later, since the chat at its end first follows the taller content to the bottom, which can hide the question's top.
+ */
+export function useWholeInView(panel: RefObject<HTMLElement>, ready: boolean) {
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => { panel.current?.scrollIntoView({ block: "nearest" }); });
+    return () => clearTimeout(t);
+  }, [ready]);
+}
 
 /**
  * Rewind's inline confirmation under one of the user's messages (its button is in the message's row, MessageActions.tsx):
@@ -33,6 +45,9 @@ export function RewindConfirm({ later, preview: load, apply, onClose, onError }:
       live = false;
     };
   }, [attempt]);
+
+  // The answer makes the question taller than what was shown while checking: keep all of it on the screen.
+  useWholeInView(panel, !!preview || error !== null);
 
   const retry = () => {
     setPreview(null);

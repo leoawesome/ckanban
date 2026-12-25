@@ -1,3 +1,5 @@
+import { NAME } from "../../lib/attachText";
+
 /** Words of the Rewind confirmation (kept free of React so they can be unit tested). */
 
 export type Change = { path: string; status: "A" | "D" | "M" };
@@ -33,7 +35,17 @@ export function rewindOff(running: boolean, queued: number): string | null {
   return null;
 }
 
+/** A link's target that is a file on the computer (its folder may have spaces, or a pair of brackets, in its name). */
+const LOCAL_LINK = new RegExp(`\\]\\(/(?:[^()\\n]|\\([^()\\n]*\\))*/attachments/(${NAME})\\)`, "g");
+
+/**
+ * A sent message as it was typed: Claude gets a picture or file as a path on the computer, the message box needs the
+ * page's own link to show it. Only a link's target changes, never the user's own words.
+ */
+export const ownLinks = (text: string) => text.replace(LOCAL_LINK, "](/api/attachments/$1)");
+
 /** The chat box after a rewind: the removed message, above whatever was typed meanwhile. */
-export function restoredDraft(text: string, current: string): string {
+export function restoredDraft(sent: string, current: string): string {
+  const text = ownLinks(sent);
   return current.trim() && current.trim() !== text.trim() ? `${text}\n\n${current}` : text;
 }

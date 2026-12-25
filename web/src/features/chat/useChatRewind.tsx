@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type
 import { api, type QueuedMessage, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
 import { undoFromRewind, undoFromState, type UndoInfo } from "./MessageActions";
 import { draftAfterUndo } from "./messageText";
-import { restoredDraft, rewindOff } from "../ticket/rewindText";
+import { ownLinks, restoredDraft, rewindOff } from "../ticket/rewindText";
 import { browserStore, draftKey, save } from "../../lib/drafts";
 import { toast } from "../../components/toast";
 
@@ -73,7 +73,7 @@ export function useChatRewind({
   // Fork from here: a new ticket whose chat ends before the message; the message waits in its box.
   const forkFrom = async (uuid: string) => {
     const r = await api.forkTicket(slug, ticket.id, uuid);
-    save(browserStore(), draftKey(slug, r.id), r.text);
+    save(browserStore(), draftKey(slug, r.id), ownLinks(r.text));
     onOpenTicket(r.id);
     toast(r.warning ? <>Forked into <b>{r.ticket.title}</b>. {r.warning}</> : <>Forked into <b>{r.ticket.title}</b></>,
       { tone: r.warning ? "info" : "ok", ...(r.warning ? { ms: 9000 } : {}) });
