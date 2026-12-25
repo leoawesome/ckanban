@@ -534,8 +534,8 @@ impl BrowserMcp {
         Ok(cur)
     }
 
-    /// Tells the board the tab this run works in now, for the live picture on its ticket (only the tab's id, with the
-    /// run's secret; the picture itself is the board's and never comes here). On a shared browser only a tab of the
+    /// Tells the board the tab this run works in now, for its ticket's web pages and live picture (only the tab's id, with
+    /// the run's secret). On a shared browser only a tab of the
     /// run's own; on a one-at-a-time browser the run has its turn, so the tab it selected. Sent in the background: a
     /// board that can't be reached changes nothing for the run.
     fn report_tab(&self, target: &str) {
@@ -726,7 +726,7 @@ impl BrowserMcp {
                 let back = body.get("url").and_then(Value::as_str).map(str::to_string);
                 let (what, sid) = match self.live_tab().await {
                     Some(t) => {
-                        // Told again for the ticket's live picture (a new tab is told when it attaches).
+                        // Told again for the ticket's web pages and live picture (a new tab is told when it attaches).
                         self.report_tab(&t.0);
                         let _ = self.send("Page.reload", json!({}), Some(&t.1)).await;
                         ("Reloaded your page.", Some(t.1))

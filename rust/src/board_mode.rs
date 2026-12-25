@@ -1844,6 +1844,11 @@ impl BoardMode {
         self.json_at(status, &json!({ "error": msg }))
     }
 
+    /// What phone access lets in now: its host and login, None while it is off (a look at the file's date per call).
+    pub fn phone_access(&self) -> Option<(String, String)> {
+        self.remote.active().map(|c| (c.host, c.allowed_login.to_lowercase()))
+    }
+
     /// The board's own port (this Mac's listener), which remote agents' tool calls go to.
     pub fn board_port(&self) -> u16 {
         self.public_port

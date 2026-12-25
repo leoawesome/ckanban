@@ -9,6 +9,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { startAgentDaemon } from "./huddle-bots";
 
 const TEAM = "contract-team.cloudflareaccess.com";
 const AUD = "contract-aud-tag";
@@ -172,7 +173,7 @@ describe("ready settings", () => {
 describe("open sockets end with the gate", () => {
   let d: Daemon;
   beforeAll(async () => {
-    d = await startDaemon({
+    d = await startAgentDaemon({
       env: { CKANBAN_CF_CERTS_URL: `http://127.0.0.1:${certs.port}/certs` },
       before: ({ home }) => writeSettings(home, settings()),
     });
@@ -219,6 +220,20 @@ describe("open sockets end with the gate", () => {
     writeSettings(d.home, settings({ enabled: false }));
     for (let i = 0; i < 100 && !b.isClosed(); i++) await Bun.sleep(100);
     expect(b.isClosed()).toBe(true);
+  }, 60_000);
+
+  test("the user's own browser on a ticket opens only for the board's connector, whatever login a program shows", async () => {
+    const token = await sign(claims());
+    const headers = { "cf-access-jwt-assertion": token, origin: `https://${HOST}` };
+    writeSettings(d.home, settings());
+    for (let i = 0; i < 100 && !(await gate(d, "/api/profiles", headers).then((r) => r.status === 200, () => false)); i++) await Bun.sleep(100);
+    const slug = JSON.parse((await gate(d, "/api/profiles", headers)).text)[0].slug;
+    const id = JSON.parse((await gate(d, `/api/profiles/${slug}/tickets`, headers, "POST", { title: "Web", body: "x" })).text).id;
+    // This test holds a good login and the right Origin, but isn't the cloudflared the board started.
+    for (const path of ["web", "web-pages"]) {
+      const r = await gate(d, `/api/profiles/${slug}/tickets/${id}/${path}`, headers);
+      expect([path, r.status, r.text.includes("for the user only")]).toEqual([path, 403, true]);
+    }
   }, 60_000);
 
   test("a shell opened with a token about to expire ends when it does", async () => {

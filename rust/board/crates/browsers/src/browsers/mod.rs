@@ -28,6 +28,8 @@ pub mod routes;
 pub mod shell;
 pub mod sign_in;
 pub mod terminals;
+pub mod web_pages;
+pub mod web_tab;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -119,6 +121,8 @@ pub struct Browsers {
     pub shells: Arc<ShellManager>,
     pub terminals: Arc<TerminalWatcher>,
     pub lookup: Arc<dyn BoardLookup>,
+    /// The user's own browsers, open on tickets now.
+    pub web_tabs: web_tab::WebTabs,
     bus: Arc<OnceLock<Arc<Bus>>>,
 }
 
@@ -181,6 +185,9 @@ impl Browsers {
                 true
             } else if h.kind == "huddle" {
                 d.try_take(&h.slug, &h.id, id, key)
+            } else if h.kind == "web" {
+                // The user's own browser on a ticket stands in line for itself, never on its task's turn.
+                d.holds(&h.slug, &web_tab::turn_id(&h.id), id)
             } else {
                 d.holds(&h.slug, &h.id, id)
             }
@@ -204,6 +211,7 @@ impl Browsers {
             shells: Arc::new(ShellManager::default()),
             terminals,
             lookup,
+            web_tabs: web_tab::WebTabs::default(),
             bus,
         });
         // Every grant and claim of a board browser stays inside the list of the run's board.
@@ -236,6 +244,7 @@ impl Browsers {
         self.terminals.start(TERMINAL_POLL);
         let me = self.clone();
         core.on_stop("browsers", move || {
+            me.web_tabs.stop_all();
             me.terminals.stop();
             me.shells.kill_all();
             me.board_browsers.shutdown();
@@ -415,6 +424,9 @@ impl Browsers {
         let title = if u.id.starts_with("chat:") {
             m.insert("kind".into(), json!("chat"));
             json!("a quick chat")
+        } else if let Some(ticket) = web_tab::turn_ticket(&u.id) {
+            m.insert("kind".into(), json!("web"));
+            self.lookup.ticket(&u.slug, ticket).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null)
         } else {
             self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null)
         };

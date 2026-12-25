@@ -13,7 +13,7 @@ import { withComments } from "./mockFrame";
 /** Space between the part and the editor, and between the editor and the window's edge. */
 const GAP = 8;
 
-type Numbered = MockComment & { n: number };
+export type Numbered = MockComment & { n: number };
 interface Editing { id: string | null; part: MockPart; rect: PartRect | null }
 
 export interface FrameComments {
@@ -201,8 +201,12 @@ export function CommentSwitch({ c, className = "btn small" }: { c: FrameComments
 
 export const PICK_HINT = "Tap a part of the page to comment on it";
 
-/** The comments as a row of small cards: a tap opens one, the cross deletes it. */
-export function CommentCards({ c, list = c.list }: { c: FrameComments; list?: Numbered[] }) {
+/** The comments as a row of small cards: a tap opens one, the cross deletes it. `round`: the number stands in a circle, like its mark on the page. */
+export function CommentCards({ c, list = c.list, round = false, where }: {
+  c: Pick<FrameComments, "list" | "missing" | "locked" | "edit" | "remove">; list?: Numbered[]; round?: boolean;
+  /** More about where the part is (its page), after its name. */
+  where?: (c: Numbered) => string;
+}) {
   return (
     <ul className="mc-cards" aria-label="Comments">
       {list.map((x) => {
@@ -210,8 +214,9 @@ export function CommentCards({ c, list = c.list }: { c: FrameComments; list?: Nu
         return (
           <li key={x.id} className="mc-card">
             <button type="button" className="mc-open" disabled={c.locked} onClick={() => c.edit(x.id)} title={x.note}>
-              <b>{x.n}. {x.note}</b>
-              <span className={gone ? "mc-gone" : undefined}>{gone ? "This part isn't on the page now" : partLabel(x)}</span>
+              {round && <i className="mc-num">{x.n}</i>}
+              <b>{!round && `${x.n}. `}{x.note}</b>
+              <span className={gone ? "mc-gone" : undefined}>{gone ? "This part isn't on the page now" : `${partLabel(x)}${where?.(x) ?? ""}`}</span>
             </button>
             <button type="button" className="mc-x" disabled={c.locked} aria-label={`Delete comment ${x.n}`} onClick={() => c.remove(x.id)}><CloseIcon size={12} /></button>
           </li>
@@ -249,7 +254,7 @@ interface EditorProps {
 }
 
 /** Writing one comment: a bottom sheet on a phone, a small window by the part on a computer. */
-function CommentEditor(props: EditorProps) {
+export function CommentEditor(props: EditorProps) {
   const phone = usePhone();
   const [note, setNote] = useState(props.note);
   const dirty = note.trim() !== props.note.trim();

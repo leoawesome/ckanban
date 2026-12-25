@@ -355,6 +355,9 @@ routes.
 - `own_chrome.rs`: the board's own copy of Chrome ("Board Chrome", `<data>/browser-chrome/<version>/`), a renamed
   clone board browsers run from, so the Dock's Chrome icon never wakes a hidden board browser instead of the user's
   Chrome. Logins use `--use-mock-keychain`, since the copy is signed for this Mac only.
+- `web_pages.rs` and `web_tab/`: the web pages of a ticket and the user's own browser on it (a WebSocket): a hidden tab
+  of its own, live pictures, taps and typing, comments on parts of the page. `web_tab/page.js` holds a copy of the
+  mockup's picking code (`test/web-tab-parts.test.ts` compares them).
 - `plain_window.rs` (a child module of `board_browsers.rs`): every Sign in opens the browser's profile as a plain
   window (no debugging port: sites refuse a sign-in in a Chrome with one); tasks wait, and once the window is closed,
   quit or I'm signed in is pressed, the logins are kept, the browser starts again as usual and the tasks that waited for

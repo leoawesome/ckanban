@@ -20,6 +20,7 @@ import { isAutoPicture, isPicture, resultFiles } from "./fileCards";
 import { fileIcon } from "./fileIcon";
 import { Markdown } from "../chat/Transcript";
 import { CommentBar, CommentSwitch, useFileComments } from "./MockComments";
+import { WebPages } from "../webview/WebPages";
 
 function kb(n: number): string {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
@@ -215,13 +216,15 @@ interface OutputsProps {
   from?: FormPreview | null;
   /** Back to the Chat tab (closing a reader opened from a form). */
   onBackToChat?: () => void;
+  /** Shows the Chat tab: something was sent there from a web page. */
+  onShowChat?: () => void;
 }
 
 export function Outputs(props: OutputsProps) {
   return <TicketOutputs key={JSON.stringify([props.slug, props.ticket.id])} {...props} />;
 }
 
-function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, onBackToChat }: OutputsProps) {
+function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, onBackToChat, onShowChat }: OutputsProps) {
   const { Who } = useDeskName();
   const ticketId = ticket.id;
   const [files, setFiles] = useState<OutputFile[] | null>(null);
@@ -368,9 +371,10 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
 
   const links = ticket.links ?? [];
   const shared = new Set(ticket.shareLinks?.map((l) => l.file));
-  const withLinks = (body: React.ReactNode) => !links.some((l) => safeHref(l.url)) ? body : (
+  const withLinks = (body: React.ReactNode) => (
     <>
       <Links links={links} />
+      <WebPages slug={slug} ticket={ticket} onChat={() => onShowChat?.()} />
       {body}
     </>
   );

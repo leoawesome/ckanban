@@ -2,6 +2,15 @@
 export const shellSocketUrl = (slug: string, cols: number, rows: number, ticket?: string | null) =>
   `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/profiles/${encodeURIComponent(slug)}/shell?cols=${cols}&rows=${rows}${ticket ? `&ticket=${encodeURIComponent(ticket)}` : ""}`;
 
+/** WebSocket URL of a ticket's web browser (features/webview). Never with a page's address in it: those reach logs. */
+export const webSocketUrl = (slug: string, ticket: string) =>
+  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket)}/web`;
+
+/** A web page the ticket's agent has open (`live`) or had open in its last run. `browser`: the id of the board browser. */
+export interface WebPageRow { url: string; name: string; browser?: string; live: boolean }
+/** `setup`: a board browser has to be set up first. `none`: this ticket can't have one. `browser`: where another page opens. */
+export interface WebPagesState { state: "ready" | "setup" | "none"; browser: { id: string; name: string } | null; pages: WebPageRow[] }
+
 /** Shared devices a ticket's run uses now, and the ones it waits for (server: devices.ts). */
 export interface TicketDevices {
   using: { name: string; since: string }[];

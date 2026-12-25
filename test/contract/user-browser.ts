@@ -25,7 +25,7 @@ export const MANY_USER_REQUESTS_MS = 180_000;
 let link: string | null = null;
 
 /** The symlink, made once per test process; the folder sits in the temp folder like the daemons' own. */
-function chromeLink(): string {
+export function chromeLink(): string {
   if (link) return link;
   const dir = mkdtempSync(join(tmpdir(), "ck-contract-userbrowser-"));
   link = join(dir, "Google Chrome");

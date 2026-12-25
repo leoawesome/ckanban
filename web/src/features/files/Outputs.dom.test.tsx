@@ -24,7 +24,7 @@ function request<T>(queue: PromiseWithResolvers<T>[]) {
 const actual = await import("../../lib/api/index");
 mock.module("../../lib/api", () => ({
   ...actual,
-  api: { ...actual.api, outputs: () => request(lists), outputText: () => request(reads) },
+  api: { ...actual.api, outputs: () => request(lists), outputText: () => request(reads), webPages: () => new Promise(() => {}) },
   subscribe(fn: Function) {
     refresh = () => fn({ type: "session.updated", profile: "red", id: "one" });
     return () => {};

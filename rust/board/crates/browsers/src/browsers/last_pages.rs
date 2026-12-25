@@ -75,6 +75,53 @@ fn secret_pairs(s: &str) -> bool {
 /// carry a secret (token, code, state, sid...). None when it isn't worth keeping (about:blank, chrome://, data:,
 /// file:, longer than `MAX_URL`).
 pub fn clean_url(raw: &str) -> Option<String> {
+    let s = cleaned(raw)?.to_string();
+    (s.len() <= MAX_URL).then_some(s)
+}
+
+/// The same for an address that goes with something the user sends: a long one loses its query, never all of it, and a
+/// fragment that names a page of an app (`#/cart`) stays, so its pages can be told apart.
+pub fn share_url(raw: &str) -> Option<String> {
+    let (mut u, auth) = cleaned_to(raw)?;
+    if !auth {
+        u.set_fragment(url::Url::parse(raw.trim()).ok()?.fragment().and_then(route).as_deref());
+    }
+    if u.as_str().len() > MAX_URL {
+        u.set_query(None);
+    }
+    if u.as_str().len() > MAX_URL {
+        u.set_fragment(None);
+    }
+    Some(u.to_string())
+}
+
+/// A fragment that is a route (`/...` or `!/...`), under the rules of a path: cut after a sign-in or invite word, no
+/// `;params`, nothing after a `?` or another `#`. A part that looks like a key with a secret (`/access_token=...`) ends
+/// it too. None for any other fragment.
+fn route(fragment: &str) -> Option<String> {
+    let bang = if fragment.starts_with("!/") { "!" } else { "" };
+    let path = fragment[bang.len()..].strip_prefix('/')?.split(['?', '#']).next().unwrap_or("");
+    let mut keep: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        let seg = seg.split(';').next().unwrap_or("");
+        if secret_pairs(seg) {
+            keep.push("");
+            break;
+        }
+        keep.push(seg);
+        if auth_segment(seg) {
+            break;
+        }
+    }
+    Some(format!("{bang}/{}", keep.join("/")))
+}
+
+fn cleaned(raw: &str) -> Option<url::Url> {
+    cleaned_to(raw).map(|(u, _)| u)
+}
+
+/// The address, and whether it is a sign-in, invite or callback page.
+fn cleaned_to(raw: &str) -> Option<(url::Url, bool)> {
     let mut u = url::Url::parse(raw.trim()).ok()?;
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
         return None;
@@ -102,17 +149,17 @@ pub fn clean_url(raw: &str) -> Option<String> {
     if auth || u.query().is_some_and(secret_pairs) {
         u.set_query(None);
     }
-    let s = u.to_string();
-    (s.len() <= MAX_URL).then_some(s)
+    Some((u, auth))
 }
 
-/// How a page is named in the prompt: host and path, without `www.` or a trailing `/`, at most 80 characters.
+/// How a page is named in the prompt: host, port and path, without `www.` or a trailing `/`, at most 80 characters.
 pub fn page_name(url: &str) -> String {
     let Ok(u) = url::Url::parse(url) else { return url.chars().take(80).collect() };
     let host = u.host_str().unwrap_or("");
     let host = host.strip_prefix("www.").unwrap_or(host);
+    let port = u.port().map_or(String::new(), |p| format!(":{p}"));
     let path = u.path().trim_end_matches('/');
-    let s = format!("{host}{path}");
+    let s = format!("{host}{port}{path}");
     if s.chars().count() > 80 { format!("{}…", s.chars().take(79).collect::<String>()) } else { s }
 }
 
@@ -180,6 +227,10 @@ mod tests {
         assert_eq!(clean_url("https://example.com/page?access_token=abc").as_deref(), Some("https://example.com/page"));
         assert_eq!(clean_url("https://example.com/p#id_token=abc&x=1").as_deref(), Some("https://example.com/p"));
         assert_eq!(clean_url("https://accounts.google.com/o/x?continue=y#z").as_deref(), Some("https://accounts.google.com/"));
+        let long = format!("https://user:pw@example.com/{}", "a".repeat(300));
+        assert_eq!(clean_url(&long), None);
+        assert_eq!(share_url(&format!("{long}?q=1#key")).as_deref(), Some(long.replace("user:pw@", "").as_str()));
+        assert_eq!(share_url("https://example.com/p?q=1&token=abc").as_deref(), Some("https://example.com/p"));
         assert_eq!(clean_url("https://user:pw@example.com/x").as_deref(), Some("https://example.com/x"));
         assert_eq!(clean_url("https://shop.com/login?next=/cart").as_deref(), Some("https://shop.com/login"));
         assert_eq!(clean_url("https://x.com/reset-password?Email=a%40b.c").as_deref(), Some("https://x.com/reset-password"));
@@ -220,6 +271,32 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_address_keeps_a_route_in_its_fragment() {
+        let same = |u: &str| assert_eq!(share_url(u).as_deref(), Some(u));
+        same("http://localhost:5173/#/cart");
+        same("http://localhost:5173/app/?a=1#!/orders/12");
+        let cut = |u: &str, to: &str| assert_eq!(share_url(u).as_deref(), Some(to), "{u}");
+        // As in a path: cut after a sign-in or invite word, and nothing after a "?" or another "#".
+        cut("https://app.com/#/reset-password/TOKEN", "https://app.com/#/reset-password");
+        cut("https://app.com/#!/team/%69nvite/TOKEN/x", "https://app.com/#!/team/%69nvite");
+        cut("https://app.com/#/cart?token=abc", "https://app.com/#/cart");
+        cut("https://app.com/#/cart?q=1", "https://app.com/#/cart");
+        cut("https://app.com/#/cart#KEY", "https://app.com/#/cart");
+        cut("https://app.com/#/cart;jsessionid=ABC/items", "https://app.com/#/cart/items");
+        cut("https://app.com/#/access_token=abc&x=1", "https://app.com/#/");
+        cut("https://app.com/#/cart%3Ftoken=abc", "https://app.com/#/");
+        // Any other fragment goes, and all of it does on a sign-in page.
+        cut("https://app.com/a#token", "https://app.com/a");
+        cut("https://mega.nz/file/AbC#KeyKeyKey", "https://mega.nz/file/AbC");
+        cut("https://app.com/#!KEY", "https://app.com/");
+        cut("https://app.com/login#/cart", "https://app.com/login");
+        cut("https://accounts.google.com/#/x", "https://accounts.google.com/");
+        cut(&format!("https://app.com/#/{}", "a".repeat(300)), "https://app.com/");
+        // Pages saved for the next run still have none.
+        assert_eq!(clean_url("http://localhost:5173/#/cart").as_deref(), Some("http://localhost:5173/"));
+    }
+
+    #[test]
     fn a_deleted_schedule_gets_no_pages_folder_again() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = schedule_dir(tmp.path(), "abc123").unwrap();
@@ -239,6 +316,9 @@ mod tests {
     fn page_names_are_short() {
         assert_eq!(page_name("https://www.github.com/a/b/"), "github.com/a/b");
         assert_eq!(page_name("https://web.whatsapp.com/"), "web.whatsapp.com");
+        // Two apps on this Mac differ by their port only.
+        assert_eq!(page_name("http://localhost:5173/cart"), "localhost:5173/cart");
+        assert_eq!(page_name("https://e.com:443/a"), "e.com/a");
         assert!(page_name(&format!("https://e.com/{}", "a".repeat(200))).chars().count() <= 80);
     }
 

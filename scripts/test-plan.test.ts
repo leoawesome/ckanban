@@ -126,6 +126,12 @@ test("every Rust area and the smoke set name contract tests that exist", () => {
   }
 });
 
+test("a change to the browser window runs its test in a real Chrome; other web changes don't", () => {
+  expect(relatedPlan(["web/src/features/webview/webTalk.ts"]).extra).toEqual(["test/contract/web-tab-window.test.ts"]);
+  expect(relatedPlan(["web/src/features/webview/README.md"]).extra).toEqual([]);
+  expect(relatedPlan(["web/src/features/files/mockParts.ts"]).extra).toEqual([]);
+});
+
 test("--related runs the tests that use a changed fixture, directly or through a helper in test/", () => {
   const files = new Map([
     ["test/fixtures/fake-claude.ts", `import { ctx } from "./fake-claude-context";`],
@@ -179,9 +185,11 @@ test("a narrow contract helper runs only its importer tests plus the smoke set; 
   const plan = relatedPlan(["test/contract/user-browser.ts"]);
   const importers = CONTRACT_TESTS.filter((t) => /["']\.\/user-browser(\.ts)?["']/.test(readFileSync(t, "utf8")));
   expect(importers.length).toBeGreaterThan(0);
+  // Through test/fixtures/web-trial.ts.
+  importers.push("test/contract/web-tab-window.test.ts");
   expect(plan.extra).toEqual([...new Set([...importers, ...CONTRACT_SMOKE])].sort());
   expect(plan.extra.length).toBeLessThan(CONTRACT_TESTS.length);
-  expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \+ smoke$/)]);
+  expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \(via test\/contract\/web-user\.ts, test\/fixtures\/web-trial\.ts\) \+ smoke$/)]);
   // A helper every test uses through daemon.ts gets smoke coverage.
   const daemon = relatedPlan(["test/contract/daemon.ts"]);
   expect(daemon).toEqual({ extra: [...CONTRACT_SMOKE].sort(), why: [expect.stringContaining("smoke")] });

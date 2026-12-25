@@ -17,7 +17,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
   return parts.length ? `?${parts.join("&")}` : "";
 };
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
-import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth } from "./types/browsers";
+import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
@@ -170,6 +170,8 @@ export const api = {
     if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`);
     return URL.createObjectURL(await r.blob());
   },
+  /** The web pages a ticket's agent has or had open, and whether the user can open pages here (features/webview). */
+  webPages: (slug: string, id: string) => req<WebPagesState>("GET", `${t(slug, id)}/web-pages`),
   /**
    * The live picture of the tab a ticket's run works in now in a board browser (an object URL; revoke it when
    * replaced), or null when the run has no such tab now. Taken by the board on each call, never kept.

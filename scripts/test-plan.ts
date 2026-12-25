@@ -40,7 +40,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/base/src/team/", ["huddle", "board-extras"]],
   ["rust/board/src/teammates/", ["teammates", "huddle", "schedule-runs-on"]],
   ["rust/board/crates/schedules/src/schedules/", ["schedule", "jobs", "automations"]],
-  ["rust/board/crates/browsers/src/browsers/", ["browsers", "cli-remote-browser", "runs-control", "mcp"]],
+  ["rust/board/crates/browsers/src/browsers/", ["browsers", "web-tab", "cli-remote-browser", "runs-control", "mcp"]],
   ["rust/board/crates/helper/src/helper/", ["helper", "phone-caller"]],
   ["rust/board/crates/sessions/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
   ["rust/board/crates/base/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
@@ -63,6 +63,8 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/src/cli/", ["cli-"]],
   ["rust/src/screenshot.rs", ["screenshot"]],
 ];
+/** Web areas whose behaviour only shows with the server and a real Chrome, and the contract tests that use them so. */
+export const WEB_AREAS: [area: string, tests: string[]][] = [["web/src/features/webview/", ["web-tab-window"]]];
 const SHARED_RUST = [/(^|\/)Cargo\.(toml|lock)$/, /(^|\/)build\.rs$/, /^rust\/core\//];
 /**
  * Always run on a Rust change, so every server change is checked starting and serving basic routes: the daemon's
@@ -185,6 +187,10 @@ export function relatedPlan(changed: string[], cwd = process.cwd()) {
   const contract = [...files.keys()].filter((t) => t.startsWith(CONTRACT) && TEST_FILE.test(t)).sort();
   const picked = rustContract(changed, contract, files);
   for (const t of picked.tests) extra.add(t);
+  for (const [area, prefixes] of WEB_AREAS) {
+    if (!changed.some((f) => f.startsWith(area) && !f.endsWith(".md"))) continue;
+    for (const t of contract) if (prefixes.some((p) => t.slice(CONTRACT.length).startsWith(p))) extra.add(t);
+  }
   for (const f of changed) for (const t of STARTED_BY_PATH[f] ?? []) if (!changed.includes(t)) extra.add(t);
   const fixtures = [...new Set(changed.filter((f) => f.startsWith(FIXTURES)).map((f) => f.slice(FIXTURES.length).split("/")[0]))];
   for (const t of fixtureUsers(fixtures, files)) if (!changed.includes(t)) extra.add(t);

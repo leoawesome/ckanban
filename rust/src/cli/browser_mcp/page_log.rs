@@ -154,6 +154,11 @@ fn address(url: &str) -> String {
     quoted(clean.as_deref().unwrap_or(url), ADDRESS_MAX)
 }
 
+/// Whether an address is a browser extension's: what it asks for or prints isn't the page's.
+fn of_extension(url: &str) -> bool {
+    url.starts_with("chrome-extension:")
+}
+
 /// A console argument, as short text.
 fn argument(v: &Value) -> String {
     let kind = str_at(v, "/type");
@@ -323,7 +328,7 @@ impl PageLog {
                 {
                     self.answered(r, back, true);
                 }
-                if url.starts_with("data:") {
+                if url.starts_with("data:") || of_extension(url) {
                     return None;
                 }
                 let seq = self.next();
@@ -370,13 +375,16 @@ impl PageLog {
                 let what = what.split("\n    at ").next().unwrap_or("");
                 let what = if what.is_empty() { str_at(d, "/text") } else { what };
                 let from = if str_at(d, "/url").is_empty() { d.pointer("/stackTrace/callFrames/0").unwrap_or(d) } else { d };
+                if of_extension(str_at(from, "/url")) {
+                    return None;
+                }
                 let line = format!("ERROR uncaught: {}{}", quoted(what, WORDS_MAX), at(from));
                 let seq = self.next();
                 self.error(seq, line);
             }
             "Runtime.consoleAPICalled" if !self.repeated(p.get("timestamp")) => {
                 let level = str_at(p, "/type");
-                if matches!(level, "clear" | "endGroup") {
+                if matches!(level, "clear" | "endGroup") || of_extension(str_at(p, "/stackTrace/callFrames/0/url")) {
                     return None;
                 }
                 let words = p.get("args").and_then(Value::as_array).into_iter().flatten().map(argument).collect::<Vec<_>>().join(" ");
@@ -389,7 +397,7 @@ impl PageLog {
                 }
             }
             // Chrome's own messages about the page (blocked by a rule, a broken socket). Failed requests are above already.
-            "Log.entryAdded" if str_at(p, "/entry/source") != "network" && !self.repeated(p.pointer("/entry/timestamp")) => {
+            "Log.entryAdded" if str_at(p, "/entry/source") != "network" && !of_extension(str_at(p, "/entry/url")) && !self.repeated(p.pointer("/entry/timestamp")) => {
                 let level = str_at(p, "/entry/level");
                 let words = quoted(str_at(p, "/entry/text"), WORDS_MAX);
                 let seq = self.next();
@@ -728,6 +736,23 @@ mod tests {
         for u in ["https://localhost.example.com/", "https://notlocalhost/", "http://127.0.0.1.example.com/", "http://localhost@x.com/", "http://128.0.0.1/", "http://192.168.1.5/", "data:text/html,x", "blob:https://x.com/1", "file:///x", ""] {
             assert!(matches!(place(u), Place::Outside(_)), "{u}");
         }
+    }
+
+    #[test]
+    fn a_browser_extension_is_left_out() {
+        let mut log = at_page("http://localhost:1/");
+        let ext = "chrome-extension://abcdef/content.js";
+        let get = |log: &mut PageLog, id: &str, url: &str| log.heard(T, "Network.requestWillBeSent", &json!({ "requestId": id, "frameId": T, "type": "Fetch", "request": { "url": url, "method": "GET" } }));
+        get(&mut log, "1", ext);
+        log.heard(T, "Network.loadingFailed", &json!({ "requestId": "1", "errorText": "net::ERR_FAILED" }));
+        log.heard(T, "Runtime.exceptionThrown", &json!({ "timestamp": 1, "exceptionDetails": { "text": "Uncaught", "url": ext } }));
+        log.heard(T, "Runtime.exceptionThrown", &json!({ "timestamp": 2, "exceptionDetails": { "text": "Uncaught", "stackTrace": { "callFrames": [{ "url": ext }] } } }));
+        log.heard(T, "Runtime.consoleAPICalled", &json!({ "type": "error", "timestamp": 3, "args": [], "stackTrace": { "callFrames": [{ "url": ext }] } }));
+        log.heard(T, "Log.entryAdded", &json!({ "entry": { "source": "security", "level": "error", "text": "blocked", "url": ext, "timestamp": 4 } }));
+        assert_eq!((log.lines(Kind::All), log.fresh), (String::new(), 0));
+        // The page's own request, whatever stands in its query.
+        get(&mut log, "2", "http://localhost:1/x?from=chrome-extension://abcdef");
+        assert!(log.lines(Kind::All).contains("/x?from="));
     }
 
     #[test]

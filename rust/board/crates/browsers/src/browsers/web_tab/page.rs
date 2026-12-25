@@ -1,0 +1,276 @@
+//! One hidden tab: opening it, and calling the script that looks at its page (`page.js`) in a world of its own, also in
+//! frames of other sites.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::FutureExt;
+use futures_util::future::join_all;
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use tokio::sync::{OwnedRwLockReadGuard, RwLock};
+
+use super::View;
+use crate::browsers::cdp::{Cdp, CdpError};
+
+const SCRIPT: &str = include_str!("page.js");
+const WORLD: &str = "ckanban";
+/// How long a call into the page may take: one that is busy answers late, or never.
+pub const CALL_LIMIT: Duration = Duration::from_secs(5);
+/// How long a sharp picture waits for the page to take what the user did: a tap that brings up a question gets no answer.
+const TAKEN_LIMIT: Duration = Duration::from_secs(1);
+/// Frames inside frames, at most.
+const DEEP_MAX: usize = 5;
+
+pub struct Page {
+    pub cdp: Arc<Cdp>,
+    /// The tab's id, and that of its main frame.
+    pub target: String,
+    pub session: String,
+    /// Per frame: the script's world in it.
+    worlds: Mutex<HashMap<String, i64>>,
+    /// Frames of other sites run on their own: frame id -> session.
+    pub frames: Mutex<HashMap<String, String>>,
+    /// What the picture shows, in the page's own pixels (a page made for computers is wider than a phone's view).
+    pub shown: Mutex<(f64, f64)>,
+    /// The size it should have.
+    size: Mutex<View>,
+    /// While Chrome takes a sharp picture, it counts places in the screen's pixels (a tap lands at half its way on a fine
+    /// screen), and it puts the size from before back afterwards. So that waits for places and sizes, and they for it.
+    still: Arc<RwLock<()>>,
+}
+
+/// The right to say places to the page: no sharp picture is taken until Chrome answered all that was said with it.
+#[derive(Clone)]
+pub struct Hand {
+    page: Arc<Page>,
+    held: Arc<OwnedRwLockReadGuard<()>>,
+}
+
+impl Hand {
+    /// Sent at once and in order; the answer is waited for beside.
+    pub fn put(&self, method: &'static str, params: Value) {
+        let me = self.clone();
+        let mut call = Box::pin(async move {
+            let _ = me.page.send(method, params, TAKEN_LIMIT).await;
+            drop(me.held);
+        });
+        // The first look sends it.
+        if call.as_mut().now_or_never().is_none() {
+            tokio::spawn(call);
+        }
+    }
+
+    fn size(&self) {
+        let v = *self.page.size.lock();
+        self.put("Emulation.setDeviceMetricsOverride", json!({ "width": v.w, "height": v.h, "deviceScaleFactor": v.dpr, "mobile": v.phone }));
+        self.put("Emulation.setTouchEmulationEnabled", json!({ "enabled": v.phone }));
+    }
+}
+
+/// Why a tab couldn't be opened.
+pub enum NoPage {
+    /// This Chrome doesn't know hidden tabs: one would show up in its window.
+    Old,
+    Failed,
+}
+
+impl From<CdpError> for NoPage {
+    fn from(_: CdpError) -> Self {
+        NoPage::Failed
+    }
+}
+
+/// What every session of the tab needs (the page's and those of its frames): Chrome shows nothing of its own.
+fn guards() -> Vec<(&'static str, Value)> {
+    let documents = |stage: &str| json!({ "urlPattern": "*", "resourceType": "Document", "requestStage": stage });
+    vec![
+        ("Page.enable", json!({})),
+        // The page is told the user picked nothing.
+        ("Page.setInterceptFileChooserDialog", json!({ "enabled": true, "cancel": true })),
+        // Documents only: their answers are read for a redirect to something that isn't a web page, a file to save or a
+        // password question (which Chrome only tells about when it also held the request itself).
+        ("Fetch.enable", json!({ "patterns": [documents("Request"), documents("Response")], "handleAuthRequests": true })),
+        ("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "iframe" }] })),
+    ]
+}
+
+impl Page {
+    /// A new hidden tab on a blank page.
+    pub async fn open(cdp: &Arc<Cdp>, view: &View) -> Result<Arc<Page>, NoPage> {
+        let wait = Duration::from_secs(15);
+        let t = cdp.send("Target.createTarget", json!({ "url": "about:blank", "hidden": true, "background": true }), None, wait).await?;
+        let target = t["targetId"].as_str().ok_or(NoPage::Failed)?.to_string();
+        let close = || cdp.post("Target.closeTarget", json!({ "targetId": target }), None);
+        let info = cdp.send("Target.getTargetInfo", json!({ "targetId": target }), None, wait).await?;
+        if info["targetInfo"]["type"] == json!("page") {
+            close();
+            return Err(NoPage::Old);
+        }
+        let s = cdp.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None, wait).await?;
+        let session = s["sessionId"].as_str().ok_or(NoPage::Failed)?.to_string();
+        let page = Arc::new(Page {
+            cdp: cdp.clone(),
+            target: target.clone(),
+            session,
+            worlds: Mutex::default(),
+            frames: Mutex::default(),
+            shown: Mutex::new((view.w.into(), view.h.into())),
+            size: Mutex::new(*view),
+            still: Arc::default(),
+        });
+        // Without one of these Chrome could open a window on the Mac, so the tab isn't used then.
+        let mut needed = guards();
+        // A hidden tab paints only when it thinks it has the cursor. Only this tab does.
+        needed.push(("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })));
+        needed.push(("Inspector.enable", json!({})));
+        let done = join_all(needed.into_iter().map(|(m, p)| page.send(m, p, wait))).await;
+        if done.iter().any(Result::is_err) {
+            close();
+            return Err(NoPage::Old);
+        }
+        // A site's question for a USB or Bluetooth device; not every Chrome has this.
+        page.post("DeviceAccess.enable", json!({}));
+        // A scrollbar that takes room (with a mouse connected, or the page's own) makes the page narrower than its picture:
+        // every tap and box would be off by it. The user scrolls the picture, so none is needed.
+        page.post("Emulation.setScrollbarsHidden", json!({ "hidden": true }));
+        page.resize(view);
+        Ok(page)
+    }
+
+    pub async fn send(&self, method: &str, params: Value, wait: Duration) -> Result<Value, CdpError> {
+        self.cdp.send(method, params, Some(&self.session), wait).await
+    }
+
+    pub fn post(&self, method: &str, params: Value) {
+        self.cdp.post(method, params, Some(&self.session));
+    }
+
+    /// Waits for a sharp picture that is being taken.
+    pub async fn hand(self: &Arc<Self>) -> Hand {
+        Hand { page: self.clone(), held: Arc::new(self.still.clone().read_owned().await) }
+    }
+
+    /// Nothing the user does reaches the page meanwhile.
+    pub async fn sharp_picture(&self, quality: u32, wait: Duration) -> Result<Value, CdpError> {
+        let _still = self.still.write().await;
+        self.send("Page.captureScreenshot", json!({ "format": "jpeg", "quality": quality }), wait).await
+    }
+
+    pub fn resize(self: &Arc<Self>, v: &View) {
+        *self.shown.lock() = (v.w.into(), v.h.into());
+        *self.size.lock() = *v;
+        match self.still.clone().try_read_owned() {
+            Ok(g) => Hand { page: self.clone(), held: Arc::new(g) }.size(),
+            Err(_) => {
+                let page = self.clone();
+                // The newest size by then, so two that wait can't come in the wrong order.
+                tokio::spawn(async move { page.hand().await.size() });
+            }
+        }
+    }
+
+    /// A frame of another site joined the page: it waits until it is guarded too.
+    pub fn frame_in(&self, frame: &str, session: &str) {
+        for (m, p) in guards() {
+            self.cdp.post(m, p, Some(session));
+        }
+        self.cdp.post("Runtime.runIfWaitingForDebugger", json!({}), Some(session));
+        self.frames.lock().insert(frame.into(), session.into());
+    }
+
+    pub fn frame_out(&self, session: &str) {
+        self.frames.lock().retain(|_, s| s != session);
+    }
+
+    /// Whether a session is this tab's: its own or one of its frames'.
+    pub fn owns(&self, session: &str) -> bool {
+        self.session == session || self.frames.lock().values().any(|s| s == session)
+    }
+
+    /// The page is another one now: the script's worlds went with it.
+    pub fn moved_on(&self) {
+        self.worlds.lock().clear();
+    }
+
+    /// The script's world in a frame, made and filled if it isn't there.
+    async fn world(&self, session: &str, frame: &str) -> Result<i64, CdpError> {
+        if let Some(w) = self.worlds.lock().get(frame) {
+            return Ok(*w);
+        }
+        let w = self.cdp.send("Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": WORLD }), Some(session), CALL_LIMIT).await?;
+        let id = w["executionContextId"].as_i64().ok_or_else(|| CdpError("no world".into()))?;
+        let expression = format!("globalThis.ck = {SCRIPT};0");
+        self.cdp.send("Runtime.evaluate", json!({ "expression": expression, "contextId": id, "silent": true }), Some(session), CALL_LIMIT).await?;
+        let mut worlds = self.worlds.lock();
+        // Frames come and go for as long as a page is open: forgetting them only means making a world again.
+        if worlds.len() >= 100 {
+            worlds.clear();
+        }
+        worlds.insert(frame.into(), id);
+        Ok(id)
+    }
+
+    /// `ck.<name>(args)` in one frame. The errors say nothing about the arguments: they can hold typed text.
+    async fn run(&self, session: &str, frame: &str, name: &str, args: &[Value]) -> Result<Value, CdpError> {
+        let args: Vec<String> = args.iter().map(Value::to_string).collect();
+        let expression = format!("ck.{name}({})", args.join(","));
+        for again in [true, false] {
+            let world = self.world(session, frame).await?;
+            let p = json!({ "expression": expression, "contextId": world, "returnByValue": true, "silent": true });
+            let r = match self.cdp.send("Runtime.evaluate", p, Some(session), CALL_LIMIT).await {
+                Ok(r) => r,
+                Err(e) if again && e.0.contains("context") => {
+                    self.worlds.lock().remove(frame);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if r.get("exceptionDetails").is_some() {
+                break;
+            }
+            return Ok(r["result"]["value"].clone());
+        }
+        Err(CdpError("the page couldn't be read".into()))
+    }
+
+    /// `ck.<name>(args)` in the page itself.
+    pub async fn call(&self, name: &str, args: &[Value]) -> Result<Value, CdpError> {
+        self.run(&self.session, &self.target, name, args).await
+    }
+
+    /// The same, going on in the frame the script ended in (`ck.frame`): what the page said first, and the last one.
+    /// `press` gets the point as that frame sees it.
+    pub async fn deep(&self, name: &str, args: &[Value]) -> Result<(Value, Value), CdpError> {
+        let (mut session, mut frame) = (self.session.clone(), self.target.clone());
+        let mut args = args.to_vec();
+        let mut first = None;
+        for _ in 0..DEEP_MAX {
+            let v = self.run(&session, &frame, name, &args).await?;
+            let first = first.get_or_insert_with(|| v.clone()).clone();
+            if v != json!("frame") && v["frame"] != json!(true) {
+                return Ok((first, v));
+            }
+            let Some(inside) = self.frame_there(&session, &frame).await else { return Ok((first, Value::Null)) };
+            if name == "press" {
+                args = vec![v["x"].clone(), v["y"].clone(), json!(true), args[3].clone()];
+            }
+            // A frame of the same site as its parent has no session of its own.
+            if let Some(s) = self.frames.lock().get(&inside) {
+                session = s.clone();
+            }
+            frame = inside;
+        }
+        Ok((first.unwrap_or(Value::Null), Value::Null))
+    }
+
+    async fn frame_there(&self, session: &str, frame: &str) -> Option<String> {
+        let world = self.world(session, frame).await.ok()?;
+        let r = self.cdp.send("Runtime.evaluate", json!({ "expression": "ck.frame", "contextId": world, "silent": true }), Some(session), CALL_LIMIT).await.ok()?;
+        let object = r["result"]["objectId"].as_str()?;
+        let node = self.cdp.send("DOM.describeNode", json!({ "objectId": object }), Some(session), CALL_LIMIT).await.ok();
+        self.cdp.post("Runtime.releaseObject", json!({ "objectId": object }), Some(session));
+        node?["node"]["frameId"].as_str().map(str::to_string)
+    }
+}

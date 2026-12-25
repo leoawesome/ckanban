@@ -365,6 +365,16 @@ impl Cdp {
         }
     }
 
+    /// Sends a call without waiting for its answer, in order with the others.
+    pub fn post(&self, method: &str, params: Value, session: Option<&str>) {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut msg = json!({ "id": id, "method": method, "params": params });
+        if let Some(s) = session {
+            msg["sessionId"] = json!(s);
+        }
+        let _ = self.out.send(Message::text(msg.to_string()));
+    }
+
     pub fn close(&self) {
         self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = self.out.send(Message::Close(None));

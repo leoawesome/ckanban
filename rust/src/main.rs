@@ -13,6 +13,7 @@ mod cli;
 mod disk_access;
 mod floating_ais;
 mod guard;
+mod guarded;
 mod identify;
 mod js;
 #[cfg(target_os = "macos")]

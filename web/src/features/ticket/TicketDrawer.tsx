@@ -1209,7 +1209,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             ) : tab === "usage" ? (
               <div className="panel-scroll panel-usage"><UsagePanel usage={usage} error={ticketUsage.error} onRetry={ticketUsage.reload} ai={ai.id} /></div>
             ) : tab === "outputs" ? (
-              <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
+              <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onShowChat={() => setTab("chat")} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
             ) : (
               <>
               <LiveTabCard key={`live-${ticket.id}`} slug={slug} ticketId={ticket.id} running={!!ticket.running} />

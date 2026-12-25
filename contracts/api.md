@@ -249,6 +249,50 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
   `{"type":"exit","code":n}`, `{"type":"error","message":"..."}` (shell couldn't start), `{"type":"reset"}` (before a
   restart). One shell per board/folder is shared between tabs.
 
+### The user's own browser on a ticket
+
+`GET /api/profiles/:slug/tickets/:id/web` upgrades to a WebSocket between the board's window and a hidden tab of its own in
+the ticket's board browser (`rust/board/crates/browsers/src/browsers/web_tab/`). The caller must pass both checks: that of
+a user-only change (the board's own `Origin`, from the user's own web browser; also through phone access) and that of a
+user-only read (no run, helper or agent header). Else 403; 404 unknown board or ticket; 400 not an upgrade. No address is
+in the path or query. A message of the window is at most 256 KB.
+
+Text messages are JSON with `t`; a binary message is one JPEG, always right after the `picture` that announces it.
+- Window to board: `start` (first: `url` or `resume` with a session's id, `browser?`, `w`, `h`, `dpr`, `phone`), `go` (`url`),
+  `back`, `reload`, `size` (`w`, `h`, `dpr`, `phone`), `show` (`on`), `seen` (`n`), `tap` (`x`, `y`, `count?`,
+  `button?` "right" or "middle"), `move` (`x`, `y`), `drag` (`from`, `to`: `{x, y}`), `scroll` (`x`, `y`, `dx`, `dy` in CSS
+  pixels), `text` (`text`, at most 2,000 characters), `key` (`key`, `shift?`, `alt?`, `ctrl?`, `meta?`), `fill` (`text`: replaces
+  what the field holds; a date, time or colour in the field's own format), `choose` (`index`), `answer` (`id`, `ok`, `text?`),
+  `hold` (`on`), `pick` (`x`, `y`), `find` (`parts: [{id, selector, key}]`, at most 50), `end`. `x` and `y` are shares, 0 to 1, of
+  the picture.
+- Board to window: `wait` (`by: {title, board} | null`, `place`), `started` (`session`, `browser: {id, name}`), `page` (`url`,
+  `share`: the address without a name, password, a query that may hold a secret or a fragment, except one that is an app's
+  route (`#/...`, `#!/...`: cut after a sign-in or invite word, nothing after a `?`), `title`, `loading`, `back`,
+  `local`, `signedIn`), `picture` (`n`, `w`, `h`: the JPEG's own pixels, `sharp`), `field` (`field`: null or `{kind, label,
+  value, password, multiline, options?: [{label, disabled, selected}]}`; after every tap in a field and at each change; a
+  password field's `value` is always "", and any field that shows dots, or did before, is one), `question` (`id`, `kind` "confirm", "alert", "prompt", "leave" or "window", `text`,
+  `value?`), `gone` (`id`: that question ended by itself), `part` (`part: {kind, words, near, selector, key} | null`, `rect`),
+  `parts` (`found: [{id, rect}]`, `missing: [id]`, `moved: [{id, selector}]`), `error` (`code` "address", "silent", "failed",
+  "browser" or "busy", `text`, and for "silent" and "failed" the page it is about: `url`, `share`), `note` (`text`), `closed` (`why` "idle", "browser" or "ended", `text`).
+- **Address**: only http and https, judged on the parsed address: what is typed (no scheme: http for this Mac, else https),
+  links, scripts, redirects and new windows. Anything else is refused with `error` `address` and the page stays.
+- **Pictures**: the next one goes out only after `seen` of the last; none while `show` is false. A page that moves is sent
+  live at the view's size, one that stands still once more at the screen's own sharpness. `hold` stops them for one `sharp`
+  picture; then only `scroll`, `pick` and `find` act on the page, and `parts` follows each new sharp picture.
+- **Notes**: what a page keeps trying is told at most once a second, and the same line every 10 seconds; at once again after a
+  `tap`, `key` or `go`.
+- **A page that hangs**, or asks something without end, is left with `go`: when it doesn't answer for 3 seconds the address
+  opens in a new tab in its place (without a way `back`). Its "leave" question is waited for.
+- **Known limit**: a right click, picking from a list and setting a date reach the page as events a script made
+  (`isTrusted` is false), so a site can tell them from a person's, and a few ignore them.
+- **Browser**: one the ticket's board allows, held like a task holds it. For one that takes one at a time it stands in the
+  device queue as `web:<ticket id>` (its entries in the devices and turn answers have `kind: "web"` and the ticket's title).
+- **Ends**: `end` closes the tab at once, a lost connection after 2 minutes (`resume` before that carries on), 30 minutes
+  without the user doing anything with `closed` `idle`. A second window on the same ticket takes over (`closed` `ended` to
+  the first). At most 8 are open at once, on all tickets (`error` `busy`). The tab also ends with the board's process. Through phone access
+  the connection ends within about a second of switching it off or changing its host or login, like the terminal's.
+  **Test hooks:** `CKANBAN_WEB_TAB_LOST_MS` and `CKANBAN_WEB_TAB_IDLE_MS` shorten the two times.
+
 ## System and misc
 
 | Method | Path | Request | Success | Errors |
@@ -870,7 +914,8 @@ board's or a ticket's list, by `browsers` or by `chrome` (both 403 for anyone el
 | POST | `/api/devices/:name/free` | `{profile, id}` | 200 device list | 403, `DeviceError` |
 
 For a quick chat the browser holder uses the chat id and a null title. In device lists, turn owners and
-waiting answers the same chat has `kind: "chat"`, `title: "a quick chat"` and `id: "chat:<id>"`.
+waiting answers the same chat has `kind: "chat"`, `title: "a quick chat"` and `id: "chat:<id>"`. The user's own browser on
+a ticket has `kind: "web"`, the ticket's title and `id: "web:<ticket id>"`.
 Pass that prefixed id unchanged when freeing it. Freeing ends the turn and that browser hold.
 The reply can take it again only when it is free and nobody is waiting.
 
@@ -2718,6 +2763,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/snooze` | `{hours?}` (default `SNOOZE_MS`, 0..720) or `{forever: true}` | 200 `TicketView` | 403 not the user or a live run, 400 hours, 409 nothing to snooze |
 | DELETE | `/snooze` | | 200 `TicketView` | 403 not the user or a live run |
 | POST | `/seen` | body ignored | 200 `TicketView` | 403 run header |
+| GET | `/web-pages` | user only (read: no Origin needed; a run, helper, agent or other program gets 403) | 200 `{state, browser, pages}`. `state`: `"ready"`; `"setup"`: Chrome is there but no board browser yet; `"none"`: no Chrome, or the board's list has no board browser. `browser`: `{id, name}` of the ticket's first board browser its board allows, null unless ready. `pages`: `[{url, name, browser, live}]`, http(s) only, cleaned as last pages are, no doubles, at most 8: those the ticket's run has open now (`live: true`, newest first), then those saved from its last run; `name` is the title or the address, `browser` an id | 403 not the user; 404 |
+| GET | `/web` | WebSocket, see "The user's own browser on a ticket" | 101 | 400, 403, 404 |
 | GET | `/live-tab` | user only (read: no Origin needed; a run, helper, agent or other program gets 403) | 200 `image/jpeg` of the tab this ticket's own run reported last (`/api/board-browsers/:id/tab`): all of what is on its screen now, also after scrolling, in the pixels it has. Without a query the light picture for the ticket's card (quality 15, at most 500 KB); `?size=big` the sharp one for the enlarged view (quality 90, lower when it would be over 2 MB, never more). Taken on this request and never kept; `cache-control: no-store`; headers `x-browser-id`, `x-browser-name`, `x-page-url`, `x-page-title`, each percent-encoded. 204 when the run has no such tab now (no run, no browser call yet, its hold on the browser ended, a huddle helper's tab only, the browser stopped or the tab closed) | 403, 404 unknown board or ticket, 504 the browser didn't send a picture within 5 s, or it is over the limit |
 | POST | `/devices` | `{action: "take"\|"release", names, waitMs?}`; only this ticket's own run | 200 take result (with `usedBy` titles when not ok) or `{released}` | 403, 400, `DeviceError` |
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |

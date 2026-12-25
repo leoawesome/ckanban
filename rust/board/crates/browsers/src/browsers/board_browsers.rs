@@ -72,6 +72,8 @@ const POLL_MS: u64 = 200;
 const RETRY_BASE_MS: f64 = 60_000.0;
 const NAME_MAX: usize = 40;
 const WINDOW: &str = "1280,900";
+/// How many of a run's tabs are remembered for the ticket's list of pages.
+const TABS_MAX: usize = 20;
 const LIVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A logged-out page must be seen this many ticks in a row before a signed-in site counts as logged out.
 const OUT_TICKS: u32 = 2;
@@ -592,7 +594,7 @@ pub struct BrowserChange<'a> {
 /// Who holds a browser, for the card's "Used now by": a task's run or a huddle helper working on a task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holder {
-    /// "task", "chat" or "huddle".
+    /// "task", "chat", "huddle" or "web" (the user's own browser on a ticket, `web_tab.rs`; `id` is the ticket).
     pub kind: &'static str,
     pub slug: String,
     /// Chat id or ticket id (the host ticket for a huddle).
@@ -623,11 +625,11 @@ struct Grant {
     token: String,
     ids: HashSet<String>,
     holder: Holder,
-    /// The tab the run's tools work in now (`report_tab`): browser id and tab id, for the ticket's live picture.
-    tab: Option<(String, String)>,
+    /// The tabs they worked in so far, the newest last (at most `TABS_MAX`): the ticket's open pages.
+    tabs: Vec<(String, String)>,
 }
 
-fn new_token() -> String {
+pub(super) fn new_token() -> String {
     let mut b = [0u8; 24];
     getrandom::fill(&mut b).expect("random bytes");
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -1531,7 +1533,7 @@ impl BoardBrowsers {
         let ids: Vec<String> = ids.iter().filter(|id| self.on_board_list(&holder.slug, id).is_ok()).cloned().collect();
         let mut s = self.state.lock();
         let known: Vec<String> = ids.iter().filter(|id| s.get(id).is_some()).cloned().collect();
-        let g = s.grants.entry(key.to_string()).or_insert_with(|| Grant { token: new_token(), ids: HashSet::new(), holder: holder.clone(), tab: None });
+        let g = s.grants.entry(key.to_string()).or_insert_with(|| Grant { token: new_token(), ids: HashSet::new(), holder: holder.clone(), tabs: Vec::new() });
         g.ids.extend(known);
         g.holder = holder;
         g.token.clone()
@@ -2537,7 +2539,7 @@ impl BoardBrowsers {
         changed
     }
 
-    // --- Live picture of a run's tab (on the ticket) ----------------------------------------------
+    // --- The tabs a run works in (its ticket's web pages and live picture) -----------------------------------
 
     /// A run's browser tools say which tab they work in now (`report_tab`): only with the secret `grant` gave that
     /// run, for a browser it may use. Only the tab id is kept, in memory, until the run ends (`release`).
@@ -2552,7 +2554,12 @@ impl BoardBrowsers {
         if !g.ids.contains(id) {
             return Err(err(403, "This task didn't pick this browser."));
         }
-        g.tab = Some((id.to_string(), target.to_string()));
+        let tab = (id.to_string(), target.to_string());
+        g.tabs.retain(|t| *t != tab);
+        if g.tabs.len() >= TABS_MAX {
+            g.tabs.remove(0);
+        }
+        g.tabs.push(tab);
         let tabs = s.task_tabs.entry(id.to_string()).or_default();
         // A Chrome running for days with many runs: a cap keeps this small (a forgotten tab only loses that guard).
         if tabs.len() >= 2000 {
@@ -2562,6 +2569,47 @@ impl BoardBrowsers {
         Ok(())
     }
 
+    /// The tabs a ticket's own runs worked in that are still open, the newest first, each with its browser's id. In a
+    /// one-at-a-time browser only while the run holds it: after that the same tab may be another task's.
+    pub async fn open_tabs(&self, slug: &str, ticket: &str) -> Vec<(String, PageTarget)> {
+        let mut found: Vec<(String, u16, String)> = Vec::new();
+        {
+            let s = self.state.lock();
+            for (key, g) in s.grants.iter().filter(|(_, g)| g.holder.kind == "task" && g.holder.slug == slug && g.holder.id == ticket) {
+                for (id, target) in g.tabs.iter().rev() {
+                    let held = s.leases.get(id).is_some_and(|l| l.contains_key(key));
+                    let Some(b) = s.get(id).filter(|b| held || b.sharing != Sharing::Single) else { continue };
+                    if let Some(rt) = s.rt(id) {
+                        found.push((b.id.clone(), rt.port, target.clone()));
+                    }
+                }
+            }
+        }
+        // One look per browser (a ticket has one or two).
+        let mut pages: HashMap<u16, Vec<PageTarget>> = HashMap::new();
+        for port in found.iter().map(|f| f.1).collect::<HashSet<_>>() {
+            pages.insert(port, (self.d.pages)(port).await.unwrap_or_default());
+        }
+        found.into_iter().filter_map(|(id, port, target)| pages.get(&port)?.iter().find(|p| p.id == target).map(|p| (id, p.clone()))).collect()
+    }
+
+    /// Where a running browser listens: its port and path (the user's own browser on a ticket connects there).
+    pub(super) fn address(&self, id: &str) -> Option<(u16, String)> {
+        self.state.lock().rt(id).map(|r| (r.port, r.path.clone()))
+    }
+
+    /// Keeps a hold on a browser from running out; false when it is gone.
+    pub(super) fn touch_hold(&self, id: &str, key: &str) -> bool {
+        let now = (self.d.now)();
+        match self.state.lock().leases.get_mut(id).and_then(|l| l.get_mut(key)) {
+            Some(at) => {
+                *at = now;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The ticket's live picture (`live_tab`): the tab the ticket's own run works in now, in a running board browser,
     /// with a JPEG of it in the asked size (in memory only, never saved). None when that run has no such tab now (no run, no
     /// browser call yet, the browser stopped or the tab closed). A huddle helper's tab is not the ticket's run's.
@@ -2569,7 +2617,7 @@ impl BoardBrowsers {
     pub async fn live_tab(&self, slug: &str, ticket: &str, size: ShotSize) -> Result<Option<LiveTab>, BrowserError> {
         let found = {
             let s = self.state.lock();
-            let tab = s.grants.iter().filter(|(_, g)| g.holder.kind == "task" && g.holder.slug == slug && g.holder.id == ticket).find_map(|(k, g)| g.tab.clone().map(|t| (k.clone(), t)));
+            let tab = s.grants.iter().filter(|(_, g)| g.holder.kind == "task" && g.holder.slug == slug && g.holder.id == ticket).find_map(|(k, g)| g.tabs.last().cloned().map(|t| (k.clone(), t)));
             tab.and_then(|(key, (id, target))| {
                 // Only while the run still holds the browser: after its hold ends (idle, or it let go of a one-at-a-time
                 // browser) the next run may work in that same tab, which isn't this ticket's.
@@ -2988,6 +3036,60 @@ pub(crate) mod tests {
         deps.alive = Arc::new(move |pid| pid == 777 && !c3.load(Ordering::SeqCst));
         deps.now = Arc::new(move || *clock.lock());
         deps
+    }
+
+    #[tokio::test]
+    async fn a_tickets_open_pages_are_its_own_runs_tabs_newest_first() {
+        let d = tempfile::tempdir().unwrap();
+        let mut deps = running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        deps.pages = Arc::new(|_| {
+            let page = |id: &str| PageTarget { id: id.into(), title: id.into(), url: format!("http://localhost/{id}") };
+            let p = vec![page("ONE"), page("TWO"), page("OTHER"), page("HELPER")];
+            Box::pin(async move { Some(p) })
+        });
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
+        bb.init().await;
+        let id = "biz-whatsapp";
+        let run = bb.grant("b/t1", &[id.to_string()], holder("t1"));
+        let other = bb.grant("b/t2", &[id.to_string()], holder("t2"));
+        let helper = bb.grant("huddle:b/h1/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t1".into() });
+        for (token, tab) in [(&run, "ONE"), (&run, "CLOSED"), (&run, "TWO"), (&run, "ONE"), (&other, "OTHER"), (&helper, "HELPER")] {
+            bb.report_tab(token, id, tab).unwrap();
+        }
+        let mine = || async { bb.open_tabs("b", "t1").await.into_iter().map(|(_, p)| p.id).collect::<Vec<_>>() };
+        bb.claim(&run, id).await.ok();
+        bb.state.lock().leases.entry(id.into()).or_default().insert("b/t1".into(), 1.0);
+        assert_eq!(mine().await, ["ONE", "TWO"]);
+        // One at a time and let go: that tab may be the next task's by now.
+        bb.state.lock().get_mut(id).unwrap().sharing = Sharing::Single;
+        bb.state.lock().leases.clear();
+        assert_eq!(mine().await, Vec::<String>::new());
+        bb.state.lock().get_mut(id).unwrap().sharing = Sharing::Shared;
+        assert_eq!(mine().await, ["ONE", "TWO"]);
+        // Many tabs: only the last ones are remembered.
+        for i in 0..50 {
+            bb.report_tab(&run, id, &format!("T{i}")).unwrap();
+        }
+        assert_eq!(bb.state.lock().grants["b/t1"].tabs.len(), TABS_MAX);
+    }
+
+    #[tokio::test]
+    async fn only_a_runs_own_secret_reports_a_tab() {
+        let d = tempfile::tempdir().unwrap();
+        let deps = running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
+        bb.init().await;
+        let id = "biz-whatsapp";
+        let token = bb.grant("b/t1", &[id.to_string()], holder("t1"));
+        // Only the run's secret, for a browser it picked, with a real tab id.
+        assert_eq!(bb.report_tab("", id, "TAB-RUN").unwrap_err().status, 403);
+        assert_eq!(bb.report_tab("nope", id, "TAB-RUN").unwrap_err().status, 403);
+        assert_eq!(bb.report_tab(&token, "other", "TAB-RUN").unwrap_err().status, 403);
+        assert_eq!(bb.report_tab(&token, id, "../x").unwrap_err().status, 400);
+        bb.report_tab(&token, id, "TAB-RUN").unwrap();
+        // The run ends, and its secret with it.
+        bb.release("b/t1");
+        assert_eq!(bb.report_tab(&token, id, "TAB-RUN").unwrap_err().status, 403);
     }
 
     #[tokio::test]

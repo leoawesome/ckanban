@@ -40,6 +40,7 @@ const show = (path: RegExp, answer: () => unknown, el: ReturnType<typeof createE
     if (!up || (broken && mine)) throw new TypeError("Failed to fetch");
     if (mine) return Response.json(answer());
     if (/\/files|\/outputs$/.test(u.pathname)) return Response.json([]);
+    if (u.pathname.endsWith("/web-pages")) return Response.json({ state: "none" });
     return Response.json(u.pathname.endsWith("/status") ? null : u.pathname === "/api/restart" ? {} : { runs: [], files: [], options: [], entries: [], start: 0 });
   }) as unknown as typeof fetch;
   root = createRoot(document.body.appendChild(document.createElement("div")));

@@ -1,0 +1,20 @@
+# webview
+
+A web page the user uses and comments on, in one of the board's browsers: the rows in Outputs and the window they open. The page itself runs in Chrome on the board's Mac; the window shows pictures of it and sends clicks and keys over a WebSocket (`/api/profiles/:slug/tickets/:id/web`).
+
+- `WebPages.tsx`: the rows in Outputs (pages the agent had open, pages with unsent comments, "Open another web page", or setting up a browser first).
+- `WebWindow.tsx`: the window: address, buttons, one line of news, what stands in the page's place while there is none (`Cover`), the comments' list. `PageView.tsx`: the picture and every click, touch, key and scroll on it. `FieldBox.tsx`: the typing box on a phone and the board's own lists, dates and colours. `QuestionBox.tsx`: a question of the page.
+- `webSession.ts`: the connection (no React): what the page is like now, `seen` for each picture drawn, and getting back to the same page after a lost connection. `webTalk.ts`: the messages of both sides and the checks on what comes in.
+- `useWebComments.tsx`: the held picture, picking parts, the comments and sending them. `webMessage.ts`: the one chat message. `pictures.ts`: the held pictures, kept in this browser (IndexedDB) until their comments are sent or gone, and the numbers drawn on them.
+
+The comments themselves, their editor and cards are those of a mockup (`features/files`: `commentStore`, `mockParts`, `MockComments`).
+
+Rules to keep:
+- The page is untrusted. Its words come in only through `readBoard`, show as plain text, and stand in code marks in the message.
+- What the user types is never saved or logged. The value of a password field never reaches this page: any field that shows dots, or did since the page was opened, also in a frame of the same site or an open shadow root. What a page itself shows in plain letters is in the picture, as for anyone who looks.
+- A question of the page is answered only by its own buttons: not by Escape, Return, a click beside it or closing the window.
+- Comments, rows in Outputs and messages hold the page's `share` address only. The full one may carry a secret: it stays in memory, to get back to the page.
+- No picture is asked for while the window or the board is hidden (`seen` waits).
+- A retried message must stay the same word for word, or the chat takes it twice (`uploadPictures` remembers the pictures' addresses).
+
+To try it for real, `bun test/fixtures/web-trial.ts` starts a test board with a small shop and a real Chrome with a throwaway profile, and prints the address to open; `test/contract/web-tab-window.test.ts` goes through the whole window with it. A tab in the background gets no pictures.

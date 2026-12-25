@@ -4,6 +4,7 @@
 //! - `/api/board-browsers[...]`, `/api/browsers[...]`, `/api/devices[...]`: every method and sub-path (Bun's quirks
 //!   included: a run is refused even on a board browsers path that doesn't exist; anything unmatched is 404).
 //! - `POST /api/profiles/:p/tickets/:id/devices`: take_devices / release_devices from the ticket's own run.
+//! - `GET /api/profiles/:p/tickets/:id/web-pages` and `/web`: the user's own browser on a ticket.
 //! - `GET /api/profiles/:p/shell[?ticket=<id>]`: the Terminal panel's WebSocket.
 //!
 //! Before each, the checks Bun's server makes first (`requestRefusal`: the Host, the Origin of a change; then a JSON
@@ -76,7 +77,7 @@ pub fn owns(method: &Method, path: &str, _headers: &HeaderMap) -> bool {
         Some("profiles") => {
             (p.len() == 3 && p[2] == "shell" && method == Method::GET)
                 || (p.len() == 5 && p[2] == "tickets" && p[4] == "devices" && method == Method::POST)
-                || (p.len() == 5 && p[2] == "tickets" && p[4] == "live-tab" && method == Method::GET)
+                || (p.len() == 5 && p[2] == "tickets" && matches!(p[4].as_str(), "web-pages" | "web" | "live-tab") && method == Method::GET)
         }
         _ => false,
     }
@@ -211,7 +212,9 @@ impl Browsers {
             "devices" => self.device_routes(req, &p, &m, ctx).await,
             "chrome-profiles" => chrome_profile_routes(req, &p, &m, peer_port, ctx).await,
             _ if p.len() == 3 => self.shell_route(req, &p, ctx).await,
+            _ if p[4] == "web-pages" => self.web_pages(req, &p, peer_port, ctx).await,
             _ if p[4] == "live-tab" => self.live_tab(req, &p, peer_port, ctx).await,
+            _ if p[4] == "web" => self.web_route(req, &p, peer_port, ctx).await,
             _ => self.ticket_devices(req, &p, ctx).await,
         };
         r.unwrap_or_else(|e| ctx.json(e.status, &json!({ "error": e.message })))
@@ -253,7 +256,7 @@ impl Browsers {
             let single = bb.get(&id).is_some_and(|x| x.sharing == super::board_browsers::Sharing::Single);
             return ctx.ok(json!({ "ok": true, "port": port, "single": single }));
         }
-        // A run's browser tools say which tab they work in now (for the ticket's live picture): only with that run's
+        // A run's browser tools say which tab they work in now (for the ticket's list of web pages): only with that run's
         // secret, like claim.
         if p.len() == 3 && p[2] == "tab" && m == Method::POST {
             let b = body_or_empty(req).await?;
@@ -461,6 +464,49 @@ impl Browsers {
     }
 
     /// `POST /api/profiles/:p/tickets/:id/devices`: take_devices / release_devices.
+    /// `GET /api/profiles/:p/tickets/:id/web-pages`: the pages of the ticket's run, open now or saved from its last run
+    /// (`web_pages.rs`), and the board browser where the user can open another. The user only.
+    async fn web_pages(self: &Arc<Self>, req: Request<Incoming>, p: &[String], peer: u16, ctx: &RouteCtx) -> Answer {
+        ctx.user_only(&Method::GET, req.headers(), peer, "The list of a task's web pages").await?;
+        let (slug, id) = (&p[1], &p[3]);
+        self.web_ticket(slug, id)?;
+        ctx.ok(super::web_pages::view(self, slug, id).await)
+    }
+
+    fn web_ticket(&self, slug: &str, id: &str) -> Result<(), Http> {
+        self.board_of(slug)?;
+        if !TICKET_RE.is_match(id) || self.lookup.ticket(slug, id).is_none() {
+            return Err(http(404, format!("ticket {id} not found")));
+        }
+        Ok(())
+    }
+
+    /// `GET /api/profiles/:p/tickets/:id/web`: the WebSocket of the user's own browser on a ticket (`web_tab.rs`). It
+    /// acts in a signed-in browser, so it needs both checks of the caller: the one of a user-only change (the board's
+    /// own page, by its Origin, in the user's browser) and the one of a read (which also refuses named agents).
+    async fn web_route(self: &Arc<Self>, mut req: Request<Incoming>, p: &[String], peer: u16, ctx: &RouteCtx) -> Answer {
+        let what = "The browser on a task";
+        let h = req.headers();
+        if !header(h, "origin").is_some_and(|o| local_origin(&o, ctx.public_port)) {
+            return Err(http(403, "forbidden"));
+        }
+        ctx.user_only(&Method::POST, h, peer, what).await?;
+        ctx.user_only(&Method::GET, h, peer, what).await?;
+        let (slug, id) = (p[1].clone(), p[3].clone());
+        self.web_ticket(&slug, &id)?;
+        let (on, answer) = upgrade(&mut req)?;
+        let me = self.clone();
+        tokio::spawn(async move {
+            let Ok(up) = on.await else { return };
+            let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+                .max_message_size(Some(super::web_tab::MAX_MESSAGE))
+                .max_frame_size(Some(super::web_tab::MAX_MESSAGE));
+            let ws = WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, Some(config)).await;
+            super::web_tab::serve(me, ws, slug, id).await;
+        });
+        Ok(answer)
+    }
+
     /// `GET /api/profiles/:p/tickets/:id/live-tab`: a JPEG of the tab the ticket's own run works in now in a
     /// board browser, for the user watching the ticket (never for a run, helper or other program). 204 when that run
     /// has no tab in a running board browser now. The picture is taken on each request and never kept.
@@ -576,24 +622,14 @@ impl Browsers {
                 }
             }
         };
-        let key = header(req.headers(), "sec-websocket-key");
-        let upgrade = header(req.headers(), "upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
-            && header(req.headers(), "connection").is_some_and(|c| c.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")));
-        let (true, Some(key)) = (upgrade, key) else { return Err(http(400, "expected a WebSocket upgrade")) };
-        let on = hyper::upgrade::on(&mut req);
+        let (on, answer) = upgrade(&mut req)?;
         let me = self.clone();
         tokio::spawn(async move {
             let Ok(up) = on.await else { return };
             let ws = WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, None).await;
             me.serve_shell(ws, Tab { slug, folder, cwd, cols, rows }).await;
         });
-        let mut r = Response::new(Full::new(Bytes::new()).map_err(|n| match n {}).boxed());
-        *r.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
-        let hs = r.headers_mut();
-        hs.insert(UPGRADE, HeaderValue::from_static("websocket"));
-        hs.insert(CONNECTION, HeaderValue::from_static("Upgrade"));
-        hs.insert("sec-websocket-accept", HeaderValue::from_str(&accept_key(key.as_bytes())).expect("base64 is a header value"));
-        Ok(r)
+        Ok(answer)
     }
 
     /// One tab's terminal: joins the folder's shell, passes its output on, and takes input, resizes and restarts.
@@ -711,6 +747,22 @@ struct Joined {
     rx: Option<tokio::sync::mpsc::UnboundedReceiver<ShellEvent>>,
 }
 
+/// A WebSocket upgrade: the connection once it switched, and the answer that switches it; 400 when it isn't one.
+fn upgrade(req: &mut Request<Incoming>) -> Result<(hyper::upgrade::OnUpgrade, Response<Body>), Http> {
+    let key = header(req.headers(), "sec-websocket-key");
+    let asked = header(req.headers(), "upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+        && header(req.headers(), "connection").is_some_and(|c| c.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")));
+    let (true, Some(key)) = (asked, key) else { return Err(http(400, "expected a WebSocket upgrade")) };
+    let on = hyper::upgrade::on(req);
+    let mut r = Response::new(Full::new(Bytes::new()).map_err(|n| match n {}).boxed());
+    *r.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+    let hs = r.headers_mut();
+    hs.insert(UPGRADE, HeaderValue::from_static("websocket"));
+    hs.insert(CONNECTION, HeaderValue::from_static("Upgrade"));
+    hs.insert("sec-websocket-accept", HeaderValue::from_str(&accept_key(key.as_bytes())).expect("base64 is a header value"));
+    Ok((on, r))
+}
+
 /// `Sec-WebSocket-Accept` for a key (RFC 6455).
 fn accept_key(key: &[u8]) -> String {
     use base64::Engine;
@@ -745,6 +797,10 @@ mod tests {
         assert!(!owns(&Method::POST, "/api/profiles/b/shell", &none));
         assert!(owns(&Method::POST, "/api/profiles/b/tickets/t_1/devices", &none));
         assert!(!owns(&Method::GET, "/api/profiles/b/tickets/t_1/devices", &none));
+        for path in ["web", "web-pages"] {
+            assert!(owns(&Method::GET, &format!("/api/profiles/b/tickets/t_1/{path}"), &none));
+            assert!(!owns(&Method::POST, &format!("/api/profiles/b/tickets/t_1/{path}"), &none));
+        }
         assert!(!owns(&Method::GET, "/api/devicesx", &none));
         assert!(!owns(&Method::GET, "/api/profiles/b/tickets", &none));
         assert_eq!(parts("/api//browsers/dev%3Ahome.2").unwrap(), ["browsers", "dev:home.2"]);

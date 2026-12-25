@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { browserStore, forget, loadSaved, save } from "../../lib/drafts";
-import { isMockComments, type MockComment } from "./mockParts";
+import { savedComments, type MockComment } from "./mockParts";
 
 /**
- * Unsent comments on mockups, kept in the browser. One store for the page, not a state per view: the same file can be
+ * Unsent comments on mockups and web pages, kept in the browser. One store for the page, not a state per view: the same file can be
  * open in Outputs and in the file reader, and a send clears its comments also after its view closed.
  */
 const NONE: MockComment[] = [];
@@ -15,8 +15,8 @@ const emit = () => subs.forEach((f) => f());
 export function readComments(key: string): MockComment[] {
   let list = cache.get(key);
   if (!list) {
-    const saved = loadSaved<unknown>(browserStore(), key);
-    cache.set(key, (list = isMockComments(saved) && saved.length ? saved : NONE));
+    const saved = savedComments(loadSaved<unknown>(browserStore(), key));
+    cache.set(key, (list = saved.length ? saved : NONE));
   }
   return list;
 }
@@ -60,15 +60,16 @@ export const useSending = (key: string | null): boolean => useSyncExternalStore(
 /**
  * Send all comments of a file as one message (`post`). They leave only once the board took it, each only if its words
  * are still those that were sent. The message's id is saved before it goes: the board takes a message tried again
- * once, also from another view, another tab or after a reload. Null when there is nothing to send or it is on its way.
+ * once, also from another view, another tab or after a reload (`write` must give the same words again for that). Null when there is nothing to send or it is on its way.
  */
-export async function sendComments(key: string, write: (list: MockComment[]) => string, post: (text: string, id: string) => Promise<unknown>): Promise<number | null> {
+export async function sendComments(key: string, write: (list: MockComment[]) => string | Promise<string>, post: (text: string, id: string) => Promise<unknown>): Promise<number | null> {
   const going = readComments(key);
   if (!going.length || sending.has(key)) return null;
   sending.add(key);
   emit();
-  const text = write(going), at = `${key}|send`;
+  const at = `${key}|send`;
   try {
+    const text = await write(going);
     let last = loadSaved<{ text: string; id: string }>(browserStore(), at);
     if (last?.text !== text) save(browserStore(), at, (last = { text, id: crypto.randomUUID() }));
     await post(text, last.id);

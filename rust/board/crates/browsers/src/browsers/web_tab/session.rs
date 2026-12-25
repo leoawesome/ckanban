@@ -1,0 +1,1412 @@
+//! One open browser: a single task owns what is known of it and hears the page, the window and its own timers. Slow calls
+//! to Chrome run beside it and hand their results back, so a page that hangs never stops the window's messages.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use base64::Engine;
+use bytes::Bytes;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+use url::Url;
+
+use super::input::{self, Act, Job};
+use super::page::{NoPage, Page};
+use super::picture::{self, Frame, Looks};
+use super::{Hold, Link, NO_BROWSER, Out, Times, View, closed, cut, error};
+use crate::browsers::cdp::{Cdp, CdpError, CdpEvent};
+use crate::browsers::{last_pages, sign_in, web_pages};
+
+pub const NOT_WEB: &str = "Only web pages open here: addresses that start with http or https.";
+const GONE: &str = "The browser closed, and this page with it.";
+/// Windows a page opened on top of each other, at most.
+const TABS_MAX: usize = 5;
+const QUESTIONS_MAX: usize = 5;
+/// How long a page may take to answer before the window is told: one on this Mac, and any other.
+const SILENT: Duration = Duration::from_secs(12);
+const SLOW: Duration = Duration::from_secs(30);
+/// How long a page may take to answer before the user leaves it for another address, and how long one that didn't may
+/// take to go: one that hangs never lets go of its tab.
+const ANSWERS: Duration = Duration::from_millis(500);
+const LETS_GO: Duration = Duration::from_millis(2500);
+const SHOT_LIMIT: Duration = Duration::from_secs(8);
+/// Live pictures begin with one of the page as it is. Now and then, asked for just as a page opens, they never begin:
+/// they are asked for again after this long.
+const CAST_LIMIT: Duration = Duration::from_millis(400);
+const LIVE_QUALITY: u32 = 60;
+const CLEAR_QUALITY: u32 = 85;
+const URL_MAX: usize = 4000;
+const TITLE_MAX: usize = 300;
+const WORDS_MAX: usize = 2000;
+
+/// What the calls beside the session found. The first field is the tab they looked at.
+pub enum Ev {
+    /// Something was done in the page.
+    Acted(String, Did),
+    Picked(String, Value),
+    Found(String, Value),
+    /// The field with the cursor and the title: the page's first answer and that of the frame with the cursor.
+    Read(String, Option<(Value, Value)>),
+    Shot { target: String, sharp: bool, jpeg: Option<Bytes> },
+    /// Opening an address failed before anything loaded.
+    Missed(String),
+    History(String, Next, Vec<(i64, String)>, usize),
+    /// Before the user's `go` number so many leaves a page: whether that page answers.
+    Looked(u64, Url, bool),
+    /// It didn't, and a while later: it may hang, or ask something without end.
+    Stuck(u64, Url),
+    /// A tab to go on in, in place of the one that is stuck.
+    Fresh(u64, Result<Arc<Page>, NoPage>, Url),
+    /// A window the user wanted to see, and its address.
+    Opened(Result<Arc<Page>, NoPage>, Url),
+    /// The board and the ticket still allow this browser.
+    Allowed(bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Did {
+    Tap,
+    Scroll,
+    Other,
+}
+
+/// Why the history was read.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Next {
+    /// Only whether there is a page to go back to.
+    Look,
+    Back,
+    /// The page went somewhere it may not: away from there.
+    Leave,
+}
+
+struct Tab {
+    page: Arc<Page>,
+    url: String,
+    title: String,
+    loading: bool,
+    /// A web page is in it: it may be seen and used.
+    ok: bool,
+    /// Nothing opened in it yet: it still has its own blank page.
+    fresh: bool,
+    back: bool,
+    /// Where it is on its way to, once known.
+    to: Option<Url>,
+    /// Asked for a page and heard nothing yet, since then.
+    asked: Option<Instant>,
+    /// The window was told that this load failed.
+    told: bool,
+    /// When it was last sent back from a page it may not show.
+    left: Option<Instant>,
+}
+
+struct Question {
+    id: String,
+    target: String,
+    kind: &'static str,
+    text: String,
+    value: Option<String>,
+    /// The address of a new window; None for a question of the page itself.
+    window: Option<Url>,
+    said: bool,
+}
+
+/// A picture for the window.
+struct Pic {
+    jpeg: Bytes,
+    sharp: bool,
+}
+
+struct Session<'a> {
+    hold: &'a Hold,
+    id: &'a str,
+    name: String,
+    /// Sites this browser is known to be signed in to.
+    sites: Vec<String>,
+    cdp: Arc<Cdp>,
+    link: Option<Link>,
+    view: View,
+    tabs: Vec<Tab>,
+    questions: Vec<Question>,
+    asked: u64,
+    /// Counts the times the user went to an address, reloaded or went back: only the last one counts.
+    goes: u64,
+    said_page: Value,
+    said_field: Value,
+    /// When each line was last said (there are only the few of this file).
+    said_notes: Vec<(&'static str, Instant)>,
+    /// Raised when queued input no longer fits: another page, a question.
+    turn: Arc<AtomicU64>,
+    jobs: mpsc::Sender<Job>,
+    ev: mpsc::Sender<Ev>,
+    acted: Instant,
+    /// When to look at the field again.
+    reads: Vec<Instant>,
+    reading: bool,
+    /// The window hears which field a tap landed in, also when it is the same one as before.
+    tapped: bool,
+    // Pictures.
+    n: u64,
+    /// The window has a picture it didn't draw yet.
+    drawing: bool,
+    next: Option<Pic>,
+    /// The live pictures come from this tab.
+    casting: Option<String>,
+    /// Since when they should come, until the first one does.
+    waiting: Option<Instant>,
+    /// Something was done in the page: a look at it then, if no live picture came since.
+    check: Option<Instant>,
+    looks: Looks,
+    /// The last clear picture, to tell whether the page changed without a live one.
+    last_clear: u64,
+    shooting: bool,
+    /// While held: when to take the picture again; true: send it even if it is the same.
+    sharp: Vec<(Instant, bool)>,
+    last_sharp: u64,
+    /// The parts the window looks for while held.
+    parts: Option<Value>,
+}
+
+/// Closes the connection to Chrome, and with it every tab, however the session ends.
+struct Shut(Arc<Cdp>);
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+fn hash(b: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    b.hash(&mut h);
+    h.finish()
+}
+
+/// Runs until the browser ends; what the window hears last.
+#[allow(clippy::too_many_arguments)]
+pub async fn run(
+    hold: &Hold,
+    id: &str,
+    (port, path): (u16, &str),
+    url: Url,
+    view: View,
+    link: &mut Option<Link>,
+    links: &mut mpsc::Receiver<(Value, Link)>,
+    stop: &mut watch::Receiver<super::Stop>,
+) -> Option<Value> {
+    let Ok((cdp, mut events)) = Cdp::connect(port, path).await else { return Some(error("browser", "The browser didn't answer. Try again.")) };
+    let _shut = Shut(cdp.clone());
+    let first = match Page::open(&cdp, &view).await {
+        Ok(p) => p,
+        Err(NoPage::Old) => return Some(error("browser", "This needs a newer Google Chrome. Update it, then try again.")),
+        Err(NoPage::Failed) => return Some(error("browser", "The browser couldn't open a page. Try again.")),
+    };
+    let bb = hold.b.board_browsers.clone();
+    let name = bb.get(&hold.browser).map(|b| b.name).unwrap_or_default();
+    let browser = hold.browser.clone();
+    let sites = tokio::task::spawn_blocking(move || bb.signed_in_sites(&browser)).await.unwrap_or_default();
+    let (jobs, jobs_rx) = mpsc::channel(256);
+    let (ev, mut ev_rx) = mpsc::channel(256);
+    let turn = Arc::new(AtomicU64::new(0));
+    let worker = tokio::spawn(input::work(jobs_rx, turn.clone(), ev.clone()));
+    let now = Instant::now();
+    let mut s = Session {
+        hold,
+        id,
+        name,
+        sites,
+        cdp: cdp.clone(),
+        link: link.take(),
+        view,
+        tabs: vec![Tab::new(first)],
+        questions: Vec::new(),
+        asked: 0,
+        goes: 0,
+        said_page: Value::Null,
+        said_field: Value::Null,
+        said_notes: Vec::new(),
+        turn,
+        jobs,
+        ev,
+        acted: now,
+        reads: Vec::new(),
+        reading: false,
+        tapped: false,
+        n: 0,
+        drawing: false,
+        next: None,
+        casting: None,
+        waiting: None,
+        check: None,
+        looks: Looks::default(),
+        last_clear: 0,
+        shooting: false,
+        sharp: Vec::new(),
+        last_sharp: 0,
+        parts: None,
+    };
+    let last = s.live(url, &mut events, &mut ev_rx, links, stop).await;
+    worker.abort();
+    // The tab is closed before the browser's turn goes to the next one (a page can't hold this up with a question).
+    for t in &s.tabs {
+        let _ = cdp.send("Target.closeTarget", json!({ "targetId": t.page.target }), None, Duration::from_secs(3)).await;
+    }
+    *link = s.link.take();
+    last
+}
+
+impl Tab {
+    fn new(page: Arc<Page>) -> Tab {
+        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, left: None }
+    }
+}
+
+impl Tab {
+    /// The address it is on its way to, else the one it has.
+    fn going(&self) -> Option<Url> {
+        self.to.clone().or_else(|| Url::parse(&self.url).ok())
+    }
+}
+
+impl Session<'_> {
+    async fn live(
+        &mut self,
+        url: Url,
+        events: &mut mpsc::UnboundedReceiver<CdpEvent>,
+        found: &mut mpsc::Receiver<Ev>,
+        links: &mut mpsc::Receiver<(Value, Link)>,
+        stop: &mut watch::Receiver<super::Stop>,
+    ) -> Option<Value> {
+        let times = Times::now();
+        let mut lost: Option<Instant> = None;
+        let mut second = tokio::time::interval(Duration::from_secs(1));
+        second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut seconds = 0u64;
+        self.hello();
+        self.go(url);
+        loop {
+            // A window that takes nothing any more is a lost one.
+            if self.link.is_none() && lost.is_none() {
+                lost = Some(Instant::now());
+                self.recast();
+            }
+            let due = self.due();
+            tokio::select! {
+                last = super::asked_to_stop(stop) => return last,
+                e = events.recv() => match e {
+                    None => return Some(closed("browser", GONE)),
+                    Some(e) => if self.event(e) { return Some(closed("browser", GONE)) },
+                },
+                m = hear(&mut self.link) => match m {
+                    None => self.link = None,
+                    Some(m) => if self.message(&m) { return None },
+                },
+                Some((first, link)) = links.recv() => {
+                    lost = None;
+                    self.view = View { show: true, held: false, ..self.view };
+                    self.view.resize(&first);
+                    self.link = Some(link);
+                    self.came_back();
+                }
+                Some(e) = found.recv() => if let Some(end) = self.found(e) { return Some(end) },
+                () = tokio::time::sleep_until(due) => self.timers(),
+                _ = second.tick() => {
+                    seconds += 1;
+                    if lost.is_some_and(|t| t.elapsed() >= times.lost) {
+                        return None;
+                    }
+                    if self.acted.elapsed() >= times.idle {
+                        return Some(closed("idle", "Nothing happened here for a while, so this page was closed."));
+                    }
+                    if !self.hold.still() || self.cdp.closed() {
+                        return Some(closed("browser", NO_BROWSER));
+                    }
+                    if seconds.is_multiple_of(5) {
+                        self.look_allowed();
+                    }
+                    self.each_second();
+                }
+            }
+        }
+    }
+
+    // ---- To the window
+
+    fn say(&mut self, v: &Value) {
+        if self.link.as_ref().is_some_and(|l| !l.say(v)) {
+            self.link = None;
+        }
+    }
+
+    /// Whether a line may be said now: a page that keeps trying gets one line a second, and the same one every 10.
+    fn may_note(&mut self, text: &'static str) -> bool {
+        let now = Instant::now();
+        let soon = |(t, at): &(&'static str, Instant)| now - *at < Duration::from_secs(if *t == text { 10 } else { 1 });
+        if self.said_notes.iter().any(soon) {
+            return false;
+        }
+        self.said_notes.retain(|(t, _)| *t != text);
+        self.said_notes.push((text, now));
+        true
+    }
+
+    /// One plain line.
+    fn note(&mut self, text: &'static str) {
+        if self.may_note(text) {
+            self.say(&json!({ "t": "note", "text": text }));
+        }
+    }
+
+    fn refuse(&mut self) {
+        if self.may_note(NOT_WEB) {
+            self.say(&error("address", NOT_WEB));
+        }
+    }
+
+    fn hello(&mut self) {
+        let v = json!({ "t": "started", "session": self.id, "browser": { "id": self.hold.browser, "name": self.name } });
+        self.say(&v);
+    }
+
+    /// The window came back: everything is said again.
+    fn came_back(&mut self) {
+        self.said_page = Value::Null;
+        self.said_field = Value::Null;
+        self.said_notes.clear();
+        self.drawing = false;
+        self.next = None;
+        self.parts = None;
+        self.sharp.clear();
+        for q in &mut self.questions {
+            q.said = false;
+        }
+        self.hello();
+        self.say_page();
+        self.say_field(json!(null));
+        self.say_question();
+        for t in &self.tabs {
+            t.page.resize(&self.view);
+        }
+        self.fresh_picture();
+        self.read_soon();
+    }
+
+    fn say_page(&mut self) {
+        let t = self.top();
+        let url = Url::parse(&t.url).ok();
+        let known = url.as_ref().and_then(|u| sign_in::site_of(u.as_str())).is_some_and(|s| self.sites.iter().any(|f| sign_in::same_login(&s, f)));
+        let v = json!({
+            "t": "page", "url": t.url, "share": shared_url(&t.url), "title": t.title, "loading": t.loading, "back": t.back || self.tabs.len() > 1,
+            "local": url.as_ref().is_some_and(web_pages::is_local), "signedIn": known,
+        });
+        if v != self.said_page {
+            self.say(&v);
+            self.said_page = v;
+        }
+    }
+
+    fn say_field(&mut self, field: Value) {
+        let v = json!({ "t": "field", "field": field });
+        if v != self.said_field {
+            self.say(&v);
+            self.said_field = v;
+        }
+    }
+
+    // ---- Tabs
+
+    fn top(&self) -> &Tab {
+        self.tabs.last().expect("a session always has a tab")
+    }
+
+    fn is_top(&self, target: &str) -> bool {
+        self.top().page.target == target
+    }
+
+    fn tab(&mut self, target: &str) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.page.target == target)
+    }
+
+    /// Another page or tab is in front, or the page is new: queued input is dropped, and it is looked at afresh.
+    fn changed(&mut self) {
+        self.turn.fetch_add(1, Ordering::SeqCst);
+        self.say_page();
+        self.say_field(json!(null));
+        self.fresh_picture();
+        self.read_soon();
+    }
+
+    /// Runs a call beside the session; what it found comes back as an event.
+    fn beside(&self, f: impl std::future::Future<Output = Option<Ev>> + Send + 'static) {
+        let ev = self.ev.clone();
+        tokio::spawn(async move {
+            if let Some(e) = f.await {
+                let _ = ev.send(e).await;
+            }
+        });
+    }
+
+    /// Opens an address (checked by the caller) in the tab in front.
+    fn go(&mut self, url: Url) {
+        self.settle();
+        let t = self.tabs.last_mut().expect("a tab");
+        (t.asked, t.told, t.loading) = (Some(Instant::now()), false, true);
+        if t.fresh {
+            t.url = shown_url(&url);
+        }
+        t.to = Some(url.clone());
+        self.goes += 1;
+        let (page, fresh, go) = (t.page.clone(), t.fresh, self.goes);
+        self.say_page();
+        if fresh {
+            return self.navigate(&page, &url);
+        }
+        // Asked before it goes: once a page is on its way, Chrome answers nothing for the one that is there, and a slow
+        // server would look like a page that hangs.
+        self.beside(async move {
+            let r = page.send("Runtime.evaluate", json!({ "expression": "0", "silent": true }), ANSWERS).await;
+            Some(Ev::Looked(go, url, r.is_ok()))
+        });
+    }
+
+    fn navigate(&self, page: &Arc<Page>, url: &Url) {
+        let (page, url) = (page.clone(), url.clone());
+        self.beside(async move {
+            let r = page.send("Page.navigate", json!({ "url": url.as_str() }), Duration::from_secs(120)).await;
+            let failed = match &r {
+                Ok(v) => v["errorText"].as_str().is_some_and(|e| !e.is_empty() && e != "net::ERR_ABORTED"),
+                Err(_) => false,
+            };
+            failed.then(|| Ev::Missed(page.target.clone()))
+        });
+    }
+
+    /// The page that is there answered (or didn't): off to the address, unless the user went elsewhere since.
+    fn looked(&mut self, go: u64, url: Url, answers: bool) {
+        if go != self.goes {
+            return;
+        }
+        let page = self.top().page.clone();
+        self.navigate(&page, &url);
+        if !answers {
+            self.beside(async move {
+                tokio::time::sleep(LETS_GO).await;
+                Some(Ev::Stuck(go, url))
+            });
+        }
+    }
+
+    /// The user leaves a page that has a question open: that ends the question.
+    fn settle(&mut self) {
+        let target = self.top().page.target.clone();
+        if self.questions.iter().any(|q| q.target == target && q.window.is_none()) {
+            self.top().page.post("Page.handleJavaScriptDialog", json!({ "accept": false }));
+        }
+        self.drop_questions(|q| q.target == target);
+    }
+
+    /// The tab in front is still on its way to this address, and nothing came of it yet.
+    fn still_going(&self, go: u64, url: &Url) -> bool {
+        let t = self.top();
+        go == self.goes && t.asked.is_some() && t.to.as_ref() == Some(url)
+    }
+
+    /// The page won't let go of its tab: the address opens in a new one, in its place.
+    fn stuck(&mut self, go: u64, url: Url) {
+        // A page that asks whether to leave isn't stuck: the user answers it.
+        let target = &self.top().page.target;
+        if !self.still_going(go, &url) || self.questions.iter().any(|q| q.target == *target && q.kind == "leave") {
+            return;
+        }
+        let (cdp, view) = (self.cdp.clone(), self.view);
+        self.beside(async move { Some(Ev::Fresh(go, Page::open(&cdp, &view).await, url)) });
+    }
+
+    fn fresh(&mut self, go: u64, page: Arc<Page>, url: Url) {
+        if !self.still_going(go, &url) {
+            self.cdp.post("Target.closeTarget", json!({ "targetId": page.target }), None);
+            return;
+        }
+        // In the list before the old one closes: a page without a tab is the end of it all.
+        let old = std::mem::replace(self.tabs.last_mut().expect("a tab"), Tab::new(page));
+        self.cdp.post("Target.closeTarget", json!({ "targetId": old.page.target }), None);
+        self.drop_questions(|q| q.target == old.page.target);
+        self.go(url);
+        self.changed();
+    }
+
+    fn history(&self, target: &str, next: Next) {
+        let Some(t) = self.tabs.iter().find(|t| t.page.target == target) else { return };
+        let page = t.page.clone();
+        self.beside(async move {
+            let h = page.send("Page.getNavigationHistory", json!({}), Duration::from_secs(5)).await.ok()?;
+            let list = h["entries"].as_array()?.iter().map(|e| (e["id"].as_i64().unwrap_or(-1), e["url"].as_str().unwrap_or("").to_string())).collect();
+            Some(Ev::History(page.target.clone(), next, list, h["currentIndex"].as_u64()? as usize))
+        });
+    }
+
+    /// Closes the window on top; the one below is the page again.
+    fn close_top(&mut self) {
+        if self.tabs.len() < 2 {
+            return;
+        }
+        self.goes += 1;
+        let t = self.tabs.pop().expect("two tabs");
+        self.cdp.post("Target.closeTarget", json!({ "targetId": t.page.target }), None);
+        self.drop_questions(|q| q.target == t.page.target);
+        self.said_page = Value::Null;
+        self.changed();
+        self.say_question();
+    }
+
+    fn look_allowed(&self) {
+        let h = (self.hold.b.clone(), self.hold.slug.clone(), self.hold.ticket.clone(), self.hold.browser.clone());
+        let ev = self.ev.clone();
+        tokio::task::spawn_blocking(move || {
+            let (b, slug, ticket, browser) = h;
+            let ok = b.check_board_browser(&slug, &browser).is_ok() && b.lookup.ticket(&slug, &ticket).is_some();
+            let _ = ev.blocking_send(Ev::Allowed(ok));
+        });
+    }
+
+    // ---- Questions
+
+    fn ask(&mut self, target: &str, kind: &'static str, text: String, value: Option<String>, window: Option<Url>) {
+        self.asked += 1;
+        let q = Question { id: format!("q{}", self.asked), target: target.into(), kind, text, value, window, said: false };
+        // A question of the page stops everything in it, so it comes before a window it asked for.
+        if q.window.is_none() { self.questions.insert(0, q) } else { self.questions.push(q) }
+        self.turn.fetch_add(1, Ordering::SeqCst);
+        self.say_question();
+    }
+
+    /// The question that is open now: the first one of the page in front.
+    fn open_question(&self) -> Option<usize> {
+        let target = &self.top().page.target;
+        self.questions.iter().position(|q| q.target == *target)
+    }
+
+    fn say_question(&mut self) {
+        let Some(i) = self.open_question() else { return };
+        // One at a time: another one that was on the screen goes back in line.
+        let shown: Vec<String> = self.questions.iter_mut().enumerate().filter(|(k, q)| *k != i && q.said).map(|(_, q)| { q.said = false; q.id.clone() }).collect();
+        for id in shown {
+            self.say(&json!({ "t": "gone", "id": id }));
+        }
+        let q = &mut self.questions[i];
+        if q.said {
+            return;
+        }
+        q.said = true;
+        let mut v = json!({ "t": "question", "id": q.id, "kind": q.kind, "text": q.text });
+        if let Some(x) = &q.value {
+            v["value"] = json!(x);
+        }
+        self.say(&v);
+    }
+
+    /// Questions that ended without the user's answer.
+    fn drop_questions(&mut self, which: impl Fn(&Question) -> bool) {
+        let (gone, left): (Vec<Question>, Vec<Question>) = std::mem::take(&mut self.questions).into_iter().partition(|q| which(q));
+        self.questions = left;
+        for q in gone.iter().filter(|q| q.said) {
+            self.say(&json!({ "t": "gone", "id": q.id }));
+        }
+    }
+
+    fn answer(&mut self, m: &Value) {
+        let Some(i) = self.open_question().filter(|i| Some(self.questions[*i].id.as_str()) == m["id"].as_str()) else { return };
+        let q = self.questions.remove(i);
+        let ok = m["ok"] == json!(true);
+        match q.window {
+            None => {
+                let mut p = json!({ "accept": ok });
+                if let Some(t) = m["text"].as_str().filter(|_| q.kind == "prompt" && ok) {
+                    p["promptText"] = json!(cut(t, WORDS_MAX));
+                }
+                if let Some(t) = self.tab(&q.target) {
+                    t.page.post("Page.handleJavaScriptDialog", p);
+                }
+            }
+            Some(url) if ok => {
+                let (cdp, view) = (self.cdp.clone(), self.view);
+                self.beside(async move { Some(Ev::Opened(Page::open(&cdp, &view).await, url)) });
+            }
+            Some(_) => {}
+        }
+        self.say_question();
+        self.look_again();
+    }
+
+    /// A question is over: the page goes on, and may look different.
+    fn look_again(&mut self) {
+        self.read_soon();
+        let (now, held) = (Instant::now(), self.view.held);
+        if held { self.sharp.push((now + Duration::from_millis(150), true)) } else { self.looks.reset(now) }
+    }
+
+    // ---- What the window says
+
+    /// True when the user closed it.
+    fn message(&mut self, m: &Value) -> bool {
+        let on = m["on"] == json!(true);
+        let kind = m["t"].as_str().unwrap_or("");
+        if !matches!(kind, "seen" | "show" | "size" | "start") {
+            self.acted = Instant::now();
+        }
+        // What the user does now may be refused again: they hear it again.
+        if matches!(kind, "tap" | "key" | "go") {
+            self.said_notes.clear();
+        }
+        match kind {
+            "end" => return true,
+            "seen" => {
+                if m["n"].as_u64() == Some(self.n) {
+                    self.drawing = false;
+                    self.send_next();
+                }
+            }
+            "show" => {
+                if self.view.show != on {
+                    self.view.show = on;
+                    self.next = None;
+                    self.drawing = false;
+                    self.fresh_picture();
+                }
+            }
+            "hold" => {
+                let was = std::mem::replace(&mut self.view.held, on);
+                if on {
+                    // Always a sharp picture, also when asked again after the page changed.
+                    self.next = None;
+                    self.recast();
+                    self.sharp.push((Instant::now(), true));
+                    if !was {
+                        self.turn.fetch_add(1, Ordering::SeqCst);
+                    }
+                } else if was {
+                    self.parts = None;
+                    self.sharp.clear();
+                    self.fresh_picture();
+                }
+            }
+            "size" => {
+                let old = self.view;
+                self.view.resize(m);
+                if self.view != old {
+                    for t in &self.tabs {
+                        t.page.resize(&self.view);
+                    }
+                    self.fresh_picture();
+                    self.read_soon();
+                }
+            }
+            "go" => match m["url"].as_str().and_then(web_pages::typed_url) {
+                Some(u) => self.go(u),
+                None => self.say(&error("address", NOT_WEB)),
+            },
+            "reload" => {
+                self.goes += 1;
+                self.settle();
+                let t = self.tabs.last_mut().expect("a tab");
+                (t.asked, t.told) = (Some(Instant::now()), false);
+                let (page, never) = (t.page.clone(), t.fresh.then(|| Url::parse(&t.url).ok()).flatten());
+                match never {
+                    // Nothing ever opened in it: a reload would only load the blank page again.
+                    Some(u) => self.go(u),
+                    None => page.post("Page.reload", json!({})),
+                }
+            }
+            "back" => {
+                self.goes += 1;
+                self.settle();
+                let target = self.top().page.target.clone();
+                self.history(&target, Next::Back);
+            }
+            "answer" => self.answer(m),
+            _ => self.act(m),
+        }
+        false
+    }
+
+    fn act(&mut self, m: &Value) {
+        let Some(act) = Act::of(m) else { return };
+        if let Act::Find(list) = &act {
+            self.parts = Some(list.clone());
+        }
+        let pick = matches!(act, Act::Pick { .. });
+        // Only a page the user can see: not Chrome's own error page, and not one behind a question.
+        if !self.top().ok || self.open_question().is_some() || (self.view.held && !act.while_held()) {
+            if pick {
+                self.say(&json!({ "t": "part", "part": null, "rect": null }));
+            }
+            return;
+        }
+        self.job(act);
+    }
+
+    fn job(&self, act: Act) {
+        let job = Job { page: self.top().page.clone(), phone: self.view.phone, turn: self.turn.load(Ordering::SeqCst), act };
+        // Full: the page has been busy for hundreds of taps and keys; more of them help nobody.
+        let _ = self.jobs.try_send(job);
+    }
+
+    // ---- What Chrome says
+
+    /// True when the page itself is gone.
+    fn event(&mut self, (method, p, session): CdpEvent) -> bool {
+        let Some(session) = session else {
+            // A tab that ended by itself (Chrome closed it, or another program did).
+            if method == "Target.detachedFromTarget" {
+                let gone = p["sessionId"].as_str().unwrap_or("");
+                let Some(i) = self.tabs.iter().position(|t| t.page.session == gone) else { return false };
+                if i == 0 {
+                    return true;
+                }
+                while self.tabs.len() > i {
+                    self.close_top();
+                }
+            }
+            return false;
+        };
+        let Some(i) = self.tabs.iter().position(|t| t.page.owns(&session)) else { return false };
+        let page = self.tabs[i].page.clone();
+        let target = page.target.clone();
+        let front = i + 1 == self.tabs.len();
+        let of_main = |k: &str| p[k].as_str() == Some(&target);
+        match method.as_str() {
+            "Page.screencastFrame" => self.live_picture(&target, &session, &p),
+            "Target.attachedToTarget" => {
+                if let (Some(s), Some(f)) = (p["sessionId"].as_str(), p["targetInfo"]["targetId"].as_str()) {
+                    page.frame_in(f, s);
+                }
+            }
+            "Target.detachedFromTarget" => page.frame_out(p["sessionId"].as_str().unwrap_or("")),
+            "Page.frameNavigated" if p["frame"]["parentId"].is_null() && p["frame"]["id"].as_str() == Some(&target) => self.navigated(i, &p["frame"]),
+            "Page.navigatedWithinDocument" if of_main("frameId") => {
+                if let Some(u) = p["url"].as_str().and_then(web_pages::web_url) {
+                    self.tabs[i].url = shown_url(&u);
+                    self.history(&target, Next::Look);
+                    if front {
+                        self.say_page();
+                        self.read_soon();
+                    }
+                }
+            }
+            "Page.frameStartedLoading" if of_main("frameId") => {
+                let t = &mut self.tabs[i];
+                t.loading = true;
+                if t.asked.is_none() {
+                    (t.asked, t.told) = (Some(Instant::now()), false);
+                }
+                self.say_page();
+            }
+            "Page.frameStoppedLoading" if of_main("frameId") => {
+                let t = &mut self.tabs[i];
+                (t.loading, t.asked) = (false, None);
+                self.history(&target, Next::Look);
+                if front {
+                    self.say_page();
+                    self.read_soon();
+                    self.sharp_soon();
+                }
+            }
+            // A link or script on its way to another address, before it goes there.
+            "Page.frameScheduledNavigation" | "Page.frameRequestedNavigation" if of_main("frameId") && p["disposition"].as_str().is_none_or(|d| d == "currentTab") => {
+                let to = p["url"].as_str().unwrap_or("");
+                if Url::parse(to).is_ok_and(|u| !matches!(u.scheme(), "http" | "https" | "javascript")) {
+                    if goes_to_app(to) { self.note("This link opens an app on your computer, so nothing happened here.") } else { self.refuse() }
+                } else if let Some(u) = web_pages::web_url(to) {
+                    self.tabs[i].to = Some(u);
+                }
+            }
+            "Page.windowOpen" => self.window_asked(&target, &p),
+            "Page.javascriptDialogOpening" => {
+                let kind = match p["type"].as_str() {
+                    Some("alert") => "alert",
+                    Some("prompt") => "prompt",
+                    Some("beforeunload") => "leave",
+                    _ => "confirm",
+                };
+                let value = (kind == "prompt").then(|| cut(p["defaultPrompt"].as_str().unwrap_or(""), WORDS_MAX));
+                let text = if kind == "leave" { String::new() } else { cut(p["message"].as_str().unwrap_or(""), WORDS_MAX) };
+                self.ask(&target, kind, text, value, None);
+            }
+            "Page.javascriptDialogClosed" => {
+                self.drop_questions(|q| q.target == target && q.window.is_none());
+                self.say_question();
+                self.look_again();
+            }
+            "Page.fileChooserOpened" => self.note("This page can't pick a file here."),
+            "Page.downloadWillBegin" => {
+                if let Some(g) = p["guid"].as_str() {
+                    self.cdp.post("Browser.cancelDownload", json!({ "guid": g }), None);
+                }
+                self.note("Files can't be downloaded here.");
+            }
+            "DeviceAccess.deviceRequestPrompted" => {
+                self.cdp.post("DeviceAccess.cancelPrompt", json!({ "id": p["id"] }), Some(&session));
+                self.note("This page can't use a device here.");
+            }
+            "Fetch.authRequired" => {
+                let answer = json!({ "requestId": p["requestId"], "authChallengeResponse": { "response": "CancelAuth" } });
+                self.cdp.post("Fetch.continueWithAuth", answer, Some(&session));
+                self.note("This site asks for a password in a box this browser can't show.");
+            }
+            "Fetch.requestPaused" => self.answer_came(&p, &session, of_main("frameId")),
+            "Inspector.targetCrashed" if session == page.session => {
+                page.moved_on();
+                self.drop_questions(|q| q.target == target);
+                let t = &mut self.tabs[i];
+                (t.ok, t.loading, t.asked) = (false, false, None);
+                if front {
+                    self.say_page();
+                    self.say(&error("failed", "This page stopped working. Reload it to try again."));
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// A request for a page, on its way out (no status yet) or with its answer: held back until it is clear that Chrome shows it as one.
+    fn answer_came(&mut self, p: &Value, session: &str, main: bool) {
+        let id = &p["requestId"];
+        let header = |name: &str| {
+            p["responseHeaders"].as_array().into_iter().flatten().find(|h| h["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))).and_then(|h| h["value"].as_str()).unwrap_or("")
+        };
+        let status = p["responseStatusCode"].as_u64().unwrap_or(0);
+        let to = header("location");
+        let elsewhere = main && (300..400).contains(&status) && !to.is_empty() && {
+            let base = p["request"]["url"].as_str().and_then(|u| Url::parse(u).ok());
+            // Chrome reads it from the page's address too; one it can't read goes nowhere.
+            base.and_then(|b| b.join(to).ok()).is_some_and(|u| !matches!(u.scheme(), "http" | "https"))
+        };
+        let file = header("content-disposition").trim_start().to_ascii_lowercase().starts_with("attachment");
+        if elsewhere || file {
+            // "Aborted" leaves the page that was there.
+            self.cdp.post("Fetch.failRequest", json!({ "requestId": id, "errorReason": "Aborted" }), Some(session));
+            if elsewhere { self.refuse() } else { self.note("Files can't be downloaded here.") }
+        } else {
+            self.cdp.post("Fetch.continueRequest", json!({ "requestId": id }), Some(session));
+        }
+    }
+
+    fn navigated(&mut self, i: usize, f: &Value) {
+        let front = i + 1 == self.tabs.len();
+        let t = &mut self.tabs[i];
+        let target = t.page.target.clone();
+        t.page.moved_on();
+        let missed = f["unreachableUrl"].as_str().filter(|u| !u.is_empty());
+        let raw = format!("{}{}", f["url"].as_str().unwrap_or(""), f["urlFragment"].as_str().unwrap_or(""));
+        let blank = t.fresh && raw == "about:blank";
+        if blank {
+            return;
+        }
+        let was = std::mem::replace(&mut t.fresh, false);
+        (t.asked, t.to) = (None, None);
+        t.title.clear();
+        match (missed, web_pages::web_url(&raw)) {
+            (Some(u), _) => {
+                t.ok = false;
+                if let Ok(u) = Url::parse(u) {
+                    t.url = shown_url(&u);
+                }
+                self.failed(&target);
+            }
+            (None, Some(u)) => {
+                t.ok = true;
+                t.told = false;
+                t.url = shown_url(&u);
+            }
+            // A page Chrome made itself, or one from inside another page: nothing of it is shown or can be touched.
+            (None, None) => {
+                t.ok = false;
+                t.fresh = was;
+                self.refuse();
+                self.history(&target, Next::Leave);
+            }
+        }
+        self.history(&target, Next::Look);
+        self.drop_questions(|q| q.target == target && q.window.is_none());
+        if front {
+            self.changed();
+            self.sharp_soon();
+        }
+    }
+
+    /// A page didn't load: said once.
+    fn failed(&mut self, target: &str) {
+        let front = self.is_top(target);
+        let Some(t) = self.tab(target) else { return };
+        t.loading = false;
+        if std::mem::replace(&mut t.told, true) || !front {
+            return;
+        }
+        let going = t.going();
+        self.say_page();
+        let mut e = match going.as_ref().filter(|u| web_pages::is_local(u)) {
+            Some(u) => {
+                let at = u.port().map_or(String::new(), |p| format!(":{p}"));
+                error("silent", &format!("Nothing answers at {}{at} on this Mac. The page's server may not be running.", cut(u.host_str().unwrap_or(""), 100)))
+            }
+            None => error("failed", "This page didn't load. Check the address, or try again."),
+        };
+        // The page it is about: the one that is there can still be another.
+        if let Some(u) = going {
+            (e["url"], e["share"]) = (json!(shown_url(&u)), json!(shared_url(u.as_str())));
+        }
+        self.say(&e);
+    }
+
+    fn window_asked(&mut self, target: &str, p: &Value) {
+        let raw = p["url"].as_str().unwrap_or("");
+        let Some(url) = web_pages::web_url(raw) else {
+            if raw.is_empty() || raw == "about:blank" {
+                self.note("This page tried to open an empty window.");
+            } else if goes_to_app(raw) {
+                self.note("This link opens an app on your computer, so nothing happened here.");
+            } else {
+                self.refuse();
+            }
+            return;
+        };
+        if p["userGesture"] != json!(true) {
+            // Chrome blocks these in every window.
+            self.note("This page tried to open a window by itself.");
+        } else if self.tabs.len() >= TABS_MAX || self.questions.len() >= QUESTIONS_MAX {
+            self.note("This page opened too many windows. Go back first.");
+        } else {
+            self.ask(target, "window", shown_url(&url), None, Some(url));
+        }
+    }
+
+    // ---- What the calls beside found
+
+    fn found(&mut self, e: Ev) -> Option<Value> {
+        match e {
+            Ev::Allowed(ok) => {
+                if !ok {
+                    return Some(closed("browser", NO_BROWSER));
+                }
+            }
+            Ev::Acted(target, did) => {
+                if self.is_top(&target) {
+                    self.read_soon();
+                    self.tapped |= did == Did::Tap;
+                    if self.casting.is_some() {
+                        self.check = Some(Instant::now() + CAST_LIMIT);
+                    }
+                    if did == Did::Scroll && self.view.held {
+                        let now = Instant::now();
+                        self.sharp.retain(|(_, always)| *always);
+                        self.sharp.extend([150, 700].map(|ms| (now + Duration::from_millis(ms), false)));
+                    }
+                }
+            }
+            Ev::Picked(target, v) => {
+                let v = if self.is_top(&target) { v } else { Value::Null };
+                self.say(&json!({ "t": "part", "part": part(&v["part"]), "rect": rect(&v["rect"]) }));
+                if self.view.held {
+                    // The page may have moved under the still picture since it was taken.
+                    self.sharp.push((Instant::now(), false));
+                }
+            }
+            Ev::Found(target, v) => {
+                if self.is_top(&target) {
+                    self.say(&parts(&v));
+                }
+            }
+            Ev::Read(target, r) => {
+                self.reading = false;
+                if self.is_top(&target)
+                    && let Some((first, last)) = r
+                {
+                    let title = cut(first["title"].as_str().unwrap_or(""), TITLE_MAX);
+                    if let (Some(w), Some(h)) = (first["w"].as_f64(), first["h"].as_f64()) {
+                        *self.top().page.shown.lock() = (w, h);
+                    }
+                    self.tabs.last_mut().expect("a tab").title = title;
+                    self.say_page();
+                    if std::mem::take(&mut self.tapped) && last["field"].is_object() {
+                        self.said_field = Value::Null;
+                    }
+                    self.say_field(last["field"].clone());
+                }
+            }
+            Ev::Shot { target, sharp, jpeg } => self.shot(&target, sharp, jpeg),
+            Ev::Missed(target) => self.failed(&target),
+            Ev::Looked(go, url, answers) => self.looked(go, url, answers),
+            Ev::Stuck(go, url) => self.stuck(go, url),
+            Ev::Fresh(go, Ok(page), url) => self.fresh(go, page, url),
+            // The one that is there goes on trying, and its silence is told.
+            Ev::Fresh(_, Err(_), _) => {}
+            Ev::Opened(Ok(page), url) => {
+                self.tabs.push(Tab::new(page));
+                self.said_page = Value::Null;
+                self.go(url);
+                self.changed();
+            }
+            Ev::Opened(Err(_), _) => self.note("That window couldn't be opened."),
+            Ev::History(target, next, list, at) => self.went(&target, next, &list, at),
+        }
+        None
+    }
+
+    fn went(&mut self, target: &str, next: Next, list: &[(i64, String)], at: usize) {
+        let web = |e: &&(i64, String)| web_pages::web_url(&e.1).is_some();
+        let before = list.iter().take(at).rev().find(web).map(|e| e.0);
+        let many = self.tabs.len() > 1;
+        let front = self.is_top(target);
+        let Some(t) = self.tab(target) else { return };
+        let to = match next {
+            Next::Look => {
+                t.back = before.is_some();
+                if front {
+                    self.say_page();
+                }
+                return;
+            }
+            Next::Back if before.is_none() => {
+                if many && front {
+                    self.close_top();
+                }
+                return;
+            }
+            Next::Back => before,
+            // It went there again at once: leave it, or this would never end.
+            Next::Leave if t.left.replace(Instant::now()).is_some_and(|l| l.elapsed() < Duration::from_secs(5)) => None,
+            Next::Leave => before.or_else(|| list.iter().skip(at + 1).find(web).map(|e| e.0)),
+        };
+        match to {
+            Some(id) => {
+                (t.asked, t.told) = (Some(Instant::now()), false);
+                t.page.post("Page.navigateToHistoryEntry", json!({ "entryId": id }));
+            }
+            // Nothing to go back to: an empty tab stays, and the address field works.
+            None => t.page.post("Page.stopLoading", json!({})),
+        }
+    }
+
+    // ---- Timers
+
+    fn due(&self) -> Instant {
+        let mut at = Instant::now() + Duration::from_secs(60);
+        if !self.reading {
+            at = self.reads.iter().fold(at, |a, r| a.min(*r));
+        }
+        for t in [self.waiting.map(|t| t + CAST_LIMIT), self.check].into_iter().flatten() {
+            at = at.min(t);
+        }
+        if !self.shooting && self.can_show() {
+            if self.view.held {
+                at = self.sharp.iter().fold(at, |a, s| a.min(s.0));
+            } else if let Some(d) = self.looks.due() {
+                at = at.min(d);
+            }
+        }
+        at
+    }
+
+    fn timers(&mut self) {
+        let now = Instant::now();
+        if !self.reading && self.reads.iter().any(|r| *r <= now) {
+            self.reads.retain(|r| *r > now);
+            self.read();
+        }
+        if self.waiting.is_some_and(|t| t + CAST_LIMIT <= now) {
+            self.cast_again();
+        }
+        if self.check.is_some_and(|t| t <= now) {
+            self.check = None;
+            self.looks.look(now);
+        }
+        if !self.shooting && self.can_show() {
+            if self.view.held && self.sharp.iter().any(|s| s.0 <= now) {
+                // One picture serves everything that is due.
+                if self.sharp.iter().any(|s| s.0 <= now && s.1) {
+                    self.last_sharp = 0;
+                }
+                self.sharp.retain(|s| s.0 > now);
+                self.shoot(true);
+            } else if !self.view.held && self.looks.due().is_some_and(|d| d <= now) {
+                self.looks.taking();
+                self.shoot(false);
+            }
+        }
+    }
+
+    fn each_second(&mut self) {
+        // What a page does by itself: a title, a field that got the cursor.
+        if self.link.is_some() && self.view.show && self.reads.is_empty() {
+            self.reads.push(Instant::now());
+        }
+        let late: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| {
+                let limit = if t.going().is_some_and(|u| web_pages::is_local(&u)) { SILENT } else { SLOW };
+                !t.told && t.asked.is_some_and(|a| a.elapsed() > limit)
+            })
+            .map(|t| t.page.target.clone())
+            .collect();
+        for t in late {
+            if self.open_question().is_none() {
+                self.failed(&t);
+            }
+        }
+    }
+
+    // ---- The field with the cursor
+
+    fn read_soon(&mut self) {
+        let now = Instant::now();
+        self.reads = vec![now + Duration::from_millis(40), now + Duration::from_millis(300)];
+    }
+
+    fn read(&mut self) {
+        if !self.top().ok || self.link.is_none() || self.open_question().is_some() {
+            return;
+        }
+        self.reading = true;
+        let page = self.top().page.clone();
+        self.beside(async move {
+            let r = page.deep("field", &[]).await.ok();
+            Some(Ev::Read(page.target.clone(), r))
+        });
+    }
+
+    // ---- Pictures
+
+    /// Somebody looks, at a page that may be seen.
+    fn can_show(&self) -> bool {
+        self.link.is_some() && self.view.show && self.top().ok
+    }
+
+    /// Live pictures from the page in front, and from nowhere else; none while held or hidden.
+    fn recast(&mut self) {
+        let want = (self.can_show() && !self.view.held).then(|| self.top().page.target.clone());
+        if self.casting == want {
+            return;
+        }
+        self.stop_cast();
+        if let Some(t) = &want {
+            if let Some(t) = self.tab(t) {
+                t.page.post("Page.startScreencast", json!({ "format": "jpeg", "quality": LIVE_QUALITY, "everyNthFrame": 1 }));
+            }
+            self.casting = want;
+            self.waiting = Some(Instant::now());
+        }
+    }
+
+    fn stop_cast(&mut self) {
+        (self.waiting, self.check) = (None, None);
+        if let Some(t) = self.casting.take()
+            && let Some(t) = self.tab(&t)
+        {
+            t.page.post("Page.stopScreencast", json!({}));
+        }
+    }
+
+    fn cast_again(&mut self) {
+        self.stop_cast();
+        self.recast();
+    }
+
+    /// What the window shows is out of date: another page, size or window.
+    fn fresh_picture(&mut self) {
+        self.stop_cast();
+        self.next = None;
+        self.recast();
+        let now = Instant::now();
+        self.looks.reset(now);
+        if self.view.held {
+            self.sharp.push((now + Duration::from_millis(150), true));
+        }
+    }
+
+    /// The page changed while held.
+    fn sharp_soon(&mut self) {
+        if self.view.held {
+            self.sharp.push((Instant::now() + Duration::from_millis(150), false));
+        }
+    }
+
+    fn live_picture(&mut self, target: &str, session: &str, p: &Value) {
+        // Answered at once, so Chrome goes on: the window gets the newest one whenever it is ready for it.
+        self.cdp.post("Page.screencastFrameAck", json!({ "sessionId": p["sessionId"] }), Some(session));
+        if self.casting.as_deref() != Some(target) || !self.can_show() {
+            return;
+        }
+        (self.waiting, self.check) = (None, None);
+        let data = p["data"].as_str().unwrap_or("");
+        let looks = self.looks.frame(hash(data.as_bytes()), Instant::now(), self.acted);
+        if looks == Frame::Show
+            && let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data)
+        {
+            self.next = Some(Pic { jpeg: jpeg.into(), sharp: false });
+            self.send_next();
+        }
+    }
+
+    fn shoot(&mut self, sharp: bool) {
+        // The page stands still behind its question: its last picture is right.
+        if self.questions.iter().any(|q| q.window.is_none() && q.target == self.top().page.target) {
+            return;
+        }
+        self.shooting = true;
+        let page = self.top().page.clone();
+        self.beside(async move {
+            let r: Result<Value, CdpError> = page.sharp_picture(CLEAR_QUALITY, SHOT_LIMIT).await;
+            let data = r.ok().and_then(|v| v["data"].as_str().map(str::to_string));
+            // A few hundred KB: decoded away from the threads that answer requests.
+            let jpeg = match data {
+                Some(d) => tokio::task::spawn_blocking(move || base64::engine::general_purpose::STANDARD.decode(d).ok().map(Bytes::from)).await.ok().flatten(),
+                None => None,
+            };
+            Some(Ev::Shot { target: page.target.clone(), sharp, jpeg })
+        });
+    }
+
+    fn shot(&mut self, target: &str, sharp: bool, jpeg: Option<Bytes>) {
+        self.shooting = false;
+        let now = Instant::now();
+        if !self.can_show() || !self.is_top(target) || sharp != self.view.held {
+            // Asked again if it is still wanted: by then the page is the right one.
+            if self.can_show() && !self.view.held {
+                self.looks.missed(now);
+            }
+            return;
+        }
+        let Some(jpeg) = jpeg else {
+            if sharp { self.sharp.push((now + Duration::from_secs(1), true)) } else { self.looks.missed(now) }
+            return;
+        };
+        if sharp {
+            let h = hash(&jpeg);
+            if h != self.last_sharp {
+                self.last_sharp = h;
+                self.next = Some(Pic { jpeg, sharp });
+                self.send_next();
+            }
+            // The marks move with the page.
+            if let Some(list) = self.parts.clone() {
+                self.job(Act::Find(list));
+            }
+        } else if self.looks.taken(now) {
+            let h = hash(&jpeg);
+            if std::mem::replace(&mut self.last_clear, h) == h && !self.looks.moved() {
+                return;
+            }
+            if !self.looks.moved() {
+                // It changed, and no live picture said so.
+                self.cast_again();
+            }
+            self.next = Some(Pic { jpeg, sharp });
+            self.send_next();
+        }
+    }
+
+    /// The newest picture, once the window has drawn the last one.
+    fn send_next(&mut self) {
+        if self.drawing {
+            return;
+        }
+        let Some(p) = self.next.take() else { return };
+        self.n += 1;
+        let (w, h) = picture::size(&p.jpeg).unwrap_or((self.view.w, self.view.h));
+        let head = json!({ "t": "picture", "n": self.n, "w": w, "h": h, "sharp": p.sharp }).to_string();
+        self.drawing = true;
+        if self.link.as_ref().is_some_and(|l| l.tx.try_send(Out::Picture(head, p.jpeg)).is_err()) {
+            self.link = None;
+        }
+    }
+}
+
+/// The next message of the window; None once when it is gone, then never.
+async fn hear(link: &mut Option<Link>) -> Option<Value> {
+    match link {
+        Some(l) => l.rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// An address as the window shows it: no name and password, cut.
+fn shown_url(u: &Url) -> String {
+    let mut u = u.clone();
+    let _ = u.set_username("");
+    let _ = u.set_password(None);
+    cut(u.as_str(), URL_MAX)
+}
+
+/// An address for the comments and the chat: without anything that may be secret.
+fn shared_url(u: &str) -> String {
+    last_pages::share_url(u).map(|u| cut(&u, URL_MAX)).unwrap_or_default()
+}
+
+/// A link that starts another program (mail, a phone call, an app's own kind), not one of the browser's own pages.
+fn goes_to_app(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| !matches!(u.scheme(), "http" | "https" | "file" | "filesystem" | "data" | "blob" | "about" | "javascript" | "view-source" | "ftp" | "ws" | "wss") && !u.scheme().starts_with("chrome") && !u.scheme().starts_with("devtools"))
+}
+
+/// The page's answers are its own words: only the known fields go on, cut to the lengths a mockup's comments have.
+fn part(v: &Value) -> Value {
+    if !v.is_object() {
+        return Value::Null;
+    }
+    let s = |k: &str, max: usize| cut(v[k].as_str().unwrap_or(""), max);
+    json!({ "kind": s("kind", 40), "words": s("words", 120), "near": s("near", 120), "selector": selector(&v["selector"]), "key": s("key", 200) })
+}
+
+/// One that is too long would name something else when cut: it is left out.
+fn selector(v: &Value) -> &str {
+    v.as_str().filter(|s| s.chars().count() <= 300).unwrap_or("")
+}
+
+fn rect(v: &Value) -> Value {
+    let n = |k: &str| v[k].as_f64().filter(|x| x.is_finite());
+    match (n("x"), n("y"), n("w"), n("h")) {
+        (Some(x), Some(y), Some(w), Some(h)) => json!({ "x": x, "y": y, "w": w, "h": h }),
+        _ => Value::Null,
+    }
+}
+
+fn parts(v: &Value) -> Value {
+    let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let id = |x: &Value| cut(x.as_str().unwrap_or(""), 20);
+    let found: Vec<Value> = list("found").iter().filter(|f| rect(&f["rect"]).is_object()).map(|f| json!({ "id": id(&f["id"]), "rect": rect(&f["rect"]) })).collect();
+    let missing: Vec<String> = list("missing").iter().map(id).collect();
+    let moved: Vec<Value> = list("moved").iter().map(|m| json!({ "id": id(&m["id"]), "selector": selector(&m["selector"]) })).collect();
+    json!({ "t": "parts", "found": found, "missing": missing, "moved": moved })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_page_says_is_cut_and_shaped() {
+        let p = part(&json!({ "kind": "button", "words": "x".repeat(500), "extra": "<script>", "selector": 5 }));
+        assert_eq!(p["words"].as_str().unwrap().len(), 120);
+        assert_eq!(p["selector"], json!(""));
+        assert!(p.get("extra").is_none());
+        assert_eq!(part(&Value::Null), Value::Null);
+        assert_eq!(rect(&json!({ "x": 0.1, "y": 0, "w": "1", "h": 1 })), Value::Null);
+        let v = parts(&json!({ "found": [{ "id": "m_a", "rect": null }], "missing": ["m_b"] }));
+        assert_eq!(v, json!({ "t": "parts", "found": [], "missing": ["m_b"], "moved": [] }));
+    }
+
+    #[test]
+    fn links_to_apps_and_to_pages_that_are_refused() {
+        for u in ["mailto:a@example.com", "tel:123", "slack://open", "x-apple.systempreferences:"] {
+            assert!(goes_to_app(u), "{u}");
+        }
+        for u in ["file:///etc/passwd", "chrome://settings", "chrome-extension://x/y", "data:text/html,x", "https://example.com"] {
+            assert!(!goes_to_app(u), "{u}");
+        }
+        assert_eq!(shown_url(&Url::parse("https://me:pw@example.com/a").unwrap()), "https://example.com/a");
+    }
+}

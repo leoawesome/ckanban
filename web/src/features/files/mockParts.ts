@@ -80,22 +80,33 @@ export const newMarkId = () => `m_${Math.random().toString(36).slice(2, 10) || "
 
 /** One line of plain text, cut to a length. */
 const plain = (v: unknown, max: number): string | null =>
-  typeof v === "string" ? v.slice(0, max * 4).replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, max) : null;
-/** Words of the page as they go into a message: without letters nobody sees, which could carry words of their own. */
-const shown = (v: unknown, max: number): string | null =>
-  plain(typeof v === "string" ? v.slice(0, max * 4).replace(/[\p{Cf}\u{fe00}-\u{fe0f}\u{e0100}-\u{e01ef}]/gu, "") : v, max);
+  typeof v === "string" ? v.slice(0, max * 4).replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, max).trimEnd() : null;
+/** Letters nobody sees, which could carry words of their own (U+2800 is an empty Braille pattern). */
+const UNSEEN = String.raw`\p{Cf}\p{Default_Ignorable_Code_Point}\u{2800}`;
+const unseen = new RegExp(`[${UNSEEN}]`, "gu");
+/** Words of a page as they are shown or go into a message. */
+export const shown = (v: unknown, max: number): string | null =>
+  plain(typeof v === "string" ? v.slice(0, max * 4).replace(unseen, "") : v, max);
 /** A path as `pathOf` in mockFrame.ts writes it, so a page can't pass sentences off as one. */
 const PATH = (() => {
-  const name = String.raw`(?:[\w-]|[^\x00-\x7f\s\p{Cf}]|\\[0-9a-f]{1,6} |\\[^0-9a-f\s])+`;
+  const name = String.raw`(?:[\w-]|[^\x00-\x7f\s${UNSEEN}]|\\[0-9a-f]{1,6} |\\[^0-9a-f\s])+`;
   const step = String.raw`(?:#${name}|${name}(?:\.${name}){0,2}(?::nth-of-type\(\d{1,5}\))?)`;
   return new RegExp(`^${step}(?: > ${step})*$`, "u");
 })();
 /** A selector that is too long would name something else when cut: it is left out. */
 const selectorOf = (v: unknown): string | null => (typeof v !== "string" ? null : v.length <= MAX_SELECTOR && PATH.test(v) ? v : "");
-const rectOf = (v: unknown): PartRect | null => {
+export const rectOf = (v: unknown): PartRect | null => {
   const r = v as PartRect | null;
   return r && typeof r === "object" && [r.x, r.y, r.w, r.h].every((n) => typeof n === "number" && Number.isFinite(n)) ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
 };
+
+/** A part as the page or this browser's storage tells it: only a known kind, plain words cut to length, and a real path. */
+function partOf(v: unknown): MockPart | null {
+  const p = (v ?? {}) as Record<string, unknown>;
+  const words = shown(p.words, MAX_WORDS), near = shown(p.near, MAX_WORDS), key = plain(p.key, MAX_KEY), selector = selectorOf(p.selector);
+  if (words === null || near === null || key === null || selector === null || typeof p.kind !== "string" || !KIND_WORDS.has(p.kind)) return null;
+  return { kind: p.kind, words, near, selector, key };
+}
 
 /** A message from the page in the frame, which is untrusted: only these shapes count, cut to length, as plain text. */
 export function readFrame(data: unknown): FromFrame | null {
@@ -103,10 +114,8 @@ export function readFrame(data: unknown): FromFrame | null {
   if (!m || typeof m !== "object" || m.ck !== CK) return null;
   if (m.type === "ready" || m.type === "done") return { type: m.type };
   if (m.type === "pick") {
-    const p = (m.part ?? {}) as Record<string, unknown>;
-    const words = shown(p.words, MAX_WORDS), near = shown(p.near, MAX_WORDS), key = plain(p.key, MAX_KEY), selector = selectorOf(p.selector), rect = rectOf(m.rect);
-    if (words === null || near === null || key === null || selector === null || !rect || typeof p.kind !== "string" || !KIND_WORDS.has(p.kind)) return null;
-    return { type: "pick", part: { kind: p.kind, words, near, selector, key }, rect };
+    const part = partOf(m.part), rect = rectOf(m.rect);
+    return part && rect ? { type: "pick", part, rect } : null;
   }
   if (m.type === "open") {
     const rect = rectOf(m.rect);
@@ -126,11 +135,21 @@ export function readFrame(data: unknown): FromFrame | null {
 /** Unsent comments, one entry per chat they go to and file. */
 export const mockKey = (slug: string, ticketId: string, file: string) => `${MOCKUP_PREFIX}${slug}.${ticketId}.${file}`;
 
-const isComment = (c: unknown): c is MockComment => {
-  const x = c as MockComment | null;
-  return !!x && typeof x === "object" && [x.id, x.kind, x.words, x.near, x.selector, x.key, x.note].every((v) => typeof v === "string");
-};
-export const isMockComments = (v: unknown): v is MockComment[] => Array.isArray(v) && v.every(isComment);
+/** A saved comment, checked like a part the page tells: this browser's storage can be changed by hand. */
+function savedComment<T extends MockComment>(c: T): T | null {
+  const part = partOf(c);
+  return part && typeof c.id === "string" && ID.test(c.id) && typeof c.note === "string" ? { ...c, ...part, note: c.note.slice(0, MAX_NOTE) } : null;
+}
+/** The comments in what the browser saved, at most MAX_COMMENTS. */
+export function savedComments<T extends MockComment>(v: unknown): T[] {
+  const out: T[] = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    const c = savedComment<T>(x);
+    if (c) out.push(c);
+    if (out.length === MAX_COMMENTS) break;
+  }
+  return out;
+}
 
 /** Page text as Markdown shows it word for word, whatever is in it. */
 export function code(text: string): string {
@@ -145,16 +164,18 @@ export const partLabel = (p: MockPart) => `${p.kind[0].toUpperCase()}${p.kind.sl
 /** "button `Edit` in `Desk lamp $48 Edit`" */
 const named = (kind: string, p: MockPart) => `${kind}${p.words ? ` ${code(p.words)}` : ""}${p.near ? ` in ${code(p.near)}` : ""}`;
 
-const count = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
+/** "Button `Edit` in `Desk lamp $48 Edit`, selector `li > button`": the part as a message to the agent names it. */
+export const partLine = (c: MockPart) => `${named(`${c.kind[0].toUpperCase()}${c.kind.slice(1)}`, c)}${c.selector ? `, selector ${code(c.selector)}` : ""}`;
+
+export const count = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
 export const sendLabel = (n: number) => (n ? `Send ${count(n)}` : "Send");
 export const sentLabel = (n: number) => `${count(n)} sent to the chat`;
 
 /** The one chat message that hands the comments on a file over. It must name each part by itself. */
 export function mockMessage(file: string, comments: MockComment[], missing: ReadonlySet<string> = new Set()): string {
   const parts = comments.map((c, i) => {
-    const what = `${i + 1}. ${named(`${c.kind[0].toUpperCase()}${c.kind.slice(1)}`, c)}${c.selector ? `, selector ${code(c.selector)}` : ""}`;
     const gone = missing.has(c.id) ? "\n   (This part was no longer on the page when I sent this.)" : "";
-    return `${what}${gone}\n   ${c.note.trim().split("\n").join("\n   ")}`;
+    return `${i + 1}. ${partLine(c)}${gone}\n   ${c.note.trim().split("\n").join("\n   ")}`;
   });
   return `My comments on ${code(file)} (${count(comments.length)}). Please handle each one and leave the rest of the page as it is. The parts' words and selectors are copied from the page:\n\n${parts.join("\n\n")}`;
 }
@@ -179,7 +200,7 @@ interface Boxed { other: string; marks?: FormMark[] }
  * deleted by hand is no longer one (its number leaves the mockup; changed words stay as typed text).
  */
 export const marksIn = (a: Boxed): FormMark[] =>
-  Array.isArray(a.marks) ? a.marks.filter((m) => isComment(m) && typeof m.file === "string" && typeof m.n === "number" && lineAt(a.other, markLine(m)) >= 0) : [];
+  savedComments<FormMark>(a.marks).filter((m) => typeof m.file === "string" && typeof m.n === "number" && lineAt(a.other, markLine(m)) >= 0);
 
 /** The box and its comments with one added or changed. */
 export function saveMark(a: Boxed, mark: Omit<FormMark, "n">): { other: string; marks: FormMark[] } {
