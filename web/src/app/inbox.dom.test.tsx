@@ -142,3 +142,92 @@ test("a ticket with an urgent alert is one row and one count, and still shows wh
     globalThis.fetch = original;
   }
 });
+
+/** The page with one ticket and one alert about no ticket, whose two loads fail while `down` says so. */
+async function withFailing(down: { inbox: boolean; alerts: boolean }, check: (p: {
+  text: () => string; lines: () => string[]; retry: () => HTMLButtonElement; label: () => string | null; asked: { inbox: number; alerts: number };
+}) => Promise<void>) {
+  const original = globalThis.fetch;
+  const at = new Date().toISOString();
+  const asked = { inbox: 0, alerts: 0 };
+  // An error the board itself sends: without one, the page would say that the whole board is away.
+  const no = () => Response.json({ error: "broken" }, { status: 500 });
+  globalThis.fetch = (async (url: string) => {
+    const { pathname: path, search } = new URL(url, location.href);
+    if (path === "/api/inbox") {
+      asked.inbox++;
+      return down.inbox ? no() : Response.json([{ profile: "west", profileName: "West", id: "t_two", title: "Quotation", attention: { kind: "reply", label: "New reply", since: at } }]);
+    }
+    if (path === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/demo" }]);
+    if (path.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+    if (path.endsWith("/alerts") && !search) {
+      asked.alerts++;
+      return down.alerts ? no() : Response.json({ waiting: [{ id: "a2", board: null, ticketId: null, tickets: 0, oneLine: "Browser logged out", at, reminders: 0 }], handled: [], open: 1 });
+    }
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const tab = () => [...document.querySelectorAll<HTMLButtonElement>(".phone-nav .pn-item")].find((b) => b.textContent!.includes("Inbox"));
+  const page = () => document.querySelector(".phone-inbox");
+  try {
+    root.render(createElement(App));
+    await wait(tab);
+    tab()!.click();
+    await wait(page);
+    await check({
+      text: () => page()?.textContent ?? "",
+      lines: () => [...page()!.querySelectorAll(".inbox-notice, .form-error")].map((e) => e.textContent!),
+      retry: () => page()!.querySelector<HTMLButtonElement>(".inbox-notice button")!,
+      label: () => tab()!.getAttribute("aria-label"),
+      asked,
+    });
+  } finally {
+    root.unmount();
+    globalThis.fetch = original;
+  }
+}
+
+test("Retry after both loads failed brings back the tickets and the urgent alerts, with one error line", async () => {
+  const down = { inbox: true, alerts: true };
+  await withFailing(down, async ({ text, lines, retry, label, asked }) => {
+    await wait(() => asked.alerts && lines().length);
+    expect(lines()).toEqual(["Couldn’t load tickets or urgent alerts.Retry"]);
+    down.inbox = down.alerts = false;
+    retry().click();
+    await wait(() => text().includes("Quotation"));
+    await wait(() => text().includes("Browser logged out"), 2000);
+    expect(label()).toBe("Inbox, 2 waiting, 1 urgent");
+    expect(lines()).toEqual([]);
+  });
+});
+
+test("when only the urgent alerts fail, the Inbox says so with Retry, and doesn't ask for the tickets again", async () => {
+  const down = { inbox: false, alerts: true };
+  await withFailing(down, async ({ text, lines, retry, label, asked }) => {
+    await wait(() => text().includes("Quotation") && lines().length);
+    expect(lines()).toEqual(["Couldn’t load urgent alerts.Retry"]);
+    const tickets = asked.inbox;
+    down.alerts = false;
+    retry().click();
+    retry().click();
+    await wait(() => text().includes("Browser logged out"), 2000);
+    expect(label()).toBe("Inbox, 2 waiting, 1 urgent");
+    expect(lines()).toEqual([]);
+    expect(asked).toEqual({ inbox: tickets, alerts: 2 });
+  });
+});
+
+test("urgent alerts that failed to load try again by themselves", async () => {
+  const down = { inbox: false, alerts: true };
+  await withFailing(down, async ({ text, lines, asked }) => {
+    await wait(() => lines().length);
+    down.alerts = false;
+    await wait(() => text().includes("Browser logged out"), 6000);
+    expect(lines()).toEqual([]);
+    // One try of its own; coming back to the page asks again (not within 3 seconds).
+    expect(asked.alerts).toBe(2);
+    await Bun.sleep(3000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait(() => asked.alerts === 3, 6000);
+  });
+}, 20_000);

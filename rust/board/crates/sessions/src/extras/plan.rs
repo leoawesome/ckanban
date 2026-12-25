@@ -1008,7 +1008,8 @@ impl Extras {
         *self.plan.pinned.write() = Some(Arc::new(pinned));
     }
 
-    /// `GET /api/plan`: the plan's windows now (from the usage answer), the dollar → % rates, and how many tickets work.
+    /// `GET /api/plan`: the plan's windows now (from the usage answer), the dollar → % rates, how many tickets work, and
+    /// until when Claude tickets wait for a limit (over every account, as the tickets themselves say it). Blocking, short.
     pub fn plan_totals(&self, answer: &Value, now: f64) -> Value {
         let h = self.plan.history();
         let windows = answer.get("windows").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -1026,6 +1027,8 @@ impl Extras {
         }
         let working = self.core.services.runs.running_tickets().len();
         let mut out = json!({ "plans": { PROVIDER: m }, "working": working, "fetchedAt": answer.get("fetchedAt").cloned().unwrap_or(Value::Null) });
+        out["fullUntil"] = json!(ckanban_core::claude_accounts::full_until(self.root(), now).map(ckanban_core::time::iso));
+        out["credit"] = json!(ckanban_core::claude_accounts::pool().is_none_or(|p| p.credit()));
         if let Some(e) = answer.get("error") {
             out["error"] = e.clone();
         }

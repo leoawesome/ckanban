@@ -282,7 +282,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | GET | `/api/cron/preview` | query `expr` | 200 `{valid, error, summary, next: ISO[3]}`; invalid gives `valid:false` with `error` | |
 | POST | `/api/bug-report/draft` | `{profile?, ticketId?}` | 200 `draftReport()` (bugreport.ts) | `BugReportError` status |
 | POST | `/api/bug-report` | `{title, description, include?: string[], source?: "ui"\|"ai"\|"cli", profile?, ticketId?}` | 201 when an issue URL came back, else 200; `submitReport()` result | `BugReportError` status |
-| GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, ask?, snoozedUntil?}` over every board. `ask`: what the last reply asks (its last bold question, else its last bold sentence, at most 200 letters), only while `attention` is a new reply or a question asked in words, and left out when the reply has none. Work to check (kind `review`): `Try this: ` and the ticket's `tryIt` text (at most 200 letters of it), the card's "No way to try this given…" when that text is empty, nothing without a `tryIt`. Label `Blocked`: why, the ticket's `error`, else the start of its last reply. Label `Run failed`: the first line of the ticket's `error`, a raw technical one as a plain sentence; nothing without an error, for a main ticket's failed task, or while the ticket has a `recovery` | |
+| GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, ask?, snoozedUntil?}` over every board. `ask`: what the last reply asks (its last bold question, else its last bold sentence, at most 200 letters), only while `attention` is a new reply or a question asked in words, and left out when the reply has none. An open question form: its first question (at most 200 letters). A waiting Send card (or one that failed or is unsure): `To <to> on <where>: ` and the message's start (at most 200 letters in all), the first waiting one. Neither while `attention.step` says that a task is the reason. Work to check (kind `review`): `Try this: ` and the ticket's `tryIt` text (at most 200 letters of it), the card's "No way to try this given…" when that text is empty, nothing without a `tryIt`. Label `Blocked`: why, the ticket's `error`, else the start of its last reply. Label `Run failed`: the first line of the ticket's `error`, a raw technical one as a plain sentence; nothing without an error, for a main ticket's failed task, or while the ticket has a `recovery` | |
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (`index/cmdbar.rs`): the light row below, plus `tracking: true` for one on Tracking only and `familyWorks: true` for a main ticket whose tasks work (its card can then sit in In Progress) (both left out otherwise). Whether a ticket waits on the user isn't in the row: the page takes it from `/api/inbox` | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows; the words of `q` match a title in any order, each at the start of a word | |
@@ -329,7 +329,9 @@ agents and its side calls. Where it is served:
   history) and `participants[].planUsed` for agents.
 - A schedule row adds `spend7dPlan` (`spend7dUsd` at the recent rate; null without history).
 - `GET /api/plan`: the windows now from the plan check, `pctPerUsd` per window (median of the last 10 closed windows
-  with enough activity; null without history: show dollars) and `working` (tickets running).
+  with enough activity; null without history: show dollars), `working` (tickets running), `fullUntil` (ISO: until when
+  Claude tickets wait for a limit, the earliest reset over every account that may take over, as in the tickets'
+  `limit.resetAt`; null while Claude can work) and `credit` ("Use extra credit": on, only new tickets wait).
 The history is `plan-windows.json` in the data folder (see data-files.md); limits that stop work stay in dollars.
 
 **Today's spend (`GET /api/spend`).** `{ day: "YYYY-MM-DD" (local), costUsd, boards: { slug, name, costUsd }[] }`,
@@ -1497,6 +1499,11 @@ turns in a shared folder...), also over 12 hours late. The `woke` line of `follo
 `ticket`, `pr`) and, unless its time came first, `event` (what happened); `followUpRun.event` holds it while that run
 goes. A run that a restart cut off, and that carries on with a wait for that restart, is told in its prompt instead of
 being woken again.
+
+A follow-up's run on a ticket in Done that ends at a usage limit goes back to Done, which never continues by itself. The
+follow-up is set again (same `note`, `cancelOnReply` and `setAt`, no `wait`, `event` when it had one), due a minute after
+the reset and at least 5 minutes away, unless that run set the next one or somebody stopped it. With an unread message of
+the user the ticket goes to Review instead and continues after the reset like any other.
 
 ## Team: presets, templates, squads, learned, notes
 

@@ -2027,7 +2027,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .ticket-strip .tabs button:active::before { background: var(--accent-soft); }
 .ticket-strip button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.head-row2 .tabs .tab-count { margin-left: 0; padding: 0 var(--sp-2); background: var(--border); color: inherit; font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+.head-row2 .tabs .tab-count { margin-left: 0; padding: 0 var(--sp-2); background: var(--surface-2); color: inherit; font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
 .head-row2 .tabs .active .tab-count { background: var(--accent-soft); }
 .head-row2 .tabs .tab-count.ok { color: var(--ok); }
 .head-row2 .tabs .tab-count.warn { color: var(--warn); }
@@ -2747,9 +2747,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qpreview:hover { border-color: var(--accent); }
 .qother { font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; }
 /* "Or type your own": a plain text field under the options; it looks picked while it holds words, also beside a picked option. */
-.qopts .qother { border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
-.qopts .qother.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-@media (max-width: 720px) { .qsteps { display: none; } .qopts .qother { min-height: 44px; font-size: var(--fs-md); } }
+:is(.qopts, .mock-say) .qother { border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
+:is(.qopts, .mock-say) .qother.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (max-width: 720px) { .qsteps { display: none; } :is(.qopts, .mock-say) .qother { min-height: 44px; font-size: var(--fs-md); } }
 .qsummary { margin: 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2h); font-size: var(--fs-sm); }
 .qsummary li > span { display: block; font-weight: 600; }
 .qsummary .link-btn { font-weight: 500; color: var(--muted); font-size: var(--fs-sm); }
@@ -4545,7 +4545,7 @@ div.huddle { container-type: inline-size; flex: 1; min-height: 0; display: flex;
 .composer.huddle-composer:focus-within { box-shadow: none; }
 .hd-comp-row { display: flex; align-items: flex-end; gap: var(--sp-3); }
 .composer.huddle-composer .hd-comp-row textarea {
-  flex: 1; min-height: 42px; padding: var(--sp-3h) var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); line-height: 22px;
+  flex: 1; min-height: 42px; padding: var(--sp-3h) var(--sp-5); border: 1px solid var(--border-strong); border-radius: var(--r-bubble); background: var(--surface); line-height: 22px;
 }
 /* A pill radius turns a box that wraps to several lines in a narrow column into a circle that clips its text: the
    bubble radius keeps one line round-ended and several lines a rounded box. */
@@ -5299,7 +5299,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .inbox-page-list .inbox-title { font-size: var(--fs-lg); white-space: normal; overflow-wrap: anywhere; }
   .inbox-page-list .inbox-why { white-space: normal; }
   .inbox-page-list .inbox-actions { padding: 0 var(--sp-4); }
-  .inbox-page-list .inbox-notice .btn, .inbox-page-list .inbox-actions .btn { min-height: var(--tap); font-size: var(--fs-md); }
+  .phone-inbox .inbox-notice .btn, .inbox-page-list .inbox-actions .btn { min-height: var(--tap); font-size: var(--fs-md); }
   .inbox-page-list .row-more-btn { width: var(--tap); }
   .inbox-page-list .swipe-row { background: var(--surface); }
   .inbox-page-list .inbox-empty { margin: 0; padding: var(--sp-4); text-align: center; }
@@ -6006,6 +6006,10 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
 .mock-modal > .modal-head h3 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mock-stage { flex: 1; min-height: 0; display: flex; }
 .mock-frame { flex: 1; width: 100%; border: 0; background: var(--paper); }
+/* The form's own box for typed words: one block with the bar under it, on a desktop no wider than a text box reads well. */
+.mock-say { flex: none; padding: var(--sp-3h) var(--sp-4) 0; border-top: 1px solid var(--border); background: var(--surface); }
+.mock-say .qother { width: 100%; max-width: 560px; margin: 0 auto; }
+.mock-say + .output-pickbar { border-top: 0; }
 .mock-note { margin: auto; padding: var(--sp-5); text-align: center; overflow-wrap: anywhere; }
 @media (min-width: 721px) {
   .modal.mock-modal { max-width: none; height: calc(100dvh - 2 * var(--sp-6)); }
@@ -7857,7 +7861,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 }
 @media (max-width: 720px) {
   /* B06: every chat field is 16px on a phone (iPhone zooms in below that). */
-  .qopts .qother, .qother, .file-filter input, .queued-edit { font-size: var(--fs-lg); }
+  :is(.qopts, .mock-say) .qother, .qother, .file-filter input, .queued-edit { font-size: var(--fs-lg); }
   /* B09: the Tasks rows and fold chevron at 44px. */
   .ft-row { min-height: var(--tap); }
   .ft-chev:not(.none) { width: var(--tap); margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-4)); }

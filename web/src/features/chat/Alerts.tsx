@@ -1,11 +1,12 @@
 import { alertsMateWords } from "../helper/alertsMateText";
-import { useEffect, useRef, useState } from "react";
-import { alertMeta, alertTarget, hashMoved, helperApi, isSignInCard, useHelper, waitedFor } from "../helper/helper";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { alertMeta, alertSays, alertTarget, hashMoved, helperApi, isSignInCard, useHelper, waitedFor } from "../helper/helper";
 import type { AlertCard, AlertsView } from "../../lib/api";
 import { AlertsMateFace } from "../helper/AlertsMate";
 import { openFromInbox } from "./msgNav";
 import { keptLayers } from "../../app/backEntry";
 import { hashFor } from "../../app/hash";
+import { INBOX_GAP_MS, INBOX_SAFETY_MS } from "../../app/appState";
 import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardSignIn, useSignInActions } from "./signInAlert";
@@ -14,29 +15,56 @@ import { soloAction } from "./soloAlert";
 
 /**
  * The alerts list from the server: reloads on messages.updated and on each new urgent alert or reminder (the
- * `messagesRev` of helper.ts), for the Inbox and its badges (App.tsx).
+ * `messagesRev` of helper.ts), for the Inbox and its badges (App.tsx). A failed load is tried once more after 3 seconds,
+ * then with the slow reload while the page is shown, or by the Inbox's Retry (as the tickets in useInbox.ts).
  */
 export function useAlertsView() {
   const { messagesRev } = useHelper();
   const [view, setView] = useState<AlertsView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "failed" | "retrying">("loading");
   // Requests that come back after a newer one are dropped.
   const gen = useRef(0);
-  const load = () => {
+  const pending = useRef(false);
+  const asked = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const request = useCallback(function request(autoRetry: boolean) {
+    if (timer.current) clearTimeout(timer.current);
     const g = ++gen.current;
+    pending.current = true;
+    asked.current = Date.now();
+    setState((s) => (s === "failed" ? "retrying" : s));
     helperApi.alerts().then((r) => {
       if (g !== gen.current) return;
+      pending.current = false;
       setView(r);
-      setError(null);
-    }, (e) => g === gen.current && setError((e as Error).message));
-  };
-  useEffect(load, [messagesRev]);
-  return { view, error, load };
+      setState("ready");
+    }, () => {
+      if (g !== gen.current) return;
+      pending.current = false;
+      setState("failed");
+      if (autoRetry) timer.current = setTimeout(() => request(false), 3000);
+    });
+  }, []);
+  const load = useCallback(() => request(true), [request]);
+  const retry = useCallback(() => { if (!pending.current) request(false); }, [request]);
+  useEffect(load, [load, messagesRev]);
+  useEffect(() => () => {
+    gen.current++;
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  // Coming back to the page asks too, at most every INBOX_GAP_MS.
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === "visible" && Date.now() - asked.current >= INBOX_GAP_MS) retry(); };
+    const slow = setInterval(again, INBOX_SAFETY_MS);
+    document.addEventListener("visibilitychange", again);
+    return () => { clearInterval(slow); document.removeEventListener("visibilitychange", again); };
+  }, [retry]);
+  return { view, state, load, retry };
 }
 
 /** What the Inbox adds to an urgent card, which stands for its ticket's row there. */
 export interface InboxExtra {
-  /** What the ticket's last reply asks or said, what to try or why it is blocked. */
+  /** What the ticket asks or its last reply said, what to try or why it is blocked. Left out when the alert says it. */
   ask?: string;
   /** At most two lines of it on a phone (briefAsk in Inbox.tsx). */
   brief?: boolean;
@@ -97,13 +125,14 @@ export function WaitingCard({ card: c, now, onDone, inbox }: { card: AlertCard; 
   };
   const waited = `waiting ${waitedFor(c.at, now)}`;
   const off = !!busy || !!sign.busy;
+  const ask = inbox?.ask && !alertSays(c.oneLine, inbox.ask) ? inbox.ask : undefined;
   return (
     <article className={`alert-card${c.practice ? " practice" : ""}${signInCard ? " signin" : ""}`}>
       <span className="alert-ic" aria-hidden>!</span>
       <div className="alert-main">
         {c.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}
         <p className="alert-text">{c.oneLine}</p>
-        {inbox?.ask && <p className={`alert-ask${inbox.brief ? " brief" : ""}${inbox.said ? " said" : ""}`} title={inbox.ask}>{inbox.ask}</p>}
+        {ask && <p className={`alert-ask${inbox!.brief ? " brief" : ""}${inbox!.said ? " said" : ""}`} title={ask}>{ask}</p>}
         <p className="alert-meta">
           {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />{alertsMateWords(c.by).who} · </span>}
           {where && <>{where} · </>}

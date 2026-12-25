@@ -791,10 +791,12 @@ macro_rules! file_path_rule {
 
 /// For a tool ticket, which reports to its main ticket: file paths only.
 pub const FILE_PATH_RULE: &str = file_path_rule!();
-/// For everyone who answers the user: file paths, and links on the things a reply names.
+/// For everyone who answers the user: file paths, links on the things a reply names, and how to write a message they paste.
 pub const FILE_LINK_RULE: &str = concat!(
     file_path_rule!(),
-    " When your reply names something that has its own web address and you have seen that address (a message you sent, an issue, a pull request, a recording, a page), make its name the link the first time: [the name](the address). Never make up an address, and leave the link out for a thing named only in passing. Not in the result line's summary, which shows as plain text."
+    " When your reply names something that has its own web address and you have seen that address (a message you sent, an issue, a pull request, a recording, a page), make its name the link the first time: [the name](the address). Never make up an address, and leave the link out for a thing named only in passing. Not in the result line's summary, which shows as plain text.",
+    // Only true together with the page's Draft card, whose Copy keeps formatting (web/src/features/chat/draftText.ts).
+    " When you write a message for the user to paste into Slack, email or a document, put it in a quote and write bold, lists and links in normal Markdown: the card's Copy keeps them. A text box pastes every star and bracket as typed, so use it for code, commands and WhatsApp messages."
 );
 
 /// send_file in a ticket's run or chat: the file shows in that ticket's own chat. Planners may write it into steps

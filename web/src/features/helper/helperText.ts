@@ -297,6 +297,12 @@ export function rowLine(line: string | undefined, says: (string | undefined)[]):
   return held && says.some((s) => s?.startsWith(held)) ? undefined : line;
 }
 
+/** An urgent card's alert already has the whole question (not when it was cut), so the card doesn't say it again. */
+export function alertSays(oneLine: string, ask: string): boolean {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  return flat(oneLine).includes(flat(ask));
+}
+
 /** A board link on a line of its own ("  https://mac.ts.net/#/kanban/t_1"): left out on the page, where Open buttons do that. */
 const LINK_LINE = /^\s*https?:\/\/\S*#\/\S*\s*$/;
 

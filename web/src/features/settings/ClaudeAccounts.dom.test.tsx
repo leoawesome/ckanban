@@ -46,7 +46,7 @@ afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch
 const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 const button = (name: string) => all("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
 const sw = (name: string) => all('[role="switch"]').find((s) => document.getElementById(s.getAttribute("aria-labelledby")!)?.textContent === name) as HTMLInputElement | undefined;
-const ON = "Claude keeps working past your plan's limit. This can cost extra.";
+const ON = "Work already going keeps going past your plan's limit. This can cost extra. New tickets wait.";
 const WAITS = "At the limit, work waits for the reset, then carries on.";
 const MOVES = "At the limit, work moves to your other account or waits for the reset.";
 /** What the Accounts row says, closed. */

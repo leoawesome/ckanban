@@ -15,6 +15,9 @@ import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
 import { hostKind } from "../../lib/host";
 import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSettingsText";
+import { claudeWait } from "../usage/planRows";
+import { usePlanTotals } from "../../hooks/usePlanTotals";
+import { useNow } from "../../hooks/useNow";
 import { usageTone } from "../usage/usage";
 import { Group, HeadAction, Row } from "./settingsParts";
 import type { useBoardTeammates } from "./TasksGroup";
@@ -78,7 +81,10 @@ function AiUsage({ info }: { info: ProviderInfo | null }) {
 function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | null; isDefault: boolean }) {
   const state = aiState(info, AI_NAMES[id], hostKind() === "mac");
   const plan = aiWindows(info).length ? planName(info) : null;
-  const warning = usageWarning(info);
+  const totals = usePlanTotals();
+  const now = useNow();
+  const claude = id === "claude" && !!info?.installed && info.signedIn !== false;
+  const warning = usageWarning(info, now, claude && totals?.fullUntil !== undefined ? claudeWait(totals, now) : undefined);
   return (
     <div className="bset-ai-top">
       <div className="bset-ai-head">

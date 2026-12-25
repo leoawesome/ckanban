@@ -22,7 +22,7 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
   const root = createRoot(host);
   const status = { on: true, line: "", lines: { "p/t_1": "Urgent: told your phone 0:56, next reminder 1:26", "p/t_2": "In the 7:00 summary: Ready for review" } };
   act(() => root.render(createElement(InboxPage, {
-    items, rows: inboxRows(items, [], view.waiting), alerts: { view, error: null, load: () => {} }, inboxState: "ready", retryInbox: () => {},
+    items, rows: inboxRows(items, [], view.waiting), alerts: { view, state: "ready", load: () => {}, retry: () => {} }, inboxState: "ready", retryInbox: () => {},
     helper: { status, onShouldHavePinged: () => {}, onNoticeSeen: () => {} },
     onPick: () => {}, onMarkDone: (i: any) => did.push(`done ${i.id}`), onSnooze: (i: any) => did.push(`snooze ${i.id}`), onSnoozeAll: () => {}, onSetupPush: () => {},
   } as any)));
@@ -66,7 +66,7 @@ test("a finished ticket's last reply is muted, what to try isn't, and only Mark 
   const root = createRoot(host);
   const status = { on: true, line: "", lines: { "p/t_said": "In the 7:00 summary: Ready for review" } };
   act(() => root.render(createElement(InboxPage, {
-    items, rows: inboxRows(items, [], view.waiting), alerts: { view, error: null, load: () => {} }, inboxState: "ready", retryInbox: () => {},
+    items, rows: inboxRows(items, [], view.waiting), alerts: { view, state: "ready", load: () => {}, retry: () => {} }, inboxState: "ready", retryInbox: () => {},
     helper: { status, onShouldHavePinged: () => {}, onNoticeSeen: () => {} },
     onPick: () => {}, onMarkDone: () => {}, onSnooze: () => {}, onSnoozeAll: () => {}, onSetupPush: () => {},
   } as any)));
@@ -97,7 +97,7 @@ test("\"Needs you\" is a visible heading only under Urgent; Answer and the row o
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const draw = (list: any[], urgent: any[]) => act(() => root.render(createElement(InboxPage, {
-    items: list, rows: inboxRows(list, [], urgent as any), alerts: { view: { open: urgent.length, handled: [], waiting: urgent }, error: null, load: () => {} }, inboxState: "ready", retryInbox: () => {},
+    items: list, rows: inboxRows(list, [], urgent as any), alerts: { view: { open: urgent.length, handled: [], waiting: urgent }, state: "ready", load: () => {}, retry: () => {} }, inboxState: "ready", retryInbox: () => {},
     onPick: () => did.push("open"), onAnswer: () => did.push("answer"), onMarkDone: () => {}, onSnooze: () => {}, onSnoozeAll: () => {}, onSetupPush: () => {},
   } as any)));
   const head = () => host.querySelector("#needs-you-title")!;
@@ -113,6 +113,29 @@ test("\"Needs you\" is a visible heading only under Urgent; Answer and the row o
     act(() => host.querySelector<HTMLButtonElement>(".inbox-actions > .btn")!.click());
     act(() => host.querySelector<HTMLButtonElement>(".inbox-item")!.click());
     expect(did).toEqual(["answer", "open"]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+test("an urgent card leaves out a question its alert already says, and says any other", () => {
+  const at = new Date().toISOString();
+  const items = [
+    { profile: "p", profileName: "P", id: "t_same", title: "Bags", ask: "Which logo goes on the bags?", attention: { kind: "questions", label: "Answer 1 question", since: at } },
+    { profile: "p", profileName: "P", id: "t_cut", title: "Boxes", ask: "Which ribbon goes on the boxes for the wedding?", attention: { kind: "questions", label: "Answer 1 question", since: at } },
+  ] as any[];
+  const alert = (id: string, oneLine: string) => ({ id, board: "p", boardName: "P", ticketId: id, key: `p/${id}`, tickets: 1, oneLine, at, reminders: 0 });
+  const waiting = [alert("t_same", "Cake shop: which logo  goes on the bags? They print at 3."), alert("t_cut", "Which ribbon goes on the bo…")];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  act(() => root.render(createElement(InboxPage, {
+    items, rows: inboxRows(items, [], waiting as any), alerts: { view: null, state: "ready", load: () => {}, retry: () => {} }, inboxState: "ready", retryInbox: () => {},
+    onPick: () => {}, onMarkDone: () => {}, onSnooze: () => {}, onSnoozeAll: () => {}, onSetupPush: () => {},
+  } as any)));
+  try {
+    // A cut alert doesn't have the whole question, so it still stands below.
+    expect([...host.querySelectorAll(".alert-card")].map((c) => c.querySelector(".alert-ask")?.textContent)).toEqual([undefined, "Which ribbon goes on the boxes for the wedding?"]);
   } finally {
     act(() => root.unmount());
     host.remove();

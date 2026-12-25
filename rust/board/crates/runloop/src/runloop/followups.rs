@@ -115,6 +115,31 @@ impl RunLoop {
         self.patch(slug, id, obj(json!({ "followUp": null, "followUpStopped": stopped, "followUpLog": log_follow_up(&Self::log_of(&t), entry) })))
     }
 
+    /// The follow-up whose run a usage limit cut off, set again for `due`: the follow-up, `due` and the log with it. None
+    /// when the teammate set the next one in that run, or it or the user stopped following up. What it waited for isn't
+    /// waited for again (it happened, or its time came): it would wake it before the limit has reset. `event` tells it.
+    pub(super) fn follow_up_again(&self, t: &Tk, due: f64) -> Option<(Value, f64, Vec<Value>)> {
+        if t.is("followUp") {
+            return None;
+        }
+        let log = Self::log_of(t);
+        let at = log.iter().rposition(|e| e["kind"] == "woke")?;
+        if log[at + 1..].iter().any(|e| e["kind"] == "cancelled" && e["by"] != "reply") {
+            return None;
+        }
+        let woke = &log[at];
+        let mut f = json!({ "dueAt": iso(due), "note": woke["note"], "cancelOnReply": woke["cancelOnReply"] != json!(false), "setAt": iso(self.now()) });
+        // As it was first set: the wake tells what the user did since then.
+        if woke["setAt"].is_string() {
+            f["setAt"] = woke["setAt"].clone();
+        }
+        if woke["event"].is_string() {
+            f["event"] = woke["event"].clone();
+        }
+        let log = log_follow_up(&log, json!({ "at": iso(self.now()), "kind": "set", "dueAt": iso(due), "note": woke["note"] }));
+        Some((f, due, log))
+    }
+
     /// `userReplied`: the user wrote in the ticket chat; a cancel-on-reply follow-up stops.
     pub fn user_replied(&self, slug: &str, id: &str) {
         let _g = self.decide.lock();
@@ -146,7 +171,8 @@ impl RunLoop {
                     && !run_coming(t)
                     && !t.is("slotWait")
                     && self.waiting(slug, &t.id).is_empty()
-                    && !(t.s("outcome") == Some("limit") && t.is("limit"))
+                    // A ticket in Done doesn't wait for a limit: its follow-up is what brings it back (`limit_hit`).
+                    && !crate::index::desk::waits_for_limit(t)
                     && !super::board::corrupt(t)
                     // Last: a wait for another ticket looks at that ticket's file.
                     && (f.get("dueAt").and_then(Value::as_str).map(iso_ms).is_some_and(|d| d <= now) || self.wait_event(f).is_some())

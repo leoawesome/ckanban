@@ -13,13 +13,15 @@ import { plainMarkdown } from "./miniMarkdown";
  * the question's options that have one, and the pick button. The form under it stays as it was; Modal closes it on Esc,
  * ×, a click outside and the phone's Back, and gives focus back to the Preview button.
  */
-export function MockupViewer({ options, start, loadMockup, button, disabled, onUse, onClose }: {
+export function MockupViewer({ options, start, loadMockup, button, disabled, remark, onUse, onClose }: {
   options: { label: string; mockup: string }[];
   start: number;
   loadMockup: (mockup: string) => Promise<string>;
   /** The pick button for an option, by the form's own rules (formPreview.ts `pickButton`). */
   button: (label: string) => { label: string; picked: boolean };
   disabled: boolean;
+  /** The form's own box for typed words on this question, between the mockup and the pick button. */
+  remark?: React.ReactNode;
   /** Pick the shown option in the form (and close). */
   onUse: (label: string) => void;
   onClose: () => void;
@@ -68,6 +70,7 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, onU
             aria-label="Open in new tab" title="Open in new tab"><ExternalIcon /></button>
         )}
         onKeys={(e) => {
+          if ((e.target as HTMLElement).tagName === "TEXTAREA") return; // the arrows move in the words
           if (count < 2 || e.metaKey || e.ctrlKey || e.altKey) return;
           if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
           else if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
@@ -78,6 +81,7 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, onU
             ? <iframe key={at} ref={frame} className="mock-frame" sandbox="allow-scripts" srcDoc={forPopup(html)} title={`Mockup: ${name}`} />
             : <div className="mock-note muted" role="status">{page?.error ? `This mockup couldn't be loaded: ${page.error}` : "Loading the mockup…"}</div>}
         </div>
+        {remark && <div className="mock-say">{remark}</div>}
         <DesignPickBar at={at} count={count} onFlip={count > 1 ? go : undefined} picked={use.picked} label={use.label} disabled={disabled} onUse={() => onUse(label)} />
       </Modal>
     </div>,

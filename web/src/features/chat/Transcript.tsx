@@ -12,7 +12,8 @@ import { shortAddresses, ticketsInAddresses } from "./shortAddress";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
 import { PhotoViewer } from "../../components/PhotoViewer";
-import { draftText } from "./draftText";
+import { draftHtml, draftText } from "./draftText";
+import { copyRich } from "../../lib/share";
 import { codePath, fileSpots, inCommand } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
 import { ClaudeFace } from "./ConvTurn";
@@ -299,7 +300,7 @@ async function copyCode(bar: HTMLButtonElement) {
 async function copyDraft(bar: HTMLButtonElement) {
   const quote = bar.closest(".draft-card")?.querySelector("blockquote");
   if (!quote) return;
-  copied(bar, await copy(draftText(quote)), "Copy");
+  copied(bar, await copyRich(draftHtml(quote), draftText(quote)), "Copy");
 }
 
 /** A copy button says it worked (or not) for a moment, then goes back to `idle`. */

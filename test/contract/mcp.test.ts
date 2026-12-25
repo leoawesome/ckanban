@@ -323,6 +323,10 @@ describe("workflow group", () => {
     const t = await ticket(host);
     expect(t.followUp).toMatchObject({ note: "Check for a reply", cancelOnReply: false });
     expect(Date.parse(t.followUp.dueAt) - Date.now()).toBeGreaterThan(110 * 60_000);
+    // One the user's next message cancels: the AI is told to set it again when it is still needed.
+    const again = "A message from the user in this chat cancels it: if the check is still needed after that message, set it again in the same reply.";
+    expect(set.text).not.toContain(again);
+    expect((await run.call("follow_up", { note: "Check for a reply", after: "2h" })).text).toEndWith(` (local time). ${again}`);
 
     expect((await run.call("cancel_follow_up", { reason: "Got the reply" })).text).toBe("Stopped following up. The card says so with your reason.");
     expect((await ticket(host)).followUp ?? null).toBeNull();

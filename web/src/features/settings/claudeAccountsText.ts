@@ -44,7 +44,7 @@ export function cantSwitch({ accounts, auto }: Pick<ClaudeAccounts, "accounts" |
 
 /** What "Use extra credit" does as it stands. Off, work moves on only when "Switch by itself" can really do that. */
 export function creditHelp(list: Pick<ClaudeAccounts, "accounts" | "auto" | "credit">): string {
-  if (list.credit) return "Claude keeps working past your plan's limit. This can cost extra.";
+  if (list.credit) return "Work already going keeps going past your plan's limit. This can cost extra. New tickets wait.";
   return list.auto && list.accounts.length > 1 && !cantSwitch(list)
     ? "At the limit, work moves to your other account or waits for the reset."
     : "At the limit, work waits for the reset, then carries on.";

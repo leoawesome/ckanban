@@ -52,6 +52,10 @@ export interface PlanTotals {
   /** Tickets working now. */
   working: number;
   fetchedAt: string | null;
+  /** Until when Claude tickets wait for a limit, over every account (null: they don't). Missing from an older server. */
+  fullUntil?: string | null;
+  /** "Use extra credit" is on: only new tickets wait, work already going goes on. */
+  credit?: boolean;
   /** The plan check failed (numbers may be missing or `stale`). */
   error?: string;
   stale?: boolean;

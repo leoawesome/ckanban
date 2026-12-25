@@ -195,6 +195,10 @@ describe("at the limit", () => {
     const id = await ticket("Everything is full");
     const v = await settled(d, SLUG, id, (x) => x.outcome === "limit");
     expect(v.limit).toMatchObject({ auto: true, resetAt: new Date(first * 1000).toISOString() });
+    // The usage box and the Claude card name the same time as the ticket, not the chosen account's.
+    expect((await d.api("GET", "/api/plan")).data).toMatchObject({ fullUntil: v.limit.resetAt, credit: true });
+    expect((await change("credit", { on: false })).status).toBe(200);
+    expect((await d.api("GET", "/api/plan")).data).toMatchObject({ fullUntil: v.limit.resetAt, credit: false });
     await Bun.sleep(1500);
     expect(folders(runsOf(id))).toEqual(["main", "second"]);
     // Room again on one of them: it goes on by itself.

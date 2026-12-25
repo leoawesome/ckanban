@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, usageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, type PlanRow } from "./planRows";
+import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, usageAlert, claudeWait, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, type PlanRow } from "./planRows";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { UsageResult } from "./usage";
 
@@ -88,7 +88,7 @@ test("more than 6 meters fold into +N; rows without numbers get no meter", () =>
 
 test("runs line names what is above 0", () => {
   expect(runsLine({ runs: 6, slots: 5, queued: 0, agents: 0, awake: true })).toBe("5 tickets working · 6 runs · Mac kept awake");
-  expect(runsLine({ runs: 1, slots: 1, queued: 2, agents: 1, awake: false })).toBe("1 ticket working · 1 run · 2 waiting for the folder · 1 huddle teammate");
+  expect(runsLine({ runs: 1, slots: 1, queued: 2, agents: 1, awake: false })).toBe("1 ticket working · 1 run · 2 waiting · 1 huddle teammate");
   expect(runsLine({ runs: 0, slots: 0, queued: 0, agents: 0, awake: false })).toBe("Nothing running");
 });
 
@@ -119,4 +119,23 @@ test("Claude waits for its plan window to reset", () => {
   const reset = settleRows(rows, Date.parse(at(14, 0, 0)));
   expect(usageAlert(reset)).toBeNull();
   expect(noteText(reset, NOW)).toBeNull();
+});
+
+test("the box says when Claude tickets really go on: the server's time, not the shown account's", () => {
+  const rows = claudeRows(A, null);
+  // The other account is back first.
+  expect(noteText(rows, NOW, { fullUntil: at(12, 3, 48), credit: false })).toBe("Claude's week is used up. Claude tickets go on at 03:48.");
+  // On extra credit only new tickets wait.
+  expect(noteText(rows, NOW, { fullUntil: at(12, 3, 48), credit: true })).toBe("New Claude tickets wait until 03:48. Work already going goes on and can cost extra.");
+  // A day away: "until", since "go on at Sun" isn't a time.
+  expect(noteText(rows, NOW, { fullUntil: at(13, 2, 59), credit: false })).toBe("Claude's week is used up. Claude tickets wait until Sun 02:59.");
+  // Full by a run's word, before the numbers say so.
+  expect(noteText(claudeRows(usage(win("five_hour", 97, null)), null), NOW, { fullUntil: at(12, 3, 48), credit: false })).toBe("Claude tickets go on at 03:48.");
+});
+
+test("the box says nothing about waiting once Claude can work, whatever the shown account's numbers say", () => {
+  const rows = claudeRows(A, null);
+  expect(noteText(rows, NOW, { fullUntil: null, credit: false })).toBeNull();
+  expect(noteText(rows, Date.parse(at(12, 3, 49)), { fullUntil: at(12, 3, 48), credit: false })).toBeNull();
+  expect(claudeWait(null, NOW)).toBeNull();
 });

@@ -126,7 +126,7 @@ export function PlanList({ state, rows, board }: {
   const now = useNow();
   const error = usageError(state.usage);
   const stale = staleNote(state.usage);
-  const note = noteText(rows, now);
+  const note = noteText(rows, now, state.plan);
   const claude = rows.filter((r) => r.bot === "claude");
   const others = rows.filter((r) => r.bot !== "claude");
   return (

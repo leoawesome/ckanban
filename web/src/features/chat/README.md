@@ -19,6 +19,8 @@ Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to the
 
 Messages an AI has ready for someone else (the ticket's `sendCards`): `SendCard.tsx` draws one card each and "Send all"; `SendAttachments.tsx` shows the pictures and files that go out, only those `sendFiles.ts` finds inside the Outputs of this ticket or of the task that offered the message; `sendCards.ts` keeps what the user typed or ticked on them, places them in the timeline (after the reply that offered them) and takes `?card=<id>&edit=1` from an alert's address.
 
+Copy on a Draft card (a quote in a reply): `draftText.ts` gives the plain text and, for a draft with bold, a list, a link or code, the same words formatted; `copyRich` in `lib/share.tsx` puts both on the clipboard. The AIs are told so in `FILE_LINK_RULE` (`rust/board/crates/prompts/src/prompts/rules.rs`): change both together.
+
 Words selected in an AI's answer (computers only): `AskAbout.tsx` shows a small "Ask" button by them, in the ticket chat and the floating chats, which adds them to the message box as a quote. `askQuote.ts` says what counts as a selection to ask about (inside one Draft card or code box, or outside all of them; not a diagram or a Copy button) and writes the quote.
 
 "Try this" (`TryItCard.tsx`) and the run card (`RunUndoCard.tsx`) link web addresses and files that exist, through `Markdown` (its `names`) and the file links of `files/FileViewer.tsx`. `namedFiles` in `filePaths.ts` says which file a bare name may open.

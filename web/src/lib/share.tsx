@@ -64,6 +64,26 @@ export function formattedHtml(name: string, text: string): string {
   return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, PURIFY);
 }
 
+/** Puts the same words on the clipboard twice, formatted and plain. Throws where the browser can't (a phone over plain http). */
+async function writeBoth(html: Promise<string>, text: Promise<string>) {
+  if (typeof ClipboardItem === "undefined") throw new Error("no rich clipboard");
+  await navigator.clipboard.write([new ClipboardItem({
+    "text/html": html.then((t) => new Blob([t], { type: "text/html" })),
+    "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })),
+  })]);
+}
+
+/** Copies `text` with its formatted version beside it, or alone when there is none (null) or the browser can't. False: nothing was copied. */
+export async function copyRich(html: string | null, text: string): Promise<boolean> {
+  if (html === null) return copy(text);
+  try {
+    await writeBoth(Promise.resolve(html), Promise.resolve(text));
+    return true;
+  } catch {
+    return copy(text);
+  }
+}
+
 /**
  * Rich paste (Slack, Notion, Docs keep headings, lists and tables) with the source as plain text.
  * The clipboard item takes promises, so the click still counts as the user's gesture while the file loads.
@@ -71,11 +91,7 @@ export function formattedHtml(name: string, text: string): string {
 export async function copyFormatted(slug: string, ticketId: string, name: string, loaded?: string | null) {
   const text = loaded != null ? Promise.resolve(loaded) : api.outputText(slug, ticketId, name);
   try {
-    if (typeof ClipboardItem === "undefined") throw new Error("no rich clipboard");
-    await navigator.clipboard.write([new ClipboardItem({
-      "text/html": text.then((t) => new Blob([formattedHtml(name, t)], { type: "text/html" })),
-      "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })),
-    })]);
+    await writeBoth(text.then((t) => formattedHtml(name, t)), text);
     toast("Copied formatted text", { tone: "ok" });
   } catch {
     try {

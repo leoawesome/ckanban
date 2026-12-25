@@ -4,7 +4,7 @@ import { HelperStatusLine } from "../chat/Messages";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { useSafeClear } from "../../hooks/useSafeClear";
-import { briefAsk, InboxList, saidAsk, type InboxProps } from "./Inbox";
+import { briefAsk, InboxList, LoadNotice, saidAsk, type InboxProps } from "./Inbox";
 import type { InboxRows, UrgentRow } from "./inboxRows";
 import { PushHint } from "./PushHint";
 import { SwipeRow } from "./SwipeRow";
@@ -20,8 +20,9 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
   alerts: ReturnType<typeof useAlertsView>;
   onSetupPush: () => void;
 }) {
-  const { helper, inboxState, snoozed = [], onMarkDone, onSnooze } = props;
+  const { helper, inboxState, retryInbox, snoozed = [], onMarkDone, onSnooze } = props;
   const ready = inboxState === "ready";
+  const alertsFailed = alerts.state === "failed" || alerts.state === "retrying";
   const now = useNow();
   const phone = usePhone();
   const { clear, leaving } = useSafeClear();
@@ -50,8 +51,13 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
   return (
     <main className="phone-inbox" aria-labelledby="phone-inbox-title">
       <h2 id="phone-inbox-title" className="phone-inbox-title">Inbox</h2>
-      {helper?.status?.on && <div className="phone-inbox-status"><HelperStatusLine status={helper.status} reach={false} compact bare={!ready} total={total} /></div>}
-      {alerts.error && <div className="form-error" role="alert">{alerts.error}</div>}
+      {helper?.status?.on && <div className="phone-inbox-status"><HelperStatusLine status={helper.status} reach={false} compact bare={!ready || alertsFailed} total={total} /></div>}
+      {/* Only beside tickets that loaded: while those fail too, their own line below says both. */}
+      {ready && alertsFailed && (
+        <LoadNotice retrying={alerts.state === "retrying"} onRetry={alerts.retry}>
+          {alerts.view ? "Couldn’t refresh urgent alerts. Showing the last results." : "Couldn’t load urgent alerts."}
+        </LoadNotice>
+      )}
       {urgent.length > 0 && (
         <section className="phone-inbox-sec" aria-label={`Urgent, ${urgent.length}`}>
           <h3 className="phone-inbox-head">Urgent · {urgent.length}</h3>
@@ -62,7 +68,8 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
         <section className="phone-inbox-sec" aria-labelledby="needs-you-title">
           {/* Seen only under Urgent: alone, the status line above and "Waiting on you · N" below already say it. */}
           <h3 id="needs-you-title" className={urgent.length ? "phone-inbox-head" : "sr-only"}>Needs you{ready && ` · ${rest.length}`}</h3>
-          <InboxList page {...props} items={rest} emptyText={urgent.length ? "Nothing else needs you right now." : undefined} />
+          <InboxList page {...props} items={rest} alertsFailed={alertsFailed} retryInbox={() => { retryInbox(); alerts.retry(); }}
+            emptyText={alertsFailed ? "No ticket needs you right now." : urgent.length ? "Nothing else needs you right now." : undefined} />
         </section>
       )}
       <PushHint onSetup={onSetupPush} />

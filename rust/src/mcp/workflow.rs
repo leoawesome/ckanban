@@ -70,7 +70,7 @@ async fn follow_up(a: &Value, cx: &Ctx) -> R<String> {
         return Ok(format!("It has happened already: {what}. No follow-up was set and an earlier one is unchanged: go on with your work now."));
     }
     let f = get(&tk, "followUp").cloned().unwrap_or(Value::Null);
-    let cancel = if t(&f, "cancelOnReply") { " It is cancelled if the user writes in this chat first." } else { "" };
+    let cancel = if t(&f, "cancelOnReply") { " A message from the user in this chat cancels it: if the check is still needed after that message, set it again in the same reply." } else { "" };
     let at = js::local_time_of(get(&f, "dueAt"));
     if get(&f, "wait").is_none_or(Value::is_null) {
         return Ok(format!("Follow-up set: the board wakes this conversation at {at} (local time).{cancel}"));

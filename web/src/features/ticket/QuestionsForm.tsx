@@ -378,7 +378,14 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
       {mockAt !== null && loadMockup && mocks[mockAt] && !summary && (
         <MockupViewer options={mocks} start={mockAt} loadMockup={loadMockup} disabled={disabled} onClose={() => setMockAt(null)}
           button={(label) => pickButton(sendsOnPick(total, q.multiSelect, a.other), a.picked.includes(label))}
-          onUse={(label) => { setMockAt(null); pick(label); }} />
+          remark={<AnswerBox value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""}
+            placeholder="What should change?" label="What should change?" onChange={typeOther} onEnter={() => setMockAt(null)} />}
+          onUse={(label) => {
+            setMockAt(null);
+            // "Picked" beside words is a yes to both: another pick would take the option off again (pickAnswer).
+            if (!q.multiSelect && a.other.trim() && a.picked.includes(label)) return;
+            pick(label);
+          }} />
       )}
     </div>
   );

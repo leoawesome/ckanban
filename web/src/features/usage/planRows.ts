@@ -209,19 +209,37 @@ export function foldMeters(rows: PlanRow[], max = MAX_METERS): { shown: PlanRow[
   return withNumbers.length > max ? { shown: withNumbers.slice(0, max), more: withNumbers.length - max } : { shown: withNumbers, more: 0 };
 }
 
-export function noteText(rows: PlanRow[], now = Date.now()): string | null {
+/** When Claude tickets go on (`GET /api/plan`): over every account, the time the waiting tickets say too. */
+export type ClaudeWaits = Pick<PlanTotals, "fullUntil" | "credit">;
+
+/** What waits for Claude and until when, in one sentence for the usage box and the Claude card; null while nothing does. */
+export function claudeWait(p: ClaudeWaits | null | undefined, now = Date.now()): string | null {
+  const when = resetWhen(p?.fullUntil ?? null, now);
+  if (!when) return null;
+  // On extra credit only new work waits.
+  if (p?.credit) return `New Claude tickets wait until ${when}. Work already going goes on and can cost extra.`;
+  return /^\d/.test(when) && !when.includes(" ") ? `Claude tickets go on at ${when}.` : `Claude tickets wait until ${when}.`;
+}
+
+/** The box's line at a limit. `plan`: the server's word on when tickets go on; without it (an older server, not loaded
+ *  yet), the shown account's own reset. */
+export function noteText(rows: PlanRow[], now = Date.now(), plan?: ClaudeWaits | null): string | null {
   const row = rows.find(r => r.bot === "claude");
   const cell = row && fullCell(row);
+  if (plan?.fullUntil !== undefined) {
+    const wait = claudeWait(plan, now);
+    return wait && cell && !plan.credit ? `Claude's ${cell.word} is used up. ${wait}` : wait;
+  }
   if (!cell) return null;
   const when = resetWhen(cell.resetsAt, now);
   return "Claude's " + cell.word + " is used up. Claude tickets wait" + (when ? " until " + when : "") + ".";
 }
 
-/** What the board's runs line says: "5 tickets working · 6 runs · 2 waiting for the folder · Mac kept awake". */
+/** What the board's runs line says: "5 tickets working · 6 runs · 2 waiting · Mac kept awake". */
 export function runsLine(b: { runs: number; slots: number; queued: number; agents: number; awake: boolean }, machine = "Mac"): string {
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   const parts = b.runs === 0 && b.slots === 0 ? ["Nothing running"] : [n(b.slots, "ticket working", "tickets working"), n(b.runs, "run", "runs")];
-  if (b.queued > 0) parts.push(`${b.queued} waiting for the folder`);
+  if (b.queued > 0) parts.push(`${b.queued} waiting`);
   if (b.agents > 0) parts.push(n(b.agents, "huddle teammate", "huddle teammates"));
   if (b.awake) parts.push(`${machine} kept awake`);
   return parts.join(" · ");

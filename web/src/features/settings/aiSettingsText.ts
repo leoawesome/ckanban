@@ -103,9 +103,13 @@ export function usageLine(info: ProviderInfo | null, now = Date.now()): string |
   return [plan, `${main.percent}% of the ${main.label} limit${reset}`].filter(Boolean).join(" · ");
 }
 
-/** The warning when any window is at or above WARN_AT ("Almost at the weekly limit"), else null. */
-export function usageWarning(info: ProviderInfo | null, now = Date.now()): string | null {
+/** The warning when any window is at or above WARN_AT ("Almost at the weekly limit"), else null. `wait`: for Claude, what
+ *  waits and until when (`claudeWait`; null: nothing does; left out: not known). */
+export function usageWarning(info: ProviderInfo | null, now = Date.now(), wait?: string | null): string | null {
   const w = aiWindows(info, now).filter((x) => x.warn).sort((a, b) => b.percent - a.percent)[0];
+  const full = !!w && w.percent >= 100;
+  if (wait) return full && wait.startsWith("Claude tickets") ? `The ${w.label} limit is used up. ${wait}` : wait;
   if (!w) return null;
-  return w.percent >= 100 ? `The ${w.label} limit is used up: its tickets wait until it resets.` : `Almost at the ${w.label} limit (${w.percent}%).`;
+  if (full) return `The ${w.label} limit is used up${wait === null ? "." : ": its tickets wait until it resets."}`;
+  return `Almost at the ${w.label} limit (${w.percent}%).`;
 }

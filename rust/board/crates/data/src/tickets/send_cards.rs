@@ -109,6 +109,14 @@ pub fn waiting_label(t: &Map<String, Value>, running: bool) -> Option<String> {
     (!running && list.iter().any(|c| unsure(c))).then(|| "Check if a message went out".into())
 }
 
+/// "To Mei Ling on WhatsApp: Hi Mei Ling, …": the card the user is asked about, as the board's card says it
+/// (`messageLine` in `web/src/features/board/needMe.ts`: change both).
+pub fn first_line(t: &Map<String, Value>) -> Option<String> {
+    let open: Vec<&Card> = cards(t).into_iter().filter(|c| matches!(st(c, "state"), "waiting" | "failed" | "approved")).collect();
+    let c = open.iter().find(|c| st(c, "state") == "waiting").or(open.first())?;
+    Some(format!("To {} on {}: {}", st(c, "to"), st(c, "where"), st(c, "text")))
+}
+
 /// What the waiting cards are, for the user's alert: the same until one is added, changed or answered.
 pub fn waiting_key(t: &Map<String, Value>) -> Option<String> {
     let ids: Vec<String> = cards(t).iter().filter(|c| asks(c)).map(|c| alert_key(c)).collect();

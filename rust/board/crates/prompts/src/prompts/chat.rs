@@ -1007,6 +1007,7 @@ mod tests {
         use crate::prompts::main_role::{ToolContext, tool_first_prompt, tool_rules};
         use crate::prompts::types::{FreshContext, MainRole, PromptContext, ToolRole};
         const LINK: &str = "When your reply names something that has its own web address and you have seen that address (a message you sent, an issue, a pull request, a recording, a page), make its name the link the first time: [the name](the address). Never make up an address, and leave the link out for a thing named only in passing. Not in the result line's summary, which shows as plain text.";
+        const PASTE: &str = "When you write a message for the user to paste into Slack, email or a document, put it in a quote";
         let t = Ticket::default();
         let chat = |mode, role: Option<&RunRole>| super::chat_prompt(&t, "Go on", mode, "/o", false, "none", false, "", role, None);
         let main = RunRole::Main(MainRole::default());
@@ -1015,13 +1016,14 @@ mod tests {
         let fresh = super::fresh_session_prompt(&t, &FreshContext::default());
         for prompt in [chat("act", None), chat("refine", None), chat("act", Some(&main)), chat("refine", Some(&main)), work, resumed, fresh] {
             assert_eq!(prompt.matches(LINK).count(), 1, "{prompt}");
+            assert_eq!(prompt.matches(PASTE).count(), 1, "{prompt}");
         }
         let role = ToolRole::default();
         let tool = RunRole::Tool(role.clone());
         let sent_back = super::resume_prompt(&t, &[], "/o", false, false, "none", false, None, Some(&tool));
         assert!(sent_back.contains("write its path in backticks"), "a file path stays a link there");
         for prompt in [sent_back, chat("act", Some(&tool)), chat("refine", Some(&tool)), tool_first_prompt(&t, &role, &ToolContext::default()), tool_rules(&role)] {
-            assert!(!prompt.contains("make its name the link"), "{prompt}");
+            assert!(!prompt.contains("make its name the link") && !prompt.contains(PASTE), "{prompt}");
         }
     }
 

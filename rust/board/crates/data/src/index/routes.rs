@@ -9,6 +9,7 @@ use std::sync::Arc;
 use ckanban_core::home::DataDir;
 use serde_json::{Map, Value, json};
 
+use super::attention::form_waiting;
 use super::cmdbar::{CMD_SEARCH_LIMIT, CmdRow, DoneSearch, with_main, with_place};
 use super::family::{feature_root, main_of};
 use super::links::Comments;
@@ -18,6 +19,7 @@ use super::store::{BoardList, Index};
 use super::text::js_trim;
 use super::ticket::Tk;
 use super::view::{Live, Viewer, attention_of, recovery_for};
+use crate::tickets::send_cards;
 
 pub const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", "review", "done"];
 
@@ -76,7 +78,7 @@ pub fn path_parts(path: &str) -> Option<Vec<String>> {
 const TRY_MISSING: &str = "No way to try this given. Check the work before you rely on it.";
 
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
-/// `ASKED_IN_WORDS`). A form or a Send card says what it needs itself. Work to check says what to try,
+/// `ASKED_IN_WORDS`). An open form says its first question, a Send card to whom it goes and how it starts. Work to check says what to try,
 /// else the start of its last reply, and a blocked or failed ticket why, as their cards do. Reads no file: all of it is in memory.
 pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
@@ -105,6 +107,15 @@ pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Opti
         let error = t.s("error").filter(|e| !e.starts_with("corrupt") && recovery_for(Some(e)).is_null())?;
         let own = s("label") == Some("Run failed") && attention.get("step").is_none_or(Value::is_null);
         return Some(crate::provider::claude::hints::failed_line(error)).filter(|x| own && !x.is_empty());
+    }
+    if s("kind") == Some("questions") && attention.get("step").is_none_or(Value::is_null) {
+        if s("label").is_some_and(|l| form_waiting(t, session).as_deref() == Some(l)) {
+            let question = session?.get("openForm")?.get(0)?.get("question")?.as_str()?;
+            return Some(short(question)).filter(|x| !x.is_empty());
+        }
+        if s("label").is_some_and(|l| [false, true].iter().any(|r| send_cards::waiting_label(&t.json, *r).as_deref() == Some(l))) {
+            return send_cards::first_line(&t.json).map(|x| short(&x));
+        }
     }
     if !(s("kind") == Some("reply") || s("kind") == Some("questions") && matches!(s("label"), Some("Needs your answer" | "Answer Claude"))) {
         return None;
@@ -557,10 +568,47 @@ pub(super) mod tests {
         let ask = |kind: &str, label: &str, s: &Value| ask_of(&t, &json!({ "kind": kind, "label": label }), Some(s));
         assert_eq!(ask("reply", "New reply", &said).as_deref(), Some("Shall I send it now?"));
         assert_eq!(ask("questions", "Needs your answer", &said).as_deref(), Some("Shall I send it now?"));
-        for (kind, label) in [("questions", "Answer 1 question"), ("questions", "Send to Mei Ling?"), ("blocked", "Plan stuck"), ("blocked", "Missed follow-up"), ("failed", "Run failed"), ("review", "Stopped")] {
+        // A form or a Send card that isn't there (closed, sent) leaves the row as it was: never the reply in its place.
+        for (kind, label) in [("questions", "Answer 1 question"), ("questions", "Send to Mei Ling?"), ("questions", "Add keys"), ("questions", "Connect a service"), ("blocked", "Plan stuck"), ("blocked", "Missed follow-up"), ("failed", "Run failed"), ("review", "Stopped")] {
             assert_eq!(ask(kind, label, &said), None, "{label}");
         }
         assert_eq!(ask("reply", "New reply", &json!({ "lastMessage": { "role": "user", "text": "**Shall I send it now?**" } })), None);
+    }
+
+    #[test]
+    fn an_open_form_says_its_first_question() {
+        let t = tk(json!({ "id": "a", "status": "review", "outcome": "needs_input" }));
+        let said = json!({ "role": "assistant", "text": "**Two things.**" });
+        let form = |qs: &[&str]| json!({ "openQuestions": qs.len(), "openFormId": "f1", "lastMessage": said, "openForm": qs.iter().map(|q| json!({ "question": q })).collect::<Vec<_>>() });
+        let of = |t: &Tk, n: usize, s: &Value| ask_of(t, &json!({ "kind": "questions", "label": format!("Answer {n} question{}", if n == 1 { "" } else { "s" }) }), Some(s));
+        assert_eq!(of(&t, 1, &form(&["Which logo goes\n on the  bags?"])).as_deref(), Some("Which logo goes on the bags?"));
+        assert_eq!(of(&t, 2, &form(&["Which day?", "Which cake?"])).as_deref(), Some("Which day?"));
+        assert_eq!(of(&t, 1, &form(&[&"字".repeat(300)])).unwrap().chars().count(), 200);
+        assert_eq!(of(&t, 1, &form(&[" "])), None);
+        // Closed without an answer: not its question any more.
+        let closed = tk(json!({ "id": "a", "status": "review", "sessionId": "s1", "closedForms": { "f1": { "sessionId": "s1", "at": "2026-01-01T00:00:00Z" } } }));
+        assert_eq!(of(&closed, 1, &form(&["Which logo?"])), None);
+        // A main ticket that waits because of a task: that task's question is in another chat.
+        let step = json!({ "kind": "questions", "label": "Cart asks a question", "step": "questions", "stepId": "t_2" });
+        assert_eq!(ask_of(&t, &step, Some(&form(&["Which logo?"]))), None);
+    }
+
+    #[test]
+    fn a_waiting_send_card_says_to_whom_and_how_it_starts() {
+        let card = |state: &str, to: &str, text: &str| json!({ "state": state, "to": to, "where": "WhatsApp", "text": text });
+        let of = |cards: Value, label: &str| ask_of(&tk(json!({ "id": "a", "status": "review", "sendCards": cards })), &json!({ "kind": "questions", "label": label }), None);
+        let hi = "Hi Mei Ling,\n\nthe 12th works.";
+        assert_eq!(of(json!([card("sent", "Tan", "Old"), card("waiting", "Mei Ling", hi)]), "Send to Mei Ling?").as_deref(), Some("To Mei Ling on WhatsApp: Hi Mei Ling, the 12th works."));
+        // Several: the first that waits, as on the board's card (`messageLine` in needMe.ts).
+        assert_eq!(of(json!([card("failed", "Tan", "Old"), card("waiting", "Mei Ling", hi), card("waiting", "Ah Seng", "Hi")]), "Send 2 messages?").as_deref(), Some("To Mei Ling on WhatsApp: Hi Mei Ling, the 12th works."));
+        assert_eq!(of(json!([card("failed", "Tan", "Hi Tan")]), "A message was not sent").as_deref(), Some("To Tan on WhatsApp: Hi Tan"));
+        let mut unsure = card("approved", "Tan", "Hi Tan");
+        unsure["unsure"] = true.into();
+        assert_eq!(of(json!([unsure]), "Check if a message went out").as_deref(), Some("To Tan on WhatsApp: Hi Tan"));
+        assert_eq!(of(json!([card("waiting", "Mei Ling", &"字".repeat(300))]), "Send to Mei Ling?").unwrap().chars().count(), 200);
+        // A task's label over a main ticket whose own card waits, and a form while a card is only on its way.
+        let step = json!({ "kind": "questions", "label": "Cart asks a question", "step": "questions" });
+        assert_eq!(ask_of(&tk(json!({ "id": "a", "status": "review", "sendCards": [card("waiting", "Mei Ling", hi)] })), &step, None), None);
     }
 
     #[test]

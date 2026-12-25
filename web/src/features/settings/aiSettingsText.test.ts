@@ -64,3 +64,16 @@ test("each AI says how to sign in: Gemini in Antigravity, Grok and Codex in Term
   expect(aiState(off("grok", "Grok"), "Grok", false).hint).toBe("Open a terminal, run grok login, then tap Check again.");
   expect(aiState(null, "Grok", true).hint).toBe("Install Grok on this Mac, then tap Check again.");
 });
+
+test("a full Claude says when its tickets go on", () => {
+  const c = (percent: number) => claude({ windows: [{ key: "five_hour", label: "5-hour", percent, resetsAt: inHours(3) }], fetchedAt: "" });
+  expect(usageWarning(c(100), now, "Claude tickets go on at 15:48.")).toBe("The 5 hour limit is used up. Claude tickets go on at 15:48.");
+  expect(usageWarning(c(97), now, "Claude tickets go on at 15:48.")).toBe("Claude tickets go on at 15:48.");
+  expect(usageWarning(c(100), now, "New Claude tickets wait until 17:19. Work already going goes on and can cost extra."))
+    .toBe("New Claude tickets wait until 17:19. Work already going goes on and can cost extra.");
+  // Nothing waits: only what is used up.
+  expect(usageWarning(c(100), now, null)).toBe("The 5 hour limit is used up.");
+  // Not known yet, and another AI: as before.
+  expect(usageWarning(c(100), now)).toBe("The 5 hour limit is used up: its tickets wait until it resets.");
+  expect(usageWarning(c(31), now, null)).toBeNull();
+});

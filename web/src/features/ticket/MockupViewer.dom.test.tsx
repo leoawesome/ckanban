@@ -43,11 +43,12 @@ const click = (el: HTMLElement) => act(async () => { el.click(); });
 const preview = (i: number) => click(document.querySelectorAll<HTMLElement>(".qpreview")[i]);
 const flip = (name: string) => click(dialog()!.querySelector<HTMLElement>(`[aria-label="${name} design"]`)!);
 const picked = () => [...document.querySelectorAll(".qopt.on .qlabel")].map((e) => e.textContent);
-const type = (text: string) => act(async () => {
-  const el = document.querySelector<HTMLTextAreaElement>(".qother")!;
+const type = (text: string, el = document.querySelector<HTMLTextAreaElement>(".qother")!) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 });
+const remark = () => dialog()!.querySelector<HTMLTextAreaElement>(".mock-say .qother")!;
+const key = (el: HTMLElement, name: string) => act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
 const message = (data: unknown, source: unknown) => act(async () => {
   const e = new Event("message");
   Object.assign(e, { data });
@@ -130,6 +131,39 @@ test("one question with typed text: it picks and returns, and sends nothing", as
   await click(use());
   expect(dialog()).toBeNull();
   expect(picked()).toEqual(["a: line"]);
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+test("What should change?: the words are the form's own answer, stay on the next design, and go with the pick", async () => {
+  const { onSubmit } = await mount([design]);
+  await preview(0);
+  await type("Less brown", remark());
+  expect(document.querySelector<HTMLTextAreaElement>(".qopts .qother")!.value).toBe("Less brown");
+  await flip("Next");
+  expect(remark().value).toBe("Less brown");
+  // The arrows move in the words, not to another design.
+  await key(remark(), "ArrowLeft");
+  expect(title()).toBe("b: mark");
+  // Words stand there now, so the pick doesn't send the form.
+  await click(use());
+  expect([dialog(), picked(), onSubmit.mock.calls.length]).toEqual([null, ["b: mark"], 0]);
+  // Already picked: a tap says yes to it, and doesn't take it off again.
+  await preview(1);
+  expect(remark().value).toBe("Less brown");
+  await click(use());
+  expect([dialog(), picked()]).toEqual([null, ["b: mark"]]);
+  await click(document.querySelector<HTMLElement>(".qmain")!);
+  expect(onSubmit.mock.calls[0][0]).toContain("b: mark");
+  expect(onSubmit.mock.calls[0][0]).toContain("Less brown");
+});
+
+test("Enter in the box goes back to the form with the words and sends nothing", async () => {
+  const { onSubmit } = await mount([design]);
+  await preview(0);
+  await type("Less brown", remark());
+  await key(remark(), "Enter");
+  expect(dialog()).toBeNull();
+  expect(document.querySelector<HTMLTextAreaElement>(".qother")!.value).toBe("Less brown");
   expect(onSubmit).not.toHaveBeenCalled();
 });
 

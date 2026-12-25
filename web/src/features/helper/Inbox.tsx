@@ -114,6 +114,16 @@ export function RowMore({ label, actions }: { label: string; actions: { label: s
   );
 }
 
+/** Something didn't load: what, with Retry (`retrying`: it is being asked again). */
+export function LoadNotice({ retrying, onRetry, children, ...rest }: { retrying: boolean; onRetry: () => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, "role" | "children">) {
+  return (
+    <div className="inbox-notice small">
+      <span role="status">{retrying ? "Retrying…" : children}</span>
+      <button type="button" className="btn" {...rest} aria-disabled={retrying} onClick={onRetry}>Retry</button>
+    </div>
+  );
+}
+
 /** What the Inbox list needs: the entries and what each action does. */
 export interface InboxProps {
   inboxState: "loading" | "ready" | "failed" | "retrying";
@@ -211,7 +221,7 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
  * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
  */
-export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onAnswer = onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage, emptyText = "Nothing needs you right now." }: InboxProps & {
+export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onAnswer = onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage, emptyText = "Nothing needs you right now.", alertsFailed }: InboxProps & {
   onClose?: () => void;
   /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
   focusRequest?: number;
@@ -219,6 +229,8 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
   page?: boolean;
   /** Said when nothing is listed (the Inbox page: urgent cards above it still wait). */
   emptyText?: string;
+  /** The urgent alerts failed to load too: one line says both, and its Retry loads both. */
+  alertsFailed?: boolean;
 }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [showOlder, setShowOlder] = useState(false);
@@ -361,12 +373,9 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
             )}
             {inboxState === "loading" && <p className="inbox-empty muted small" role="status">Loading tickets…</p>}
             {(inboxState === "failed" || inboxState === "retrying") && (
-              <div className="inbox-notice small">
-                <span role="status">{inboxState === "retrying" ? "Retrying…"
-                  : items.length || snoozed.length ? "Couldn’t refresh tickets. Showing the last results." : "Couldn’t load tickets."}</span>
-                <button type="button" className="btn" role="menuitem" aria-disabled={inboxState === "retrying"}
-                  onClick={retryInbox}>Retry</button>
-              </div>
+              <LoadNotice role="menuitem" retrying={inboxState === "retrying"} onRetry={retryInbox}>
+                {`Couldn’t ${items.length || snoozed.length ? "refresh" : "load"} tickets${alertsFailed ? " or urgent alerts" : ""}.${items.length || snoozed.length ? " Showing the last results." : ""}`}
+              </LoadNotice>
             )}
             {inboxState === "ready" && !items.length && <p className="inbox-empty muted small" role="status">{emptyText}</p>}
             {groups.waiting.length > 0 && <div className="inbox-board" role="presentation">Waiting on you · {groups.waiting.length}</div>}

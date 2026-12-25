@@ -67,7 +67,11 @@ pub async fn answer(x: &Arc<Extras>, c: &Call<'_>) -> Answer {
     }
     if c.parts[0] == "plan" {
         let answer = (c.plan)().await;
-        return ok(x.plan_totals(&answer, ckanban_core::time::now_ms()));
+        let x = x.clone();
+        return match tokio::task::spawn_blocking(move || x.plan_totals(&answer, ckanban_core::time::now_ms())).await {
+            Ok(v) => ok(v),
+            Err(e) => fail(500, e.to_string()),
+        };
     }
     let slug = c.parts[1].as_str();
     let dir = ckanban_core::DataDir::new(x.root());

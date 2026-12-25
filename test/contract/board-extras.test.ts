@@ -163,6 +163,8 @@ describe("usage", () => {
     expect(Object.keys(r.data.plans.claude).sort()).toEqual(["fiveHour", "week"]);
     expect(r.data.plans.claude.fiveHour).toHaveProperty("pctPerUsd", null);
     expect(typeof r.data.working).toBe("number");
+    // Claude can work: nothing waits for a reset.
+    expect(r.data).toMatchObject({ fullUntil: null, credit: true });
   });
 
   test("GET /api/team-usage counts each teammate's and squad's huddles on every board", async () => {

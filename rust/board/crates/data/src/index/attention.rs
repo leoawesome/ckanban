@@ -263,7 +263,7 @@ fn pending_unanswered(s: Option<&Value>, list: &str, t: &Tk, cards: &str) -> boo
 }
 
 /// The questions form open in its chat, as the badge's words.
-fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
+pub(super) fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
     let q = if form_closed(t, s) { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
     (q > 0.0).then(|| format!("Answer {} question{}", js_string(q), if q == 1.0 { "" } else { "s" }))
 }

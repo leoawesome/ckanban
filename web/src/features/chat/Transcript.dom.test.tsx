@@ -124,3 +124,43 @@ test("copying a draft, or selected words, still gives the whole address", async 
   sel.selectAllChildren(host.querySelector("blockquote")!);
   expect(sel.toString().trim()).toBe(`The report is in ${OUT}/report.md.`);
 });
+
+/** Copies a reply's Draft card with a stand-in clipboard. `rich: false`: a browser that takes no formatting. */
+async function copyDraftOf(text: string, rich = true) {
+  const got: { plain?: string; html?: string; plainOnly: boolean } = { plainOnly: true };
+  class Item { constructor(readonly data: Record<string, Blob | Promise<Blob>>) {} }
+  (globalThis as { ClipboardItem?: unknown }).ClipboardItem = rich ? Item : undefined;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+    writeText: async (t: string) => { got.plain = t; },
+    write: async ([item]: Item[]) => {
+      got.plainOnly = false;
+      got.plain = await (await item.data["text/plain"]).text();
+      got.html = await (await item.data["text/html"]).text();
+    },
+  } });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() => root.render(createElement(Markdown, { text, drafts: true })));
+  unmount = () => act(() => root.unmount());
+  await act(async () => { host.querySelector<HTMLButtonElement>(".draft-copy")!.click(); });
+  delete (globalThis as { ClipboardItem?: unknown }).ClipboardItem;
+  return { ...got, says: host.querySelector(".draft-copy")!.textContent };
+}
+
+const DRAFT = "Here it is:\n\n> Hi Sam,\n> we keep the date **fully** as agreed, see [ABC-1](https://example.com/abc-1?a=1&b=2).\n>\n> - the date\n> - the price\n>\n> Best";
+
+test("Copy on a Draft card keeps bold, lists and links, with the plain text beside it", async () => {
+  const got = await copyDraftOf(DRAFT);
+  expect(got.plain).toBe("Hi Sam,\nwe keep the date fully as agreed, see ABC-1.\n\n- the date\n- the price\n\nBest");
+  expect(got.html).toContain('<strong>fully</strong> as agreed, see <a href="https://example.com/abc-1?a=1&amp;b=2">ABC-1</a>.');
+  expect(got.html).toContain("<li>the date</li><li>the price</li>");
+  expect(got.html).not.toContain("Copy");
+  expect(got.says).toBe("Copied ✓");
+});
+
+test("a Draft without formatting, or a browser that can't take it, copies the plain text as before", async () => {
+  expect(await copyDraftOf("Here:\n\n> Hi, the desk is ready.\n> Can you come at 4?\n>\n> *Thanks!*"))
+    .toEqual({ plain: "Hi, the desk is ready.\nCan you come at 4?\n\nThanks!", plainOnly: true, says: "Copied ✓" });
+  expect((await copyDraftOf(DRAFT, false)).plain).toBe("Hi Sam,\nwe keep the date fully as agreed, see ABC-1.\n\n- the date\n- the price\n\nBest");
+});

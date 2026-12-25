@@ -249,6 +249,12 @@ impl RunLoop {
     /// The log's line of a wake: what it waited for (`waited`) and what woke it (`event`; none: its time came).
     pub(super) fn woke_entry(&self, f: &Value, e: Option<&Event>) -> Value {
         let mut m: Map<String, Value> = obj(json!({ "at": ckanban_core::time::iso(self.now()), "kind": "woke", "dueAt": s(f, "dueAt"), "note": f.get("note").cloned().unwrap_or(Value::Null) }));
+        // For the same follow-up once more, when a usage limit cuts off the run it starts (`follow_up_again`).
+        for k in ["setAt", "cancelOnReply", "event"] {
+            if let Some(v) = f.get(k) {
+                m.insert(k.into(), v.clone());
+            }
+        }
         if let Some(w) = wait_of(f) {
             m.insert("waited".into(), json!(kind(w)));
         }
@@ -262,7 +268,7 @@ impl RunLoop {
     pub(super) fn waited(&self, f: &Value, e: Option<&Event>) -> crate::prompts::types::Waited {
         crate::prompts::types::Waited {
             words: wait_of(f).and_then(words),
-            event: e.map(|e| format!("{} ({})", e.what, format_at(&e.at))),
+            event: e.map(|e| format!("{} ({})", e.what, format_at(&e.at))).or_else(|| f.get("event").and_then(Value::as_str).map(str::to_string)),
             blind: wait_of(f).map(|w| s(w, "blind").to_string()).filter(|b| !b.is_empty()),
         }
     }
