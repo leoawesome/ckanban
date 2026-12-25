@@ -200,8 +200,14 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
         ["guest-options"] => Ok(Reply::Json(200, runs.guest_options(slug, id).map_err(err)?)),
         ["run-undo", undo_id, what] => {
             req.live_or("Undoing or redoing a run", &*req.user)?;
-            let out = runs.run_undo_action(slug, id, undo_id, *what == "redo").map_err(err)?;
-            credit(runs, req, slug, id, if *what == "redo" { "Undone run put back" } else { "Run undone" });
+            let asker = req.live.is_some().then(|| req.run.as_deref().map(split_run)).flatten();
+            let out = runs.run_undo_action(slug, id, undo_id, *what == "redo", asker).map_err(err)?;
+            credit(runs, req, slug, id, match (out["run"].get("task").is_some(), *what == "redo") {
+                (true, true) => "Undone work of a task put back",
+                (true, false) => "A task's work undone",
+                (false, true) => "Undone run put back",
+                (false, false) => "Run undone",
+            });
             Ok(Reply::Json(200, out))
         }
         ["ask"] => {

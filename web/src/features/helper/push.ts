@@ -4,7 +4,9 @@ import { ALERT_OPENS } from "../../lib/alertOpens";
 import { api, type DroppedPushDevice, type PushDevice } from "../../lib/api";
 import { openFromNotification } from "../chat/msgNav";
 import { hashMoved } from "./helper";
-import { afterBackSteps } from "../../app/backEntry";
+import { afterBackSteps, keptLayers, layersOf } from "../../app/backEntry";
+import { parseHash } from "../../app/hash";
+import { PHONE_QUERY } from "../../hooks/usePhone";
 
 /** ok: can turn on; insecure: not https/localhost; ios-browser: iPhone/iPad Safari tab (needs Home Screen first). */
 export type PushSupport = "ok" | "insecure" | "ios-browser" | "unsupported";
@@ -140,8 +142,17 @@ export function openAlert(hash: string): void {
   afterBackSteps(() => {
     // A message opens over the page the user is on (marked, so its Back returns there); other pages just open.
     const from = location.href;
-    if (openFromNotification(history, hash, location.hash)) hashMoved(from);
-    else window.location.hash = hash;
+    if (openFromNotification(history, hash, location.hash)) return hashMoved(from);
+    // On a phone a ticket keeps the page under it too (the full-screen chat, the Inbox): Back returns there. Not with a
+    // window over that page, one with words typed in it: the address closes the page as before, and the window asks.
+    const kept = window.matchMedia(PHONE_QUERY).matches && parseHash(hash).ticket ? keptLayers(history.state) : [];
+    if (!kept.length || kept.length < layersOf(history.state).length || location.hash === hash) {
+      window.location.hash = hash;
+      return;
+    }
+    const depth = (history.state as { ckDepth?: number } | null)?.ckDepth ?? 0;
+    history.pushState({ ckDepth: depth + 1, ckLayers: kept }, "", hash);
+    hashMoved(from);
   });
 }
 

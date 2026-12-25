@@ -96,6 +96,7 @@ import { handedOver, heldByReply, inSession, liveProgress, userAfterSaved, type 
 import { copyFile, downloadFile } from "../../lib/share";
 import { draftKey, formKey } from "../../lib/drafts";
 import { fullTime, timeAgo } from "../../lib/time";
+import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useNow } from "../../hooks/useNow";
 import { AskAbout } from "./AskAbout";
 import { Markdown } from "./Transcript";
@@ -320,6 +321,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const r = await api.conversation(slug, ticket.id);
     if (seq < tailApplied.current) return null;
     tailApplied.current = seq;
+    setLoadError(null);
     setPage((prev) => {
       if (!prev) return { entries: r.entries, start: r.start };
       // Entries that did not change keep the objects already on screen, so their blocks aren't drawn again; a
@@ -344,6 +346,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       setPage((p) => p ?? { entries: [], start: 0 });
     });
   }, [loadTail]);
+  useLoadAgain(loadError, () => void loadTail().catch(() => {}));
 
   const {
     actionsOff, forkFrom, rewound, setUndo, setUndone, undo, undoRewound, undone,

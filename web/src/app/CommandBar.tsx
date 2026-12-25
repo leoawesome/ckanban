@@ -10,7 +10,7 @@ import { fromHit, wordHits } from "../features/chatsearch/chatHits";
 import { fullTime, timeAgo } from "../lib/time";
 import { Keys } from "../components/KeyHint";
 import { usePhone } from "../hooks/usePhone";
-import { useFocusTrap, useLayer } from "../lib/layers";
+import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
 import { afterBackSteps, useBackEntry } from "./backEntry";
 import { namesAction } from "./commandOrder";
@@ -196,6 +196,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
   const backdrop = useBackdropClose(onClose);
   const phone = usePhone();
   useBackEntry(phone, onClose);
+  useAlertShuts(onClose);
 
   const query = q.trim();
   const open = useSearchSource("open tickets", openRows, "all", api.openTickets);

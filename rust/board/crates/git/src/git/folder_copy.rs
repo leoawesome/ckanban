@@ -18,6 +18,9 @@
 //!   task's file in its copy (`<file>.from-project-folder`) and the task merges by hand and calls again. A file is
 //!   written to a temporary name in its folder and renamed into place (new files are linked in, never over a file that
 //!   appeared meanwhile), and the project file is looked at again right before each write or delete.
+//! - Undo: right before the files go in, the board saves how the project folder looks (`BoardOps::hand_in`, the same
+//!   copy an ordinary run gets, `run_undo`), and the main ticket's chat shows them with Undo. Without such a copy the
+//!   work goes in all the same.
 //! - Removing a copy (`remove_folder_copy`, used by `remove_ticket_worktree` for every caller): only the board's own
 //!   copy of this project, and only when it has no change that isn't in the project folder yet. After a run
 //!   (`remove_copied_folder_copy`), when the task is Done, when its feature is Done or deleted, and by the sweep.
@@ -39,7 +42,7 @@ use sha1::{Digest, Sha1};
 use super::clone;
 use super::feature_clone::CLONED_FROM;
 use super::landing::{Git, MERGE_TRIES};
-use super::ops::{s, set, truthy};
+use super::ops::{Handed, s, set, truthy};
 use super::repo::{self, Removed};
 use crate::api::Failure;
 use crate::dryrun;
@@ -360,9 +363,15 @@ enum Step {
     Agree { rel: String, c: Option<St> },
 }
 
-/// Copies the task's work in `copy` back into `project` (see the module docs). Blocking; the caller holds the main
-/// ticket's merge lock, so one copy back runs at a time per feature.
+#[cfg(test)]
 pub fn copy_back_blocking(copy: &Path, project: &Path) -> Result<CopyBack, String> {
+    copy_back_into(copy, project, &mut Vec::new())
+}
+
+/// Copies the task's work in `copy` back into `project` (see the module docs). `handed` gets each file changed in the
+/// project folder, also when a later one fails. Blocking; the caller holds the main ticket's merge lock, so one copy
+/// back runs at a time per feature.
+pub fn copy_back_into(copy: &Path, project: &Path, handed: &mut Vec<Handed>) -> Result<CopyBack, String> {
     let mut snap = load_snapshot(copy)?;
     if !same_path(Path::new(&snap.project), project) {
         return Err("this copy was made from another folder".into());
@@ -482,6 +491,8 @@ pub fn copy_back_blocking(copy: &Path, project: &Path) -> Result<CopyBack, Strin
                     Ok(_) => {
                         snap.files.remove(&from);
                         set_entry(&mut snap, &to, Some(c), &tp);
+                        handed.push(Handed { rel: from.clone(), before: Some(p), there: false });
+                        handed.push(Handed { rel: to.clone(), before: None, there: true });
                         changed.push(format!("{from} (now {to})"));
                     }
                     Err(e) => {
@@ -515,6 +526,7 @@ pub fn copy_back_blocking(copy: &Path, project: &Path) -> Result<CopyBack, Strin
                 match r {
                     Ok(true) => {
                         set_entry(&mut snap, &rel, c, &pp);
+                        handed.push(Handed { rel: rel.clone(), before: p, there: c.is_some() });
                         match (c, p) {
                             (None, _) => deleted.push(rel),
                             (Some(_), None) => added.push(rel),
@@ -695,8 +707,23 @@ impl Git {
         if !is_copy_of(&project, copy) {
             return Err("your copy of the folder isn't one the board made from the project folder, so nothing was copied back; say so in your summary".into());
         }
+        // In a folder with version history the old text is there already.
+        let plain = matches!(repo::repo_kind(&project, false).await, repo::RepoKind::Plain | repo::RepoKind::Empty);
         let (c, p) = (copy.to_path_buf(), project.clone());
-        let r = tokio::task::spawn_blocking(move || copy_back_blocking(&c, &p)).await.unwrap_or_else(|e| Err(e.to_string()))?;
+        let (ops, sl, m, t) = (self.ops.clone(), slug.to_string(), main_id.to_string(), tool.clone());
+        // One blocking step, so nothing can stop between saving the old files, copying the new ones and recording them
+        // except the board itself.
+        let (r, card) = tokio::task::spawn_blocking(move || {
+            let undo = if plain { ops.hand_in(&sl, &m, &t, &c) } else { None };
+            let mut handed = Vec::new();
+            let r = copy_back_into(&c, &p, &mut handed);
+            // Also after a failure halfway: the files that did go in can be undone.
+            let card = undo.is_some_and(|u| u.done(&handed));
+            (r, card)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let r = r?;
         let fail = |what: String| -> Result<String, Failure> {
             let fails = tool.get("mergeFails").and_then(Value::as_u64).unwrap_or(0) + 1;
             self.ops.patch(slug, tool_id, super::ops::patch1("mergeFails", json!(fails)))?;
@@ -748,8 +775,11 @@ impl Git {
                     }
                     let plural = if n == 1 { "" } else { "s" };
                     let title = s(&tool, "title").unwrap_or("");
-                    self.ops.add_comment(slug, main_id, "ai", &format!("Copied {n} file{plural} of {tool_id} \"{title}\" back into the project folder."));
-                    self.ops.emit_ticket(slug, main_id);
+                    // The main ticket's chat shows either the card with Undo or this line, never both.
+                    if !card {
+                        self.ops.add_comment(slug, main_id, "ai", &format!("Copied {n} file{plural} of {tool_id} \"{title}\" back into the project folder."));
+                        self.ops.emit_ticket(slug, main_id);
+                    }
                     let mut m = format!("Copied {n} file{plural} back into the project folder ({}).", parts.join("; "));
                     if added.iter().chain(&changed).chain(&deleted).any(|f| clone::is_lockfile(f)) {
                         m.push_str(&self.install_in_project(slug, main_id, &profile));

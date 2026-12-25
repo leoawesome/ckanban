@@ -4,7 +4,7 @@ import { api, copy, type FileRootName, type Ticket, type TicketFile } from "../.
 import { formatSize } from "../../lib/attachText";
 import { fileFinder, FileLinkContext, type FileLinks } from "../../lib/fileLinkContext";
 import { CheckIcon, ChevronLeftIcon, CloseIcon, CopyIcon } from "../../components/icons";
-import { useLayer } from "../../lib/layers";
+import { useAlertShuts, useLayer } from "../../lib/layers";
 import { useBackEntry } from "../../app/backEntry";
 import { forPopup, FRAME_CLOSE, openInTab } from "./Outputs";
 import { PdfView } from "./PdfView";
@@ -114,6 +114,7 @@ function FileViewer({ slug, ticketId, ticket, back, width, path, onClose }: {
   }, []);
   // On a phone the Back gesture closes the file, not the ticket.
   useBackEntry(phone, close);
+  useAlertShuts(close, phone);
 
   // Esc pressed inside a page. The page in the frame is untrusted: only this frame, and only this one word, counts.
   const frame = useRef<HTMLIFrameElement>(null);

@@ -115,3 +115,54 @@ test("on a computer a menu adds no Back step", async () => {
   await later();
   expect(layers()).toBe(own);
 });
+
+test("a tapped alert closes a list open in a form, and the words typed there stay", async () => {
+  const { openAlert } = await import("../features/helper/push");
+  const { Select } = await import("./Select");
+  function Form() {
+    const [open, setOpen] = useState(true);
+    return open ? <Modal title="Under" onClose={() => setOpen(false)}>
+      <input aria-label="Name" />
+      <Select value="a" onChange={() => {}} options={[{ value: "a", label: "A" }, { value: "b", label: "B" }]} ariaLabel="Column" />
+    </Modal> : null;
+  }
+  await act(async () => { window.happyDOM.setViewport({ width: 390, height: 844 }); });
+  history.replaceState(null, "", "#/before");
+  history.pushState(null, "", "#/demo");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<Form />));
+  await act(async () => {
+    const name = document.querySelector<HTMLInputElement>("input")!;
+    name.value = "Oven";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>(".select-trigger")!.click());
+  await later();
+  expect(sheet()).toBe(true);
+  await act(async () => openAlert("#/demo/t_1"));
+  await later();
+  expect([sheet(), windows(), document.querySelector<HTMLInputElement>("input")!.value]).toEqual([false, ["Under"], "Oven"]);
+});
+
+test("on a computer a tapped alert leaves a menu alone", async () => {
+  await start(1280);
+  await act(async () => { window.dispatchEvent(new Event("ckanban-alert-opens")); });
+  // Its window closes for the alert, as before; a menu on the page itself has no window.
+  await act(async () => root.render(<TaskMenu title="Bread" shown={false} showHint="" busy={false} onShow={() => {}} />));
+  await act(async () => more().click());
+  await act(async () => { window.dispatchEvent(new Event("ckanban-alert-opens")); });
+  expect(document.querySelector(".row-more-menu")).not.toBeNull();
+});
+
+test("a tapped alert leaves a question with a half-typed name open", async () => {
+  const { openAlert } = await import("../features/helper/push");
+  const { ConfirmDialog } = await import("./ConfirmDialog");
+  await act(async () => { window.happyDOM.setViewport({ width: 390, height: 844 }); });
+  history.replaceState(null, "", "#/demo");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<ConfirmDialog title="Rename chat" confirmLabel="Save" onCancel={() => root.render(<p>gone</p>)} onConfirm={() => {}}><input aria-label="Chat name" /></ConfirmDialog>));
+  document.querySelector<HTMLInputElement>("input")!.value = "Bread";
+  await act(async () => openAlert("#/~messages/m_1"));
+  await later();
+  expect(document.querySelector<HTMLInputElement>("input")?.value).toBe("Bread");
+});

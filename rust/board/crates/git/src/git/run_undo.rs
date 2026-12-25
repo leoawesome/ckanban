@@ -8,6 +8,8 @@
 //!   (another drive, not APFS) or a folder too big to clone within the time limit gets no snapshot, never a byte copy.
 //! - At the run's end (`finish`): the folder is compared with what was noted; files added, changed or deleted are kept
 //!   with each one's state after the run (size, change time, content hash).
+//! - A task's work copied into the folder (`folder_copy::copy_back`) gets the same: `take` right before, then
+//!   `finish_files`, which keeps only the files that were copied in.
 //! - `undo`: every file the run changed or deleted goes back and every file it added goes, unless the file is
 //!   different now from its after-run state (it stays, and is listed). The current versions are cloned into `redo/`
 //!   first, so one `redo` can put them back (by the same rule). Writes go to a temporary name and are renamed into
@@ -24,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use super::clone;
 use super::folder_copy::{St, ctime, safe_rel, same_content, stat, version_of, walk, write_into};
+use super::ops::Handed;
 
 /// The marker and record inside each snapshot folder: a folder without it is never removed by `prune`.
 pub const MARKER: &str = ".ckanban-run-undo.json";
@@ -92,6 +95,9 @@ pub struct Record {
     pub ticket: String,
     pub run: f64,
     pub project: String,
+    /// The task whose work is copied in ("": an ordinary run).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task: String,
     #[serde(rename = "madeAt")]
     pub made_at: String,
     #[serde(rename = "madeMs", default)]
@@ -142,6 +148,13 @@ pub fn load(dir: &Path) -> Result<Record, String> {
 /// The snapshot folder is one `take` made (has the marker).
 pub fn is_snapshot(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(MARKER)).is_ok_and(|m| m.is_file())
+}
+
+/// The board was stopped while an earlier copy of this task's work went into the folder: some of its files are in, and
+/// a new snapshot would take them for what was there before. Blocking (`root` holds a handful, see `prune`).
+pub fn cut_off(root: &Path, task: &str) -> bool {
+    let Ok(rd) = fs::read_dir(root) else { return false };
+    !task.is_empty() && rd.flatten().map(|e| e.path()).filter(|p| is_snapshot(p)).any(|p| load(&p).is_ok_and(|r| r.task == task && r.state == "running"))
 }
 
 /// Takes the snapshot of `project` into `dir` (must not exist) before a run. Err: a plain reason the run can't be
@@ -197,7 +210,7 @@ pub fn take(project: &Path, dir: &Path, mut rec: Record, deadline: Instant) -> R
 
 /// At the run's end: compares the folder with the snapshot and keeps what the run added, changed or deleted. Blocking.
 pub fn finish(project: &Path, dir: &Path, overlapped: bool) -> Result<Record, String> {
-    let mut rec = load(dir)?;
+    let rec = load(dir)?;
     if rec.state != "running" {
         return Err("this snapshot isn't waiting for its run's end".into());
     }
@@ -233,12 +246,53 @@ pub fn finish(project: &Path, dir: &Path, overlapped: bool) -> Result<Record, St
         };
         changes.push(Change { path: rel.clone(), change: change.into(), after, restored: false, undone: None });
     }
+    ready(dir, rec, changes, overlapped)
+}
+
+fn ready(dir: &Path, mut rec: Record, changes: Vec<Change>, overlapped: bool) -> Result<Record, String> {
     rec.before.clear();
     rec.changes = changes;
     rec.overlapped = overlapped;
     rec.state = "ready".into();
     save(dir, &rec)?;
     Ok(rec)
+}
+
+/// After a task's work was copied from `copy` into the folder: keeps exactly the files that were copied in (`handed`),
+/// so what anybody else changed meanwhile is never undone with them. Err when the snapshot doesn't hold a file as it
+/// was right before (undoing would bring back something else). Blocking.
+pub fn finish_files(project: &Path, dir: &Path, copy: &Path, handed: &[Handed], overlapped: bool) -> Result<Record, String> {
+    let rec = load(dir)?;
+    if rec.state != "running" {
+        return Err("this snapshot isn't waiting for its files".into());
+    }
+    let before_dir = dir.join("before");
+    let mut changes = Vec::new();
+    for h in handed {
+        let (pp, bp, cp) = (project.join(&h.rel), before_dir.join(&h.rel), copy.join(&h.rel));
+        if h.before.is_some() && rec.before.get(&h.rel).map(|b| b.0) != h.before {
+            return Err(format!("{} changed while the copy was made", h.rel));
+        }
+        let after = if h.there {
+            let cst = stat(&cp).filter(|s| s.2 != 2).ok_or_else(|| format!("the task's {} is gone", h.rel))?;
+            if h.before.is_some_and(|b| b.2 == cst.2 && b.3 == cst.3) && same_content(&bp, stat(&bp), &cp, Some(cst)) {
+                continue;
+            }
+            // Written again since it was copied in: kept as the task's version, so undo leaves the newer one alone.
+            let task = Fp { st: cst, c: None, h: version_of(&cp, Some(cst)) };
+            Some(fp(&pp).filter(|now| now.st.2 == cst.2 && now.h == task.h).unwrap_or(task))
+        } else {
+            None
+        };
+        let change = match (h.before, h.there) {
+            (None, _) => "added",
+            (Some(_), true) => "changed",
+            (Some(_), false) => "deleted",
+        };
+        changes.push(Change { path: h.rel.clone(), change: change.into(), after, restored: false, undone: None });
+    }
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    ready(dir, rec, changes, overlapped)
 }
 
 /// What an undo or redo did.
@@ -253,7 +307,7 @@ const CHANGED_SINCE_UNDO: &str = "it changed again after the undo, so it was lef
 const LINKED: &str = "a folder on its path is now a link, so the board didn't touch it";
 const MOVED: &str = "it changed while the board was putting files back, so it was left as it is now";
 
-/// Removes the file at `p` if it is still `expect`; then its folders that became empty and aren't in `keep_root`
+/// Removes the file at `p` if it is still `expect`; then its folders that became empty and aren't folders in `keep_root`
 /// (the version going back). Ok(false) when it changed meanwhile.
 fn remove_if(p: &Path, expect: Option<St>, rel: &str, project: &Path, keep_root: Option<&Path>) -> std::io::Result<bool> {
     if stat(p) != expect {
@@ -269,7 +323,8 @@ fn remove_if(p: &Path, expect: Option<St>, rel: &str, project: &Path, keep_root:
     parts.pop();
     while !parts.is_empty() {
         let sub = parts.join("/");
-        if keep_root.join(&sub).exists() || fs::remove_dir(project.join(&sub)).is_err() {
+        // A real folder before the run stays; a folder the run put in a file's place goes, so the file can come back.
+        if fs::symlink_metadata(keep_root.join(&sub)).is_ok_and(|m| m.is_dir()) || fs::remove_dir(project.join(&sub)).is_err() {
             break;
         }
         parts.pop();

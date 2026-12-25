@@ -255,3 +255,131 @@ fn a_case_only_rename_comes_back_on_redo_too() {
     assert!(out.kept.is_empty(), "{out:?}");
     assert_eq!(tree(&p), after);
 }
+
+// ---- a task's work copied into the folder (`finish_files`) ----
+
+/// A project with a copy of it whose task changed a.txt, added new.txt and deleted b.txt; the snapshot, then the copy
+/// back. `between`: what happens in the folder right after the files went in.
+#[cfg(target_os = "macos")]
+fn handed_in(t: &Path, between: impl Fn(&Path)) -> (PathBuf, PathBuf, Result<Record, String>) {
+    use crate::git::folder_copy::{copy_back_into, make_folder_copy};
+    let p = project(t);
+    let copy = t.join("copies/w");
+    make_folder_copy(&p, &copy, "w").unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    fs::write(copy.join("a.txt"), "task\n").unwrap();
+    fs::write(copy.join("new.txt"), "task new\n").unwrap();
+    fs::remove_file(copy.join("b.txt")).unwrap();
+    let dir = snapshots_dir(&p, "p").join("s1");
+    snap(&p, &dir);
+    let mut handed = Vec::new();
+    copy_back_into(&copy, &p, &mut handed).unwrap();
+    between(&p);
+    let r = finish_files(&p, &dir, &copy, &handed, false);
+    (p, dir, r)
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_hand_in_keeps_only_its_own_files() {
+    let t = tempfile::tempdir().unwrap();
+    // The user saves another file while the work goes in.
+    let (p, dir, r) = handed_in(t.path(), |p| fs::write(p.join("c.txt"), "the user's\n").unwrap());
+    let list: Vec<(String, String)> = r.unwrap().changes.into_iter().map(|c| (c.path, c.change)).collect();
+    let want = [("a.txt", "changed"), ("b.txt", "deleted"), ("new.txt", "added")];
+    assert_eq!(list, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    assert!(undo(&p, &dir).unwrap().kept.is_empty());
+    assert_eq!((read(&p.join("a.txt")), read(&p.join("b.txt")), read(&p.join("new.txt"))), ("a\n".into(), "b\n".into(), "<missing>".into()));
+    assert_eq!(read(&p.join("c.txt")), "the user's\n");
+    assert!(redo(&p, &dir).unwrap().kept.is_empty());
+    assert_eq!((read(&p.join("a.txt")), read(&p.join("b.txt")), read(&p.join("new.txt"))), ("task\n".into(), "<missing>".into(), "task new\n".into()));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_file_saved_right_after_the_hand_in_is_never_undone() {
+    let t = tempfile::tempdir().unwrap();
+    let (p, dir, r) = handed_in(t.path(), |p| {
+        fs::write(p.join("a.txt"), "the user's\n").unwrap();
+        fs::write(p.join("b.txt"), "the user's new b\n").unwrap();
+        fs::remove_file(p.join("new.txt")).unwrap();
+    });
+    r.unwrap();
+    let out = undo(&p, &dir).unwrap();
+    assert_eq!(out.done, Vec::<String>::new());
+    assert_eq!(out.kept.len(), 3);
+    assert_eq!((read(&p.join("a.txt")), read(&p.join("b.txt")), read(&p.join("new.txt"))), ("the user's\n".into(), "the user's new b\n".into(), "<missing>".into()));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_hand_in_whose_copy_misses_a_file_has_no_undo() {
+    let t = tempfile::tempdir().unwrap();
+    let p = project(t.path());
+    let dir = snapshots_dir(&p, "p").join("s1");
+    snap(&p, &dir);
+    let was = stat(&p.join("a.txt"));
+    // The file differs from what the snapshot holds: putting that back would bring something else.
+    let other = was.map(|s| St(s.0 + 1, s.1, s.2, s.3));
+    let handed = [crate::git::ops::Handed { rel: "a.txt".into(), before: other, there: true }];
+    assert!(finish_files(&p, &dir, &p, &handed, false).unwrap_err().contains("changed while"));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_case_only_rename_by_a_task_goes_back() {
+    use crate::git::folder_copy::{copy_back_into, make_folder_copy};
+    let t = tempfile::tempdir().unwrap();
+    let p = project(t.path());
+    if !p.join("A.TXT").exists() {
+        return; // a disk that tells the names apart
+    }
+    let copy = t.path().join("copies/w");
+    make_folder_copy(&p, &copy, "w").unwrap();
+    fs::rename(copy.join("a.txt"), copy.join("A.txt")).unwrap();
+    let start = tree(&p);
+    let dir = snapshots_dir(&p, "p").join("s1");
+    snap(&p, &dir);
+    let mut handed = Vec::new();
+    copy_back_into(&copy, &p, &mut handed).unwrap();
+    let after = tree(&p);
+    assert!(after.contains_key("A.txt") && !after.contains_key("a.txt"));
+    finish_files(&p, &dir, &copy, &handed, false).unwrap();
+    assert_eq!(undo(&p, &dir).unwrap().kept, vec![]);
+    assert_eq!(tree(&p), start);
+    assert_eq!(redo(&p, &dir).unwrap().kept, vec![]);
+    assert_eq!(tree(&p), after);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_file_the_run_turned_into_a_folder_comes_back() {
+    let t = tempfile::tempdir().unwrap();
+    let p = project(t.path());
+    let dir = snapshots_dir(&p, "p").join("s1");
+    let start = tree(&p);
+    snap(&p, &dir);
+    fs::remove_file(p.join("a.txt")).unwrap();
+    fs::create_dir_all(p.join("a.txt/deep")).unwrap();
+    fs::write(p.join("a.txt/deep/one.txt"), "one\n").unwrap();
+    finish(&p, &dir, false).unwrap();
+    let out = undo(&p, &dir).unwrap();
+    assert_eq!(out.kept, []);
+    assert_eq!(tree(&p), start);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_task_cut_off_while_its_files_went_in_is_found_again() {
+    let t = tempfile::tempdir().unwrap();
+    let p = project(t.path());
+    let root = snapshots_dir(&p, "p");
+    assert!(!cut_off(&root, "t9"));
+    let mut r = rec("s1", 1.0);
+    r.project = p.to_string_lossy().into_owned();
+    r.task = "t9".into();
+    take(&p, &root.join("s1"), r, Instant::now() + Duration::from_secs(30)).unwrap();
+    assert!(cut_off(&root, "t9") && !cut_off(&root, "t8") && !cut_off(&root, ""));
+    finish_files(&p, &root.join("s1"), &p, &[], false).unwrap();
+    assert!(!cut_off(&root, "t9"));
+}

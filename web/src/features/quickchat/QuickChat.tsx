@@ -120,7 +120,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   const load = useCallback(() => api.chats(slug, null, ai).then((p) => {
     setChats(p.chats);
     setNext(p.next);
-  }).catch((e) => toast(`Couldn't load the chats: ${e.message}`, { tone: "error" })), [slug, ai]);
+  }).catch((e) => toast(`Couldn't load the chats: ${e.message}`, { tone: "error", quiet: true })), [slug, ai]);
   useEffect(() => {
     setChats(null);
     setNext(null);

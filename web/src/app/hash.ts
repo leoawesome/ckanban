@@ -4,9 +4,9 @@ import { type CardPos } from "./keynav";
  * URL hash is the source of truth for what's open: #/<profile> or #/<profile>/<ticketId>. Pages that aren't a board
  * start with "~" (#/~messages, helper.ts) and leave the board and ticket as they are.
  */
-export function parseHash(): { slug: string | null; ticket: string | null } {
-  if (location.hash.startsWith("#/~")) return { slug: null, ticket: null };
-  let path = location.hash.replace(/^#/, "").replace(/\?.*$/, "");
+export function parseHash(hash = location.hash): { slug: string | null; ticket: string | null } {
+  if (hash.startsWith("#/~")) return { slug: null, ticket: null };
+  let path = hash.replace(/^#/, "").replace(/\?.*$/, "");
   try {
     path = decodeURIComponent(path);
   } catch {}

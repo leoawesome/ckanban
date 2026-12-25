@@ -1169,14 +1169,18 @@ Written by the daemon but not under `root`, listed so a port knows they exist:
   every file the board looks at (packages, version-control folders, `target`, `.next`, `.venv` and Python
   environments skipped, as for task copies) is cloned one by one (APFS clones, never a byte copy; at most 3 seconds,
   else the run starts without one) into `<parent of the board folder>/.ckanban-snapshots/<slug>/<ticket id>-r<run>-<ms>/before/`.
-  Its marker `.ckanban-run-undo.json` is `{ v: 1, id, board, ticket, run, project, madeAt, madeMs, state ("taking",
+  Its marker `.ckanban-run-undo.json` is `{ v: 1, id, board, ticket, run, project, task? (the task's id, for its work copied in), madeAt, madeMs, state ("taking",
   "running", "ready", "undoing", "undone", "redoing", "redone"; a cut-off undo or redo finishes on the next try), overlapped, before?: { <path>: [St, ctime ns] } (dropped at the run's end),
   changes: [{ path, change ("added", "changed", "deleted"), after?: Fp, restored?, undone?: Fp }], kept: [{ path,
   why }] }`, `Fp` being `{ st: St, c?: <ctime ns>, h: <sha1 | "link:<target>"> }`. An undo clones the run's
   versions into `redo/` first. At most 10 snapshots per board folder and none older than 14 days: the rest are
   removed after each run and at daemon start (only folders with the marker; report-only with `CKANBAN_RUST_DELETE=0`).
-  A run that changed nothing keeps no snapshot.
-- `tickets/<id>/run-undo.json` (in the data folder): `{ runs: [{ id, run, startedAt, endedAt, durationMs, costUsd?,
+  A run that changed nothing keeps no snapshot. A task's work copied into the folder gets the same snapshot, named
+  `<main ticket id>-t<ms>`, with the main ticket as `ticket` and `run` 0; `changes` holds only the files copied in. One
+  left in state "taking" or "running" by a stopped daemon has no entry and goes with the pruning; while one in state
+  "running" is there, the same `task`'s next work gets no snapshot (its Undo would cover only the rest of the files).
+- `tickets/<id>/run-undo.json` (in the data folder): `{ runs: [{ id, run, task? ({ id, title }: a task's work on its
+  main ticket, `run` is 0 then), startedAt, endedAt, durationMs, costUsd?, lines?, reviewFiles? (runs only),
   overlapped, state ("ready", "undone", "redone", "nothing", "unavailable"), why? (unavailable), count?, files?:
   [{ path, change }] (first 100), kept?, done?, undoneAt?, redoneAt? }] }`, the last 20 runs, written atomically.
 - Claude session transcripts: `$CLAUDE_CONFIG_DIR/projects/...` (default `~/.claude`), written only by fork and rewind.

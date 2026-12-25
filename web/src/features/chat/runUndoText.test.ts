@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { confirmText, filesChanged, resultNote, runLength } from "./runUndoText";
+import { confirmText, filesChanged, overlapText, resultNote, runLength } from "./runUndoText";
 
 const run = (x: Record<string, unknown>) => ({ state: "ready", ...x }) as Parameters<typeof filesChanged>[0];
 const four = [
@@ -31,4 +31,14 @@ test("after an undo: green when every file went back, amber naming the files kep
   expect(resultNote(run({ state: "undone", done: 1, kept: [{ path: "a", why }, { path: "b", why }] }))!.rest)
     .toBe(": they changed again after this run, so they were left as they are now. The other file is back to how it was.");
   expect(resultNote(run({ state: "redone", done: 4, kept: [] }))!.lead).toBe("Redone. The run's changes are back in all 4 files.");
+});
+
+test("a task's work says task, not run", () => {
+  const task = { id: "t_1", title: "New prices" };
+  expect(confirmText(run({ task, count: 4, files: four }), false)).toBe("The 3 files this task changed go back to how they were just before its work came in. The new file it added is removed.");
+  expect(confirmText(run({ task, count: 1, files: [four[0]] }), true)).toBe("The task's changes come back in the file it changed, as they were when it finished.");
+  expect(resultNote(run({ task, state: "undone", done: 2, kept: [] }))!.lead).toBe("Undone. All 2 files are back to how they were before this task's work.");
+  expect(resultNote(run({ task, state: "redone", done: 2, kept: [] }))!.lead).toBe("Redone. The task's changes are back in all 2 files.");
+  expect(overlapText(run({ task }))).toContain("only this task's files");
+  expect(overlapText(run({}))).toContain("may include its changes");
 });

@@ -443,6 +443,9 @@ impl crate::git::ops::BoardOps for TicketOps {
                 .map_err(|e| e.to_string())?
         })
     }
+    fn hand_in(&self, slug: &str, main_id: &str, tool: &Value, copy: &std::path::Path) -> Option<Box<dyn crate::git::ops::HandIn>> {
+        self.runs.get()?.hand_in(slug, main_id, tool, copy)
+    }
     fn session_exists(&self, session_id: &str) -> bool {
         crate::provider::transcript(crate::provider::CLAUDE, session_id).is_some()
     }

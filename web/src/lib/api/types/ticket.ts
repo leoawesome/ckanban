@@ -36,7 +36,10 @@ export interface RunUndoKept { path: string; why: string }
 /** A run that edited a folder without version history in place (GET .../run-undo, contracts/api.md "Undo a run"). */
 export interface RunUndo {
   id: string;
+  /** The run's number (0: a task's work, see `task`). */
   run: number;
+  /** A task's work copied into the folder, on its main ticket: the task it is named after. */
+  task?: { id: string; title: string };
   startedAt: string;
   endedAt: string;
   durationMs: number;

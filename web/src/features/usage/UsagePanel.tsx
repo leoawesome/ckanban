@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribe } from "../../lib/api";
+import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { fullTime } from "../../lib/time";
 import { dollars, planOf, planPct, usdToPlanPct } from "../../lib/plan";
 import type { PlanShareDetail } from "../../lib/api/types/usage";
@@ -39,7 +40,7 @@ export function useTicketUsage(slug: string, ticketId: string) {
       if (seen !== cost) load();
     }
   }), [slug, ticketId, load]);
-  return { usage, error, reload: load };
+  return { usage, error, reload: useLoadAgain(error, load) };
 }
 
 /** The per-helper dollars, inside the pay-as-you-go fold. */

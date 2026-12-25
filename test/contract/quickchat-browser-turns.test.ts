@@ -9,7 +9,7 @@ import { asUser } from "./user-browser";
 let d: Daemon;
 // A stand-in Chrome that stays up and answers DevTools, so claims succeed and browsers are really held.
 const CHROME = `#!${process.execPath}
-const { writeFileSync, mkdirSync } = require("node:fs");
+const { writeFileSync, mkdirSync, existsSync } = require("node:fs");
 const dir = process.argv.find(a => a.startsWith("--user-data-dir="))?.split("=").slice(1).join("=");
 if (!dir) process.exit(0);
 const want = Number(process.argv.find(a => a.startsWith("--remote-debugging-port="))?.split("=")[1] ?? 0);
@@ -35,7 +35,8 @@ const s = Bun.serve({ hostname: "127.0.0.1", port: want, fetch(req, srv) {
   } } } });
 mkdirSync(dir, { recursive: true });
 writeFileSync(dir + "/DevToolsActivePort", s.port + "\\n/devtools/browser/" + uuid);
-setInterval(() => {}, 1000);
+// Ends with the test's folder, also when nobody closes it.
+setInterval(() => { if (!existsSync(dir)) process.exit(0); }, 1000);
 `;
 const SLUG = "qa",
   base = `/api/profiles/${SLUG}/chats`;

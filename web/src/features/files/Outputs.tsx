@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, LinkIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
+import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useNow } from "../../hooks/useNow";
 import { baseName, BINARY, dragFile, HTML, IMAGE, MARKDOWN } from "../../lib/share";
 import { ShareMenu } from "./ShareMenu";
@@ -266,6 +267,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
       ?? fs.slice().sort((a, b) => depthOf(a.name) - depthOf(b.name)).find((f) => MARKDOWN.test(f.name))?.name ?? (fs.find(notAuto) ?? fs[0])?.name ?? null);
   };
 
+  const retry = useLoadAgain(error, load);
   useEffect(() => { load(); }, [slug, ticketId]);
   useEffect(() => subscribe((e) => {
     if ((e.type === "ticket.updated" && e.profile === slug && e.ticket.id === ticketId)
@@ -279,15 +281,17 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   // Match during render so neither the reader nor Share can see the previous file for one frame.
   const path = current && (!narrow || reading) && (kind === "text" || kind === "html") ? open : null;
   const request = useMemo(() => path ? { path, revision: current?.updatedAt } : null, [path, current?.updatedAt]);
-  const [result, setResult] = useState<{ request: NonNullable<typeof request>; text: string } | null>(null);
+  const [result, setResult] = useState<{ request: NonNullable<typeof request>; text: string; error?: string } | null>(null);
+  const [readAgain, setReadAgain] = useState(0);
   const text = result && result.request === request ? result.text : null;
   useEffect(() => {
     if (!request) return;
     let active = true;
-    const finish = (text: string) => { if (active) setResult({ request, text }); };
-    api.outputText(slug, ticketId, request.path).then(finish, (e) => finish(`Could not load: ${e.message}`));
+    const finish = (text: string, error?: string) => { if (active) setResult({ request, text, error }); };
+    api.outputText(slug, ticketId, request.path).then((text) => finish(text), (e) => finish(`Could not load: ${e.message}`, e.message));
     return () => { active = false; };
-  }, [slug, ticketId, request]);
+  }, [slug, ticketId, request, readAgain]);
+  useLoadAgain(result?.request === request ? result?.error ?? null : null, () => setReadAgain((n) => n + 1));
 
   const needle = filter.trim().toLowerCase();
   const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
@@ -357,7 +361,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   if (error && !files.length) {
     return withLinks(
       <div className="banner error inline load-error" role="alert">
-        Couldn't load the outputs: {error} <button className="link-btn" onClick={load}>Retry</button>
+        Couldn't load the outputs: {error} <button className="link-btn" onClick={retry}>Retry</button>
       </div>,
     );
   }

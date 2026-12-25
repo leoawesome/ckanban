@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
 import { TeamIcon, BoardIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
-import { useFocusTrap, useLayer } from "../lib/layers";
+import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
@@ -97,6 +97,7 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
   const phone = usePhone();
   useLayer(onClose);
   useBackEntry(phone, onClose);
+  useAlertShuts(onClose);
   useFocusTrap(box, true);
   const swipe = useSwipeClose(box, onClose);
   const backdrop = useBackdropClose(onClose);

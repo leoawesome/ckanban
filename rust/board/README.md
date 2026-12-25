@@ -764,6 +764,10 @@ are recorded there and in the ticket's `run-undo.json`. `GET/POST .../run-undo[/
 (refused while a run edits the folder, which is held meanwhile). The last 10 per folder, none older than 14 days, are
 kept: pruned after each run and at daemon start.
 
+A task's work copied into such a folder (`git/folder_copy.rs`, `copy_back`) gets the same through `BoardOps::hand_in`: one
+blocking step takes the copy, copies the files in and records them on the main ticket under the task's title. Only the
+files copied in are listed, so nothing others saved meanwhile is undone. No copy, no undo: the work goes in all the same.
+
 ## Review size (`git/review_size.rs`, `runloop/review_size.rs`)
 
 After a run that may change files, a board with `reviewLimit` on (default 400 lines) measures the ticket's whole change

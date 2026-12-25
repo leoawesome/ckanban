@@ -56,7 +56,7 @@ async function chat(): Promise<Caller> {
   const name = `chat${++seq}`;
   const gate = s.gate(name);
   const script = join(root, `${name}.sh`);
-  writeFileSync(script, `${passStep(name)}\nwhile [ ! -e '${gate.file}' ]; do sleep 0.2; done\n`);
+  writeFileSync(script, `${passStep(name)}\nwhile [ -d '${root}' ] && [ ! -e '${gate.file}' ]; do sleep 0.2; done\n`);
   const c = await user("POST", `${PA}/chats`, { ai: `teammate:${gem}`, text: `RUN-FILE ${script}` });
   expect(c.status, c.text).toBe(201);
   const pass = await read(name);

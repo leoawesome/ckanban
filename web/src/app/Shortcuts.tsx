@@ -124,7 +124,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["M", "/"], "Write a message (into the message box)"],
       [["Enter"], "Send"],
       [["Shift", "Enter"], "New line"],
-      [["Esc"], "In the message box: leave it (what you typed stays), again to hide the column"],
+      [["Esc"], "Minimise it (the reply keeps going)"],
     ],
   },
   {

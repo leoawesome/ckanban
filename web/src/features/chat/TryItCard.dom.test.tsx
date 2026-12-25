@@ -116,3 +116,19 @@ test("the run card's files open when they exist, by their exact path; a deleted 
   await act(async () => a[0].click());
   expect(opened.at(-1)).toBe("index.html");
 });
+
+test("a task's work in its main ticket's chat: the task's title, only the files under it, and Undo", async () => {
+  await draw(createElement(RunUndoCard, { slug: "s", ticketId: "t1", onChange() {}, run: {
+    id: "h", run: 0, task: { id: "t_2", title: "New prices" }, startedAt: "", endedAt: "", durationMs: 90_000, overlapped: true, state: "ready", count: 1,
+    files: [{ path: "index.html", change: "changed" }],
+  } }));
+  expect(document.querySelector(".run-card-title")!.textContent).toBe("New prices");
+  expect(document.querySelector(".run-card-meta")!.textContent).toBe("1 file changed");
+  expect(document.querySelector(".run-card-note")!.textContent).toContain("only this task's files");
+  const button = document.querySelector<HTMLButtonElement>(".run-card-btn")!;
+  expect(button.textContent).toBe("Undo");
+  await act(async () => button.click());
+  expect(document.body.textContent).toContain("Undo this task's work?");
+  expect(document.body.textContent).toContain("Undo work");
+  expect(document.body.textContent).not.toMatch(/this run|Run finished/);
+});

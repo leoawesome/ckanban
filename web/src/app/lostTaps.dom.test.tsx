@@ -1,5 +1,5 @@
 // A tap of the user's own that didn't reach the board says so, also while the "can't reach the board" strip holds back
-// the other errors. Nothing else on the screen would tell: the page showed the change at once.
+// the errors of loading in the background. Nothing else on the screen would tell: the page showed the change at once.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import type { InboxItem, Ticket } from "../lib/api";
@@ -77,7 +77,7 @@ for (const [name, tap, says] of taps) {
     up = false;
     boardDown.suspect();
     // Loading in the background stays quiet: the strip says it.
-    toast("Couldn't load the tickets", { tone: "error" });
+    toast("Couldn't load the tickets", { tone: "error", quiet: true });
     flushSync(() => void tap());
     await until(() => lines().length > 0);
     expect(lines()).toEqual([says]);

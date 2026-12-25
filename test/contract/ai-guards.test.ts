@@ -57,7 +57,7 @@ async function quick(slug = A): Promise<Caller> {
   const name = `quick${++seq}`;
   const gate = s.gate(name);
   const script = join(root, `${name}.sh`);
-  writeFileSync(script, `${passStep(name)}\nwhile [ ! -e '${gate.file}' ]; do sleep 0.2; done\n`);
+  writeFileSync(script, `${passStep(name)}\nwhile [ -d '${root}' ] && [ ! -e '${gate.file}' ]; do sleep 0.2; done\n`);
   const chat = await asUser(d.url, "POST", `/api/profiles/${slug}/chats`, { ai: `teammate:${gem}`, text: `RUN-FILE ${script}` });
   expect(chat.status, chat.text).toBe(201);
   const pass = await read(name);

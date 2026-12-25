@@ -53,7 +53,7 @@ export const INBOX_GAP_MS = 3000;
 
 export function quiet<T>(load: () => Promise<T>, what: string, set: (v: T) => void) {
   load().then(set).catch(() => {
-    setTimeout(() => load().then(set).catch(() => toast(`Couldn't load ${what}. It will retry when the connection comes back.`, { tone: "error" })), 3000);
+    setTimeout(() => load().then(set).catch(() => toast(`Couldn't load ${what}. It will retry when the connection comes back.`, { tone: "error", quiet: true })), 3000);
   });
 }
 

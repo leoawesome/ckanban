@@ -5,7 +5,7 @@
 // as soon as an answer comes (the live connection's reconnect then refetches everything).
 // Kept free of DOM and React types so bun tests can drive it with a fake clock.
 
-/** "checking": something failed and the page is asking; nothing shows yet, but error toasts are held. */
+/** "checking": something failed and the page is asking; nothing shows yet, but the error toasts of background loads are held. */
 export type DownState = "up" | "checking" | "down" | "gaveUp";
 
 /** Down this long before the strip shows, so a blip (a quick restart) doesn't flash it. */

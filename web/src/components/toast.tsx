@@ -105,11 +105,11 @@ export function holdHidden(ids: number[]) {
 }
 
 /** Small message at the bottom of the screen. Info goes after 4s, one with Undo after 8s; errors stay until closed. */
-export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number; always?: boolean; same?: string } = {}): number {
+export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number; always?: boolean; quiet?: boolean; same?: string } = {}): number {
   const tone = opts.tone ?? "info";
-  // The board isn't answering: its strip under the header says so once, instead of an error per failed request.
-  // `always`: shown anyway, for an edit or a tap that was lost (nothing else on the screen says so; tapFailed.tsx).
-  if (tone === "error" && !opts.always && boardDown.state() !== "up") return 0;
+  // `quiet`: loading in the background failed. While the board isn't answering, its strip under the header says so once,
+  // instead of an error per failed load. Everything else shows: nothing on the screen tells that a tap was lost.
+  if (tone === "error" && opts.quiet && boardDown.state() !== "up") return 0;
   const id = nextId++;
   // 0 = stays until closed (errors, MASTER §9 Toasts).
   const ms = opts.ms ?? (tone === "error" ? 0 : opts.action ? 8000 : 4000);

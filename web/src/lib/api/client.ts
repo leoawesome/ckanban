@@ -7,6 +7,7 @@ import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
 import { lane } from "./lane";
 import { req } from "./request";
+import { boardDown, isNoAnswer, NO_ANSWER } from "../boardDown";
 import { uploadAttachment } from "./upload";
 import type { TicketHit } from "../ticketLinkContext";
 
@@ -475,7 +476,11 @@ export const api = {
   outputAction: (slug: string, id: string, name: string, action: "reveal" | "copy" | "publish") =>
     req<unknown>("POST", `${api.outputUrl(slug, id, name)}?action=${action}`),
   outputText: async (slug: string, id: string, name: string) => {
-    const r = await fetch(api.outputUrl(slug, id, name));
+    const r = await fetch(api.outputUrl(slug, id, name)).catch((e) => {
+      if (!isNoAnswer(e)) throw e;
+      boardDown.suspect();
+      throw new Error(NO_ANSWER);
+    });
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     return r.text();
   },

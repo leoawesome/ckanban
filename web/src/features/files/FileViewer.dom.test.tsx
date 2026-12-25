@@ -222,3 +222,28 @@ test("a task's file is read from the task, not from the ticket that shows it", a
     act(() => root.unmount());
   }
 });
+
+test("a tapped alert closes a file on the phone; beside the ticket on a computer it stays", async () => {
+  const { openAlert } = await import("../helper/push");
+  const width = window.innerWidth;
+  let view!: (path: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  try {
+    for (const [w, stays] of [[390, false], [1200, true]] as const) {
+      window.innerWidth = w;
+      const root = createRoot(document.body.appendChild(document.createElement("div")));
+      await act(async () => root.render(createElement(FileLinksProvider, { slug: "demo", ticketId: "sample", panel: { current: null }, children: createElement(Trigger) })));
+      await act(async () => view("src/a.html"));
+      expect(!!document.querySelector(".file-viewer")).toBe(true);
+      await act(async () => openAlert("#/demo/t_other"));
+      await act(async () => { await Bun.sleep(30); });
+      expect(!!document.querySelector(".file-viewer")).toBe(stays);
+      act(() => root.unmount());
+    }
+  } finally {
+    window.innerWidth = width;
+  }
+});

@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiffFile, type DiffLine, type SentComment, type Ticket, type TicketDiff } from "../../lib/api";
 import { anchorLine, baseName, buildTree, commentId, isOpen, isReviewComments, reviewKey, reviewMessage, shownState, treeOrder, withSent, type ReviewComment, type ShownState, type TreeDir } from "../ticket/review";
 import { browserStore, forget } from "../../lib/drafts";
+import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { useLayer } from "../../lib/layers";
@@ -40,7 +41,8 @@ export function useTicketDiff(slug: string, ticket: Ticket) {
       .catch((e) => { if (n === seq.current) setError(e.message); })
       .finally(() => { if (n === seq.current) setLoading(false); });
   }, [slug, ticket.id, has, ignoreWs, running, ticket.status, tick]);
-  return { diff, error, loading, ignoreWs, setIgnoreWs, reload: () => setTick((t) => t + 1) };
+  const reload = useLoadAgain(error, () => setTick((t) => t + 1));
+  return { diff, error, loading, ignoreWs, setIgnoreWs, reload };
 }
 
 export type DiffState = ReturnType<typeof useTicketDiff>;

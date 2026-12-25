@@ -4,7 +4,7 @@ import { Modal, ModalCancel } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 import { FileLinkContext } from "../../lib/fileLinkContext";
-import { confirmText, filesChanged, resultNote, runLength } from "./runUndoText";
+import { confirmText, filesChanged, overlapText, resultNote, runLength } from "./runUndoText";
 
 /** File names shown before "Show all". */
 const SHOWN = 6;
@@ -39,6 +39,7 @@ export function useRunUndo(slug: string, id: string, endedAt: string | null | un
 /**
  * A run's end in the ticket chat when it edited a folder without version history in place: how long it took, its
  * share of the plan, the files it added, changed or deleted, and "Undo this run" (then "Redo", once). Plain words only.
+ * A main ticket's chat shows the same card for a task's work copied into the folder (`run.task`), under the task's title.
  */
 export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; ticketId: string; run: RunUndo; onChange: (r: RunUndo) => void }) {
   const asPlan = useUsdAsPlan();
@@ -55,6 +56,7 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
   const plan = typeof run.costUsd === "number" ? asPlan(run.costUsd) : null;
   const note = resultNote(run);
   const can = run.state === "ready" || run.state === "undone";
+  const title = run.task ? run.task.title || "A task's work" : "Run finished";
 
   // The names on screen that still exist open with a tap, as paths in a reply do (a deleted file, or one put back, doesn't).
   const links = useContext(FileLinkContext);
@@ -85,15 +87,15 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
     return <div className="run-card run-card-quiet"><span className="run-card-title">Run finished</span> · {run.why ?? "This run can't be undone."}</div>;
   }
   return (
-    <div className="run-card" role="group" aria-label={`Run ${run.run} finished`}>
+    <div className="run-card" role="group" aria-label={run.task ? `Work of the task ${title}` : `Run ${run.run} finished`}>
       <div className="run-card-head">
-        <div>
-          <div className="run-card-title">Run finished</div>
+        <div className="run-card-name">
+          <div className="run-card-title">{title}</div>
           <div className="run-card-meta">
-            {[runLength(run.durationMs), plan, filesChanged(run)].filter(Boolean).join(" · ")}
+            {[run.task ? null : runLength(run.durationMs), plan, filesChanged(run)].filter(Boolean).join(" · ")}
           </div>
         </div>
-        {can && run.state === "ready" && <button type="button" className="btn run-card-btn" onClick={() => setAsking(true)}>Undo this run</button>}
+        {can && run.state === "ready" && <button type="button" className="btn run-card-btn" onClick={() => setAsking(true)}>{run.task ? "Undo" : "Undo this run"}</button>}
         {can && redo && <button type="button" className="btn run-card-btn" onClick={() => setAsking(true)}>Redo</button>}
       </div>
       {files.length > 0 && (
@@ -108,7 +110,7 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
       )}
       {beyond > 0 && shown.length === files.length && <div className="run-card-meta">and {beyond} more</div>}
       {run.overlapped && can && (
-        <div className="run-card-note warn">Another ticket was changing files in this folder at the same time, so this list may include its changes.</div>
+        <div className="run-card-note warn">{overlapText(run)}</div>
       )}
       {note && (
         <div className={`run-card-note ${note.tone}`} role="status">
@@ -119,14 +121,14 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
       )}
       {run.state === "expired" && <div className="run-card-meta">Too old to undo</div>}
       {asking && (
-        <Modal title={redo ? "Redo this run?" : "Undo this run?"} onClose={() => !busy && setAsking(false)}>
+        <Modal title={`${redo ? "Redo" : "Undo"} this ${run.task ? "task's work" : "run"}?`} onClose={() => !busy && setAsking(false)}>
           <div className="form run-card-form">
             <p>{confirmText(run, redo)}</p>
             <p className="muted small">If one of them changed again since then, it stays as it is now, and you'll see which.</p>
             <FormError>{err}</FormError>
             <div className="form-actions run-card-actions">
               <ModalCancel disabled={busy} className="btn" />
-              <button type="button" className="btn primary" onClick={act} disabled={busy}>{busy ? "Working…" : redo ? "Redo run" : "Undo run"}</button>
+              <button type="button" className="btn primary" onClick={act} disabled={busy}>{busy ? "Working…" : `${redo ? "Redo" : "Undo"} ${run.task ? "work" : "run"}`}</button>
             </div>
           </div>
         </Modal>

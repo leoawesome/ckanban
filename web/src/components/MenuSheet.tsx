@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { openBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
+import { useAlertShuts } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 
 /**
@@ -11,6 +12,7 @@ import { useBackdropClose, useSwipeClose } from "../lib/sheet";
  * On a phone Back closes it and nothing else; a menu needs no Back code of its own. `onBack`: when Back should do more
  * than `onClose` (give focus back). An item that opens a page or a ticket does so in `afterBackSteps`, or the sheet's
  * step stays behind under it.
+ * There a tapped alert closes it too, and only it: a form under a list keeps its words.
  * Rendered in place (not portaled), so the menu's own "click outside closes" checks keep treating the
  * sheet as inside.
  */
@@ -21,6 +23,7 @@ export function MenuSheet({ onClose, onBack = onClose, children }: { onClose: ()
   const box = useRef<HTMLElement | null>(null);
   const swipe = useSwipeClose(box, onClose);
   const backdrop = useBackdropClose(onClose);
+  useAlertShuts(onClose, phone);
   const goBack = useRef(onBack);
   goBack.current = onBack;
   useEffect(() => {

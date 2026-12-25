@@ -1,4 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { ALERT_OPENS } from "./alertOpens";
 
 /**
  * One stack for everything Esc can close (panel, dialogs, menus). Esc only closes the topmost
@@ -59,6 +61,21 @@ export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInI
     };
   }, [active, opts.skipInInputs, opts.base, opts.under, opts.escapeOnly]);
   return () => !!mine.current && stack.findLast(l => !l.escapeOnly || l === mine.current) === mine.current;
+}
+
+/**
+ * What was opened to pick something (a menu, a sheet, the search over all boards, the phone's Terminal or Files) closes for
+ * a tapped alert, whose page would open under it. At once: the alert then waits for its Back step to go (push.ts).
+ */
+export function useAlertShuts(onClose: () => void, active = true) {
+  const fn = useRef(onClose);
+  fn.current = onClose;
+  useEffect(() => {
+    if (!active) return;
+    const close = () => flushSync(() => fn.current());
+    window.addEventListener(ALERT_OPENS, close);
+    return () => window.removeEventListener(ALERT_OPENS, close);
+  }, [active]);
 }
 
 /** True while any panel, dialog or menu is open (board shortcuts stay quiet then). */

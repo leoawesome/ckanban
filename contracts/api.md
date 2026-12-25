@@ -206,7 +206,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
 `learned.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
-`chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone), `disk.freeup` (`{status}`: Free up space moved on, the same object
+`chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone, or a task's work was copied in and can be undone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `update.updated` (the fields of
 `UpdateInstall`, flat like `restart.updated`: sent on each change of Update now), `ai-tools.updated` (`{tools}`: the list of
@@ -2495,7 +2495,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/rewind-undo` | `{files?}`; user or live run | 200 `undoRewind()` result | 403, 409 |
 | GET | `/guests` | | 200 `{guests: GuestDesk[], turns: GuestTurn[] (each with `answer`: string or null), readOnly, readOnlyWhy}`: this ticket's chat guests and its last 30 guest turns (see "Chat guests" below). A turn left `working` or `queued` by an earlier daemon shows as `cut`. Reads only this ticket | 404 |
 | GET | `/guest-options` | | 200 `{ais: [{id, handle, name, canRun, why, resetAt, model, effort, modelLabel}], teammates: [{name, handle, ai, aiName, model, effort, modelLabel, canRun, why, about, avatar, builtin}], guests: GuestDesk[], readOnly, readOnlyWhy}`: who the @ picker offers on this ticket (`why`: "Codex is not signed in", "Codex is at its limit till 16:00"; `readOnlyWhy`: "read only in Planning", "read only in Backlog", "read only here: this ticket plans the work, and its tasks change the files") | 404 |
-| GET | `/run-undo` | | 200 `{runs}`: the ticket's runs that edited a plain folder in place, oldest first (see "Undo a run" below) | |
+| GET | `/run-undo` | | 200 `{runs}`: the ticket's runs that edited a plain folder in place and its tasks' work copied in, oldest first (see "Undo a run" below) | |
 | POST | `/run-undo/:undoId/undo` | `{}`; user or live run | 200 `{run, done: string[], kept: [{path, why}]}` | 403 not the user, 404 unknown run, 410 too old (pruned), 409 a run edits the folder now, already undone, or the folder is held |
 | POST | `/run-undo/:undoId/redo` | `{}`; user or live run | 200 same as undo | 403, 404, 410, 409 not undone or already redone |
 | POST | `/fork` | `{uuid}`; user or live run | 201 `{id, text, ticket: TicketView, warning}`; the copy keeps the source's AI | 403, 404, 400 (also: the ticket's AI can't rewind), 409 |
@@ -2590,6 +2590,14 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   `kept`. Redo brings back the files the undo put back, by the same rule. Both refuse (409) while any run edits the
   folder, and hold the folder meanwhile (no run starts editing it). Each adds a grey note to the ticket's comments and
   sends `{type: "run-undo", profile, id}` on the event stream. Folders with commits take no copies and list nothing.
+  When only the reply of the run that asks is in the way, the 409 says so and names the card's button for the user.
+- Undo a task's work: right before `/merge-into-main` copies a task's files into a plain folder, the folder gets the
+  same quick copy, and the MAIN ticket's `/run-undo` lists the work as one more entry with `task: {id, title}`, `run` 0
+  and only the files that were copied in (no `costUsd`, and nothing that counts towards the size to review). It is
+  undone and redone like a run. The event above is sent once it is listed. `overlapped`: a run or another hand-in worked
+  in the folder meanwhile. An entry takes the place of the main ticket's "Copied N files of ..." comment. No copy could
+  be made (another drive, too big, over 3 seconds), nothing was copied (a clash) or no file differs: no entry, and the
+  hand-in and its comment are as they were without this.
 - Messages sent while Claude runs reach it at its next step; those a Stop left unread stay in `queued` as `unsent`.
 - A user's `/chat` message to a main or feature ticket whose chat went cold and is over the profile's `freshChatTokens`
   (default 150k; `coldTokens`, else `tokens`, of the session summary's `cache`) starts a fresh chat first ("Started a

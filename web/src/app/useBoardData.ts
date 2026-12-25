@@ -85,7 +85,7 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
       // Nothing after the cursor though the count says more: the held cards are off (a card moved up in Done while
       // the board wasn't looking). Ask again for every paged card, which also brings the count right.
       if (!page.tickets.length && unseen > 0) return loadTickets(board, [], true);
-    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error" })).finally(() => {
+    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error", quiet: true })).finally(() => {
       doneLoadingRef.current = false;
       setDoneLoading(false);
     });

@@ -130,7 +130,11 @@ async fn run_control(a: &Value, cx: &Ctx) -> R<String> {
                 },
             };
             post(&format!("run-undo/{}/{}", enc(&undo), if redo { "redo" } else { "undo" }), json!({})).await?;
-            format!("{} run {undo} of {id}.", if redo { "Put back" } else { "Undid the file changes of" })
+            let task = arr(&list, "runs").iter().find(|r| s(r, "id") == Some(undo.as_str())).and_then(|r| r.get("task")).map(|t| sh(t, "title"));
+            match task {
+                Some(t) => format!("{} the task \"{t}\" in {id}.", if redo { "Put back the work of" } else { "Undid the file changes of" }),
+                None => format!("{} run {undo} of {id}.", if redo { "Put back" } else { "Undid the file changes of" }),
+            }
         }
         "stall_stop" | "stall_wait" | "stall_restart" => {
             let what = &action["stall_".len()..];

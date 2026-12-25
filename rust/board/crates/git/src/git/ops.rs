@@ -8,6 +8,23 @@ use serde_json::{Map, Value};
 
 use crate::api::Failure;
 
+/// One file a task's work changed in the project folder, as the copy back did it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handed {
+    pub rel: String,
+    /// The project's file right before (None: it wasn't there).
+    pub before: Option<super::folder_copy::St>,
+    /// The task's version is there now (false: the task deleted or renamed it away).
+    pub there: bool,
+}
+
+/// A task's work being copied into the project folder, with what the folder looked like before (`BoardOps::hand_in`).
+pub trait HandIn: Send {
+    /// The files are in. True: the main ticket's chat shows them with an Undo, so no "Copied N files" line is needed.
+    /// Blocking.
+    fn done(self: Box<Self>, files: &[Handed]) -> bool;
+}
+
 pub trait BoardOps: Send + Sync {
     /// `store.getProfile(slug)`.
     fn profile(&self, slug: &str) -> Option<Value>;
@@ -48,6 +65,12 @@ pub trait BoardOps: Send + Sync {
     fn session_exists(&self, session_id: &str) -> bool;
     /// `land_milestone`'s record: the milestone in the feature's status file, `statusAt`, and its comment.
     fn record_milestone(&self, slug: &str, id: &str, summary: &str, landed: &str) -> Result<(), Failure>;
+    /// A task's work in `copy` is about to be copied into the board's folder, which has no version history: saves how the
+    /// folder looks, so the main ticket can undo it. Dropped without `done`: nothing is kept. Never fails the hand-in
+    /// (None, or a `done` that says false, means no undo). Blocking.
+    fn hand_in(&self, _slug: &str, _main_id: &str, _tool: &Value, _copy: &std::path::Path) -> Option<Box<dyn HandIn>> {
+        None
+    }
     /// The package trim's candidates (`trim.rs`): Done tickets that still have a copy and weren't trimmed. The board
     /// answers from its index; this default goes over `tickets`. Blocking: call it on the blocking pool.
     fn trim_candidates(&self, slug: &str) -> Vec<super::trim::Candidate> {

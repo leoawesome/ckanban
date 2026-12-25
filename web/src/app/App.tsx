@@ -3,12 +3,11 @@ import { BotEditor } from "../features/team/BotProfile";
 import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
 import { BotNames, botNames } from "../hooks/botNames";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { flushSync } from "react-dom";
 import { afterBackSteps, backLayersOpen, keptLayers, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { keepPlacesForLoad, takePlacesAfterLoad } from "../features/chat/chatPlace";
 import { keepPlace, takePlace, useNewVersion } from "./newVersion";
-import { anyLayerOpen } from "../lib/layers";
+import { anyLayerOpen, useAlertShuts } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
@@ -37,7 +36,7 @@ import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
 import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 
-import { ALERT_OPENS, startPushClient } from "../features/helper/push";
+import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, inboxSays, type PhoneTab } from "./PhoneNav";
@@ -244,7 +243,8 @@ export function App() {
   }, [slug, mates?.needsFirst]);
   const [addMate, setAddMate] = useState(false);
   const openSetup = () => slug && setSetup({ slug, step: false });
-  const setError = (msg: string) => toast(msg, { tone: "error" });
+  /** For loading in the background: the strip says it while the board is away. */
+  const loadFailed = (e: Error) => toast(e.message, { tone: "error", quiet: true });
   // The board (daemon) not answering: a strip under the header over the faded board, in place of the update banner.
   const downState = useBoardDown();
   const boardDown = downState === "down" || downState === "gaveUp";
@@ -540,7 +540,7 @@ export function App() {
   });
 
   useEffect(() => {
-    loadProfiles().catch((e) => setError(e.message));
+    loadProfiles().catch(loadFailed);
     loadInbox();
     quiet(api.health, "tool checks", setHealth);
     // The computer's kind first, so the page's "Mac" or "computer" is right when it re-renders.
@@ -897,7 +897,7 @@ export function App() {
     donePaged.current = new Set();
     extraIds.current = new Set();
     setLoadedSlug(null);
-    loadTickets(slug).catch((e) => setError(e.message));
+    loadTickets(slug).catch(loadFailed);
     loadSchedules(slug);
     loadJobs(slug);
   }, [slug, slugKnown, loadSchedules, loadJobs, loadTickets]);
@@ -1005,19 +1005,14 @@ export function App() {
   });
   // Take over More's entry even while PhonePanels loads. Switching panels keeps this same step.
   useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
+  useAlertShuts(() => setPhonePanel(null), phone && !!phonePanel);
   // Back does what the search's Done does. `keep`: a ticket opened from the results carries it, so Back returns to them.
   // A page in the board's place ends it, or the page's own Back step would no longer be the lowest.
   useEffect(() => { if (paged) setPhoneSearch(false); }, [paged]);
   useBackEntry(!!(phone && profile && phoneSearch && !paged), () => setPhoneSearch(false), { keep: true });
   // A tapped alert opens over the board, so the search closes first (its words stay): its Back step would do nothing
   // after the alert's. Under an open ticket or message it stays, for the Back that returns to the results.
-  useEffect(() => {
-    if (!phoneSearch || openId || msgRoute) return;
-    // At once: push.ts then waits for the search's Back step to go.
-    const close = () => flushSync(() => setPhoneSearch(false));
-    window.addEventListener(ALERT_OPENS, close);
-    return () => window.removeEventListener(ALERT_OPENS, close);
-  }, [phoneSearch, openId, msgRoute]);
+  useAlertShuts(() => setPhoneSearch(false), phoneSearch && !openId && !msgRoute);
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   useEffect(() => {
@@ -1154,7 +1149,7 @@ export function App() {
       const more = page.tickets.length ? unseenTagged(page, ticketsRef.current, tags) : 0;
       takeExtra(request.board, page);
       setResult((r) => (r?.request === request ? { ...r, got: got + page.tickets.length, more } : r));
-    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error" })).finally(() => setTaggedLoading(false));
+    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error", quiet: true })).finally(() => setTaggedLoading(false));
   }, [result, taggedLoading, takeExtra]);
   // A click on a card's tag: only that tag, with the words typed beside it kept.
   const showTag = (tag: string) => { setTagFilter([tag]); setQuery(typedWords); };
