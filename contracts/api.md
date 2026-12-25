@@ -2037,7 +2037,8 @@ A day is the local date a night started on. A second night on the same date (Run
   memory is one entry of `learned/changes.json`: Undo here and Undo on the Memory page are the same, and each shows the other's.
 - `sources`: where the proof is, at most 5. A ticket that is gone keeps its title with `ticketId` null.
 - `tickets[].status`: the ticket's column now, null when it was deleted.
-- `turnedDown[].by`: `proof` (the reviewer that opened the records), `help` (the one that checks that it helps), `both`, or `board` (the board's
+- `turnedDown[].by`: `proof` (the reviewer that opened the records: they don't show it, or a remark was about one case only), `help` (the
+  one that checks that it helps: unclear, there already, or too small for a ticket), `both`, or `board` (the board's
   own check refused it, for example because the words are there already or no record shows it).
 
 Event: `dreaming.updated` `{date}` when a night starts, moves on or ends, a change is undone or redone (`date`: that day), or the settings or `waiting`
