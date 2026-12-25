@@ -9687,8 +9687,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 
 /* ============ Orca bento board (features/board/Board.tsx, features/dock/Dock.tsx; MASTER.md "Orca bento shell") ============
    Five tiles on the page background: Need me and In progress tinted (amber, blue), Planning, Backlog and Done plain
-   with only their count coloured. Tiles size to their cards; the board keeps room for the dock, the chat faces and the
-   open chat window, so none of them covers a tile. */
+   with only their count coloured. Tiles size to their cards; both sides of the board are equally wide, the chat
+   faces float over it, and its end keeps room for them and the dock. */
 /* Every page reaches the window's right and bottom edges and scrolls behind the dock and the faces. Each scroller ends
    with room for what floats over it: --dock-room, and where it reaches the right edge --faces-end (the faces' measured
    height). The fixed footers (Save, a message's buttons) keep their controls above the dock and left of the faces. */
@@ -9718,7 +9718,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .app:has(.dock) .app-col .msg-actions { padding-bottom: var(--dock-room); }
 .app:has(.dock):has(.ai-fab) { --faces-end: calc(var(--sp-5) + var(--ai-stack-h) + var(--sp-4)); }
 .app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) { --faces-end: calc(var(--dock-room) + var(--ai-stack-h) + var(--sp-4)); }
-.app:has(.dock) .board.bento { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
+.app:has(.dock) .board.bento { padding-bottom: max(var(--dock-room), var(--faces-end)); scroll-padding-bottom: max(var(--dock-room), var(--faces-end)); }
 /* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
 .app:has(.dock) { --chat-floor: var(--dock-room); }
 /* With Files or Terminal open, the panel and the faces left of it stop above the dock line, so on a narrow window
@@ -9728,7 +9728,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.15fr); align-items: start; gap: var(--sp-4);
   overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);
 }
-.app:has(.ai-fab) .board.bento { padding-right: calc(var(--ai-face) + var(--sp-5) + var(--sp-5)); }
 .bento-stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .board.bento .column {
   --tile-c: var(--muted); position: relative; flex: none; min-width: 0; min-height: 0; border-radius: var(--r-bubble);
@@ -9934,7 +9933,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
     display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-3h); overflow-x: hidden; overflow-y: auto;
     padding: var(--sp-3) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-6) max(var(--sp-4), env(safe-area-inset-left));
   }
-  .app:has(.ai-fab) .board.bento { padding-right: max(var(--sp-4), env(safe-area-inset-right)); }
   /* Room under the last tile for the faces, so the last card's button scrolls clear of them. */
   .app:has(.ai-fab) .board.bento { padding-bottom: calc(var(--ai-stack-h) + var(--sp-3) + var(--sp-5)); }
   .board.bento .column { flex: none; width: 100%; }
