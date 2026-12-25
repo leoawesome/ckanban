@@ -9725,7 +9725,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    neither covers a dock tile (nor the dock a file). */
 .app:has(.dock):has(.side-panels:not([hidden])) :is(.side-panels, .ai-stack) { bottom: var(--dock-room); }
 .board.bento {
-  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.15fr); align-items: start; gap: var(--sp-4);
+  display: grid; grid-template-columns: minmax(0, 1.175fr) minmax(0, 1.3fr) minmax(0, 1.175fr); align-items: start; gap: var(--sp-4);
   overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);
 }
 .bento-stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
