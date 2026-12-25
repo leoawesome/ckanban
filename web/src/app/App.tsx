@@ -58,6 +58,7 @@ import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
 import { useUsageAlert } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
+import { DiskAccessNotice } from "../features/diskaccess/DiskAccessNotice";
 import { UpdateBanner } from "../features/update/UpdateBanner";
 import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip";
 import { RestartNote } from "../features/update/RestartNote";
@@ -1637,6 +1638,7 @@ export function App() {
       <BoardDownStrip state={downState} />
       <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
+      <DiskAccessNotice />
       <PushPrompt profile={slug} onAsking={setAsksAlerts} />
       <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} phone={phone} hidden={boardDown} />
       {missing && !dismissed.has(pathKey) && (

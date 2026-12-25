@@ -2,6 +2,7 @@
 // and Delete board, the page's last group (the typed-name confirm lives in BoardSettingsDialog).
 import { useEffect, useId, useRef } from "react";
 import { hostKind, machine } from "../../lib/host";
+import { DiskAccessRow } from "../diskaccess/DiskAccessRow";
 import { VersionHistoryOffer } from "../board/VersionHistoryOffer";
 import { Group, Row, SwitchRow } from "./settingsParts";
 import { PICK_FOLDER_ERROR, type BoardForm } from "./useBoardForm";
@@ -39,6 +40,7 @@ export function GeneralSection({ f }: { f: BoardForm }) {
       <Group title={`This ${m}`}>
         <SwitchRow label={`Keep this ${m} awake while a teammate works`} checked={f.keepAwake} onChange={f.setKeepAwake}
           help={`Only while this board's work runs. The screen can still turn off.`} />
+        <DiskAccessRow />
       </Group>
       <Group title="Publishing">
         <SwitchRow label="Artifacts" checked={f.artifacts} onChange={f.setArtifacts}

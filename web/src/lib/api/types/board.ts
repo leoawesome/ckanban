@@ -8,6 +8,7 @@ import type { McpState } from "./connections";
 import type { Huddle, HuddleMessage } from "./huddle";
 import type { Job, Schedule } from "./schedules";
 import type { Ticket, Workspace } from "./ticket";
+import type { DiskAccess } from "./diskAccess";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall } from "./disk";
 import type { ClaudeSignInState } from "./claudeSignin";
 
@@ -163,6 +164,7 @@ export type BusEvent =
   | { type: "awake.updated"; held: boolean }
   | { type: "disk.space"; space: DiskSpace }
   | { type: "disk.freeup"; status: FreeUp }
+  | { type: "disk-access.updated"; access: Omit<DiskAccess, "here"> }
   | { type: "claude-signin.updated"; state: ClaudeSignInState }
   /** The Claude account in use, the list or its usage changed. */
   | { type: "claude-accounts.updated" }

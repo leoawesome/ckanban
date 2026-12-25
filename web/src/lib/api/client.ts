@@ -19,6 +19,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
+import type { DiskAccess } from "./types/diskAccess";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
 import type { AiTool } from "./types/aiTools";
@@ -217,6 +218,12 @@ export const api = {
   freeUpState: () => req<FreeUp>("GET", "/api/disk/free-up"),
   /** Starts Free up space; progress comes as `disk.freeup` events. */
   freeUp: () => req<FreeUp>("POST", "/api/disk/free-up", {}),
+  /** Full Disk Access on the board's Mac; then kept by `disk-access.updated`. */
+  diskAccess: () => req<DiskAccess>("GET", "/api/disk-access"),
+  /** Opens Mac settings there and shows the program in Finder: the user, on that Mac, only. */
+  openDiskAccess: () => req<{ opened: boolean }>("POST", "/api/disk-access/open", {}),
+  /** "Don't show again", for every board. */
+  dismissDiskAccess: () => req<DiskAccess>("POST", "/api/disk-access/dismiss", {}),
   /** Claude Code's own sign-in on the Mac: the strip's status, and the sheet's start, paste and cancel (user only). */
   claudeSignIn: () => req<ClaudeSignInState>("GET", "/api/claude-signin"),
   /** `account`: an added Claude account's id, or "new" for one more; left out for Claude Code's own sign-in. */

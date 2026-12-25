@@ -183,6 +183,8 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     CKANBAN_NO_KEYCHAIN: "1",
     // No version checks and no updates of AI tools: ai-tools.test.ts turns them on with stand-ins of its own.
     CKANBAN_AI_TOOLS: "off",
+    // Never watches the Mac's log for the "data from other apps" popup: disk-access.test.ts has a stand-in of its own.
+    CKANBAN_TCC_LOG_BIN: "/usr/bin/false",
     // This test process: the daemon stops by itself once it is gone (rust/src/parent_watch.rs), so a cut-off test run
     // whose afterAll never ran leaves no copy running for days.
     CKANBAN_PARENT_PID: String(process.pid),

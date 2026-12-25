@@ -119,6 +119,8 @@ pub struct BoardMode {
     landing: Arc<git::landing::Git>,
     /// Free space on the disk of the ticket folders (`GET /api/disk`, the low-disk banner).
     disk: Arc<git::disk::DiskSpace>,
+    /// Full Disk Access on a Mac (disk_access.rs): the popup's notice and the settings row.
+    disk_access: Arc<crate::disk_access::DiskAccess>,
     /// R2a: the ticket and board writes.
     writes: Arc<Writes>,
     /// R7a: the run loop.
@@ -323,6 +325,10 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         }
     });
     core.on_stop("disk-space", move || disk_timer.abort());
+    let bus = core.bus.clone();
+    let disk_access = Arc::new(crate::disk_access::DiskAccess::new(root, Box::new(move |e| bus.emit_json(e))));
+    let access_watch = tokio::spawn(disk_access.clone().run());
+    core.on_stop("disk-access", move || access_watch.abort());
     // R2b: families, plans and the feature status; what needs a run waits for the run loop (R7a).
     let families = ckanban_board::families::Families::new(core.tickets.clone(), core.reads.clone());
     let _ = ops.families.set(families.clone());
@@ -742,6 +748,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         git,
         landing,
         disk,
+        disk_access,
         writes,
         runs,
         exit: Arc::new(tokio::sync::Notify::new()),
@@ -2016,6 +2023,38 @@ impl BoardMode {
                     }
                     let (status, v) = crate::screenshot::capture(self.root.clone()).await;
                     self.json(status, &v, status < 400)
+                }
+            };
+        }
+        // 3a'. Full Disk Access (disk_access.rs). Its windows open on this Mac's screen, so only for its user, sitting here.
+        if let Some(r) = crate::disk_access::route_of(req.method(), req.uri().path()) {
+            use crate::disk_access::Route;
+            let here = crate::screenshot::available(via, peer, req.headers());
+            return match r {
+                Route::Info => {
+                    let mut v = self.disk_access.info().await;
+                    v["here"] = json!(here);
+                    self.json(200, &v, true)
+                }
+                Route::Open if !here => self.error(StatusCode::FORBIDDEN, crate::disk_access::NOT_HERE),
+                Route::Open if !guard::user_only(req.headers(), peer.port()).await => self.error(StatusCode::FORBIDDEN, &guard::refusal("Opening the Mac's settings")),
+                Route::Open => match self.disk_access.open().await {
+                    Ok(()) => self.json(200, &json!({ "opened": true }), true),
+                    Err(e) => self.error(StatusCode::INTERNAL_SERVER_ERROR, &e),
+                },
+                Route::Dismiss => {
+                    let live = proven_of(&req);
+                    if live.is_none() && !self.is_owner(req.headers(), via, peer.port()).await {
+                        return self.error(StatusCode::FORBIDDEN, &guard::refusal("Don't show again"));
+                    }
+                    self.log_ai(live.as_ref(), Some("Turned down the Full Disk Access notice for good".into())).await;
+                    match self.disk_access.dismiss().await {
+                        Ok(mut v) => {
+                            v["here"] = json!(here);
+                            self.json(200, &v, true)
+                        }
+                        Err(e) => self.error(StatusCode::INTERNAL_SERVER_ERROR, &e),
+                    }
                 }
             };
         }

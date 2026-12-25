@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/disk-access.schema.json",
+  "title": "Full Disk Access notice",
+  "description": "disk-access.json (data folder root, Mac only): written by rust/src/disk_access.rs when macOS's popup for other apps' data showed, the access came on, or the user chose Don't show again (pretty JSON, 2-space indent, final newline, atomic temp+rename). A damaged file counts as empty and is replaced by the next change.",
+  "type": "object",
+  "required": [
+    "seen",
+    "dismissed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "seen": {
+      "type": "boolean",
+      "description": "The popup showed and Full Disk Access isn't on yet."
+    },
+    "dismissed": {
+      "type": "boolean",
+      "description": "Don't show again, for every board."
+    }
+  }
+}

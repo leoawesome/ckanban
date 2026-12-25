@@ -10,6 +10,7 @@ mod board_mode;
 mod chat_restart;
 mod cf_gate;
 mod cli;
+mod disk_access;
 mod floating_ais;
 mod guard;
 mod identify;

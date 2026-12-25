@@ -501,6 +501,21 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   .disk-banner > .btn { min-height: var(--tap); }
   .banner.disk-banner .icon-btn { width: var(--tap); height: var(--tap); }
 }
+/* Full Disk Access (features/diskaccess): the offer after macOS's popup, the steps under it, then a green line. */
+.banner.access-banner { background: var(--surface-2); color: var(--text); }
+.banner.access-banner.done { background: var(--ok-soft); color: var(--ok); }
+.access-help { display: block; color: var(--muted); }
+.access-banner > .btn { flex: none; }
+.access-open { flex: none; padding: var(--sp-4) var(--sp-5); font-size: var(--fs-sm); background: var(--surface); border-bottom: 1px solid var(--border); }
+.access-steps { margin: 0; padding-left: var(--sp-5); }
+.access-open > .btn { margin-top: var(--sp-3); }
+.badge.access-state { background: var(--surface-2); color: var(--muted); }
+.badge.access-state.on { background: var(--ok-soft); color: var(--ok); }
+@media (max-width: 720px) {
+  .banner.access-banner { flex-direction: column; align-items: stretch; font-size: var(--fs-md); }
+  .access-banner > .btn, .access-open > .btn { min-height: var(--tap); }
+  .access-open { font-size: var(--fs-md); }
+}
 /* Update now (features/update): a new version, its progress, the wait for running work, then the result. */
 .banner.update-banner { background: var(--surface-2); color: var(--text); }
 .banner.update-banner.wait { background: var(--warn-soft); }

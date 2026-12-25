@@ -16,6 +16,8 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   else `index.html` (the UI routes itself), else the hint to run `bun run build:web`. An `/api/` path no route took
   is Bun's JSON `404 {"error":"not found"}` (`415` for a change that isn't JSON). Also the request target as Bun's
   `new URL` reads it (`normalize_target`).
+- `src/disk_access.rs`: Full Disk Access on a Mac: watches macOS's log for the "access data from other apps" popup while
+  the notice may still be needed, reads whether the access is on, and opens the settings for the user on this Mac.
 - `src/routes.rs`: `GET /api/usage` (`?fresh=1`, the Refresh button), `GET /api/spend` and `GET /api/agents`, after
   Bun's Host, Origin and JSON checks. `src/passes.rs`: the board's passes and saved keys; `src/agents.rs`: whether
   `ckanban-rs mcp` is registered with Claude Code and Codex; `src/guard.rs`: the user-only caller check (`userOnly`:
