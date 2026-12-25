@@ -149,9 +149,11 @@ export function CopyButton({ text, label = "Copy this reply", icon = true, onCop
  * "Copy · Say it simpler" under a reply. On a computer it shows on hover or focus (always on the newest reply); on a
  * phone, under the last reply of each turn. active: something is going on in it (simplifying, simpler version shown).
  */
-export function ReplyActions({ text, simpler, newest, lastOfTurn, active }: {
+export function ReplyActions({ text, simpler, extra, newest, lastOfTurn, active }: {
   text: () => string;
   simpler?: ReactNode;
+  /** One more action after them (a side chat's "Add to ticket chat"). */
+  extra?: ReactNode;
   newest?: boolean;
   lastOfTurn?: boolean;
   active?: boolean;
@@ -160,6 +162,7 @@ export function ReplyActions({ text, simpler, newest, lastOfTurn, active }: {
     <div className={`reply-actions${newest ? " newest" : ""}${lastOfTurn ? " last-of-turn" : ""}${active ? " active" : ""}`}>
       <CopyButton text={text} />
       {simpler}
+      {extra}
     </div>
   );
 }

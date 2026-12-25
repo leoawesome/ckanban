@@ -5130,6 +5130,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-title[data-preview="true"], .qc-row-name[data-preview="true"] {
   display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
+.qc-side-of { display: block; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 .qc-title-btn {
   flex: none; width: 100%; min-height: var(--tap); max-height: 30%; overflow-y: auto;
   border: 0; border-bottom: 1px solid var(--border); padding: var(--sp-3) var(--sp-5);
@@ -7797,6 +7798,14 @@ a.ts-row > .ts-row-value { flex: none; }
 .chat > .chat-composer > .old-chat-ask > .btn { min-height: var(--tap); min-width: 0; padding: var(--sp-2) var(--sp-3); justify-content: center; text-align: center; white-space: normal; line-height: 1.2; }
 .chat > .chat-composer .composer-meta { grid-area: meta; justify-content: center; }
 .chat-composer .composer-foot.one-row .ctx-chip { justify-content: center; min-width: var(--tap); padding: 0; }
+.ask-aside { min-height: var(--tap); }
+.ask-aside[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+/* The buttons go under the text, which keeps its width also in a narrow ticket. */
+.chat > .chat-composer.with-aside {
+  grid-template-areas: "top top top top" "files files files files" "err err err err" "plus text text text" ". ctx ctx go" "meta meta meta meta";
+}
+.chat > .chat-composer.with-aside .composer-actions { margin-top: var(--sp-3); }
+.chat > .chat-composer.with-aside .ctx { justify-self: end; margin-top: var(--sp-3); }
 @media (min-width: 721px) {
   .chat > .chat-composer { padding: var(--sp-3) max(var(--sp-3), calc((100% - var(--read-max)) / 2)); }
   .chat-composer .header-menu-list { left: 0; right: auto; top: auto; bottom: calc(100% + var(--sp-2)); max-height: 40vh; }

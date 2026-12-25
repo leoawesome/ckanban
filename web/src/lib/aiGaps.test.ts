@@ -17,6 +17,8 @@ test("Claude has no gaps; each gap has a plain reason naming the AI", () => {
   expect(aiGaps(all)).toEqual([]);
   expect(aiGaps(gemini)).toEqual(["rewind", "slashCommands", "artifacts", "browser", "contextPanel"]);
   expect(gapReason("rewind", "Grok")).toBe("Grok can't go back to an earlier message: its program has no way to cut a chat.");
+  expect(aiGaps({ ...all, aside: false })).toEqual(["aside"]);
+  expect(gapReason("aside", "Grok")).toBe("Grok can't copy its chat while it works. Ask in this chat, or wait until it has finished.");
   expect(gapReason("artifacts", "Grok")).toBe("Grok can't publish web pages.");
 });
 

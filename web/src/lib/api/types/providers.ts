@@ -30,6 +30,8 @@ export interface ProviderCapabilities {
   slashCommands: boolean;
   /** Reports tokens used and the window size ("X of N tokens"), without the Context panel's breakdown. */
   contextTotal: boolean;
+  /** Ask aside: its chat can be copied while its run goes on. */
+  aside: boolean;
   /** Has its own browser or computer use that runs can use (Claude in Chrome). */
   browser: boolean;
   /** A message sent while it works reaches it at its next step; off: only after the whole turn (Send now ends it). */

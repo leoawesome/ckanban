@@ -435,6 +435,8 @@ export const api = {
   chat1: (slug: string, id: string) => req<QuickChat>("GET", chatsUrl(slug, id)),
   /** A new chat starts with its first message. */
   newChat: (slug: string, text: string, ai?: string, { restartEligible = false }: { restartEligible?: boolean } = {}) => req<QuickChat>("POST", chatsUrl(slug), { text, ai, typed: restartEligible, restartEligible, requestId: crypto.randomUUID() }),
+  /** Ask aside: a new chat on a copy of a working ticket's conversation, starting with this question. */
+  askAside: (slug: string, ticketId: string, text: string) => req<QuickChat>("POST", chatsUrl(slug), { text, asideOf: ticketId }),
   /** Who can float as a chat on this board (null: no board, the AIs alone) and who does. The choice is app wide. */
   floatingAis: (slug: string | null) => req<{ ais: FloatingAi[] }>("GET", floatingUrl(slug)),
   /** off: the AIs switched off; on: the other teammates switched on; order: every id in the chosen order. */

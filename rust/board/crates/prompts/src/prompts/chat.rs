@@ -362,6 +362,22 @@ pub fn quick_lost_block(carried: &str) -> String {
     )
 }
 
+/// What a side question's AI is told with it: it is on a copy, and the ticket's own run goes on in the same folder. In
+/// the message and never in the instructions: with those changed, everything already read would be paid for again.
+pub fn aside_note(id: &str, title: &str) -> String {
+    context(
+        "Side question",
+        &cat!(
+            "This is a side question from the user, in a separate chat: you are on a copy of the conversation of ticket ", id, " \"", title, "\" as it was a moment ago. The ticket's own run keeps working and sees neither this question nor your answer.\n",
+            "- Answer the question, from what this conversation shows and by reading what you need. The user can ask more here.\n",
+            "- Don't carry on the ticket's work, and don't wait for commands or agents the ticket started: they aren't yours.\n",
+            "- Don't change any files, and don't commit or push: the ticket's run works in the same folder.\n",
+            "- You are a floating chat here, not the ticket: don't move it, write its notes, plan or status, or ask its question forms. Don't write a CKANBAN_RESULT line.",
+        ),
+        &[],
+    )
+}
+
 /// What the teammate remembers (`team::memory::for_run`), given once with the first message of a conversation whose
 /// prompt doesn't carry it ("" for none). Hidden from the chat like every board context.
 pub fn memory_block(memory: &str) -> String {

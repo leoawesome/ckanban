@@ -523,7 +523,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
   or it is about to start from Ready), `recovery.rs` (Stop, a main ticket's family Stop, shutdown, the
   restart gate, `recover`, fresh session, fresh chat, take over, link a session, the status nudge), `ask.rs`,
   `guest.rs` (chat guests: a user's `@codex` or `@teammate` message answered by that AI in its own kept conversation
-  on the ticket, the note to the ticket's AI, `GET .../guests` and `.../guest-options`), `branch.rs` (Branch and the PR box), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose
+  on the ticket, the note to the ticket's AI, `GET .../guests` and `.../guest-options`), `branch.rs` (Branch and the PR box), `aside.rs` (Ask aside: how the run was launched, `SideSeed`, and a Claude conversation copied in the middle of a step; the side chat itself is `quickchat/service/side.rs`), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose
   first prompt carries a capped summary built from the ticket, the old chat kept in `earlierSessions`; which AIs are
   set up or at their limit; `reseat`, the one path for every change of who sits at a desk), `leaving.rs` (the desks of a
   teammate being deleted: handed over without starting, started a little later, or taken back), `teammate.rs` (the desk's teammate for a run: its model, effort and

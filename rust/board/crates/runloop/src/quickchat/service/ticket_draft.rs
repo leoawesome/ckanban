@@ -55,16 +55,16 @@ impl QuickChats {
         // surviving transcript or its rewind-aware log, including after a teammate switch.
         let log = crate::sessions::log_chat::LazyLog::new(Some(self.activity_path(slug, id)));
         let read = |sid: &str| sessions.cache.get(sid).or_else(|| log.get(sid));
-        let parsed = read(sid);
+        let parsed = read(sid).map(|p| crate::runloop::aside::own_entries(&c, p.entries.clone()));
         let opener = c.get("earlierSessions").and_then(Value::as_array).and_then(|a| a.first())
-            .and_then(|e| e["sessionId"].as_str()).and_then(read);
+            .and_then(|e| e["sessionId"].as_str()).and_then(read).map(|p| crate::runloop::aside::own_entries(&c, p.entries.clone()));
         let first = opener.as_ref().or(parsed.as_ref())
-            .and_then(|p| p.entries.iter().take(100).find(|e| e["role"] == "user" && e["kind"] == "text"))
+            .and_then(|p| p.iter().take(100).find(|e| e["role"] == "user" && e["kind"] == "text"))
             .and_then(|e| e["text"].as_str()).unwrap_or("").chars().take(4000).collect::<String>();
         let mut recent = Vec::new();
         let mut budget = 16000;
         if let Some(p) = parsed {
-            for e in p.entries.iter().rev().take(100) {
+            for e in p.iter().rev().take(100) {
                 if e["kind"] != "text" || !(e["role"] == "user" || e["role"] == "assistant") {
                     continue;
                 }

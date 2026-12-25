@@ -74,7 +74,7 @@ impl Provider for AcpProvider {
         // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
         // Branch copies the whole conversation; neither agent can cut one, so no Rewind. Its plan meter (`usage_args`)
         // and the tokens a conversation uses with its window (`system`/`context_usage`).
-        Capabilities { branch: true, terminal: true, usage_meter: self.dialect.usage_args().is_some(), context_total: true, ..Capabilities::default() }
+        Capabilities { branch: true, aside: true, terminal: true, usage_meter: self.dialect.usage_args().is_some(), context_total: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {

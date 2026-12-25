@@ -228,6 +228,7 @@ impl Provider for ClaudeProvider {
             context_panel: true,
             rewind: true,
             branch: true,
+            aside: true,
             terminal: true,
             connections: true,
             usage_meter: true,

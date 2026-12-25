@@ -132,6 +132,8 @@ pub struct RunSt {
     pub turn_started_ms: f64,
     /// HEAD when this run's turn began (None: a plain folder, or no commit yet).
     pub head_at_start: Option<String>,
+    /// How its process was launched, for a side question (`aside.rs`). None: not launched yet.
+    pub side_seed: Option<super::aside::SideSeed>,
 }
 
 pub struct ActiveRun {

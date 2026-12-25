@@ -779,6 +779,11 @@ impl RunLoop {
     }
 
     pub(crate) async fn provider_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, ai: &str) -> RunBrowsers {
+        self.browsers_picked_by(slug, id, lease, out_dir, ai, None).await
+    }
+
+    /// `picks_of`: the ticket whose browser picks a chat gets (a side question about it) instead of the board's.
+    pub(crate) async fn browsers_picked_by(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, ai: &str, picks_of: Option<&str>) -> RunBrowsers {
         let claude = ai == crate::provider::CLAUDE;
         let chat = lease.starts_with("chat:");
         let ticket = !chat && !lease.starts_with("huddle:");
@@ -788,8 +793,8 @@ impl RunLoop {
         // no Chrome device). Every pick outside it: the run has no browser, and it and the card say why.
         // A few small files (the ticket, the tickets above it, the board), read here as the picks were before.
         let (plan, picks, refused) = if chat {
-            let (runs, sl) = (self.arc(), slug.to_string());
-            tokio::task::spawn_blocking(move || runs.limited_browser_plan(&sl, None, claude)).await.ok().flatten()
+            let (runs, sl, of) = (self.arc(), slug.to_string(), picks_of.map(str::to_string));
+            tokio::task::spawn_blocking(move || runs.limited_browser_plan(&sl, of.as_deref(), claude)).await.ok().flatten()
         } else {
             self.limited_browser_plan(slug, Some(id), claude)
         }.unwrap_or_default();

@@ -31,6 +31,9 @@ export interface QuickChat {
   waiting: number;
   /** Who it is with: a `FloatingAi` id. */
   face: string;
+  /** A side question about a ticket (Ask aside): on a copy of its conversation from `at`. over: it moved to a teammate
+   *  who hasn't read that copy. */
+  side?: { ticketId: string; title: string; at: string; over?: boolean };
   /** The plain name of the deleted teammate it was with (it is with that teammate's AI now). */
   goneTeammate?: string;
   /** A reply that couldn't start or stopped because it rests or is signed out; `unsent` the message that would go on. Cleared by the next message. */

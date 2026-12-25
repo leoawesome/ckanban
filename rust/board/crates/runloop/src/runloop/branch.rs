@@ -26,7 +26,20 @@ pub fn fork_session(src: &Path, from: &str, to: &str, from_cwd: &str, to_cwd: &s
 }
 
 /// `writeFork` of a given transcript text (`forkSessionBefore` passes the cut one).
-pub fn fork_session_text(src: &Path, mut raw: String, from: &str, to: &str, from_cwd: &str, to_cwd: &str, rename: &[(String, String)]) -> Result<PathBuf, String> {
+pub fn fork_session_text(src: &Path, raw: String, from: &str, to: &str, from_cwd: &str, to_cwd: &str, rename: &[(String, String)]) -> Result<PathBuf, String> {
+    let dest = write_fork(raw, from, to, from_cwd, to_cwd, rename)?;
+    let side = src.parent().map(|p| p.join(from));
+    if let (Some(side), Some(d)) = (side, dest.parent())
+        && side.is_dir()
+    {
+        let _ = copy_dir(&side, &d.join(to));
+    }
+    Ok(dest)
+}
+
+/// The transcript alone, without its side folder (a side question's copy: its saved tool output is named by full path,
+/// so it is still found where it is).
+pub fn write_fork(mut raw: String, from: &str, to: &str, from_cwd: &str, to_cwd: &str, rename: &[(String, String)]) -> Result<PathBuf, String> {
     let real = |p: &str| std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
     let (from_cwd, to_cwd) = (real(from_cwd), real(to_cwd));
     let dest = crate::provider::claude::history::files::projects_dir(None).join(crate::runs::claude::encode_project_dir(&to_cwd)).join(format!("{to}.jsonl"));
@@ -65,12 +78,6 @@ pub fn fork_session_text(src: &Path, mut raw: String, from: &str, to: &str, from
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     ckanban_core::atomic::atomic_write(&dest, out.join("\n")).map_err(|e| e.to_string())?;
-    let side = src.parent().map(|p| p.join(from));
-    if let (Some(side), Some(d)) = (side, dest.parent())
-        && side.is_dir()
-    {
-        let _ = copy_dir(&side, &d.join(to));
-    }
     Ok(dest)
 }
 

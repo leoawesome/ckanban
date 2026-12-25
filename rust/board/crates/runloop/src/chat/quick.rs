@@ -130,6 +130,10 @@ impl QuickChats {
             p.insert("title".into(), Value::Null);
             p.insert("titleState".into(), Value::Null);
         }
+        // The message that told a side chat's AI what it is may be gone now: the next one says it again.
+        if let Some(side) = crate::quickchat::service::side::with_note(&c, true).filter(|_| c.get("sideRun").is_some_and(Value::is_object)) {
+            p.insert("side".into(), side);
+        }
         p.insert("rewindUndo".into(), Value::Object(undo));
         if let Some(n) = new_sid {
             p.insert("sessionId".into(), json!(n));
@@ -212,7 +216,16 @@ impl QuickChats {
             }
         }
         if !cut.empty {
-            let path = profile.get("path").and_then(Value::as_str).unwrap_or("");
+            // A side chat's fork is one too, in the same folder.
+            for k in ["side", "sideRun"] {
+                if let Some(v) = c.get(k) {
+                    next.insert(k.into(), v.clone());
+                }
+            }
+            if let Some(side) = crate::quickchat::service::side::with_note(&c, true).filter(|_| c.get("sideRun").is_some_and(Value::is_object)) {
+                next.insert("side".into(), side);
+            }
+            let path = &Self::chat_cwd(&c, &profile);
             let to = next.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
             crate::runloop::branch::fork_session_text(&file, text, &sid, &to, path, path, &[]).map_err(|e| ChatError { status: 400, message: e })?;
             next.insert("started".into(), json!(true));
@@ -291,6 +304,9 @@ impl QuickChats {
             };
             (title, body)
         };
+        // A side question's conversation is in its ticket's folder; the new ticket starts in the board's.
+        let c = self.settle_side(slug, id, c, true).map_err(|message| ChatError { status: 409, message })?;
+        let sid = s(&c, "sessionId").unwrap_or("").to_string();
         // The teammate the chat is with sits at the new ticket's desk (an AI's own is found by the AI alone).
         let mut cards = Map::new();
         let talk = self.talk(slug, &c);
@@ -304,6 +320,11 @@ impl QuickChats {
             if let Some(m) = c.get(field).and_then(Value::as_object).filter(|m| !m.is_empty()) {
                 cards.insert(field.into(), Value::Object(m.clone()));
             }
+        }
+        // What came before the side question folds away in the new ticket's chat, as in a branch.
+        if let Some(side) = c.get("side") {
+            cards.insert("branchedFrom".into(), side["ticketId"].clone());
+            cards.insert("branchPoint".into(), json!({ "at": side["at"], "sourceTitle": side["title"] }));
         }
         let history = History::prepare(&c, &sid, self.activity_path(slug, id), &mut cards)?;
         // Record intent first. The making guard excludes chat edits while the

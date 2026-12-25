@@ -986,6 +986,7 @@ impl RunLoop {
             }
             guard
         } else { None };
+        run.st.lock().side_seed = Some(super::aside::SideSeed::of(&setup));
         let handle = Arc::new(prep.provider.start(setup, watch));
         drop(guard);
         if let Some(set_at) = &prep.restart_told {

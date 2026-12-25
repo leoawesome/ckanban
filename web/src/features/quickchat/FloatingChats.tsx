@@ -76,7 +76,9 @@ const Typing = () => <span className="ai-typing" aria-hidden><i /><i /><i /></sp
  * the window's height fold into "+N". Phones: App.tsx shows the faces over the board only, a tap opens that chat full
  * screen, and the faces stay visible while scrolling.
  */
-export function FloatingChats({ profile, phone, ais, open, fresh, thinking, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
+export function FloatingChats({ sideChat = 0, profile, phone, ais, open, fresh, thinking, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
+  /** Counts the side chats opened from a ticket: a new one shows also in a window that is open already. */
+  sideChat?: number;
   profile: Profile;
   phone: boolean;
   /** The px of the window's right edge the panel and ticket panel cover (App's --right-cover). */
@@ -144,7 +146,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
       if (box && !document.querySelector(".ai-chat")?.contains(document.activeElement)) box.focus({ preventScroll: true });
     }, 50);
     return () => clearInterval(timer);
-  }, [open]);
+  }, [open, sideChat]);
 
   const box = useTicketBox(open ? ticketId : null, rightCover);
   const floating = floatingOnly(ais ?? []);
@@ -236,7 +238,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
               requestAnimationFrame(() => (document.querySelector<HTMLElement>(`.ai-fab[data-ai="${CSS.escape(was)}"]`) ?? document.querySelector<HTMLElement>(".ai-more"))?.focus({ preventScroll: true }));
             }
           }}>
-          <QuickChatPane key={`${profile.slug}:${open}`} profile={profile} phone={false} ai={open} ais={ais} onOpenTicket={onOpenTicket}
+          <QuickChatPane key={`${profile.slug}:${open}:${sideChat}`} profile={profile} phone={false} ai={open} ais={ais} onOpenTicket={onOpenTicket}
             onSwitchAi={(id) => onOpen(id)} onChoose={() => onChooser(true)} big={big} onBig={toggleBig} onMinimise={() => onOpen(null)}
             switchRequest={switchRequest} />
         </div>

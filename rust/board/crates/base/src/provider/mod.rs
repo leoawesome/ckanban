@@ -389,6 +389,8 @@ pub struct Capabilities {
     pub rewind: bool,
     /// Branch: the whole conversation copied into a new ticket (`Provider::copy_conversation`).
     pub branch: bool,
+    /// Ask aside: a conversation can be copied while its run goes on (`runloop/aside.rs`).
+    pub aside: bool,
     /// Open a conversation in a terminal (`claude --resume`, `codex resume`, `agy --conversation`, `grok --resume`).
     pub terminal: bool,
     /// The provider's own tool servers and account connectors: the Agents and Connections settings, their sign-ins.

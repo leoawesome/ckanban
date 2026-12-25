@@ -12,7 +12,7 @@ import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
-import { api, changesUnderway, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
+import { api, changesUnderway, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type QuickChat, type Status, type Ticket } from "../lib/api";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
 import { OPEN_AUTOMATIONS_EVENT, openAutomations } from "../features/schedules/AutomationCard";
 import { automationInHash } from "../features/schedules/automations";
@@ -49,7 +49,8 @@ import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
 import { ShipMoment } from "../features/ship/ShipMoment";
 import { markLeaving } from "../features/ship/shipFx";
-import { QuickChatPane } from "../features/quickchat/QuickChat";
+import { QuickChatPane, writeSelected } from "../features/quickchat/QuickChat";
+import { quoteIntoTicket, SideChatContext } from "../features/chat/sideChat";
 import { FloatingChats } from "../features/quickchat/FloatingChats";
 import { Modal } from "../components/Modal";
 import { ChatFace, FloatChooser } from "../features/quickchat/AiPick";
@@ -1418,7 +1419,7 @@ export function App() {
    * Opens a page from a button, key or link and notes where from, so Back returns there. `show` tells the page
    * what to show. From a ticket or an alert the page gets an entry of its own above that one.
    */
-  const openPage = (page: Exclude<PhoneTab, "board" | "ask"> | Routine, show: () => void) => {
+  const openPage = (page: Exclude<PhoneTab, "board"> | Routine, show: () => void) => {
     // Schedules and Automations are two tabs of one page: going from one to the other is no step.
     const here = isRoutine(page) ? !!routine : phoneTab === page && !routine;
     const over = msgRoute || openId ? location.hash : null;
@@ -1442,6 +1443,34 @@ export function App() {
     if (here && !isRoutine(page)) over ? afterBackSteps(go) : go();
     else leavePage.current(() => (over ? afterBackSteps(go) : go()));
   };
+  // Ask aside: the side chat opens in the floating window, or full screen on a phone, where Back returns to the ticket.
+  const [sideChat, setSideChat] = useState(0);
+  const sideActions = useRef({ open: (_c: QuickChat) => {}, add: (_id: string, _text: string) => {} });
+  sideActions.current = {
+    open: (chat) => {
+      if (!slug) return;
+      writeSelected(slug, chat.face, chat.id);
+      const show = () => {
+        // Also when that teammate's window is open already, on another chat.
+        setSideChat((n) => n + 1);
+        if (phone) setPhoneChat({ slug, id: chat.face });
+        else setAiOpen(chat.face);
+      };
+      if (phone) openPage("ask", show);
+      else show();
+    },
+    add: (id, text) => {
+      if (!slug) return;
+      if (!phone) setAiOpen(null);
+      quoteIntoTicket(slug, id, text);
+      if (phone && cameFrom.current?.over === hashFor(slug, id)) history.back();
+      else openTicket(id);
+    },
+  };
+  const sideChats = useMemo(() => ({
+    open: (c: QuickChat) => sideActions.current.open(c),
+    add: (id: string, text: string) => sideActions.current.add(id, text),
+  }), []);
   /** The Inbox over whatever is open: Back returns there. */
   const openInbox = () => openPage("inbox", () => {});
   useEffect(() => { if (inboxAsked) openInbox(); }, [inboxAsked]);
@@ -1588,6 +1617,7 @@ export function App() {
     }}>
     <BotNames.Provider value={names}>
     <SetupNavigation.Provider value={setupVisit}>
+    <SideChatContext.Provider value={sideChats}>
     <TicketLinkContext.Provider value={ticketLinks}>
     <PageTakesBack.Provider value={paged}>
     <KnownTags.Provider value={knownTags}>
@@ -1797,9 +1827,9 @@ export function App() {
         !phoneAi || !availableChats?.some(a => a.id === phoneAi) ? (
           <button className="btn" onClick={() => setChooseChat(true)}>Choose a teammate</button>
         ) : (
-          <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone
-            backLabel={routineBackLabel}
-            onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")}
+          <QuickChatPane key={`${profile.slug}:${phoneAi}:${sideChat}`} profile={profile} phone
+            backLabel={cameFrom.current?.over ? "Back to the ticket" : routineBackLabel}
+            onOpenTicket={(id) => openTicket(id)} onBack={() => (cameFrom.current?.over ? history.back() : setPhoneTab("board"))}
             ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         )
       )}
@@ -1854,7 +1884,7 @@ export function App() {
       )}
       {/* Phones: the faces float over the board only (not over a ticket, a chat, another page or the search's results); a tap opens that chat full screen. */}
       {profile && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel && !compactSearch)) && (
-        <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
+        <FloatingChats sideChat={sideChat} profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);
             else setAiOpen(null);
@@ -2019,6 +2049,7 @@ export function App() {
     </KnownTags.Provider>
     </PageTakesBack.Provider>
     </TicketLinkContext.Provider>
+    </SideChatContext.Provider>
     </SetupNavigation.Provider>
     </BotNames.Provider>
     </BotNavigation.Provider>

@@ -113,6 +113,8 @@ import { useStop } from "./useStop";
 import { BackgroundBar, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
 import { useChatForms, type CardActions } from "./useChatForms";
 import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend } from "./useChatSend";
+import { clearAsked, SideChatContext, useQuotesIn } from "./sideChat";
+import { addQuote } from "./askQuote";
 import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
@@ -258,6 +260,37 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const frame = requestAnimationFrame(() => { composer.current?.focus(); typeTrigger("@"); });
     return () => cancelAnimationFrame(frame);
   }, [askRequest?.n]);
+  // An answer from a side chat goes in the box as a quote.
+  useQuotesIn(slug, ticket.id, (text) => setDraft((d) => addQuote(d, text)), () => requestAnimationFrame(() => {
+    const el = composer.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
+  }));
+  const sideChats = useContext(SideChatContext);
+  const [asking, setAsking] = useState(false);
+  /** Why the question couldn't be asked aside, for the words it was about. */
+  const [asideError, setAsideError] = useState<{ text: string; why: string } | null>(null);
+  // The words stay in the box until the board has them: whatever goes wrong, nothing is lost.
+  const askAside = async () => {
+    if (!sideChats || asking || !draft.trim() || images.uploading || images.interrupted) return;
+    if (!caps.aside) return setAsideError({ text: draft, why: gapReason("aside", aiName) });
+    const asked = stored;
+    setAsking(true);
+    setAsideError(null);
+    try {
+      const chat = await api.askAside(slug, ticket.id, draft.trim());
+      clearAsked(slug, ticket.id, asked);
+      storeDraft((now) => (draftText(now) === draftText(asked) ? "" : now));
+      sideChats.open(chat);
+    } catch (e) {
+      setAsideError({ text: draftText(asked), why: (e as Error).message });
+      composer.current?.focus({ preventScroll: true });
+    } finally {
+      setAsking(false);
+    }
+  };
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   // Text Claude is writing right now (from the run's partial-message stream); not yet in the session file.
   const [live, setLive] = useState("");
@@ -706,7 +739,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    asking, old, send, sendFresh, submit, failure, retry, dismiss,
+    asking: askingOld, old, send, sendFresh, submit, failure, retry, dismiss,
   } = useChatSend({
     commands, draft: stored, images, onError, onStaleMention: guests.invalidate, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
@@ -1845,10 +1878,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
         disabled={stopping || images.uploading || images.interrupted} />
       <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
-        running={running} stopping={stopping} onStop={stop} onSend={submit} sendOff={stopping}
+        running={running} stopping={stopping} onStop={stop} onSend={submit} sendOff={stopping || asking}
         extra={plusExtras} hint={<KeyHint keys="/" />} pickers={<>{snippets.popup}{slash.popup}</>}
+        aside={sideChats && running && !!draft.trim() && (
+          <button type="button" className="btn ask-aside" disabled={stopping || asking || images.uploading || images.interrupted} aria-disabled={!caps.aside || undefined}
+            title={caps.aside ? `Asks in a side chat. ${sitter} keeps working and doesn't see it.` : gapReason("aside", aiName)}
+            onMouseDown={(e) => e.preventDefault()} onClick={() => void askAside()}>
+            {asking && <span className="spinner" aria-hidden />}Ask aside
+          </button>
+        )}
         field={{
           disabled: stopping,
+          readOnly: asking,
           "aria-label": running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
           onFocus: () => setBoxFocus(true),
           placeholder: boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
@@ -1868,17 +1909,17 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             }
             if (enterSends(e)) {
               e.preventDefault();
-              submit();
+              if (!asking) submit();
             }
           },
         }}
-        warning={asking && old && (
+        warning={askingOld && old ? (
           <div className="old-chat-ask" role="alert" title={old.title}>
             <span>{old.ask}</span>
             <button className="btn primary small" onClick={submit}>Send anyway</button>
             <button className="btn small" onClick={sendFresh}>Send in a fresh chat</button>
           </div>
-        )}
+        ) : asideError?.text === draft && <div className="form-error" role="alert">{asideError.why}</div>}
         meta={caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS && (
           <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills ${claude}'s memory.`}
             onClick={() => setContextLocal(Date.now())}>{old.line}</button>

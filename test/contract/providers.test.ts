@@ -51,7 +51,7 @@ describe("GET /api/providers", () => {
     expect(claude).toMatchObject({ id: "claude", name: "Claude", installed: true, account: null });
     expect(claude.models.map((m: any) => m.id)).toEqual(["opus", "fable", "sonnet", "haiku"]);
     expect(claude.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, branch: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, contextTotal: true, browser: true, steer: true });
+    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, branch: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, contextTotal: true, aside: true, browser: true, steer: true });
     expect("usage" in claude).toBe(true);
     // The fake Codex: signed in on a plan, its listed models with their efforts (never "ultra"), no Claude-only feature.
     expect(codex).toMatchObject({ id: "codex", name: "Codex", installed: true, signedIn: true, plan: "plus", account: null, usage: null });
@@ -61,7 +61,7 @@ describe("GET /api/providers", () => {
     ]);
     // Codex: Rewind and Fork from here (a copy of its thread before a turn), Branch, its plan meter (header, Usage tab),
     // its terminal and its total context use; every other board feature stays off.
-    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "rewind", "steer", "terminal", "usageMeter"]);
+    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["aside", "branch", "contextTotal", "rewind", "steer", "terminal", "usageMeter"]);
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([
@@ -69,7 +69,7 @@ describe("GET /api/providers", () => {
       { id: "gemini-mini", label: "Gemini Low", efforts: ["low"], default: false, defaultEffort: null },
     ]);
     // Branch, opens in a terminal; the plan meter (`agy usage --json`, polled in the background, so not asked yet at start) and the total context use.
-    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "terminal", "usageMeter"]);
+    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["aside", "branch", "contextTotal", "terminal", "usageMeter"]);
     // The fake grok: signed in (`grok whoami`), Grok's own models only (`grok models` also lists another company's),
     // each with Grok's four efforts, high by default.
     expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: true, signedIn: true, plan: null, account: null, usage: null });
@@ -77,7 +77,7 @@ describe("GET /api/providers", () => {
       { id: "grok-fake", label: "Grok Fake", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "grok-mini", label: "Grok Mini", efforts: ["low", "medium", "high", "xhigh"], default: false, defaultEffort: "high" },
     ]);
-    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "terminal", "usageMeter"]);
+    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["aside", "branch", "contextTotal", "terminal", "usageMeter"]);
     // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.

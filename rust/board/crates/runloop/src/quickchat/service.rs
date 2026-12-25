@@ -38,6 +38,7 @@ mod ticket_draft;
 mod title;
 mod home;
 mod routines;
+pub(crate) mod side;
 
 const DRAFT_THROTTLE_MS: u64 = 120;
 const ACTIVITY_THROTTLE_MS: f64 = 1000.0;
@@ -584,7 +585,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -1016,6 +1017,13 @@ impl QuickChats {
                 let me = self.clone();
                 let (sl, cid) = (slug.clone(), id.clone());
                 let mut fresh = obj(json!({ "sessionId": text::random_uuid(), "started": false, "provider": if ai == crate::provider::CLAUDE { Value::Null } else { ai.into() } }));
+                // Someone else goes on from here, in a new conversation: an ordinary chat that no longer knows the ticket's.
+                if c.contains_key("side") {
+                    fresh.insert("sideRun".into(), Value::Null);
+                    let mut side = side::with_note(&c, false).unwrap_or_default();
+                    side["over"] = json!(true);
+                    fresh.insert("side".into(), side);
+                }
                 if teammate.is_some() || c.contains_key("conversationWith") {
                     fresh.insert("conversationWith".into(), json!(teammate));
                 }
@@ -1059,6 +1067,11 @@ impl QuickChats {
                     c = next;
                 }
             }
+            // A side question whose ticket's folder is gone goes on in the board's.
+            if side::seed(&c).is_some() {
+                let (me, sl, cid, c0) = (self.clone(), slug.clone(), id.clone(), c.clone());
+                c = tokio::task::spawn_blocking(move || me.settle_side(&sl, &cid, c0, false)).await.map_err(|e| e.to_string())??;
+            }
             let sid = s(&c, "sessionId").unwrap_or("").to_string();
             let me = self.clone();
             let sid2 = sid.clone();
@@ -1077,7 +1090,7 @@ impl QuickChats {
                 tokio::task::spawn_blocking(move || me.run_setup(&sl, &p, &c0, &t, resume)).await.map_err(|e| e.to_string())??
             };
             let live_pass = crate::runloop::live_pass::LivePass::issue(&mut setup.identity, None);
-            setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
+            setup.cwd = PathBuf::from(Self::chat_cwd(&c, &profile));
             // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
             let conn_key = format!("chat:{slug}/{id}");
             if let Some(conns) = self.connections.get().cloned() {
@@ -1117,6 +1130,11 @@ impl QuickChats {
             } else {
                 format!("{prompt}\n\n{}", crate::prompts::chat::memory_block(&memory))
             };
+            let side_note = side::note(&c);
+            let prompt = match &side_note {
+                Some(note) => format!("{prompt}\n\n{note}"),
+                None => prompt,
+            };
             setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
             let me = self.clone();
             let r = run.clone();
@@ -1142,7 +1160,9 @@ impl QuickChats {
             let runs = self.browser_runs.get().and_then(Weak::upgrade);
             if let Some(board) = &runs {
                 let out = self.chats_dir(&slug).join(&id).join("outputs");
-                let browsers = board.provider_browsers(&slug, &id, &lease, &out, ai).await;
+                // A side question gets its ticket's browsers, and none of the notes: its instructions stay the ticket's.
+                let aside = side::seed(&c).and_then(|_| side::ticket(&c));
+                let browsers = board.browsers_picked_by(&slug, &id, &lease, &out, ai, aside).await;
                 // Only the daemon creates chat output folders. A screenshot finishing after
                 // deletion must never recreate one. Serialize with deletion and check the chat still exists.
                 if !browsers.servers.is_empty() {
@@ -1155,11 +1175,13 @@ impl QuickChats {
                         }
                     }).await;
                 }
-                setup.features.chrome &= !browsers.no_chrome;
+                if aside.is_none() {
+                    setup.features.chrome &= !browsers.no_chrome;
+                }
                 if let Some(tools) = setup.tools.as_mut() {
                     tools.servers.extend(browsers.servers);
                 }
-                if let Some(note) = browsers.note {
+                if let Some(note) = browsers.note.filter(|_| aside.is_none()) {
                     setup.instructions = Some(format!("{}\n\n{note}", setup.instructions.unwrap_or_default()));
                 }
             }
@@ -1211,6 +1233,12 @@ impl QuickChats {
             let next = tokio::task::spawn_blocking(move || -> Option<(Chat, Again)> {
                 let started = resume || run2.state.lock().started || me.session_exists(&sid);
                 let mut patch = obj(json!({ "started": started, "updatedAt": now() }));
+                // The AI has the side question's note once it took the message.
+                if side_note.is_some() && run2.state.lock().started
+                    && let Some(side) = me.get(&run2.slug, &run2.id).and_then(|c| side::with_note(&c, false))
+                {
+                    patch.insert("side".into(), side);
+                }
                 if started && js::truthy(c2.get("carryChat")) {
                     patch.insert("carryChat".into(), Value::Null);
                     // The divider after the lost conversation says its messages were sent as text.
@@ -1384,7 +1412,7 @@ impl QuickChats {
             return Ok(None);
         }
         let mut setup = self.run_setup(slug, &profile, &c, &talk, true)?;
-        let cwd = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let cwd = Self::chat_cwd(&c, &profile);
         setup.cwd = cwd.clone().into();
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let (args, mut env) = crate::provider::claude::launch_options(&setup);
@@ -1440,6 +1468,10 @@ impl QuickChats {
             ..Default::default()
         };
         fit_to_ai(&mut setup, profile, talk.ai, on.as_ref());
+        // A side question runs as its ticket's run was launched, under its own identity.
+        if let Some(seed) = side::seed(c) {
+            seed.apply(&mut setup);
+        }
         Ok(setup)
     }
 

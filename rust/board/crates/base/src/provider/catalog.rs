@@ -305,6 +305,7 @@ pub fn capabilities_json(c: Capabilities) -> Value {
         "artifacts": c.artifacts,
         "slashCommands": c.slash_commands,
         "contextTotal": c.context_total,
+        "aside": c.aside,
         "browser": c.browser,
         "steer": c.steer,
     })

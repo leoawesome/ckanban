@@ -45,6 +45,7 @@ pub mod wiring;
 
 pub use board::{ActiveRun, RunError, RunLoop, RunLoopDeps, RunLoopOptions};
 pub mod ask;
+pub mod aside;
 pub mod guest;
 mod guest_held;
 mod send_file;

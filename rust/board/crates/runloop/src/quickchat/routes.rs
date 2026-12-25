@@ -193,6 +193,15 @@ impl QuickChats {
             };
             let me = self.clone();
             let text = text_of(&b);
+            // "Ask aside" on a working ticket: the message starts a side chat on a copy of its conversation.
+            if let Some(ticket) = b.as_ref().and_then(|b| b.get("asideOf")).and_then(Value::as_str).map(str::to_string) {
+                return blocking(move || match me.ask_aside(&slug, &ticket, &text) {
+                    Ok(v) => reply(201, v),
+                    Err((status, body)) => reply(status, body),
+                })
+                .await
+                .unwrap_or_else(|| err(500, "The side question didn't start."));
+            }
             return blocking(move || {
                 let fields = match me.new_chat_fields(&slug, ai.as_deref()) {
                     Ok(f) => f,
@@ -585,7 +594,9 @@ impl QuickChats {
         let log = self.activity_path(slug, cid);
         let parsed = sessions.cache.get(sid).or_else(|| crate::sessions::log_chat::read(&log)?.get(sid));
         let empty = Arc::new(Vec::new());
-        let current = parsed.as_ref().map_or(empty, |p| p.entries.clone());
+        // A side question's chat shows only its own part, not the ticket's conversation it was copied from.
+        let own = |entries: &Arc<Vec<Value>>| crate::runloop::aside::own_entries(chat, entries.clone());
+        let current = parsed.as_ref().map_or(empty, |p| own(&p.entries));
         // Conversations the AI lost come first (from its file, else the run log), each followed by a note.
         let earlier = chat.get("earlierSessions").and_then(Value::as_array).filter(|a| !a.is_empty());
         let all = match earlier {
@@ -597,7 +608,7 @@ impl QuickChats {
                     if let Some(p) = sessions.cache.get(esid).or_else(|| crate::sessions::log_chat::read(&log)?.get(esid)) {
                         // Keep unknown earlier sessions explicitly neutral, even after another handoff.
                         let earlier_face = json!(face(e.get("conversationWith")));
-                        all.extend(p.entries.iter().map(|x| {
+                        all.extend(own(&p.entries).iter().map(|x| {
                             let mut x = x.clone();
                             if let Some(o) = x.as_object_mut() {
                                 o.shift_remove("rewind");

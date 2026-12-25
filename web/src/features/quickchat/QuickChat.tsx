@@ -1,7 +1,7 @@
 import { findSent } from "../chat/findSent";
 import { checkAnswer, SendRecovery, useSendRecovery } from "../chat/SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
 import { AskAbout } from "../chat/AskAbout";
 import { JumpLatest } from "../chat/JumpLatest";
@@ -38,6 +38,7 @@ import { ConnectBox } from "../connections/ConnectBox";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { AiSwitch } from "./AiPick";
 import { aiName, kindOfId } from "./floatingAis";
+import { SideChatContext } from "../chat/sideChat";
 import { ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
 import { AgentRows } from "../chat/AgentRow";
 import { chatTimeline, type TurnLayout } from "../chat/chatTurns";
@@ -266,7 +267,10 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     </button>
   </>;
   const topic = <button className="qc-title-btn" onClick={history} aria-haspopup="dialog" title="Show chat history">
-    <span className="qc-title" data-preview={current?.titlePreview}>{current?.title ?? "New chat"}</span>
+    {current?.side ? <>
+      <span className="qc-title">Side question</span>
+      <span className="qc-side-of">{current.side.title}</span>
+    </> : <span className="qc-title" data-preview={current?.titlePreview}>{current?.title ?? "New chat"}</span>}
   </button>;
   const thread = (
     <ChatThread available={!!info && !!mate && !orphan && (!currentId || !!current)} targets={ais ?? []} onMissing={c => setPreview({ ...c, goneTeammate: name })}
@@ -470,6 +474,7 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
             <span className="qc-row-meta">
               {c.id === currentId && <strong>Current</strong>}
               <time dateTime={c.updatedAt} title={fullTime(c.updatedAt)}>{timeAgo(c.updatedAt)}</time>
+              {c.side && <span className="qc-tag quiet">side question</span>}
               {c.goneTeammate && <span className="qc-tag quiet">with {c.goneTeammate}</span>}
               {c.ticketId && <span className="qc-tag">made ticket</span>}
               {c.error && !c.running && <span className={`qc-tag ${c.accountBlock ? "quiet" : "err"}`}>{c.accountBlock ? "waiting" : "failed"}</span>}
@@ -565,6 +570,8 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
 }) {
   const id = chat?.id ?? null;
   const claude = name;
+  const sideChats = useContext(SideChatContext);
+  const sideOf = chat?.side?.ticketId;
   // The next recipient can change while an earlier teammate is still replying.
   const speakers = useMemo(() => new Map(targets.filter(t => t.id.startsWith("teammate:"))
     .map(t => [t.id, { handle: t.id.slice("teammate:".length), name: t.name }])), [targets]);
@@ -975,7 +982,10 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
             </button>
           </div>
         )}
-        {empty && (
+        {chat?.side && !chat.side.over && page && (
+          <div className="chat-note">Knows the ticket's chat up to {timeAgo(chat.side.at) === "just now" ? "now" : timeAgo(chat.side.at)}. The ticket doesn't see this.</div>
+        )}
+        {empty && !chat?.side && (
           <div className="qc-empty">
             <p><b>Ask {claude} about this folder.</b> No ticket needed. {claude} can read and change files and run commands here, and knows this board.</p>
             {!id && unassigned && !draft && !sending && <>
@@ -1098,6 +1108,8 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
                   <div className="reply-text"><Markdown text={shown()} drafts guarded={simpler.textFor(e.uuid) !== null} /></div>
                   {replyText(e.text) && (
                     <ReplyActions text={shown} simpler={id && simplifiable(e) ? simpler.link(e.uuid) : undefined}
+                      extra={sideOf && sideChats && <button type="button" className="act-btn" title="Puts it in the ticket's message box as a quote. Nothing is sent."
+                        onClick={() => sideChats.add(sideOf, shown())}>Add to ticket chat</button>}
                       newest={i === newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />
                   )}
                   {box}
@@ -1226,7 +1238,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           running={running} stopping={stopping} onStop={stop} onSend={() => send()} sendOff={sending}
           hint={<KeyHint keys="M" inset className="qc-compose-hint" />}
           field={{
-            placeholder: running ? "Add to your question…" : `Message ${claude}`,
+            placeholder: running ? "Add to your question…" : chat?.side ? "Ask about this ticket" : `Message ${claude}`,
             "aria-label": `Message to ${claude}`,
             onKeyDown: (e) => {
               if (enterSends(e)) {
