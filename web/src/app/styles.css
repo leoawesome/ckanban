@@ -6836,6 +6836,8 @@ label.bset-row.disabled { cursor: default; }
 }
 .ft-cost { margin-left: auto; font-variant-numeric: tabular-nums; }
 .ft-st { flex: none; font-size: var(--fs-2xs); font-weight: 600; padding: 0 var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+/* "After <title>": takes what the line has left and cuts the title, so it adds no line. */
+.ft-st.after { flex: 1 1 0; min-width: 72px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
 .ft-st.done { background: var(--ok-soft); color: var(--ok); }
 .ft-st.work { background: var(--info-soft); color: var(--info); }
 .ft-st.prob { background: var(--err-soft); color: var(--err); }
@@ -7698,6 +7700,8 @@ button.composer-old:hover { color: var(--text); }
 .ts-row-label { overflow-wrap: anywhere; display: flex; flex-direction: column; min-width: 0; }
 .ts-row-label small { font-size: var(--fs-sm); color: var(--muted); }
 .ts-row-value { min-width: 0; max-width: 60%; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-md); }
+/* "Open" beside a ticket's alerts: one word, never broken by a long line on its left. */
+a.ts-row > .ts-row-value { flex: none; }
 .ts-row[aria-pressed="true"] .ts-row-value { color: var(--accent-text); font-weight: 600; }
 .ts-rename { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 0 var(--sp-3); }
 .ts-rename textarea { font-size: var(--fs-xl); font-weight: 600; line-height: 1.3; resize: none; }

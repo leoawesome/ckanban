@@ -377,3 +377,70 @@ test("a finished task's row is its title and one line; its plan is in the previe
   }
   api.familyView = async () => [];
 });
+
+/** The tab of a feature with these tasks, and what the board says is broken. */
+const tasksTab = () => {
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const root = createRoot(panel);
+  const original = api.featureStatus;
+  let broken: string[] = [];
+  let answer: Promise<void> | null = null;
+  api.featureStatus = async () => {
+    const said = broken.map((id) => ({ id, title: id, state: "problem" }));
+    await answer;
+    return { saved: null, facts: { size: 5, counts: {}, groups: [], loose: { total: 0, counts: {} }, rounds: [], broken: said, paused: [], needsYou: [], prs: [] } } as never;
+  };
+  const top = { id: "root", title: "Project", status: "in_progress", main: true, createdAt: "0", updatedAt: "0" } as Ticket;
+  return {
+    show: (tasks: object[], isBroken: string[], when: Promise<void> | null = null) => act(async () => {
+      broken = isBroken;
+      answer = when;
+      const tickets = [top, ...tasks.map((t, i) => ({ title: (t as Ticket).id, tool: true, parentId: "root", status: "done", outcome: "done", createdAt: String(i + 1), updatedAt: "1", ...t }) as Ticket)];
+      root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={top} tickets={tickets} planTasks={[]} onError={() => {}} onAddMore={() => {}} onOpenTicket={() => {}} />);
+    }),
+    fold: () => act(() => panel.querySelector<HTMLButtonElement>(".ft-done-fold")!.click()),
+    doneWords: () => panel.querySelector(".ft-done-fold")?.textContent?.trim(),
+    rows: () => [...panel.querySelectorAll(".ft-row[data-task-id]")].map((li) => `${li.getAttribute("data-task-id")}: ${li.querySelector(".ft-st, .ft-done-facts")?.textContent}`),
+    title: (id: string) => panel.querySelector(`[data-task-id="${id}"] .ft-open`)!.getAttribute("title"),
+    end: () => { act(() => root.unmount()); panel.remove(); api.featureStatus = original; },
+  };
+};
+
+test("a problem a test found goes to Done once the board stops listing it as broken", async () => {
+  const tab = tasksTab();
+  const found = (id: string) => ({ id, kind: "test", verdict: "problem" });
+  try {
+    await tab.show([found("shelf"), found("oven"), { id: "fix", kind: "fix" }], ["oven"]);
+    expect(tab.rows()).toEqual(["oven: Found a problem"]);
+    expect(tab.doneWords()).toBe("Done · 2");
+    tab.fold();
+    expect(tab.rows()).toEqual(["oven: Found a problem", "fix: Fix", "shelf: Test · Found a problem"]);
+    tab.fold();
+    // A problem found just now isn't in the answer yet: its row waits for the next one, also while that is on its way.
+    let arrive!: () => void;
+    await tab.show([found("shelf"), found("oven"), { id: "fix", kind: "fix" }, found("till")], ["oven", "till"], new Promise((ok) => { arrive = ok; }));
+    expect(tab.rows()).toEqual(["till: Found a problem", "oven: Found a problem"]);
+    await act(async () => arrive());
+    expect(tab.rows()).toEqual(["till: Found a problem", "oven: Found a problem"]);
+    expect(tab.doneWords()).toBe("Done · 2");
+  } finally {
+    tab.end();
+  }
+});
+
+test("a waiting task says after what, with the full names in its title", async () => {
+  const tab = tasksTab();
+  const wait = (id: string, ...dependsOn: string[]) => ({ id, status: "backlog", outcome: null, dependsOn });
+  try {
+    await tab.show([
+      wait("ship", "check", "write", "bake"), { id: "bake", planKey: "b", status: "in_progress", outcome: null }, { id: "plan" },
+      wait("check", "b"), wait("write", "bake", "plan"), wait("clean", "plan"), { id: "burnt", status: "review", outcome: "failed" }, wait("again", "burnt"), wait("alone"),
+    ], []);
+    expect(tab.rows()).toEqual(["burnt: Failed", "bake: Working", "check: After bake", "write: After bake", "ship: After 3 tasks", "clean: Waiting", "again: After burnt", "alone: Waiting"]);
+    expect(tab.title("ship")).toBe("ship\nAfter: check, write, bake");
+    expect(tab.title("alone")).toBe("alone");
+  } finally {
+    tab.end();
+  }
+});

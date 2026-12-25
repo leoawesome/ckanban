@@ -92,7 +92,8 @@ pub struct RunSt {
     pub quiet_end: Option<(String, f64)>,
     /// Its last turn with a result ended asking the user something.
     pub asked: bool,
-    /// Its card was in Done when the run ended (`after_run`), before the user could move it there after the run.
+    /// Its card was in Done when the run ended (`after_run`), before the user could move it there after the run, or the
+    /// run's own move put it there (`apply_self_move`).
     pub ended_in_done: bool,
     pub stop_requested: bool,
     /// Its task runs (`execute`): the task's end unregisters it.
@@ -1113,9 +1114,9 @@ impl RunLoop {
             // nothing is left for the user.
             if !again {
                 me.families.after_run_end(&r.slug, &r.id);
-                // A run that left its card in Done (a quiet chat, a main ticket's run) while it asks the user a question:
-                // back to Review, where "Your turn" shows. Only now: a ticket that still runs asks nothing. Not one the
-                // user moved or stopped, nor one closed since the run ended, nor a tracked one.
+                // A run that left its card in Done (a quiet chat, a main ticket's run, its own move there) while it asks
+                // the user a question: back to Review, where "Your turn" shows. Only now: a ticket that still runs asks
+                // nothing. Not one the user moved or stopped, nor one closed since the run ended, nor a tracked one.
                 let asked = {
                     let st = r.st.lock();
                     st.asked && st.ended_in_done && st.target_status.is_none() && !st.stop_requested
@@ -1204,7 +1205,11 @@ impl RunLoop {
                 me.tickets.update(&r.slug, &r.id, &obj(json!({ "status": status })), false)
             };
             match result {
-                Ok(_) => me.note(&r.slug, &r.id, &format!("Moved it to {status} by its own run.")),
+                Ok(_) => {
+                    // As a card already there when the run ended: a question it asks brings it back (`after_run`).
+                    r.st.lock().ended_in_done |= status == "done";
+                    me.note(&r.slug, &r.id, &format!("Moved it to {status} by its own run."));
+                }
                 Err((_, e)) => {
                     if status == "ready" {
                         me.clear_start(&r.slug, &r.id, &token);
@@ -1674,6 +1679,45 @@ mod self_move_tests {
             let t = b.core.tickets.update("b", &id, &obj(json!({"status":"review"})), true).unwrap();
             assert!(t.is(crate::git::pr::USER_HELD_REVIEW) && !t.is("deskUndo"));
         });
+    }
+
+    /// A run that moved its own card to Done and ended asking the user something, up to its end.
+    async fn closed_itself_asking(fields: Value, before_end: impl Fn(&Board, &str, &ActiveRun)) -> (Board, String) {
+        let b = board();
+        let mut f = json!({ "status": "in_progress", "outcome": "needs_input", "sessionId": "s-1" });
+        f.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let (id, run, hooks) = active(&b, f);
+        run.st.lock().asked = true;
+        assert_eq!(hooks.request_self_move("b", &id, "done"), crate::tickets::hooks::SelfMove::Asked);
+        before_end(&b, &id, &run);
+        b.runs.clone().after_run(run).await;
+        (b, id)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_run_that_closes_its_ticket_and_asks_in_the_same_reply_brings_it_back() {
+        let (b, id) = closed_itself_asking(json!({}), |_, _, _| {}).await;
+        assert_eq!(status(&b, &id), "review");
+        assert!(notes(&b, &id).iter().any(|n| n == crate::families::board::UNPARKED_ASKING), "{:?}", notes(&b, &id));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ticket_that_closed_itself_stays_done_when_the_user_moved_or_stopped_it_or_tracks_it_or_it_was_blocked() {
+        let tracked = json!({ "tracking": { "on": true, "since": "2026-12-01T00:00:00.000Z" } });
+        for (what, fields) in [("tracking", tracked), ("blocked", json!({ "outcome": "blocked" })), ("done", json!({ "outcome": "done" })), ("a task", json!({ "tool": true, "partOf": "t_0" }))] {
+            let (b, id) = closed_itself_asking(fields, |_, _, _| {}).await;
+            assert_eq!(status(&b, &id), "done", "{what}");
+        }
+        // Its own move is dropped then: the card stays where the user's move or stop put it.
+        let (b, id) = closed_itself_asking(json!({}), |b, id, run| {
+            run.st.lock().target_status = Some("done".into());
+            b.core.tickets.patch("b", id, obj(json!({ "status": "done" }))).unwrap();
+        })
+        .await;
+        assert_eq!(status(&b, &id), "done", "moved by the user");
+        let (b, id) = closed_itself_asking(json!({ "status": "review" }), |_, _, run| run.st.lock().stop_requested = true).await;
+        assert_eq!(status(&b, &id), "review", "stopped");
+        assert!(!notes(&b, &id).iter().any(|n| n == crate::families::board::UNPARKED_ASKING));
     }
 
     struct PlanHook(Weak<Families>);

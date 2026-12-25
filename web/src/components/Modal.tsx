@@ -59,8 +59,8 @@ export function PageForms({ onDirty, onClose, children }: {
 const openWindows = new Set<() => boolean>();
 
 /**
- * A tapped alert opens its page under the windows, so on a computer they close first. A phone is left as it was: a
- * ticket's address closes them through their Back step (a message's page, pushed on top, doesn't).
+ * A tapped alert opens its page under the windows, so they close first (on a phone openAlert then waits for their Back
+ * steps).
  * With unsaved work in any of them all stay: the one on top may stand in another (a settings page's form), and the page
  * would stay covered anyway. Work is a guard, an edited form, or words typed here in a field without either (a search
  * isn't work; `data-saved` on a field says what the board has).
@@ -135,7 +135,7 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
   useLayer(tryClose);
   const phone = usePhone();
   useBackEntry(phone || pageBack, tryClose);
-  const onTyped = useAlertClose(!phone && !ownAlert, guarded, onClose);
+  const onTyped = useAlertClose(!ownAlert, guarded, onClose);
   useFocusTrap(box, focusDialog);
   useCalmTouchFocus(box);
   useKeyboardFit(overlay, box);

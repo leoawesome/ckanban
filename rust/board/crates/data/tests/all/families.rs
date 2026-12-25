@@ -174,6 +174,87 @@ fn a_finished_task_with_a_pull_request_doesnt_hide_a_stuck_plan() {
     assert_eq!((s.awaiting_merge, s.dead_end), (1, None));
 }
 
+// Round 34: a problem a loose test found stayed under "Broken" for ever, also after its repair.
+/// The titles under "Broken" (in `status.md` too) of a feature with these tasks (hours of one day; `end` 0: no run ended yet).
+fn broken(tasks: Value) -> Vec<String> {
+    let at = |h: &Value| format!("2026-12-24T{:02}:00:00.000Z", h.as_u64().unwrap());
+    let mut all = vec![json!({ "id": "m", "title": "Shop", "status": "review", "main": true, "createdAt": at(&json!(0)) })];
+    for t in tasks.as_array().unwrap() {
+        let mut t = t.clone();
+        t["title"] = t["id"].clone();
+        t["tool"] = true.into();
+        if t["parentId"].is_null() {
+            t["parentId"] = "m".into();
+        }
+        t["createdAt"] = at(&t["made"]).into();
+        if t["end"] != 0 {
+            t["runEndedAt"] = at(&t["end"]).into();
+        }
+        all.push(t);
+    }
+    let b = BoardList::new("b", tks(&all.into()), 1);
+    let f = status_facts(&b, "m", &|_| false, &Map::new(), &|_| SubFacts { working: false, headline: None });
+    let md = status_markdown("m", "Shop", None, &f);
+    let titles: Vec<String> = f["broken"].as_array().unwrap().iter().map(|x| s(&x["title"]).unwrap()).collect();
+    assert_eq!(md.contains("## Broken"), !titles.is_empty(), "{md}");
+    titles
+}
+fn test_task(id: &str, made: u64, end: u64, verdict: &str) -> Value {
+    json!({ "id": id, "kind": "test", "status": "done", "outcome": "done", "verdict": verdict, "made": made, "end": end })
+}
+fn fix(made: u64, end: u64, status: &str, outcome: Value) -> Value {
+    json!({ "id": "t_fix", "kind": "fix", "status": status, "outcome": outcome, "made": made, "end": end })
+}
+
+#[test]
+fn a_repaired_problem_leaves_broken_and_one_nobody_repaired_stays() {
+    let found = test_task("t_find", 1, 3, "problem");
+    assert_eq!(broken(json!([found])), ["t_find"]);
+    // A fix made after it and done.
+    assert!(broken(json!([found, fix(4, 5, "done", json!("done"))])).is_empty());
+    // Still working, waiting, stopped (also closed by hand), failed, or finished but not in Done.
+    for (status, outcome, end) in [("in_progress", Value::Null, 0), ("backlog", Value::Null, 0), ("done", json!("stopped"), 5), ("review", json!("done"), 5)] {
+        assert_eq!(broken(json!([found, fix(4, end, status, outcome)])), ["t_find"], "{status}");
+    }
+    assert_eq!(broken(json!([found, fix(4, 5, "review", json!("failed"))])), ["t_find", "t_fix"]);
+    // A build or a passed test after it is no repair.
+    let mut build = fix(4, 5, "done", json!("done"));
+    build["kind"] = "build".into();
+    assert_eq!(broken(json!([found, build, test_task("t_ok", 4, 5, "passed")])), ["t_find"]);
+}
+
+#[test]
+fn a_fix_made_before_the_problem_was_found_counts_only_when_it_names_the_test_or_waits_for_it() {
+    let found = test_task("t_find", 1, 3, "problem");
+    let early = fix(2, 5, "done", json!("done"));
+    assert_eq!(broken(json!([found, early])), ["t_find"]);
+    let with = |k: &str, v: Value| {
+        let mut f = early.clone();
+        f[k] = v;
+        f
+    };
+    assert!(broken(json!([found, with("body", json!("Repair what t_find finds."))])).is_empty());
+    assert!(broken(json!([found, with("dependsOn", json!(["t_find"]))])).is_empty());
+    let mut keyed = found.clone();
+    keyed["planKey"] = "check".into();
+    assert!(broken(json!([keyed, with("dependsOn", json!(["check"]))])).is_empty());
+    // It ended before the test did: it can't have repaired what the test found.
+    let mut over = with("dependsOn", json!(["t_find"]));
+    over["end"] = 2.into();
+    assert_eq!(broken(json!([found, over])), ["t_find"]);
+}
+
+#[test]
+fn a_problem_found_after_the_repair_stays_and_a_round_keeps_its_own_rule() {
+    let (first, again) = (test_task("t_find", 1, 3, "problem"), test_task("t_again", 6, 7, "problem"));
+    assert_eq!(broken(json!([first, fix(4, 5, "done", json!("done")), again])), ["t_again"]);
+    // In the newest testing round a problem stays until the next round, repaired or not.
+    let round = json!({ "id": "t_round", "kind": "round", "status": "backlog", "made": 1, "end": 0 });
+    let mut inside = first;
+    inside["parentId"] = "t_round".into();
+    assert_eq!(broken(json!([round, inside, fix(4, 5, "done", json!("done"))])), ["t_find"]);
+}
+
 // Round 18: a task has no card, so the ideas it left alone reach its main ticket in the "finished" line.
 const NOTICED: &str = "; noticed but left alone: ";
 

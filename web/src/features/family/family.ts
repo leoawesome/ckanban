@@ -15,6 +15,9 @@ export interface FamilyTicket {
   parentId?: string | null;
   /** A main ticket: linked under another ticket, it is a sub-feature (its own card, chat and tasks). */
   main?: boolean;
+  /** The tasks beside it that go first, each by id or `planKey` (dependencies). */
+  dependsOn?: string[];
+  planKey?: string | null;
 }
 
 /** How a ticket hangs on its parent; partOf wins over a plan. null: no parent link. */
@@ -688,16 +691,51 @@ export function newestFirst<T extends FamilyTicket>(rows: FamilyRow<T>[]): Famil
   return out;
 }
 
+/** What a task's `dependsOn` names among `siblings` (its parent's tasks), in that order; the reference itself when it names none of them. */
+export function dependencies<T extends Pick<FamilyTicket, "id" | "planKey">>(t: Pick<FamilyTicket, "id" | "dependsOn">, siblings: T[]): (T | string)[] {
+  return (t.dependsOn ?? []).map((ref) => siblings.find((s) => s.id !== t.id && (s.id === ref || s.planKey === ref)) ?? ref);
+}
+
+/** The words of a waiting task: what it waits for, the unfinished tasks before it. */
+export function afterWords(before: { title: string }[]): string {
+  return !before.length ? STATE_WORDS.waiting : before.length === 1 ? `After ${before[0].title}` : `After ${before.length} tasks`;
+}
+
 /** What comes first in the Tasks list: what needs the user, then what works, what waits, and what is finished. */
 const STATE_ORDER: Record<FamilyState, number> = { needs_you: 0, failed: 0, in_review: 0, working: 1, waiting: 2, paused: 2, problem: 3, passed: 3, done: 3 };
 
-/** The rows with each parent's children in STATE_ORDER, every child with its own rows under it; equal states keep their order. */
+/**
+ * The rows with each parent's children in STATE_ORDER, every child with its own rows under it. Waiting ones stand in the
+ * order they will run (runOrder); other equal states keep their order.
+ */
 export function needsFirst<T extends FamilyTicket>(rows: FamilyRow<T>[], stateOf: (r: FamilyRow<T>) => FamilyState): FamilyRow<T>[] {
   if (rows.length < 2) return rows;
-  const units: { order: number; rows: FamilyRow<T>[] }[] = [];
+  const units: { state: FamilyState; rows: FamilyRow<T>[] }[] = [];
   for (const r of rows) {
-    if (r.depth === rows[0].depth || !units.length) units.push({ order: STATE_ORDER[stateOf(r)], rows: [r] });
+    if (r.depth === rows[0].depth || !units.length) units.push({ state: stateOf(r), rows: [r] });
     else units.at(-1)!.rows.push(r);
   }
-  return units.sort((a, b) => a.order - b.order).flatMap((u) => [u.rows[0], ...needsFirst(u.rows.slice(1), stateOf)]);
+  units.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state]);
+  const waiting = runOrder(units.filter((u) => u.state === "waiting"));
+  return units.map((u) => (u.state === "waiting" ? waiting.shift()! : u)).flatMap((u) => [u.rows[0], ...needsFirst(u.rows.slice(1), stateOf)]);
+}
+
+/** Waiting tasks oldest first, each below those it depends on (a task may be made after the one that waits for it). */
+function runOrder<T extends FamilyTicket, U extends { rows: FamilyRow<T>[] }>(units: U[]): U[] {
+  const of = (u: U) => u.rows[0].ticket;
+  // Newest first until here, so equal times end up oldest first too.
+  const old = [...units].reverse().sort((a, b) => (of(a).createdAt < of(b).createdAt ? -1 : of(a).createdAt > of(b).createdAt ? 1 : 0));
+  const byTicket = new Map(old.map((u) => [of(u), u]));
+  const tickets = [...byTicket.keys()];
+  const out = new Set<U>();
+  const seen = new Set<U>();
+  const place = (u: U) => {
+    // A loop in old data stops here.
+    if (seen.has(u)) return;
+    seen.add(u);
+    for (const d of dependencies(of(u), tickets)) if (typeof d !== "string") place(byTicket.get(d)!);
+    out.add(u);
+  };
+  old.forEach(place);
+  return [...out];
 }

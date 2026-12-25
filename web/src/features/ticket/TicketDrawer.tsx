@@ -45,7 +45,7 @@ import { KeyHint } from "../../components/KeyHint";
 import { MOD } from "../../app/Shortcuts";
 import { PlanFinished, planDone } from "../family/PlanPanel";
 import { FamilyTab } from "../family/FamilyTab";
-import { familyOf, featureRows, runsTasks, taskTally, tasksUnder } from "../family/family";
+import { dependencies, familyOf, featureRows, runsTasks, taskTally, tasksUnder } from "../family/family";
 import { Outputs } from "../files/Outputs";
 import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
@@ -164,7 +164,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Follow-up work asked for in this ticket's chat (steps are hidden: they open in their main ticket's Tasks tab).
   const followUps = tickets.filter((t) => t.madeFrom === ticket.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const siblings = ticket.parentId ? tickets.filter((t) => t.parentId === ticket.parentId && t.id !== ticket.id) : [];
-  const deps = (ticket.dependsOn ?? []).map((ref) => siblings.find((s) => s.id === ref || s.planKey === ref) ?? ref);
+  const deps = dependencies(ticket, siblings);
   const [title, setTitle] = useState(ticket.title);
   // Whether the chat draws its green "Your turn" bar now (phones): the header then leaves out the reason it repeats.
   const [body, setBody] = useState(ticket.body);

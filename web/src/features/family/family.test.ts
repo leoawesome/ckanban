@@ -1,7 +1,7 @@
 // Ticket families: "part of" links, the family tree and the New ticket feature choice.
 // The server side (parent suggestions, linking over HTTP, get_family) is the Rust binary now and is tested there.
 import { expect, test } from "bun:test";
-import { familyNearby, needsFirst, newestFirst, partOfFor, familyOf, parentLink, wouldLoop, familyState, shownState, tallyOf, type FamilyTicket } from "./family";
+import { afterWords, familyNearby, needsFirst, newestFirst, partOfFor, familyOf, parentLink, wouldLoop, familyState, shownState, tallyOf, type FamilyTicket } from "./family";
 
 const at = (n: number) => `2026-10-${String(n).padStart(2, "0")}T00:00:00.000Z`;
 const tk = (id: string, n: number, links: Partial<FamilyTicket> = {}): FamilyTicket => ({ id, title: id.toUpperCase(), status: "backlog", createdAt: at(n), ...links });
@@ -81,6 +81,30 @@ test("needsFirst: needs you, working, waiting, done under each parent; children 
   expect(needsFirst(rows as any, (x) => states[x.ticket.id]).map((x) => x.ticket.id))
     .toEqual(["r", "a", "g", "g3", "g4", "g2", "g1", "k", "w1", "w2", "p"]);
   expect(needsFirst([], () => "done")).toEqual([]);
+});
+
+/** Rows as the Tasks tab gives them: newest first, made in the order of the list; "w…" waits, else it works. */
+const waits = (...made: [id: string, depth: number, more?: object][]) => {
+  const rows = made.map(([id, depth, more], i) => ({ ticket: { id, title: id, createdAt: `2026-12-24T10:00:${String(i).padStart(2, "0")}Z`, ...more } as any, depth, how: null }));
+  return needsFirst(newestFirst([{ ticket: { id: "top" } as any, depth: 0, how: null }, ...rows]).slice(1), (r) => (r.ticket.id.startsWith("w") ? "waiting" : "working")).map((r) => r.ticket.id).join(" ");
+};
+
+test("waiting tasks stand in the order they will run", () => {
+  // Oldest first, below what works (which keeps the newest on top).
+  expect(waits(["w1", 1], ["k1", 1], ["w2", 1], ["k2", 1], ["w3", 1])).toBe("k2 k1 w1 w2 w3");
+  // A task made later that runs first, named by its id or its plan's short name; a chain; an unknown name is ignored.
+  expect(waits(["w1", 1, { dependsOn: ["w3"] }], ["w2", 1], ["w3", 1])).toBe("w3 w1 w2");
+  expect(waits(["w1", 1, { dependsOn: ["test"] }], ["w2", 1, { planKey: "build" }], ["w3", 1, { planKey: "test", dependsOn: ["build", "gone"] }])).toBe("w2 w3 w1");
+  // Inside a group too, by itself; two that wait for each other (old data) both stay.
+  expect(waits(["g", 1], ["w1", 2, { dependsOn: ["w2"] }], ["w2", 2, { dependsOn: ["w1"] }], ["w3", 1])).toBe("g w2 w1 w3");
+  // Made at the same moment: still the order they were made in.
+  expect(waits(["w1", 1, { createdAt: "x" }], ["w2", 1, { createdAt: "x" }])).toBe("w1 w2");
+});
+
+test("a waiting task says after what", () => {
+  expect(afterWords([])).toBe("Waiting");
+  expect(afterWords([{ title: "Bake it" }])).toBe("After Bake it");
+  expect(afterWords([{ title: "a" }, { title: "b" }, { title: "c" }])).toBe("After 3 tasks");
 });
 
 test("a task stopped by hand says Stopped; its state and the count stay as they were", () => {

@@ -7,7 +7,7 @@ import { planFoot, planLive, progressLine, stepDuration } from "../board/runPlan
 import { resolveRun, runText, type ClaudeDefaults } from "../../lib/models";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
-import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, needsFirst, newestFirst, ranFor, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
+import { afterWords, childrenByParent, dependencies, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, needsFirst, newestFirst, parentLink, ranFor, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { deskWho } from "../ticket/deskView";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
@@ -198,16 +198,17 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     if (r.depth <= 1 || !units.length) units.push([r]);
     else units.at(-1)!.push(r);
   }
-  const settledOk = (s: FamilyState) => s === "done" || s === "passed";
+  // A problem a test found counts as finished once the board no longer lists it as broken (repaired).
+  const settledOk = (s: FamilyState, t: Ticket) => s === "done" || s === "passed" || (s === "problem" && feature.repaired.has(t.id));
   const finished = (u: FamilyRow<Ticket>[]) => {
     const r = u[0];
     // A ticket that holds others is finished only when it is too (a group or sub-feature is its contents).
-    return settledOk(rowState(r)) && (subRow(r) || r.ticket.kind === "group" || r.ticket.kind === "round" || settledOk(stateOf(r.ticket)));
+    return settledOk(rowState(r), r.ticket) && (subRow(r) || r.ticket.kind === "group" || r.ticket.kind === "round" || settledOk(stateOf(r.ticket), r.ticket));
   };
   const openUnits = units.filter((u) => !finished(u));
   const doneUnits = units.filter(finished);
   /** One finished task under "Done · N": its row is the title and one grey line, and its plan is in its preview. */
-  const isDoneTask = (r: FamilyRow<Ticket>) => !holds(r, kids) && !subRow(r) && settledOk(rowState(r)) && doneUnits.some((u) => u.includes(r));
+  const isDoneTask = (r: FamilyRow<Ticket>) => !holds(r, kids) && !subRow(r) && settledOk(rowState(r), r.ticket) && doneUnits.some((u) => u.includes(r));
   // The opened ticket is a finished task: the fold opens, and its page reaches it.
   const meAt = doneUnits.findIndex((u) => u.some((r) => r.ticket.id === ticket.id));
   const doneIsOpen = doneChoice?.id === ticket.id ? doneChoice.open : meAt >= 0;
@@ -301,6 +302,11 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
       </div>
     </div>
   );
+  /** The unfinished tasks a waiting one waits for. */
+  const tasksBefore = (t: Ticket): Ticket[] =>
+    dependencies(t, (kids.get(parentLink(t)?.id ?? "") ?? []).map((k) => k.ticket))
+      .filter((d) => typeof d !== "string")
+      .filter((d) => { const row = rows.find((x) => x.ticket.id === d.id); return row && !settled(rowState(row)); });
   const treeRow = (r: FamilyRow<Ticket>) => {
     const t = r.ticket;
     const group = holds(r, kids) && r.depth > 0;
@@ -309,10 +315,11 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     const owner = deskWho(t, ticketProvider(t, profile));
     const v = view.get(t.id);
     const doneTask = isDoneTask(r);
+    const before = groupState === "waiting" ? tasksBefore(t) : [];
     const took = doneTask ? ranFor({ ...t, runTools: v?.runTools ?? t.runTools }) : null;
     const share = v && cost(r) > 0 ? <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span> : null;
-    // "Fix · 7m · 0.7%": what the "Done" heading doesn't say. Passed is a test's result, so it keeps its word.
-    const doneFacts = [t.kind ? KIND_WORDS[t.kind] : null, groupState === "passed" ? shownState(groupState) : null,
+    // "Fix · 7m · 0.7%": what the "Done" heading doesn't say. A test's result (Passed, Found a problem) keeps its words.
+    const doneFacts = [t.kind ? KIND_WORDS[t.kind] : null, groupState === "done" ? null : shownState(groupState),
       took === null ? null : <span title="How long it took">{stepDuration(took)}</span>, share].filter((x) => x !== null && x !== undefined);
     return (
       <li key={t.id} data-task-id={t.id} aria-current={t.id === ticket.id ? "true" : undefined}
@@ -334,7 +341,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             const button = e.currentTarget;
             button.focus({ preventScroll: true });
             setPeek({ id: t.id, offset: offset(button), button });
-          }} aria-expanded={peek === t.id} title={t.title}>
+          }} aria-expanded={peek === t.id} title={before.length ? `${t.title}\nAfter: ${before.map((b) => b.title).join(", ")}` : t.title}>
           <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.title}</span>
           {doneTask ? doneFacts.length > 0 && (
             <span className="ft-meta ft-done-facts">{doneFacts.map((x, i) => <Fragment key={i}>{i > 0 && " · "}{x}</Fragment>)}</span>
@@ -344,7 +351,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
               : group
               ? <span className="ft-sum">{groupSummary(inside.filter((k) => taskIds.has(k.id)).map((k) => ({ kind: k.kind, state: stateOf(k) })))}</span>
               : <span className="ft-model">{[t.kind ? KIND_WORDS[t.kind] : null, runLabel(t)].filter(Boolean).join(" · ")}</span>}
-            <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState, group && !subRow(r) ? undefined : t)}</span>
+            <span className={`ft-st ${STATE_CLASS[groupState]}${before.length === 1 ? " after" : ""}`}>{before.length ? afterWords(before) : shownState(groupState, group && !subRow(r) ? undefined : t)}</span>
             {share}
           </span>}
         </button>

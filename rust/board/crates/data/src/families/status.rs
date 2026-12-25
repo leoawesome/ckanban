@@ -146,6 +146,17 @@ fn pr_number(url: &str) -> Value {
     }
 }
 
+/// `fix`, a finished fix task, repaired the problem the test `found`: it ended after the test did, and it was made after
+/// that too or belongs to the test (names it in its text, or waits for it). One made earlier for something else didn't.
+fn repairs(fix: &Tk, found: &Tk) -> bool {
+    let (Some(end), Some(fixed)) = (found.s("runEndedAt"), fix.s("runEndedAt")) else { return false };
+    let waits = || {
+        let key = found.s("planKey").filter(|k| !k.is_empty() && found.parent_id == fix.parent_id);
+        fix.get("dependsOn").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).any(|d| d == found.id || Some(d) == key)
+    };
+    fixed > end && (fix.created_at.as_str() > end || waits() || fix.body.contains(&found.id))
+}
+
 /// What a sub-feature tells its parent's status: working (it or anything under it works) and its own next step.
 pub struct SubFacts {
     pub working: bool,
@@ -252,10 +263,16 @@ pub fn status_facts(
         }
     }
     let rest = || own.iter().copied().skip(1);
+    let fixes: Vec<&Tk> = rest().filter(|&i| st(i) == Some("done")).map(|i| list.at(i)).filter(|t| t.kind.as_deref() == Some("fix") && t.outcome_is("done")).collect();
+    // A problem stays until it is repaired; in a testing round, until the next round.
     let broken: Vec<Value> = rest()
-        .filter(|&i| {
-            let s = st(i);
-            s == Some("failed") || (s == Some("problem") && round_of.get(&i).is_none_or(|g| Some(g) == newest.as_ref()))
+        .filter(|&i| match st(i) {
+            Some("failed") => true,
+            Some("problem") => match round_of.get(&i) {
+                Some(g) => Some(g) == newest.as_ref(),
+                None => !fixes.iter().any(|f| repairs(f, list.at(i))),
+            },
+            _ => false,
         })
         .map(|i| {
             let t = list.at(i);

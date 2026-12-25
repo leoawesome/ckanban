@@ -8,7 +8,7 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 Object.assign(globalThis, { EventSource: class extends EventTarget { close() {} } });
 const at = (min: number) => new Date(Date.UTC(2026, 11, 24, 8, min)).toISOString();
 globalThis.fetch = (async (url: unknown) => String(url).match(/\/files|\/outputs/) ? Response.json([])
-  : String(url).includes("/status") ? Response.json(null)
+  : String(url).includes("/status") ? Response.json({ error: "none" }, { status: 400 })
   : Response.json({ runs: [], files: [], options: [], start: 0, entries: [{ role: "assistant", kind: "text", uuid: "a", text: "Started.", at: at(1) }] })) as unknown as typeof fetch;
 
 const { act, createElement } = await import("react");

@@ -8,7 +8,7 @@ their lower-case name.
 `MenuSheet.tsx` gives a menu its phone sheet and its Back step: Back closes the menu and nothing else, so a menu adds no
 `useBackEntry` of its own. An item that opens a page or a ticket does it in `afterBackSteps` (`app/backEntry.ts`).
 
-`Modal.tsx` on a computer closes when an alert is tapped (`ALERT_OPENS`, `lib/alertOpens.ts`), so the alert isn't hidden
+`Modal.tsx` closes when an alert is tapped (`ALERT_OPENS`, `lib/alertOpens.ts`), so the alert isn't hidden
 behind it. While any open window holds unsaved work, all stay: a `guard`, a form with `useFormDirty`, or words typed in a
 field (not a search field; a field that saves by itself says what is saved in `data-saved`). `ownAlert` is for a window
 that listens itself.

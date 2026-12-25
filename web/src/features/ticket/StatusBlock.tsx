@@ -8,7 +8,7 @@
 import { useDeskName } from "./DeskName";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api, NotStarted, type FeatureStatus, type Ticket } from "../../lib/api";
-import { featureRows, isFeature, STATE_WORDS, shownState, type FamilyState } from "../family/family";
+import { familyState, featureRows, isFeature, STATE_WORDS, shownState, type FamilyState } from "../family/family";
 import { CHECK_INS, PlanActions, planDone, PlanFinished, planHeld, PlanState, PlanStuck } from "../family/PlanPanel";
 import { checkInsText } from "../family/planText";
 import { InfoIcon } from "../../components/icons";
@@ -24,13 +24,20 @@ import { hashFor } from "../../app/hash";
 /** Saved changes shown before "and N more" (as CHANGES_SHOWN in src/board/feature.ts). */
 const CHANGES_SHOWN = 30;
 
-/** The feature status when ticket is a feature's top ticket (its main chat), reloaded as the family changes. */
-export function useFeatureStatus(slug: string, ticket: Ticket, tickets: Ticket[]): { status: FeatureStatus | null; reload: () => void; loaded: boolean } {
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The feature status when ticket is a feature's top ticket (its main chat), reloaded as the family changes. repaired:
+ * tests that found a problem the board no longer lists as broken. Only those that already had it when this answer was
+ * asked for: one found since isn't in it yet.
+ */
+export function useFeatureStatus(slug: string, ticket: Ticket, tickets: Ticket[]): { status: FeatureStatus | null; repaired: ReadonlySet<string>; reload: () => void; loaded: boolean } {
   // Its own feature: a sub-feature has its own status (its parent's shows it as one line).
   const rows = useMemo(() => featureRows(tickets, ticket.id), [tickets, ticket.id]);
   const main = rows[0]?.ticket.id === ticket.id && isFeature(tickets, ticket);
   const key = rows.map((r) => `${r.ticket.id}:${r.ticket.status}:${r.ticket.outcome}:${r.ticket.verdict ?? ""}:${(r.ticket.prs ?? []).map((p) => p.state).join(",")}:${r.ticket.running ? 1 : 0}`).join("|");
   const [status, setStatus] = useState<FeatureStatus | null>(null);
+  const [repaired, setRepaired] = useState(NONE);
   // The ticket whose status answered (or failed) at least once: its notes join the chat's first paint.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [n, setN] = useState(0);
@@ -41,16 +48,19 @@ export function useFeatureStatus(slug: string, ticket: Ticket, tickets: Ticket[]
     }
     let live = true;
     const id = ticket.id;
+    const problems = rows.filter((r) => familyState(r.ticket) === "problem").map((r) => r.ticket.id);
     api.featureStatus(slug, id).then((s) => {
       if (!live) return;
       setStatus(s);
+      const broken = new Set(s.facts.broken.map((b) => b.id));
+      setRepaired(new Set(problems.filter((p) => !broken.has(p))));
       setLoadedFor(id);
     }, () => live && setLoadedFor(id));
     return () => {
       live = false;
     };
   }, [slug, ticket.id, main, ticket.statusAt, key, n]);
-  return { status: main ? status : null, reload: () => setN((x) => x + 1), loaded: !main || loadedFor === ticket.id };
+  return { status: main ? status : null, repaired: main ? repaired : NONE, reload: () => setN((x) => x + 1), loaded: !main || loadedFor === ticket.id };
 }
 
 const Pill = ({ tone, children }: { tone: "ok" | "run" | "bad" | "you"; children: React.ReactNode }) => <span className={`ws-pill ${tone}`}>{children}</span>;

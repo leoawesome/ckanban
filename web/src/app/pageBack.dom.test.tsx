@@ -215,9 +215,11 @@ for (const width of [390, 1280]) {
 }
 
 /** The Automations page with a new name typed for its automation, and a message alert tapped over it. */
-const alertOverEdit = async () => {
-  await start(1280);
+const alertOverEdit = async (width: number) => {
+  await start(width);
   await go("a", "Automations");
+  // On a phone the list comes first.
+  if (width === 390) (await wait(() => button("Watcher"))).click();
   (await wait(() => button("Edit"))).click();
   const name = (await wait(() => get(".auto-name"))) as HTMLInputElement;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Oven");
@@ -232,19 +234,21 @@ const alertOverEdit = async () => {
 /** Presses a button of the question on top. */
 const answer = async (words: string) => { button(words, "[role=alertdialog] button")!.click(); await settled(30); };
 
-test("a message alert over an edited automation keeps the edit and asks; Discard shows the alert", async () => {
-  await alertOverEdit();
-  expect(document.body.textContent).toContain("Discard changes?");
-  await answer("Cancel");
-  expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
-  await back();
-  expect(location.hash).toBe("#/east");
-  expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
-  openAlert("#/~messages/m_1");
-  await settled(60);
-  await answer("Discard");
-  expect(get(".auto-name")).toBeNull();
-  expect(get(".messages-page")).toBeTruthy();
-  await back();
-  expect(page()).toBe("Automations");
-});
+for (const width of [390, 1280]) {
+  test(`${width}: a message alert over an edited automation keeps the edit and asks; Discard shows the alert`, async () => {
+    await alertOverEdit(width);
+    expect(document.body.textContent).toContain("Discard changes?");
+    await answer("Cancel");
+    expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
+    await back();
+    expect(location.hash).toBe("#/east");
+    expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
+    openAlert("#/~messages/m_1");
+    await settled(60);
+    await answer("Discard");
+    expect(get(".auto-name")).toBeNull();
+    expect(get(".messages-page")).toBeTruthy();
+    await back();
+    expect(page()).toBe("Automations");
+  });
+}

@@ -1,4 +1,4 @@
-// A tapped alert and an open window: on a computer the window closes, unless it holds words that aren't saved.
+// A tapped alert and an open window: the window closes, unless it holds words that aren't saved.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { settled } from "../lib/pageWait";
@@ -96,8 +96,25 @@ test("a window that answers to alerts itself is left to do so", async () => {
   expect(windows()).toEqual(["Under"]);
 });
 
-test("on a phone the window does not listen to alerts", async () => {
-  await show(<Win guard>Words</Win>, 390);
-  await tap();
-  expect(windows()).toContain("Under");
-});
+for (const width of [390, 1280]) {
+  test(`${width}: a message's alert closes the window over the page, and one with unsaved words stays with them`, async () => {
+    await show(<Win>Notifications<Win title="Over">Pick</Win></Win>, width);
+    openAlert("#/~messages/m_1");
+    await settled(60);
+    expect(windows()).toEqual([]);
+    expect(location.hash).toBe("#/~messages/m_1");
+    history.back();
+    await settled(60);
+    expect(location.hash).toBe("#/east");
+
+    await show(<Win key="words" title="Words"><Field /></Win>, width);
+    await type(".f", "Never wake me");
+    openAlert("#/~messages/m_1");
+    await settled(60);
+    expect(windows()).toEqual(["Words"]);
+    expect(document.querySelector<HTMLInputElement>(".f")!.value).toBe("Never wake me");
+    history.back();
+    await settled(60);
+    expect([location.hash, windows().join()]).toEqual(["#/east", "Words"]);
+  });
+}

@@ -197,10 +197,10 @@ export function App() {
   // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
   const [msgAsked, setMsgRoute] = useState(() => messagesRoute(location.hash));
   const phone = usePhone();
-  // On a computer a page with unsaved edits stays until they are saved or dropped (asked below): an alert's page takes
+  // A page with unsaved edits stays until they are saved or dropped (asked below): an alert's page takes
   // its place, and the edits would go with it. The alert then shows, or Back leaves it.
   const [settingsDirty, setSettingsDirty] = useState(false);
-  const msgRoute = !phone && settingsDirty ? null : msgAsked;
+  const msgRoute = settingsDirty ? null : msgAsked;
   // A notification can cover an existing ticket. Its history entry restores the ticket on Back.
   const openId = msgRoute ? null : selectedId;
   // Keep the current reminder note in memory across a trip to its ticket.
