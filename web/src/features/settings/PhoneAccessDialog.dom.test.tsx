@@ -9,6 +9,12 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { PhoneAccessDialog } = await import("./PhoneAccessDialog");
 
+// One stand-in for the whole file: usePhone.ts keeps the query it first asked for.
+let coarse = false;
+const realMedia = window.matchMedia.bind(window);
+window.matchMedia = ((q: string) => q === "(pointer: coarse)"
+  ? { get matches() { return coarse; }, addEventListener() {}, removeEventListener() {} } : realMedia(q)) as typeof window.matchMedia;
+
 const originalFetch = globalThis.fetch;
 let root: ReturnType<typeof createRoot>;
 afterEach(() => {
@@ -398,4 +404,31 @@ test("after a failed Turn off a newer check wins over a delayed status", async (
   expect(calls).toEqual(["POST /api/remote", "GET /api/remote/status"]);
   expect(get(".pa-state").textContent).toContain("Off");
   expect(document.body.textContent).toContain("Turn phone access on or off on the Mac");
+});
+
+const steps = "Scan this with your phone's camera.Add it to the Home Screen.Turn on alerts there.";
+const onState = { local: true, enabled: true, url: "https://fixture.example", tailscale: "running", qrSvg: "<svg></svg>" };
+for (const touch of [false, true]) {
+  test(`${touch ? "a phone doesn't show" : "a computer shows"} the phone steps beside both QR codes`, async () => {
+    coarse = touch;
+    try {
+      await open(true, true, { connected: true, url: "https://old.example.com", qrSvg: "<svg></svg>" }, Promise.resolve(Response.json(onState)));
+      expect(get(".pa-info ol")?.textContent).toBe(touch ? undefined : steps);
+      await click(tail);
+      // Without the app, scanning opens nothing.
+      expect(get(".pa-info ol")?.textContent).toBe(touch ? undefined : "Sign in to the Tailscale app on your phone." + steps);
+      expect(document.body.textContent).not.toContain("ckanban remote on");
+    } finally {
+      coarse = false;
+    }
+  });
+}
+
+test("no phone steps while the web address can't be reached; Tailscale off links to where to get it", async () => {
+  await open(true, true, { qrSvg: "<svg></svg>" });
+  expect(get(".pa-qr")).toBeTruthy();
+  expect(get(".pa-info ol")).toBeNull();
+  await click(tail);
+  expect(get(".pa-info ol")).toBeNull();
+  expect(get("a.pa-link").getAttribute("href")).toBe("https://tailscale.com/download");
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Status } from "./columns";
-import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, nextCheck, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
+import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, nextCheck, nextInColumn, regroupByColumn, STATUS_MENU, staysPut } from "./columns";
 import { opensNewTab } from "../../lib/links";
 
 const tk = (id: string, status: Status, order: number, extra: { slotWait?: { at: string }; pinnedAt?: string | null } = {}) => ({ id, status, order, ...extra });
@@ -173,6 +173,25 @@ test("a main ticket in Review leaves Need me while its tasks work and nothing wa
   expect(at({ running: true })).toBe("review");
 });
 
+test("a ticket resting at the usage limit that goes on by itself stands in In Progress; one where the user must pick stays", () => {
+  const rest = { outcome: "limit", limit: { auto: true } };
+  const at = (extra: object, status: Status = "review") => boardColumnOf({ ...tk("m", status, 0), ...rest, ...extra });
+  expect(at({})).toBe("in_progress");
+  expect(at({ attention: null, main: true, plan: { state: "running" } })).toBe("in_progress");
+  // It doesn't go on by itself, or something else waits for the user.
+  expect(at({ limit: { auto: false }, attention: { kind: "limit", since: "" } })).toBe("review");
+  expect(at({ limit: { auto: false } })).toBe("review");
+  expect(at({ limit: null })).toBe("review");
+  expect(at({ attention: { kind: "questions", since: "" } })).toBe("review");
+  // Nothing moves in a paused plan until the user resumes it.
+  expect(at({ main: true, plan: { state: "paused" } })).toBe("review");
+  // An old outcome says nothing once it is over, and the other tiles keep their cards.
+  expect(at({ outcome: "done" })).toBe("review");
+  expect(at({}, "done")).toBe("done");
+  expect(at({}, "planning")).toBe("planning");
+  expect(at({ tracking: { on: true } })).toBe("tracking");
+});
+
 const eye = { tracking: { on: true as const, since: "2026-12-22T00:00:00.000Z" } };
 const asks = { attention: { kind: "reply", since: "2026-12-23T00:00:00.000Z" } };
 const at = (status: Status, extra: object = {}) => boardColumnOf({ ...tk("t", status, 0), ...eye, ...extra });
@@ -257,4 +276,16 @@ test("the row's order takes the snooze's end or the check, whichever is first; w
 test("moving a snoozed card by hand ends its rest, also onto the tile of its own status", () => {
   const card = { ...tk("t", "planning", 0), ...zzz() };
   for (const to of ["planning", "backlog", "ready", "done"] as Status[]) expect(leavesTracking(card, to)).toBe(true);
+});
+
+test("a card shown in In Progress with another status, let go in that tile, changes nothing", () => {
+  const card = { id: "a", order: 1 };
+  // A feature in Review whose tasks work, one resting at the limit: queueing them would start a run nobody asked for.
+  expect(staysPut({ ...card, status: "review", main: true, familyWorking: 1 }, "in_progress")).toBe(true);
+  expect(staysPut({ ...card, status: "review", outcome: "limit", limit: { auto: true } }, "in_progress")).toBe(true);
+  expect(staysPut({ ...card, status: "review", main: true, familyWorking: 1 }, "done")).toBe(false);
+  // Real In Progress and queued cards still take a new order; a card from Need me still joins the queue.
+  expect(staysPut({ ...card, status: "in_progress", running: true }, "in_progress")).toBe(false);
+  expect(staysPut({ ...card, status: "ready" }, "in_progress")).toBe(false);
+  expect(staysPut({ ...card, status: "review" }, "in_progress")).toBe(false);
 });

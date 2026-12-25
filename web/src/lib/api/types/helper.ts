@@ -34,6 +34,8 @@ export interface DroppedPushDevice {
   id: string;
   label: string;
   at: string;
+  /** The same device signed up again shortly before this sign-up ended, so it still gets notifications: no warning. */
+  replaced?: true;
 }
 
 /** "Needs you" notifications (src/helper/notify.ts): webhook (ntfy or JSON), macOS banner, per-kind toggles. */

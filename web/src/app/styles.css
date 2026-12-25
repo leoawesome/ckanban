@@ -9615,7 +9615,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Need me with nothing waiting: one calm row on a plain tile (no amber, no count). It keeps its height while dragging, so
    the tiles under it don't move under the finger; its drop label fits the row. */
 .board.bento .col-review.need-clear { --tile-c: var(--muted); background: var(--surface); border-color: var(--border); overflow: hidden; }
-/* In Progress with nothing running or queued: the same row on its blue tile, with a 0. It takes drops, so while a card
+/* In Progress with nothing running or queued: the same row on its blue tile, with a 0 (none while a
+   card in Need me works). It takes drops, so while a card
    is dragged it grows to the usual drop area (the 120px every tile gets above). */
 .board.bento .col-in_progress.run-clear { overflow: hidden; }
 .run-clear-count { flex: none; min-width: 28px; text-align: center; font-size: var(--fs-2xl); font-weight: 700; line-height: 1; letter-spacing: -0.03em; color: var(--tile-c); font-variant-numeric: tabular-nums; }
@@ -9754,6 +9755,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .bento-mini.col-done { --tile-c: var(--ok); }
   .bento-mini .tile-count { font-size: var(--fs-2xl); font-weight: 700; line-height: 1; color: var(--tile-c); font-variant-numeric: tabular-nums; }
   .bento-mini-label { font-size: var(--fs-sm); font-weight: 600; }
+  .bento-mini .tile-waits { font-size: var(--fs-xs); font-weight: 600; }
   .bento-mini.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
   .bento-mini.drag-on { border-style: dashed; border-color: var(--tile-c); }
   .bento-mini.over { background: color-mix(in srgb, var(--tile-c) 14%, var(--surface)); }

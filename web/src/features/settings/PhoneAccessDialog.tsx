@@ -8,6 +8,8 @@ import { tabKeys } from "../../lib/tabKeys";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CloudflareAccess, useCloudflareAccess } from "./CloudflareAccess";
 import { RemoteAgents } from "./RemoteAgents";
+import { PhoneSteps } from "./PhoneSteps";
+import { ExternalIcon } from "../../components/icons";
 import { machine } from "../../lib/host";
 
 const TABS = ["tailscale", "cloudflare"] as const;
@@ -182,7 +184,7 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
         </div>
       ) : (
       <div className="phone-access" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-tailscale`}>
-        <p className="muted small">Open the board from your phone over Tailscale. Same as <code>ckanban remote on</code>.</p>
+        <p className="muted small">Open the board from your phone over Tailscale.</p>
         {checks}
         {state && (
           <div className={`pa-state ${down ? "down" : on ? "on" : ""}`} role="status">
@@ -214,6 +216,7 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
             {/* Generated on this Mac (qrcode-generator), no network. */}
             <div className="pa-qr" aria-label={`QR code for ${state!.url}`} role="img" dangerouslySetInnerHTML={{ __html: state!.qrSvg ?? "" }} />
             <div className="pa-info">
+              {state!.qrSvg && <PhoneSteps tailscale />}
               <div className="pa-url">{state!.url}</div>
               <div className="pa-kv">Allowed login: <b>{state!.allowedLogin}</b></div>
               <div className="pa-kv">Last phone visit: <b>{state!.lastVisit ? timeAgo(state!.lastVisit) : "not yet"}</b></div>
@@ -221,10 +224,13 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
           </div>
         )}
         {state && !on && (
-          <p className="small">
-            Needs Tailscale on this {machine()} and your phone, signed in to the same account, with MagicDNS and HTTPS certificates
-            turned on for your tailnet.
-          </p>
+          <>
+            <p className="small">
+              Needs Tailscale on this {machine()} and your phone, signed in to the same account, with MagicDNS and HTTPS certificates
+              turned on for your tailnet.
+            </p>
+            <a className="btn icon-label pa-link" href="https://tailscale.com/download" target="_blank" rel="noreferrer">Get Tailscale <ExternalIcon size={12} aria-hidden /></a>
+          </>
         )}
         {state && !locationFailed && error && <div className="form-error" role="alert">{error}</div>}
         <div className="pa-warn">Only devices on your tailnet signed in as you can open it. Never public (no Funnel).</div>

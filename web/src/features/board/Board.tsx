@@ -7,7 +7,8 @@ import { CSS } from "@dnd-kit/utilities";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BOARD_COLUMNS, type Status, type Ticket } from "../../lib/api";
 import { Card } from "./Card";
-import { boardColumnOf, dropOrder, groupByColumn, leadFirst, leavesTracking, placeLabel, regroupByColumn, type Place } from "./columns";
+import { boardColumnOf, dropOrder, groupByColumn, leadFirst, leavesTracking, placeLabel, regroupByColumn, restsAtLimit, staysPut, type Place } from "./columns";
+import { waitsWhereItWorks } from "./needMe";
 import { TrackingRow, useTrackingOpen, type TrackDrop } from "./TrackingRow";
 import { isOwnAction } from "../helper/sounds";
 import type { ProviderId } from "../../lib/models";
@@ -163,7 +164,8 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
   const ctxAnswer = ctx.onAnswer;
   const ctxBack = ctx.onBack;
   const back = useMemo(() => (column === "tracking" && ctxBack ? () => ctxBack(id) : undefined), [column, ctxBack, id]);
-  const act = useMemo(() => (need ? { open: () => ctxAnswer(id), done: ctxDone ? () => ctxDone(id) : undefined } : undefined), [need, ctxAnswer, ctxDone, id]);
+  const asks = need || waitsWhereItWorks(ticket, column);
+  const act = useMemo(() => (asks ? { open: () => ctxAnswer(id), done: ctxDone ? () => ctxDone(id) : undefined } : undefined), [asks, ctxAnswer, ctxDone, id]);
   return (
     <div
       ref={(n) => { setNodeRef(n); node.current = n; }}
@@ -231,6 +233,9 @@ const DROP_SAYS: Record<Status, string> = {
   review: "Cards come here when a teammate needs you",
   done: "Finished",
 };
+
+/** Cards outside Need me that wait for the user, in words: "1 waits for you". */
+const waitWords = (n: number): string => (n ? `${n} ${n === 1 ? "waits" : "wait"} for you` : "");
 
 /** The small words beside a tile's count. */
 const TILE_HINT: Partial<Record<Status, string>> = {
@@ -334,12 +339,14 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsBelow = false, noMatch = false, lead, slug }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsElsewhere = false, worksElsewhere = false, noMatch = false, lead, slug }: {
   /** The board shown: folded Done asks for its first cards once per board. */
   slug?: string;
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
-  /** Need me only: a card working in In Progress waits for the user, so the calm row doesn't say that nothing does. */
-  waitsBelow?: boolean;
+  /** Need me only: a card in another tile waits for the user, so the calm row doesn't say that nothing does. */
+  waitsElsewhere?: boolean;
+  /** In Progress only: a card in Need me works (its run or its tasks), so the calm row doesn't say that nothing does. */
+  worksElsewhere?: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
   /** A pending daemon restart holds the queue. */
@@ -448,9 +455,10 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   );
   const today = id === "done" && !unknown ? tickets.filter((t) => (t.doneAt || t.updatedAt) >= todayStart()).length : 0;
   // Cards that wait for the user outside Need me (a message to send while the run goes on) are said in words.
-  const waits = !unknown && needYou > 0 ? `${needYou} ${needYou === 1 ? "waits" : "wait"} for you` : "";
+  const waits = unknown ? "" : waitWords(needYou);
+  const resting = id === "in_progress" ? tickets.filter(restsAtLimit).length : 0;
   const queued = queue.length ? `+${queue.length} queued` : "";
-  const small = id === "in_progress" ? queued || (waits ? "" : "working now")
+  const small = id === "in_progress" ? queued || (waits ? "" : resting ? `${resting} resting` : "working now")
     // Only loaded Done cards are known: while every one of them finished today and more pages wait, the true number may be
     // higher, so say "20+ today" rather than undercount.
     : id === "done" ? (today ? `${today}${today === tickets.length && more > 0 ? "+" : ""} today` : "Finished") : TILE_HINT[id];
@@ -467,8 +475,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     return (
       <section ref={tileRef} className={`column tile col-in_progress calm-clear run-clear ${isOver ? "over" : ""}${dragging ? " drag-on" : ""}`} aria-label={label}>
         <div className="need-clear-row" role="status">
-          <span className="run-clear-count" aria-hidden>0</span>
-          <span className="need-clear-title">Nothing running</span>
+          {!worksElsewhere && <span className="run-clear-count" aria-hidden>0</span>}
+          <span className="need-clear-title">{worksElsewhere ? "Nothing else running" : "Nothing running"}</span>
           <span className="need-clear-hint">{label}</span>
         </div>
         {drop}
@@ -481,8 +489,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       <section ref={tileRef} className={`column tile col-review calm-clear need-clear${isOver ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-label={label}>
         <div className="need-clear-row" role="status">
           <span className="need-clear-ok" aria-hidden><CheckIcon size={16} /></span>
-          <span className="need-clear-title">{waitsBelow ? "Nothing else needs you" : "Nothing needs you"}</span>
-          {!waitsBelow && <span className="need-clear-hint">All clear</span>}
+          <span className="need-clear-title">{waitsElsewhere ? "Nothing else needs you" : "Nothing needs you"}</span>
+          {!waitsElsewhere && <span className="need-clear-hint">All clear</span>}
         </div>
         {drop}
       </section>
@@ -570,18 +578,19 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
 }
 
 /**
- * A phone's small tile (Planning, Backlog, Done): its count and name as one button that opens its list under the row.
+ * A phone's small tile (Planning, Backlog, Done): its count, its name and how many cards wait for the user, as one button that opens its list under the row.
  * While a card is dragged it is the tile's drop spot (`mini:` id, so it doesn't clash with the open list's tile).
  */
 function MiniTile({ id, label, count, unknown, needYou, open, onPick, dragging }: {
-  id: Status; label: string; count: number; unknown: boolean; needYou: boolean; open: boolean; onPick: () => void; dragging: boolean;
+  id: Status; label: string; count: number; unknown: boolean; needYou: number; open: boolean; onPick: () => void; dragging: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `mini:${id}`, data: { status: id, column: id } });
   return (
     <button ref={setNodeRef} className={`bento-mini col-${id}${open ? " on" : ""}${isOver ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-pressed={open}
-      aria-label={`${label}${unknown ? "" : `, ${count}`}${needYou ? ", needs you" : ""}`} onClick={onPick}>
+      aria-label={`${label}${unknown ? "" : `, ${count}`}${needYou ? `, ${waitWords(needYou)}` : ""}`} onClick={onPick}>
       <span className="tile-count" data-ship-count={id === "done" || undefined} aria-hidden>{unknown ? "·" : count}</span>
       <span className="bento-mini-label" aria-hidden>{dragging ? `Move to ${label}` : label}</span>
+      {!dragging && !unknown && needYou > 0 && <span className="tile-waits" aria-hidden>{waitWords(needYou)}</span>}
     </button>
   );
 }
@@ -814,10 +823,11 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
       return;
     }
     const from = boardColumnOf(ticket);
+    if (staysPut(ticket, data?.column)) return;
     // A tracked or snoozed card that works in In Progress keeps its status there, so a drop in the same tile changes nothing.
     if ((ticket.tracking?.on || ticket.snoozed) && from === data?.column && ticket.status !== data.status) return;
     let targetStatus = data?.status ?? ticket.status;
-    // A card shown in another tile than its status (a busy feature in In Progress): the tile wins.
+    // A card shown in another tile than its status: the tile wins.
     if (data?.column && data.column !== targetStatus && targetStatus !== "ready") targetStatus = data.column;
     // Only Claude puts a ticket in progress: a card dropped on In Progress joins the queue
     // (at the front when dropped on a running card, else at the end) and starts when a slot is free.
@@ -954,7 +964,8 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     return (
       <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && dragging && comesBack(dragging) ? (dragging.tracking?.on ? "Tracking only goes off" : "The snooze ends") : undefined} top={c.id === "backlog" ? backlogTop : undefined}
-        waitsBelow={c.id === "review" && !!byColumn.get("in_progress")?.some((t) => t.attention)}
+        waitsElsewhere={c.id === "review" && [...byColumn].some(([place, list]) => place !== "review" && list.some((t) => t.attention))}
+        worksElsewhere={c.id === "in_progress" && !!byColumn.get("review")?.some((t) => t.running || !!t.familyWorking)}
         traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
         collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
@@ -966,7 +977,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     const n = list.length + (id === "done" ? done?.more ?? 0 : 0);
     return (
       <MiniTile key={id} id={id} label={c.label} count={n} unknown={loading || (!!filter?.incomplete && id === "done" && !n)}
-        needYou={list.some((t) => t.attention)} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} />
+        needYou={list.filter((t) => t.attention).length} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} />
     );
   };
 

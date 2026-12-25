@@ -66,7 +66,10 @@ export function SetupChecklist({ slug, teammate, ranTicket, onTeammate, onNewTic
 
   const hide = () => { saveHidden(slug); setHidden(true); };
   const actions: Partial<Record<SetupStepId, () => void>> = {
-    teammate: onTeammate, ticket: onNewTicket, alerts: onAlerts, phone: onPhone,
+    teammate: onTeammate, ticket: onNewTicket, phone: onPhone,
+    // No phone has been here yet, so this page is on the computer, where the alerts setting can only turn on the
+    // computer's own: Phone access says how to get the phone here and turn them on there.
+    alerts: phoneOpened ? onAlerts : onPhone,
   };
 
   if (hidden || !steps || !progress) return null;

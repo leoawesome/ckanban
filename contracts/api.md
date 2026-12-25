@@ -923,7 +923,7 @@ ignored, and an old `telegram` part in `notify.json` is kept in the file as it w
 | POST | `/api/helper/should-have-pinged` | `{profile, ticketId}`; user only | 200 helper result plus `lines` | 400 missing fields, 403, 503 |
 | POST | `/api/helper/practice` | user only | 200 practice result | 403, 503, 409 `Turn on Watch my alerts first` while it is off, helper error status |
 | POST | `/api/helper/notice-seen` | user only | 200 status | 403, 503 |
-| GET | `/api/push` | | 200 `{publicKey, devices, dropped}` | |
+| GET | `/api/push` | | 200 `{publicKey, devices, dropped}`; `dropped`: `[{id, label, at, replaced?}]`, `replaced: true` (worked out on read, never saved) when a device of the same name that is still listed signed up in the 24 hours before `at`, so the page shows no warning | |
 | POST | `/api/push/subscribe` | `{subscription, label?, replaces?}` | 200 `{id, label, createdAt}` | 400 invalid, 403 not the user |
 | POST | `/api/push/remove` | `{id}` or `{endpoint}` | 200 `{removed, devices}` | 400 neither, 403 not the user |
 | POST | `/api/push/visible` | `{endpoint, visible}` | 200 `{ok: true}` | 400 no endpoint |
@@ -1507,6 +1507,10 @@ A follow-up's run on a ticket in Done that ends at a usage limit goes back to Do
 follow-up is set again (same `note`, `cancelOnReply` and `setAt`, no `wait`, `event` when it had one), due a minute after
 the reset and at least 5 minutes away, unless that run set the next one or somebody stopped it. With an unread message of
 the user the ticket goes to Review instead and continues after the reset like any other.
+
+One that fails, or can't start (also "blocked": the online copy was out of reach), brings its ticket back from Done to
+Review with the comment "Moved back from Done: its follow-up failed.", so it asks for the user as "Run failed". Not when
+the user stopped the run or moved the card meanwhile, and not a main ticket on Tracking only. In Backlog it stays there.
 
 ## Team: presets, templates, squads, learned, notes
 

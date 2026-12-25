@@ -306,6 +306,64 @@ test("a working card that waits for you is said in words, and the calm row above
   expect(head().querySelector(".tile-hint")!.textContent).toBe("2 wait for you, +1 queued");
 });
 
+test("a running card that waits for you has the chip and the button it has in Need me; a stalled run keeps its own", () => {
+  const opened: string[] = [];
+  const since = new Date().toISOString();
+  const send = { sendCards: [{ state: "waiting", to: "Ann", where: "Slack", text: "Hi Ann" }], attention: { kind: "questions", label: "Send to Ann?", since } } as unknown as Partial<Ticket>;
+  const works = { running: true, runStartedAt: since, lastActivityAt: since, desk: { who: "claude", state: "working", step: 1 }, runPlan: { at: since, runStartedAt: since, items: [{ text: "Ask", state: "doing" }, { text: "Write", state: "todo" }] } } as unknown as Partial<Ticket>;
+  for (const status of ["in_progress", "planning"] as Status[]) {
+    const el = draw([card({ status, ...works, ...send })], { onAnswer: (id: string) => opened.push(id) });
+    expect(el.closest(".column")!.classList.contains(`col-${status}`)).toBe(true);
+    expect(el.querySelector(".card-foot")!.textContent).toBe("@claudeSend?Check");
+    expect(el.querySelector(".card-message")!.textContent).toBe("To Ann on Slack: Hi Ann");
+    el.querySelector<HTMLButtonElement>(".card-act")!.click();
+  }
+  expect(opened).toEqual(["one", "one"]);
+  const quiet = draw([card({ status: "in_progress", ...works, stalled: { at: since, minutes: 25 }, attention: { kind: "stalled", label: "Stalled", since } as Ticket["attention"] })]);
+  expect(quiet.querySelector(".card-foot")!.textContent).toBe("@claudeQuiet for 25 minRestart");
+  // Nothing waits: the step, and no button.
+  expect(draw([card({ status: "in_progress", ...works })]).querySelector(".card-foot")!.textContent).toBe("@claudeStep 1 of 2");
+});
+
+test("the calm row never says All clear while a card in another tile waits for you", () => {
+  const waits = { kind: "questions", label: "Send to Ann?", since: new Date().toISOString() } as Ticket["attention"];
+  const calm = () => document.querySelector(".need-clear .need-clear-row")!.textContent;
+  for (const status of ["planning", "backlog", "in_progress"] as Status[]) {
+    draw([card({ status, running: true, attention: waits })]);
+    expect(calm()).toBe("Nothing else needs you");
+  }
+  draw([card({ status: "planning", running: true })]);
+  expect(calm()).toBe("Nothing needs youAll clear");
+});
+
+test("a ticket resting at the limit says Resting in In Progress, with no button", () => {
+  const rest = card({ id: "rests", outcome: "limit", limit: { auto: true, at: "", message: "", resetAt: new Date(Date.now() + 3600_000).toISOString() }, desk: { who: "claude", state: "rest", byItself: true, restsTill: new Date(Date.now() + 3600_000).toISOString() } as unknown as Ticket["desk"] });
+  const head = () => document.querySelector(".col-in_progress .tile-hint")!.textContent;
+  const el = draw([rest]);
+  expect(el.closest(".column")!.classList.contains("col-in_progress")).toBe(true);
+  expect(el.querySelector(".card-state")!.textContent).toMatch(/^Resting · till /);
+  expect(el.querySelector(".card-act")).toBeNull();
+  expect(el.textContent).not.toMatch(/Mark done|D done/);
+  // Nothing works in the tile, so its head doesn't say so.
+  expect(head()).toBe("1 resting");
+  draw([rest, card({ id: "two", status: "in_progress", running: true })]);
+  expect(head()).toBe("1 resting");
+});
+
+test("empty In Progress says Nothing else running, without a 0, while a card in Need me works", () => {
+  const row = () => document.querySelector(".run-clear .need-clear-row")!.textContent;
+  const asks = { kind: "questions", label: "Needs your answer", since: new Date().toISOString() } as Ticket["attention"];
+  draw([card({ main: true, familyWorking: 2, attention: asks })]);
+  expect(row()).toBe("Nothing else runningIn Progress");
+  // While its plan runs the feature's own status is In Progress; the question keeps its card in Need me.
+  draw([card({ status: "in_progress", main: true, familyWorking: 2, attention: asks })]);
+  expect(row()).toBe("Nothing else runningIn Progress");
+  draw([card({ running: true })]);
+  expect(row()).toBe("Nothing else runningIn Progress");
+  draw([card({ attention: asks })]);
+  expect(row()).toBe("0Nothing runningIn Progress");
+});
+
 test("empty In Progress is one calm blue row that stays a drop target, and a started card brings back the full tile", async () => {
   localStorage.setItem("ckanban.collapsedColumns", "[]");
   root = createRoot(document.body.appendChild(document.createElement("div")));

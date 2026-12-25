@@ -3,6 +3,7 @@ import { openedAt, shouldPulse, TRY_MISSING } from "../board/cardState";
 import type { InboxItem } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
+import { attentionGoal, CHECK } from "../board/attentionGoal";
 import { answers, groupInbox, marksDone } from "../board/inboxOrder";
 import { useSafeClear } from "../../hooks/useSafeClear";
 import { fullTime, waitedFor } from "../../lib/time";
@@ -313,7 +314,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const key = keyOf(i);
     const done = () => clear(key, () => onMarkDone(i));
     const snooze = () => clear(key, () => onSnooze(i, true));
-    const open = { label: answers(i) ? "Answer" : "Open", title: tip("Open the ticket", "(Enter)"), run: () => pick(i, answers(i) ? onAnswer : onPick) };
+    const open = { label: attentionGoal(i.attention)?.button === CHECK ? CHECK : answers(i) ? "Answer" : "Open", title: tip("Open the ticket", "(Enter)"), run: () => pick(i, answers(i) ? onAnswer : onPick) };
     const markDone = { label: "Mark done", title: tip("Move it to Done", "(d)"), run: done };
     const snoozeIt = { label: "Snooze", title: tip("Hide it from the Inbox and counts for a day, or until something changes", "(s)"), run: snooze };
     const longer = [

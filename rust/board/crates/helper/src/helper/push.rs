@@ -25,6 +25,8 @@ pub const VISIBLE_MS: f64 = 40_000.0;
 pub const RETRY_MS: u64 = 3000;
 /// The newest dropped devices kept for the Notifications dialog.
 const DROPPED_MAX: usize = 5;
+/// A device of the same name that signed up at most this long before a dropped one ended took its place.
+const REPLACED_MS: f64 = 24.0 * 3_600_000.0;
 
 static KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]+=*$").expect("key"));
 
@@ -132,6 +134,15 @@ fn truthy(v: Option<&Value>) -> bool {
     crate::runs::js::truthy(v)
 }
 
+/// The same phone or browser signed up again before `dropped` ended (its browser gives a new address when the board's
+/// app is added again; the old one dies hours later): a device of the same name, still in `devices`, that signed up in
+/// the 24 hours before.
+fn replaced(devices: &[Value], dropped: &Value) -> bool {
+    let ms = |v: &Value, k: &str| ckanban_core::time::parse_date(s(v, k));
+    let Some(end) = ms(dropped, "at") else { return false };
+    devices.iter().any(|d| s(d, "label") == s(dropped, "label") && ms(d, "createdAt").is_some_and(|c| (0.0..=REPLACED_MS).contains(&(end - c))))
+}
+
 impl PushService {
     pub fn new(root: &Path, http: Arc<dyn Http>, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> Arc<Self> {
         Self::with_retry(root, http, now, Duration::from_millis(RETRY_MS))
@@ -202,9 +213,18 @@ impl PushService {
         Self::devices_of(&self.snapshot()).iter().map(|d| json!({ "id": d.get("id"), "label": d.get("label"), "createdAt": d.get("createdAt") })).collect()
     }
 
-    /// Devices the board removed because they stopped accepting notifications, newest last.
+    /// Devices the board removed because they stopped accepting notifications, newest last. `replaced: true` on one
+    /// that signed up again in time (`replaced`): the page says nothing about it, but still knows its id.
     pub fn dropped(&self) -> Value {
-        self.snapshot().get("dropped").cloned().unwrap_or_else(|| json!([]))
+        let f = self.snapshot();
+        let devices = Self::devices_of(&f);
+        let mut list = f.get("dropped").and_then(Value::as_array).cloned().unwrap_or_default();
+        for d in &mut list {
+            if replaced(&devices, d) {
+                d["replaced"] = true.into();
+            }
+        }
+        Value::Array(list)
     }
 
     /// Devices other than this Mac's browsers (phones, other computers): what the "push" channel reaches.
@@ -269,9 +289,10 @@ impl PushService {
         Ok(true)
     }
 
-    /// Remove devices whose push service said they're gone, and remember them so the user is told.
+    /// Remove devices whose push service said they're gone, and remember them so the user is told (not about one that
+    /// signed up again in time, `replaced`).
     fn drop_gone(&self, ids: &[String]) {
-        let dropped: Vec<Value> = {
+        let (dropped, listed): (Vec<Value>, Vec<Value>) = {
             let _g = self.file.lock();
             let mut f = self.read();
             let at = ckanban_core::time::iso((self.now)());
@@ -281,7 +302,8 @@ impl PushService {
             if dropped.is_empty() {
                 return;
             }
-            f.insert("devices".into(), Value::Array(devices.into_iter().filter(|d| !ids.iter().any(|i| i == s(d, "id"))).collect()));
+            let listed: Vec<Value> = devices.into_iter().filter(|d| !ids.iter().any(|i| i == s(d, "id"))).collect();
+            f.insert("devices".into(), Value::Array(listed.clone()));
             let mut list: Vec<Value> = f.get("dropped").and_then(Value::as_array).cloned().unwrap_or_default();
             list.retain(|d| !ids.iter().any(|i| i == s(d, "id")));
             list.extend(dropped.iter().cloned());
@@ -290,10 +312,14 @@ impl PushService {
             if let Err(e) = self.write(&f) {
                 eprintln!("notify: can't write push.json: {e}");
             }
-            dropped
+            (dropped, listed)
         };
         for d in dropped {
             self.visible_until.lock().remove(s(&d, "id"));
+            if replaced(&listed, &d) {
+                eprintln!("notify: an older sign-up of {} ended; it signed up again before that, so nothing changes", s(&d, "label"));
+                continue;
+            }
             let listeners = self.dropped.read().clone();
             for f in listeners {
                 f(s(&d, "label"));
@@ -521,5 +547,53 @@ mod tests {
         // Turned on again: the notice goes.
         push.subscribe(&gone, Some(&json!("Old phone")), false, Some("x")).unwrap();
         assert_eq!(push.dropped(), json!([]));
+    }
+
+    /// Leo's case of 7 Dec: the phone's browser signed up again under the same name (the board app was added again), and
+    /// hours later the old sign-up ended. The phone still gets alerts.
+    #[tokio::test]
+    async fn a_device_that_signed_up_again_within_a_day_before_the_old_one_ended_is_no_warning() {
+        const HOUR: f64 = 3_600_000.0;
+        let phone = "Android · Chrome (Home Screen)";
+        // (how long before the end the other signed up, its name, still listed, a warning comes)
+        for (hours, name, listed, warns) in [
+            (5.75, phone, true, false),
+            (24.0, phone, true, false),
+            (24.1, phone, true, true),
+            (72.0, phone, true, true),
+            (1.0, "iPhone · Safari (Home Screen)", true, true),
+            (5.75, phone, false, true),
+        ] {
+            let what = format!("{hours} h, {name}, listed {listed}");
+            let dir = tempfile::tempdir().unwrap();
+            let fake = Arc::new(FakePush::default());
+            let clock = Arc::new(Mutex::new(1_700_000_000_000.0));
+            let c = clock.clone();
+            let push = PushService::with_retry(dir.path(), Arc::new(fake), Arc::new(move || *c.lock()), Duration::from_millis(1));
+            let told = Arc::new(Mutex::new(Vec::<String>::new()));
+            let t = told.clone();
+            push.on_dropped(Arc::new(move |l: &str| t.lock().push(l.to_string())));
+            let old = push.subscribe(&browser("https://push.example/gone").0, Some(&json!(phone)), false, None).unwrap();
+            *clock.lock() += 96.0 * HOUR;
+            let new = push.subscribe(&browser("https://push.example/new").0, Some(&json!(name)), false, None).unwrap();
+            *clock.lock() += hours * HOUR;
+            if !listed {
+                push.remove(new["id"].as_str().unwrap()).unwrap();
+            }
+            let r = push.send(&json!({ "title": "T" }), &SendTo::default()).await;
+            assert_eq!(r.removed, 1, "{what}");
+            // The entry stays (the page signs a device up again by its id); one that needs no word is marked.
+            let entry = push.dropped()[0].clone();
+            assert_eq!(entry["id"], old["id"], "{what}");
+            assert_eq!(entry.get("replaced"), if warns { None } else { Some(&json!(true)) }, "{what}");
+            assert_eq!(told.lock().len(), usize::from(warns), "{what}");
+            // The mark is worked out when asked, never saved.
+            assert!(!std::fs::read_to_string(dir.path().join("push.json")).unwrap().contains("replaced"), "{what}");
+            // The other one goes too: nothing reaches that phone any more, so the warning shows.
+            if !warns {
+                push.remove(new["id"].as_str().unwrap()).unwrap();
+                assert_eq!(push.dropped()[0].get("replaced"), None, "{what}");
+            }
+        }
     }
 }

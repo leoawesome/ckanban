@@ -1,7 +1,7 @@
 // Outside-in contract: a ticket parked in Done whose run asks the user something goes back to Review, so the question
 // shows (a main ticket too, whose runs otherwise never move its card); one whose follow-up is blocked as well. It stays
 // in Done when the run ends well, when the user closed the card during the run or closed the question, and when it is
-// tracked. See done-main-loops.test.ts for the tasks of a main ticket's schedules and automations.
+// tracked. One whose follow-up fails goes back too, with its own note, also when its run can't start. See done-main-loops.test.ts for the tasks of a main ticket's schedules and automations.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ let root: string;
 const SLUG = "done-asks";
 const P = `/api/profiles/${SLUG}`;
 const NOTE = "Moved back from Done: it asks you a question.";
+const FAILED = "Moved back from Done: its follow-up failed.";
 const asks: Step = { status: "questions", text: "The customer answered. **Should I send this reply?**", summary: "Waiting for your yes to a reply." };
 const form: Step = { ...asks, tools: [{ name: "mcp__ckanban__ask_questions", input: { questions: [{ question: "Which colour?", options: [{ label: "Red" }, { label: "Blue" }] }] } }] };
 const well: Step = { status: "done", text: "Nothing new.", summary: "Nothing new." };
@@ -35,8 +36,11 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, 30_000);
 
+const boom: Step = { mode: "fail" };
+
 const move = async (id: string, status: string) => expect((await d.api("PATCH", `${P}/tickets/${id}`, { status })).status).toBe(200);
-const notes = (id: string) => readJsonl(join(d.home, "profiles", SLUG, "tickets", id, "comments.jsonl")).filter((c) => c.text === NOTE).length;
+const notes = (id: string, text = NOTE) => readJsonl(join(d.home, "profiles", SLUG, "tickets", id, "comments.jsonl")).filter((c) => c.text === text).length;
+const inInbox = async (id: string) => JSON.stringify((await d.api("GET", "/api/inbox")).data).includes(id);
 
 /** A card in Done whose runs follow `steps`. A ticket made here is a main one; an ordinary one loses the mark in its file. */
 async function inDone(name: string, steps: Step[], main = true): Promise<string> {
@@ -151,4 +155,79 @@ test("main: tracked, it stays in Done when its follow-up asks", async () => {
   expect((await d.api("PATCH", `${P}/tickets/${id}`, { tracking: true })).status).toBe(200);
   await followUp(id);
   expect((await rest(id, "tracked-follow")).status).toBe("done");
+}, 60_000);
+
+for (const kind of ["main", "ordinary"]) {
+  const main = kind === "main";
+  test(`${kind}: a follow-up that fails brings it back as Run failed, once, and into the Inbox`, async () => {
+    const name = `fails-${kind}`;
+    const id = await inDone(name, [boom, well], main);
+    expect(await inInbox(id)).toBe(false);
+    await followUp(id);
+    expect(await rest(id, name)).toMatchObject({ status: "review", outcome: "failed", attention: { kind: "failed", label: "Run failed" } });
+    expect([notes(id, FAILED), notes(id)]).toEqual([1, 0]);
+    expect(await inInbox(id)).toBe(true);
+    // The user looks and closes it: it stays closed.
+    await move(id, "done");
+    await Bun.sleep(500);
+    expect((await view(d, SLUG, id)).status).toBe("done");
+  }, 60_000);
+
+  test(`${kind}: a follow-up whose run can't start brings it back`, async () => {
+    const name = `nostart-${kind}`;
+    const id = await inDone(name, [well], main);
+    // Its linked folder is gone: the run ends before its process starts (`once.rs`).
+    const file = join(d.home, "profiles", SLUG, "tickets", id, "ticket.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^title: /m, `workdir: ${join(root, "gone")}\ntitle: `));
+    await until(async () => (await view(d, SLUG, id)).workdir, 20_000, "the board to read the file");
+    await followUp(id);
+    await until(async () => (await view(d, SLUG, id)).status === "review", 20_000, "the ticket to come back");
+    expect(await view(d, SLUG, id)).toMatchObject({ outcome: "failed", attention: { kind: "failed" }, error: expect.stringContaining("no longer exists") });
+    expect(notes(id, FAILED)).toBe(1);
+    expect(s.runs(name)).toHaveLength(0);
+  }, 60_000);
+
+  test(`${kind}: a follow-up the user stops, or closes while it works, stays in Done`, async () => {
+    for (const how of ["stop", "close"]) {
+      const name = `${how}-${kind}`;
+      const gate = s.gate(name);
+      const id = await inDone(name, [{ ...well, waitFile: gate.file }], main);
+      await followUp(id);
+      await running(d, SLUG, id);
+      await until(() => s.runs(name).length === 1, 20_000, "the run to take its step");
+      if (how === "stop") expect((await d.api("POST", `${P}/tickets/${id}/stop`, {})).status).toBeLessThan(300);
+      else {
+        if (main) await move(id, "review");
+        await move(id, "done");
+      }
+      gate.release();
+      const t = await rest(id, name);
+      expect(t.outcome).not.toBe("failed");
+      if (how === "close") expect(t.status).toBe("done");
+      expect(notes(id, FAILED)).toBe(0);
+    }
+  }, 90_000);
+}
+
+test("main: tracked, it stays in Done when its follow-up fails", async () => {
+  const id = await inDone("tracked-fails", [boom]);
+  expect((await d.api("PATCH", `${P}/tickets/${id}`, { tracking: true })).status).toBe(200);
+  await followUp(id);
+  expect((await rest(id, "tracked-fails")).status).toBe("done");
+  expect(notes(id, FAILED)).toBe(0);
+}, 60_000);
+
+test("a follow-up that fails on a Backlog ticket leaves it there", async () => {
+  const id = await inDone("backlog-fails", [boom], false);
+  await move(id, "backlog");
+  await followUp(id);
+  expect((await rest(id, "backlog-fails")).status).toBe("backlog");
+  expect(notes(id, FAILED)).toBe(0);
+}, 60_000);
+
+test("main: another ticket's message whose reply fails leaves it in Done, no follow-up was lost", async () => {
+  const id = await inDone("message-fails", [boom]);
+  await message(id, "message-fails");
+  expect((await rest(id, "message-fails")).status).toBe("done");
+  expect(notes(id, FAILED)).toBe(0);
 }, 60_000);

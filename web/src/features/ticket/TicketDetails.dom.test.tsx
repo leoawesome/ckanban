@@ -342,6 +342,17 @@ for (const [status, action] of [["backlog", "Refine"], ["in_progress", "Stop"], 
   });
 }
 
+for (const width of [390, 1280]) {
+  test(`a ticket resting at the usage limit offers no Mark done at ${width}: it goes on by itself`, async () => {
+    await mount(width);
+    const current = { ...ticket, status: "review", outcome: "limit", limit: { auto: true, at: "", message: "", resetAt: null } } as unknown as Ticket;
+    await act(async () => root.render(createElement(TicketDrawer, {
+      profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
+    })));
+    expect([...document.querySelectorAll("button")].map((b) => b.textContent!).filter((x) => x.startsWith("Mark done"))).toEqual([]);
+  });
+}
+
 test("phone questions and Stop all confirmation stay reachable in the phone sheet", async () => {
   await mount(390);
   const current = { ...ticket, main: true, familyCard: { running: ["task"], tools: 1 },

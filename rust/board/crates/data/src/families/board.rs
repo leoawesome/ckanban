@@ -141,6 +141,8 @@ fn plan_in(meta: &Map<String, Value>) -> Option<Map<String, Value>> {
 
 /// The note when a ticket in Done goes back to Review because its run asked the user something.
 pub const UNPARKED_ASKING: &str = "Moved back from Done: it asks you a question.";
+/// The note when a ticket in Done goes back to Review because its follow-up's run failed or couldn't start.
+pub const UNPARKED_FAILED: &str = "Moved back from Done: its follow-up failed.";
 /// The chat note when a main ticket starts running as one session (`make_one_session`).
 pub const ONE_SESSION_NOTE: &str = "This ticket will run in one session without separate tasks.";
 
@@ -1017,6 +1019,18 @@ impl Families {
     /// `unparkAsking`: a ticket in Done that now asks the user a question (a run ended with questions, a form is
     /// open) goes back to Review, so its "Your turn" badge shows. True when it moved.
     pub fn unpark_asking(&self, slug: &str, id: &str) -> bool {
+        self.unpark(slug, id, &["questions"], UNPARKED_ASKING)
+    }
+
+    /// A ticket in Done whose follow-up's run ended failed or blocked without moving its card goes back to Review:
+    /// what the follow-up was for didn't happen, and Done shows no trace of it. An old open question or a stuck plan
+    /// may be what its badge names there. Only for a run a follow-up started (`after_run`). True when it moved.
+    pub fn unpark_failed(&self, slug: &str, id: &str) -> bool {
+        self.unpark(slug, id, &["failed", "blocked", "questions"], UNPARKED_FAILED)
+    }
+
+    /// Done to Review when the card would ask for the user there with one of `kinds`.
+    fn unpark(&self, slug: &str, id: &str, kinds: &[&str], note: &str) -> bool {
         let Some(t) = self.get(slug, id) else { return false };
         if t.status != "done" || t.tool {
             return false;
@@ -1025,7 +1039,7 @@ impl Families {
         let mut seen = (*t).clone();
         seen.status = "review".into();
         let list = self.list(slug);
-        if self.attention(slug, &list, &seen).is_none_or(|a| a.kind != "questions") {
+        if self.attention(slug, &list, &seen).is_none_or(|a| !kinds.contains(&a.kind.as_str())) {
             return false;
         }
         // Only the card that is still in Done moves (the user may have moved it meanwhile).
@@ -1041,7 +1055,7 @@ impl Families {
         if !matches!(r, Ok(Some(_))) {
             return false;
         }
-        self.note(slug, id, UNPARKED_ASKING);
+        self.note(slug, id, note);
         true
     }
 

@@ -1091,8 +1091,10 @@ impl RunLoop {
             let down = me.shutting_down();
             // A new run of the ticket that started meanwhile owns these fields now.
             let again = me.is_running(&r.slug, &r.id);
+            // Its last turn was a follow-up's: read before the mark goes below.
+            let woken = me.get(&r.slug, &r.id).is_some_and(|t| t.is("followUpRun"));
             // Its follow-up woke it, or no run started it (`startedBy` keeps the chain of runs that did).
-            let fresh = me.get(&r.slug, &r.id).is_some_and(|t| t.is("followUpRun") || t.get("startedBy").and_then(|b| b.get("chain")).is_none());
+            let fresh = woken || me.get(&r.slug, &r.id).is_some_and(|t| t.get("startedBy").and_then(|b| b.get("chain")).is_none());
             if let Some(now) = me.get(&r.slug, &r.id)
                 && !down
                 && !again
@@ -1123,12 +1125,18 @@ impl RunLoop {
                 // A run that left its card in Done (a quiet chat, a main ticket's run, its own move there) while it asks
                 // the user a question: back to Review, where "Your turn" shows. Only now: a ticket that still runs asks
                 // nothing. Not one the user moved or stopped, nor one closed since the run ended, nor a tracked one.
-                let asked = {
+                let (asked, in_done) = {
                     let st = r.st.lock();
-                    st.asked && st.ended_in_done && st.target_status.is_none() && !st.stop_requested
+                    (st.asked, st.ended_in_done && st.target_status.is_none() && !st.stop_requested)
                 };
-                if asked && me.get(&r.slug, &r.id).is_some_and(|t| t.s("outcome") == Some("needs_input") && !crate::index::attention::tracking_on(&t)) {
+                if asked && in_done && me.get(&r.slug, &r.id).is_some_and(|t| t.s("outcome") == Some("needs_input") && !crate::index::attention::tracking_on(&t)) {
                     me.families.unpark_asking(&r.slug, &r.id);
+                }
+                // So does one whose follow-up failed or couldn't start ("blocked": the online copy was out of reach):
+                // the check it was set for didn't happen. Not at a usage limit ("limit"): that follow-up comes again
+                // by itself (`limit_hit`). A tracked main ticket asks for nothing, as in `end_tail`.
+                if woken && in_done && me.get(&r.slug, &r.id).is_some_and(|t| matches!(t.s("outcome"), Some("failed" | "blocked")) && !(t.main && crate::index::attention::tracking_on(&t))) {
+                    me.families.unpark_failed(&r.slug, &r.id);
                 }
             }
             let hooks: Vec<RunEnded> = me.run_ended.lock().clone();
@@ -1744,6 +1752,49 @@ mod self_move_tests {
         let (b, id) = closed_itself_asking(json!({ "status": "review" }), |_, _, run| run.st.lock().stop_requested = true).await;
         assert_eq!(status(&b, &id), "review", "stopped");
         assert!(!notes(&b, &id).iter().any(|n| n == crate::families::board::UNPARKED_ASKING));
+    }
+
+    /// A follow-up's run on a Done card, up to its end with `outcome`.
+    async fn follow_up_ended(outcome: &str, fields: Value, before_end: impl Fn(&Board, &str, &ActiveRun)) -> (Board, String) {
+        let b = board();
+        let mut f = json!({ "status": "done", "outcome": outcome, "sessionId": "s-1", "followUpRun": { "returnTo": "done" } });
+        f.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let (id, run, _) = active(&b, f);
+        before_end(&b, &id, &run);
+        b.runs.clone().after_run(run).await;
+        (b, id)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follow_up_that_failed_or_could_not_start_brings_its_ticket_back_from_done() {
+        for (outcome, fields) in [("failed", json!({})), ("blocked", json!({})), ("failed", json!({ "main": true }))] {
+            let (b, id) = follow_up_ended(outcome, fields.clone(), |_, _, _| {}).await;
+            assert_eq!(status(&b, &id), "review", "{outcome} {fields}");
+            assert_eq!(notes(&b, &id), [crate::families::board::UNPARKED_FAILED], "{outcome} {fields}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_run_stays_in_done_without_a_follow_up_or_when_the_user_or_the_limit_ended_it() {
+        let tracked = json!({ "main": true, "tracking": { "on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-02T00:00:00.000Z" } });
+        for (what, outcome, fields, column) in [
+            ("no follow-up", "failed", json!({ "followUpRun": null }), "done"),
+            ("limit", "limit", json!({}), "done"),
+            ("stopped", "stopped", json!({}), "done"),
+            ("ended well", "done", json!({}), "done"),
+            ("tracked main", "failed", tracked, "done"),
+            ("a task", "failed", json!({ "tool": true, "partOf": "t_0" }), "done"),
+            ("backlog", "failed", json!({ "status": "backlog", "followUpRun": { "returnTo": "backlog" } }), "backlog"),
+        ] {
+            let (b, id) = follow_up_ended(outcome, fields, |_, _, _| {}).await;
+            assert_eq!(status(&b, &id), column, "{what}");
+            assert!(notes(&b, &id).is_empty(), "{what}");
+        }
+        // The user's stop or move counts, also when the process failed at that moment.
+        let (b, id) = follow_up_ended("failed", json!({}), |_, _, run| run.st.lock().stop_requested = true).await;
+        assert_eq!(status(&b, &id), "done", "stopped as it failed");
+        let (b, id) = follow_up_ended("failed", json!({}), |_, _, run| run.st.lock().target_status = Some("done".into())).await;
+        assert_eq!(status(&b, &id), "done", "moved by the user");
     }
 
     struct PlanHook(Weak<Families>);

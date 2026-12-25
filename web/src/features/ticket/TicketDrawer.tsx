@@ -11,7 +11,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSS
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
-import { boardColumnOf, columnHint, leavesTracking, menuPick, placeLabel, STATUS_MENU } from "../board/columns";
+import { boardColumnOf, columnHint, leavesTracking, menuPick, placeLabel, restsAtLimit, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
@@ -394,9 +394,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const { stopping, stop } = useStop(slug, ticket, working, (m) => setPanelError(m));
   const { pending, locked, pause, resume, changeRun } = useDeskRun(slug, ticket, stopping, setPanelError);
   const review = !resume && ticket.status === "review";
-  // Snoozed in the Tracking row: until when. What waits there unfinished (a question, a block) offers no Mark done.
+  // Snoozed in the Tracking row: until when. What waits there unfinished (a question, a block) offers no Mark done,
+  // nor does a run resting at the usage limit, which goes on by itself.
   const rests = restText(ticket);
-  const unfinished = !!rests && ticket.snoozed!.attention.kind !== "review";
+  const unfinished = (!!rests && ticket.snoozed!.attention.kind !== "review") || restsAtLimit(ticket);
   const asksDone = review && !unfinished;
   // Chat unmounts on other tabs. A submitted form can disappear before the board clears its attention.
   const since = ticket.attention?.since;

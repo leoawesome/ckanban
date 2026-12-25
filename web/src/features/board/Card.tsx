@@ -32,7 +32,7 @@ import { boardColumnOf, saysSnoozed } from "./columns";
 import { ASKED_IN_WORDS, runFailed } from "./attentionGoal";
 import { askLine } from "../../lib/askLine";
 import { failedLine } from "../../lib/failedLine";
-import { messageLine, needAction, needKind } from "./needMe";
+import { messageLine, needAction, needKind, waitsWhereItWorks } from "./needMe";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -189,7 +189,7 @@ function lastWho(m: SessionMessage, claude: string): string {
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-/** A Need me card's one button. It only presses itself: its click, pointer and keys don't reach the card (no open, no drag). */
+/** The one button of a card that waits for the user. It only presses itself: its click, pointer and keys don't reach the card (no open, no drag). */
 function NeedButton({ ticket, need }: { ticket: Ticket; need: { open: () => void; done?: () => void } }) {
   const act = needAction(ticket);
   const run = act.done && need.done ? need.done : need.open;
@@ -221,7 +221,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   onTag?: (tag: string) => void;
   /** In the Tracking row: its one button, Bring back (Tracking only off) or Unsnooze. */
   onBack?: () => void;
-  /** In Need me: the card's one button (open: Answer/Open, done: Mark done). */
+  /** A card that waits for the user (Need me, or waitsWhereItWorks): its one button (open: Answer/Open, done: Mark done). */
   need?: { open: () => void; done?: () => void };
   /** The board's usual teammate: a Backlog row shows a face only for another one. Missing: not known yet, no face. */
   usual?: string;
@@ -383,15 +383,16 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const followUp = limit && ticket.followUp && (
     <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
   );
-  // The card's one status, in the bottom line: Sign-in needed, the end-of-run mark, what the teammate does now, Need me's
-  // kind chip, a badge ("Queued · #2"), else the desk's own word ("Waiting"). A row has no bottom line unless its
+  // The card's one status, in the bottom line: Sign-in needed, the end-of-run mark, what the teammate does now, the
+  // kind chip of a card that waits for the user (also while it works), a badge ("Queued · #2"), else the desk's own word ("Waiting"). A row has no bottom line unless its
   // teammate is at work or rests.
   // In the Tracking row nothing asks for the user: no status but work under way (a meeting) or until when it is snoozed, only the follow-up.
   const quietRow = column === "tracking";
   const atWork = desk.state === "working" || desk.state === "meeting" || (desk.state === "resting" && !att);
-  const kind = column === "review" ? needKind(ticket) : null;
+  const waitsHere = !!att && waitsWhereItWorks(ticket, column);
+  const kind = column === "review" || waitsHere ? needKind(ticket) : null;
   const rests = quietRow && saysSnoozed(ticket) ? ticket.snoozed : null;
-  const status = rests ? <span className="badge stopped">{snoozedText(rests.until, now)}</span> : quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork ? null
+  const status = rests ? <span className="badge stopped">{snoozedText(rests.until, now)}</span> : quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork && !waitsHere ? null
     : kind ? <><span className={`need-kind ${kind.tone}`}>{kind.text}</span>{(desk.state === "choose" || desk.state === "resting") && desk.note && <span> {desk.note}</span>}</>
     : badge) || null;
   const foot = !row || (column === "backlog" && atWork);
@@ -454,7 +455,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
             : `A task of ${part.parent.title}, shown on the board`}>{part.text}</span>
         </div>
       )}
-      <KeyHint inset className="card-keys" keys={doneHint ? "↵ open · P pin · M move · D done · Space drag" : `↵ open${done ? "" : " · P pin"} · M move · Space drag`} />
+      <KeyHint inset className="card-keys" keys={doneHint && column === "review" ? "↵ open · P pin · M move · D done · Space drag" : `↵ open${done ? "" : " · P pin"} · M move · Space drag`} />
       <div className="card-head">
         <div className="card-main">
           <div className="card-title" title={ticket.title} id={a11yId && `${a11yId}-title`}>

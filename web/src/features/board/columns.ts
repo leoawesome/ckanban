@@ -13,6 +13,8 @@ interface Placed {
   /** Tracking only: it never asks for the user, except when a follow-up comes due (the server then sends `attention`). */
   tracking?: { on: boolean } | null;
   plan?: { state: string } | null;
+  /** Its last run's end, and for "limit" whether the board goes on by itself at the reset. */
+  outcome?: string | null; limit?: { auto: boolean } | null;
   followUp?: { dueAt: string; missedAt?: string | null } | null;
   /** Snoozed: what it waits for and until when (`attention` is null meanwhile, server-computed). */
   snoozed?: { attention: { kind: string }; until: string } | null;
@@ -28,9 +30,9 @@ const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled
  * Need me (status `review`'s column) is a view, not a status: every Review card, and every card that waits on the
  * user whatever its status (Planning asking questions, a stopped, failed, blocked, stalled or limit run). Done cards never show there,
  * and a card whose own run is working stays where it works. A main ticket in Review whose tasks work, or whose run goes on
- * with its plan, waits on nobody unless the server names something. Cards on Tracking only have rules of their own (placeOf).
+ * with its plan, waits on nobody unless the server names something; nor does one resting at a usage limit. Cards on Tracking only have rules of their own (placeOf).
  */
-export const needsMe = (t: Placed): boolean => (t.status === "review" && !(!t.attention && (familyBusy(t) || planGoesOn(t)))) || (!!t.attention && t.status !== "done" && !t.running);
+export const needsMe = (t: Placed): boolean => (t.status === "review" && !(!t.attention && (familyBusy(t) || planGoesOn(t) || restsAtLimit(t)))) || (!!t.attention && t.status !== "done" && !t.running);
 
 /** Whether this card in Need me blocks the AI (it leads the column) rather than waits to be checked. */
 export const blocksAi = (t: Placed): boolean => !!t.attention && BLOCKING.has(t.attention.kind);
@@ -46,6 +48,13 @@ export const familyBusy = (t: Placed): boolean => !!t.main && (
 
 /** A main ticket in Review whose own run carries its plan on, between two of its tasks. */
 const planGoesOn = (t: Placed): boolean => !!t.main && t.status === "review" && !!t.running && (t.plan?.state === "running" || t.plan?.state === "finishing");
+
+/**
+ * In Review only because a usage limit cut its run off, and it goes on by itself at the reset: its card says "Resting" in
+ * In Progress. Where the user must pick (`limit.auto` off, the server then sends `attention`) or resume its plan, it stays in Need me.
+ */
+export const restsAtLimit = (t: Placed): boolean =>
+  t.status === "review" && t.outcome === "limit" && !!t.limit?.auto && !t.attention && !t.running && t.plan?.state !== "paused";
 
 /** claude: dropping a card here makes Claude start (or it is running). */
 export const COLUMNS: { id: Status; label: string; hint: string; claude: boolean }[] = [
@@ -95,7 +104,7 @@ export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Place,
   return next;
 }
 
-/** The list a ticket joins: the queue, Tracking, Need me, In Progress for a busy feature, else its status. */
+/** The list a ticket joins: the queue, Tracking, Need me, In Progress for a busy feature or one resting at a limit, else its status. */
 export function placeOf(t: Placed): Place {
   if (waitsForSlot(t)) return "ready";
   // Snoozed, it rests in the Tracking row whatever its status, unless its own run or a step of its own works.
@@ -105,7 +114,7 @@ export function placeOf(t: Placed): Place {
     if (t.status === "ready") return "ready";
     return t.running || t.status === "in_progress" || familyBusy(t) ? "in_progress" : "tracking";
   }
-  return needsMe(t) ? "review" : familyBusy(t) || planGoesOn(t) ? "in_progress" : t.status;
+  return needsMe(t) ? "review" : familyBusy(t) || planGoesOn(t) || restsAtLimit(t) ? "in_progress" : t.status;
 }
 
 /** When a card is checked next: its follow-up's set time (a missed one has none). */
@@ -183,6 +192,13 @@ export const boardColumnOf = (t: Placed): Place => {
   const at = placeOf(t);
   return at === "ready" ? "in_progress" : at;
 };
+
+/**
+ * Whether a card let go in this tile changes nothing: it already shows in In Progress though its status is another one (a
+ * feature whose tasks work, a run resting at a usage limit), and queueing it would start a run nobody asked for.
+ */
+export const staysPut = (t: Placed, to: Place | undefined): boolean =>
+  to === "in_progress" && boardColumnOf(t) === to && t.status !== "in_progress" && t.status !== "ready";
 
 /** A place's name on the board. */
 export const placeLabel = (p: Place): string => (p === "tracking" ? "Tracking" : BOARD_COLUMNS.find((c) => c.id === (p === "ready" ? "in_progress" : p))!.label);

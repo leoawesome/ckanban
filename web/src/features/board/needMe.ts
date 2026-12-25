@@ -4,6 +4,13 @@ import { CHECK, attentionGoal, runFailed } from "./attentionGoal";
 
 interface Waiting { status: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null; }
 
+/**
+ * A card in Planning or In Progress that waits for the user while it works or queues (a message to send): it shows the
+ * chip and the button it would have in Need me. A stalled run has buttons of its own (StallActions).
+ */
+export const waitsWhereItWorks = (t: Waiting, column: string): boolean =>
+  (column === "planning" || column === "in_progress") && !!t.attention && t.attention.kind !== "stalled";
+
 /** The kind chip in a Need me card's bottom line, its one status ("Review", "Stopped", "Questions", "Failed"…). */
 export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "stop" | "ask" } {
   const kind = t.attention?.kind;

@@ -118,3 +118,18 @@ test("a card picked up by a long press keeps the page from scrolling under the f
   await until(() => !document.querySelector(".board.dragging"));
   expect(swipe()).toBe(false);
 });
+
+test("the Planning tile says in words how many cards wait for you, and nothing when none does", () => {
+  const draw = (...waits: boolean[]) => flushSync(() => root.render(createElement(Board, {
+    slug: `b${board}`, collapsed: new Set<Status>(), temporary: null, setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {}, onMove() {},
+    tickets: cards("planning", waits.length).map((t, i) => (waits[i] ? { ...t, running: true, attention: { kind: "questions", label: "Send to Ann?", since: "" } } as unknown as Ticket : t)),
+  })));
+  draw(false, false);
+  expect(tile("planning").textContent).toBe("2Planning");
+  expect(tile("planning").getAttribute("aria-label")).toBe("Planning, 2");
+  draw(true, false);
+  expect(tile("planning").textContent).toBe("2Planning1 waits for you");
+  expect(tile("planning").getAttribute("aria-label")).toBe("Planning, 2, 1 waits for you");
+  draw(true, true);
+  expect(tile("planning").querySelector(".tile-waits")!.textContent).toBe("2 wait for you");
+});

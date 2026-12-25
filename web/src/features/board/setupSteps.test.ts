@@ -17,7 +17,7 @@ describe("setup checklist", () => {
   });
   test("ticks each step from its fact, in order", () => {
     const steps = setupSteps(facts)!;
-    expect(steps.map((s) => s.id)).toEqual(["teammate", "folder", "ticket", "alerts", "phone"]);
+    expect(steps.map((s) => s.id)).toEqual(["teammate", "folder", "ticket", "phone", "alerts"]);
     expect(steps.map((s) => s.done)).toEqual([true, true, false, false, false]);
     expect(setupProgress(steps)).toEqual({ done: 2, total: 5, complete: false });
   });

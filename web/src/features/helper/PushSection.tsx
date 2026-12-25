@@ -60,7 +60,7 @@ export function PushSection({ profile }: { profile: string | null }) {
         <span className="push-device-title">{name}</span>
         {status === "on" && <span className="pill ok">On</span>}
       </div>
-      {dropped.map((d) => (
+      {dropped.filter((d) => !d.replaced || d.id === myId).map((d) => (
         <span key={d.id} className="small push-dropped" role="status">
           {d.id === myId
             ? <>The board stopped reaching this {phone ? "phone" : "device"} {timeAgo(d.at)}: it no longer accepted notifications. Turn them on again below.</>

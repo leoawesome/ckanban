@@ -1,6 +1,6 @@
 // The "Get started" checklist's steps, worked out from what the board already knows. Pure: no React, no DOM.
 
-export type SetupStepId = "teammate" | "folder" | "ticket" | "alerts" | "phone";
+export type SetupStepId = "teammate" | "folder" | "ticket" | "phone" | "alerts";
 
 export interface SetupFacts {
   /** Somebody sits at the desk: the first teammate is made, on whichever AI is signed in (null: not known yet). */
@@ -25,8 +25,9 @@ export const SETUP_LABELS: Record<SetupStepId, string> = {
   teammate: "Meet your first teammate",
   folder: "Pick your project folder",
   ticket: "Run your first ticket",
-  alerts: "Get alerts on your phone",
+  // Before the alerts: they are turned on in the board on the phone, so it has to be open there first.
   phone: "Open the board on your phone",
+  alerts: "Get alerts on your phone",
 };
 
 /**
@@ -45,7 +46,7 @@ export function boardIsNew(createdAt: string | undefined | null): boolean {
 export function setupSteps(f: SetupFacts): SetupStep[] | null {
   if (f.teammate === null || f.phoneAlerts === null || f.phoneOpened === null) return null;
   const done: Record<SetupStepId, boolean> = {
-    teammate: f.teammate, folder: f.folder, ticket: f.ranTicket, alerts: f.phoneAlerts, phone: f.phoneOpened,
+    teammate: f.teammate, folder: f.folder, ticket: f.ranTicket, phone: f.phoneOpened, alerts: f.phoneAlerts,
   };
   return (Object.keys(SETUP_LABELS) as SetupStepId[]).map((id) => ({ id, label: SETUP_LABELS[id], done: done[id] }));
 }

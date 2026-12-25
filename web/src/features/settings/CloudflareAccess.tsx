@@ -3,6 +3,7 @@ import { api, copy, safeHref, type CfStage, type CfState } from "../../lib/api";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { CheckIcon, ExternalIcon } from "../../components/icons";
+import { PhoneSteps } from "./PhoneSteps";
 import { machine } from "../../lib/host";
 
 /** Plain words for each setup step (the server's `label` is the fallback). */
@@ -176,6 +177,7 @@ export function CloudflareAccess({ state, access, local, onOff, onPrivate }: {
         <div className="pa-grid">
           {state.qrSvg && <div className="pa-qr" aria-label={`QR code for ${state.url}`} role="img" dangerouslySetInnerHTML={{ __html: state.qrSvg }} />}
           <div className="pa-info">
+            {state.qrSvg && !down && !editEmails && <PhoneSteps />}
             <div className="pa-url">{state.url}</div>
             {editEmails ? (
               <div className="pa-edit">
