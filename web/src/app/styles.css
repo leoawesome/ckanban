@@ -4259,8 +4259,9 @@ button.device-ticket { min-height: var(--sp-6); }
 .btn.small.desc-editor-pick { margin-left: auto; flex: none; padding: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); }
 /* The screenshot button (crop icon) sits right after Attach: only Attach is pushed to the right. */
 .btn.small.desc-editor-pick.shot-pick { margin-left: 0; }
-/* A narrow panel: the paste hint gives way first, so Attach and the screenshot button stay whole. */
-.desc-editor-foot .desc-editor-hint { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow panel: the paste hint gives way first, then Attach and the screenshot button go to a row of their own. */
+.desc-editor-foot:not(.phone, .note-tools) { flex-wrap: wrap; row-gap: var(--sp-2); }
+.desc-editor-foot .desc-editor-hint { display: block; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .desc-editor-foot .btn { flex: none; }
 .btn.image-pick.shot-pick { justify-content: center; }
 .bug-pick { display: flex; align-items: center; gap: var(--sp-3h); margin-top: calc(-1 * var(--sp-2)); }
@@ -6121,14 +6122,14 @@ a.tk-link:hover { text-decoration-style: solid; }
   }
 }
 /* Why a save was refused stands on the pinned buttons: under them it would look as if the press did nothing. */
-@media (min-height: 300px) and (max-height: 480px) and (orientation: landscape) {
+@media (min-height: 300px) and (max-height: 480px), (min-height: 300px) and (max-width: 720px) {
   .new-ticket-modal .form > .form-error {
     --under: calc(var(--tap) + 2 * var(--sp-3h));
     position: sticky; bottom: var(--under); z-index: var(--z-raised); background: var(--surface);
     margin: 0 calc(-1 * var(--sp-5)) calc(-1 * var(--sp-3h)); padding: var(--sp-3) var(--sp-5);
   }
 }
-@media (min-height: 300px) and (max-height: 480px) and (orientation: landscape) and (max-width: 720px) {
+@media (min-height: 300px) and (max-width: 720px) {
   .new-ticket-modal .form > .form-error { --under: calc(var(--tap) + var(--sp-3h) + var(--sp-5)); }
 }
 @media (max-width: 720px) and (max-height: 299px) and (orientation: landscape) {
@@ -6582,6 +6583,7 @@ label.bset-row.disabled { cursor: default; }
 .conn-card a.btn { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
 .conn-card .mcp-target-row .icon-btn { opacity: 0; }
 .conn-card:hover .mcp-target-row .icon-btn, .conn-card .mcp-target-row .icon-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .conn-card .mcp-target-row .icon-btn { opacity: 1; } }
 .conn-card > .mcp-add { margin-top: var(--sp-2h); }
 .conn-details > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); width: fit-content; position: relative; }
 /* Address/Command: small text with a 40px click band round it (the row keeps its spacing). */
@@ -6809,7 +6811,6 @@ label.bset-row.disabled { cursor: default; }
   .ft-chev { position: relative; align-self: stretch; }
   .ft-chev:not(.none)::after { content: ""; position: absolute; top: 0; bottom: 0; left: -13px; right: -13px; }
   .column-head { min-height: 48px; }
-  .column-head .column-collapse { display: none; }
   .chip { min-height: 36px; }
   .select-trigger { min-height: var(--tap); }
   .segmented button { min-height: 36px; }
@@ -7998,6 +7999,7 @@ a.ts-row > .ts-row-value { flex: none; }
 @media (pointer: coarse) { .card:active { background: var(--surface-2); } }
 /* A11: touch tablets (no hover, wider than a phone): the collapse button always shows, and the hover-only pin can't be
    hit by accident (pinned cards keep theirs). */
+@media (max-width: 720px) and (pointer: coarse) { .column-head .column-collapse { display: none; } }
 @media (hover: none) and (min-width: 721px) {
   .column:not(:hover):not(:focus-within) .column-collapse,
   .column-head .column-collapse { width: var(--tap); height: var(--tap); padding: 0; margin-left: 0; opacity: 1; overflow: visible; }

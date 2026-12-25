@@ -1,7 +1,7 @@
 // One press or one click finishes one ticket: a held key counts once, a second click on Mark done leaves the next
 // ticket alone, and key A shows a proposal without putting the keyboard on its button.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { settled, until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
@@ -32,8 +32,18 @@ const clear = () => {
   saves = []; posted = [];
 };
 beforeEach(clear);
+// The page ignores a second click for a short time, read from performance.now(). A busy computer may need longer than
+// that between two clicks of a test, so the test stops that clock before the first and lets it go for the later one.
+let clock: { mockRestore(): void } | null = null;
+const holdClock = () => { clock = spyOn(performance, "now").mockReturnValue(performance.now()); };
+/** The time in which a second click is ignored is over. */
+async function later() {
+  clock?.mockRestore();
+  clock = null;
+  await Bun.sleep(LEAVE_MS + SETTLE_MS);
+}
 // The next test's first click is a new one.
-afterEach(async () => { clear(); globalThis.fetch = original; await Bun.sleep(LEAVE_MS + SETTLE_MS); });
+afterEach(async () => { clear(); globalThis.fetch = original; await later(); });
 
 async function board(tickets: Record<string, unknown>[], { width = 1280, entries = [] as object[] } = {}) {
   window.happyDOM.setInnerWidth(width);
@@ -112,6 +122,7 @@ test("a held P pins once, on a card and in an opened ticket; a held M opens noth
 test.each([1280, 390])("a second click on a card's Mark done leaves the next card alone; a later one works (width %p)", async (width) => {
   await board(cards(4), { width });
   const done = () => buttons(".sortable-card", "Mark done")[0];
+  holdClock();
   done().click();
   await settled(100);
   done().click();
@@ -119,7 +130,7 @@ test.each([1280, 390])("a second click on a card's Mark done leaves the next car
   expect(finished()).toHaveLength(1);
   // The swallowed click doesn't open the card either.
   expect(get(".ticket-footer, .phone-who")).toBeNull();
-  await Bun.sleep(LEAVE_MS + SETTLE_MS);
+  await later();
   done().click();
   await settled(60);
   expect(new Set(finished()).size).toBe(2);
@@ -182,13 +193,14 @@ for (const [name, width, where, over] of [
     get(".sortable-card .card")!.click();
     const done = () => buttons(where, "Mark done")[0];
     await wait(done);
+    holdClock();
     done().click();
     await settled(20);
     await wait(done);
     done().click();
     await settled(60);
     expect(finished()).toHaveLength(1);
-    await Bun.sleep(LEAVE_MS + SETTLE_MS);
+    await later();
     done().click();
     await settled(60);
     expect(new Set(finished()).size).toBe(2);
@@ -198,12 +210,14 @@ for (const [name, width, where, over] of [
 test("the next ticket's Start work, in the same place, doesn't take the second click either; a later one starts it", async () => {
   await board([review(1, chat), review(2, { ...chat, status: "planning", outcome: null, attention: { kind: "reply", label: "New reply", since: at } })], { entries: said });
   get(".sortable-card .card")!.click();
-  (await wait(() => buttons(".ticket-footer", "Mark done")[0])).click();
+  const done = await wait(() => buttons(".ticket-footer", "Mark done")[0]);
+  holdClock();
+  done.click();
   const start = await wait(() => buttons(".ticket-footer", "Start work")[0]);
   start.click();
   await settled(60);
   expect(saves).toEqual([["t_r1", { status: "done" }]]);
-  await Bun.sleep(LEAVE_MS + SETTLE_MS);
+  await later();
   start.click();
   await settled(60);
   expect(saves[1]).toEqual(["t_r2", { status: "ready" }]);
@@ -211,6 +225,7 @@ test("the next ticket's Start work, in the same place, doesn't take the second c
 
 test("a card's Answer that slides under the pointer doesn't take the second click either", async () => {
   await board([review(1), review(2, { attention: { kind: "reply", label: "New reply", since: at } })]);
+  holdClock();
   buttons(".sortable-card", "Mark done")[0].click();
   await settled(40);
   const next = get(".sortable-card .card-act")!;
@@ -218,7 +233,7 @@ test("a card's Answer that slides under the pointer doesn't take the second clic
   next.click();
   await settled(60);
   expect(get(".ticket-footer")).toBeNull();
-  await Bun.sleep(LEAVE_MS + SETTLE_MS);
+  await later();
   next.click();
   await wait(() => get(".ticket-footer"));
 });

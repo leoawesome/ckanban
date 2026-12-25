@@ -84,8 +84,13 @@ export function TerminalView({ slug, ticket = null, active, focusSignal = 0, res
     } catch {}
 
     const input = (data: string) => {
+      // Without a connection any key connects at once instead of waiting for the next try.
+      if (stateRef.current === "closed") {
+        retries.current = 0;
+        setAttempt((n) => n + 1);
+      }
       // An exited shell restarts on any key.
-      if (stateRef.current === "exited") send({ type: "restart" });
+      else if (stateRef.current === "exited") send({ type: "restart" });
       else if (ctrlRef.current) {
         ctrlRef.current = false;
         setCtrl(false);
@@ -157,7 +162,8 @@ export function TerminalView({ slug, ticket = null, active, focusSignal = 0, res
       }
     };
     sock.onclose = () => {
-      if (ws.current === sock) setState((s) => (s === "exited" ? s : "closed"));
+      // Also after an exit: a board that restarts stops its shells, says so, and only then is gone.
+      if (ws.current === sock) setState("closed");
     };
     return () => {
       ws.current = null;

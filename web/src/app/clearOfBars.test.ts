@@ -99,3 +99,15 @@ test("New ticket's buttons stay at the bottom of a short, wide window, but not o
   expect(rule(short, ".form-actions.new-ticket-actions").some(r => /position: sticky; bottom: 0/.test(r))).toBe(true);
   expect(rule(short, ".modal.new-ticket-modal").some(r => /max-height: 100%; overflow-y: auto/.test(r))).toBe(true);
 });
+
+test("why a save was refused stands on New ticket's pinned buttons, upright phone with the keyboard open too", () => {
+  const phone = css.match(/@media \(min-height: 300px\) and \(max-height: 480px\), \(min-height: 300px\) and \(max-width: 720px\) \{((?:[^{}]|\{[^{}]*\})*)\}/)?.[1] ?? "";
+  expect(rule(phone, ".new-ticket-modal .form > .form-error").some(r => /position: sticky; bottom: var\(--under\)/.test(r))).toBe(true);
+});
+
+test("a touch tablet always shows a column's fold button and a connection's Copy", () => {
+  // Hidden for touch only at phone width, and the touch rule stands after the one that hides Copy until the mouse is there.
+  expect(css.match(/[^{}]*\{ \.column-head \.column-collapse \{ display: none; \}/g)?.map((r) => r.trim().replace(/ \{.*/s, ""))).toEqual(["@media (max-width: 720px) and (pointer: coarse)"]);
+  const shown = css.indexOf("@media (hover: none) { .conn-card .mcp-target-row .icon-btn { opacity: 1; } }");
+  expect(shown).toBeGreaterThan(css.indexOf(".conn-card .mcp-target-row .icon-btn { opacity: 0; }"));
+});
