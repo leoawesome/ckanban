@@ -27,6 +27,7 @@ export interface PageActions {
   onJob: (job: TeammateJob) => void;
   /** Opens the Memory page, which every teammate shares. */
   onMemory: () => void;
+  onAccounts: () => void;
   onMakeDefault: () => void;
   onInherit?: () => void;
   onDelete: () => void;
@@ -119,13 +120,14 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
   return (
     <>
       {m.botId ? (
-        <BotProfile key={`${slug}/${m.botId}`} slug={slug} id={m.botId} ais={ais} refreshTeam={refreshTeam} onMemory={a.onMemory} head={head} now={rightNow}>{rest}</BotProfile>
+        <BotProfile key={`${slug}/${m.botId}`} slug={slug} id={m.botId} ais={ais} refreshTeam={refreshTeam} onMemory={a.onMemory} onAccounts={a.onAccounts} head={head} now={rightNow}>{rest}</BotProfile>
       ) : (
         <>
           {head(<button type="button" className="btn primary" onClick={a.onEdit}>Edit</button>)}
           {rightNow}
           <Section title="How it works">
             <RunsOnLine m={m} phone={phone} onChange={a.onRunsOn} />
+            {m.runsOn.ai === "claude" && <AccountsLine onClick={a.onAccounts} />}
             <MemoryLine onClick={a.onMemory} />
           </Section>
           <Section title="What it does"><Prompt text={m.prompt || m.does} /></Section>
@@ -150,6 +152,11 @@ export function Section({ title, children, right }: { title: string; children: R
       <div className="tp-box">{children}</div>
     </section>
   );
+}
+
+/** The row that leads to the Claude accounts: only for a teammate that runs on Claude. */
+export function AccountsLine({ onClick }: { onClick: () => void }) {
+  return <Line title="Accounts" sub="Add or switch Claude accounts. Opens Defaults." onClick={onClick} />;
 }
 
 /** The row that leads to the memory: one for every teammate. */

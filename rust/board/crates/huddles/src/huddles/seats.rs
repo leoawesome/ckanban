@@ -107,13 +107,30 @@ impl Agents {
             return Ok(None);
         }
         let profile = self.board.profile(slug);
-        let ais = self.ais_now(&h).await;
+        let mut ais = self.ais_now(&h).await;
         let stalled = {
             let (sl, hi, ha) = (slug.to_string(), hid.to_string(), handle.to_string());
             self.op(move |h| !h.others_busy(&sl, &hi, &ha)).await.unwrap_or(false)
         };
         let now = now_ms();
         let d = seat_ai::decide(&p, &Ctx { profile: profile.as_ref(), ais: &ais, now, stalled, clock: &clock });
+        // The seat's own Claude model is at its limit, though Claude isn't: for this seat Claude is out until then.
+        let on = match &d.step {
+            Step::Run(on) if on.ai == CLAUDE => Some(on.model.clone()),
+            _ => None,
+        };
+        let d = match on {
+            Some(model) => match tokio::task::spawn_blocking(move || crate::provider::claude::accounts::model_wait(model.as_deref())).await.ok().flatten() {
+                Some(until) => {
+                    for a in ais.iter_mut().filter(|a| a.id == CLAUDE) {
+                        (a.at_limit, a.reset_at) = (true, Some(ckanban_core::time::iso(until)));
+                    }
+                    seat_ai::decide(&p, &Ctx { profile: profile.as_ref(), ais: &ais, now, stalled, clock: &clock })
+                }
+                None => d,
+            },
+            None => d,
+        };
         let saved = seat_ai::saved_of(&p, &ais).provider;
         let (sl, hi, ha, d2) = (slug.to_string(), hid.to_string(), handle.to_string(), d.clone());
         self.op(move |h| apply(h, &sl, &hi, &ha, &d2, saved)).await;

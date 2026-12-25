@@ -31,6 +31,8 @@ const change = (what: string, body: unknown) => user("POST", `/api/claude-signin
 const inSeconds = (n: number) => Math.floor(Date.now() / 1000) + n;
 /** The account in folder `dir` is out of usage until then (epoch seconds). */
 const limit = (dir: string, until = inSeconds(3600)) => writeFileSync(join(dir, ".fake-limit"), String(until));
+/** The account in folder `dir` is past its limit and goes on with extra credit until then. `type`: which limit. */
+const credit = (dir: string, until = inSeconds(3600), type = "five_hour") => writeFileSync(join(dir, ".fake-credit"), `${until} ${type}`);
 /** The board's own small jobs hit the limit too. Off elsewhere: one of those could find it before the run a test is about. */
 const smallJobsToo = (yes: boolean) => (yes ? rmSync(join(main(), ".fake-side-free"), { force: true }) : writeFileSync(join(main(), ".fake-side-free"), ""));
 const calls = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE!) ? readJsonl(d.env.FAKE_ARGS_FILE!) : []);
@@ -65,10 +67,12 @@ async function fresh(edit: (saved: any) => void = () => {}) {
   d.kill();
   await d.exited();
   smallJobsToo(false);
-  for (const dir of [main(), second]) for (const f of [".fake-limit", ".fake-signed-out"]) rmSync(join(dir, f), { force: true });
+  for (const dir of [main(), second]) for (const f of [".fake-limit", ".fake-credit", ".fake-signed-out", ".fake-model"]) rmSync(join(dir, f), { force: true });
   writeFileSync(join(second, ".fake-auth"), "ok");
   const saved = JSON.parse(readFileSync(listFile(), "utf8"));
   Object.assign(saved, { chosen: "default", auto: true, limits: {} });
+  delete saved.extraCredit;
+  delete saved.modelLimits;
   for (const a of saved.accounts) if (second.endsWith(`/${a.id}`)) a.ready = true;
   edit(saved);
   writeFileSync(listFile(), JSON.stringify(saved));
@@ -342,6 +346,157 @@ describe("at the limit", () => {
     expect(folders(asked)).toContain("main");
     expect(folders(asked.filter((x) => x.prompt?.includes("A long answer about rows"))).at(-1)).toBe("second");
   }, 90_000);
+});
+
+/** The run log's events of a ticket, and what Claude still did after the first one that says extra credit is in use. */
+const eventsOf = (id: string): any[] => readJsonl(join(d.home, "profiles", SLUG, "tickets", id, "activity.jsonl")).map((l: any) => l.event);
+const workOnCredit = (id: string) => {
+  const all = eventsOf(id);
+  const at = all.findIndex((e) => e.type === "rate_limit_event" && e.rate_limit_info.isUsingOverage);
+  expect(at).toBeGreaterThanOrEqual(0);
+  return all.slice(at + 1).filter((e) => e.type === "assistant");
+};
+const CREDIT_OFF = (saved: any) => { saved.extraCredit = false; };
+const ONE = (saved: any) => { for (const a of saved.accounts) a.ready = false; };
+const RESTS = /You've hit your (session|weekly|usage|opus) limit · resets/;
+
+describe("Use extra credit", () => {
+  test("a list saved before the switch reads as on; the change is saved at once and stays after a restart; only the user makes it", async () => {
+    await fresh();
+    expect("extraCredit" in JSON.parse(readFileSync(listFile(), "utf8"))).toBe(false);
+    const before = await accounts();
+    expect(before).toMatchObject({ credit: true, auto: true });
+    expect((await d.api("POST", "/api/claude-signin/accounts/credit", { on: false }, { "x-ckanban-run": `${SLUG}/t_x` })).status).toBe(403);
+    expect((await change("credit", {})).status).toBe(400);
+    expect((await change("credit", { on: false })).data).toMatchObject({ credit: false, auto: true });
+    d.kill();
+    await d.exited();
+    await d.respawn();
+    const after = await accounts();
+    expect(after.credit).toBe(false);
+    expect(after.accounts.map((a: any) => [a.id, a.email, a.signedIn])).toEqual(before.accounts.map((a: any) => [a.id, a.email, a.signedIn]));
+    expect((await change("credit", { on: true })).data.credit).toBe(true);
+  }, 60_000);
+
+  test("on: a run past the limit works on, as before", async () => {
+    await fresh();
+    credit(main());
+    const id = await ticket("Works on");
+    await settled(d, SLUG, id, (x) => x.outcome === "done");
+    expect(folders(runsOf(id))).toEqual(["main"]);
+    expect(workOnCredit(id).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  test("off, one account: the run stops and rests until the event's reset, new work doesn't start, and it carries on after", async () => {
+    await fresh((x) => { CREDIT_OFF(x); ONE(x); });
+    const reset = inSeconds(25);
+    credit(main(), reset);
+    const id = await ticket("Stops at the limit");
+    const v = await settled(d, SLUG, id, (x) => x.outcome === "limit");
+    expect(v.limit).toMatchObject({ auto: true, resetAt: new Date(reset * 1000).toISOString() });
+    expect(v.error).toMatch(RESTS);
+    expect(workOnCredit(id)).toEqual([]);
+    expect((await row("default")).fullUntil).toBe(new Date(reset * 1000).toISOString());
+
+    // Known to be full: this one waits in Ready without reaching Claude, and starts once the limit is over.
+    const tag = s.set("later", [{ summary: "Done after the reset." }]);
+    const next = await ticket("Waits without starting", `x ${tag}`);
+    await until(() => Date.now() > reset * 1000 - 3000, 40_000, "just before the reset");
+    expect(runsOf(next)).toEqual([]);
+    // Held in Ready it starts at once; held as its run began (the board's kept view of Claude was older) it rests like
+    // any limit: a minute after the reset, at the watcher's next pass.
+    await until(async () => (await view(d, SLUG, next)).outcome === "done", 120_000, "the work after the reset");
+    expect(runsOf(next)[0].prompt).toContain("Waits without starting");
+    await d.api("PATCH", T(id), { status: "backlog" });
+  }, 180_000);
+
+  test("off, a second free account: the same conversation goes on there; with Switch by itself off it rests", async () => {
+    await fresh(CREDIT_OFF);
+    credit(main());
+    const id = await ticket("Moves off the credit");
+    const v = await settled(d, SLUG, id, (x) => x.outcome === "done");
+    const runs = runsOf(id);
+    expect(folders(runs)).toEqual(["main", "second"]);
+    expect(session(runs[1])).toBe(session(runs[0]));
+    expect(eventsOf(id).filter((e) => e.type === "assistant" && JSON.stringify(e).includes("on extra credit"))).toEqual([]);
+    expect(accountLines(v).map((n: any) => LINE.test(n.text))).toEqual([true]);
+
+    await fresh((x) => { CREDIT_OFF(x); x.auto = false; });
+    const reset = inSeconds(3000);
+    credit(main(), reset);
+    const rests = await ticket("Rests on its account");
+    expect((await settled(d, SLUG, rests, (x) => x.outcome === "limit")).limit.resetAt).toBe(new Date(reset * 1000).toISOString());
+    expect(folders(runsOf(rests))).toEqual(["main"]);
+    await d.api("PATCH", T(rests), { status: "backlog" });
+  }, 90_000);
+
+  test("off: a limit of one model holds back only that model", async () => {
+    await fresh((x) => { CREDIT_OFF(x); ONE(x); });
+    const reset = inSeconds(25);
+    credit(main(), reset, "seven_day_opus");
+    const opus = await ticket("On Opus", "", { model: "opus" });
+    await settled(d, SLUG, opus, (x) => x.outcome === "limit");
+    rmSync(join(main(), ".fake-credit"));
+    const again = await ticket("On Opus too", "The words of its description.", { model: "opus" });
+    const rests = await settled(d, SLUG, again, (x) => x.outcome === "limit");
+    expect(rests.limit).toMatchObject({ auto: true, resetAt: new Date(reset * 1000).toISOString() });
+    expect(runsOf(again)).toEqual([]);
+    const other = await ticket("On Sonnet", "", { model: "sonnet" });
+    await settled(d, SLUG, other, (x) => x.outcome === "done");
+    await d.api("PATCH", T(opus), { status: "backlog" });
+    // It never reached Claude: when it carries on, Claude gets the whole ticket, not a bare "continue".
+    await until(async () => (await view(d, SLUG, again)).outcome === "done", 120_000, "the work after the reset");
+    expect(runsOf(again)[0].prompt).toContain("The words of its description.");
+  }, 180_000);
+
+  test("off: a limit of the default model holds work that names none, and a message after it gets the ticket along", async () => {
+    await fresh((x) => { CREDIT_OFF(x); ONE(x); });
+    writeFileSync(join(main(), ".fake-model"), "claude-opus-5-6");
+    const reset = inSeconds(20);
+    credit(main(), reset, "seven_day_opus");
+    const first = await ticket("On the default");
+    await settled(d, SLUG, first, (x) => x.outcome === "limit");
+    rmSync(join(main(), ".fake-credit"));
+    const held = await ticket("Held on the default", "The words of its description.");
+    await settled(d, SLUG, held, (x) => x.outcome === "limit");
+    expect(runsOf(held)).toEqual([]);
+    // It isn't to carry on by itself; the user writes once the limit is over.
+    expect((await d.api("POST", `${T(held)}/limit`, { auto: false })).status).toBe(200);
+    await until(() => Date.now() > (reset + 62) * 1000, 90_000, "after the reset");
+    expect(runsOf(held)).toEqual([]);
+    expect((await d.api("POST", `${T(held)}/chat`, { text: "And hurry, please." })).status).toBeLessThan(300);
+    await until(async () => (await view(d, SLUG, held)).outcome === "done", 30_000, "the work");
+    expect(runsOf(held)[0].prompt).toContain("The words of its description.");
+    expect((await view(d, SLUG, held)).queued ?? []).toEqual([]);
+    await d.api("PATCH", T(first), { status: "backlog" });
+  }, 180_000);
+
+  test("off: a small job stops too, and the next one isn't asked at all", async () => {
+    await fresh((x) => { CREDIT_OFF(x); ONE(x); });
+    const tag = s.set("small", [{ text: "A long answer about credit. ".repeat(30) }]);
+    const id = await ticket("Explain the credit", `x ${tag}`);
+    await settled(d, SLUG, id, (x) => x.outcome === "done");
+    const reply = (await conversation(id)).findLast((e: any) => e.role === "assistant" && e.kind === "text");
+    smallJobsToo(true);
+    credit(main());
+    const r = await d.api("POST", `${T(id)}/simplify`, { uuid: reply.uuid });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(r.data)).toMatch(/limit/);
+    const before = calls().filter((x) => x.side).length;
+    expect(before).toBeGreaterThan(0);
+    expect((await d.api("POST", `${T(id)}/simplify`, { uuid: reply.uuid })).status).toBeGreaterThanOrEqual(400);
+    expect(calls().filter((x) => x.side)).toHaveLength(before);
+  }, 60_000);
+
+  test("turned off while a run is on extra credit: that run stops at its next step", async () => {
+    await fresh(ONE);
+    credit(main());
+    const id = await ticket("Caught in the middle");
+    await until(() => existsSync(join(d.home, "profiles", SLUG, "tickets", id, "activity.jsonl")) && eventsOf(id).some((e) => e.type === "rate_limit_event"), 20_000, "the credit event");
+    expect((await change("credit", { on: false })).status).toBe(200);
+    await settled(d, SLUG, id, (x) => x.outcome === "limit");
+    await d.api("PATCH", T(id), { status: "backlog" });
+  }, 60_000);
 });
 
 test("Remove stops a sign-in still open for that account: a code pasted later doesn't bring it back", async () => {

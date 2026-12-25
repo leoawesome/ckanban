@@ -39,8 +39,10 @@ export function BoardSettingsDialog(props: BoardProps) {
 }
 
 /** `scope`: the board whose own choices show; "" is all boards. */
-export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty }: {
+export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty, openAccounts }: {
   slug: string; scope: string; onScope: (scope: string) => void; reload: () => void; onDirty: (v: boolean) => void;
+  /** Starts at the Claude card with its accounts open. */
+  openAccounts?: boolean;
 }) {
   const [boards, setBoards] = useState<Profile[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -55,12 +57,12 @@ export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty }
           ...boards.filter(p => p.slug !== slug).map(p => ({ value: p.slug, label: p.name }))]} />
     </div>
     {boardError && <p role="alert">{boardError}</p>}
-    <SettingsPage key={scope} slug={scope || slug} shared={!scope} onDirty={setDirty} reload={reload} />
+    <SettingsPage key={scope} slug={scope || slug} shared={!scope} onDirty={setDirty} reload={reload} openAccounts={openAccounts} />
     {ask.dialog}
   </>;
 }
 
-type TeamProps = { slug: string; shared: boolean; onDirty: (v: boolean) => void; reload: () => void };
+type TeamProps = { slug: string; shared: boolean; openAccounts?: boolean; onDirty: (v: boolean) => void; reload: () => void };
 
 function SettingsPage(props: BoardProps | TeamProps) {
   const slug = "slug" in props ? props.slug : props.profile.slug;
@@ -227,7 +229,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
             <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own."
               : "A choice that says Same as all boards follows changes made for all boards."}</p>
             <AiSection shared={shared} defaults={data.shared} small={small} setSmall={setSmall} sharedSmall={data.small}
-              core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} />
+              core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} openAccounts={embedded && page.openAccounts} />
             <TasksGroup f={f} team={scopedTeam} list={list} inUse={inUse} defaults={shared ? undefined : data.shared} />
             </>}
           </div>

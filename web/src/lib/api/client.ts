@@ -227,6 +227,7 @@ export const api = {
   claudeAccounts: (check = false) => req<ClaudeAccounts>("GET", `/api/claude-signin/accounts${check ? "?check=1" : ""}`),
   claudeAccountChoose: (id: string) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/choose", { id }),
   claudeAccountAuto: (on: boolean) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/auto", { on }),
+  claudeAccountCredit: (on: boolean) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/credit", { on }),
   claudeAccountRemove: (id: string) => req<ClaudeAccounts>("POST", "/api/claude-signin/accounts/remove", { id }),
   bugDraft: (ref: { profile: string; ticketId: string } | null) =>
     req<{ blocks: BugBlock[]; screenshots: string[] }>("POST", "/api/bug-report/draft", ref ?? {}),

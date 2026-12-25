@@ -7,6 +7,8 @@ The Team page has three tabs (saved in `ckanban.team.view`):
 - **Teammates**: a card each (`TeammateList.tsx`: default first, then A to Z; All, Busy and Resting; Find from 13 teammates). A card opens the teammate at full width (`TeammatePage.tsx`: head with Chat and Start a meeting, Right now, How it works, Routines, Jobs, Meetings, Access and activity, Make default, Delete); a shared teammate's own parts are in `BotProfile.tsx`. The cards stay mounted out of sight, so going back finds the same scroll and keyboard place. When no AI is signed in it shows "Nobody can work yet" with a Sign in row per AI.
 - **Squads**: `../huddle/HuddleTemplates.tsx` (each squad's purpose and faces, a sheet with who is in it, Start a meeting, Edit or Copy to change, Reset or Delete), then past meetings (`../huddle/HuddleList`), which used to be the Huddles segment.
 
+A teammate on Claude has an Accounts row under "How it works": it opens Defaults for all boards at the Claude card with the accounts open, and Back returns to the teammate (`accounts` in `TeamRequest`).
+
 The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, then two columns (one on phones):
 - **Rules**: always in the prompt, This board then All boards. A row opens to Edit, Open the ticket and Forget with Undo.
 - **Facts**: by topic, only titles in the prompt, with how often each was opened. The last group is Claude's own memory of the project, to read only.

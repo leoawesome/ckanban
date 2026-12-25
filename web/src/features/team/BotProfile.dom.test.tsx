@@ -6,6 +6,7 @@ afterAll(() => GlobalRegistrator.unregister());
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { BotEditor, BotProfile } = await import("./BotProfile");
+let accounts = 0;
 const { ScheduleRoutines } = await import("./BotRoutines");
 const { BotNavigation } = await import("./botHome");
 
@@ -74,7 +75,7 @@ test("Team and Schedules share the routine revision and open only an editable dr
           connections() {},
         }}
       >
-        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>
+        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => { accounts++; }} head={(chat) => chat} now={null}>{null}</BotProfile>
         <ScheduleRoutines slug="red" boardName="Red" bots={[{ value: "bot1", label: "Pip", name: "bot1", handle: "pip" }]} initial="bot1" />
       </BotNavigation.Provider>,
     );
@@ -138,7 +139,7 @@ test("home retry sends only the saved token and replaces the incomplete status",
   }) as any;
   const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
   try {
-    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>);
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => { accounts++; }} head={(chat) => chat} now={null}>{null}</BotProfile>);
     // Chat is there but off until the profile is read: a click before that does nothing.
     const usable = (label: string) => until(() => [button(label)].find((b) => b && !b.disabled), undefined, `the button ${label}, switched on`);
     (await usable("Chat")).click();
@@ -175,7 +176,7 @@ test("saving a teammate's own instructions says Saved beside that Save, also aft
   const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent!.trim() === label);
   const notes = () => [...document.querySelectorAll(".bot-actions .saved-note")].map((n) => n.textContent);
   try {
-    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>);
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => { accounts++; }} head={(chat) => chat} now={null}>{null}</BotProfile>);
     (await until(() => buttons("Edit")[0])).click();
     const area = await until(() => document.querySelector<HTMLTextAreaElement>(".modal textarea"));
     expect(notes()).toEqual(["", ""]);

@@ -1,5 +1,5 @@
-// The Accounts row at the bottom of the Claude card (Team → Defaults): closed, it is the only sign that Claude work can
-// use several accounts. Open: which account new runs use, each one's usage, "Switch by itself", and signing in to one
+// The bottom of the Claude card (Team → Defaults): "Use extra credit", then the Accounts row. Closed, that row is the only
+// sign that Claude work can use several accounts. Open: which account new runs use, each one's usage, "Switch by itself", and signing in to one
 // more. Every change here counts for all boards and is saved at once, without the page's Save.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -11,8 +11,8 @@ import { machine } from "../../lib/host";
 import { ClaudeSignInSheet } from "../claudeSignin/ClaudeSignInSheet";
 import { OptionRow, RadioGroup } from "../desk/rows";
 import { overPage } from "../ticket/CarrySheet";
-import { accountTag, accountUsage, cantSwitch, nameInText } from "./claudeAccountsText";
-import { SwitchRow } from "./settingsParts";
+import { accountTag, accountUsage, cantSwitch, creditHelp, nameInText } from "./claudeAccountsText";
+import { Row, SwitchRow } from "./settingsParts";
 
 /** The list, kept fresh by its event. Only the newest answer counts: an older one may be from before a change. */
 function useAccounts() {
@@ -38,15 +38,23 @@ function useAccounts() {
   return { list, failed, load, take };
 }
 
-export function ClaudeAccounts() {
+/** `startOpen`: the user came for the accounts (a teammate's Accounts row), so the list is open and has the focus. */
+export function ClaudeAccounts({ startOpen = false }: { startOpen?: boolean }) {
   const { list, failed, load, take } = useAccounts();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
+  const head = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [signIn, setSignIn] = useState<{ account?: string; name?: string } | null>(null);
   const [removing, setRemoving] = useState<ClaudeAccount | null>(null);
   const id = useId();
   const several = (list?.accounts.length ?? 0) > 1;
   const cant = list && cantSwitch(list);
+
+  useEffect(() => {
+    if (!startOpen) return;
+    head.current?.focus({ preventScroll: true });
+    load(true);
+  }, []);
 
   const change = (ask: () => Promise<Accounts>) => {
     if (busy) return;
@@ -61,9 +69,12 @@ export function ClaudeAccounts() {
     setOpen(!open);
   };
 
-  return (
+  return (<>
+    {/* No switch before its position is known: one drawn on that jumps to off would say the wrong thing about money. */}
+    {list ? <SwitchRow label="Use extra credit" help={creditHelp(list)} checked={list.credit} disabled={busy} onChange={(on) => change(() => api.claudeAccountCredit(on))} />
+      : <Row label="Use extra credit" help={failed ? "Couldn't load this setting." : "Loading…"}>{failed && <button type="button" className="btn" onClick={() => load()}>Try again</button>}</Row>}
     <div className="bset-acc">
-      <button type="button" className="bset-fold-head" aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>
+      <button ref={head} type="button" className="bset-fold-head" aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>
         <span className="bset-row-label">Accounts</span>
         <span className="bset-acc-end">
           {several && !open && (cant ? <span className="bset-acc-warn">{cant.row}</span>
@@ -117,5 +128,5 @@ export function ClaudeAccounts() {
         </ConfirmDialog>,
       )}
     </div>
-  );
+  </>);
 }

@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use ckanban_board::provider::claude::runner::credit_of;
+use ckanban_core::claude_accounts::{self, Pool, Words};
+use ckanban_core::time::now_ms;
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -702,6 +705,13 @@ impl Drop for Session {
 /// (`CLAUDE_CODE_ARTIFACT=1`); when that Claude Code doesn't offer them, the hidden interactive session as before.
 /// Blocks for up to `o.timeout` (plus a few seconds to stop Claude).
 pub fn run_job(job: &Job, o: &Options) -> Outcome {
+    // At the plan's limit Claude Code would go on with extra credit: not when that is off (`Pool::held_until`).
+    if let Some((pool, id)) = no_credit(o) {
+        let model = o.model.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| "haiku".into());
+        if let Some(until) = pool.held_until(&id, Some(&model), now_ms()) {
+            return at_limit(Some(until));
+        }
+    }
     match run_job_headless(job, o) {
         Some(out) => out,
         None => run_job_pty(job, o),
@@ -765,6 +775,31 @@ fn headless_failure(raw: &str, stderr: &str) -> String {
     }
     let err = stderr.trim();
     if err.is_empty() { ERR_EXITED.into() } else { err.chars().take(500).collect() }
+}
+
+/// "Use extra credit" is off: the accounts, and the one this helper runs on. This process is often a run's own command,
+/// not the daemon, so they are read from their file, which stays as it is. A test's own Claude (`o.env`) has none.
+fn no_credit(o: &Options) -> Option<(Arc<Pool>, String)> {
+    let root = crate::settings::data_root();
+    if o.env.is_some() {
+        return None;
+    }
+    let words = Words { reset: ckanban_board::runloop::limit::parse_reset, clock: ckanban_board::runloop::limit::clock_time };
+    let pool = Pool::peek(&root, words).filter(|p| !p.credit() && p.on_plan(&Default::default()))?;
+    let base = root.join(claude_accounts::DIR);
+    let id = std::env::var_os("CLAUDE_CONFIG_DIR").and_then(|d| Path::new(&d).strip_prefix(&base).ok().and_then(Path::to_str).map(str::to_string));
+    Some((pool, id.unwrap_or_else(|| claude_accounts::MAIN.into())))
+}
+
+fn at_limit(reset: Option<f64>) -> Outcome {
+    let when = reset.map(|r| format!(" · resets {}", ckanban_board::runloop::limit::clock_time(r, now_ms()))).unwrap_or_default();
+    Outcome::Failed(format!("You've hit your usage limit{when}"))
+}
+
+/// Claude Code's events say the helper goes on with extra credit: Some(when the limit is over).
+fn on_credit(raw: &str) -> Option<Option<f64>> {
+    let last = raw.split('\n').filter(|l| l.contains("rate_limit_event")).filter_map(|l| credit_of(&serde_json::from_str(l).ok()?)).next_back()?;
+    last.map(|c| c.reset)
 }
 
 /// The job on a headless `claude -p` with the artifact switch on. None: this Claude Code offers no artifact tools
@@ -834,6 +869,7 @@ fn run_job_headless(job: &Job, o: &Options) -> Option<Outcome> {
         let _ = child.wait();
     };
     let session_dir = || ckanban_board::provider::claude::history::files::find_session_file(&projects, &session_id).map(|f| f.with_extension(""));
+    let watch_credit = no_credit(o).is_some();
     let deadline = Instant::now() + o.timeout;
     let poll = o.poll.min(Duration::from_millis(250));
     let result = loop {
@@ -869,6 +905,10 @@ fn run_job_headless(job: &Job, o: &Options) -> Option<Outcome> {
                 }
             }
             None => {}
+        }
+        if watch_credit && let Some(reset) = on_credit(&raw) {
+            stop(&mut child);
+            break Some(at_limit(reset));
         }
         if Instant::now() >= deadline {
             stop(&mut child);

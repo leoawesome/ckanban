@@ -50,10 +50,10 @@ export type HuddleSeed = ({ preset: string } | { roster: RosterEntry[] } | { tem
 export type UsageMap = Record<string, TeamUsage>;
 
 /**
- * What the Team page is asked to show: one of its tabs (`board`: Defaults on this board's own choices, not all boards'), Who joins next?, the editor filled in (a proposal's Edit first), a
+ * What the Team page is asked to show: one of its tabs (`board`: Defaults on this board's own choices, not all boards'; `accounts`: Defaults at the Claude accounts, opened from this teammate's page, where Back returns), Who joins next?, the editor filled in (a proposal's Edit first), a
  * teammate (`cards`: it was opened from its card, so Back goes to the cards first), the past meetings, the squads, or the squad editor filled in (a squad card's Edit first, "Save as squad…").
  */
-export type TeamRequest = { action: "show"; view: TeamView; board?: boolean } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean } | { action: "huddles" }
+export type TeamRequest = { action: "show"; view: TeamView; board?: boolean; accounts?: string } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean } | { action: "huddles" }
   | { action: "squads" } | { action: "squad"; draft: SquadDraft; card?: SquadCardRef };
 
 /** One teammate's saved or default face. */
@@ -120,10 +120,13 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   const [opened, setOpened] = useState(false);
   /** A link from elsewhere opened the teammate: Back leaves for there instead of stopping at the cards. */
   const [direct, setDirect] = useState(false);
+  /** Defaults was opened from this teammate's Accounts row: Back returns to the teammate. */
+  const [accountsOf, setAccountsOf] = useState<string | null>(null);
   const [listBoard, setListBoard] = useState(slug);
   if (listBoard !== slug) {
     setListBoard(slug);
     setSelected(null);
+    setAccountsOf(null);
     setOpened(false);
   }
   const root = useRef<HTMLDivElement>(null);
@@ -143,14 +146,18 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
     return () => clearInterval(t);
   }, [slug]);
 
-  const openMate = (name: string, link = false) => { setDirect(link); setView("teammates"); setProposal(null); setSelected(name); setOpened(true); };
+  const openMate = (name: string, link = false) => { setAccountsOf(null); setDirect(link); setView("teammates"); setProposal(null); setSelected(name); setOpened(true); };
   const addTeammate = () => ask.leave(() => { setErr(null); setAdding(true); });
   const back = () => ask.leave(() => { setSheet(s => s?.kind === "delete" || s?.kind === "runs" ? null : s); setProposal(null); setProposalDirty(false); setOpened(false); });
   const showPage = view === "teammates" && opened;
+  const fromMate = view === "defaults" ? accountsOf : null;
+  const openAccounts = (name: string) => { setErr(null); setAccountsOf(name); setScope(""); setView("defaults"); };
+  const backToMate = () => ask.leave(() => { setErr(null); openMate(accountsOf!, direct); });
   // `keep`: a ticket opened from the teammate carries it, so a dialog closing over that ticket doesn't close the teammate.
-  useBackEntry(showPage && !direct, back, { keep: true });
+  useBackEntry((showPage || !!fromMate) && !direct, back, { keep: true });
+  useBackEntry(!!fromMate, backToMate, { keep: true });
   const place = showPage && !proposal ? selected : null;
-  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct } : { action: "show", view, board: view === "defaults" && scope === slug }); }, [onPlace, place, view, direct, scope, slug]);
+  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct } : { action: "show", view, board: view === "defaults" && scope === slug, ...(fromMate ? { accounts: fromMate } : {}) }); }, [onPlace, place, view, direct, scope, slug, fromMate]);
   const tabFade = useEdgeFade<HTMLDivElement>();
 
   const answer = (r: NonNullable<typeof request>) => {
@@ -170,6 +177,9 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       setOpened(false);
       setView(r.action === "show" ? r.view : "squads");
       if (r.action === "show") setScope(r.board ? slug : "");
+      const mate = (r.action === "show" && r.view === "defaults" && r.accounts) || null;
+      setAccountsOf(mate);
+      if (mate) { setDirect(false); setSelected(mate); }
       if (r.action === "huddles") setTimeout(() => document.getElementById(`tp-meetings-${slug}`)?.scrollIntoView({ block: "start" }), 50);
       if (r.action === "squad") setSquadEdit({ draft: r.draft, card: r.card, n: r.n });
       if (r.action === "squad" || r.action === "squads") loadTemplates();
@@ -293,7 +303,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
           <div className="segmented tp-tabs" role="tablist" aria-label="Team" {...tabFade}>
             {([["teammates", "Teammates"], ["squads", "Squads"], ["defaults", "Defaults"]] as const).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "on" : undefined}
-                onClick={() => ask.leave(() => { if (id !== view) setScope(""); setView(id); setErr(null); setProposal(null); setOpened(false); })}>
+                onClick={() => ask.leave(() => { if (id !== view) setScope(""); setView(id); setAccountsOf(null); setErr(null); setProposal(null); setOpened(false); })}>
                 {label}
                 {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
               </button>
@@ -305,7 +315,8 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       )}
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}
 
-      {view === "defaults" && <TeamDefaults key={slug} slug={slug} scope={scope} onScope={setScope} reload={reload} onDirty={setDefaultsDirty} />}
+      {fromMate && <div className="bset-back"><button type="button" className="tp-back" onClick={backToMate}><ChevronLeftIcon size={16} /> @{mates.find((m) => m.name === fromMate)?.handle ?? fromMate}</button></div>}
+      {view === "defaults" && <TeamDefaults key={`${slug}/${fromMate ?? ""}`} openAccounts={!!fromMate} slug={slug} scope={scope} onScope={setScope} reload={reload} onDirty={setDefaultsDirty} />}
       {view === "teammates" && (
         team === null ? <LoadState error={listError} onRetry={retryList} rows={4} className="tm-loading" />
         : nobody ? <NobodyCanWork count={team.teammates.length} gallery={gallery} onRetry={async () => { await reloadMates(); await loadGallery(); }} />
@@ -343,6 +354,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
                       onRunsOn: () => startAction("runs", cur),
                       onJob: (job) => setSheet({ kind: "job", job }),
                       onMemory: onOpenMemory,
+                      onAccounts: () => openAccounts(cur.name),
                       onMakeDefault: () => void makeDefault(cur),
                       onInherit: team?.boardOverride === cur.name ? () => void makeDefault(cur, true) : undefined,
                       onDelete: () => startAction("delete", cur),

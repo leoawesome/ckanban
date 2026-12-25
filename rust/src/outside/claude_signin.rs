@@ -1019,7 +1019,7 @@ impl ClaudeSignIn {
         })
     }
 
-    /// `choose {id}`, `auto {on}` and `remove {id}`: the user's changes to the list.
+    /// `choose {id}`, `auto {on}`, `credit {on}` and `remove {id}`: the user's changes to the list.
     async fn change_accounts(&self, p: &Arc<Pool>, what: &str, b: &Value) -> Result<(), Answer> {
         let id = b.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         if matches!(what, "choose" | "remove") && !p.known(&id) {
@@ -1034,6 +1034,11 @@ impl ClaudeSignIn {
                 let Some(on) = b.get("on").and_then(Value::as_bool) else { return Err(Answer::error(400, "on is required")) };
                 let me = p.clone();
                 tokio::task::spawn_blocking(move || me.set_auto(on)).await.map_err(|e| Answer::error(500, e.to_string()))?.map_err(|e| Answer::error(500, e))
+            }
+            "credit" => {
+                let Some(on) = b.get("on").and_then(Value::as_bool) else { return Err(Answer::error(400, "on is required")) };
+                let me = p.clone();
+                tokio::task::spawn_blocking(move || me.set_credit(on)).await.map_err(|e| Answer::error(500, e.to_string()))?.map_err(|e| Answer::error(500, e))
             }
             // Finished also when the caller goes away: half a removal would leave a signed-out account on the list.
             "remove" => {

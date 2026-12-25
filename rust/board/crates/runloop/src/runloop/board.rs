@@ -870,6 +870,12 @@ impl RunLoop {
             let msg = self.queued_msg(&text, &opts);
             return self.append_queued(slug, id, msg, Map::new());
         }
+        // Its work never reached Claude: the message alone wouldn't say what the ticket is about.
+        if from_user && !local && super::resting::starts_whole(&t) {
+            let msg = self.queued_msg(&text, &opts);
+            self.append_queued(slug, id, msg, Map::new())?;
+            return self.start_whole(slug, id, &t);
+        }
         // A fresh chat would lose the open form another ticket's message must leave open.
         if !opts.peer && !opts.fresh && !opts.keep && opts.automation.is_none() && self.form_open_note(slug, &t, &text).is_empty() {
             t = self.auto_fresh(slug, t);

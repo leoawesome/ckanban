@@ -20,11 +20,20 @@ use super::types::ChatOptions;
 use crate::index::desk;
 use crate::index::ticket::Tk;
 
+/// On a ticket: its work run was held at a limit before it reached Claude, so the work starts whole, not with
+/// "continue" or a message alone. Goes once a work run got through.
+pub(super) const WHOLE: &str = "wholeStart";
+
 /// The message that starts the run: `first`, else the user's oldest. None: nothing of the user's waits, so it starts
 /// with "continue" and what others left follows.
 fn pick<'a>(kept: &'a [Map<String, Value>], first: Option<&str>) -> Option<&'a Map<String, Value>> {
     let mut users = kept.iter().filter(|m| desk::of_user(m));
     first.and_then(|f| kept.iter().find(|m| msg_id(m) == f)).or_else(|| users.next())
+}
+
+/// The ticket's work never reached Claude (`WHOLE`) and is still wanted.
+pub(super) fn starts_whole(t: &Tk) -> bool {
+    t.is(WHOLE) && !matches!(t.status.as_str(), "planning" | "backlog" | "done")
 }
 
 impl RunLoop {
@@ -92,7 +101,20 @@ impl RunLoop {
 
     fn continue_chat(&self, slug: &str, id: &str, first: Option<&str>, text: &str, ticket_resume: bool) -> Result<Arc<Tk>, RunError> {
         let _g = self.decide.lock();
+        let t = self.get(slug, id).filter(|_| self.run_of(slug, id).is_none());
+        if let Some(t) = t.as_ref().filter(|t| starts_whole(t)) {
+            return self.start_whole(slug, id, t);
+        }
         let kept = self.kept(slug, id);
+        // An interview held before its first question asks it now.
+        if kept.is_empty() && text == CONTINUE_TEXT && t.is_some_and(|t| t.status == "planning" && !t.is("sessionStarted")) {
+            self.patch(slug, id, obj(json!({ "limit": null, "outcome": null, "error": null })))?;
+            let chat = super::types::Chat { mode: "refine".into(), ..Default::default() };
+            if let Some(why) = self.start(slug, id, Some(chat), None) {
+                return Err(RunError::conflict(why));
+            }
+            return self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")));
+        }
         let Some(m) = pick(&kept, first).cloned() else {
             return self.chat_now(slug, id, text, ChatOptions { wake: true, ticket_resume, carries_on: true, ..Default::default() });
         };
@@ -115,6 +137,38 @@ impl RunLoop {
             self.requeue_held(slug, id, "queued", "unsent");
         }
         out
+    }
+
+    /// The work as Ready starts it; the messages that waited go along (`begin`). While it can't start this second, it
+    /// waits its turn in Ready.
+    pub(super) fn start_whole(&self, slug: &str, id: &str, t: &Tk) -> Result<Arc<Tk>, RunError> {
+        self.patch(slug, id, obj(json!({ "limit": null, "outcome": null, "error": null, "status": "ready", "lastActivity": null })))?;
+        if self.folder_busy(slug, t) || self.restart_pending() {
+            self.dispatch(slug);
+        } else if let Some(why) = self.start(slug, id, None, None) {
+            return Err(RunError::conflict(why));
+        }
+        self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))
+    }
+
+    /// A reply that never reached Claude: a message that isn't in the queue (another ticket's, a wake, a follow-up)
+    /// goes there, so it is read once Claude can work. The user's own are in it until they are read.
+    pub(super) fn keep_unread(&self, run: &super::board::ActiveRun, c: &super::types::Chat) {
+        if run.st.lock().prompt_msg_id.is_some() || c.nudge || c.carries_on || c.slash.is_some() || crate::runs::js::trim(&c.text).is_empty() {
+            return;
+        }
+        let opts = ChatOptions { peer: c.quiet, host_wake: c.host_wake, follow_up: c.follow_up, from_planner: !c.user, ..Default::default() };
+        self.queue_unread(&run.slug, &run.id, &c.text, &opts);
+    }
+
+    pub(super) fn queue_unread(&self, slug: &str, id: &str, text: &str, opts: &ChatOptions) {
+        let mut msg = obj(json!({ "id": super::board::uuid(), "text": text, "at": ckanban_core::time::iso(self.now()), "state": "queued" }));
+        msg.extend(opts.flags());
+        let _ = self.tickets.update_with(slug, id, move |meta| {
+            let mut q = meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default();
+            q.push(Value::Object(msg));
+            Ok(obj(json!({ "queued": q })))
+        });
     }
 
     /// Send now on a message that waits: like try now, with this one first. Nobody has to rest for it: after a hand-over

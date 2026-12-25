@@ -814,7 +814,10 @@ impl Agents {
                 // With several Claude accounts the accounts' own marks say whether Claude can go on (`ais_now`).
                 let (board, b) = (self.board.clone(), slug.to_string());
                 let moves = claude_run && tokio::task::spawn_blocking(move || board.claude_moves(&b)).await.unwrap_or(false);
-                if !moves {
+                // A limit of one model holds back only the seats on it (`settle_ai`), not Claude.
+                let model = on.model.clone().filter(|_| claude_run);
+                let one_model = claude_run && tokio::task::spawn_blocking(move || crate::provider::claude::accounts::model_wait(model.as_deref()).is_some()).await.unwrap_or(false);
+                if !moves && !one_model {
                     self.limits.lock().insert(on.ai, super::seat_ai::limit_hold(reset, now_ms()));
                 }
                 format!("{name} hit its usage limit")

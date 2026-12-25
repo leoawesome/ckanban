@@ -1,7 +1,7 @@
 import { botNames } from "../../hooks/botNames";
 // Team → Defaults: who new tickets start with, who does the small jobs, and a card per AI with sign-in, usage and the
 // default model and effort. Ultracode and the AI of meetings are set per board: BoardAiGroups.tsx, in Board settings.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { EFFORTS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
@@ -95,7 +95,9 @@ function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | 
   );
 }
 
-export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: savedJob, sharedSmall, setSmall }: {
+export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: savedJob, sharedSmall, setSmall, openAccounts }: {
+  /** Scrolls to the Claude card, with its accounts open. */
+  openAccounts?: boolean;
   shared: boolean; defaults: Partial<Profile>; small: string; sharedSmall: string | null; setSmall: (s: string) => void;
   core: string; local: string; onCore: (name: string) => void;
   starter?: string | null; onStarter: (name: string) => void;
@@ -137,6 +139,10 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
     .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.why || m.runsOn.aiName }));
   const setDefaults = (id: OtherAi, patch: Partial<{ model: string; effort: string }>) => f.setAiDefaults({ ...aiDefaults, [id]: { ...aiDefaults[id], ...patch } });
   const claudeInfo = providerInfo(list, "claude");
+  const claudeCard = useRef<HTMLDivElement>(null);
+  // Again when the teammates come in: they add a group above the card.
+  const hasTeam = !!team.list;
+  useEffect(() => { if (openAccounts) claudeCard.current?.scrollIntoView({ block: "start" }); }, [openAccounts, hasTeam]);
   return (
     <>
       {team.list && <Group title="New tickets" foot="Existing tickets keep their teammates. Small jobs include summaries and quick checks.">
@@ -162,7 +168,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
         {checkedAt && <p className="bset-ai-checked">Checked {timeAgo(checkedAt)}</p>}
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
-        <div className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
+        <div ref={claudeCard} className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
           <AiHead id="claude" info={claudeInfo} isDefault={false} />
           <AiVersion tool={tools?.find((t) => t.id === "claude")} />
           <Row label="Model and effort">
@@ -176,7 +182,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
                 options={[{ value: "", label: inherit(defaults.effort, "Default effort") }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
             </div>
           </Row>
-          <ClaudeAccounts />
+          <ClaudeAccounts startOpen={openAccounts} />
         </div>
         {cards.map((id) => {
           const info = providerInfo(list, id);

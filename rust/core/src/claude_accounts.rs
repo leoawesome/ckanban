@@ -11,9 +11,14 @@
 //! - The account in use is worked out each time, never saved (`in_use`): the chosen one while it can work, else (with
 //!   `auto`) the next one in the list that can. So work goes back by itself once the chosen one's limit is over.
 //! - With no `ready` account everything here answers "nothing to do" and runs are exactly as with one account.
+//! - "Use extra credit" (`credit`) off: Claude Code goes on with paid credit at the plan's limit by itself, so the board
+//!   stops the work instead (`provider/claude/accounts.rs`). That counts with one account too, for every Claude account,
+//!   and work no longer starts on an account known to be full (`held_until`). A limit of one model then holds back only
+//!   that model (`models`). On, nothing here changes.
 //!
 //! `claude-accounts.json`: `{"accounts": [{"id", "email"?, "org"?, "ready"}], "chosen": id, "auto": bool,
-//! "limits": {id: {"until", "at"}}}` (times in epoch ms). `Pool` keeps it in memory and writes each change; the lock on
+//! "extraCredit": bool, "limits": {id: {"until", "at"}}, "modelLimits"?: {id: {model: {"until", "at"}}}}` (times in
+//! epoch ms; without `extraCredit`, as an older board saved it, extra credit is on). `Pool` keeps it in memory and writes each change; the lock on
 //! that memory is held only for moments, never across a file or a process.
 
 use std::collections::{BTreeMap, HashMap};
@@ -86,7 +91,11 @@ struct State {
     added: Vec<Account>,
     chosen: String,
     auto: bool,
+    /// Work may go on with paid extra credit past the plan's limit.
+    credit: bool,
     limits: BTreeMap<String, Limit>,
+    /// Limits of one model ("opus"), by account: only found while `credit` is off.
+    models: BTreeMap<String, BTreeMap<String, Limit>>,
     /// The main account, as its last check said (None: not known).
     main_in: Option<bool>,
     main_who: Who,
@@ -105,7 +114,7 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { added: vec![], chosen: MAIN.into(), auto: true, limits: BTreeMap::new(), main_in: None, main_who: Who::default(), main_failed: None, unclear: vec![], live: HashMap::new(), leaving: vec![], signing: HashMap::new() }
+        State { added: vec![], chosen: MAIN.into(), auto: true, credit: true, limits: BTreeMap::new(), models: BTreeMap::new(), main_in: None, main_who: Who::default(), main_failed: None, unclear: vec![], live: HashMap::new(), leaving: vec![], signing: HashMap::new() }
     }
 }
 
@@ -131,12 +140,13 @@ impl State {
         if let Some(c) = text(v, "chosen").filter(|c| s.added.iter().any(|a| a.id == *c)) {
             s.chosen = c;
         }
-        for (id, l) in v.get("limits").and_then(Value::as_object).into_iter().flatten() {
-            let n = |k: &str| l.get(k).and_then(Value::as_f64);
-            if let (true, Some(until), Some(at)) = (id == MAIN || s.added.iter().any(|a| a.id == *id), n("until"), n("at")) {
-                s.limits.insert(id.clone(), Limit { until, at });
-            }
-        }
+        s.credit = v.get("extraCredit").and_then(Value::as_bool).unwrap_or(true);
+        let known = |id: &str| id == MAIN || s.added.iter().any(|a| a.id == id);
+        let rows = |v: Option<&Value>| -> Vec<(String, Value)> { v.and_then(Value::as_object).into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect() };
+        let limit = |l: &Value| Some(Limit { until: l.get("until")?.as_f64()?, at: l.get("at")?.as_f64()? });
+        let limits = rows(v.get("limits")).into_iter().filter(|(id, _)| known(id)).filter_map(|(id, l)| Some((id, limit(&l)?))).collect();
+        let models = rows(v.get("modelLimits")).into_iter().filter(|(id, _)| known(id)).map(|(id, l)| (id, rows(Some(&l)).into_iter().filter_map(|(m, l)| Some((m, limit(&l)?))).collect())).collect();
+        (s.limits, s.models) = (limits, models);
         Some(s)
     }
 
@@ -156,8 +166,12 @@ impl State {
                 Value::Object(m)
             })
             .collect();
-        let limits: Map<String, Value> = self.limits.iter().map(|(k, l)| (k.clone(), json!({ "until": l.until, "at": l.at }))).collect();
-        json!({ "accounts": accounts, "chosen": self.chosen, "auto": self.auto, "limits": limits })
+        let rows = |l: &BTreeMap<String, Limit>| -> Value { l.iter().map(|(k, l)| (k.clone(), json!({ "until": l.until, "at": l.at }))).collect::<Map<String, Value>>().into() };
+        let mut out = json!({ "accounts": accounts, "chosen": self.chosen, "auto": self.auto, "extraCredit": self.credit, "limits": rows(&self.limits) });
+        if self.models.values().any(|m| !m.is_empty()) {
+            out["modelLimits"] = self.models.iter().map(|(k, m)| (k.clone(), rows(m))).collect::<Map<String, Value>>().into();
+        }
+        out
     }
 
     fn get(&self, id: &str) -> Option<&Account> {
@@ -254,12 +268,29 @@ impl Drop for Signing {
     }
 }
 
+/// The models a limit can be for alone.
+const FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+
+/// What a limit covers when it isn't the whole account's: the model's name in `text` (a model id, "seven_day_opus").
+pub fn model_in(text: &str) -> Option<&'static str> {
+    let t = text.to_ascii_lowercase();
+    FAMILIES.into_iter().find(|f| t.contains(f))
+}
+
+/// Windows that count for every model.
+pub fn whole_account(window: &str) -> bool {
+    matches!(window, "five_hour" | "seven_day")
+}
+
 /// A usage file as last read: when each full window resets, the highest share used, and when it was fetched.
 #[derive(Clone, Default)]
 struct Seen {
     stamp: Option<(u64, SystemTime)>,
-    resets: Vec<f64>,
+    /// (the window's key, its reset)
+    resets: Vec<(String, f64)>,
     top: f64,
+    /// `top` of the windows that count for every model.
+    top_all: f64,
     fetched_at: f64,
 }
 
@@ -281,6 +312,8 @@ pub struct Pool {
     changes: AtomicU64,
     changed: OnceLock<Changed>,
     refreshing: tokio::sync::Mutex<()>,
+    /// The model Claude Code last picked for work that names none.
+    default_model: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Pool {
@@ -300,13 +333,19 @@ pub fn pool() -> Option<&'static Arc<Pool>> {
     POOL.get()
 }
 
-/// When Claude can work again, when it can't now because of a usage limit: over every account when there are several,
-/// else the saved usage alone. Blocking (a few small files at most).
+/// When Claude can work again, when it can't now because of a usage limit: over every account when there are several
+/// (or extra credit is off, which has its own marks), else the saved usage alone. Blocking (a few small files at most).
 pub fn full_until(root: &Path, now: f64) -> Option<f64> {
-    match pool().filter(|p| p.root == root && p.several()) {
+    match pool().filter(|p| p.root == root && (p.several() || !p.credit())) {
         Some(p) => p.full_until(now),
         None => crate::usage::full_until(root, now),
     }
+}
+
+/// Until when work on `model` waits because of a limit of that model alone, on every account it may use: only while
+/// extra credit is off. None while other work has to wait too (`full_until`). Blocking, short.
+pub fn model_full_until(model: Option<&str>, now: f64) -> Option<f64> {
+    pool().and_then(|p| p.model_full_until(model, now))
 }
 
 /// The config folder Claude Code runs with now when it isn't the main account's.
@@ -345,9 +384,13 @@ impl Pool {
         if locked {
             eprintln!("[accounts] {FILE} can't be read: only the main account is used, and nothing is saved over it");
         }
+        Self::with(root, bin.into(), words, home, state, locked)
+    }
+
+    fn with(root: PathBuf, bin: String, words: Words, home: PathBuf, state: State, locked: bool) -> Arc<Pool> {
         Arc::new(Pool {
             root,
-            bin: bin.into(),
+            bin,
             home,
             words,
             state: Mutex::new(state),
@@ -358,7 +401,15 @@ impl Pool {
             changes: AtomicU64::new(0),
             changed: OnceLock::new(),
             refreshing: tokio::sync::Mutex::new(()),
+            default_model: Mutex::new(None),
         })
+    }
+
+    /// The saved list as another process reads it (a run's own `ckanban artifact`): nothing is ever written. None: no list.
+    pub fn peek(root: impl Into<PathBuf>, words: Words) -> Option<Arc<Pool>> {
+        let root = root.into();
+        let state = State::from_json(&serde_json::from_slice(&std::fs::read(root.join(FILE)).ok()?).ok()?)?;
+        Some(Self::with(root, "claude".into(), words, home_folder(), state, true))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -431,7 +482,7 @@ impl Pool {
         if saved.is_err() && back {
             // Only what the file holds goes back (it changes nowhere but here); the rest is newer than `before`.
             let mut s = self.state();
-            (s.added, s.chosen, s.auto, s.limits) = (before.added, before.chosen, before.auto, before.limits);
+            (s.added, s.chosen, s.auto, s.credit, s.limits, s.models) = (before.added, before.chosen, before.auto, before.credit, before.limits, before.models);
         } else {
             self.tell();
         }
@@ -451,8 +502,13 @@ impl Pool {
     /// Whether a run with these saved keys may be moved between accounts: not when a key, a token or its own config
     /// folder decides who it runs as.
     pub fn manages(&self, env: &BTreeMap<String, String>) -> bool {
+        self.several() && self.on_plan(env)
+    }
+
+    /// A run with these saved keys works on one of these accounts, so its limits are theirs.
+    pub fn on_plan(&self, env: &BTreeMap<String, String>) -> bool {
         let set = |k: &str| env.get(k).is_some_and(|v| !v.is_empty()) || std::env::var_os(k).is_some_and(|v| !v.is_empty());
-        self.several() && !env.contains_key("CLAUDE_CONFIG_DIR") && !OTHER_WAYS_IN.iter().any(|k| set(k))
+        !env.contains_key("CLAUDE_CONFIG_DIR") && !OTHER_WAYS_IN.iter().any(|k| set(k))
     }
 
     // ---------- limits ----------
@@ -473,9 +529,14 @@ impl Pool {
         let mut s = Seen { stamp, fetched_at: v.get("last").and_then(|l| at(l, "fetchedAt")).unwrap_or(f64::NEG_INFINITY), ..Seen::default() };
         for w in v.pointer("/last/windows").and_then(Value::as_array).into_iter().flatten() {
             let used = w.get("percent").and_then(Value::as_f64).unwrap_or(0.0);
+            // A window without a name counts for everything.
+            let key = w.get("key").and_then(Value::as_str).unwrap_or("five_hour");
             s.top = s.top.max(used);
+            if whole_account(key) {
+                s.top_all = s.top_all.max(used);
+            }
             if used >= 100.0 {
-                s.resets.extend(at(w, "resetsAt"));
+                s.resets.extend(at(w, "resetsAt").map(|r| (key.to_string(), r)));
             }
         }
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(id.into(), s.clone());
@@ -484,49 +545,123 @@ impl Pool {
 
     /// Until when the account is out of usage: a run hit its limit, or its saved usage says a window is full.
     pub fn account_full_until(&self, id: &str, now: f64) -> Option<f64> {
-        let seen = self.seen(id);
-        let hit = self.state().limits.get(id).copied().filter(|l| l.until > now && !(seen.fetched_at > l.at + NEWS_AFTER_MS && seen.top < 90.0));
-        seen.resets.into_iter().filter(|r| *r > now).chain(hit.map(|l| l.until)).reduce(f64::max)
+        self.full_for(id, None, now)
     }
 
-    fn can_work(&self, s: &State, id: &str, now: f64) -> bool {
-        s.signed_in(id) && self.account_full_until(id, now).is_none()
+    /// `account_full_until` for work on `model`. While extra credit is off, a limit of one model counts only for it.
+    /// `model`: None asks about the account as a whole; one with no known name (""), about work whose model isn't known.
+    fn full_for(&self, id: &str, model: Option<&str>, now: f64) -> Option<f64> {
+        let seen = self.seen(id);
+        let family = model.and_then(model_in);
+        let (credit, hit, own) = {
+            let s = self.state();
+            let of = |m: &BTreeMap<String, Limit>| match (family, model) {
+                (Some(f), _) => m.get(f).copied(),
+                // Work whose model nobody knows yet: any of them may be its own, and guessing wrong costs money.
+                (None, Some(_)) => m.values().copied().filter(|l| l.until > now).max_by(|a, b| a.until.total_cmp(&b.until)),
+                (None, None) => None,
+            };
+            (s.credit, s.limits.get(id).copied(), s.models.get(id).and_then(of))
+        };
+        let top = if credit { seen.top } else { seen.top_all };
+        let hit = hit.filter(|l| l.until > now && !(seen.fetched_at > l.at + NEWS_AFTER_MS && top < 90.0));
+        let own = own.filter(|l| !credit && l.until > now);
+        let counts = |window: &str| credit || whole_account(window) || (family.is_some() && model_in(window) == family);
+        seen.resets.into_iter().filter(|(w, r)| *r > now && counts(w)).map(|(_, r)| r).chain(hit.map(|l| l.until)).chain(own.map(|l| l.until)).reduce(f64::max)
+    }
+
+    fn can_work(&self, s: &State, id: &str, model: Option<&str>, now: f64) -> bool {
+        s.signed_in(id) && self.full_for(id, model, now).is_none()
+    }
+
+    /// Until when work on `model` may not start on account `id`: only while extra credit is off, as Claude Code would
+    /// go on with it there. Blocking, short.
+    pub fn held_until(&self, id: &str, model: Option<&str>, now: f64) -> Option<f64> {
+        if self.credit() { None } else { self.full_for(id, model, now) }
     }
 
     /// The first account after `from` in the list (around its end) that can work now.
-    fn next(&self, s: &State, from: &str, now: f64) -> Option<String> {
+    fn next(&self, s: &State, from: &str, model: Option<&str>, not: &[String], now: f64) -> Option<String> {
         let ids = s.ids();
         let at = ids.iter().position(|i| i == from).unwrap_or(0);
-        (1..ids.len()).map(|k| &ids[(at + k) % ids.len()]).find(|id| self.can_work(s, id, now)).cloned()
+        (1..ids.len()).map(|k| &ids[(at + k) % ids.len()]).find(|id| !not.contains(id) && self.can_work(s, id, model, now)).cloned()
     }
 
     /// The account new work uses now.
     pub fn in_use(&self, now: f64) -> String {
+        self.in_use_for(None, now)
+    }
+
+    /// The account new work on `model` uses now.
+    fn in_use_for(&self, model: Option<&str>, now: f64) -> String {
         let s = self.snapshot();
         let want = s.wanted();
-        if !s.several() || self.can_work(&s, &want, now) {
+        if !s.several() || self.can_work(&s, &want, model, now) {
             return want;
         }
-        let other = if s.auto || !s.signed_in(&want) { self.next(&s, &want, now) } else { None };
+        let other = if s.auto || !s.signed_in(&want) { self.next(&s, &want, model, &[], now) } else { None };
         // All of them full: the chosen one, or one that is signed in at least.
         other.unwrap_or_else(|| if s.signed_in(&want) { want } else { s.ids().into_iter().find(|i| s.signed_in(i)).unwrap_or(want) })
     }
 
     /// When work can go on, while no account it may use has usage left.
     pub fn full_until(&self, now: f64) -> Option<f64> {
-        let id = self.in_use(now);
-        let mine = self.account_full_until(&id, now)?;
+        self.full_until_for(None, now)
+    }
+
+    /// `full_until` for work on `model`.
+    pub fn full_until_for(&self, model: Option<&str>, now: f64) -> Option<f64> {
+        let id = self.in_use_for(model, now);
+        let mine = self.full_for(&id, model, now)?;
         let s = self.snapshot();
         if !s.auto {
             return Some(mine);
         }
-        s.ids().iter().filter(|i| s.signed_in(i)).filter_map(|i| self.account_full_until(i, now)).reduce(f64::min)
+        s.ids().iter().filter(|i| s.signed_in(i)).filter_map(|i| self.full_for(i, model, now)).reduce(f64::min)
+    }
+
+    /// See the free function of this name.
+    pub fn model_full_until(&self, model: Option<&str>, now: f64) -> Option<f64> {
+        if self.credit() || self.full_until(now).is_some() {
+            return None;
+        }
+        self.full_until_for(model, now)
+    }
+
+    /// Some model waits although other work goes on: that Claude can work then says nothing about work on that model.
+    pub fn one_model_full(&self, now: f64) -> bool {
+        FAMILIES.iter().any(|f| self.model_full_until(Some(f), now).is_some())
+    }
+
+    /// The model of work that names none, as such a run last said it.
+    pub fn default_model(&self) -> Option<String> {
+        self.default_model.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_default_model(&self, model: &str) {
+        *self.default_model.lock().unwrap_or_else(|e| e.into_inner()) = Some(model.into());
     }
 
     /// Whether a run on `id` that can't go on there has somewhere to go.
-    pub fn has_next(&self, id: &str, why: Why, now: f64) -> bool {
+    /// `not`: the accounts this run was cut off on, still at that limit.
+    pub fn has_next(&self, id: &str, why: Why, model: Option<&str>, not: &[String], now: f64) -> bool {
         let s = self.snapshot();
-        (s.auto || why == Why::SignedOut) && self.next(&s, id, now).is_some()
+        (s.auto || why == Why::SignedOut) && self.next(&s, id, model, not, now).is_some()
+    }
+
+    /// A run on `id` hit a limit that covers only `model`, until `until` (extra credit is off). Blocking, short.
+    pub fn model_ran_out(&self, id: &str, model: &str, until: Option<f64>, now: f64) {
+        let Some(family) = model_in(model) else { return };
+        let until = until.filter(|u| u.is_finite() && *u > now).unwrap_or(now + SHORTEST_LIMIT_MS);
+        self.note(|s| {
+            if id != MAIN && s.get(id).is_none() {
+                return (false, ());
+            }
+            s.models.values_mut().for_each(|m| m.retain(|_, l| l.until > now));
+            s.models.retain(|_, m| !m.is_empty());
+            s.models.entry(id.into()).or_default().insert(family.into(), Limit { until, at: now });
+            (true, ())
+        });
     }
 
     /// A run on `id` ended because of `why`. `reset`: when Claude Code said the limit is over, else it is read from
@@ -566,12 +701,18 @@ impl Pool {
         Some(Seat { id: id.into(), dir: self.dir(id), pool: self.clone() })
     }
 
-    /// The account a run starting now uses, its folder made ready and its sign-in confirmed by Claude Code lately.
-    pub async fn seat(self: &Arc<Self>) -> Seat {
+    /// The main account's seat, for a run that isn't moved between accounts.
+    pub fn main_seat(self: &Arc<Self>) -> Seat {
+        Seat { id: MAIN.into(), dir: None, pool: self.clone() }.counted()
+    }
+
+    /// The account a run on `model` starting now uses, its folder made ready and its sign-in confirmed by Claude Code
+    /// lately.
+    pub async fn seat(self: &Arc<Self>, model: Option<&str>) -> Seat {
         // Each round either answers or finds an account signed out, so this ends.
         for _ in 0..=MAX_ACCOUNTS {
-            let me = self.clone();
-            let id = tokio::task::spawn_blocking(move || me.in_use(crate::time::now_ms())).await.unwrap_or_else(|_| MAIN.into());
+            let (me, m) = (self.clone(), model.map(str::to_string));
+            let id = tokio::task::spawn_blocking(move || me.in_use_for(m.as_deref(), crate::time::now_ms())).await.unwrap_or_else(|_| MAIN.into());
             if id != MAIN && !self.confirmed(&id, CHECKED_FOR_MS).await {
                 continue;
             }
@@ -580,15 +721,15 @@ impl Pool {
                 return seat;
             }
         }
-        Seat { id: MAIN.into(), dir: None, pool: self.clone() }.counted()
+        self.main_seat()
     }
 
     /// Where a run on `from` goes on now: the next account with usage left that Claude Code says is signed in.
-    pub async fn seat_after(self: &Arc<Self>, from: &str, why: Why) -> Option<Seat> {
+    pub async fn seat_after(self: &Arc<Self>, from: &str, why: Why, model: Option<&str>, not: &[String]) -> Option<Seat> {
         // The main account gave no clear answer: passed over this time only.
         let mut no_main = false;
         for _ in 0..=MAX_ACCOUNTS {
-            let (me, f) = (self.clone(), from.to_string());
+            let (me, f, m, not) = (self.clone(), from.to_string(), model.map(str::to_string), not.to_vec());
             let id = tokio::task::spawn_blocking(move || {
                 let mut s = me.snapshot();
                 let now = crate::time::now_ms();
@@ -597,7 +738,7 @@ impl Pool {
                 }
                 // The chosen account first, as for any new run.
                 let want = s.wanted();
-                (s.auto || why == Why::SignedOut).then(|| if want != f && me.can_work(&s, &want, now) { Some(want) } else { me.next(&s, &f, now) }).flatten()
+                (s.auto || why == Why::SignedOut).then(|| if want != f && !not.contains(&want) && me.can_work(&s, &want, m.as_deref(), now) { Some(want) } else { me.next(&s, &f, m.as_deref(), &not, now) }).flatten()
             })
             .await
             .ok()
@@ -757,6 +898,20 @@ impl Pool {
         .map_err(not_saved)
     }
 
+    /// Whether work may go on with paid extra credit past the plan's limit.
+    pub fn credit(&self) -> bool {
+        self.state().credit
+    }
+
+    pub fn set_credit(&self, on: bool) -> Result<(), String> {
+        self.update(|s| {
+            let news = s.credit != on;
+            s.credit = on;
+            (news, ())
+        })
+        .map_err(not_saved)
+    }
+
     /// A new account's id and its folder, for signing in; the list gets it once that worked (`signed_in`). The folder
     /// never existed before, so an account from an earlier time is never picked up. Blocking.
     pub fn new_folder(&self) -> Result<(String, PathBuf), String> {
@@ -854,6 +1009,7 @@ impl Pool {
                 }
                 if other {
                     s.limits.remove(&i);
+                    s.models.remove(&i);
                 }
                 s.unclear.retain(|u| *u != i);
                 let fresh = Account { id: i.clone(), email: who.email, org: who.org, ready: true, checked_at: now };
@@ -944,6 +1100,7 @@ impl Pool {
             me.update(|s| {
                 s.added.retain(|a| a.id != i);
                 s.limits.remove(&i);
+                s.models.remove(&i);
                 s.unclear.retain(|u| *u != i);
                 if s.chosen == i {
                     s.chosen = MAIN.into();
@@ -1019,6 +1176,16 @@ impl Pool {
         ORDINALS[at.min(MAX_ACCOUNTS - 1)]
     }
 
+    /// When a limit is over, as its message says.
+    pub fn reset_in(&self, message: &str, now: f64) -> f64 {
+        (self.words.reset)(message, now)
+    }
+
+    /// A time as the user reads it.
+    pub fn clock(&self, at: f64, now: f64) -> String {
+        (self.words.clock)(at, now)
+    }
+
     /// The one line a chat gets when its work moved: "Claude reached its limit at 17:42 and carried on with your
     /// second account."
     pub fn moved_line(&self, why: Why, at: f64, to: &str) -> String {
@@ -1046,7 +1213,7 @@ impl Pool {
                 })
             })
             .collect();
-        json!({ "accounts": rows, "auto": s.auto, "canAdd": s.added.len() + 1 < MAX_ACCOUNTS })
+        json!({ "accounts": rows, "auto": s.auto, "credit": s.credit, "canAdd": s.added.len() + 1 < MAX_ACCOUNTS })
     }
 }
 
@@ -1258,12 +1425,12 @@ esac
         let d = tmp("move");
         let p = two(&d.0, true);
         assert_eq!((p.in_use(NOW).as_str(), p.full_until(NOW)), (MAIN, None));
-        assert!(p.has_next(MAIN, Why::Limit, NOW));
+        assert!(p.has_next(MAIN, Why::Limit, None, &[], NOW));
         p.ran_out(MAIN, Why::Limit, Some(NOW + HOUR), "", NOW);
         assert_eq!((p.in_use(NOW).as_str(), p.full_until(NOW)), ("account-2", None));
         // Both full: no going back and forth, and the wait is until the first of them is free.
         p.ran_out("account-2", Why::Limit, Some(NOW + 3.0 * HOUR), "", NOW);
-        assert!(!p.has_next("account-2", Why::Limit, NOW) && !p.has_next(MAIN, Why::Limit, NOW));
+        assert!(!p.has_next("account-2", Why::Limit, None, &[], NOW) && !p.has_next(MAIN, Why::Limit, None, &[], NOW));
         assert_eq!((p.in_use(NOW).as_str(), p.full_until(NOW)), (MAIN, Some(NOW + HOUR)));
         assert_eq!((p.in_use(NOW + HOUR + 1.0).as_str(), p.full_until(NOW + HOUR + 1.0)), (MAIN, None));
         // The chosen one counts, not the first; and what was saved is what a new start reads.
@@ -1271,6 +1438,74 @@ esac
         assert_eq!(open(&d.0).in_use(NOW + 2.0 * HOUR), MAIN);
         assert_eq!(open(&d.0).in_use(NOW + 3.0 * HOUR + 1.0), "account-2");
         assert_eq!(p.moved_line(Why::Limit, NOW, "account-2"), "Claude reached its limit at 17:42 and carried on with your second account.");
+    }
+
+    /// Older lists say nothing of extra credit: it stays on, and nothing else of the list is lost by saving the switch.
+    #[test]
+    fn an_older_list_reads_as_extra_credit_on_and_keeps_everything() {
+        let d = tmp("credit-old");
+        let old = json!({ "accounts": [{ "id": "account-2", "email": "two@x", "org": "o", "ready": true }], "chosen": "account-2", "auto": false, "limits": { "default": { "until": NOW + HOUR, "at": NOW } } });
+        list(&d.0, old.clone());
+        let p = open(&d.0);
+        assert!(p.credit() && p.held_until(MAIN, None, NOW).is_none());
+        p.set_credit(false).unwrap();
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(d.0.join("data").join(FILE)).unwrap()).unwrap();
+        assert_eq!(saved.as_object_mut().unwrap().remove("extraCredit"), Some(json!(false)));
+        assert_eq!(saved, old);
+        assert!(!open(&d.0).credit());
+        // Without any list (one account, nothing ever saved) the switch is on, and is saved all the same.
+        let d = tmp("credit-new");
+        assert!(open(&d.0).credit());
+        std::fs::create_dir_all(d.0.join("data")).unwrap();
+        open(&d.0).set_credit(false).unwrap();
+        assert!(!open(&d.0).credit());
+        let read = Pool::peek(d.0.join("data"), Words::default()).unwrap();
+        assert!(!read.credit() && read.set_credit(true).is_err() && !open(&d.0).credit());
+    }
+
+    #[test]
+    fn without_extra_credit_a_full_account_takes_no_work_and_one_models_limit_holds_only_that_model() {
+        let d = tmp("credit-off");
+        let p = open(&d.0);
+        std::fs::create_dir_all(d.0.join("data")).unwrap();
+        p.ran_out(MAIN, Why::Limit, Some(NOW + HOUR), "", NOW);
+        assert_eq!(p.held_until(MAIN, None, NOW), None, "on: nothing is held");
+        p.set_credit(false).unwrap();
+        for m in [None, Some("opus"), Some("claude-sonnet-5-6")] {
+            assert_eq!(p.held_until(MAIN, m, NOW), Some(NOW + HOUR));
+        }
+        let later = NOW + 2.0 * HOUR;
+        assert_eq!(p.held_until(MAIN, None, later), None);
+        p.model_ran_out(MAIN, "claude-opus-5-6", Some(later + HOUR), later);
+        let p = open(&d.0);
+        assert_eq!((p.held_until(MAIN, Some("opus"), later), p.model_full_until(Some("opus"), later)), (Some(later + HOUR), Some(later + HOUR)));
+        assert!(p.one_model_full(later) && !p.one_model_full(later + HOUR));
+        for m in [None, Some("sonnet")] {
+            assert_eq!((p.held_until(MAIN, m, later), p.full_until(later)), (None, None));
+        }
+        // The usage numbers tell the same way: a full window of one model is only that model's.
+        let usage = |key: &str| std::fs::write(d.0.join("data/usage-last.json"), json!({ "last": { "fetchedAt": crate::time::iso(NOW), "windows": [{ "key": key, "percent": 100, "resetsAt": crate::time::iso(later + 9.0 * HOUR) }] } }).to_string()).unwrap();
+        usage("seven_day_sonnet");
+        assert_eq!((p.held_until(MAIN, Some("sonnet"), later), p.held_until(MAIN, Some("haiku"), later)), (Some(later + 9.0 * HOUR), None));
+        usage("seven_day");
+        assert_eq!(p.held_until(MAIN, Some("haiku"), later), Some(later + 9.0 * HOUR));
+    }
+
+    #[test]
+    fn work_on_a_full_model_moves_to_the_account_that_has_it() {
+        let d = tmp("credit-model");
+        let p = two(&d.0, true);
+        p.set_credit(false).unwrap();
+        p.model_ran_out(MAIN, "opus", Some(NOW + HOUR), NOW);
+        assert_eq!((p.in_use_for(Some("opus"), NOW).as_str(), p.in_use_for(Some("sonnet"), NOW).as_str()), ("account-2", MAIN));
+        assert!(!p.one_model_full(NOW), "the other account has it");
+        // A run already cut off on the other account doesn't go back there, whatever its own model is.
+        assert!(p.has_next(MAIN, Why::Limit, Some("sonnet"), &[], NOW) && !p.has_next(MAIN, Why::Limit, Some("sonnet"), &["account-2".into()], NOW));
+        // Work whose model nobody knows could be on Opus: it goes where Opus works, and waits where none does.
+        assert!(p.held_until(MAIN, Some(""), NOW).is_some() && p.held_until("account-2", Some(""), NOW).is_none() && p.held_until(MAIN, None, NOW).is_none());
+        p.model_ran_out("account-2", "opus", Some(NOW + 2.0 * HOUR), NOW);
+        assert_eq!((p.full_until_for(Some("opus"), NOW), p.full_until(NOW)), (Some(NOW + HOUR), None));
+        assert!(p.one_model_full(NOW));
     }
 
     #[test]
@@ -1305,7 +1540,7 @@ esac
         let d = tmp("auto-off");
         let p = two(&d.0, false);
         p.ran_out(MAIN, Why::Limit, Some(NOW + HOUR), "", NOW);
-        assert!(!p.has_next(MAIN, Why::Limit, NOW));
+        assert!(!p.has_next(MAIN, Why::Limit, None, &[], NOW));
         assert_eq!((p.in_use(NOW).as_str(), p.full_until(NOW)), (MAIN, Some(NOW + HOUR)));
         p.choose("account-2").unwrap();
         assert_eq!((p.in_use(NOW).as_str(), p.full_until(NOW)), ("account-2", None));
@@ -1330,7 +1565,7 @@ esac
         let p = two(&d.0, true);
         let state = p.dir("account-2").unwrap().join(".state");
         p.choose("account-2").unwrap();
-        let seat = p.seat().await;
+        let seat = p.seat(None).await;
         assert_eq!((seat.id.as_str(), seat.dir.as_deref()), ("account-2", p.dir("account-2").as_deref()));
         assert!(p.dir("account-2").unwrap().join("projects").is_symlink());
         // In use: it can't be removed.
@@ -1339,12 +1574,12 @@ esac
         // No clear answer: the run doesn't go there, and nothing is marked.
         p.state().added[0].checked_at = 0.0;
         std::fs::write(&state, "hm\n").unwrap();
-        assert!(p.seat_after(MAIN, Why::Limit).await.is_none() && p.several());
+        assert!(p.seat_after(MAIN, Why::Limit, None, &[]).await.is_none() && p.several());
         // The next clear answer decides.
         std::fs::write(&state, "out\n").unwrap();
         p.refresh(false).await;
-        assert!(p.seat_after(MAIN, Why::Limit).await.is_none() && !p.several());
-        assert!(p.seat().await.is_main());
+        assert!(p.seat_after(MAIN, Why::Limit, None, &[]).await.is_none() && !p.several());
+        assert!(p.seat(None).await.is_main());
         // Claude Code says it is signed in again: only a sign-in on the board counts.
         std::fs::write(&state, "in two@x\n").unwrap();
         assert_eq!(p.check("account-2").await, Some(true));
@@ -1459,10 +1694,10 @@ esac
         let now = crate::time::now_ms();
         p.ran_out(MAIN, Why::Limit, Some(now + HOUR), "", now);
         // The one after it takes over.
-        assert_eq!(p.seat_after(MAIN, Why::Limit).await.map(|s| s.id.clone()).as_deref(), Some("account-3"));
+        assert_eq!(p.seat_after(MAIN, Why::Limit, None, &[]).await.map(|s| s.id.clone()).as_deref(), Some("account-3"));
         p.ran_out("account-3", Why::Limit, Some(now + 2.0 * HOUR), "", now);
         // Nobody else: the unclear one doesn't count as free, or work would start again at once on the full one.
-        assert!(p.seat_after("account-3", Why::Limit).await.is_none());
+        assert!(p.seat_after("account-3", Why::Limit, None, &[]).await.is_none());
         assert_eq!((p.in_use(now).as_str(), p.full_until(now)), (MAIN, Some(now + HOUR)));
         assert_eq!(p.view()["accounts"][1]["signedIn"], json!(true), "unclear isn't signed out");
         // Claude Code answers again: it counts from then on.

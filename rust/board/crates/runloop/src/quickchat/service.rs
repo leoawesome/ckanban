@@ -1223,7 +1223,9 @@ impl QuickChats {
                 let limit = if out2.code != 0 && !handle2.stopped() { pv.limit(&out2.events, &out2.stderr) } else { None };
                 if let Some(hit) = limit {
                     let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
-                    let text = if started { limit_resume() } else { prompt_in.clone() };
+                    // Known to be full before it started: Claude never got the message, so it waits whole.
+                    let unread = crate::provider::claude::accounts::never_started(&out2.events);
+                    let text = if started && !unread { limit_resume() } else { prompt_in.clone() };
                     me.patch(&run2.slug, &run2.id, patch)?;
                     let block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
                     me.hold(&run2.slug, &run2.id, block, &text);

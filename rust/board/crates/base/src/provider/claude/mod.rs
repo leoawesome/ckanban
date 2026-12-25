@@ -262,7 +262,8 @@ impl Provider for ClaudeProvider {
     }
 
     fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
-        if let Some(pool) = accounts::for_run(&setup.env) {
+        // Also with one account: the run must hear of "Use extra credit" when it is turned off while it works.
+        if let Some(pool) = ckanban_core::claude_accounts::pool().cloned() {
             let (bin, open) = (self.bin.clone(), setup.prompt.is_some());
             return super::run::spawn_run(open, move |ctl| accounts::run(bin, setup, watch, pool, ctl));
         }
@@ -328,6 +329,9 @@ impl Provider for ClaudeProvider {
 
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {
         crate::runs::retry::limit_message(events, stderr).map(|message| {
+            if let Some(reset) = accounts::own_limit(events) {
+                return LimitHit { message, resets_at_ms: reset };
+            }
             // With several accounts the wait is until the first of them is free, not until this one is.
             let pool = ckanban_core::claude_accounts::pool().filter(|p| p.several());
             LimitHit { message, resets_at_ms: pool.and_then(|p| p.full_until(ckanban_core::time::now_ms())) }

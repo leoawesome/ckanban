@@ -320,3 +320,53 @@ test("a link straight to a teammate adds no Back step of its own; one opened fro
     globalThis.EventSource = source;
   }
 });
+
+test("a Claude teammate's Accounts row opens Defaults at the accounts, and Back returns to the teammate", async () => {
+  const { keptLayers } = await import("../../app/backEntry");
+  const original = globalThis.fetch, source = globalThis.EventSource;
+  globalThis.EventSource = class extends EventTarget { close() {} } as unknown as typeof EventSource;
+  const mates = [["amber", "claude", "Claude"], ["birch", "codex", "Codex"]].map(([name, ai, aiName]) => ({ name, label: name, does: "Checks", prompt: "Check it", isDefault: false, canWork: true, shared: true, runsOn: { ai, aiName } }));
+  const board = { slug: "sample", name: "Sample", path: "/tmp/sample" };
+  globalThis.fetch = (async (url: string) => Response.json(url.endsWith("teammates") ? { teammates: mates }
+    : url.includes("teamDefaults") ? { shared: {}, board, small: null }
+    : url.endsWith("/api/profiles") ? [board]
+    : url.includes("claude-signin/accounts") ? { auto: true, credit: true, canAdd: true, accounts: [{ id: "default", name: "Main account", main: true, email: "a@example.com", signedIn: true, chosen: true, inUse: true, fullUntil: null, usage: null }] }
+    : url.includes("providers") || url.includes("ai-tools") || url.includes("templates") || url.includes("presets") ? []
+    : { places: [], teammates: {}, templates: {} })) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const places: unknown[] = [];
+  const line = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".tp-ln")].find((b) => b.querySelector(".tp-ln-t")?.textContent === name);
+  const head = () => [...host.querySelectorAll<HTMLButtonElement>(".bset-fold-head")].find((b) => b.textContent?.startsWith("Accounts"));
+  const view = (n: number, name: string, cards?: boolean) => flushSync(() => root.render(<TeamPage slug="sample" boardName="Sample" request={{ action: "open", name, n, cards }} onPlace={(p) => places.push(p)} onStartHuddle={() => {}} onOpenMemory={() => {}} />));
+  const layers = () => keptLayers(history.state).length;
+  try {
+    view(1, "birch");
+    await settled(25);
+    expect(line("Memory")).toBeDefined();
+    expect(line("Accounts")).toBeUndefined();
+    const before = layers();
+    view(2, "amber", true);
+    await settled(25);
+    expect(layers()).toBe(before + 1);
+    expect([...host.querySelectorAll(".tp-ln-t")].map((e) => e.textContent).join()).toMatch(/Accounts,Memory/);
+    for (const how of ["button", "gesture"]) {
+      line("Accounts")!.click();
+      await settled(50);
+      expect(head()?.getAttribute("aria-expanded")).toBe("true");
+      expect(host.querySelector('[role="radio"]')?.textContent).toContain("Main account");
+      expect(places.at(-1)).toMatchObject({ action: "show", view: "defaults", board: false, accounts: "amber" });
+      expect(layers()).toBe(before + 2);
+      if (how === "button") host.querySelector<HTMLButtonElement>(".tp-back")!.click();
+      else history.back();
+      await settled(50);
+      expect(host.querySelector(".tp-title")?.textContent).toBe("@amber");
+      expect(layers()).toBe(before + 1);
+    }
+  } finally {
+    root.unmount();
+    host.remove();
+    globalThis.fetch = original;
+    globalThis.EventSource = source;
+  }
+});

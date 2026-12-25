@@ -7,11 +7,13 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-use ckanban_core::claude_accounts::Why;
+use ckanban_core::claude_accounts::{self, Why};
+use ckanban_core::time::now_ms;
 
-use super::install as claude;
+use super::runner::Credit;
+use super::{accounts, install as claude};
 use crate::runs::js;
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 
@@ -19,15 +21,26 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 pub const READ_TOOLS: [&str; 3] = ["Read", "Grep", "Glob"];
 /// Turns a reading call may take (each tool use is one).
 const READ_TURNS: u32 = 20;
+/// After TERM, how long a call stopped for extra credit gets before KILL.
+const KILL_AFTER: Duration = Duration::from_secs(5);
 
 /// `sideCallArgs`.
 pub fn side_call_args(i: &SideCallInput) -> Vec<String> {
+    args_as(i, false)
+}
+
+/// `events`: every event as it comes, instead of the answer alone: only those say that extra credit is in use.
+fn args_as(i: &SideCallInput, events: bool) -> Vec<String> {
     let tools: Vec<&str> = i.tools.iter().map(String::as_str).filter(|t| READ_TOOLS.contains(t)).collect();
     let mut a: Vec<String> = ["-p", "--output-format", "json", "--model", i.model.as_deref().unwrap_or("haiku"), "--no-session-persistence", "--tools"]
         .iter()
         .map(|s| s.to_string())
         .collect();
     a.push(tools.join(","));
+    if events {
+        a[2] = "stream-json".into();
+        a.push("--verbose".into());
+    }
     if let Some(s) = &i.json_schema {
         a.extend(["--json-schema".to_string(), js::stringify(s)]);
     }
@@ -63,16 +76,31 @@ pub struct SideCaller {
 }
 
 impl SideCaller {
-    /// The answer. With several Claude accounts, a call that hits a limit is asked again with the next one.
+    /// The answer. With several Claude accounts, a call that hits a limit is asked again with the next one. While "Use
+    /// extra credit" is off, a call that goes on with it is stopped as one that hit the limit, and none starts on an
+    /// account known to be full.
     pub async fn call(&self, i: SideCallInput) -> SideCallResult {
         let own_env = self.env.is_some();
-        let Some(pool) = super::accounts::for_run(&Default::default()).filter(|_| !own_env) else { return self.ask(&i, None).await };
-        let (mut seat, mut spent, mut left) = (pool.seat().await, 0.0, ckanban_core::claude_accounts::MAX_ACCOUNTS);
+        let pool = claude_accounts::pool().cloned().filter(|p| !own_env && p.on_plan(&Default::default()));
+        let Some(pool) = pool.filter(|p| p.several() || !p.credit()) else { return self.ask(&i, None, false).await.0 };
+        let several = pool.several();
+        let model = i.model.clone().unwrap_or_else(|| "haiku".into());
+        let mut seat = if several { pool.seat(Some(&model)).await } else { pool.main_seat() };
+        let (mut spent, mut left) = (0.0, claude_accounts::MAX_ACCOUNTS);
         loop {
-            let r = self.ask(&i, seat.dir.as_deref()).await;
-            let (error, cost) = match r {
-                SideCallResult::Ok { text, cost_usd, model, by } => return SideCallResult::Ok { text, cost_usd: cost_usd + spent, model, by },
-                SideCallResult::Err { error, cost_usd } => (error, cost_usd),
+            let (p, id, m) = (pool.clone(), seat.id.clone(), model.clone());
+            let held = tokio::task::spawn_blocking(move || p.held_until(&id, Some(&m), now_ms())).await.ok().flatten();
+            if let Some(until) = held {
+                return SideCallResult::Err { error: accounts::limit_words(&pool, "usage", Some(until), now_ms()), cost_usd: Some(spent).filter(|s| *s > 0.0) };
+            }
+            let (r, credit) = self.ask(&i, seat.dir.as_deref(), !pool.credit()).await;
+            if let Some(c) = &credit {
+                accounts::keep_credit(&pool, &seat.id, c, Some(&model), now_ms()).await;
+            }
+            let (error, cost) = match (r, &credit) {
+                (SideCallResult::Ok { text, cost_usd, model, by }, _) => return SideCallResult::Ok { text, cost_usd: cost_usd + spent, model, by },
+                (SideCallResult::Err { cost_usd, .. }, Some(c)) => (accounts::limit_words(&pool, &c.name, c.reset, now_ms()), cost_usd),
+                (SideCallResult::Err { error, cost_usd }, None) => (error, cost_usd),
             };
             spent += cost.unwrap_or(0.0);
             left -= 1;
@@ -81,11 +109,15 @@ impl SideCaller {
             } else {
                 super::hints::login_words(&error).then_some(Why::SignedOut)
             };
-            if let Some(why) = why {
-                let (p, id, e) = (pool.clone(), seat.id.clone(), error.clone());
-                let _ = tokio::task::spawn_blocking(move || p.ran_out(&id, why, None, &e, ckanban_core::time::now_ms())).await;
-                if left > 0
-                    && let Some(next) = pool.seat_after(&seat.id, why).await
+            // With one account the marks count only while extra credit is off.
+            if let Some(why) = why.filter(|_| several || !pool.credit()) {
+                if credit.is_none() {
+                    let (p, id, e) = (pool.clone(), seat.id.clone(), error.clone());
+                    let _ = tokio::task::spawn_blocking(move || accounts::note_limit(&p, &id, why, None, &e, now_ms())).await;
+                }
+                if several
+                    && left > 0
+                    && let Some(next) = pool.seat_after(&seat.id, why, Some(&model), &[]).await
                 {
                     seat = next;
                     continue;
@@ -95,7 +127,8 @@ impl SideCaller {
         }
     }
 
-    async fn ask(&self, i: &SideCallInput, account: Option<&std::path::Path>) -> SideCallResult {
+    /// One call, and what it said of extra credit. `no_credit`: it is stopped once it says it uses that.
+    async fn ask(&self, i: &SideCallInput, account: Option<&std::path::Path>, no_credit: bool) -> (SideCallResult, Option<Credit>) {
         let cwd = i.cwd.clone().or_else(|| self.cwd.clone()).unwrap_or_else(|| ckanban_core::DataDir::from_env().root.join("side-calls"));
         let _ = tokio::fs::create_dir_all(&cwd).await;
         let bin = self.bin.clone().or_else(|| std::env::var("CKANBAN_CLAUDE_BIN").ok()).unwrap_or_else(|| "claude".into());
@@ -103,14 +136,14 @@ impl SideCaller {
             std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect()
         });
         let mut cmd = tokio::process::Command::new(&bin);
-        cmd.args(side_call_args(i)).current_dir(&cwd).env_clear().envs(helper_env(env));
+        cmd.args(args_as(i, no_credit)).current_dir(&cwd).env_clear().envs(helper_env(env));
         if let Some(dir) = account {
             cmd.env("CLAUDE_CONFIG_DIR", dir);
         }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let starting = crate::provider::tools::ready(crate::provider::CLAUDE).await;
         let Ok(mut child) = cmd.spawn() else {
-            return SideCallResult::Err { error: "Claude Code isn't installed or isn't on PATH".into(), cost_usd: None };
+            return (SideCallResult::Err { error: "Claude Code isn't installed or isn't on PATH".into(), cost_usd: None }, None);
         };
         drop(starting);
         let model = i.model.clone().unwrap_or_else(|| "haiku".into());
@@ -122,14 +155,38 @@ impl SideCaller {
             }
             drop(stdin);
         });
-        let mut out = child.stdout.take();
+        let out = child.stdout.take();
         let mut err = child.stderr.take();
-        let read_out = async move {
+        let pid = child.id();
+        let over = tokio::sync::Notify::new();
+        let read_out = async {
             let mut b = Vec::new();
-            if let Some(o) = out.as_mut() {
+            let Some(mut o) = out else { return (b, None) };
+            if !no_credit {
                 let _ = o.read_to_end(&mut b).await;
+                return (b, None);
             }
-            b
+            // Only the result line is the answer (and words that aren't events, such as a start that failed).
+            let (mut credit, mut answered) = (None, false);
+            let mut lines = BufReader::new(o);
+            let mut line = Vec::new();
+            while lines.read_until(b'\n', &mut line).await.is_ok_and(|n| n > 0) {
+                let ev = js::parse(&String::from_utf8_lossy(&line)).filter(Value::is_object);
+                if let Some(now) = ev.as_ref().and_then(super::runner::credit_of) {
+                    credit = now;
+                    if credit.is_some() && !answered {
+                        over.notify_one();
+                        return (Vec::new(), credit);
+                    }
+                }
+                let result = ev.as_ref().is_some_and(|e| e.get("type").and_then(Value::as_str) == Some("result"));
+                answered |= result;
+                if result || ev.is_none() {
+                    b.append(&mut line);
+                }
+                line.clear();
+            }
+            (b, credit)
         };
         let read_err = async move {
             let mut b = Vec::new();
@@ -138,7 +195,6 @@ impl SideCaller {
             }
             b
         };
-        let pid = child.id();
         let timeout = Duration::from_millis(i.timeout_ms.unwrap_or(90_000));
         let waited = async {
             tokio::select! {
@@ -150,12 +206,22 @@ impl SideCaller {
                     }
                     child.wait().await.ok()
                 }
+                _ = over.notified() => {
+                    if let Some(p) = pid {
+                        unsafe { libc::kill(p as i32, libc::SIGTERM) };
+                    }
+                    if let Ok(s) = tokio::time::timeout(KILL_AFTER, child.wait()).await {
+                        return s.ok();
+                    }
+                    let _ = child.start_kill();
+                    child.wait().await.ok()
+                }
             }
         };
-        let (status, out, err) = tokio::join!(waited, read_out, read_err);
+        let (status, (out, credit), err) = tokio::join!(waited, read_out, read_err);
         let _ = writer.await;
         let code = status.map(super::runner::exit_code).unwrap_or(-1);
-        parse_side_result(&String::from_utf8_lossy(&out), code, &String::from_utf8_lossy(&err), &model)
+        (parse_side_result(&String::from_utf8_lossy(&out), code, &String::from_utf8_lossy(&err), &model), credit)
     }
 }
 

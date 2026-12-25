@@ -6155,6 +6155,7 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
 .bset-grp-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 28px; padding: 0 var(--sp-2) var(--sp-2h); }
 .bset-grp-head h4 { margin: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .bset-grp-box, .bset-ai-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+.bset-ai-card { scroll-margin-top: var(--sp-3); }
 .bset-ai-card + .bset-ai-card { margin-top: var(--sp-4); }
 .bset-grp-foot { padding: var(--sp-2h) var(--sp-2) 0; font-size: var(--fs-xs); color: var(--muted); }
 .bset-grp.off .bset-grp-box { opacity: 0.55; }
@@ -9379,6 +9380,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bset-heading { margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-lg); }
 .bset-scope { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-4) var(--sp-5); gap: var(--sp-3); }
 .bset-scope > * { min-width: 0; }
+/* Defaults opened from a teammate: Back to it, over the page's own column. */
+.bset-back { flex: none; padding: var(--sp-3) var(--sp-5) 0; }
+.bset-back > .tp-back { margin-bottom: 0; }
 /* Silver navigation. Keep overlays in viewport coordinates. */
 .silver-page { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
 /* 40px buttons (44px on phones) plus the padding above and below make exactly --shell-height (--shell-phone). */
@@ -9492,7 +9496,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    faces the free room beside the column doesn't already clear. */
 @media (min-width: 721px) {
   :is(.team-page, .connections-page) { --defaults-w: calc(800px + 2 * var(--sp-5)); }
-  :is(.team-page, .connections-page) :is(.bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
+  :is(.team-page, .connections-page) :is(.bset-back, .bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
   :is(.team-page, .connections-page) .bset-foot { padding-inline: var(--sp-5); }
   .app:has(.dock):has(.ai-fab) :is(.team-page, .connections-page) .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
 }

@@ -1036,9 +1036,10 @@ keeps visibility. A save preserves choices for absent IDs. Hiding a floating cha
 | POST | `/api/claude-signin/start` | `{account?}`: an added account's id, or `new` for one more; none: Claude Code's own sign-in | 200 `{status, login}` with `login.url` once Claude printed its link (waits up to 20 s) | 403 not the user, 404 unknown account, 409 no more accounts fit or its folder can't be used |
 | POST | `/api/claude-signin/paste` | `{id, code}` (`CODE#STATE`) | 200 `{status, login}` after Claude's verdict (up to 45 s) | 400 no id, empty or no `#`; 403 not the user; 409 sign-in `id` replaced or not waiting for a code |
 | POST | `/api/claude-signin/cancel` | `{id}` | 200 `{status, login}` (`id` stopped if it is the current one; a newer one is left alone) | 400 no id, 403 not the user |
-| GET | `/api/claude-signin/accounts` | query `check=1`: also ask each account's sign-in and usage again in the background (the news comes as `claude-accounts.updated`) | 200 `{accounts, auto, canAdd}`, see "Claude's accounts" below | |
+| GET | `/api/claude-signin/accounts` | query `check=1`: also ask each account's sign-in and usage again in the background (the news comes as `claude-accounts.updated`) | 200 `{accounts, auto, credit, canAdd}`, see "Claude's accounts" below | |
 | POST | `/api/claude-signin/accounts/choose` | `{id}`: new runs use it | 200 the new list | 403 not the user, 404 unknown, 409 signed out |
 | POST | `/api/claude-signin/accounts/auto` | `{on: boolean}`: "Switch by itself" | 200 the new list | 400, 403 |
+| POST | `/api/claude-signin/accounts/credit` | `{on: boolean}`: "Use extra credit", for all boards and accounts. Off: work stops at a plan limit instead of going on with paid credit | 200 the new list | 400, 403 |
 | POST | `/api/claude-signin/accounts/remove` | `{id}` | 200 the new list | 400 the main account, 403, 404, 409 Claude works with it now. A sign-in still open for it is stopped first |
 | GET | `/api/snippets` | query `profile?` | 200 `Snippet[]` (global plus that board's); the first call on a data folder adds the starter snippets (`continue`, `run-the-tests`, `land-it`, `what-is-left`, global) unless one of that name exists, then writes `snippet-starters.json` so deleted starters never come back | |
 | POST | `/api/snippets` | snippet fields (`name`, `text`, `scope`, optional `button` boolean: the old "Show as button" flag, still stored when sent; the page no longer sets or uses it) | 201 `Snippet` | `SnippetError`, 500 `snippets.json` can't be read and couldn't be copied beside itself (nothing changed) |
@@ -1140,6 +1141,11 @@ Account connectors (names starting with `claude.ai `) are read-only. Named MCP m
     `boardNotes`, a quick chat's `accountSwaps`, a system line in a meeting). A ticket that isn't to continue by itself
     stays at its limit. With no account left, or `auto` off, the work waits as with one account, until the earliest reset.
     Runs under way stay on the account they started with when the user chooses another.
+  - `credit` is "Use extra credit" (on when nothing was saved). Off, also with one account: a run is stopped as soon as
+    Claude Code reports `rate_limit_info.isUsingOverage`, and that counts as a reached limit until the event's reset: another
+    account goes on or the work rests, with the same limit message. Nothing starts on an account known to be full, and a
+    limit of one model holds back only work on that model. Work held before it reached Claude (`wholeStart` on the ticket) starts whole after the reset.
+    The event comes once credit is already in use, so the reply at the limit may cost a little.
   - `/api/usage`, `/api/plan` and `/api/providers` give the account in use.
   - Known limits: a tool server's own online sign-in (OAuth) is kept per account by Claude Code; the artifact helper and
     claude.ai routines always use the main account.

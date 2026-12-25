@@ -8,7 +8,7 @@ import { KeysBox } from "../connections/KeysBox";
 import { api, subscribe, type TeamAi, type SessionEntry } from "../../lib/api";
 import { AI_NAMES } from "../../lib/models";
 import { RunsOnPicker, type RunsOn } from "./RunsOnSheet";
-import { Line, MemoryLine, Section } from "./TeammatePage";
+import { Line, AccountsLine, MemoryLine, Section } from "./TeammatePage";
 import {
   BotNavigation,
   post,
@@ -412,10 +412,11 @@ function Chat({ slug, id, home, onClose, reload }: Target & { home: Home; onClos
  * Routines, and Access and activity. `now` and `children` are the page's own parts between them; they show while the
  * profile loads, and when it can't be read.
  */
-export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, children }: Target & {
+export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, head, now, children }: Target & {
   ais: TeamAi[] | null;
   refreshTeam: () => void;
   onMemory: () => void;
+  onAccounts: () => void;
   head: (chat: ReactNode) => ReactNode;
   now: ReactNode;
   children: ReactNode;
@@ -476,6 +477,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, ch
               sub={[AI_NAMES[home.profile.agent.provider], home.profile.agent.model, home.profile.agent.effort].filter(Boolean).join(" · ")}
               onClick={open("agent")}
             />
+            {home.profile.agent.provider === "claude" && <AccountsLine onClick={onAccounts} />}
             <div className="bot-own">
               <b>Instructions only @{home.profile.name} gets</b>
               <p className="tp-muted tp-clamp6">{[home.snapshot.soul.text, home.snapshot.boardSoul.text].map((t) => t.trim()).filter(Boolean).join("\n\n") || "None yet."}</p>

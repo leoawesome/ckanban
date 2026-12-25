@@ -52,11 +52,29 @@ const args = process.argv.slice(2);
 const configDir = process.env.CLAUDE_CONFIG_DIR ?? "";
 const added = configDir.includes("/claude-accounts/");
 // With `.fake-side-free` beside it only runs hit that limit, never a small job.
+// `.fake-credit` ("<epoch seconds> [rateLimitType]") puts the account past its limit with extra credit on: until then every
+// run and side call says so in the real event (creditEvent) and works on for FAKE_CREDIT_MS (default 2500) unless stopped.
 const accountLimit = (() => {
   if (!configDir || !existsSync(`${configDir}/.fake-limit`)) return null;
   const until = Number(require("node:fs").readFileSync(`${configDir}/.fake-limit`, "utf8"));
   return until * 1000 > Date.now() ? until : null;
 })();
+const accountCredit = (() => {
+  if (!configDir || !existsSync(`${configDir}/.fake-credit`)) return null;
+  const [until, type = "five_hour"] = require("node:fs").readFileSync(`${configDir}/.fake-credit`, "utf8").split(" ");
+  return Number(until) * 1000 > Date.now() ? { until: Number(until), type } : null;
+})();
+// The event of a real run on 2026-12-04 (ticket t_20261112_h6um, run 93), with this account's reset and window.
+function creditEvent(session: string) {
+  const { until: resetsAt, type } = accountCredit!;
+  const wide = type === "five_hour";
+  return { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt, rateLimitType: type, overageStatus: "allowed", overageResetsAt: resetsAt + 2_386_800, isUsingOverage: true, overageInUse: true, unifiedWindows: {
+    five_hour: wide ? { utilization: 1, resetsAt, status: "rejected", surpassedThreshold: 1 } : { utilization: 0.4, resetsAt: resetsAt - 60, status: "allowed" },
+    seven_day: { utilization: 0.28, resetsAt: resetsAt + 194_400, status: "allowed" }, ...(wide ? {} : { [type]: { utilization: 1, resetsAt, status: "rejected" } }),
+  } }, uuid: "9532e310-389f-436b-a725-90ca174e8de1", session_id: session };
+}
+// `.fake-model` ("claude-opus-5-6"): the model a run says it got.
+const defaultModel = configDir && existsSync(`${configDir}/.fake-model`) ? { model: require("node:fs").readFileSync(`${configDir}/.fake-model`, "utf8") } : {};
 const accountOut = !!configDir && existsSync(`${configDir}/.fake-signed-out`);
 if (args[0] === "auth") {
   const { readFileSync, writeFileSync } = await import("node:fs");
@@ -115,7 +133,9 @@ function recordedEnv(): Record<string, string | null> | undefined {
   for (const k of Object.keys(process.env).sort()) if (prefixes.some((p) => k.startsWith(p))) out[k] = process.env[k]!;
   return out;
 }
-if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && args[args.indexOf("--output-format") + 1] === "json") {
+// A small job streams its events while "Use extra credit" is off; it never reads messages from stdin.
+const sideStream = !args.includes("--input-format") && args.includes("--no-session-persistence") && args[args.indexOf("--output-format") + 1] === "stream-json";
+if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && (sideStream || args[args.indexOf("--output-format") + 1] === "json")) {
   // FAKE_ARGS_SIDE=1: side calls are recorded in FAKE_ARGS_FILE too (with their stdin as the prompt).
   if (process.env.FAKE_ARGS_FILE && process.env.FAKE_ARGS_SIDE) {
     const env = recordedEnv();
@@ -124,6 +144,11 @@ if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && args[args.
   if (accountLimit && !existsSync(`${configDir}/.fake-side-free`)) {
     process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: `You've hit your session limit · resets |${accountLimit}`, total_cost_usd: 0, session_id: "side" }) + "\n");
     process.exit(1);
+  }
+  if (sideStream) process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "side", model: "claude-haiku-5-5" }) + "\n");
+  if (accountCredit && !existsSync(`${configDir}/.fake-side-free`)) {
+    if (sideStream) process.stdout.write(JSON.stringify(creditEvent("side")) + "\n");
+    await Bun.sleep(Number(process.env.FAKE_CREDIT_MS ?? 2500));
   }
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: process.env.FAKE_SIDE_TEXT ?? "In plain words: it is done.", total_cost_usd: 0.002, session_id: "side" }) + "\n");
   process.exit(0);
@@ -306,7 +331,7 @@ if (args.includes("--resume") && (mode === "nosession" || (process.env.CLAUDE_CO
 }
 
 if (process.env.FAKE_START_MS) await Bun.sleep(Number(process.env.FAKE_START_MS));
-emit({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), ...initSkills });
+emit({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), ...initSkills, ...defaultModel });
 // Like the real CLI, save the transcript where --resume looks for it (only under a test's own CLAUDE_CONFIG_DIR).
 let firstUuid: string | undefined;
 if (process.env.CLAUDE_CONFIG_DIR && sessionId !== "none" && !process.env.FAKE_NO_SAVE) {
@@ -324,6 +349,13 @@ if (process.env.CLAUDE_CONFIG_DIR && sessionId !== "none" && !process.env.FAKE_N
   appendFileSync(`${dir}/${sessionId}.jsonl`, JSON.stringify({ type: "user", ...ids, sessionId, cwd: process.cwd(), message: { role: "user", content: first ?? "" } }) + "\n");
 }
 if (first !== null) take(first, firstUuid);
+
+// Past the limit on extra credit: the reply goes on (a step of work after the event) unless the board stops it.
+if (accountCredit) {
+  emit(creditEvent(sessionId));
+  await Bun.sleep(Number(process.env.FAKE_CREDIT_MS ?? 2500));
+  emit({ type: "assistant", message: { content: [{ type: "text", text: "Working on extra credit." }] } });
+}
 
 // The step's work (FAKE_SCRIPT_DIR): files, shell commands, outputs, board calls, then an optional wait.
 if (step) {

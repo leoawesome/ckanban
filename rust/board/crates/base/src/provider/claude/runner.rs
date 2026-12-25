@@ -22,6 +22,7 @@ use tokio::time::Instant;
 use super::install as claude;
 use crate::provider::run::{Cmd, Ctl, ControlReply};
 use crate::runs::{connectors, js};
+use ckanban_core::claude_accounts;
 pub use ckanban_core::claude_accounts::Why;
 pub use crate::provider::run::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWaiting, RunHandle, RunOutput};
 
@@ -219,6 +220,8 @@ pub struct RunOptions {
     pub on_stall: Option<OnStall>,
     /// Set for a run that may move to another Claude account (`accounts.rs`).
     pub hop: Option<Hop>,
+    /// Paid extra credit may not be used now ("Use extra credit" is off): the run stops once it says it uses it.
+    pub no_credit: Option<Box<dyn Fn() -> bool + Send>>,
 }
 
 /// How a run that may go on with another account is run (`accounts.rs`): its last words about a limit or a lost sign-in
@@ -242,6 +245,8 @@ pub struct Cut {
     pub held: Vec<Value>,
     /// Messages written to Claude that it never picked up.
     pub unread: Vec<String>,
+    /// Stopped by the board because it went on with extra credit; Claude Code itself said nothing of a limit.
+    pub credit: Option<Credit>,
 }
 
 /// One process of a run: how it ended, its options back for the next one, and why it was cut off.
@@ -251,6 +256,8 @@ pub struct Leg {
     pub cut: Option<Cut>,
     /// What this process said it cost, all of its turns.
     pub cost: f64,
+    /// It went on with extra credit, as its last word on the limit said.
+    pub credit: Option<Credit>,
 }
 
 impl RunOptions {
@@ -271,6 +278,7 @@ impl RunOptions {
             stall_ms: 0,
             on_stall: None,
             hop: None,
+            no_credit: None,
         }
     }
 }
@@ -326,6 +334,8 @@ struct Run {
     exited: bool,
     /// The account can't go on (`Hop`): kept back until the process has ended, or Claude works after all.
     cut: Option<Cut>,
+    /// The run's last word on the plan's limit said it goes on with extra credit.
+    on_credit: Option<Credit>,
     /// Input was closed to go on with another account: messages sent meanwhile wait for the next process.
     hopping: bool,
     /// The texts behind `unread` (only kept for a run that may move).
@@ -352,6 +362,53 @@ pub(super) fn cut_by(ev: &Value) -> Option<(Why, String)> {
 /// The reset in the limit message's own data (epoch seconds there), in ms.
 pub(super) fn reset_of(ev: &Value) -> Option<f64> {
     ["/api_error_params/rate_limit_info/resetsAt", "/rate_limit_info/resetsAt"].iter().find_map(|p| ev.pointer(p)).and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).map(|s| s * 1000.0)
+}
+
+/// A run that goes on past the plan's limit with paid extra credit, as Claude Code's `rate_limit_event` says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Credit {
+    /// When the limit is over (epoch ms), if the event says.
+    pub reset: Option<f64>,
+    /// The limit covers only this model ("opus", or "" when the event doesn't name it); None: the whole account.
+    pub model: Option<String>,
+    /// The limit as Claude Code calls it: "session", "weekly", "Opus".
+    pub name: String,
+}
+
+/// What a `rate_limit_event` says of extra credit: Some(None): not in use. None: another event.
+pub fn credit_of(ev: &Value) -> Option<Option<Credit>> {
+    if ev.get("type").and_then(Value::as_str) != Some("rate_limit_event") {
+        return None;
+    }
+    let info = ev.get("rate_limit_info")?;
+    if info.get("isUsingOverage").and_then(Value::as_bool) != Some(true) {
+        return Some(None);
+    }
+    let kind = info.get("rateLimitType").and_then(Value::as_str).unwrap_or("");
+    let secs = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).map(|s| s * 1000.0);
+    let windows = info.get("unifiedWindows").and_then(Value::as_object);
+    // The full windows that stop this run: those of every model, and the one the event names.
+    let full: Vec<(&str, Option<f64>)> = windows
+        .into_iter()
+        .flatten()
+        .filter(|(k, w)| (claude_accounts::whole_account(k) || k.as_str() == kind) && w.get("status").and_then(Value::as_str) == Some("rejected"))
+        .map(|(k, w)| (k.as_str(), secs(w.get("resetsAt"))))
+        .collect();
+    // "overage" is the credit's own limit: its reset is the credit's (the month's end), never the plan's.
+    let named = secs(info.get("resetsAt")).filter(|_| kind != "overage");
+    let reset = full.iter().filter_map(|(_, r)| *r).chain(named).reduce(f64::max);
+    let whole = |k: &str| claude_accounts::whole_account(k);
+    // The credit's own limit, or none, named and no full window told: the plan is used up, nobody says which part of it.
+    let account = whole(kind) || full.iter().any(|(k, _)| whole(k)) || matches!(kind, "" | "overage");
+    let week = kind == "seven_day" || full.iter().any(|(k, _)| *k == "seven_day");
+    let family = claude_accounts::model_in(kind);
+    let name = match family {
+        _ if week => "weekly".to_string(),
+        _ if whole(kind) || full.iter().any(|(k, _)| whole(k)) => "session".to_string(),
+        Some(f) => format!("{}{}", f[..1].to_uppercase(), &f[1..]),
+        None => "usage".to_string(),
+    };
+    Some(Some(Credit { reset, model: (!account).then(|| family.unwrap_or("").to_string()), name }))
 }
 
 impl Run {
@@ -472,13 +529,34 @@ impl Run {
         (self.opts.on_event)(ev);
     }
 
+    /// The run goes on with extra credit and that is off: its process ends now, as for a reached limit. A run that is
+    /// done already only ends.
+    fn stop_credit(&mut self) {
+        let Some(credit) = self.on_credit.clone().filter(|_| self.opts.no_credit.as_ref().is_some_and(|off| off())) else { return };
+        if self.exited || self.kill_at.is_some() || self.cut.as_ref().is_some_and(|c| c.credit.is_some()) {
+            return;
+        }
+        if self.quiet() {
+            return self.close_input(true);
+        }
+        // What a limit kept back before is replaced by this one.
+        self.cut = Some(Cut { why: Why::Limit, reset: credit.reset, message: String::new(), held: Vec::new(), unread: Vec::new(), credit: Some(credit) });
+        self.close_to_hop();
+        kill_group(self.ctl.pid.load(Ordering::SeqCst), libc::SIGTERM);
+        self.kill_at = Some(Instant::now() + KILL_AFTER);
+    }
+
     /// Keeps the event back when it says the account can't go on and another one could; true when it did.
     fn keep_back(&mut self, ev: &Value, ty: &str) -> bool {
+        // Stopped for extra credit: how this process says it ended is not how the run ends.
+        if self.cut.as_ref().is_some_and(|c| c.credit.is_some()) {
+            return ty == "result" || crate::runs::retry::is_api_error(ev);
+        }
         let Some(hop) = &self.opts.hop else { return false };
         if let Some((why, message)) = cut_by(ev)
             && (self.cut.is_some() || (hop.can)(why))
         {
-            let cut = self.cut.get_or_insert_with(|| Cut { why, reset: None, message: message.clone(), held: Vec::new(), unread: Vec::new() });
+            let cut = self.cut.get_or_insert_with(|| Cut { why, reset: None, message: message.clone(), held: Vec::new(), unread: Vec::new(), credit: None });
             (cut.why, cut.message) = (why, message);
             cut.reset = reset_of(ev).or(cut.reset);
             cut.held.push(ev.clone());
@@ -630,6 +708,13 @@ impl Run {
                 ev["total_cost_usd"] = ckanban_core::jsnum::num(total + before);
             }
         }
+        if let Some(now) = credit_of(&ev) {
+            self.on_credit = now;
+        }
+        // Also when the switch was turned off after the event: seen at the run's next line. A finished turn counts first.
+        if ty != "result" {
+            self.stop_credit();
+        }
         let mut quiet = self.keep_back(&ev, &ty);
         if !quiet && ty != "stream_event" {
             self.events.push(ev.clone());
@@ -672,6 +757,9 @@ impl Run {
                 // them. Without a result line Claude may still be waiting on real work, so it keeps waiting.
                 self.sweep = Some(Instant::now() + Duration::from_millis(self.opts.result_grace_ms.unwrap_or(RESULT_TASK_GRACE_MS)));
             }
+        }
+        if ty == "result" {
+            self.stop_credit();
         }
         self.report();
         if !quiet {
@@ -773,7 +861,7 @@ async fn run(opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
 /// One process of a run. `temp`: the ticket's temp folder, made by the run's first process and kept for the next ones
 /// (the caller removes it).
 pub async fn leg(mut opts: RunOptions, ctl: &Arc<Ctl>, temp: &mut Option<crate::runs::run_temp::RunTemp>) -> Leg {
-    let failed = |opts: RunOptions, stderr: String| Leg { out: RunOutput { code: -1, stderr, events: Vec::new() }, opts, cut: None, cost: 0.0 };
+    let failed = |opts: RunOptions, stderr: String| Leg { out: RunOutput { code: -1, stderr, events: Vec::new() }, opts, cut: None, cost: 0.0, credit: None };
     let Some(starting) = crate::provider::tools::ready_unless(crate::provider::CLAUDE, &ctl.stopped).await else {
         return failed(opts, "stopped before it started".into());
     };
@@ -853,6 +941,7 @@ pub async fn leg(mut opts: RunOptions, ctl: &Arc<Ctl>, temp: &mut Option<crate::
         kill_at: None,
         exited: false,
         cut: None,
+        on_credit: None,
         hopping: false,
         sent: Default::default(),
         cost: 0.0,
@@ -930,12 +1019,44 @@ pub async fn leg(mut opts: RunOptions, ctl: &Arc<Ctl>, temp: &mut Option<crate::
     }
     // A monitor told to end when idle stays told in the next process.
     r.opts.idle_ms = r.keep_ms;
-    Leg { out, cut, cost: r.cost, opts: r.opts }
+    Leg { out, cut, cost: r.cost, credit: r.on_credit, opts: r.opts }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The event of rocketbots t_20261112_h6um, run 93, 2026-12-04.
+    #[test]
+    fn reads_extra_credit_from_the_event() {
+        let ev = json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "rejected", "resetsAt": 1796374800, "rateLimitType": "five_hour", "overageStatus": "allowed", "overageResetsAt": 1798761600, "isUsingOverage": true, "overageInUse": true, "unifiedWindows": {
+            "five_hour": { "utilization": 1, "resetsAt": 1796374800, "status": "rejected", "surpassedThreshold": 1 }, "seven_day": { "utilization": 0.28, "resetsAt": 1796569200, "status": "allowed" } } } });
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut e = ev.clone();
+            change(&mut e["rate_limit_info"]);
+            credit_of(&e).expect("a limit event")
+        };
+        let session = Credit { reset: Some(1796374800000.0), model: None, name: "session".into() };
+        assert_eq!(with(&|_| {}), Some(session.clone()));
+        assert_eq!(with(&|i| i["isUsingOverage"] = json!(false)), None);
+        assert_eq!(credit_of(&json!({ "type": "assistant" })), None);
+        // The credit's own limit named: the plan's reset, not the credit's at the month's end.
+        assert_eq!(with(&|i| (i["rateLimitType"], i["resetsAt"]) = (json!("overage"), json!(1798761600))), Some(session.clone()));
+        // Both full: free only when the later one is over.
+        assert_eq!(with(&|i| i["unifiedWindows"]["seven_day"]["status"] = json!("rejected")), Some(Credit { reset: Some(1796569200000.0), name: "weekly".into(), ..session.clone() }));
+        // Nothing says which part of the plan is used up: all of it, with no reset taken from the credit's own.
+        let bare = with(&|i| {
+            (i["rateLimitType"], i["resetsAt"]) = (json!("overage"), json!(1798761600));
+            i.as_object_mut().unwrap().remove("unifiedWindows");
+        });
+        assert_eq!(bare, Some(Credit { reset: None, model: None, name: "usage".into() }));
+        // One model's week.
+        let opus = with(&|i| {
+            (i["rateLimitType"], i["resetsAt"]) = (json!("seven_day_opus"), json!(1796569200));
+            i["unifiedWindows"]["five_hour"]["status"] = json!("allowed");
+        });
+        assert_eq!(opus, Some(Credit { reset: Some(1796569200000.0), model: Some("opus".into()), name: "Opus".into() }));
+    }
 
     #[test]
     fn args_and_answers() {

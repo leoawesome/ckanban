@@ -345,7 +345,7 @@ impl RunLoop {
             let out2 = out.clone();
             let handle2 = handle.clone();
             let next = tokio::task::spawn_blocking(move || {
-                me.finish(&r, &session, prep, &out2, &handle2, live, spend, &started_at, healed)
+                me.finish(&r, &session, prep, &out2, &handle2, live, spend, &started_at, healed, resume_text.as_deref())
             })
             .await;
             match next {
@@ -1300,7 +1300,7 @@ impl RunLoop {
 
     /// After the process ended (blocking): what the card shows; Next says whether the board goes on.
     #[allow(clippy::too_many_arguments)]
-    fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, started_at: &str, healed: bool) -> Next {
+    fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, started_at: &str, healed: bool, resumed: Option<&str>) -> Next {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
         run.st.lock().spend = None;
         let draft = {
@@ -1366,9 +1366,17 @@ impl RunLoop {
         if prep.one_session_start && !started {
             base.insert("oneSessionStart".into(), Value::Bool(true));
         }
-        if !refine && !quiet {
+        // Held before it reached Claude (its account was known to be full): nothing it was given was read, so it isn't
+        // counted as a run, and what comes after the limit gives all of it again.
+        // Not a later step of a run (a retry, a done check's words): what came before it was read.
+        let held = crate::provider::claude::accounts::never_started(&out.events);
+        let unread = held && !(resumed.is_some() && session.existed);
+        if !refine && !quiet && !unread {
             base.insert("lastRunAt".into(), Value::String(started_at.to_string()));
             base.insert("runCount".into(), ckanban_core::jsnum::num(prep.run_no));
+        }
+        if chat.is_none() && (unread || prep.ticket.is(super::resting::WHOLE)) {
+            base.insert(super::resting::WHOLE.into(), if unread { Value::Bool(true) } else { Value::Null });
         }
         let last = pending.map(Value::String).unwrap_or_else(|| self.get(slug, id).and_then(|t| t.get("lastActivity").cloned()).unwrap_or(Value::Null));
         base.insert("lastActivity".into(), last);
@@ -1393,9 +1401,18 @@ impl RunLoop {
         }
         // The account hit its usage limit: not a failure of the work. Quiet turns too (a reply to another ticket, a
         // main ticket's status nudge): ending one "failed" marked a main ticket's plan stuck on a limit.
-        let limited = if result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        // One the board itself stopped for the limit is at it whatever an earlier answer in the same run said.
+        let own = crate::provider::claude::accounts::own_limit(&out.events).is_some();
+        let limited = if result.is_some() && !own { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
             run.st.lock().limit_hit = true;
+            if let Some(c) = chat.as_ref().filter(|_| unread) {
+                self.keep_unread(run, c);
+            }
+            // What the later step was told, such as the failed check: "continue" alone wouldn't say it.
+            if let Some(text) = resumed.filter(|t| held && !unread && *t != crate::runs::retry::RETRY_TEXT && *t != rules::STALL_RESTART_TEXT) {
+                self.queue_unread(slug, id, text, &super::types::ChatOptions { from_planner: true, board_resume: true, ..Default::default() });
+            }
             self.limit_hit(slug, id, base, &m.message, m.resets_at_ms, provider.id());
             return Next::Done;
         }

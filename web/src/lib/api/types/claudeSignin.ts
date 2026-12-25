@@ -63,5 +63,7 @@ export interface ClaudeAccounts {
   accounts: ClaudeAccount[];
   /** "Switch by itself". */
   auto: boolean;
+  /** "Use extra credit": off, work stops at a limit instead of going on with paid credit. */
+  credit: boolean;
   canAdd: boolean;
 }

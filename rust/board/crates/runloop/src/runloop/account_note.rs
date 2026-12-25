@@ -16,8 +16,9 @@ pub fn line_of(ev: &Value) -> Option<(String, String)> {
 
 impl RunLoop {
     /// Board `slug`'s Claude runs may use more than one account: waits follow the accounts, not one reset time.
+    /// Not while a limit of one model holds back its work: accounts that can work don't end that wait.
     pub fn claude_moves(&self, slug: &str) -> bool {
-        accounts::for_run(&(self.opts.key_env)(slug)).is_some()
+        accounts::for_run(&(self.opts.key_env)(slug)).is_some_and(|p| !p.one_model_full(ckanban_core::time::now_ms()))
     }
 
     /// Puts the line in the ticket's chat (`boardNotes`), off the run's task.
