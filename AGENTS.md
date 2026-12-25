@@ -43,6 +43,7 @@ The board is used on phones as much as on a Mac.
 - Use the UI UX Pro Max skill (`ui-ux-pro-max`; in Claude `ui-ux-pro-max:ui-ux-pro-max`) and follow `design-system/kanban/MASTER.md`. Where `CLAUDE_PLUGIN_ROOT` isn't set (outside Claude), its search script is `scripts/search.py` beside the skill's `SKILL.md`.
 - Build from existing components (`Modal.tsx`, `Select.tsx`, `MenuSheet.tsx`, `.btn`, `.chip`…) and the tokens at the top of `web/src/app/styles.css`. A new colour, size, spacing, duration or layer needs a token in the system first (styles.css and MASTER.md); `bun run test` rejects raw colours and off-token spacing in `styles.css` and inline styles.
 - Before landing, run the skill's pre-delivery checklist (`references/pro-rules.md`) and take phone and desktop screenshots in light and dark.
+- Mockups too: start from a screenshot of the real screen, use the app's own colours, spacing and components, and look at the mockup at phone and desktop size before showing it.
 
 ## The daemon stays responsive on big boards
 
