@@ -75,6 +75,31 @@ describe("a start sent again", () => {
   });
 });
 
+describe("Mark done from an old page", () => {
+  test("is refused while the ticket works again, and the run goes on; without the field Done still stops it", async () => {
+    const gate = s.gate("olddone");
+    const t = await create("Old done", `x ${s.set("olddone", [{ summary: "First." }, { waitFile: gate.file }, { waitFile: `${gate.file}.never` }])}`);
+    await settled(d, SLUG, t.id, (x) => x.status === "review" && x.outcome === "done");
+    expect((await d.api("PATCH", `${T}/${t.id}`, { status: "ready" })).status).toBe(200);
+    await until(() => s.runs("olddone").length === 2, 30_000, "the second run");
+    const old = await d.api("PATCH", `${T}/${t.id}`, { status: "done", sawStatus: "review" });
+    expect(old.status).toBe(409);
+    expect(old.data.error).toMatch(/^\S.* started working again\. Stop it first, or wait until it's finished\.$/);
+    expect(await view(d, SLUG, t.id)).toMatchObject({ status: "in_progress", running: true });
+    gate.release();
+    await settled(d, SLUG, t.id, (x) => x.status === "review" && x.outcome === "done" && x.runCount === 2);
+    // Nobody at work: the same press marks it done.
+    expect((await d.api("PATCH", `${T}/${t.id}`, { status: "done", sawStatus: "review" })).data.status).toBe("done");
+
+    expect((await d.api("PATCH", `${T}/${t.id}`, { status: "ready" })).status).toBe(200);
+    await until(() => s.runs("olddone").length === 3, 30_000, "the third run");
+    const wanted = await d.api("PATCH", `${T}/${t.id}`, { status: "done" });
+    expect([wanted.status, wanted.data.status]).toEqual([200, "done"]);
+    expect((await view(d, SLUG, t.id)).running).toBe(false);
+    expect("sawStatus" in meta(t.id)).toBe(false);
+  }, 90_000);
+});
+
 describe("queued messages", () => {
   test("a message sent while the run works is queued; after a Stop it is unsent and can be edited, sent or discarded", async () => {
     const gate = s.gate("queue");

@@ -122,19 +122,25 @@ pub fn result_or_reason(ai: &[(String, String)], outcome: Option<&str>) -> Optio
     })
 }
 
-fn newest(ai: &[(String, String)], reasons: &[&str]) -> Option<String> {
+/// Whether an AI's comment is a result, not one of the board's own notes.
+pub fn is_result(text: &str) -> bool {
     // Beside the board's own lines (`board_line`): what a row of runs shows, but isn't a result here.
     const NOTES: [&str; 11] = [
         "Run failed", "Could not start", "Run stopped", "Planner stopped", "Started a fresh session", "Started a fresh chat",
         "Took over the session", "This ticket's chat is still open", "This ticket's Claude session is still open",
         "Plan done: ", "Stuck: ",
     ];
+    let t = text.trim();
+    !NOTES.iter().any(|n| t.starts_with(n)) && !board_line(t)
+}
+
+fn newest(ai: &[(String, String)], reasons: &[&str]) -> Option<String> {
     ai.iter().rev().find_map(|(text, _)| {
         let t = text.trim();
         if reasons.iter().any(|r| t.starts_with(r)) {
             return Some(t.split("\n\n").next().unwrap_or(t).to_string());
         }
-        (!NOTES.iter().any(|n| t.starts_with(n)) && !board_line(t)).then(|| text.clone())
+        is_result(t).then(|| text.clone())
     })
 }
 

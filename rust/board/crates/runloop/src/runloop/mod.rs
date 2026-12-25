@@ -33,6 +33,7 @@ mod resting;
 mod desk;
 pub mod feature_time;
 pub mod finish_time;
+mod last_message;
 pub mod leaving;
 pub mod seat;
 mod recovery;

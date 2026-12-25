@@ -1,7 +1,7 @@
 //! Hand-off: a ticket whose chat is with one AI goes on with another (`POST .../handoff`, or a PATCH that changes
 //! `provider` once a chat exists). One AI can't carry on another's chat, so the new AI starts a new chat whose first
-//! message carries a short summary built from the ticket (never from the old transcript), and the old chat stays on the
-//! ticket in `earlierSessions` (marked with `provider` and `handoff`) where the chat route still opens it.
+//! message carries a short summary built from the ticket and, from the old chat, only the user's last message when it got
+//! no answer (`last_message.rs`; the end of the run log, never the whole transcript). The old chat stays on the ticket in `earlierSessions` (marked with `provider` and `handoff`) where the chat route still opens it.
 //!
 //! What the ticket gets (one patch): `provider` and `conversationProvider` set to the new AI, a new `sessionId` with
 //! `sessionStarted: false` and `freshSession: true`, the old session appended to `earlierSessions` as
@@ -78,7 +78,7 @@ fn cap(text: &str, n: usize) -> String {
 }
 
 /// Board notes written as the AI's comments that aren't a result (the limit pause, its continue, a hand-off).
-const NOT_RESULTS: [&str; 5] = ["Usage limit hit", "The usage limit has reset", "Handed off from", "Carrying on with", "Undone: "];
+const NOT_RESULTS: [&str; 7] = ["Usage limit hit", "The usage limit has reset", "Handed off from", "Carrying on with", "Undone: ", "Created by ", "Small job: "];
 
 /// At most this much of `status.md` is read.
 const STATUS_BYTES: u64 = 64 * 1024;
@@ -477,8 +477,8 @@ impl RunLoop {
     }
 
     /// The summary a hand-off sends (see `SUMMARY_WORDS`): the ticket's title and goal, its last result, its status file,
-    /// what is left (the card's note, open tasks), what only the old AI had, and the changed files. Blocking; no
-    /// transcript is read.
+    /// what is left (the card's note, open tasks), what only the old AI had, and the changed files; the user's last
+    /// message too when it got no answer. Blocking: it reads the end of the run log, so call it with no lock held.
     pub fn handoff_summary(&self, slug: &str, t: &Tk, from: &str, to: &str, reason: &str) -> String {
         self.handoff_summary_named(slug, t, (from, provider_name(from)), (to, provider_name(to)), reason)
     }
@@ -486,10 +486,14 @@ impl RunLoop {
     /// `handoff_summary` with the names to call both by (a teammate's handle and its AI).
     fn handoff_summary_named(&self, slug: &str, t: &Tk, (_from, f): (&str, &str), (to, n): (&str, &str), reason: &str) -> String {
         let mut s = format!(
-            "# Hand-off from {f}\nThis ticket was worked by {f} until now, when {}. You ({n}) take over in a new chat: {f}'s chat isn't available to you, so this summary says where it stands. Look at the files before you change anything and continue from their current state; don't redo work that is already done.\n\n## Ticket\n{}\n",
+            "# Hand-off from {f}\nThis ticket was worked by {f} until now, when {}. You ({n}) take over in a new chat: you don't have {f}'s chat in mind, but can look things up in it with search_chat. This summary says where it stands. Look at the files before you change anything and continue from their current state; don't redo work that is already done.\n\n## Ticket\n{}\n",
             if reason == "limit" { format!("{f} reached its usage limit") } else { "the user handed it to you".to_string() },
             cap(&t.title, 60)
         );
+        // Early: the summary is cut at its end.
+        if let Some(m) = super::last_message::unanswered(&self.tickets.ticket_dir(slug, &t.id).join("activity.jsonl"), &super::board::queued_of(t)) {
+            s.push_str(&format!("\n{}\n", m.section()));
+        }
         let body = crate::runs::js::trim(&t.body);
         if !body.is_empty() {
             s.push_str(&format!("\n## Goal\n{}\n", cap(body, GOAL_WORDS)));
@@ -498,7 +502,7 @@ impl RunLoop {
             s.push_str(&format!("\n## {f}'s plan\n{p}\n"));
         }
         let comments = self.comments(slug, &t.id);
-        let last = comments.iter().rev().filter(|c| c.get("author").and_then(Value::as_str) == Some("ai")).filter_map(|c| c.get("text").and_then(Value::as_str)).find(|x| !super::prompt::board_note(x) && !NOT_RESULTS.iter().any(|n| crate::runs::js::trim(x).starts_with(n)) && !x.contains(" ran out of usage at "));
+        let last = comments.iter().rev().filter(|c| c.get("author").and_then(Value::as_str) == Some("ai")).filter_map(|c| c.get("text").and_then(Value::as_str)).find(|x| crate::index::run_result::is_result(x) && !NOT_RESULTS.iter().any(|n| crate::runs::js::trim(x).starts_with(n)));
         if let Some(l) = last.map(crate::runs::js::trim).filter(|l| !l.is_empty()) {
             s.push_str(&format!("\n## Last result\n{}\n", cap(l, RESULT_WORDS)));
         }

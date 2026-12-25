@@ -21,11 +21,16 @@ const { boardDown } = await import("../lib/boardDown");
 const { until } = await import("../lib/pageWait");
 
 let up = true;
+/** Words the board refuses the next changes with (409). */
+let refuse = "";
+/** What the page asked for again: a ticket's id, or "inbox". */
+let loaded: string[] = [];
 const sent: any[] = [];
 /** The board: answers a change with the ticket as saved, or not at all. */
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (!up) throw new TypeError("Failed to fetch");
   if (init?.method === "PATCH") sent.push(JSON.parse(String(init.body)));
+  if (refuse && init?.method === "PATCH") return Response.json({ error: refuse }, { status: 409 });
   const id = url.match(/tickets\/([^/]+)/)?.[1];
   return Response.json(id ? { ...tickets.find((t) => t.id === id), ...JSON.parse(String(init?.body ?? "{}")) } : {});
 }) as unknown as typeof fetch;
@@ -39,12 +44,12 @@ function Page() {
   const slugRef = useRef<string | null>("b");
   const live = useRef({ tickets: list });
   live.current = { tickets: list };
-  const base = { loadInbox() {}, loadTickets: async () => { throw new Error("no answer"); }, setTickets, slugRef, slug: "b" };
+  const base = { loadInbox() { loaded.push("inbox"); }, loadTickets: async (_b: string, ids?: string[]) => { loaded.push(...ids ?? []); throw new Error("no answer"); }, setTickets, slugRef, slug: "b" };
   const track = useTracking({ ...base, inbox: [], tickets: list });
   const snooze = useSnooze({ ...base, profileName: "B", setInbox() {}, setSnoozed() {}, snoozed: [], tickets: list, track });
   const moves = useCardMoves({ ...base, live: live as any, tickets: list, bringBack: snooze.bringBack });
   const sleep = (id: string) => setTickets((l) => l.map((t) => (t.id === id ? { ...t, attention: null, snoozed: { attention: t.attention!, until: "9999-12-31T23:59:59.000Z" } } : t)));
-  hooks = { sleep, ...moves, ...snooze, ...useInboxActions({ ...base, move: moves.move, openTicket() {}, setInbox() {}, setSlug() {}, setSnoozed() {}, track }), track };
+  hooks = { sleep, ...moves, ...snooze, ...useInboxActions({ ...base, tickets: list, move: moves.move, openTicket() {}, setInbox() {}, setSlug() {}, setSnoozed() {}, track }), track };
   shown = list;
   return createElement(Toaster);
 }
@@ -56,6 +61,7 @@ beforeEach(async () => {
   root?.unmount();
   document.body.innerHTML = "";
   up = true;
+  loaded = [];
   boardDown.answered();
   tickets = [ticket("t1", "Refund"), ticket("t2", "Bags"), ticket("t3", "Wood"), ticket("t4", "Lamps")];
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -169,3 +175,74 @@ test("a card doesn't move while its open ticket's Start work is on its way", asy
   await hooks.move("t1", "ready");
   expect(sent).toEqual([{ status: "ready", sawStatus: "review" }]);
 });
+
+// ---- Mark done says what the page showed (sawStatus) ----
+const AGAIN = "@pip started working again. Stop it first, or wait until it's finished.";
+const redraw = (change: object) => {
+  root!.unmount();
+  tickets = tickets.map((t) => (t.id === "t1" ? { ...t, ...change } as Ticket : t));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  flushSync(() => root!.render(createElement(Page)));
+};
+const says: [string, object, () => unknown, boolean][] = [
+  ["in Need me", {}, () => hooks.move("t1", "done"), true],
+  ["with D", {}, () => hooks.markDone("t1"), true],
+  ["in Need me with a question from Planning", { status: "planning", attention: { kind: "questions", label: "l", since: "x" } }, () => hooks.move("t1", "done"), true],
+  ["in the Inbox", {}, () => hooks.inboxDone(item("t1")), true],
+  ["in the Inbox, another board", {}, () => hooks.inboxDone(item("t1", "c")), true],
+  ["in an Inbox row older than the run", { running: true, attention: null }, () => hooks.inboxDone(item("t1")), true],
+  ["in an Inbox row older than the run, another board", { running: true, attention: null }, () => hooks.inboxDone(item("t1", "c")), true],
+  ["working, still in Review", { running: true, attention: null }, () => hooks.move("t1", "done"), false],
+  ["working, from the Inbox", { running: true }, () => hooks.inboxDone(item("t1")), false],
+  ["working, from the Inbox, another board", { running: true }, () => hooks.inboxDone(item("t1", "c")), false],
+  ["in In Progress", { status: "in_progress", attention: null, running: true }, () => hooks.move("t1", "done"), false],
+  ["in Backlog", { status: "backlog", attention: null }, () => hooks.move("t1", "done"), false],
+  ["as a feature whose tasks work", { main: true, familyWorking: 1, attention: null }, () => hooks.move("t1", "done"), false],
+];
+for (const [name, change, tap, field] of says) {
+  test(`Mark done on a ticket shown ${name} ${field ? "says it was in Need me" : "sends no field"}`, async () => {
+    redraw(change);
+    sent.length = 0;
+    flushSync(() => void tap());
+    await until(() => sent.length > 0);
+    expect(sent[0]).toEqual({ status: "done", ...(field ? { sawStatus: "review" } : {}) });
+  });
+}
+
+test("Undo back to Done sends no field", async () => {
+  redraw({ status: "done", attention: null });
+  sent.length = 0;
+  flushSync(() => void hooks.move("t1", "review"));
+  await until(() => !!document.querySelector(".toast-action"));
+  undo();
+  await until(() => sent.length > 1);
+  expect(sent[1]).toEqual({ status: "done", order: 1 });
+});
+
+test("a run that starts while the page asks about unfinished tasks doesn't lose what was shown at the press", async () => {
+  redraw({ main: true, familyCard: { open: 1, tools: 2, running: [] } });
+  sent.length = 0;
+  flushSync(() => void hooks.move("t1", "done"));
+  await until(() => !!hooks.parkAsk);
+  const ask = hooks.parkAsk!;
+  expect(ask.saw).toEqual({ sawStatus: "review" });
+  expect(sent).toEqual([]);
+  await hooks.move(ask.id, ask.status, ask.order, true, true, undefined, ask.saw);
+  expect(sent[0]).toEqual({ status: "done", sawStatus: "review" });
+});
+
+for (const [name, tap] of [["the board", () => hooks.move("t1", "done")], ["another board's Inbox row", () => hooks.inboxDone(item("t1", "c"))]] as [string, () => unknown][]) {
+  test(`Mark done refused because work started again, from ${name}: the card stays and the line names the ticket`, async () => {
+    refuse = AGAIN;
+    try {
+      flushSync(() => void tap());
+      await until(() => lines().length > 0);
+      expect(lines()).toEqual([`Couldn't mark Refund done: ${AGAIN}`]);
+      expect(shown[0].status).toBe("review");
+      expect(document.body.textContent).not.toContain("Shipped");
+      expect(loaded).toEqual([name === "the board" ? "t1" : "inbox"]);
+    } finally {
+      refuse = "";
+    }
+  });
+}

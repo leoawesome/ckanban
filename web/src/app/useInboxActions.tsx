@@ -4,6 +4,7 @@ import { toast } from "../components/toast";
 import { tapFailed } from "../components/tapFailed";
 import { noteOwnAction } from "../features/helper/sounds";
 import { maySetDone } from "../features/share/store";
+import type { Saw } from "../features/ticket/startOnce";
 
 /** One line for a tap on several tickets, with the first one's reason. */
 function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
@@ -11,13 +12,18 @@ function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
   if (failed.length) tapFailed(failed[0].reason, `${what} ${failed.length} of ${all.length} tickets`);
 }
 
+/** An Inbox row stands for a ticket that waits for the user, so Mark done on it says so, also when the row is older than a
+ *  run that started since. Some rows show while their AI works (a message to send, stalled): there Done stops it, as before. */
+const sawRow = (i: InboxItem, now: Ticket | null | undefined): Saw =>
+  (now?.running && now.attention?.kind === i.attention.kind ? {} : { sawStatus: "review" });
+
 /** Inbox triage on any board: Done, snooze all, Tracking only and open (moved from App.tsx). One snooze: useSnooze.tsx. */
 export function useInboxActions({
-  loadInbox, loadTickets, move, openTicket, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
+  loadInbox, loadTickets, move, openTicket, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, tickets, track,
 }: {
   loadInbox: () => void;
   loadTickets: (board: string, touched?: string[], full?: boolean) => Promise<void>;
-  move: (id: string, status: Status, order?: number | undefined, undo?: boolean, confirmed?: boolean) => Promise<void>;
+  move: (id: string, status: Status, order?: number | undefined, undo?: boolean, confirmed?: boolean, rests?: Pick<Ticket, "tracking" | "snoozed">, given?: Saw) => Promise<void>;
   openTicket: (id: string, board?: string | null) => void;
   setInbox: Dispatch<SetStateAction<InboxItem[]>>;
   setSlug: Dispatch<SetStateAction<string | null>>;
@@ -25,6 +31,7 @@ export function useInboxActions({
   setTickets: Dispatch<SetStateAction<Ticket[]>>;
   slug: string | null;
   slugRef: MutableRefObject<string | null>;
+  tickets: Ticket[];
   track: (board: string, id: string, on: boolean) => Promise<void>;
 }) {
   // Inbox triage on any board: the entry leaves the list (and the counts) at once, the server confirms.
@@ -34,11 +41,11 @@ export function useInboxActions({
     noteOwnAction(`${i.profile}/${i.id}`);
     setInbox((l) => l.filter((x) => x !== i));
     setSnoozed((l) => l.filter((x) => x !== i));
-    if (i.profile === slug) return move(i.id, "done").finally(loadInbox);
+    if (i.profile === slug) return move(i.id, "done", undefined, true, false, undefined, sawRow(i, tickets.find((t) => t.id === i.id))).finally(loadInbox);
     try {
       const before = await api.ticket(i.profile, i.id).catch(() => null);
       const tracked = !!before?.tracking?.on;
-      await api.updateTicket(i.profile, i.id, { status: "done", ...(tracked ? { tracking: false } : {}) });
+      await api.updateTicket(i.profile, i.id, { status: "done", ...sawRow(i, before), ...(tracked ? { tracking: false } : {}) });
       toast(<>Shipped: <b>{i.title}</b></>, before && before.status !== "done" ? {
         action: {
           label: "Undo",

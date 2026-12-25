@@ -367,6 +367,28 @@ test("a failed send keeps every comment, and trying again is the same message to
   expect([uploads, chats, kept.size]).toEqual([1, 1, 0]);
 });
 
+test("comments that did go take their old \"not sent\" away", async () => {
+  await open();
+  const toasts = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => toasts.render(createElement(Toaster)));
+  const lines = () => [...document.querySelectorAll(".toast:not(.leaving) .toast-text")].map((t) => t.textContent!);
+  try {
+    await hold();
+    await add("Pay", "Say Pay now");
+    fail = "chat";
+    await click(button("Send 1 comment"));
+    await tick(20);
+    expect(lines().filter((l) => l.startsWith("Comments not sent"))).toHaveLength(1);
+    fail = "";
+    await click(button("Send 1 comment"));
+    await tick(20);
+    expect(lines().filter((l) => l.startsWith("Comments not sent"))).toEqual([]);
+    expect(lines().some((l) => /sent/i.test(l))).toBe(true);
+  } finally {
+    act(() => toasts.unmount());
+  }
+});
+
 test("pictures that can't be kept or uploaded don't stop the comments", async () => {
   keeps = false;
   await open();

@@ -891,6 +891,12 @@ impl Tickets {
             clean.insert("startRequested".into(), Value::Null);
             clean.insert("interrupted".into(), Value::Null);
         }
+        // No run starts between this look and the write of Done. Held across no wait: with a run going it is refused.
+        let idle = super::start::done_when_idle(patch).then(|| self.runs.start_guard());
+        if idle.is_some() && self.runs.is_running(slug, id) {
+            drop(idle);
+            return Err(self.started_again(slug, &current));
+        }
         // A reply waiting for a slot stays put when reordered; moved elsewhere, it stops waiting.
         if current.slot_wait.is_some() && status.as_deref() == Some("in_progress") {
             status = None;
@@ -1027,9 +1033,20 @@ impl Tickets {
                 self.patch(slug, id, clean)?;
             }
         }
+        drop(idle);
         let hooks = self.hooks();
         block(hooks.after_update(slug, id, new_status.as_deref(), by_user, was_running));
         self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))
+    }
+
+    /// The refusal of a Done from a page that didn't know of the run going now (`start::done_when_idle`).
+    fn started_again(&self, slug: &str, t: &Tk) -> Refusal {
+        eprintln!("[board] {slug}/{}: Mark done from an old page refused, its work started again", t.id);
+        let profile = ckanban_core::DataDir::new(self.root.clone()).work_profile(slug).map(|p| p.record.0);
+        let who = self.team().map(|team| team.who(slug));
+        let name = who.as_ref().and_then(|w| self.at_desk(slug, t, profile.as_ref(), w).map(|s| super::run_choice::mention(w, &s.name)));
+        let name = name.unwrap_or_else(|| crate::provider::provider_name(&self.provider_of(slug, t, profile.as_ref())).to_string());
+        (409, format!("{name} started working again. Stop it first, or wait until it's finished."))
     }
 
     /// `cancelSlotWait`: back where it was before it waited for a slot; its queued messages wait for the user.
@@ -1562,6 +1579,97 @@ mod tests {
         let after = t.update("b", &a.id, &start("backlog"), true).unwrap();
         assert_eq!((after.status.as_str(), after.title.as_str(), after.get("sawStatus")), ("review", "Renamed", None));
         assert_eq!(t.update("b", &a.id, &start("review"), true).unwrap().status, "ready");
+    }
+
+    /// Runs of a board: `now`, one goes; `on_lock`, one starts right before the start lock is given.
+    #[derive(Default)]
+    struct Runs {
+        now: std::sync::atomic::AtomicBool,
+        on_lock: bool,
+        lock: parking_lot::ReentrantMutex<()>,
+    }
+    impl RunControl for Runs {
+        fn start_guard(&self) -> Option<parking_lot::ReentrantMutexGuard<'_, ()>> {
+            if self.on_lock {
+                self.now.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            Some(self.lock.lock())
+        }
+        fn is_running(&self, _: &str, _: &str) -> bool {
+            self.now.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn running_key(&self, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        fn holds_slot(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn start(&self, _: &str, _: &str) -> futures_util::future::BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self, _: &str, _: &str) -> futures_util::future::BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn chat(&self, _: &str, _: &str, _: &str) -> futures_util::future::BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn active_work(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn busy_boards(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn running_tickets(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+    }
+    /// Counts the runs a write stops.
+    #[derive(Default)]
+    struct Stops(std::sync::atomic::AtomicUsize);
+    impl BoardHooks for Stops {
+        fn stop_run(&self, _: &str, _: &str, _: Option<&str>) -> futures_util::future::BoxFuture<'_, ()> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async {})
+        }
+    }
+
+    /// Done pressed on a page that still showed Need me with nobody at work: the run that goes now isn't cut off.
+    #[test]
+    fn done_from_an_old_page_leaves_work_that_started_again() {
+        for (on_lock, body, refused) in [
+            (false, json!({ "status": "done", "sawStatus": "review" }), true),
+            // The run starts between the press and the lock.
+            (true, json!({ "status": "done", "sawStatus": "review" }), true),
+            (false, json!({ "status": "done" }), false),
+            (false, json!({ "status": "done", "sawStatus": "in_progress" }), false),
+            (false, json!({ "status": "planning", "sawStatus": "review" }), false),
+        ] {
+            // The ticket was closed already when a follow-up woke it, or still waits in Need me.
+            for status in ["review", "done"] {
+                let d = tempfile::tempdir().unwrap();
+                std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+                let runs = Arc::new(Runs { on_lock, ..Default::default() });
+                let t = Tickets::new(Index::new(d.path()), Arc::new(Bus::new()), runs.clone(), Arc::new(|s: &str| s.to_string()));
+                let stops = Arc::new(Stops::default());
+                t.set_hooks(stops.clone());
+                let a = t.create("b", input("A", status)).unwrap();
+                runs.now.store(!on_lock, std::sync::atomic::Ordering::SeqCst);
+                let got = t.update("b", &a.id, body.as_object().unwrap(), true);
+                let stopped = stops.0.load(std::sync::atomic::Ordering::SeqCst);
+                if refused {
+                    let (code, why) = got.err().unwrap_or_else(|| panic!("{body} on {status} went through"));
+                    assert_eq!((code, why.as_str()), (409, "Claude started working again. Stop it first, or wait until it's finished."));
+                    assert_eq!((stopped, t.get("b", &a.id).unwrap().status.as_str()), (0, status));
+                } else {
+                    assert_eq!((got.unwrap().status.as_str(), stopped), (body["status"].as_str().unwrap(), 1), "{body} on {status}");
+                }
+            }
+        }
+        // Nobody at work: Done, and nothing of the page's field is kept.
+        let (_d, t) = board();
+        let a = t.create("b", input("A", "review")).unwrap();
+        let after = t.update("b", &a.id, json!({ "status": "done", "sawStatus": "review" }).as_object().unwrap(), true).unwrap();
+        assert_eq!((after.status.as_str(), after.get("sawStatus")), ("done", None));
     }
 
     #[test]

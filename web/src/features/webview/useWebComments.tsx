@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, NotStarted } from "../../lib/api";
 import { browserStore, forget } from "../../lib/drafts";
-import { toast } from "../../components/toast";
+import { dismissToast, toast } from "../../components/toast";
 import { changeComments, sendComments, useComments, useSending } from "../files/commentStore";
 import { CommentEditor, deleteWithUndo } from "../files/MockComments";
 import { MAX_COMMENTS, newMarkId, sentLabel, type MockPart, type PartRect } from "../files/mockParts";
@@ -214,6 +214,7 @@ export function useWebComments({ slug, chatId, session, page, canvas, width, onS
       onDelete={() => { if (old) remove(old.id); close(); }} />
   );
 
+  const failed = useRef(0);
   const send = async () => {
     let without = 0;
     try {
@@ -226,10 +227,11 @@ export function useWebComments({ slug, chatId, session, page, canvas, width, onS
       if (!n) return;
       forget(browserStore(), picturesKey(key));
       void dropUnused();
+      dismissToast(failed.current);
       toast(`${sentLabel(n)}${without ? `, but ${without} picture${without === 1 ? "" : "s"} couldn't be added` : ""}`, { tone: "ok" });
       onSent();
     } catch (e) {
-      if (!(e instanceof NotStarted)) toast(`Comments not sent: ${e instanceof Error ? e.message : e}`, { tone: "error" });
+      if (!(e instanceof NotStarted)) failed.current = toast(`Comments not sent: ${e instanceof Error ? e.message : e}`, { tone: "error" });
     }
   };
 

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { api, showTicket, START_LIMIT_MS, subscribe, type Status } from "../../lib/api";
+import { api, showTicket, START_LIMIT_MS, subscribe, type Status, type Ticket } from "../../lib/api";
+import { placeOf } from "../board/columns";
 
 /** What is on its way for a ticket: Start work ("Starting…"), Move to Planning ("Moving…"), or another column. */
 export type Underway = "start" | "plan" | "status";
@@ -36,6 +37,16 @@ export async function once(slug: string, id: string, kind: Underway, send: () =>
 /** The status the page showed goes along with every start: the board then leaves work alone that began meanwhile. */
 export const sawStatus = (to: Status, shown: Status | undefined) =>
   shown && (to === "planning" || to === "ready" || to === "in_progress") ? { sawStatus: shown } : {};
+
+/** What goes along with a press: the status the page showed. */
+export type Saw = { sawStatus?: Status };
+
+/**
+ * Mark done on a ticket the page showed in Need me with no AI at work: the board then refuses it when a run started
+ * meanwhile, rather than end that run. Shown as working it sends nothing: there Done is meant to stop the run. A run can
+ * go on while the status is still `review`, so the status alone doesn't say it.
+ */
+export const sawNeedMe = (t: Ticket | undefined): Saw => (t && !t.running && placeOf(t) === "review" ? { sawStatus: "review" } : {});
 
 /** Moves a ticket to another status, once. */
 export const sendStatus = (slug: string, ticket: { id: string; status?: Status }, status: Status,

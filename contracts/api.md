@@ -2612,7 +2612,10 @@ stays on the new one); a `model` or `effort` the new AI doesn't take set to null
 for an AI other than Claude; a note `Handed off from Claude to Codex (Claude's usage limit): ...`. Its `reason` is
 `limit` when the ticket was paused at its usage limit, else `choice`.
 - The summary (`handoff-<n>.md` in the ticket's folder, at most 2,000 words and 16,000 characters, each part capped first; at most 64 KiB of `status.md` is read) is built from the
-  ticket only, never from a transcript: a hand-off line, title, goal (description, 400 words), last result (the
+  ticket, and from the end of its run log (2 MiB) only the user's last message when no run got to its end after it: a
+  hand-off line, title, that message (500 words, quoted, under `## The user's last message, not answered yet`, or
+  `## The user's last message; work on it had started` when words or a tool step came after it; left out when it waits in
+  `queued`; never the board's, another ticket's or an AI's), goal (description, 400 words), last result (the
   newest AI comment that isn't a board note, a limit note or a hand-off note, 350), `outputs/status.md` (500), what is left (the card's `runNote`,
   open tasks of a main ticket, at most 15), what the old AI had that the new one lacks (Claude in Chrome when
   `chrome_why` is set, the claude.ai connectors when `usedConnections`), and the changed files (the ticket's copy of
@@ -2761,7 +2764,10 @@ Notes:
 - `sawStatus` is the status the page showed when the user pressed. With `backlog` or `planning`, and `status` `ready` or
   `in_progress`, on a ticket that has left Backlog and Planning meanwhile (a start sent again on a slow line, a second
   press), `status`, `freshChat` and `oneSession` are left out: the run goes on, no huddle question is asked, the rest is
-  saved and the answer is 200 with the ticket as it is. With another status the move happens: sending a ticket back from
+  saved and the answer is 200 with the ticket as it is. With `review` and `status` `done`, while the ticket's own run is
+  going: 409 `@pip started working again. Stop it first, or wait until it's finished.` (the AI's name on a board without
+  teammates), the run goes on and nothing changes. The page sends it only when the ticket it showed was in Need me with
+  nobody at work. A main ticket's tasks and a message waiting to be sent don't count. With another status the move happens: sending a ticket back from
   Review or In Progress restarts it. Left out (AIs, the command line, pages from before Dec 2026): the move happens. It
   is never saved.
 - `body` with `expectedBody`: 409 when the description is no longer `expectedBody`, unless it already is `body` (the same

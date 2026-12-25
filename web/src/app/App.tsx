@@ -1358,7 +1358,7 @@ export function App() {
   const {
     inboxDone, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
   } = useInboxActions({
-    loadInbox, loadTickets, move, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
+    loadInbox, loadTickets, move, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, tickets, track,
     openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox"), !phone && !msgRoute && paged),
   });
 
@@ -1977,7 +1977,7 @@ export function App() {
         return (
           <ConfirmDialog title={parkTitle(t, parkAsk.status)} confirmLabel={parkAsk.status === "done" ? "Move to Done" : "Move to Backlog"} tone="primary"
             onCancel={() => setParkAsk(null)}
-            onConfirm={() => { const a = parkAsk; setParkAsk(null); void move(a.id, a.status, a.order, true, true); }}>
+            onConfirm={() => { const a = parkAsk; setParkAsk(null); void move(a.id, a.status, a.order, true, true, undefined, a.saw); }}>
             <p>{parkText(t)}</p>
           </ConfirmDialog>
         );
@@ -2013,7 +2013,7 @@ export function App() {
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
         onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void trackHere(profile.slug, open.id, on)}
-        onMove={(status) => void move(open.id, status, undefined, true, true)} />}
+        onMove={(status, saw) => void move(open.id, status, undefined, true, true, undefined, saw)} />}
       {profileDialog === "new" && (
         <ProfileDialog
           onClose={() => setProfileDialog(null)}

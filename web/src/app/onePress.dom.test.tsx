@@ -157,7 +157,7 @@ test.each([[1280, 2], [390, 2], [1280, 1]])("Mark done inside a ticket shows the
   expect(get(".toast")!.textContent).toContain("Shipped: Cake 1");
   undo.click();
   await settled(60);
-  expect(saves).toEqual([["t_r1", { status: "done" }], ["t_r1", { status: "review", order: 1 }]]);
+  expect(saves).toEqual([["t_r1", { status: "done", sawStatus: "review" }], ["t_r1", { status: "review", order: 1 }]]);
 });
 
 test("Mark done inside a ticket that didn't reach the board says so, though the ticket has closed and the strip holds other errors back", async () => {
@@ -216,7 +216,7 @@ test("the next ticket's Start work, in the same place, doesn't take the second c
   const start = await wait(() => buttons(".ticket-footer", "Start work")[0]);
   start.click();
   await settled(60);
-  expect(saves).toEqual([["t_r1", { status: "done" }]]);
+  expect(saves).toEqual([["t_r1", { status: "done", sawStatus: "review" }]]);
   await later();
   start.click();
   await settled(60);

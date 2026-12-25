@@ -8,7 +8,7 @@ import { tapFailed } from "../components/tapFailed";
 import { clearArrival } from "../features/board/arrivals";
 import { boardColumnOf, leavesTracking, placeLabel } from "../features/board/columns";
 import { noteOwnAction } from "../features/helper/sounds";
-import { isUnderway, sawStatus } from "../features/ticket/startOnce";
+import { isUnderway, sawNeedMe, sawStatus, type Saw } from "../features/ticket/startOnce";
 import { maySetDone } from "../features/share/store";
 import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
@@ -25,19 +25,21 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
   bringBack: (board: string, id: string) => Promise<void>;
 }) {
   // A feature card (main ticket with tool tickets) dragged to Backlog or Done: one confirm first (familyActions.ts).
-  const [parkAsk, setParkAsk] = useState<{ id: string; status: "backlog" | "done"; order?: number } | null>(null);
+  const [parkAsk, setParkAsk] = useState<{ id: string; status: "backlog" | "done"; order?: number; saw: Saw } | null>(null);
   // rests: Undo of a move out of the Tracking row puts it back there: Tracking only on again, or snoozed until the same end.
-  const move = async (id: string, status: Status, order?: number, undo = true, confirmed = false, rests?: Pick<Ticket, "tracking" | "snoozed">) => {
+  // given: what the page showed at the press, where a question came in between or another list showed the ticket.
+  const move = async (id: string, status: Status, order?: number, undo = true, confirmed = false, rests?: Pick<Ticket, "tracking" | "snoozed">, given?: Saw) => {
     const tracking = !!rests?.tracking;
     const board = slug!;
     const before = tickets.find((t) => t.id === id);
     // Need me picked for a tracked or snoozed card: the same as Bring back.
     if (status === "review" && !rests && (before?.tracking?.on || before?.snoozed)) return bringBack(board, id);
-    const saw = sawStatus(status, live.current.tickets.find((t) => t.id === id)?.status);
+    const now = live.current.tickets.find((t) => t.id === id);
+    const saw = given ?? (status !== "done" ? sawStatus(status, now?.status) : undo ? sawNeedMe(now) : {});
     // The open ticket's Start work or Move to Planning is still on its way.
     if (isUnderway(board, id)) return;
     if (!confirmed && before && parkNeedsConfirm(before, status)) {
-      setParkAsk({ id, status: status as "backlog" | "done", order });
+      setParkAsk({ id, status: status as "backlog" | "done", order, saw });
       return;
     }
     // Done ends sharing: asked before the card moves.

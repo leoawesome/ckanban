@@ -15,7 +15,7 @@ import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
 import { boardColumnOf, columnHint, leavesTracking, menuPick, placeLabel, restsAtLimit, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
-import { isUnderway, sendStatus, useUnderway, type Underway } from "./startOnce";
+import { isUnderway, sawNeedMe, sendStatus, useUnderway, type Saw, type Underway } from "./startOnce";
 import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
@@ -145,7 +145,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   /** Turn Tracking only on or off (with the message and Undo). */
   onTrack: (on: boolean) => void;
   /** The board's own move, with its message and Undo: into Done, or out of the Tracking row in the same save. */
-  onMove: (status: Status) => void;
+  /** saw: what the page showed when Mark done was pressed (startOnce.ts), before its question. */
+  onMove: (status: Status, saw?: Saw) => void;
   /** 📌 Pin (true) or unpin this ticket (with the board's Undo note). */
   onPin?: (on: boolean) => void;
 }) {
@@ -529,16 +530,16 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // at once rather than after the save, so a close in the meantime can't be undone by a late jump.
   // The drawer may be gone when the save fails, so the error goes to the board's toast.
   // A main ticket with tool tickets: Backlog and Done hold its family, after one confirm.
-  const [confirmPark, setConfirmPark] = useState<"backlog" | "done" | null>(null);
+  const [confirmPark, setConfirmPark] = useState<{ to: "backlog" | "done"; saw: Saw } | null>(null);
   const underway = useUnderway(slug, ticket.id);
-  const setStatus = (status: Status, confirmed = false, kind?: Underway) => {
+  const setStatus = (status: Status, confirmed = false, kind?: Underway, saw?: Saw) => {
     if (isUnderway(slug, ticket.id)) return;
-    if (!confirmed && parkNeedsConfirm(ticket, status)) return setConfirmPark(status as "backlog" | "done");
+    if (!confirmed && parkNeedsConfirm(ticket, status)) return setConfirmPark({ to: status as "backlog" | "done", saw: sawNeedMe(ticket) });
     // A tracked or snoozed ticket: Need me brings it back, another column takes it out of the Tracking row with the move.
     if (status === "review" && (ticket.tracking?.on || ticket.snoozed)) return onTrack(false);
     const leaves = leavesTracking(ticket, status);
     const finishes = status === "done" && ticket.status !== "done";
-    if (leaves || finishes) onMove(status);
+    if (leaves || finishes) onMove(status, finishes ? saw : undefined);
     else return act(() => sendStatus(slug, ticket, status, kind));
     if (status !== "done") return;
     const next = nav?.afterDone ? nav.afterDone(ticket.id) : nav?.next;
@@ -1266,9 +1267,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
           </ConfirmDialog>
         )}
         {confirmPark && (
-          <ConfirmDialog title={parkTitle(ticket, confirmPark)} confirmLabel={confirmPark === "done" ? "Move to Done" : "Move to Backlog"} busyLabel="Moving…" tone="primary"
+          <ConfirmDialog title={parkTitle(ticket, confirmPark.to)} confirmLabel={confirmPark.to === "done" ? "Move to Done" : "Move to Backlog"} busyLabel="Moving…" tone="primary"
             onCancel={() => setConfirmPark(null)}
-            onConfirm={() => { const to = confirmPark; setConfirmPark(null); setStatus(to, true); }}>
+            onConfirm={() => { const { to, saw } = confirmPark; setConfirmPark(null); setStatus(to, true, undefined, saw); }}>
             <p>{parkText(ticket)}</p>
           </ConfirmDialog>
         )}

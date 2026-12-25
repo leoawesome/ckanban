@@ -84,7 +84,7 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
   };
 
   if (run.state === "unavailable") {
-    return <div className="run-card run-card-quiet"><span className="run-card-title">Run finished</span> · {run.why ?? "This run can't be undone."}</div>;
+    return <div className="run-card run-card-quiet"><span className="run-card-title">Run finished</span><span>{run.why ?? "This run can't be undone."}</span></div>;
   }
   return (
     <div className="run-card" role="group" aria-label={run.task ? `Work of the task ${title}` : `Run ${run.run} finished`}>
@@ -125,6 +125,7 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
           <div className="form run-card-form">
             <p>{confirmText(run, redo)}</p>
             <p className="muted small">If one of them changed again since then, it stays as it is now, and you'll see which.</p>
+            {run.overlapped && !run.task && !redo && <p className="run-card-note warn">{overlapText(run)}</p>}
             <FormError>{err}</FormError>
             <div className="form-actions run-card-actions">
               <ModalCancel disabled={busy} className="btn" />

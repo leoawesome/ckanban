@@ -111,6 +111,26 @@ test("a Claude ticket at its limit goes on with Codex in a new chat; the old cha
   expect(readFileSync(join(d.home, "profiles", SLUG, "tickets", t.id, "handoff-1.md"), "utf8")).not.toContain("Handed off from");
 }, 90_000);
 
+test("an answer the limit cut off goes to the next AI in the summary", async () => {
+  const tag = s.set("answer-cut-off", [{ summary: "Which price should the page show?", status: "questions" }, { mode: "limit" }]);
+  const t = (await d.api("POST", `${P}/tickets`, { title: "Update the price page", body: `Show the new kitchen prices on the page. ${tag}`, mode: "auto", status: "ready" })).data;
+  await until(async () => {
+    const x = await ticket(t.id);
+    return x.outcome === "needs_input" && !x.running && x.runStartedAt == null ? x : null;
+  }, 30_000, "the question");
+  const text = "My answers:\n- Which price should the page show? → From RM9,000\n- Tell the customers too? → No, only the page";
+  expect((await d.api("POST", `${T(t.id)}/chat`, { text, typed: false }, { "x-ckanban-source": "ui" })).status).toBe(202);
+  await until(async () => {
+    const x = await ticket(t.id);
+    return x.limit && !x.running ? x : null;
+  }, 30_000, "the limit");
+  const r = await d.api("POST", `${T(t.id)}/handoff`, { provider: "codex" });
+  expect(r.status).toBe(202);
+  const summary: string = r.data.handoff.summary;
+  expect(summary).toContain("## The user's last message, not answered yet\n> My answers:\n> - Which price should the page show? → From RM9,000\n> - Tell the customers too? → No, only the page\n");
+  expect(summary.indexOf("## The user's last message")).toBeLessThan(summary.indexOf("## Goal"));
+}, 90_000);
+
 test("a ticket with no chat yet has nothing to hand off", async () => {
   const t = (await d.api("POST", `${P}/tickets`, { title: "Not started", body: "x" })).data;
   const r = await d.api("POST", `${T(t.id)}/handoff`, { provider: "codex" });

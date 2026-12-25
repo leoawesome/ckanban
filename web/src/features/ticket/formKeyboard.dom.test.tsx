@@ -176,3 +176,17 @@ test("a held Cmd+Shift+Enter marks one ticket done; a second press marks the nex
   await hit(false);
   expect(updates.map((u) => u.id)).toEqual(["one", "two"]);
 });
+
+test("Mark done that asks about unfinished tasks keeps what the page showed at the press, though a run starts under the question", async () => {
+  const moves: unknown[][] = [];
+  const main = { ...review("main"), main: true, familyCard: { open: 1, tools: 2, running: [] } } as unknown as Ticket;
+  const show = (ticket: Ticket) => act(async () => root.render(createElement(TicketDrawer, { profile: { slug: "sample", provider: "claude" } as Profile, ticket, tickets: [ticket],
+    onOpenTicket() {}, onClose() {}, onMove: (...a: unknown[]) => moves.push(a) } as never)));
+  await show(main);
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, shiftKey: true, bubbles: true, cancelable: true })); });
+  const confirm = () => [...document.querySelectorAll<HTMLButtonElement>(".overlay button")].find((b) => b.textContent!.startsWith("Move to Done"));
+  expect(confirm()).toBeTruthy();
+  await show({ ...main, running: true } as Ticket);
+  await act(async () => confirm()!.click());
+  expect(moves).toEqual([["done", { sawStatus: "review" }]]);
+});

@@ -3,7 +3,7 @@
 //! since tasks can outlive the plan that originally created them.
 use super::writer::Tickets;
 use crate::index::ticket::Tk;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::{Component, Path};
 
 pub const NEED_START: &str = "Still in Planning. Ask the user to say “start building” or press Start work. Wait until the main ticket is In Progress before creating implementation tasks.";
@@ -17,6 +17,13 @@ pub const START_FIELDS: [&str; 3] = ["status", "freshChat", "oneSession"];
 pub fn repeated(saw: Option<&Value>, wanted: Option<&Value>, now: &str) -> bool {
     let shaping = |s: &str| matches!(s, "backlog" | "planning");
     saw.and_then(Value::as_str).is_some_and(shaping) && matches!(wanted.and_then(Value::as_str), Some("ready" | "in_progress")) && !shaping(now)
+}
+
+/// Done from a page that showed Need me with nobody at work. A run that goes now started after that, and the user
+/// doesn't know of it: `Tickets::update` refuses instead of cutting it off.
+pub fn done_when_idle(patch: &Map<String, Value>) -> bool {
+    let is = |k: &str, v: &str| patch.get(k).and_then(Value::as_str) == Some(v);
+    is(SAW, "review") && is("status", "done")
 }
 
 /// The way out of every design refusal.
