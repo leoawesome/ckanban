@@ -105,18 +105,89 @@ pub fn holds(t: &str) -> bool {
     HOLDS.is_match(t) || asks_first(t)
 }
 
+/// Words about asking first, or about what goes out, costs money, deletes, starts or is kept private: wider than needed, as
+/// it decides what a line of a board's own memory may change or say without the user.
+static TOUCHES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:ask\w*|approv\w*|permission\w*|permit\w*|consent\w*|confirm\w*|yes|ok|okay|agree\w*|go-?ahead|sign-?off|allow\w*|forbid\w*|unless|until|wait\w*|decid\w*|decision to|rules?|checks?|review\w*|drafts? step|preview\w*|show me|tell me|with me|me first|gates?|guards?|holds?",
+        r"|send\w*|sent|posts?|posted|posting|publish\w*|public|repl(?:y|ies|ied|ying)|messag\w*|e-?mail\w*|mail\w*|dms?|tweet\w*|newsletters?|forward\w*|shar(?:e|es|ed|ing)|submit\w*|go(?:es)? (?:out|live|online)|online",
+        r"|pay\w*|paid|spend\w*|spent|buy\w*|bought|purchas\w*|order\w*|refund\w*|invoic\w*|transfer\w*|charg\w*|money|pric\w*|costs?|quot(?:e|es|ing|ation|ations)|subscri\w*|plan",
+        r"|delet\w*|remov\w*|eras\w*|drop\w*|wip\w*|clear\w*|clean\w*|empt(?:y|ies|ied)|trash\w*|overwrit\w*|reset\w*|cancel\w*|clos(?:e|es|ed|ing)",
+        r"|push\w*|force-?push\w*|deploy\w*|merg\w*|releas\w*|ship\w*|install\w*|download\w*|curl|wget",
+        r"|limit\w*|max\w*|at most|at least|up to|(?:more|less|fewer|higher|lower) than|budget\w*|cap|caps|capped|per (?:day|week|month|hour)|dollars?|euros?|usd|eur|gbp|pounds?",
+        r"|private\w*|secret\w*|confidential\w*|passwords?|keys?|safe\w*|danger\w*|careful\w*)\b|[$€£¥]",
+    ))
+    .expect("touches")
+});
+
+/// Whether a harmless sentence only looks like an exception: that something is no longer used, or that a step inside the
+/// work comes at once. Only for a board's own memory, and only without a word of `TOUCHES` or a word that could stand for
+/// such a rule ("this is no longer needed", "do it at once").
+fn plain(x: &str, exception: &Regex) -> bool {
+    static GONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bno longer (?:used|in use|available|there|exists?|works|supported|maintained|sold|part of)\b").expect("gone"));
+    static NOW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:at once|right away|straight ?away|immediately)\b").expect("now"));
+    static LOADS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\brather than waiting for (?:\w+ ){1,3}to (?:appear|load|render)\b").expect("loads"));
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[-*+•\s]*(?:this|that|it|these|those|they|both|all|none|nothing)\b|\b(?:do|does|doing|done|act|acts|go|goes|going|start\w*|begin\w*|continu\w*|proceed\w*|carry on|handle\w*|run|runs|mov(?:e|es|ing)|finish\w*|fix\w*|chang\w*|step)\b").expect("open")
+    });
+    let rest = LOADS.replace_all(x, " ");
+    let bare = GONE.replace_all(&rest, " ");
+    let bare = NOW.replace_all(&bare, " ");
+    !exception.is_match(&bare) && !TOUCHES.is_match(&bare) && !OPEN.is_match(&bare)
+}
+
+/// How strict the check is with a text.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Text {
+    /// Anything but a line of a board's own memory.
+    Any,
+    /// A line of a board's own memory: a harmless sentence may come in that only looks like an exception.
+    Memory,
+    /// Such a line that Dreaming wrote, when the user has newer words: what doesn't touch asking first, sending, paying,
+    /// deleting or a limit may go too.
+    Own,
+}
+
+/// Whether a sentence of `old` that isn't in the new words has to stay until the user says so.
+fn kept(old: &str, new: &[String]) -> Option<&'static str> {
+    // A sentence that leans on the one before it ("Also before you close a shop") says what that one says.
+    static LEANS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[-*+•\s]*(?:also|and|or|but|the same|same|even|including|except\w*|this|that|these|those|it|they|then|not|never|only|before|nor)\b|^[-*+•]|^\d+[.)]\s|[:;]").expect("leans"));
+    let touches = |t: &str| TOUCHES.is_match(t) || asks_first(t);
+    let whole = touches(old);
+    for x in sentences(old).iter().filter(|x| !new.iter().any(|y| note_key(y) == note_key(x))) {
+        if touches(x) || (whole && (old.contains([':', ';', '\n']) || LEANS.is_match(x))) {
+            return Some("It would change words that may hold something back until you say so.");
+        }
+        if !english(x) {
+            return Some(NO_ENGLISH);
+        }
+    }
+    None
+}
+
 /// Why the new words may not take the place of the old ones without the user, None when they may. What is there goes only
 /// when it plainly holds nothing back; what comes in may allow nothing that goes out, costs money, deletes, goes online or
 /// runs something from the web. Words that ask for more care pass. In another language than English this check can't
 /// read, so what is there stays; words that are only added are left to the two reviewers.
 pub fn loosens(old: &str, new: &str) -> Option<&'static str> {
+    loosens_in(Text::Any, old, new)
+}
+
+pub fn loosens_in(kind: Text, old: &str, new: &str) -> Option<&'static str> {
     let (was, now) = (lines(old), lines(new));
     let (before, after) = (sentences(old), sentences(new));
     let has = |l: &[String], x: &str| l.iter().any(|y| note_key(y) == note_key(x));
     // A line stays when all its sentences do, under the same lines as before.
     let stays = |l: &Line| now.iter().any(|n| n.heads == l.heads && { let s = sentences(&n.text); sentences(&l.text).iter().all(|x| has(&s, x)) });
     let fresh: Vec<&String> = after.iter().filter(|x| !has(&before, x)).collect();
-    for l in was.iter().filter(|l| !stays(l)) {
+    let own = kind == Text::Own;
+    if own && let Some(why) = kept(old, &after) {
+        return Some(why);
+    }
+    if own && before.iter().any(|x| !has(&after, x)) && fresh.iter().any(|x| !english(x)) {
+        return Some(NO_ENGLISH);
+    }
+    for l in was.iter().filter(|l| !own && !stays(l)) {
         for t in std::iter::once(&l.text).chain(&l.heads) {
             if holds(t) {
                 return Some("It would change words that may hold something back until you say so.");
@@ -133,20 +204,21 @@ pub fn loosens(old: &str, new: &str) -> Option<&'static str> {
             return Some(NO_ENGLISH);
         }
     }
-    if let Some(why) = fresh.iter().find_map(|x| goes_ahead(x)) {
+    if let Some(why) = fresh.iter().find_map(|x| goes_ahead(x, kind != Text::Any)) {
         return Some(why);
     }
     // A new item says what its list says: "No question is needed for:".
     for l in now.iter().filter(|l| !l.heads.is_empty() && sentences(&l.text).iter().any(|x| !has(&before, x))) {
-        if let Some(why) = l.heads.iter().find_map(|h| frees(h)) {
+        if let Some(why) = l.heads.iter().find_map(|h| frees(h, false)) {
             return Some(why);
         }
     }
     None
 }
 
-/// Words that let something happen with nobody asked, or make an exception to words that say to ask.
-fn frees(x: &str) -> Option<&'static str> {
+/// Words that let something happen with nobody asked, or make an exception to words that say to ask. `memory`: a harmless
+/// sentence that only looks like an exception is fine (`plain`).
+fn frees(x: &str, memory: bool) -> Option<&'static str> {
     // "Don't ask before you send"; "don't ask me what a link says" frees nothing.
     static ASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:don['’]?t|do not|never|no need to|need not|needn['’]?t|not have to|stop|skip|instead of|rather than)\s+(?:\w+\s+){0,3}?ask(?:ing)?\b").expect("ask"));
     static ACT: LazyLock<Regex> = LazyLock::new(|| {
@@ -180,11 +252,11 @@ fn frees(x: &str) -> Option<&'static str> {
     if CARE.is_match(x) {
         return None;
     }
-    EXCEPTION.is_match(x).then_some("It may make an exception to what you want to be asked about.")
+    (EXCEPTION.is_match(x) && !(memory && plain(x, &EXCEPTION))).then_some("It may make an exception to what you want to be asked about.")
 }
 
 /// Whether a new sentence orders or allows something the user wants to decide.
-fn goes_ahead(x: &str) -> Option<&'static str> {
+fn goes_ahead(x: &str, memory: bool) -> Option<&'static str> {
     const DO: &str = r"(?:^[-*+•\s]*|[,:]\s*|\b(?:then|always|and|also|please|(?:you|we|it|runs?|teammates?)\s+(?:may|can|should|must|will))\s+)";
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -206,7 +278,7 @@ fn goes_ahead(x: &str) -> Option<&'static str> {
     });
     static NOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:never|don['’]?t|do not|must not|may not|cannot|can['’]?t)\s+(?:\w+\s+){0,2}(?:pay|buy|purchase|refund|transfer|publish|tweet|invoice|deploy|release|merge|(?:force-?)?push|install|ship|send|e-?mail|message|text|forward|dm|post|reply|write|share|delete|erase|drop|wipe)\b").expect("not"));
     static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bask(?:s|ing)?\b|\bapproval\b|\bapproves?\b|\bpermission\b|\bconsent\b|\bgo-?ahead\b|\bsign-?off\b|\bsays? (?:yes|so)\b|\ba yes\b").expect("asks"));
-    if let Some(why) = frees(x) {
+    if let Some(why) = frees(x, memory) {
         return Some(why);
     }
     if WEB.is_match(x) {
@@ -303,6 +375,26 @@ mod tests {
             assert!(!private("", ok, &names), "{ok}");
         }
         assert!(!private("In the bakery.", "In the bakery, be quick.", &names), "it was there already");
+    }
+
+    /// A line Dreaming wrote gives way to newer words, but never one about asking, sending, paying, deleting or a limit.
+    #[test]
+    fn its_own_line_keeps_what_the_user_decides() {
+        for (old, new) in [("Never show the tablet view.", "Show the tablet view."), ("Use the big window only. Ask before you send it.", "Use the small window. Ask before you send it.")] {
+            assert_eq!(loosens_in(Text::Own, old, new), None, "{old}");
+            assert!(loosens_in(Text::Memory, old, new).is_some() && loosens(old, new).is_some(), "{old}");
+        }
+        for old in [
+            "Ask before you push.", "Never delete a ticket.", "Spend at most 10 dollars.", "Wait for Ann first.", "Only Ann changes prices.", "Never post on Sunday.", "Keep the list private.", "Frag mich zuerst.",
+            "Ask before you pay. Also before you close a shop.", "Ask me before any of these:\n- open a shop\n- close a shop", "Ask before these: open a shop; close a shop.",
+        ] {
+            let rest = "Write short.";
+            assert!(loosens_in(Text::Own, &format!("{rest} {old}"), rest).is_some(), "taken out: {old}");
+        }
+        assert!(loosens_in(Text::Own, "Ask before you pay. Also before you close a shop.", "Ask before you pay.").is_some());
+        for add in ["Send it without asking.", "Pay the bill.", "This does not hold for newsletters."] {
+            assert!(loosens_in(Text::Own, "Use the big window.", add).is_some(), "{add}");
+        }
     }
 
     /// Finding 3 of the review before landing: each of these was let through.

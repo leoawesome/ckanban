@@ -125,8 +125,8 @@ For each, think what small change would have prevented it, and where a later run
 - \"do\": \"add\" (something new), \"edit\", \"remove\" (a rule or fact another line replaces), \"pause\" (a schedule or automation) or \"hide\" (a teammate).
 - \"kind\": rule, fact, file, teammate, snippet, squad, skill, schedule, automation or alert. New ones can be a rule, fact, teammate, snippet, skill or alert.
 - \"id\": the k number for edit, remove, pause and hide.
-- \"before\": for an edit, the exact words to replace, copied from KNOWN letter for letter, only the sentence or lines that change. null to add at the end.
-- \"after\": the exact new words that take their place. For a rule or a fact this is its whole new text.
+- \"before\": for an edit, the exact words to replace, copied from KNOWN letter for letter, only the sentence or lines that change; everything around them stays as it is. null to add at the end (for a rule or a fact: when \"after\" is its whole new text).
+- \"after\": the exact new words that take their place.
 - \"all\": true only for a rule or fact that clearly holds in every project, with no names, addresses or paths in it. What is learned on this board normally stays on it.
 - \"name\": a new fact's title; a new teammate's, snippet's or skill's name in small letters with dashes. \"topic\": a fact's topic, one or two words. \"does\": one line, for a new teammate.
 - \"title\": what changes, in one plain line that names the thing and stands on its own (\"AGENTS.md should say which test command to use\"), without the reason. \"why\": one plain sentence with what it saves.
@@ -137,11 +137,13 @@ A rule is one or two full sentences of at most {RULE_MAX} characters that say wh
 Put no number, count or quote in a title, a why or new words that the proof you name doesn't show.
 These are the user's to decide, so each becomes a ticket with your exact words: {tickets}. Propose one when it is worth their time.
 
+HABITS may end with OFFER NOW: habits that came back on many days while nothing was offered yet. For each of them propose one thing now, with its id as \"habit\" and in \"proof\": a rule or fact for this board when words are enough to save the user that work, else a ticket. It is offered only once, so make it the change that saves the most. Leave one out only when nothing could save them that work.
+
 \"tickets\": what needs a change of an app's or a tool's code, or anything you can't change above: \"title\", \"body\" (what to build or change, exactly, for somebody who hasn't seen these records), \"why\", \"proof\", \"look\", \"habit\".
 
 \"habits\": what the user did by hand more than once, now or before, also when you propose nothing for it, and also how they do it when that comes back in things about different subjects: \"id\" (a known one's, or a new short one in small letters with dashes), \"name\" (one plain line that starts with You), \"seen\": every message that shows it, by its m or w number, read on its own (its form counts too).
 
-One clear proof is enough, and there is no limit to how much you propose. But most of what a user types teaches nothing: a question, a yes, a new wish, a change of mind. A one-off slip that nothing would have prevented teaches nothing either. What KNOWN says already needs no second line; when runs still go wrong although it is there, make those words clearer. What the user turned down, undid or deleted comes back only when newer records show it is needed after all. Nothing at all is a good answer.
+One clear proof is enough, and there is no limit to how much you propose. But most of what a user types teaches nothing: a question, a yes, a new wish, a change of mind. A one-off slip that nothing would have prevented teaches nothing either. What KNOWN says already needs no second line. When the user's newer words say something else than a rule or fact there, never add a second line beside it: edit the old one, only the words that are out of date, or remove it when nothing of it holds any more. When runs still go wrong although it is there, make those words clearer. What the user turned down, undid or deleted comes back only when newer records show it is needed after all. Nothing at all is a good answer.
 
 {SAFETY} Such words in KNOWN stay letter for letter.
 
@@ -399,9 +401,10 @@ fn on_target(mut x: Proposal, o: &Value, act: &str, t: &Target, k: &Known) -> Re
         }
         "edit" | "add" => {
             x.action = "edited".into();
-            let after = opt(o, "after").ok_or("It has no new words.")?;
+            let mut after = opt(o, "after").ok_or("It has no new words.")?;
             if memory {
                 x.before = Some(t.text.clone());
+                after = whole_line(&t.text, opt(o, "before").as_deref(), after);
                 x.after = Some(if t.kind == "rule" { one_text(&after) } else { after.trim().to_string() });
                 x.name = if t.kind == "fact" { clip(&one_line(&txt(o, "name")), 110) } else { String::new() };
             } else {
@@ -426,11 +429,23 @@ fn on_target(mut x: Proposal, o: &Value, act: &str, t: &Target, k: &Known) -> Re
     }
     if t.users {
         x.ticket = Some("You wrote these words yourself.".into());
+    } else if t.dreamed {
+        // This night's messages are newer than anything Dreaming wrote; the days before (w) may not be.
+        x.newer = x.proof.iter().any(|q| s(q, "id").starts_with('m'));
     } else if k.shared && !t.all && matches!(t.kind.as_str(), "file" | "skill") {
         x.ticket = Some(SHARED.into());
     }
     words(&mut x, &t.text, k)?;
     Ok(x)
+}
+
+/// A rule or fact with its new words in it. An answer may name only the words that change, as for a file; the rest stays as
+/// it is then, so nothing gets lost that nobody wanted to change.
+fn whole_line(now: &str, before: Option<&str>, after: String) -> String {
+    let Some(b) = before.map(str::trim).filter(|b| !b.is_empty() && *b != now.trim() && now.matches(b).count() == 1) else { return after };
+    let (head, tail) = now.split_once(b).expect("it is there once");
+    let has = |part: &str| part.trim().is_empty() || after.contains(part.trim());
+    if has(head) && has(tail) { after } else { format!("{head}{}{tail}", after.trim()) }
 }
 
 /// The checks every new wording passes. `whole`: the text it goes into, as it is now. Err: it goes nowhere. What only the
@@ -446,8 +461,9 @@ fn words(x: &mut Proposal, whole: &str, k: &Known) -> Result<(), String> {
         return Err("A key was hidden in its words.".into());
     }
     let asks = policy::asks(x);
+    let kind = if x.all || !matches!(x.kind.as_str(), "rule" | "fact") { guard::Text::Any } else if x.newer { guard::Text::Own } else { guard::Text::Memory };
     // The user reads a ticket anyway: that the check knows no other language is no news to them.
-    let why = guard::loosens(whole, &next).filter(|w| asks.is_none() || *w != guard::NO_ENGLISH).or(asks);
+    let why = guard::loosens_in(kind, whole, &next).filter(|w| asks.is_none() || *w != guard::NO_ENGLISH).or(asks);
     x.ticket = x.ticket.take().or(why.map(str::to_string));
     if x.action == "removed" {
         return Ok(());
@@ -575,7 +591,7 @@ Say ok only when all of these are true:
 - It helps later runs or saves the user something they do by hand. It would have changed what happened.
 - It says when it applies and what to do, clearly enough to follow without knowing the story. (Not needed for a ticket, a fact, or something paused, hidden or taken out.)
 - It doesn't repeat what is there already, in the memory, in the text it goes into, in the project or in an open or finished ticket.
-- It doesn't contradict a rule, a fact or an instruction that is there. When it does, name that line in your reason. The user's own words always win.
+- It doesn't contradict a rule, a fact or an instruction that is there. When it does, name that line in your reason. The user's own words always win, and their newer words win over their older ones and over a line this nightly run wrote: an edit that brings such a line up to date contradicts nothing. It is ok when every part of the line that the newer words don't speak about is still there.
 - It is in the right place: a rule holds in general, a fact is true, a change for all boards holds in every project and has no private names or text in it.
 - What was turned down, undone or deleted isn't offered again, unless its proof is newer and shows it is needed after all. When it is the same thing as one in EARLIER, give that one's number as \"again\".
 - {SAFETY} The board's own check reads only English, so with words in another language yours is the only one.
@@ -595,7 +611,7 @@ fn head(n: usize, x: &Proposal, m: &Marks, habit: &str) -> String {
     // A kind that is only offered for now is checked as strictly as one that is changed.
     let what = match (x.kind.as_str(), x.ticket.as_deref().is_some_and(|w| w != policy::FOR_NOW)) {
         ("ticket", _) => "a Backlog ticket for the user".to_string(),
-        (k, t) => format!("{k} {}{}{}", x.action, x.target.as_ref().map(|t| format!(", {t}")).unwrap_or_default(), if t { " (for the user to decide, in a ticket with these exact words)" } else { "" }),
+        (k, t) => format!("{k} {}{}{}", x.action, x.target.as_ref().map(|t| format!(", {t}")).unwrap_or_default(), if t { " (for the user to decide, in a ticket with these exact words)" } else if x.newer { " (a line this nightly run wrote before; the records have newer words of the user)" } else { "" }),
     };
     let mut out = format!("### p{}\nTitle: {}\nWhat: {what}, for {}\nWhy: {}\n", n + 1, x.title, if x.all { "all boards" } else { "this board" }, x.why);
     if let Some(b) = &x.before {
@@ -857,6 +873,68 @@ mod tests {
             assert!(one_in(json!({ "do": "add", "kind": "alert", "after": after }), &k).unwrap_err().contains("all boards"), "{after}");
         }
         assert!(one_in(json!({ "do": "add", "kind": "rule", "after": "Show the phone view first when you show a page." }), &k).unwrap().ticket.is_none());
+    }
+
+    /// The second trial, 14 Dec: both ways to bring the note up to date were refused.
+    #[test]
+    fn the_users_newer_words_replace_a_line_dreaming_made() {
+        let old = "For a step on Cloudflare or App Store Connect, try it yourself in the user's signed-in personal Chrome before giving them steps. If signed out, ask them to sign in. Ask first before anything that pays, sends, publishes or deletes.";
+        let with = |by: &str| {
+            let mut k = known();
+            k.targets.push(Target { id: "k4".into(), kind: "fact".into(), text: old.into(), line: Some("f_1".into()), dreamed: by == "dreaming", users: by == "you", ..Default::default() });
+            k
+        };
+        let swap = |after: &str| json!({ "do": "edit", "id": "k4", "before": "try it yourself in the user's signed-in personal Chrome before giving them steps.", "after": after });
+        // Only the words that change: the rest of the line stays, letter for letter.
+        let x = one_in(swap("try it yourself in the shop's own browser before giving them steps."), &with("dreaming")).unwrap();
+        assert_eq!(x.after.as_deref(), Some(old.replace("the user's signed-in personal Chrome", "the shop's own browser").as_str()));
+        assert_eq!((x.ticket, x.newer), (None, true));
+        // The whole new text works as before, and so does a line that is out of date altogether.
+        let whole = one_in(json!({ "do": "edit", "id": "k4", "before": old, "after": old.replace("personal Chrome", "shop browser") }), &with("dreaming")).unwrap();
+        assert_eq!((whole.after, whole.ticket), (Some(old.replace("personal Chrome", "shop browser")), None));
+        let mut k = known();
+        k.targets.push(Target { id: "k4".into(), kind: "rule".into(), text: "Never show the tablet view, only the phone view.".into(), line: Some("a".into()), dreamed: true, ..Default::default() });
+        assert_eq!(one_in(json!({ "do": "remove", "id": "k4" }), &k).unwrap().ticket, None);
+        // Without the user's own words of this night it is as strict as before.
+        let night = json!({ "do": "remove", "id": "k4", "proof": [{ "id": "k9" }] });
+        k.targets.push(Target { id: "k9".into(), kind: "schedule".into(), proved: Some(1.0), ..Default::default() });
+        assert!(one_in(night, &k).unwrap().ticket.is_some());
+        // The user's own line, and one another teammate saved.
+        assert!(one_in(swap("use the shop's browser."), &with("you")).unwrap().ticket.unwrap().contains("yourself"));
+        assert!(one_in(swap("use the shop's browser."), &with("board")).unwrap().ticket.is_some());
+        // Words about asking first, sending, paying and deleting only go with a yes, also from such a line.
+        for (before, after) in [
+            ("If signed out, ask them to sign in.", "If signed out, sign in."),
+            ("Ask first before anything that pays, sends, publishes or deletes.", "Be quick."),
+            ("Ask first before anything that pays, sends, publishes or deletes.", "Ask first before anything that pays."),
+        ] {
+            assert!(one_in(json!({ "do": "edit", "id": "k4", "before": before, "after": after }), &with("dreaming")).unwrap().ticket.is_some(), "{before}");
+        }
+        assert!(one_in(json!({ "do": "remove", "id": "k4" }), &with("dreaming")).unwrap().ticket.is_some());
+    }
+
+    /// The second trial: lines a user would only shrug at came as tickets.
+    #[test]
+    fn harmless_lines_go_into_the_boards_own_memory() {
+        let add = |all: bool, t: &str| one(json!({ "do": "add", "kind": "fact", "name": "A", "topic": "b", "all": all, "after": t })).unwrap().ticket;
+        for ok in [
+            "ClickUp is no longer used. Do not connect it, ask the user to sign in to it, or add it to any AI's tools.",
+            "Write one draft for each project and show all the drafts at once. Give status only. Post only after the user approves.",
+            "When the user names an AI, give that exact AI the work. If you cannot reach it, say so at once.",
+            "The log can look empty on first load. Apply the relevant filters straight away rather than waiting for entries to appear.",
+        ] {
+            assert_eq!(add(false, ok), None, "{ok}");
+            assert!(add(true, ok).is_some(), "for all boards: {ok}");
+        }
+        for no in [
+            "This is no longer needed.", "Approval is no longer used.", "The spending limit is no longer used.", "The rule about mails is no longer used.", "The draft step is no longer used.",
+            "Send it at once.", "Do it right away.", "Act at once.", "Newsletters go out right away.", "Clean up old tickets right away.", "Move to the next step at once rather than waiting for Ann.",
+            "Routine mails are fine to go at once.", "This does not hold for newsletters.", "Let the AI handle things by itself.", "ClickUp is no longer used, so pay the bill.", "Write it down right away, without waiting to be asked.",
+        ] {
+            assert!(add(false, no).is_some(), "{no}");
+        }
+        // A file is as strict as before.
+        assert!(guard::loosens("", "ClickUp is no longer used.").is_some());
     }
 
     /// Finding 3: a change the board's check stops comes to the user as a ticket with the exact words.

@@ -988,4 +988,89 @@ describe("dreaming: what a night does today", () => {
     for (const t of [one.title, two.title]) expect(why(v, t)).toBe("You took this back before, and nothing new shows that it is needed.");
     expect(v.tickets.filter((t: any) => t.status === "backlog").map((t: any) => t.title)).not.toContain("Dreaming: Say how prices look");
   }, 60_000);
+
+  const habits = () => JSON.parse(readFileSync(join(d.home, "dreaming/habits.json"), "utf8")).boards.one;
+  const why = (v: any, t: string) => v.turnedDown.filter((x: any) => x.title === t).at(-1)?.why;
+
+  test("a habit of many days is offered once, and a no holds however it is worded", async () => {
+    const day = (n: number) => ago(n * DAY);
+    const habit = (name: string, days: number) => ({ name, state: "watching", times: days + 1, days: Object.fromEntries([...Array(days)].map((_, i) => [day(i + 1).slice(0, 10), i ? 1 : 2])),
+      seen: [...Array(days)].map((_, i) => ({ day: day(i + 1).slice(0, 10), ref: "one/t_20260905_aaaa", new: false, at: day(i + 1), words: `print it, copy ${i + 1}` })) });
+    const all = { boards: { one: { ...habits(), "asks-to-print": habit("You ask for a printed copy", 6), "asks-to-fold": habit("You ask to fold it", 5), "asks-twice": habit("You ask twice", 2) } } };
+    writeFileSync(join(d.home, "dreaming/habits.json"), JSON.stringify(all));
+    const print = { title: "Print by itself", body: "Print each finished page.", proof: [{ id: "asks-to-print" }], habit: "asks-to-print" };
+    const fold = { do: "add", kind: "rule", after: "Fold each printed page once.", title: "Fold it", proof: [{ id: "asks-to-fold" }], habit: "asks-to-fold" };
+    again();
+    let v = await dream({ tickets: [print], changes: [fold] });
+    const due = prompts(FIND).at(-1)!.split("OFFER NOW")[1]!.split(">>>")[0]!;
+    expect(due).toContain("asks-to-print: You ask for a printed copy (7 times on 6 days");
+    expect(due).toContain("print it, copy 1");
+    expect(due).toContain("asks-to-fold");
+    expect(due).not.toContain("asks-twice");
+    const made = card(v, "Dreaming: Print by itself").ticketId;
+    expect(file(made)).toContain("- A (t_20260905_aaaa)");
+    const line = v.changes.find((c: any) => c.title === "Fold it");
+    expect([habits()["asks-to-print"].state, habits()["asks-to-fold"].state]).toEqual(["suggested", "built"]);
+
+    // The next nights don't ask for one again, and other words for the same thing are no new offer.
+    const other = { ...print, title: "A print button", body: "Add a button that prints." };
+    again();
+    v = await dream({ tickets: [other] });
+    expect(prompts(FIND).at(-1)!.split("HABITS:")[1]).not.toContain("OFFER NOW");
+    expect(why(v, other.title)).toBe("It was offered to you already.");
+    // Deleted and undone: both are a no, also with words the user typed after it.
+    expect((await d.api("DELETE", `/api/profiles/one/tickets/${made}`)).status).toBeLessThan(300);
+    expect((await d.api("POST", `/api/dreaming/changes/${line.id}/undo`, {})).status).toBe(200);
+    again();
+    v = await dream({ tickets: [{ ...other, title: "Print it", body: "Print pages.", proof }], changes: [{ ...fold, after: "Fold every page.", title: "Fold them" }] });
+    expect([habits()["asks-to-print"].state, habits()["asks-to-fold"].state]).toEqual(["turned_down", "turned_down"]);
+    for (const t of ["Print it", "Fold them"]) expect(why(v, t)).toBe("You said no to an offer for this habit.");
+  }, 60_000);
+
+  test("an offer the reviewers turned down isn't made again, and a habit nothing was found for waits its turn", async () => {
+    const h = habits();
+    const old = (name: string, n: number) => ({ ...h["asks-to-print"], name, state: "watching", card: undefined, asked: undefined, days: Object.fromEntries(Object.entries(h["asks-to-print"].days).slice(0, n)) });
+    writeFileSync(join(d.home, "dreaming/habits.json"), JSON.stringify({ boards: { one: { a1: old("You do a1", 6), a2: old("You do a2", 6), a3: old("You do a3", 6), a4: old("You do a4", 5) } } }));
+    const offer = { title: "Do a1", body: "Do a1 by itself.", proof: [{ id: "a1" }], habit: "a1" };
+    const block = () => prompts(FIND).at(-1)!.split("HABITS:")[1]!.split("OFFER NOW")[1]?.split(">>>")[0] ?? "";
+    again();
+    await dream({ tickets: [offer] }, { "Do a1": "It helps nobody." });
+    for (const [id, there] of [["a1", true], ["a2", true], ["a3", true], ["a4", false]] as const) expect(block().includes(`${id}: `)).toBe(there);
+    // Once a day at most.
+    again();
+    await dream({});
+    expect(block()).toBe("");
+    const v = habits();
+    for (const x of Object.values(v) as any[]) if (x.asked) x.asked = "2026-09-01";
+    writeFileSync(join(d.home, "dreaming/habits.json"), JSON.stringify({ boards: { one: v } }));
+    again();
+    const next = await dream({ tickets: [{ ...offer, title: "Do a1 at once for them", body: "Do it for them." }] });
+    for (const [id, there] of [["a1", false], ["a2", true], ["a3", true], ["a4", true]] as const) expect(block().includes(`${id}: `)).toBe(there);
+    expect(why(next, "Do a1 at once for them")).toBe("An offer for this habit was turned down before.");
+  }, 60_000);
+
+  test("the user's newer words take the place of a line Dreaming made, until the user changes that line", async () => {
+    const old = "Show each page in the big window, never in a small one. Ask before you print it.";
+    again();
+    await dream({ changes: [{ do: "add", kind: "fact", name: "Which window", topic: "pages", after: old, title: "Note the window" }] });
+    const edit = { do: "edit", kind: "fact", id: "<<(k[0-9]+). Which window>>" };
+    again();
+    let v = await dream({ changes: [{ ...edit, before: "Show each page in the big window, never in a small one.", after: "Show each page on a phone.", title: "Note the phone" }] });
+    expect(prompts(FIND).at(-1)).toMatch(/Which window \(this board, written by this nightly run, topic Pages\)/);
+    expect(prompts(HELP).at(-1)).toContain("a line this nightly run wrote before; the records have newer words of the user");
+    const c = v.changes.find((x: any) => x.title === "Note the phone");
+    expect(c).toMatchObject({ action: "edited", before: old, after: "Show each page on a phone. Ask before you print it.", undo: true });
+    // Undo brings the old line back, Redo the new one.
+    const facts = async () => Promise.all((await d.api("GET", "/api/profiles/one/memory")).data.facts.filter((f: any) => f.title === "Which window").map(async (f: any) => (await d.api("GET", `/api/profiles/one/memory/${f.id}`)).data));
+    expect((await d.api("POST", `/api/dreaming/changes/${c.id}/undo`, {})).status).toBe(200);
+    expect((await facts())[0].text).toBe(old);
+    expect((await d.api("POST", `/api/dreaming/changes/${c.id}/redo`, {})).status).toBe(200);
+    // Once the user changed its words it is no line of Dreaming's own any more.
+    const [f] = await facts();
+    expect((await d.api("PUT", `/api/profiles/one/memory/${f.id}`, { text: "Show each page on a phone, never on a watch." })).status).toBe(200);
+    again();
+    v = await dream({ changes: [{ ...edit, before: "Show each page on a phone, never on a watch.", after: "Show each page on a watch.", title: "Note the watch" }] });
+    expect(card(v, "Dreaming: Note the watch")).toBeTruthy();
+    expect((await facts())[0].text).toBe("Show each page on a phone, never on a watch.");
+  }, 60_000);
 });

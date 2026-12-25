@@ -36,6 +36,10 @@ const SETTLE_MS: f64 = 30_000.0;
 const FORGET_DAYS: f64 = 45.0;
 const HABITS_SHOWN: usize = 150;
 const EARLIER_SHOWN: usize = 120;
+/// A habit seen this often on this many days, with nothing offered for it yet, is worth an offer: a few a night.
+const OFFER_TIMES: i64 = 5;
+const OFFER_DAYS: usize = 4;
+const OFFERS_ASKED: usize = 3;
 /// Bytes of each of these two lists in a prompt.
 const LIST_MAX: usize = 15_000;
 /// Finder calls of one night, over all boards; each has two reviewers behind it at most. After weeks off the rest is read
@@ -426,13 +430,22 @@ impl Dreaming {
         // A quiet night gets a shorter list of what is known: that list is most of its cost.
         let new = part.said.iter().map(|m| m.own.len().min(read::SHOWN) + 100).sum::<usize>() + 1_500 * groups.len();
         let room = (35_000 + 4 * new).min(known::LIST - if at.ways.list.is_empty() { 0 } else { read::WAYS_MAX });
-        let (known, list, habits, kept, earlier, offers) = self.off(move |d| {
+        let today = run.date.clone();
+        let (known, list, habits, due, kept, earlier, offers) = self.off(move |d| {
             let offers = d.files.load("offers.json")?.as_array().cloned().unwrap_or_default();
             let (earlier, offers) = earlier_list(&offers, &b);
             let known = d.known(&b)?;
             let list = known.list(room);
             let all = d.habits()?;
-            Ok((known, list, habit_list(&all, &b), all["boards"][&b].clone(), earlier, offers))
+            let kept = all["boards"][&b].clone();
+            let due = due(&kept, &today);
+            let mut now = String::new();
+            for id in &due {
+                now += &habit_line(id, &kept[id]);
+                now.extend(d.sightings(&b, &kept[id]).iter().rev().take(5).rev().map(|(day, words)| format!("  {day}: {}\n", read::clip(&one_line(words), 160))));
+            }
+            let habits = habit_list(&all, &b, LIST_MAX.saturating_sub(now.len()));
+            Ok((known, list, if due.is_empty() { habits } else { format!("{habits}\nOFFER NOW\n{now}") }, due, kept, earlier, offers))
         }).await?;
         let (list, cut) = list;
         let p = Part { said: &part.said, groups: &groups, ways: &at.ways, habits: &kept };
@@ -443,7 +456,8 @@ impl Dreaming {
 
         // What the board can tell by itself, before anyone reviews it.
         let mut turned: Vec<Value> = found.refused.iter().map(|(t, why)| turned(t, why, "board")).collect();
-        found.proposals.retain(|x| match said_no(x, &offers) {
+        let habit_of = &found.habit_of;
+        found.proposals.retain(|x| match said_no(x, &offers).or_else(|| offered(x, &kept[habit_of.get(&x.id)?])) {
             Some(why) => {
                 turned.push(turned_of(x, why, "board"));
                 false
@@ -454,7 +468,11 @@ impl Dreaming {
         let (b2, mut asked) = (slug.to_string(), proposals.clone());
         let known = Arc::new(known);
         let k2 = known.clone();
+        let shown: Vec<Value> = proposals.iter().map(|x| found.habit_of.get(&x.id).map_or(Value::Null, |id| kept[id]["seen"].clone())).collect();
         let there = self.off(move |d| {
+            for (x, seen) in asked.iter_mut().zip(shown).filter(|(x, _)| x.sources.is_empty()) {
+                x.sources = d.where_seen(&b2, &seen);
+            }
             let there = d.there(&b2, &k2, &mut asked);
             Ok((asked, there))
         }).await?;
@@ -506,11 +524,16 @@ impl Dreaming {
             (proof, help) = (a?, b?);
             seen = proof.1.iter().flat_map(|t| ask::seen_habits(t, h)).collect();
         }
-        let mut agreed = Vec::new();
+        let (mut agreed, mut refused) = (Vec::new(), Vec::new());
         for (i, x) in proposals.iter().enumerate() {
             match judge(x, &proof.0[i], &help.0[i], &offers) {
                 Ok(()) => agreed.push(x.clone()),
-                Err((by, why)) => turned.push(turned_of(x, &why, by)),
+                Err((by, why)) => {
+                    if by != "board" {
+                        refused.extend(found.habit_of.get(&x.id).cloned());
+                    }
+                    turned.push(turned_of(x, &why, by));
+                }
             }
         }
 
@@ -522,7 +545,7 @@ impl Dreaming {
         }).collect();
         let journal = json!({
             "date": run.date, "board": slug, "until": iso(at.place), "shared": known.shared, "todo": agreed, "turned": turned,
-            "habits": habits, "habitOf": found.habit_of, "lookedBack": at.looked_back.then(|| iso(at.until)),
+            "habits": habits, "habitOf": found.habit_of, "asked": due, "refused": refused, "lookedBack": at.looked_back.then(|| iso(at.until)),
         });
         let answers = json!({
             "board": slug, "from": iso(at.from), "until": iso(at.until), "messages": part.said.len(), "notShown": { "known": cut, "searches": at.left }, "daysBefore": at.ways.list.len(), "proposals": proposals, "turnedDown": turned, "agreed": agreed.iter().map(|x| &x.id).collect::<Vec<_>>(),
@@ -559,6 +582,17 @@ impl Dreaming {
         self.files.save(&name, &json!({ "since": iso(until), "lookedBack": looked_back.map_or(last, Value::from) }))
     }
 
+    /// The tickets where a habit showed last, for a proposal whose proof is the count from before.
+    fn where_seen(&self, board: &str, seen: &Value) -> Vec<Value> {
+        let mut ids: Vec<&str> = Vec::new();
+        for id in seen.as_array().into_iter().flatten().rev().filter_map(|m| Some(s(m, "ref").split_once('/')?.1)) {
+            if !ids.contains(&id) && ids.len() < 5 {
+                ids.push(id);
+            }
+        }
+        ids.into_iter().filter_map(|id| self.d.core.index.ticket(board, id)).map(|t| json!({ "slug": board, "ticketId": t.id, "title": t.title })).collect()
+    }
+
     /// The last sightings of a habit with their words: kept with it, or read from the ticket's log (the first list had none).
     fn sightings(&self, board: &str, habit: &Value) -> Vec<(String, String)> {
         let dir = self.data();
@@ -589,7 +623,7 @@ impl Dreaming {
             let x: Proposal = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
             let slot = (!x.all).then_some(board.as_str());
             let habit = j["habitOf"][&x.id].as_str().map(str::to_string);
-            let offer = |state: &str, ticket: Option<&str>| json!({ "id": x.id, "board": board, "all": x.all, "at": iso(now), "title": x.title, "key": key_of(&x), "state": state, "ticketId": ticket });
+            let offer = |state: &str, ticket: Option<&str>| json!({ "id": x.id, "board": board, "all": x.all, "at": iso(now), "title": x.title, "key": key_of(&x), "state": state, "ticketId": ticket, "habit": habit });
             let noted = self.files.day(&date)?.and_then(|d| list(&d, "boards").iter().flat_map(|b| list(b, "changes")).find(|c| s(c, "id") == x.id).cloned());
             let done = match noted {
                 Some(c) => Done::Change(c),
@@ -636,7 +670,8 @@ impl Dreaming {
             })?;
             let mut h = self.habits()?;
             let noticed = count_habits(&mut h, &board, list(&j, "habits"), &cards, now);
-            if !list(&j, "habits").is_empty() || !cards.is_empty() {
+            let marked = mark_offers(&mut h["boards"][&board], &j);
+            if marked || !list(&j, "habits").is_empty() || !cards.is_empty() {
                 self.files.save_compact("habits.json", &h)?;
             }
             noticed
@@ -664,6 +699,8 @@ impl Dreaming {
         let now = iso(now_ms());
         let log = memory::changes(&self.data());
         let mut gone: Vec<String> = Vec::new();
+        // Habits whose change the user took back, with their board.
+        let mut back: Vec<(String, String)> = Vec::new();
         self.offers_change(|l| {
             for o in l.iter_mut().filter(|o| o["noAt"].is_null()) {
                 if o["ticketId"].is_string() && o["done"] != true {
@@ -695,11 +732,17 @@ impl Dreaming {
                     l.push(json!({ "id": id, "board": c["slug"].as_str().unwrap_or(""), "all": c["slug"].is_null(), "at": at, "title": c["text"], "key": note_key(s(c, "text")), "state": "taken_out", "noAt": at }));
                 }
             }
+            let no = |o: &&Value| o["noAt"].is_string() && o["habit"].is_string() && s(o, "state") != "turned_down";
+            back.extend(l.iter().filter(no).map(|o| (s(o, "board").to_string(), s(o, "habit").to_string())));
         })?;
-        if gone.is_empty() {
+        let mut h = self.habits()?;
+        back.retain(|(b, id)| s(&h["boards"][b][id], "state") == "built");
+        if gone.is_empty() && back.is_empty() {
             return Ok(());
         }
-        let mut h = self.habits()?;
+        for (b, id) in back {
+            h["boards"][&b][&id]["state"] = "turned_down".into();
+        }
         for x in h["boards"].as_object_mut().into_iter().flat_map(|b| b.values_mut()).flat_map(|m| m.as_object_mut().into_iter().flat_map(|m| m.values_mut())).filter(|x| s(x, "state") == "suggested") {
             if gone.iter().any(|id| id == s(x, "card")) {
                 x["state"] = "turned_down".into();
@@ -790,6 +833,48 @@ fn no_again(x: &Proposal, o: &Value) -> Option<&'static str> {
     }
 }
 
+/// The habits to make an offer for now: seen on many days, and nothing offered or turned down yet. A few a night, the ones
+/// that waited longest first, so one nothing can be done about doesn't hold up the others.
+fn due(habits: &Value, today: &str) -> Vec<String> {
+    let days = |h: &Value| h["days"].as_object().map_or(0, |d| d.len());
+    let all: Vec<(&String, &Value)> = habits.as_object().into_iter().flatten().collect();
+    if all.iter().any(|(_, h)| s(h, "asked") == today) {
+        return Vec::new();
+    }
+    let mut l: Vec<_> = all.into_iter().filter(|(_, h)| s(h, "state") == "watching" && h["refused"].is_null() && h["times"].as_i64().unwrap_or(0) >= OFFER_TIMES && days(h) >= OFFER_DAYS).collect();
+    l.sort_by_key(|(_, h)| (s(h, "asked").to_string(), std::cmp::Reverse(days(h))));
+    l.into_iter().take(OFFERS_ASKED).map(|(id, _)| id.clone()).collect()
+}
+
+/// Notes in a board's habits which ones the finder was asked about (`asked`) and which offers the reviewers turned down
+/// (`refused`). Whether anything was noted.
+fn mark_offers(habits: &mut Value, journal: &Value) -> bool {
+    let mut any = false;
+    for key in ["asked", "refused"] {
+        for id in list(journal, key).iter().filter_map(Value::as_str) {
+            if habits[id].is_object() {
+                habits[id][key] = journal["date"].clone();
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// Why nothing is offered for a habit a second time. A line of the memory may still be made clearer, or follow the user's
+/// newer words, for a habit that got something.
+fn offered(x: &Proposal, habit: &Value) -> Option<&'static str> {
+    let better = x.ticket.is_none() && matches!(x.kind.as_str(), "rule" | "fact") && x.action != "added";
+    let by_count = x.proof.iter().all(|q| s(q, "id") == "habit");
+    match s(habit, "state") {
+        _ if x.newer => None,
+        "turned_down" | "leave" => Some("You said no to an offer for this habit."),
+        "suggested" | "built" if !better => Some("It was offered to you already."),
+        _ if habit["refused"].is_string() && by_count => Some("An offer for this habit was turned down before."),
+        _ => None,
+    }
+}
+
 /// Both reviewers must say yes. Err: who said no, and why.
 fn judge(x: &Proposal, proof: &Verdict, help: &Verdict, offers: &[Value]) -> Result<(), (&'static str, String)> {
     let silent = || (false, "The reviewer gave no clear answer about it.".to_string(), None);
@@ -827,14 +912,14 @@ fn earlier_list(offers: &[Value], board: &str) -> (String, Vec<Value>) {
         format!("[e{}] {} {} ({state})\n", i + 1, s(o, "at").get(..10).unwrap_or(""), read::clip(s(o, "title"), 160))
     };
     // The board itself compares with all of them (`said_no`), also the ones that don't fit here.
-    (fit(l.iter().take(EARLIER_SHOWN).enumerate().map(line)), l)
+    (fit(LIST_MAX, l.iter().take(EARLIER_SHOWN).enumerate().map(line)), l)
 }
 
-/// As many whole lines as `LIST_MAX` has room for.
-fn fit(l: impl Iterator<Item = String>) -> String {
+/// As many whole lines as there is room for.
+fn fit(room: usize, l: impl Iterator<Item = String>) -> String {
     let mut out = String::new();
     for x in l {
-        if out.len() + x.len() > LIST_MAX {
+        if out.len() + x.len() > room {
             break;
         }
         out += &x;
@@ -882,16 +967,21 @@ fn habits_by_board(v: Value) -> Value {
 }
 
 /// The habits seen lately on this board, for its finder: another board's AI may be another company's.
-fn habit_list(v: &Value, board: &str) -> String {
+fn habit_list(v: &Value, board: &str, room: usize) -> String {
     let mut l: Vec<(&String, &Value)> = v["boards"][board].as_object().into_iter().flatten().collect();
     l.sort_by_key(|(_, h)| std::cmp::Reverse(last_day(h)));
-    let state = |h: &Value| match s(h, "state") {
+    fit(room, l.iter().take(HABITS_SHOWN).map(|(id, h)| habit_line(id, h)))
+}
+
+fn habit_line(id: &str, h: &Value) -> String {
+    let state = match s(h, "state") {
         "suggested" => ", the user has a ticket for it",
         "built" => ", something was made for it",
         "turned_down" | "leave" => ", the user said to leave it",
+        _ if h["refused"].is_string() => ", an offer for it was turned down",
         _ => "",
     };
-    fit(l.iter().take(HABITS_SHOWN).map(|(id, h)| format!("{id}: {} ({} times on {} days, last {}{})\n", s(h, "name"), h["times"], h["days"].as_object().map_or(0, |d| d.len()), last_day(h), state(h))))
+    format!("{id}: {} ({} times on {} days, last {}{state})\n", s(h, "name"), h["times"], h["days"].as_object().map_or(0, |d| d.len()), last_day(h))
 }
 
 /// Counts tonight's sightings (each message once, also after a stop) and marks the habits something was made for. The
@@ -1018,6 +1108,6 @@ mod tests {
         assert_eq!(x("a", "one")["times"], 90, "seen on one board: counted as before");
         assert!(x("b", "one").is_null() && v["habits"].is_null());
         assert_eq!(habits_by_board(v.clone()), v);
-        assert!(!habit_list(&v, "b").contains("Only a"));
+        assert!(!habit_list(&v, "b", LIST_MAX).contains("Only a"));
     }
 }

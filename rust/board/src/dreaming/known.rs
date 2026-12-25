@@ -7,9 +7,10 @@ use ckanban_core::time::value_ms;
 use serde_json::Value;
 
 use super::read::{clip, clip_bytes, one_line};
-use super::store::{DAY_MS, s};
+use super::store::{DAY_MS, list, s};
 use super::things::Thing;
 use super::{Dreaming, change, guard, project};
+use crate::extras::learner::DREAMING;
 use crate::team::bots::{Page, Store};
 use crate::team::memory;
 
@@ -31,6 +32,8 @@ pub struct Target {
     pub line: Option<String>,
     /// The user's own words: a change of them becomes a ticket.
     pub users: bool,
+    /// A line of this board's memory whose words Dreaming wrote: the user's newer words may take their place.
+    pub dreamed: bool,
     /// Its note is a proof by itself (a schedule that keeps failing): when that error was written, 0 when nobody knows.
     pub proved: Option<f64>,
 }
@@ -115,7 +118,7 @@ impl Known {
                 });
             }
             let place = if t.all { "all boards" } else { "this board" };
-            let who = if t.users { ", the user's own words" } else { "" };
+            let who = if t.users { ", the user's own words" } else if t.dreamed { ", written by this nightly run" } else { "" };
             let note = if t.note.is_empty() { String::new() } else { format!(", {}", t.note) };
             let max = if t.name.ends_with("AGENTS.md") || t.name.ends_with("CLAUDE.md") { of(RULES_FILE) } else { of(ONE).max(400) };
             let room = left.entry(&t.kind).or_insert(of(KIND + if t.kind == "file" { RULES_FILE } else { 0 }));
@@ -131,9 +134,22 @@ impl Known {
 
     /// Titles and rules only, for the other prompts.
     pub fn memory(&self) -> String {
-        let of = |k: &str| -> String { self.targets.iter().filter(|t| t.kind == k).map(|t| format!("[{}] ({}) {}\n", t.id, if t.all { "all boards" } else { "this board" }, if k == "fact" { format!("{}: {}", t.name, clip(&one_line(&t.text), 200)) } else { t.text.clone() })).collect() };
+        let of = |k: &str| -> String { self.targets.iter().filter(|t| t.kind == k).map(|t| format!("[{}] ({}{}) {}\n", t.id, if t.all { "all boards" } else { "this board" }, if t.users { ", the user's own words" } else { "" }, if k == "fact" { format!("{}: {}", t.name, clip(&one_line(&t.text), 200)) } else { t.text.clone() })).collect() };
         clip_bytes(&format!("Rules:\n{}\nFacts:\n{}", of("rule"), of("fact")), MEMORY)
     }
+}
+
+/// Whether the last one to write these words was Dreaming, by the memory's own log: a line keeps its author when the user
+/// changes it on the Memory page. A change that is no longer in the log doesn't count. `fact`: its id; a rule has none.
+fn dreamed(log: &[Value], board: &str, fact: Option<&str>, text: &str) -> bool {
+    let wrote = |c: &&Value| match fact {
+        Some(id) => list(c, "edits").iter().any(|e| {
+            let has = |side: &str| s(e, "role") == "facts" && list(e, side).iter().any(|f| s(f, "id") == id && s(f, "text") == text);
+            s(e, "slug") == board && has("after") && !has("before")
+        }),
+        None => s(c, "slug") == board && !matches!(s(c, "kind"), "removed" | "forgot") && s(c, "text") == text,
+    };
+    log.iter().rev().filter(|c| !c["undoneAt"].is_string()).find(wrote).is_some_and(|c| s(c, "by") == DREAMING)
 }
 
 impl Dreaming {
@@ -144,14 +160,15 @@ impl Dreaming {
 
         // The memory.
         let m = memory::load(&dir, board).map_err(|e| format!("the memory can't be read: {e}"))?;
+        let log = memory::changes(&dir);
         for (all, shelf) in [(false, &m.board), (true, &m.all)] {
             for r in &shelf.rules {
-                k.add(Target { kind: "rule".into(), all, text: r.text.clone(), line: Some(r.text.clone()), users: !change::mine(&r.by, r.older), note: r.date.clone().unwrap_or_default(), ..Default::default() });
+                k.add(Target { kind: "rule".into(), all, text: r.text.clone(), line: Some(r.text.clone()), users: !change::mine(&r.by, r.older), dreamed: r.by == DREAMING && !all && dreamed(&log, board, None, &r.text), note: r.date.clone().unwrap_or_default(), ..Default::default() });
             }
         }
         for (all, shelf) in [(false, &m.board), (true, &m.all)] {
             for f in &shelf.facts {
-                k.add(Target { kind: "fact".into(), all, name: f.title.clone(), text: f.text.clone(), line: Some(f.id.clone()), users: !change::mine(&f.by, f.older), note: format!("topic {}", f.topic), ..Default::default() });
+                k.add(Target { kind: "fact".into(), all, name: f.title.clone(), text: f.text.clone(), line: Some(f.id.clone()), users: !change::mine(&f.by, f.older), dreamed: f.by == DREAMING && !all && dreamed(&log, board, Some(&f.id), &f.text), note: format!("topic {}", f.topic), ..Default::default() });
             }
         }
         self.known_files(&mut k, board);

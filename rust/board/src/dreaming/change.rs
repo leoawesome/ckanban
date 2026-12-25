@@ -44,6 +44,8 @@ pub struct Proposal {
     pub does: String,
     /// The rule or fact it changes, as it is now.
     pub line: Option<String>,
+    /// Newer words of the user take the place of a line Dreaming wrote.
+    pub newer: bool,
     /// Why it has to be a ticket, when it does.
     pub ticket: Option<String>,
     /// Words to look for in the code, the tickets and the memory.
