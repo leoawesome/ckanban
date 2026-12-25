@@ -105,7 +105,7 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   expectStatus(await call("empty comment", "POST", `${A}/comments`, { text: " " }), 400, "empty comment");
   await call("comment 2", "POST", `${A}/comments`, { text: "second" });
   const page = await call("comments page", "GET", `${A}/comments?last=1`);
-  if (check) expect(page.data).toMatchObject({ earlier: 1, total: 2, comments: [{ text: "second" }] });
+  if (check) expect(page.data).toMatchObject({ earlier: 2, total: 3, comments: [{ text: "second" }] }); // the first: its move to Done
   await call("all comments", "GET", `${A}/comments`);
 
   // Inbox snooze (B waits in Review), seen, cards.

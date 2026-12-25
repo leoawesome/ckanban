@@ -516,9 +516,16 @@ removes the whole folder (`Store.deleteTicket`).
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own
   move) and the user writing in its chat set `wokeFromDone: null`, so it stays where it was put.
 - **Held in Review by the user:** `userHeldReview: true` when the user moved the card into Review by hand (`updateTicket`
-  by the user, never a run). While it is set and the card is in Review, a merged pull request doesn't move it to Done.
+  by the user, never a run). While it is set and the card is in Review, a merged pull request doesn't move it to Done or wake its AI.
   The board writes `userHeldReview: null` when the card moves to Done, Backlog or Planning (by anyone) or a new pull
   request is linked; the card's own runs (Ready, In progress, back to Review) keep it.
+- **After a merge:** `closeOnMerge: true|false|null` is the AI's answer from its last result line: does merging the linked
+  pull requests finish the whole job? A new run or reply (not a local command such as `/compact`) and a newly linked pull
+  request set it to `null`; so does, for a `true`, a linked pull request closed without being merged. `mergeSeen: {at, urls, wokeAt?}` is written when the board sees a linked pull request go from
+  not merged to merged; `wokeAt` is set before the AI is woken for a missing answer, so it is woken once per merge, also
+  across a restart. A ticket without `mergeSeen` (merged before this field existed) is neither closed nor woken. Done or a
+  wake waits while the AI works or is about to, and while the card has: a pending or missed `followUp`, Tracking only, an
+  open question, form or proposal, a blocked or failed run, an open huddle, open steps of its plan, or `userHeldReview`.
 - **Package trim:** the board writes `setupPending: true` and `depsTrimmedAt: <iso>` on a Done ticket after removing
   the installed packages (`node_modules`, `.venv`, `__pycache__`...) from its kept copy of the folder
   (`rust/board/crates/git/src/git/trim.rs`); a successful setup run sets `setupPending: false` and `depsTrimmedAt: null`.

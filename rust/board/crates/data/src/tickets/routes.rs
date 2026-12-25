@@ -1266,6 +1266,9 @@ impl Writes {
             t = self.tickets.patch(slug, id, p)?;
         }
         let changer = rights.any();
+        if !changer && target.status != "done" && t.status == "done" {
+            self.tickets.note(slug, id, "Moved it to done by you.");
+        }
         if changer {
             let what: Vec<String> = patch
                 .iter()

@@ -26,6 +26,9 @@ pub struct RunResult {
     pub ideas: Vec<Idea>,
     /// The reusable way of working the user described, one plain line (`runloop/snippet_offer.rs`).
     pub way: Option<String>,
+    /// The whole job is finished once the ticket's pull requests are merged (`git::pr::CLOSE_ON_MERGE`); None when the
+    /// run didn't say.
+    pub close_on_merge: Option<bool>,
 }
 
 /// One change a run would like to make outside its ticket: the card offers it as a new Backlog ticket.
@@ -92,6 +95,9 @@ impl RunResult {
         if let Some(w) = &self.way {
             m.insert("way".into(), Value::String(w.clone()));
         }
+        if let Some(c) = self.close_on_merge {
+            m.insert("closeOnMerge".into(), Value::Bool(c));
+        }
         Value::Object(m)
     }
 }
@@ -124,6 +130,7 @@ pub fn parse_result(text: &str) -> Option<RunResult> {
         try_it: v.get("tryIt").and_then(Value::as_str).map(|t| js::trim(t).to_string()),
         ideas: parse_ideas(v.get("ideas")),
         way: v.get("way").and_then(Value::as_str).map(|w| cut(&w.split_whitespace().collect::<Vec<_>>().join(" "), WAY_MAX)).filter(|w| !w.is_empty()),
+        close_on_merge: v.get("closeOnMerge").and_then(Value::as_bool),
         status,
     })
 }
@@ -150,6 +157,10 @@ mod tests {
         assert_eq!(i.ideas[1], Idea { title: "Split bar".into(), why: "".into() });
         assert_eq!(i.to_json()["ideas"][0]["title"], "Rename foo");
         assert!(parse_result("CKANBAN_RESULT: {\"status\":\"done\"}").unwrap().to_json().get("ideas").is_none());
+        let close = |c: &str| parse_result(&format!(r#"CKANBAN_RESULT: {{"status":"done"{c}}}"#)).unwrap().close_on_merge;
+        assert_eq!((close(r#","closeOnMerge":true"#), close(r#","closeOnMerge":false"#)), (Some(true), Some(false)));
+        // Only a real yes or no counts.
+        assert_eq!((close(r#","closeOnMerge":"true""#), close(r#","closeOnMerge":null"#), close("")), (None, None, None));
         let long = "x".repeat(300);
         let l = parse_result(&format!(r#"CKANBAN_RESULT: {{"status":"done","ideas":["{long}"]}}"#)).unwrap();
         assert_eq!(l.ideas[0].title.chars().count(), TITLE_MAX);

@@ -49,8 +49,18 @@ pub fn main_pr(prs: &[Value]) -> Option<String> {
 /// `holds_review`). Kept through the card's own runs; cleared when it moves to Done, Backlog or Planning, or a new PR is linked.
 pub const USER_HELD_REVIEW: &str = "userHeldReview";
 
+/// `closeOnMerge: true | false`: the ticket's AI said at the end of its last run or reply whether the whole job is
+/// finished once the PRs are merged. Only a yes lets a merge close the card. Null while nothing newer was said: cleared
+/// when a run or reply starts (`runloop` `begin`) and when a new PR is linked.
+pub const CLOSE_ON_MERGE: &str = "closeOnMerge";
+
+/// `mergeSeen: {at, urls, wokeAt}`: the newest merge the board saw happen on this ticket (a PR recorded as not merged
+/// before) and when its AI was woken because it had left no answer (once per merge, also across restarts). A card
+/// without it has no merge to act on: its PRs were already recorded as merged by a version before this rule.
+pub const MERGE_SEEN: &str = "mergeSeen";
+
 /// `addPrs`: the patch that adds these PRs (new ones at the end, no duplicates); empty when none is new. A new PR
-/// ends the user's hold on Review, so its merge closes the card as usual.
+/// ends the user's hold on Review and takes back the AI's `closeOnMerge`, which was about the PRs before it.
 pub fn add_prs(t: &Value, urls: &[String]) -> Map<String, Value> {
     let mut prs = ticket_prs(t);
     let mut added = false;
@@ -70,6 +80,9 @@ pub fn add_prs(t: &Value, urls: &[String]) -> Map<String, Value> {
     m.insert("prUrl".into(), json!(main));
     if t.get(USER_HELD_REVIEW).is_some_and(|v| v.as_bool() == Some(true)) {
         m.insert(USER_HELD_REVIEW.into(), Value::Null);
+    }
+    if t.get(CLOSE_ON_MERGE).is_some_and(|v| !v.is_null()) {
+        m.insert(CLOSE_ON_MERGE.into(), Value::Null);
     }
     m
 }
@@ -429,7 +442,10 @@ pub async fn open_pr_with_gh(dir: &Path, branch: &str, base: &str, title: &str, 
 // ---- what the board does with it (runs/prpoller.ts) ----
 
 const CLOSED_MSG: &str = "PR closed without merge.";
+/// Also the start of the line for a ticket with several PRs, which adds the link.
 const MERGED_MSG: &str = "PR merged.";
+const DONE_BY_MERGE: &str = "Moved it to done: its pull requests are merged and its AI said the whole job is finished with that.";
+const DONE_BY_BUTTON: &str = "Moved it to done by you, with Merge & done.";
 
 /// The drawer's refresh reuses a status fetched less than this long ago.
 pub const REFRESH_MIN: Duration = Duration::from_secs(30);
@@ -454,6 +470,148 @@ fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     a.unwrap_or(&Value::Null) == b.unwrap_or(&Value::Null)
 }
 
+/// Records fetched PR states (and the main PR's full status, `pr`) and writes one comment for each PR that turned out
+/// merged since the last look (`mergeSeen`). Worked out from the ticket as it is now, in one write, so two looks at once
+/// see a merge once. Nothing when the main PR changed meanwhile.
+fn record(ops: &dyn BoardOps, slug: &str, id: &str, main_url: &str, seen: &HashMap<String, Seen>, pr: Option<&Value>) {
+    // A ticket from before the PR list has no recorded state when only `check-pr` saw its merge: the comment says it.
+    let said = |t: &Value| t.get(MERGE_SEEN).is_none_or(Value::is_null) && ticket_prs(t).len() == 1 && has_ai_comment(ops, slug, id, MERGED_MSG);
+    let merged = |t: &Value| -> Vec<String> {
+        let is = |u: &str| seen.get(u).is_some_and(|x| x.state == "MERGED");
+        ticket_prs(t).iter().filter(|p| state_of(p) != Some("MERGED")).filter_map(|p| s(p, "url")).filter(|u| is(u)).map(str::to_string).collect()
+    };
+    let known = ops.ticket(slug, id).is_some_and(|t| !merged(&t).is_empty() && said(&t));
+    let mut new: Vec<String> = Vec::new();
+    let mut several = false;
+    let r = ops.change(slug, id, &mut |t| {
+        new.clear();
+        if s(t, "prUrl") != Some(main_url) {
+            return Map::new();
+        }
+        let mut p = Map::new();
+        let now_merged = merged(t);
+        let next = update_prs(t, seen);
+        let listed = t.get("prs").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        if (listed || !now_merged.is_empty()) && (!same(next.get("prs"), t.get("prs")) || !same(next.get("prUrl"), t.get("prUrl"))) {
+            p.extend(next);
+        }
+        if let Some(pr) = pr {
+            p.insert("pr".into(), pr.clone());
+        }
+        if !now_merged.is_empty() && !known {
+            several = ticket_prs(t).len() > 1;
+            p.insert(MERGE_SEEN.into(), json!({ "at": ckanban_core::time::iso(ckanban_core::time::now_ms()), "urls": now_merged, "wokeAt": null }));
+            new = now_merged;
+        }
+        // "Finished once its pull requests are merged" doesn't hold when one is turned down: its AI looks again. A no stays.
+        let turned_down = ticket_prs(t).iter().any(|p| !pr_final(state_of(p)) && s(p, "url").and_then(|u| seen.get(u)).is_some_and(|x| x.state == "CLOSED"));
+        if turned_down && truthy(t, CLOSE_ON_MERGE) {
+            p.insert(CLOSE_ON_MERGE.into(), Value::Null);
+        }
+        p
+    });
+    if let Err(e) = r {
+        eprintln!("[pr] recording the pull requests of {slug}/{id}: {e}");
+        return;
+    }
+    for url in new {
+        ops.add_comment(slug, id, "ai", &if several { format!("{MERGED_MSG} {url}") } else { MERGED_MSG.to_string() });
+    }
+}
+
+/// Tickets "Merge & done" is merging right now: a look in between sees the merge, but the button closes the card.
+fn merging() -> &'static parking_lot::Mutex<std::collections::HashSet<String>> {
+    static MERGING: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    MERGING.get_or_init(Default::default)
+}
+
+fn key(slug: &str, id: &str) -> String {
+    format!("{slug}/{id}")
+}
+
+/// Marks a ticket in `merging` until dropped (also when the request is cut off).
+struct Merging(String);
+
+impl Merging {
+    fn new(slug: &str, id: &str) -> Merging {
+        merging().lock().insert(key(slug, id));
+        Merging(key(slug, id))
+    }
+}
+
+impl Drop for Merging {
+    fn drop(&mut self) {
+        merging().lock().remove(&self.0);
+    }
+}
+
+/// Every PR is merged or closed and the board saw a merge: the AI's answer decides. A yes closes the card, a no leaves it
+/// in its column, and without an answer its AI is woken once to look. Nothing while something holds the card
+/// (`ai_at_work`, `holds_review`): the next look decides then.
+async fn after_merge(ops: &dyn BoardOps, slug: &str, id: &str) {
+    if merging().lock().contains(&key(slug, id)) || ai_at_work(ops, slug, id) || ops.holds_review(slug, id) {
+        return;
+    }
+    // Read after the checks above: a reply that began and ended meanwhile left its own answer.
+    let Some(t) = ops.ticket(slug, id).filter(|t| s(t, "status") == Some("review")) else { return };
+    match t.get(CLOSE_ON_MERGE).and_then(Value::as_bool) {
+        Some(true) => match ops.move_to(slug, id, "done").await {
+            Ok(()) => ops.add_comment(slug, id, "ai", DONE_BY_MERGE),
+            Err(e) => eprintln!("[pr] moving {slug}/{id} to Done after its merge: {e}"),
+        },
+        Some(false) => {}
+        None => wake_for_merge(ops, slug, id, &t).await,
+    }
+}
+
+/// Wakes the ticket's AI for one short check of a merge it left no answer for. The wake is written on the ticket first,
+/// so another look or a restart never wakes it again; one the ticket refused is taken back.
+async fn wake_for_merge(ops: &dyn BoardOps, slug: &str, id: &str, t: &Value) {
+    let mut claimed = false;
+    let now = ckanban_core::time::iso(ckanban_core::time::now_ms());
+    let r = ops.change(slug, id, &mut |t| {
+        claimed = false;
+        let Some(mut m) = t.get(MERGE_SEEN).and_then(Value::as_object).cloned() else { return Map::new() };
+        if m.get("wokeAt").is_some_and(|v| !v.is_null()) || s(t, "status") != Some("review") {
+            return Map::new();
+        }
+        m.insert("wokeAt".into(), json!(now));
+        claimed = true;
+        super::ops::patch1(MERGE_SEEN, Value::Object(m))
+    });
+    if r.is_err() || !claimed {
+        return;
+    }
+    if let Err(e) = ops.chat(slug, id, &merge_check_text(t), true).await {
+        eprintln!("[pr] waking {slug}/{id} after its merge: {e}");
+        let _ = ops.change(slug, id, &mut |t| {
+            let Some(mut m) = t.get(MERGE_SEEN).and_then(Value::as_object).filter(|m| m.get("wokeAt") == Some(&json!(now))).cloned() else { return Map::new() };
+            m.insert("wokeAt".into(), Value::Null);
+            super::ops::patch1(MERGE_SEEN, Value::Object(m))
+        });
+    }
+}
+
+/// What a ticket woken by `wake_for_merge` is asked.
+fn merge_check_text(t: &Value) -> String {
+    let prs = ticket_prs(t);
+    let of = |state: &str| prs.iter().filter(|p| state_of(p) == Some(state)).filter_map(|p| s(p, "url")).collect::<Vec<_>>().join(", ");
+    let closed = Some(of("CLOSED")).filter(|c| !c.is_empty()).map(|c| format!(" Closed without being merged: {c}.")).unwrap_or_default();
+    let marker = crate::prompts::js::context(
+        "Automatic merge check from the board",
+        "This is an automatic board notice, not a user request.",
+        &[("wake", "pull request merged".into())],
+    );
+    format!(
+        "The pull request work of your ticket \"{}\" is merged: {}.{closed} The board has no answer from you on whether that finishes the whole job, so take one short look and decide; start no new work.\n\
+         - Everything the ticket asked for is finished and nobody has to answer or do anything more: move this ticket to Done with the ckanban `move_ticket` tool.\n\
+         - Something is still open (a customer or someone else has to answer, a follow-up or Tracking only is on, a step is left): leave it where it is and say in one sentence what is open.\n\
+         A merged pull request alone is no reason to close.\n\n{marker}",
+        s(t, "title").unwrap_or("").replace("<ckanban-context", "&lt;ckanban-context"),
+        of("MERGED"),
+    )
+}
+
 /// The ticket's AI works now or starts by itself soon: a message waits for the folder, the board's restart or a resting
 /// teammate, a restart cut a reply off, or a reply cut by the usage limit continues at the reset. A move to Done would
 /// stop the reply, leave the message unsent or drop the continue.
@@ -468,8 +626,8 @@ fn ai_at_work(ops: &dyn BoardOps, slug: &str, id: &str) -> bool {
 }
 
 /// `checkPr`: asks for the ticket's PRs still open (and the main one) with `state`, records them, and once every PR is
-/// merged or closed: Done when one was merged (unless the card still needs the user or its AI is at work: the next check
-/// decides then), else a "closed" note. The main PR's state.
+/// merged or closed: what its AI said decides when the board saw one merge (`after_merge`), else a "closed" note when
+/// none was merged. The main PR's state.
 pub async fn check_pr<F>(ops: &dyn BoardOps, slug: &str, id: &str, state: F) -> Option<String>
 where
     F: Fn(String) -> BoxFuture<'static, Option<String>>,
@@ -496,20 +654,13 @@ where
     }
     let known: HashMap<String, Seen> =
         seen.iter().filter_map(|(u, st)| st.as_ref().map(|st| (u.clone(), Seen { state: st.clone(), base: None }))).collect();
-    let next = update_prs(&now, &known);
-    let had_prs = now.get("prs").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-    if (before.len() > 1 || had_prs) && (!same(next.get("prs"), now.get("prs")) || !same(next.get("prUrl"), now.get("prUrl"))) {
-        let _ = ops.patch(slug, id, next.clone());
-    }
-    let prs = next.get("prs").and_then(Value::as_array).cloned().unwrap_or_default();
+    record(ops, slug, id, &pr_url, &known, None);
+    let prs = update_prs(&now, &known).get("prs").and_then(Value::as_array).cloned().unwrap_or_default();
     if prs.iter().all(|p| pr_final(state_of(p))) {
         if prs.iter().any(|p| state_of(p) == Some("MERGED")) {
-            // The poller sees the merge on every tick while the card waits; say it once.
-            if !has_ai_comment(ops, slug, id, MERGED_MSG) {
-                ops.add_comment(slug, id, "ai", MERGED_MSG);
-            }
-            if !ai_at_work(ops, slug, id) && !ops.holds_review(slug, id) {
-                let _ = ops.move_to(slug, id, "done").await;
+            // Merged before the board looked for it (an older version's card): left alone.
+            if ops.ticket(slug, id).is_some_and(|t| truthy(&t, MERGE_SEEN)) {
+                after_merge(ops, slug, id).await;
             }
         } else {
             let last = ops.comments(slug, id).into_iter().filter(|c| s(c, "author") == Some("ai")).next_back();
@@ -553,7 +704,6 @@ pub async fn refresh_pr(ops: &dyn BoardOps, gh: Arc<dyn Gh>, slug: &str, id: &st
     if s(&now, "prUrl") != Some(pr_url.as_str()) {
         return Ok(Some(pr));
     }
-    let _ = ops.patch(slug, id, super::ops::patch1("pr", pr.clone()));
     // The other open PRs: their state and target branch (a failed fetch leaves the PR as it was).
     let mut others: HashMap<String, Value> = HashMap::new();
     for p in ticket_prs(&now) {
@@ -565,17 +715,14 @@ pub async fn refresh_pr(ops: &dyn BoardOps, gh: Arc<dyn Gh>, slug: &str, id: &st
             others.insert(url, st);
         }
     }
-    if let Some(fresh) = ops.ticket(slug, id) {
-        if fresh.get("prs").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
-            let mut seen = HashMap::new();
-            for (url, st) in std::iter::once((&pr_url, &pr)).chain(others.iter()) {
-                if let Some(state) = s(st, "state") {
-                    seen.insert(url.clone(), Seen { state: state.to_string(), base: s(st, "base").map(str::to_string) });
-                }
-            }
-            let _ = ops.patch(slug, id, update_prs(&fresh, &seen));
+    // `pr` and the states go in one write: `pr` alone already says "merged" for a ticket without a PR list.
+    let mut seen = HashMap::new();
+    for (url, st) in std::iter::once((&pr_url, &pr)).chain(others.iter()) {
+        if let Some(state) = s(st, "state") {
+            seen.insert(url.clone(), Seen { state: state.to_string(), base: s(st, "base").map(str::to_string) });
         }
     }
+    record(ops, slug, id, &pr_url, &seen, Some(&pr));
     let main_state = s(&pr, "state").map(str::to_string);
     let other_states: HashMap<String, Option<String>> = others.iter().map(|(u, v)| (u.clone(), s(v, "state").map(str::to_string))).collect();
     let main_url = pr_url.clone();
@@ -611,25 +758,21 @@ pub async fn merge_pr(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str) -> 
     if let Some(why) = merge_block(Some(&pr)) {
         return Err(pr_err(409, format!("Not merged: {why}.")));
     }
+    let _merging = Merging::new(slug, id);
     gh.merge(&url).await.map_err(|e| pr_err(502, e))?;
     let mut merged = pr.clone();
     merged["state"] = json!("MERGED");
     merged["fetchedAt"] = json!(ckanban_core::time::iso(ckanban_core::time::now_ms()));
-    let _ = ops.patch(slug, id, super::ops::patch1("pr", merged));
-    let after = ops.ticket(slug, id).ok_or_else(|| pr_err(404, format!("ticket {id} not found")))?;
     let mut seen = HashMap::new();
     seen.insert(url.clone(), Seen { state: "MERGED".into(), base: None });
+    record(ops, slug, id, &url, &seen, Some(&merged));
+    let after = ops.ticket(slug, id).ok_or_else(|| pr_err(404, format!("ticket {id} not found")))?;
     let next = update_prs(&after, &seen);
-    if after.get("prs").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
-        let _ = ops.patch(slug, id, next.clone());
-    }
     let open = next.get("prs").and_then(Value::as_array).is_some_and(|a| a.iter().any(|p| !pr_final(state_of(p))));
     if !open {
-        if !has_ai_comment(ops, slug, id, MERGED_MSG) {
-            ops.add_comment(slug, id, "ai", MERGED_MSG);
-        }
         if ops.ticket(slug, id).as_ref().and_then(|t| s(t, "status")) == Some("review") {
             ops.move_to(slug, id, "done").await.map_err(|e| pr_err(502, e))?;
+            ops.add_comment(slug, id, "ai", DONE_BY_BUTTON);
         }
     }
     ops.ticket(slug, id).ok_or_else(|| pr_err(404, format!("ticket {id} not found")))
@@ -914,12 +1057,12 @@ mod tests {
         assert_eq!(*gh.merged.lock(), ["u1"]);
         assert_eq!(t["status"], "done");
         assert_eq!(b.get("p", "t1")["pr"]["state"], "MERGED");
-        assert_eq!(b.comment_texts("t1"), ["PR merged."]);
+        assert_eq!(b.comment_texts("t1"), ["PR merged.", DONE_BY_BUTTON]);
         // Refused: not in Review any more.
         assert_eq!(merge_pr(&b, &*gh, "p", "t1").await.unwrap_err().status, 409);
 
         // check-pr: merged on GitHub, the card waits on the user: stays in Review, says it once.
-        b.add("p", json!({ "id": "t2", "status": "review", "prUrl": "u2" }));
+        b.add("p", json!({ "id": "t2", "status": "review", "prUrl": "u2", "closeOnMerge": true }));
         gh.status.lock().insert("u2".into(), json!({ "state": "MERGED" }));
         b.holds.lock().push("t2".into());
         assert_eq!(check_pr_gh(&b, gh.clone(), "p", "t2").await.as_deref(), Some("MERGED"));
@@ -930,6 +1073,8 @@ mod tests {
         let mut closed = HashMap::new();
         poll_once(&b, gh.clone(), &mut closed, 0.0).await;
         assert_eq!(b.get("p", "t2")["status"], "done");
+        assert_eq!(b.comment_texts("t2"), ["PR merged.", DONE_BY_MERGE]);
+        assert!(b.chats.lock().is_empty());
 
         // Closed without merge: a note, the card stays.
         b.add("p", json!({ "id": "t3", "status": "review", "prUrl": "u3" }));
@@ -1082,5 +1227,139 @@ mod tests {
         assert_eq!(b.chats.lock().len(), 2);
         let rec = b.get("p", "t1")["prAutoFix"].clone();
         assert_eq!((rec["tries"].clone(), rec["sentHead"].clone()), (json!(2), json!("c2")));
+    }
+
+    /// A board where every PR in `states` is as given, and one ticket.
+    fn merge_board(ticket: Value, states: &[(&str, &str)]) -> (MemBoard, Arc<FakeGh>) {
+        let b = MemBoard::default();
+        b.add_profile(json!({ "slug": "p", "baseBranch": "main" }));
+        let mut t = json!({ "id": "t1", "title": "Quote", "status": "review" });
+        for (k, v) in ticket.as_object().unwrap() {
+            t[k] = v.clone();
+        }
+        b.add("p", t);
+        let status = states.iter().map(|(u, st)| (u.to_string(), parse_pr_status(u, &json!({ "state": st }), "N"))).collect();
+        (b, Arc::new(FakeGh { status: Mutex::new(status), merged: Mutex::new(vec![]) }))
+    }
+
+    async fn ticks(b: &MemBoard, gh: &Arc<FakeGh>, n: usize) -> String {
+        for _ in 0..n {
+            poll_once(b, gh.clone(), &mut HashMap::new(), 1_000.0).await;
+        }
+        b.get("p", "t1")["status"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn the_ais_answer_decides_at_a_merge() {
+        let open = json!([{ "url": "u1", "state": "OPEN" }]);
+        // Yes: Done at the first look, no AI woken.
+        let (b, gh) = merge_board(json!({ "prs": open, "prUrl": "u1", "closeOnMerge": true }), &[("u1", "MERGED")]);
+        assert_eq!(ticks(&b, &gh, 3).await, "done");
+        assert_eq!(b.comment_texts("t1"), ["PR merged.", DONE_BY_MERGE]);
+        assert!(b.chats.lock().is_empty());
+        // No: left alone, however many looks.
+        let (b, gh) = merge_board(json!({ "prs": open, "prUrl": "u1", "closeOnMerge": false }), &[("u1", "MERGED")]);
+        assert_eq!(ticks(&b, &gh, 5).await, "review");
+        assert_eq!(b.comment_texts("t1"), ["PR merged."]);
+        assert!(b.chats.lock().is_empty() && b.moves.lock().is_empty());
+        // A later reply that says yes closes it.
+        b.patch("p", "t1", super::super::ops::patch1(CLOSE_ON_MERGE, json!(true))).unwrap();
+        assert_eq!(ticks(&b, &gh, 1).await, "done");
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_the_ai_is_woken_once_and_only_when_nothing_holds_the_card() {
+        let (b, gh) = merge_board(json!({ "prs": [{ "url": "u1", "state": "OPEN" }], "prUrl": "u1" }), &[("u1", "MERGED")]);
+        b.holds.lock().push("t1".into());
+        assert_eq!(ticks(&b, &gh, 3).await, "review");
+        assert!(b.chats.lock().is_empty());
+        b.holds.lock().clear();
+        b.running.lock().push("t1".into());
+        assert_eq!(ticks(&b, &gh, 3).await, "review");
+        assert!(b.chats.lock().is_empty());
+        b.running.lock().clear();
+        // The merge was seen while it was held; now one wake, across looks (the mark is in the ticket file).
+        assert_eq!(ticks(&b, &gh, 4).await, "review");
+        assert_eq!(b.chats.lock().len(), 1);
+        let text = b.chats.lock()[0].2.clone();
+        let entry = crate::sessions::markers::user_text(&json!(text)).unwrap();
+        assert_eq!((entry.kind, entry.wake.as_deref()), ("board", Some("pull request merged")));
+        assert!(entry.text.contains("\"Quote\" is merged: u1.") && entry.text.contains("move_ticket"), "{}", entry.text);
+        // A new PR that merges is a new merge: one more.
+        let now = b.get("p", "t1");
+        b.patch("p", "t1", add_prs(&now, &["u2".into()])).unwrap();
+        gh.status.lock().insert("u2".into(), parse_pr_status("u2", &json!({ "state": "OPEN" }), "N"));
+        assert_eq!(ticks(&b, &gh, 2).await, "review");
+        assert_eq!(b.chats.lock().len(), 1);
+        gh.status.lock().insert("u2".into(), parse_pr_status("u2", &json!({ "state": "MERGED" }), "N"));
+        ticks(&b, &gh, 3).await;
+        assert_eq!(b.chats.lock().len(), 2);
+        assert_eq!(b.comment_texts("t1"), ["PR merged.", "PR merged. u2"]);
+    }
+
+    #[tokio::test]
+    async fn each_merge_is_said_once_and_the_card_waits_for_the_last_one() {
+        let prs = json!([{ "url": "u1", "state": null }, { "url": "u2", "state": null }]);
+        let (b, gh) = merge_board(json!({ "prs": prs, "prUrl": "u2", "closeOnMerge": true }), &[("u1", "MERGED"), ("u2", "OPEN")]);
+        assert_eq!(ticks(&b, &gh, 3).await, "review");
+        assert_eq!(b.comment_texts("t1"), ["PR merged. u1"]);
+        gh.status.lock().insert("u2".into(), parse_pr_status("u2", &json!({ "state": "MERGED" }), "N"));
+        assert_eq!(ticks(&b, &gh, 3).await, "done");
+        assert_eq!(b.comment_texts("t1"), ["PR merged. u1", "PR merged. u2", DONE_BY_MERGE]);
+    }
+
+    #[tokio::test]
+    async fn a_pr_turned_down_beside_a_merged_one_wakes_the_ai_instead_of_closing() {
+        let prs = json!([{ "url": "u1", "state": "OPEN" }, { "url": "u2", "state": "OPEN" }]);
+        for (answer, chats) in [(true, 1), (false, 0)] {
+            let (b, gh) = merge_board(json!({ "prs": prs, "prUrl": "u2", "closeOnMerge": answer }), &[("u1", "MERGED"), ("u2", "CLOSED")]);
+            assert_eq!(ticks(&b, &gh, 3).await, "review");
+            assert_eq!(b.chats.lock().len(), chats, "{answer}");
+            if answer {
+                assert!(b.chats.lock()[0].2.contains("is merged: u1. Closed without being merged: u2."));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_look_while_merge_and_done_merges_leaves_the_card_to_the_button() {
+        // The guard is process-wide: a board of its own keeps the tests beside this one out of it.
+        for answer in [Value::Null, json!(true)] {
+            let b = MemBoard::default();
+            b.add_profile(json!({ "slug": "busy", "baseBranch": "main" }));
+            b.add("busy", json!({ "id": "t1", "title": "Quote", "status": "review", "prs": [{ "url": "u1", "state": "OPEN" }], "prUrl": "u1", "closeOnMerge": answer }));
+            let look = || check_pr(&b, "busy", "t1", |_| Box::pin(async { Some("MERGED".to_string()) }));
+            let merging = Merging::new("busy", "t1");
+            look().await;
+            assert!(b.chats.lock().is_empty() && b.moves.lock().is_empty());
+            drop(merging);
+            look().await;
+            assert_eq!((b.chats.lock().len(), b.moves.lock().len()), if answer.is_null() { (1, 0) } else { (0, 1) });
+        }
+    }
+
+    #[tokio::test]
+    async fn cards_merged_before_this_rule_are_neither_closed_nor_woken() {
+        for (what, t, said) in [
+            ("in the list", json!({ "prs": [{ "url": "u1", "state": "MERGED" }], "prUrl": "u1" }), true),
+            ("only the main PR's status", json!({ "prUrl": "u1", "pr": { "url": "u1", "state": "MERGED" } }), true),
+            ("only the comment", json!({ "prUrl": "u1" }), true),
+            ("one merged, one closed", json!({ "prs": [{ "url": "u1", "state": "MERGED" }, { "url": "u2", "state": "CLOSED" }], "prUrl": "u2" }), false),
+        ] {
+            let (b, gh) = merge_board(t, &[("u1", "MERGED"), ("u2", "CLOSED")]);
+            if said {
+                b.add_comment("p", "t1", "ai", MERGED_MSG);
+            }
+            assert_eq!(ticks(&b, &gh, 3).await, "review", "{what}");
+            assert!(b.chats.lock().is_empty() && b.moves.lock().is_empty(), "{what}");
+            assert_eq!(b.comment_texts("t1").len(), usize::from(said), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_new_pr_takes_the_answer_back() {
+        let t = json!({ "prs": [{ "url": "a", "state": "MERGED" }], "prUrl": "a", "closeOnMerge": true });
+        assert_eq!(add_prs(&t, &["b".into()])[CLOSE_ON_MERGE], Value::Null);
+        assert!(add_prs(&t, &["a".into()]).is_empty());
     }
 }

@@ -60,7 +60,7 @@ mod tests {
     use super::*;
 
     fn res(status: &str, t: Option<&str>) -> RunResult {
-        RunResult { status: status.into(), pr_url: None, pr_urls: vec![], summary: "s".into(), quiet: false, verdict: None, try_it: t.map(str::to_string), ideas: vec![], way: None }
+        RunResult { status: status.into(), pr_url: None, pr_urls: vec![], summary: "s".into(), quiet: false, verdict: None, try_it: t.map(str::to_string), ideas: vec![], way: None, close_on_merge: None }
     }
 
     fn edit(name: &str, path: &str) -> Value {

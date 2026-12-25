@@ -93,7 +93,8 @@ CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,
 - "ideas": when this run changes files, keep to what the ticket asked. Make the changes the task needs to work; leave everything else alone, even small things (cleanups, renames, refactors, other bugs or improvements you noticed), and don't make them "while you're there". List them here instead, at most 5, each as {"title":"<short, like a ticket title>","why":"<one or two plain sentences: what to change and why>"}; "#,
     $ideas,
     r#". Leave "ideas" out when there are none.
-- A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
+- A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong).
+- "closeOnMerge": always add it when this ticket has a pull request, from this run or an earlier one, also after a short reply: true only when the whole job is finished once its pull requests are merged, else false. With true the board moves the ticket to Done at the merge. A merged pull request alone is no reason to close: say false while a customer or someone else still has to answer, a follow-up or Tracking only is on, or a step is left. When they are merged already and the whole job is finished, move the ticket to Done yourself with `move_ticket`."#
     $(, $way)?
     ) };
 }

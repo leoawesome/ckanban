@@ -1364,6 +1364,12 @@ impl RunLoop {
         if t.as_ref().is_some_and(|t| t.s("outcome") == Some("stopped")) && chat.as_ref().is_some_and(|c| !c.quiet) {
             p.insert("outcome".into(), Value::Null);
         }
+        // What the AI said about closing at a merge was before this work or reply.
+        if t.as_ref().is_some_and(|t| t.get(crate::git::pr::CLOSE_ON_MERGE).is_some_and(|v| !v.is_null()))
+            && takes_answer_back(chat.as_ref())
+        {
+            p.insert(crate::git::pr::CLOSE_ON_MERGE.into(), Value::Null);
+        }
         if p.contains_key("refineStarted")
             && let Some(t) = &t
         {
@@ -1534,9 +1540,23 @@ impl RunLoop {
     }
 }
 
+/// Whether a run that starts takes back what the AI said about closing at a merge (`closeOnMerge`). A local command
+/// (/compact) and the short turn that only updates the status file end without a new answer, so the last one stays.
+fn takes_answer_back(chat: Option<&Chat>) -> bool {
+    chat.is_none_or(|c| c.slash.as_deref() != Some("local") && !c.nudge)
+}
+
 #[cfg(test)]
 mod self_move_tests {
     use super::*;
+
+    #[test]
+    fn only_work_and_replies_take_the_merge_answer_back() {
+        assert!(takes_answer_back(None));
+        assert!(takes_answer_back(Some(&Chat::default())));
+        assert!(!takes_answer_back(Some(&Chat { nudge: true, quiet: true, raw: true, ..Default::default() })));
+        assert!(!takes_answer_back(Some(&Chat { slash: Some("local".into()), ..Default::default() })));
+    }
     use crate::api::StandIn;
     use crate::core::{Core, Services};
     use crate::git::ops::mem::MemBoard;

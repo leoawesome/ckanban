@@ -268,7 +268,7 @@
   "value": {
    "what": "comments page",
    "status": 200,
-   "data": "{\"comments\":[{\"at\":\"<time>\",\"author\":\"user\",<id0>,\"text\":\"second\"}],\"earlier\":1,\"total\":2}"
+   "data": "{\"comments\":[{\"at\":\"<time>\",\"author\":\"user\",<id0>,\"text\":\"second\"}],\"earlier\":2,\"total\":3}"
   }
  },
  {
@@ -276,7 +276,7 @@
   "value": {
    "what": "all comments",
    "status": 200,
-   "data": "[{\"at\":\"<time>\",\"author\":\"user\",<id0>,\"text\":\"see ***\"},{\"at\":\"<time>\",\"author\":\"user\",<id1>,\"text\":\"second\"}]"
+   "data": "[{\"at\":\"<time>\",\"author\":\"ai\",<id0>,\"text\":\"Moved it to done by you.\"},{\"at\":\"<time>\",\"author\":\"user\",<id1>,\"text\":\"see ***\"},{\"at\":\"<time>\",\"author\":\"user\",<id2>,\"text\":\"second\"}]"
   }
  },
  {
@@ -563,7 +563,7 @@
  },
  {
   "label": "file profiles/writes/tickets/<ticket0>/comments.jsonl",
-  "value": "{<id0>,\"author\":\"user\",\"text\":\"see ***\",\"at\":\"<time>\"}\n{<id1>,\"author\":\"user\",\"text\":\"second\",\"at\":\"<time>\"}\n"
+  "value": "{<id0>,\"author\":\"ai\",\"text\":\"Moved it to done by you.\",\"at\":\"<time>\"}\n{<id1>,\"author\":\"user\",\"text\":\"see ***\",\"at\":\"<time>\"}\n{<id2>,\"author\":\"user\",\"text\":\"second\",\"at\":\"<time>\"}\n"
  },
  {
   "label": "file profiles/writes/tickets/<ticket0>/ticket.md",

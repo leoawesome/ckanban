@@ -38,6 +38,13 @@ pub trait BoardOps: Send + Sync {
     fn tickets(&self, slug: &str) -> Vec<Value>;
     /// `board.patch`: merges the fields into the ticket file and emits `ticket.updated`; the ticket after it.
     fn patch(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Result<Value, Failure>;
+    /// A patch worked out from the ticket as it is now, with no other write in between; an empty one writes nothing.
+    /// This default (test boards) reads and writes in two steps; `make` may be called with an older ticket than is saved.
+    fn change(&self, slug: &str, id: &str, make: &mut (dyn FnMut(&Value) -> Map<String, Value> + Send)) -> Result<(), Failure> {
+        let t = self.ticket(slug, id).ok_or("not found")?;
+        let p = make(&t);
+        if p.is_empty() { Ok(()) } else { self.patch(slug, id, p).map(|_| ()) }
+    }
     /// `board.updateTicket(slug, id, {status})`: a column move with its side effects (Done cleans up the copy...).
     fn move_to(&self, slug: &str, id: &str, status: &str) -> BoxFuture<'_, Result<(), Failure>>;
     /// `store.listComments`.
@@ -57,7 +64,8 @@ pub trait BoardOps: Send + Sync {
     /// Any ticket below this one in its family (a main ticket's tasks and their tasks) runs or waits to start
     /// (`familyWorking` > 0). The ticket itself is not counted: ask `is_running` for that.
     fn family_working(&self, slug: &str, id: &str) -> bool;
-    /// The card still needs the user (`waitsOnUser`, an open huddle, `holdsReview`): a merged PR keeps it in Review.
+    /// Something on the ticket is still open (a question, a follow-up, Tracking only, a huddle, steps, the user's own
+    /// move to Review): a merged PR leaves it in Review, whatever its AI said.
     fn holds_review(&self, slug: &str, id: &str) -> bool;
     /// `board.chat(slug, id, text)` from the board itself; the ticket after it.
     fn chat(&self, slug: &str, id: &str, text: &str, peer: bool) -> BoxFuture<'_, Result<Value, Failure>>;

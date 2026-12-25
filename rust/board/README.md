@@ -469,7 +469,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
 - `landing::Git`: where a ticket's runs work (`ensure_session`, the plain-folder path included), `run_setup`, merge
   into main, `land_milestone`, `branch_folder` (Branch/Fork), the Done cleanup and the worktree sweep; implements
   `api::Landing`. It reaches the board through `ops::BoardOps` (R2a's `tickets::wiring::TicketOps`; `fileops::FileOps`
-  is a read-only stand-in the start-up sweep still uses).
+  is a read-only stand-in the start-up sweep still uses). `pr.rs`: a merge alone never closes a card; `after_merge`
+  follows the ticket's `closeOnMerge`, or wakes its AI once, and only when `holds_review` finds nothing open.
 - `routes`: what board mode answers now (files alone, no ticket writes): a ticket's `outputs`, `find-files`, `file`,
   `diff`; the board's `files`, `file`, `open-file`, `detect-setup`; `/api/version-history`. Anything unusual goes to
   the satellite. `merge-into-main` and `land` are answered by R2b's family routes over `landing::Git`; the other

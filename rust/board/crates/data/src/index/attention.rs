@@ -398,6 +398,21 @@ pub fn card_waiting(t: &Tk, s: Option<&Value>, schedules: Option<&HashSet<String
     pending_unanswered(s, "pendingHelperRules", t, "helperRuleCards").then_some("Review a suggestion for your alerts")
 }
 
+/// Something in the ticket itself still waits for the user, also where its alerts stay quiet (Tracking only, a running
+/// plan, a task): a question, a form, a box, a card, a message to send, a failed or blocked run. Not for alerts and
+/// counts (`ticket_attention`): it only keeps a merged pull request from closing the ticket.
+pub fn asks_user(t: &Tk, s: Option<&Value>, schedules: &dyn Fn() -> HashSet<String>) -> bool {
+    let has_deletes = matches!(get(s, "pendingScheduleDeletes"), Some(Value::Array(a)) if !a.is_empty());
+    t.outcome_is("failed")
+        || t.outcome_is("blocked")
+        || (t.outcome_is("needs_input") && !ask_closed(t))
+        || send_cards::waiting_label(&t.json, false).is_some()
+        || send_cards::on_its_way(&t.json)
+        || form_waiting(t, s).is_some()
+        || box_waiting(t, s).is_some()
+        || card_waiting(t, s, has_deletes.then(schedules).as_ref()).is_some()
+}
+
 /// A proposal card still waits for the user. In Backlog and Planning a card writes the ticket by itself
 /// (`tickets/proposal_write.rs`); it waits only when it didn't: the description was edited by hand before it arrived
 /// (`cardWrite.skipped`), or it moves the ticket in its family. A card that wrote the ticket, that the user undid, or

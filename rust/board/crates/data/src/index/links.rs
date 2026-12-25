@@ -64,9 +64,11 @@ impl Comments {
         v
     }
 
-    /// Text of the ticket's last Claude comment (`lastAiComment`).
+    /// Text of the ticket's last Claude comment (`lastAiComment`): what it did, so past the board's "Moved it to done…"
+    /// notes after it (one of those only when there is nothing else).
     pub fn last_ai(&self, ticket_dir: &Path) -> Option<String> {
-        self.ai(ticket_dir).last().map(|(t, _)| t.clone())
+        let ai = self.ai(ticket_dir);
+        ai.iter().rfind(|(t, _)| !t.starts_with("Moved it to done")).or(ai.last()).map(|(t, _)| t.clone())
     }
 }
 

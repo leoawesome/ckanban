@@ -380,6 +380,9 @@ describe("pull request routes (stub gh)", () => {
       return x.status === "done" ? { c, x } : null;
     }, 15_000, "the card in Done");
     expect(after.x.status).toBe("done");
+    const said = comments(SLUG, t.id).map((c) => c.text as string);
+    expect(said.filter((x) => x === "PR merged.")).toHaveLength(1);
+    expect(said.filter((x) => x.startsWith("Moved it to done"))).toEqual(["Moved it to done by you, with Merge & done."]);
     rmSync(join(root, "gh-state"), { force: true });
   }, 60_000);
 });

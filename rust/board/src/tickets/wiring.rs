@@ -386,6 +386,9 @@ impl crate::git::ops::BoardOps for TicketOps {
     fn patch(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Result<Value, String> {
         self.tickets.patch(slug, id, patch).map(|t| Value::Object(t.json.clone())).map_err(|(_, e)| e)
     }
+    fn change(&self, slug: &str, id: &str, make: &mut (dyn FnMut(&Value) -> Map<String, Value> + Send)) -> Result<(), String> {
+        self.tickets.update_with_file(slug, id, |f| Ok(make(&Value::Object(f.meta.clone())))).map(|_| ()).map_err(|(_, e)| e)
+    }
     fn move_to(&self, slug: &str, id: &str, status: &str) -> BoxFuture<'_, Result<(), String>> {
         let (slug, id) = (slug.to_string(), id.to_string());
         let mut p = Map::new();
@@ -528,7 +531,7 @@ mod merged_pr_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_merged_pr_keeps_a_ticket_that_asks_in_review_until_the_ask_closes() {
         let b = board();
-        let id = ticket(&b, json!({ "status": "review", "outcome": "needs_input", "prUrl": "u1", "runEndedAt": ENDED }));
+        let id = ticket(&b, json!({ "status": "review", "outcome": "needs_input", "prUrl": "u1", "closeOnMerge": true, "runEndedAt": ENDED }));
         assert!(b.fam.holds_review("b", &id));
         poll(&b, &id).await;
         poll(&b, &id).await;
@@ -546,12 +549,12 @@ mod merged_pr_tests {
     async fn a_merged_pr_waits_for_a_blocked_or_failed_run_and_frees_once_answered() {
         let b = board();
         for outcome in ["blocked", "failed"] {
-            let id = ticket(&b, json!({ "status": "review", "outcome": outcome, "prUrl": "u1" }));
+            let id = ticket(&b, json!({ "status": "review", "outcome": outcome, "prUrl": "u1", "closeOnMerge": true }));
             poll(&b, &id).await;
             assert_eq!(status(&b, &id), "review", "outcome {outcome}");
         }
         // Answered in chat: the next run ended done.
-        let id = ticket(&b, json!({ "status": "review", "outcome": "needs_input", "prUrl": "u1" }));
+        let id = ticket(&b, json!({ "status": "review", "outcome": "needs_input", "prUrl": "u1", "closeOnMerge": true }));
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "review");
         b.core.tickets.patch("b", &id, json!({ "outcome": "done" }).as_object().unwrap().clone()).unwrap();
@@ -562,11 +565,35 @@ mod merged_pr_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_merged_pr_moves_a_ticket_with_nothing_pending_to_done() {
         let b = board();
-        let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1" }));
+        let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "closeOnMerge": true }));
         assert!(!b.fam.holds_review("b", &id));
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "done");
         assert_eq!(merged_said(&b, &id), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_merged_pr_never_closes_a_tracked_ticket_or_one_with_a_follow_up() {
+        let b = board();
+        let tracking = json!({ "on": true, "since": ENDED });
+        let follow_up = json!({ "dueAt": "2026-12-27T01:00:00.000Z", "note": "Ask the customer", "cancelOnReply": true, "setAt": ENDED });
+        let mut missed = follow_up.clone();
+        missed["missedAt"] = json!(ENDED);
+        for (what, fields) in [
+            ("tracked, with an open question", json!({ "outcome": "needs_input", "tracking": tracking })),
+            ("tracked", json!({ "outcome": "done", "tracking": tracking })),
+            ("a follow-up to come", json!({ "outcome": "done", "followUp": follow_up })),
+            ("a missed follow-up", json!({ "outcome": "done", "followUp": missed })),
+            ("all of it", json!({ "outcome": "needs_input", "tracking": tracking, "followUp": follow_up })),
+        ] {
+            let id = ticket(&b, json!({ "status": "review", "prUrl": "u1", "runEndedAt": ENDED, "closeOnMerge": true }));
+            b.core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
+            for _ in 0..3 {
+                poll(&b, &id).await;
+            }
+            assert_eq!(status(&b, &id), "review", "{what}");
+            assert_eq!(merged_said(&b, &id), 1, "{what}");
+        }
     }
 
     /// Every ticket has a run going while the switch is on.
@@ -607,7 +634,7 @@ mod merged_pr_tests {
             let going = Arc::new(Going(true.into()));
             let b = board_with(Services { runs: going.clone(), ..Services::stand_ins() });
             // The run before this reply ended done: nothing else holds the card.
-            let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1" }));
+            let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "closeOnMerge": true }));
             for _ in 0..3 {
                 poll(&b, &id).await;
             }
@@ -632,7 +659,7 @@ mod merged_pr_tests {
             ("a reply the restart cut off", json!({ "interrupted": { "at": ENDED, "mode": "refine" } })),
             ("waits for the usage limit to reset", json!({ "outcome": "limit", "limit": { "resetAt": "2026-11-27T12:00:00.000Z", "auto": true, "at": ENDED, "message": "limit" } })),
         ] {
-            let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1" }));
+            let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "closeOnMerge": true }));
             b.core.tickets.patch("b", &id, about_to_start.as_object().unwrap().clone()).unwrap();
             poll(&b, &id).await;
             poll(&b, &id).await;
@@ -647,14 +674,14 @@ mod merged_pr_tests {
             assert_eq!(status(&b, &id), "done", "{what}");
         }
         // A message that waits for the user to send it again doesn't hold the card.
-        let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "queued": msg("unsent") }));
+        let id = ticket(&b, json!({ "status": "review", "outcome": "done", "prUrl": "u1", "closeOnMerge": true, "queued": msg("unsent") }));
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "done");
         // At the usage limit, with the automatic continue off or used up the user continues it; after a continued reply
         // that asks something, the question holds the card.
         for (auto, capped) in [(false, false), (false, true), (true, false)] {
             let limit = json!({ "resetAt": ENDED, "auto": auto, "capped": capped, "at": ENDED, "message": "limit" });
-            let id = ticket(&b, json!({ "status": "review", "outcome": "limit", "prUrl": "u1", "limit": limit }));
+            let id = ticket(&b, json!({ "status": "review", "outcome": "limit", "prUrl": "u1", "closeOnMerge": true, "limit": limit }));
             poll(&b, &id).await;
             poll(&b, &id).await;
             let t = b.core.tickets.get("b", &id).unwrap();
@@ -677,7 +704,7 @@ mod merged_pr_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_merged_pr_leaves_a_card_the_user_moved_to_review_until_it_leaves_review() {
         let b = board();
-        let id = ticket(&b, json!({ "status": "done", "outcome": "done", "prUrl": "u1" }));
+        let id = ticket(&b, json!({ "status": "done", "outcome": "done", "prUrl": "u1", "closeOnMerge": true }));
         moved(&b, &id, "review", true);
         assert!(held(&b, &id));
         assert!(b.fam.holds_review("b", &id));
@@ -707,15 +734,35 @@ mod merged_pr_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_new_pr_ends_the_users_hold_so_its_merge_closes_the_card() {
         let b = board();
-        let id = ticket(&b, json!({ "status": "done", "outcome": "done", "prUrl": "u1" }));
+        let id = ticket(&b, json!({ "status": "done", "outcome": "done", "prUrl": "u1", "closeOnMerge": true }));
         moved(&b, &id, "review", true);
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "review");
         let now = Value::Object(b.core.tickets.get("b", &id).unwrap().json.clone());
         b.core.tickets.patch("b", &id, crate::git::pr::add_prs(&now, &["u2".into()])).unwrap();
         assert!(!held(&b, &id));
+        // The yes was about the PR before it.
+        poll(&b, &id).await;
+        assert_eq!(status(&b, &id), "review");
+        b.core.tickets.patch("b", &id, json!({ "closeOnMerge": true }).as_object().unwrap().clone()).unwrap();
         poll(&b, &id).await;
         assert_eq!(status(&b, &id), "done");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_task_that_failed_or_asks_is_held_too_and_alerts_stay_quiet() {
+        let b = board();
+        for fields in [json!({ "outcome": "failed" }), json!({ "outcome": "needs_input" })] {
+            let id = ticket(&b, json!({ "status": "review", "prUrl": "u1", "closeOnMerge": true, "tool": true }));
+            b.core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
+            poll(&b, &id).await;
+            assert_eq!(status(&b, &id), "review", "{fields}");
+        }
+        // Tracking only still keeps an open question out of "Need me".
+        let id = ticket(&b, json!({ "status": "review", "outcome": "needs_input", "tracking": { "on": true, "since": ENDED } }));
+        let list = b.core.tickets.list("b");
+        assert!(!b.fam.waits_on_user("b", &list, list.get(&id).unwrap()));
+        assert!(b.fam.holds_review("b", &id));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -740,7 +787,7 @@ mod merged_pr_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pr_auto_fix_count_is_kept_in_the_ticket_file_and_family_work_is_seen() {
         let b = board();
-        let id = ticket(&b, json!({ "status": "review", "prUrl": "u1", "main": true }));
+        let id = ticket(&b, json!({ "status": "review", "prUrl": "u1", "closeOnMerge": true, "main": true }));
         let pr = json!({ "url": "u1", "state": "OPEN", "failing": 1, "head": "c1" });
         assert!(crate::git::pr::auto_fix_due(&b.ops.ticket("b", &id).unwrap(), &pr));
         crate::git::pr::note_sent(&b.ops, "b", &id, "u1", &pr, true, 0.0).unwrap();

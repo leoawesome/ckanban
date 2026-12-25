@@ -1,6 +1,6 @@
 // Outside-in contract: a pull request that turns out merged while the ticket's AI is still answering in Review. The
-// reply isn't cut off, "PR merged." is noted once, and the first check after the reply decides: Done when it ended
-// done, Review when it asks something. A reply that waits for the usage limit to reset stays in Review too. See contracts/api.md (`POST .../check-pr`).
+// reply isn't cut off, "PR merged." is noted once, and the first check after the reply follows its answer (closeOnMerge):
+// Done on a yes, Review on a no or when it asks something; without an answer the AI is woken once. A reply that waits for the usage limit to reset stays in Review too. See contracts/api.md (`POST .../check-pr`).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +31,7 @@ for (const [first, reply, column] of [["done", "done", "done"], ["questions", "d
     const name = `${first}-${reply}`;
     const gate = s.gate(name);
     const prUrl = `https://github.com/a/b/pull/${name === "done-done" ? 1 : first === "questions" ? 2 : 3}`;
-    const body = s.set(name, [{ status: first, prUrl, summary: "Ready to merge." }, { waitFile: gate.file, status: reply, summary: "The reply's own words.", text: "The reply's own words." }]);
+    const body = s.set(name, [{ status: first, prUrl, summary: "Ready to merge." }, { waitFile: gate.file, status: reply, closeOnMerge: true, summary: "The reply's own words.", text: "The reply's own words." }]);
     const id = (await d.api("POST", `${P}/tickets`, { title: "Column", body, status: "ready", mode: "auto" })).data.id;
     const rest = (n: number) => until(async () => {
       const t = await view(d, "forms", id);
@@ -62,7 +62,7 @@ test("merged while a reply waits for the usage limit to reset: the wait stays, a
   const body = s.set("limit", [
     { status: "done", prUrl: "https://github.com/a/b/pull/4", summary: "Ready to merge." },
     { mode: "limit", limitResetInS: 3600 },
-    { status: "done", summary: "The column is there.", text: "The column is there." },
+    { status: "done", closeOnMerge: true, summary: "The column is there.", text: "The column is there." },
   ]);
   const id = (await d.api("POST", `${P}/tickets`, { title: "Column", body, status: "ready", mode: "auto" })).data.id;
   const rest = (outcome: string, n: number) => until(async () => {

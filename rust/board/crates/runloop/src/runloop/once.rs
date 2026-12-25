@@ -505,6 +505,7 @@ impl RunLoop {
         if let Some(cur) = self.get(slug, id) {
             p.extend(crate::git::pr::add_prs(&Value::Object(cur.json.clone()), &end.urls));
         }
+        says_close(&mut p, end.result.as_ref());
         self.patch_quiet(slug, id, p);
         self.families.report_to_main(slug, id, &text);
         None
@@ -1502,6 +1503,7 @@ impl RunLoop {
             if !current.is("plan") {
                 p.extend(prs(&current, &r.pr_urls));
             }
+            says_close(&mut p, Some(r));
             if current.kind.as_deref() == Some("test") && !current.is("autoHuddle") && r.status == "done" {
                 p.insert("verdict".into(), r.verdict.clone().map(Value::String).unwrap_or(Value::Null));
             }
@@ -1549,7 +1551,9 @@ impl RunLoop {
             && !self.huddle_open(slug, id)
         {
             let oc = if oc.as_str() == Some("needs_input") && took_back(&current, started_at) { &Value::Null } else { oc };
-            self.patch_quiet(slug, id, with(json!({ "status": st, "outcome": outcome_after_reply(oc), "badEndAt": current.get("badEndAt"), "error": null, "lastActivity": null })));
+            let mut p = with(json!({ "status": st, "outcome": outcome_after_reply(oc), "badEndAt": current.get("badEndAt"), "error": null, "lastActivity": null }));
+            says_close(&mut p, result.as_ref());
+            self.patch_quiet(slug, id, p);
             return Next::Done;
         }
         // A quiet schedule's run that found nothing: Done without a word to the user.
@@ -1562,6 +1566,7 @@ impl RunLoop {
             run.st.lock().quiet_end = Some((summary.clone(), spent_with(&spend)));
             self.note(slug, id, &summary);
             self.patch_quiet(slug, id, with(json!({ "status": "done", "outcome": "done", "error": null, "lastActivity": null })));
+            self.note(slug, id, "Moved it to done: the scheduled run found nothing for you.");
             return Next::Done;
         }
         let questions = result.as_ref().is_some_and(|r| r.status == "questions");
@@ -1662,11 +1667,16 @@ impl RunLoop {
         if !(chat.as_ref().is_some_and(|c| c.raw && !c.host_wake)) {
             p.extend(prs(&current, &urls));
         }
+        says_close(&mut p, result.as_ref());
         if current.kind.as_deref() == Some("test") && let Some(r) = &result {
             p.insert("verdict".into(), r.verdict.clone().map(Value::String).unwrap_or(Value::Null));
         }
         p.insert("error".into(), Value::Null);
+        let to_done = p.get("status").and_then(Value::as_str) == Some("done") && current.status != "done" && target.is_none();
         self.patch_quiet(slug, id, p);
+        if to_done {
+            self.note(slug, id, if tool_done { "Moved it to done: its run finished the task." } else { "Back to Done: its run has ended and it was there before." });
+        }
         if back && questions {
             self.note(slug, id, crate::families::board::UNPARKED_ASKING);
         }
@@ -1883,6 +1893,13 @@ impl RunLoop {
     /// The live progress of a workflow in this ticket's run (`workflowProgress`).
     pub fn workflow_progress(&self, slug: &str, id: &str, tool_use_id: &str) -> Option<Value> {
         self.state.lock().workflow_live.get(&format!("{slug}/{id}/{tool_use_id}")).cloned()
+    }
+}
+
+/// The run's word on closing at a merge goes in the write that ends it, after its new PRs (`add_prs` clears an older one).
+fn says_close(p: &mut Map<String, Value>, r: Option<&RunResult>) {
+    if let Some(c) = r.and_then(|r| r.close_on_merge) {
+        p.insert(crate::git::pr::CLOSE_ON_MERGE.into(), Value::Bool(c));
     }
 }
 

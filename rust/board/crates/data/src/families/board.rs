@@ -19,7 +19,7 @@ use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
     status_sections, write_status,
 };
-use crate::index::attention::{is_complete, oldest_step, ticket_attention, user_wait_reason, you_waiting};
+use crate::index::attention::{asks_user, is_complete, oldest_step, ticket_attention, tracking_on, user_wait_reason, you_waiting};
 use crate::index::family::{family_below, feature_root, feature_rows, main_of, parent_in, working_in_family};
 use crate::index::routes::Reads;
 use crate::index::store::BoardList;
@@ -1045,16 +1045,24 @@ impl Families {
         true
     }
 
-    /// `holdsReview`: the PR poller leaves a ticket in Review while it still waits on the user (questions, a form, a
-    /// proposal or tickets to apply, a failed or blocked run), and a main ticket while its steps are open.
-    /// Also a card the user moved into Review by hand (`USER_HELD_REVIEW`).
+    /// `holdsReview`: a merged pull request leaves a ticket in Review, whatever its AI said, while something on it is
+    /// open: it waits on the user (questions, a form, a proposal or tickets to apply, a failed or blocked run), also when
+    /// Tracking only keeps that quiet; Tracking only itself; a follow-up to come or missed; a huddle; a main ticket's
+    /// steps. Also a card the user moved into Review by hand (`USER_HELD_REVIEW`).
     pub fn holds_review(&self, slug: &str, id: &str) -> bool {
         let Some(t) = self.get(slug, id) else { return false };
         // The user put it in Review by hand (a long-running thread whose PR merged long ago): it stays there.
         if t.status == "review" && t.is(crate::git::pr::USER_HELD_REVIEW) {
             return true;
         }
+        if t.is("followUp") || tracking_on(&t) || self.tickets.hooks().huddle_open(slug, id) {
+            return true;
+        }
         if t.main && (t.is("doneAt") || self.open_steps(slug, id)) {
+            return true;
+        }
+        let root = self.tickets.root().to_path_buf();
+        if asks_user(&t, self.session(&t).as_ref(), &|| schedule_ids(&root, slug)) {
             return true;
         }
         // One ticket, its session summary and the cached index: cheap enough for every poll of every Review card.

@@ -80,6 +80,7 @@ mod tests {
             try_it: None,
             ideas: ideas.iter().map(|(t, w)| Idea { title: (*t).into(), why: (*w).into() }).collect(),
             way: None,
+            close_on_merge: None,
         }
     }
 

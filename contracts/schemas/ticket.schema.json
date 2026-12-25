@@ -100,6 +100,14 @@
     "baseSha": { "type": ["string", "null"] },
     "prs": { "type": ["array", "null"], "items": { "$ref": "#/$defs/obj" } },
     "pr": { "$ref": "#/$defs/nullableObj" },
+    "closeOnMerge": { "type": ["boolean", "null"], "description": "The last result line's answer: does merging the linked pull requests finish the whole job? Null once a new run starts or a new pull request is linked." },
+    "mergeSeen": {
+      "type": ["object", "null"],
+      "description": "The last merge the board saw happen; wokeAt: when the AI was woken for its missing answer.",
+      "additionalProperties": true,
+      "required": ["at", "urls"],
+      "properties": { "at": { "type": "string" }, "urls": { "$ref": "#/$defs/strings" }, "wokeAt": { "type": ["string", "null"] } }
+    },
     "lastActivityAt": { "type": ["string", "null"] },
     "runEndedAt": { "type": ["string", "null"] },
     "badEndAt": { "type": ["string", "null"], "description": "When a run last ended failed or blocked (ISO). A chat reply that leaves the card where it was keeps it: a follow-up that waits for this ticket tells a new end by it." },

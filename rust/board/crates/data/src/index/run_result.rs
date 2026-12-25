@@ -238,6 +238,9 @@ mod tests {
         for line in [
             "Moved it to done by its own run (the run ended done).",
             "PR merged.",
+            "PR merged. https://github.com/a/b/pull/7",
+            "Moved it to done: its pull requests are merged and its AI said the whole job is finished with that.",
+            "Moved it to done by you, with Merge & done.",
             "PR closed without merge.",
             "Changed tags by the run of t_20261220_abcd (\"Prices\").",
             "Follow-up set for Sat 19 Dec 09:00: look again",
