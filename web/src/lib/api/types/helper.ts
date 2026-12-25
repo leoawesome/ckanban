@@ -59,6 +59,8 @@ export interface NotifyState {
   webhookOn: boolean;
   /** Send and Edit show on the alert of a message that waits for the user (Android). Missing: off. */
   sendFromAlerts?: boolean;
+  /** Phone push says only that something needs the user; no Send on the alert meanwhile. Missing: off. */
+  hidePhoneText?: boolean;
   channels: ChannelState[];
   phoneReady: boolean;
   /** "I can only reach you on this Mac" until a phone channel works. */
@@ -77,7 +79,7 @@ export interface ChannelState {
   detail: string;
 }
 
-export type NotifyPatch = Partial<Pick<NotifyState, "webhookUrl" | "format" | "mac" | "helper" | "push" | "webhookOn" | "sendFromAlerts">> & {
+export type NotifyPatch = Partial<Pick<NotifyState, "webhookUrl" | "format" | "mac" | "helper" | "push" | "webhookOn" | "sendFromAlerts" | "hidePhoneText">> & {
   kinds?: Partial<Record<NotifyKind, boolean>>;
 }
 

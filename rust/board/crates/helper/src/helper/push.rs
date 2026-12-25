@@ -346,6 +346,11 @@ impl PushService {
         true
     }
 
+    /// This device (its id or endpoint) is a browser on this Mac, not a phone.
+    pub fn is_this_mac(&self, id: &str) -> bool {
+        Self::devices_of(&self.snapshot()).iter().any(|d| (s(d, "id") == id || s(d, "endpoint") == id) && truthy(d.get("thisMac")))
+    }
+
     /// The page's heartbeat: its board is on screen (or not anymore).
     pub fn set_visible(&self, endpoint: &str, visible: bool) {
         let id = device_id(endpoint);

@@ -3,6 +3,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
+import { cardFromHash } from "../features/chat/sendCards";
 
 const PUBLIC = join(import.meta.dir, "../../public");
 const SOURCE = readFileSync(join(PUBLIC, "sw.js"), "utf8");
@@ -72,6 +73,17 @@ test("a tap on the alert itself opens its card and sends nothing", async () => {
   await press("");
   expect(posted).toEqual([]);
   expect(opened).toEqual([`${ORIGIN}/?from=notif#/bakery/t_1?card=card1&read=m1`]);
+});
+
+// The daemon's channels.rs `hide` leaves out `send` and names the card in the link instead.
+test("an alert with its text hidden has no button, and its tap opens the same card", async () => {
+  await run("push", { data: { json: () => ({
+    title: "Something needs you", body: "Tap to open it on the board.", url: "http://localhost:4000/#/bakery/t_1?read=m1&card=card1", tag: "c1", messageId: "m1",
+  }) } });
+  expect([alerts[0].title, alerts[0].body, alerts[0].actions]).toEqual(["Something needs you", "Tap to open it on the board.", undefined]);
+  await press("");
+  expect(opened).toEqual([`${ORIGIN}/?from=notif#/bakery/t_1?read=m1&card=card1`]);
+  expect(cardFromHash("#/bakery/t_1?read=m1&card=card1")).toEqual({ ask: { board: "bakery", ticket: "t_1", card: "card1", edit: false }, hash: "#/bakery/t_1?read=m1" });
 });
 
 /** The alpha of every pixel of an 8-bit RGBA picture that isn't interlaced, with its size. */

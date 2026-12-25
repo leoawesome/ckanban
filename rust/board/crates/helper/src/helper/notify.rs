@@ -7,10 +7,10 @@ use std::sync::Arc;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
-use super::channels::{Channels, push_payload};
+use super::channels::{Channels, hide, push_payload};
 use super::core::{HelperCore, OutBody};
 use super::messages::NewMessage;
-use super::notify_settings::{helper_on, is_ntfy, normalize, read_notify, write_notify};
+use super::notify_settings::{helper_on, hide_phone_text, is_ntfy, normalize, read_notify, write_notify};
 use super::push::SendTo;
 use crate::runs::js::truthy;
 
@@ -146,9 +146,12 @@ impl Notify {
         })
     }
 
-    /// A device's own "Send test": that device only.
+    /// A device's own "Send test": that device only, with the text hidden where its alerts hide it.
     pub async fn test_device(&self, id: &str, slug: Option<&str>) -> Value {
-        let payload = Value::Object(push_payload(&self.test_message(slug)));
+        let mut payload = Value::Object(push_payload(&self.test_message(slug)));
+        if hide_phone_text(&read_notify(&self.core.root)) && !self.channels.push.is_this_mac(id) {
+            payload = hide(&payload, false);
+        }
         let r = self.channels.push.send(&payload, &SendTo { only: Some(id.to_string()), ..Default::default() }).await;
         let error = r.error.or_else(|| {
             if r.removed > 0 {

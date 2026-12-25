@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::board::Facts;
-use super::notify_settings::{channel_enabled, enabled, is_ntfy};
+use super::notify_settings::{channel_enabled, enabled, hide_phone_text, is_ntfy};
 use super::push::{Http, PushService, SendTo};
 use crate::runs::js::{head16, squash_ws, trim, truthy};
 use crate::tickets::files::encode_uri_component as enc;
@@ -188,6 +188,31 @@ pub fn payload_of(m: &Map<String, Value>) -> Value {
     Value::Object(p)
 }
 
+/// What a phone push says while the text is hidden (`hidePhoneText`).
+pub const HIDDEN_TITLE: &str = "Something needs you";
+pub const HIDDEN_URGENT_TITLE: &str = "Urgent: something needs you";
+pub const HIDDEN_BODY: &str = "Tap to open it on the board.";
+
+/// A phone push payload without its text: only what the tap and the grouping of alerts need is copied over, so a new
+/// field stays hidden until it is added here. A waiting message loses its `send` part (and with it the Send button);
+/// its link then names the card, so the tap still opens it (sw.js leaves a link with "?read=" as it is).
+pub fn hide(p: &Value, urgent: bool) -> Value {
+    let mut out = json!({ "title": if urgent { HIDDEN_URGENT_TITLE } else { HIDDEN_TITLE }, "body": HIDDEN_BODY });
+    for k in ["url", "tag", "messageId"] {
+        if let Some(v) = p.get(k).filter(|v| truthy(Some(v))) {
+            out[k] = v.clone();
+        }
+    }
+    if let Some(send) = p.get("send").filter(|s| s.is_object()) {
+        let url = match s(p, "messageId") {
+            "" => format!("{}?card={}", s(p, "url"), enc(s(send, "id"))),
+            id => format!("{}?read={}&card={}", s(p, "url"), enc(id), enc(s(send, "id"))),
+        };
+        out["url"] = url.into();
+    }
+    out
+}
+
 /// The web address request: (url, headers, body).
 pub type HookRequest = (String, Vec<(String, String)>, Vec<u8>);
 
@@ -356,8 +381,12 @@ impl Channels {
 
     /// Phones and other browsers that turned phone push on (this Mac's browser is the "mac" channel). 0 devices is a
     /// failure.
-    async fn phone(&self, m: &Map<String, Value>) -> Value {
-        let r = self.push.send(&payload_of(m), &SendTo { skip_visible: !truthy(m.get("everyDevice")), except_this_mac: true, ..Default::default() }).await;
+    async fn phone(&self, m: &Map<String, Value>, settings: &Value) -> Value {
+        let mut payload = payload_of(m);
+        if hide_phone_text(settings) {
+            payload = hide(&payload, truthy(m.get("urgent")) || matches!(sm(m, "level"), "urgent" | "reminder"));
+        }
+        let r = self.push.send(&payload, &SendTo { skip_visible: !truthy(m.get("everyDevice")), except_this_mac: true, ..Default::default() }).await;
         let empty = r.error.is_none() && r.sent == 0 && r.on_screen == 0 && r.removed == 0;
         let error = r.error.clone().or_else(|| empty.then(|| "no phone has notifications turned on".to_string()));
         let mut v = json!({ "channel": "push", "ok": r.sent > 0, "devices": r.sent, "onScreen": r.on_screen, "error": error });
@@ -384,7 +413,7 @@ impl Channels {
     async fn one(&self, name: &str, m: &Map<String, Value>, settings: &Value) -> Value {
         match name {
             "mac" => self.mac(m).await,
-            "push" => self.phone(m).await,
+            "push" => self.phone(m, settings).await,
             "webhook" => self.webhook(m, settings).await,
             other => json!({ "channel": other, "ok": false, "error": format!("{other} failed: unknown channel") }),
         }

@@ -31,6 +31,7 @@
     "helper": { "type": "boolean", "description": "The helper groups routine waits (src/helper/core.ts). Off: one notification per wait." },
     "push": { "type": "boolean", "description": "Phone push channel on." },
     "sendFromAlerts": { "type": "boolean", "description": "Send and Edit show on the phone alert of a message that waits for the user. Missing: off." },
+    "hidePhoneText": { "type": "boolean", "description": "Phone push says only that something needs the user: no text, names or Send. This Mac's alerts and the webhook keep their text. Missing: off." },
     "webhookOn": { "type": "boolean", "description": "The webhook channel on; webhookUrl is kept while off." },
     "telegram": { "$ref": "#/$defs/TelegramSettings" }
   },

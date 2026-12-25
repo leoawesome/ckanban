@@ -21,7 +21,7 @@ use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-const MIN: u64 = 60_000;
+pub(super) const MIN: u64 = 60_000;
 
 struct FakeBoard {
     lists: HashMap<String, Arc<BoardList>>,
@@ -76,8 +76,8 @@ fn send_ticket() -> Arc<Tk> {
 }
 
 #[derive(Clone, Debug)]
-struct Sent {
-    out: Value,
+pub(super) struct Sent {
+    pub(super) out: Value,
     targets: Vec<String>,
 }
 
@@ -110,15 +110,15 @@ impl Sender for FakeSender {
     }
 }
 
-struct Rig {
-    h: Arc<Helper>,
+pub(super) struct Rig {
+    pub(super) h: Arc<Helper>,
     bus: Arc<Bus>,
     clock: Arc<AtomicU64>,
-    replies: Arc<Mutex<Vec<SideCallResult>>>,
-    log: Arc<Mutex<Vec<Sent>>>,
+    pub(super) replies: Arc<Mutex<Vec<SideCallResult>>>,
+    pub(super) log: Arc<Mutex<Vec<Sent>>>,
     results: Arc<Mutex<Map<String, Value>>>,
     board: Arc<FakeBoard>,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
 impl Drop for Rig {
@@ -127,12 +127,12 @@ impl Drop for Rig {
     }
 }
 
-const START: &str = "2026-11-29T03:36:00.000Z";
+pub(super) const START: &str = "2026-11-29T03:36:00.000Z";
 
 impl Rig {
     /// helper: the helper setting; night: Some(opt_in) puts the start inside a one-hour night (else it is 12 hours
     /// away).
-    fn new(name: &str, helper: bool, night: Option<Option<bool>>) -> Rig {
+    pub(super) fn new(name: &str, helper: bool, night: Option<Option<bool>>) -> Rig {
         let dir = std::env::temp_dir().join(format!("helper-urgent-msg-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -169,16 +169,16 @@ impl Rig {
         Rig { h, bus, clock, replies, log, results, board, dir }
     }
 
-    fn advance(&self, ms: u64) {
+    pub(super) fn advance(&self, ms: u64) {
         self.clock.fetch_add(ms, Ordering::SeqCst);
     }
 
-    async fn tick(&self) {
+    pub(super) async fn tick(&self) {
         self.h.runner.tick().await;
         self.h.core.tick().await;
     }
 
-    async fn say(&self, text: &str, urgent: bool) -> Result<Value, (u16, String)> {
+    pub(super) async fn say(&self, text: &str, urgent: bool) -> Result<Value, (u16, String)> {
         self.h.watch.message("p", "t2", text, urgent, Some("the client waits")).await
     }
 

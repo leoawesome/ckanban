@@ -934,6 +934,12 @@ A push says `{title, body, url, tag, messageId, badge?}`. One about a message th
 its attachments named and `sendFromAlerts` is on (`notify.json`). The page's service worker then shows one button, Send, on
 Android; it posts `.../send-cards/:card/send` with that `version` and `via: "alert"`. A tap on the alert opens the card.
 
+With `hidePhoneText` on (`notify.json`, set through `POST /api/notify`, off when missing), a push to every device but this
+Mac's own browsers, also from both test routes, says only `{title, body, url, tag, messageId}`: `title` is "Something needs
+you" or "Urgent: something needs you", `body` is "Tap to open it on the board.", and there is no `send`. The `url` of a
+message waiting for Send is then its ticket with `?read=<messageId>&card=<card id>`, so the tap opens the same card.
+`sendFromAlerts` keeps its saved value. This Mac's alerts and the webhook keep their text.
+
 Alerts (`GET /api/messages/alerts`, `rust/board/crates/helper/src/helper/alerts.rs`): an alert is a non-held `urgent` message or a
 practice alert; reminders fold into their alert (by wait record, else by item `key`) and an urgent message sent again
 for the same wait records joins it. Summaries, digests, held rows, pause notes, fallbacks, direct messages and tests

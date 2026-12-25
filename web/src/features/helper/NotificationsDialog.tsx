@@ -232,10 +232,26 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
               <div className="ch-row">
                 <div className="ch-head">
                   <div className="grow">
-                    <div className="ch-ttl">Send messages from the alert</div>
-                    <div className="muted small">When a teammate has a message ready for someone, its alert on an Android phone shows Send. To change the text first, tap the alert. Send may work while the phone is locked.</div>
+                    <div className="ch-ttl">Hide the text in phone alerts</div>
+                    <div className="muted small">Alerts say only that something needs you. For every phone and browser under Phone push.</div>
                   </div>
-                  <Switch on={!!state.sendFromAlerts} label="Send messages from the alert" onChange={(on) => void save({ sendFromAlerts: on })} />
+                  <label className="ch-switch">
+                    <Switch on={!!state.hidePhoneText} label="Hide the text in phone alerts" onChange={(on) => void save({ hidePhoneText: on })} />
+                  </label>
+                </div>
+              </div>
+            )}
+            {state.push && (
+              <div className="ch-row">
+                <div className="ch-head">
+                  <div className="grow">
+                    <div className="ch-ttl">Send messages from the alert</div>
+                    <div className="muted small">{state.hidePhoneText ? "Off while the text is hidden: you couldn't see what you send."
+                      : "When a teammate has a message ready for someone, its alert on an Android phone shows Send. To change the text first, tap the alert. Send may work while the phone is locked."}</div>
+                  </div>
+                  <label className="ch-switch">
+                    <Switch on={!!state.sendFromAlerts} label="Send messages from the alert" disabled={!!state.hidePhoneText} onChange={(on) => void save({ sendFromAlerts: on })} />
+                  </label>
                 </div>
               </div>
             )}

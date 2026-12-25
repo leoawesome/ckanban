@@ -224,6 +224,33 @@ test("Where alerts reach me: Mac, phone, Send from the alert, and the folded add
   } finally { cleanup(); }
 });
 
+test("Hide the text in phone alerts saves at once and holds Send off while it is on; Send's saved choice comes back", async () => {
+  const { saves, cleanup } = windowWith({ push: { on: true, ready: true }, start: "push" });
+  const hide = () => control("Hide the text in phone alerts")!, send = () => control("Send messages from the alert")!;
+  try {
+    await shown();
+    expect([hide().checked, send().disabled]).toEqual([false, false]);
+    // Between Phone push and Send.
+    expect([...document.querySelectorAll(".notify-pane .ch-list .ch-ttl")].slice(1, 4).map((t) => t.textContent)).toEqual(["Phone push", "Hide the text in phone alerts", "Send messages from the alert"]);
+    send().click();
+    await wait(() => send().checked);
+    hide().click();
+    await wait(() => send().disabled);
+    expect(text()).toContain("Off while the text is hidden: you couldn't see what you send.");
+    expect(text()).not.toContain("shows Send");
+    send().click();
+    await settled(10);
+    hide().click();
+    await wait(() => !send().disabled);
+    expect(send().checked).toBe(true);
+    expect(text()).toContain("shows Send");
+    expect(saves).toEqual([{ sendFromAlerts: true }, { hidePhoneText: true }, { hidePhoneText: false }]);
+    // Only with Phone push on.
+    control("Phone push")!.click();
+    await wait(() => !control("Hide the text in phone alerts"));
+  } finally { cleanup(); }
+});
+
 test("ntfy that is on shows open, with its address", async () => {
   const { cleanup } = windowWith({ webhook: { on: true, ready: true }, url: "https://ntfy.sh/mine", start: "push" });
   try {

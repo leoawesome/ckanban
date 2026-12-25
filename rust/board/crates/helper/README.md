@@ -6,3 +6,5 @@ Uses: runloop, schedules. Its `src/lib.rs` re-exports the lower crates' modules,
 board crate. The crate map and the rule for where new code goes are in [rust/board/README.md](../../README.md).
 
 `send_alerts.rs`: the alerts about messages that wait for the user's Send (`tickets::send_cards`), with Send and Edit on Android when `sendFromAlerts` is on and the alert shows the whole text, and "Sent to X" after a Send from an alert.
+
+`channels.rs` `hide`: with `hidePhoneText` on, everything sent under Phone push loses its text before it is encrypted (also a device's own Send test, in `notify.rs`).

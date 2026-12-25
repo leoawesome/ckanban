@@ -45,7 +45,7 @@ pub fn normalize(raw: &Value, base: &Value) -> Result<Value, String> {
     if let Some(f @ ("auto" | "ntfy" | "json")) = r.get("format").and_then(Value::as_str) {
         o.insert("format".into(), f.into());
     }
-    for k in ["mac", "helper", "push", "webhookOn", "sendFromAlerts"] {
+    for k in ["mac", "helper", "push", "webhookOn", "sendFromAlerts", "hidePhoneText"] {
         if let Some(b) = r.get(k).and_then(Value::as_bool) {
             o.insert(k.into(), b.into());
         }
@@ -117,6 +117,11 @@ pub fn channel_enabled(s: &Value, name: &str) -> bool {
 /// the phone is locked, which is the user's choice.
 pub fn send_from_alerts(s: &Value) -> bool {
     b(s, "sendFromAlerts")
+}
+
+/// Phone push says only that something needs the user (`channels::hide`). Off unless the file says so.
+pub fn hide_phone_text(s: &Value) -> bool {
+    b(s, "hidePhoneText")
 }
 
 /// Channels that are on, in order.
