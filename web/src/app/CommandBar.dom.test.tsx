@@ -262,7 +262,7 @@ test("this board's tickets say the place their card sits in", async () => {
   ] })).toEqual({
     "Opal tracked": "Tracking", "Opal tracked due": "Need me", "Opal tracked queued": "Queued", "Opal check": "Need me", "Opal planning waits": "Need me",
     "Opal planning snoozed": "Tracking", "Opal planning runs": "Running", "Opal works": "In Progress", "Opal queued": "Queued", "Opal idea": "Backlog",
-    "Opal family": "In Progress", "Opal family tracked": "In Progress", "Opal family check": "Need me", "Opal finished": "Done", "Opal finished runs": "Done",
+    "Opal family": "In Progress", "Opal family tracked": "In Progress", "Opal family check": "In Progress", "Opal finished": "Done", "Opal finished runs": "Done",
   });
 });
 
@@ -282,7 +282,7 @@ test("another board's tickets say it too, from the Inbox list and the row", asyn
   })).toEqual({
     "Beryl tracked": "Tracking", "Beryl tracked due": "Need me", "Beryl tracked queued": "Queued", "Beryl tracked works": "In Progress", "Beryl check": "Need me",
     "Beryl planning waits": "Need me", "Beryl planning snoozed": "Tracking", "Beryl planning runs": "Running", "Beryl queued": "Queued", "Beryl idea": "Backlog",
-    "Beryl family": "In Progress", "Beryl family tracked": "In Progress", "Beryl family check": "Need me",
+    "Beryl family": "In Progress", "Beryl family tracked": "In Progress", "Beryl family check": "In Progress",
   });
 });
 

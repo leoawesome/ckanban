@@ -157,6 +157,22 @@ test("Need me holds every card that waits on the user, blocking ones first", () 
   expect(COLUMNS.find((c) => c.id === "review")!.label).toBe("Need me");
 });
 
+test("a main ticket in Review leaves Need me while its tasks work and nothing waits on the user", () => {
+  const busy = { main: true, familyWorking: 1 };
+  const at = (extra: object) => boardColumnOf({ ...tk("m", "review", 0), ...extra });
+  expect(at(busy)).toBe("in_progress");
+  expect(at({ ...busy, attention: null })).toBe("in_progress");
+  // Between two tasks its own run goes on with the plan: the card doesn't jump back for that.
+  expect(at({ main: true, running: true, plan: { state: "running" } })).toBe("in_progress");
+  // A question, or a result to check while a ticket the user added works, keeps it there.
+  expect(at({ ...busy, attention: { kind: "questions", since: "" } })).toBe("review");
+  expect(at({ ...busy, attention: { kind: "review", since: "" } })).toBe("review");
+  // Nothing works any more, or it only answers a message: it stays where it is.
+  expect(at({ main: true })).toBe("review");
+  expect(at({ main: true, running: true })).toBe("review");
+  expect(at({ running: true })).toBe("review");
+});
+
 const eye = { tracking: { on: true as const, since: "2026-12-22T00:00:00.000Z" } };
 const asks = { attention: { kind: "reply", since: "2026-12-23T00:00:00.000Z" } };
 const at = (status: Status, extra: object = {}) => boardColumnOf({ ...tk("t", status, 0), ...eye, ...extra });

@@ -12,6 +12,7 @@ interface Placed {
   attention?: { kind: string; since: string } | null;
   /** Tracking only: it never asks for the user, except when a follow-up comes due (the server then sends `attention`). */
   tracking?: { on: boolean } | null;
+  plan?: { state: string } | null;
   followUp?: { dueAt: string; missedAt?: string | null } | null;
   /** Snoozed: what it waits for and until when (`attention` is null meanwhile, server-computed). */
   snoozed?: { attention: { kind: string }; until: string } | null;
@@ -26,9 +27,10 @@ const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled
 /**
  * Need me (status `review`'s column) is a view, not a status: every Review card, and every card that waits on the
  * user whatever its status (Planning asking questions, a stopped, failed, blocked, stalled or limit run). Done cards never show there,
- * and a card whose own run is working stays where it works. Cards on Tracking only have rules of their own (placeOf).
+ * and a card whose own run is working stays where it works. A main ticket in Review whose tasks work, or whose run goes on
+ * with its plan, waits on nobody unless the server names something. Cards on Tracking only have rules of their own (placeOf).
  */
-export const needsMe = (t: Placed): boolean => t.status === "review" || (!!t.attention && t.status !== "done" && !t.running);
+export const needsMe = (t: Placed): boolean => (t.status === "review" && !(!t.attention && (familyBusy(t) || planGoesOn(t)))) || (!!t.attention && t.status !== "done" && !t.running);
 
 /** Whether this card in Need me blocks the AI (it leads the column) rather than waits to be checked. */
 export const blocksAi = (t: Placed): boolean => !!t.attention && BLOCKING.has(t.attention.kind);
@@ -41,6 +43,9 @@ export const blocksAi = (t: Placed): boolean => !!t.attention && BLOCKING.has(t.
 export const familyBusy = (t: Placed): boolean => !!t.main && (
   (!!t.familyWorking && (t.status === "review" || t.status === "planning"))
   || (!!t.stepsRunning && (t.status === "done" || t.status === "backlog")));
+
+/** A main ticket in Review whose own run carries its plan on, between two of its tasks. */
+const planGoesOn = (t: Placed): boolean => !!t.main && t.status === "review" && !!t.running && (t.plan?.state === "running" || t.plan?.state === "finishing");
 
 /** claude: dropping a card here makes Claude start (or it is running). */
 export const COLUMNS: { id: Status; label: string; hint: string; claude: boolean }[] = [
@@ -100,7 +105,7 @@ export function placeOf(t: Placed): Place {
     if (t.status === "ready") return "ready";
     return t.running || t.status === "in_progress" || familyBusy(t) ? "in_progress" : "tracking";
   }
-  return needsMe(t) ? "review" : familyBusy(t) ? "in_progress" : t.status;
+  return needsMe(t) ? "review" : familyBusy(t) || planGoesOn(t) ? "in_progress" : t.status;
 }
 
 /** When a card is checked next: its follow-up's set time (a missed one has none). */
