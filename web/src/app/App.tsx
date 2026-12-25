@@ -1327,14 +1327,14 @@ export function App() {
     ] : []),
     { label: "Sent messages", icon: <SendIcon />, onSelect: () => setSentOpen(true), title: "What your teammates sent for you, and what goes out without asking" },
     {
-      label: "Connections", hint: "G then C", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
+      label: "Connections", keys: goKeys("connections"), icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
       title: menuTabSays(mcpAttention, 0, null) ?? "Services your teammates can use, like Notion or Linear",
       badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
     },
     ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => showPhoneTab("settings") }] : []),
     { label: "Phone access", icon: <DeviceIcon />, onSelect: () => setPhoneAccess(true), title: "Open this board from your phone, over Tailscale or at your own web address" },
     { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `Who tells you what needs you, and where: this ${machine()}, your phone, ntfy` },
-    { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
+    { label: "Keyboard shortcuts", keys: ["?"], icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
     { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";

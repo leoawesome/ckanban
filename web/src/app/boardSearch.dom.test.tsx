@@ -378,6 +378,10 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
     await find('.dock [aria-label="Memory, 3 new lessons"]');
     document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
     expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");
+    // Each key is a badge of its own, after the chip, so the row can stay on one line.
+    const row = document.querySelector(".menu-item:has(.need-chip)")!;
+    expect([...row.children].map((c) => c.className)).toEqual(["menu-icon", "menu-label", "need-chip", "menu-keys"]);
+    expect([...row.querySelectorAll(".menu-keys > *")].map((k) => [k.tagName, k.textContent!.trim()])).toEqual([["KBD", "G"], ["SPAN", "then"], ["KBD", "C"]]);
     expect([...document.querySelectorAll(".header-menu-list :is(.menu-label, .theme-picker-label)")].map((l) => l.textContent))
       .toEqual(["Snippets", "Sent messages", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
     window.happyDOM.setInnerWidth(390);

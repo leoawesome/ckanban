@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { MoreIcon } from "../components/icons";
 import { useLayer } from "../lib/layers";
+import { Keys } from "../components/KeyHint";
 import { MenuSheet } from "../components/MenuSheet";
 import { ThemePicker } from "./ThemePicker";
 
@@ -8,7 +9,8 @@ export interface MenuItem {
   label: string;
   onSelect: () => void;
   icon?: ReactNode;
-  hint?: string;
+  /** Its keys, drawn as badges at the right edge: ["G", "then", "C"]. */
+  keys?: string[];
   /** A muted second line under the label. */
   sub?: string;
   /** Right-aligned extra, e.g. a count or a need-chip. */
@@ -81,7 +83,7 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, title
                   <span className="menu-icon" aria-hidden>{it.icon}</span>
                   <span className="menu-label">{it.label}{it.sub && <small className="menu-sub">{it.sub}</small>}</span>
                   {it.badge}
-                  {it.hint && <kbd>{it.hint}</kbd>}
+                  {it.keys && <span className="menu-keys"><Keys keys={it.keys} /></span>}
                 </button>
               </Fragment>
             ))}

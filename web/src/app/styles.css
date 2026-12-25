@@ -230,6 +230,8 @@
   /* Reading widths: the ticket chat and plan column, and the quick-chat and huddle threads. */
   --read-max: 1100px;
   --thread-max: 760px;
+  /* The desktop top bar's ⋯ menu. */
+  --topbar-menu-w: 280px;
   /* The header plan usage popup and its two window columns. */
   --usage-pop-w: 452px;
   --usage-cell-w: 112px;
@@ -3344,6 +3346,11 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   background: var(--warn); box-shadow: 0 0 0 1.5px var(--surface);
 }
 .header-menu-list { width: 240px; max-height: calc(100vh - 80px); }
+/* The top bar's ⋯: wide enough for a name, its count and its keys on one line, a little more for a two-digit count. */
+.topbar .header-menu-list { width: max-content; min-width: var(--topbar-menu-w); }
+.header-menu-list .need-chip, .menu-keys { flex: none; white-space: nowrap; }
+.header-menu-list .menu-label:has(+ .need-chip + .menu-keys) { flex: none; }
+.menu-keys { margin-left: auto; font-size: var(--fs-2xs); color: var(--muted); }
 .menu-item {
   display: flex; align-items: center; gap: var(--sp-3h); width: 100%; text-align: left; border: 0; background: none;
   min-height: var(--tap-desk); padding: var(--sp-3) var(--sp-3); border-radius: var(--r-sm); cursor: pointer; font-size: var(--fs-sm);
@@ -6615,12 +6622,12 @@ label.bset-row.disabled { cursor: default; }
   .inbox-actions > .btn:not(.ghost) { flex: 1; }
   /* No keys to press: hide key badges and key hints (desktop keeps them). */
   .key-hint, .hint-legend { display: none !important; }
-  .header-menu-list kbd, .ticket-menu kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
+  .menu-keys, .ticket-menu kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
 }
 /* Phone width without a coarse pointer (some phone browsers report a fine one): no key chips either. */
 @media (max-width: 720px) {
   .key-hint, .hint-legend { display: none !important; }
-  .header-menu-list kbd, .ticket-menu kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
+  .menu-keys, .ticket-menu kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
 }
 /* Touch: the rest of the small controls the phone test found, at least 40px tall. Inline text links get padding with
    an equal negative margin, so the tap area grows and the text stays where it was. Later than the sections above. */

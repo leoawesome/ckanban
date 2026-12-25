@@ -215,3 +215,9 @@ test("a question form's Details takes a full phone tap, and photos above and lin
   expect(phone(css)).toMatch(/\.qphotos \+ \.qcontext \{ margin-top: var\(--sp-4\)/);
   expect(phone(css)).toMatch(/\.qcontext > \.qmd \{ position: relative/);
 });
+
+test("a top bar menu row with a count and keys stays on one line", () => {
+  expect(css).toMatch(/\n\.topbar \.header-menu-list \{ width: max-content; min-width: var\(--topbar-menu-w\); \}/);
+  expect(css).toMatch(/\n\.header-menu-list \.need-chip, \.menu-keys \{[^}]*flex: none;[^}]*white-space: nowrap;/);
+  expect(css).toMatch(/\n\.menu-keys \{[^}]*margin-left: auto;/);
+});
