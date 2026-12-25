@@ -6,16 +6,20 @@
 //! - `plain`: a person's words without what nobody can see; `keyfiles`: what `.env` and the like hold stays out of every
 //!   answer; `keys`: the board's own keys, hidden like the saved ones.
 //! - `uploads`: the files people add, their total and which go again.
+//! - `keybox`: keys a colleague fills in.
+//! - `check`: the look at a message of a person who sends without asking.
 //! - `owner`: the user's own routes; `send`: messages to the AI, Undo, Skip; `alerts`; `tick`: what ends a share.
 //!
 //! Nobody on the share port is ever the user: nothing here calls the board's request handling with a visitor's request.
 
 pub mod address;
 mod alerts;
+mod check;
 mod colleague;
 mod events;
 mod files;
 pub mod gate;
+mod keybox;
 mod keyfiles;
 mod keys;
 pub mod messages;
@@ -33,6 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use ckanban_board::bus::Bus;
+use ckanban_board::extras::SideFn;
 use ckanban_board::index::family;
 use ckanban_board::index::ticket::Tk;
 use ckanban_core::time::now_ms;
@@ -92,6 +97,9 @@ pub struct Shares {
     adding: Mutex<()>,
     line: uploads::Line,
     asked: AtomicBool,
+    /// The small AI call that checks messages, and how many run at a time.
+    side: Option<SideFn>,
+    checks: tokio::sync::Semaphore,
 }
 
 #[derive(Default)]
@@ -110,7 +118,7 @@ fn refusal((status, msg): store::Refusal) -> Refused {
 }
 
 impl Shares {
-    pub fn new(root: &std::path::Path, cf: Arc<SettingsFile>, bus: Arc<Bus>, secrets: Secrets) -> Arc<Shares> {
+    pub fn new(root: &std::path::Path, cf: Arc<SettingsFile>, bus: Arc<Bus>, secrets: Secrets, side: Option<SideFn>) -> Arc<Shares> {
         Arc::new(Shares {
             store: Store::load(root),
             cf,
@@ -131,6 +139,8 @@ impl Shares {
             adding: Mutex::default(),
             line: Default::default(),
             asked: AtomicBool::new(false),
+            side,
+            checks: tokio::sync::Semaphore::new(check::AT_ONCE),
         })
     }
 
@@ -234,7 +244,7 @@ impl Shares {
         let new = if self.store.is_shared(slug, id) {
             self.log(slug, id).ok().and_then(|l| {
                 let l = l.lock();
-                let waiting: Vec<&Message> = l.pending().iter().filter(|m| m.state == messages::State::Waiting).collect();
+                let waiting: Vec<&Message> = l.pending().iter().filter(|m| m.needs_user()).collect();
                 let people: HashSet<&str> = waiting.iter().map(|m| m.from.as_str()).collect();
                 let first = waiting.first()?;
                 Some((if people.len() > 1 { format!("{} people wait", people.len()) } else { format!("{} waits", first.name) }, first.at.clone()))
@@ -314,6 +324,7 @@ impl Shares {
             self.present.lock().remove(&s.id);
             self.missing.lock().remove(&s.id);
             let _ = self.notes.send(Note::Changed { share: s.id.clone() });
+            self.stop_auto(&s.profile, &s.ticket_id, None);
             self.look_at_waits(&s.profile, &s.ticket_id);
             self.card_again(&s.profile, &s.ticket_id);
         }
@@ -335,7 +346,7 @@ impl Shares {
             n => format!("{n} people are in now"),
         };
         Some(format!(
-            "# This ticket is shared with colleagues\n\nThe user shares this ticket by a link ({who}). Whoever is in sees the whole chat, your steps, the changed files and the outputs while you work. Don't print keys, passwords or personal data the work doesn't need. What a colleague wrote reaches you only through the user, as a message that names them."
+            "# This ticket is shared with colleagues\n\nThe user shares this ticket by a link ({who}). Whoever is in sees the whole chat, your steps, the changed files and the outputs while you work. Don't print keys, passwords or personal data the work doesn't need. What a colleague wrote reaches you as a message that names them: the user passed it on, or, for a person the user switched on, a check let it through."
         ))
     }
 }

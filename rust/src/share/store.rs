@@ -42,6 +42,9 @@ const UPLOADS_WAITING: usize = 500;
 /// The one answer for every name that can't be used: it doesn't tell who is on the ticket or on the board.
 pub const NAME_TAKEN: &str = "that name can't be used here; type another";
 
+/// Messages of one person that may go by themselves in 24 hours: each costs a check and a turn of the ticket's AI.
+pub const AUTO_MAX: usize = 100;
+
 /// One client may do a thing this often in ten minutes.
 pub const WINDOW_MS: f64 = 600_000.0;
 
@@ -83,6 +86,30 @@ pub struct Person {
     /// They left while they had to wait: coming back they wait again, also when the share lets everybody in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
+    /// "Send without asking me": their messages go by themselves when a check finds nothing risky. Off for everyone who
+    /// comes in, also again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// When messages of theirs went by themselves in the last day, at most `AUTO_MAX`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_sent: Vec<String>,
+}
+
+impl Person {
+    /// As many messages went by themselves in the last day as may.
+    pub fn auto_full(&self, now: f64) -> bool {
+        self.auto_sent.iter().filter(|t| now - at(Some(t)) < DAY_MS).count() >= AUTO_MAX
+    }
+}
+
+/// Keys somebody filled in that the user wasn't told of yet (at night: in the morning). Names only.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct KeyAlert {
+    pub at: String,
+    pub name: String,
+    pub keys: Vec<String>,
+    /// The AI goes on with them.
+    pub told: bool,
 }
 
 /// A file somebody added that no message is known to hold yet.
@@ -120,6 +147,9 @@ pub struct Share {
     /// Bytes of the files messages hold.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub uploaded: u64,
+    /// At most a few: each goes with its alert.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_alerts: Vec<KeyAlert>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -518,6 +548,7 @@ impl Store {
                 people: vec![],
                 uploads: vec![],
                 uploaded: 0,
+                key_alerts: vec![],
             };
             f.owner_name = Some(owner);
             if let Some(a) = &mut f.address {
@@ -647,6 +678,7 @@ impl Store {
                 Some(p) => {
                     p.name = name;
                     if p.state != state {
+                        p.auto = false;
                         p.since = now.clone();
                         p.told = false;
                     }
@@ -656,7 +688,7 @@ impl Store {
                 None => {
                     who = format!("p_{}", random_id(10));
                     let color = (0..6u8).min_by_key(|c| s.people.iter().filter(|p| p.color == *c && matches!(p.state, State::In | State::Waiting)).count()).unwrap_or(0);
-                    s.people.push(Person { id: who.clone(), name, color, pass_hash: sha_hex(fresh.as_deref().unwrap_or_default().as_bytes()), state, since: now.clone(), last_at: None, told: false, asks: false });
+                    s.people.push(Person { id: who.clone(), name, color, pass_hash: sha_hex(fresh.as_deref().unwrap_or_default().as_bytes()), state, since: now.clone(), last_at: None, told: false, asks: false, auto: false, auto_sent: vec![] });
                 }
             }
             trim_gone(s);
@@ -686,6 +718,7 @@ impl Store {
                 return Err((409, String::new()));
             }
             p.state = State::In;
+            p.auto = false;
             p.asks = false;
             p.since = iso(now_ms());
             Ok(())
@@ -693,11 +726,36 @@ impl Store {
         .map_err(|e| now.map_or(LetIn::No(e), LetIn::Renamed))
     }
 
+    /// "Send without asking me" for somebody who is in. Off counts at once, also when it can't be saved.
+    pub fn set_auto(&self, sid: &str, person: &str, on: bool) -> Result<Share, Refusal> {
+        let set = |s: &mut Share| {
+            let p = s.people.iter_mut().find(|p| p.id == person && p.state == State::In).ok_or((404, "this person isn't on the ticket".to_string()))?;
+            p.auto = on;
+            Ok(())
+        };
+        if on { self.edit(sid, set) } else { self.shut(sid, set) }
+    }
+
+    /// Counts a message that goes by itself, on the disk before it does. Refused at the day's most.
+    pub fn count_auto(&self, slug: &str, id: &str, person: &str, now: f64) -> Result<(), Refusal> {
+        self.change(|f| {
+            let p = f.shares.iter_mut().filter(|s| s.open() && s.profile == slug && s.ticket_id == id).flat_map(|s| s.people.iter_mut()).find(|p| p.id == person && p.state == State::In);
+            let p = p.ok_or((404, "this person isn't on the ticket".to_string()))?;
+            p.auto_sent.retain(|t| now - at(Some(t)) < DAY_MS);
+            if p.auto_full(now) {
+                return Err((429, "enough for today".into()));
+            }
+            p.auto_sent.push(iso(now));
+            Ok(())
+        })
+    }
+
     /// Moves a person from one of `from` to `to`, outside.
     pub fn put_out(&self, sid: &str, person: &str, from: &[State], to: State) -> Result<Share, Refusal> {
         self.shut(sid, |s| {
             let p = s.people.iter_mut().find(|p| p.id == person && from.contains(&p.state)).ok_or((404, "not found".to_string()))?;
             p.asks = p.state != State::In;
+            p.auto = false;
             p.state = to;
             p.since = iso(now_ms());
             // Without this they come back as somebody new.
@@ -705,6 +763,15 @@ impl Store {
             trim_gone(s);
             Ok(())
         })
+    }
+
+    /// The keys to tell the user about now, saved as told first: a restart never tells twice. An ended share's too.
+    pub fn take_key_alerts(&self) -> Vec<(Share, KeyAlert)> {
+        if !self.with(|f| f.shares.iter().any(|s| !s.key_alerts.is_empty())) {
+            return vec![];
+        }
+        let take = |f: &mut File| Ok(f.shares.iter_mut().flat_map(|s| std::mem::take(&mut s.key_alerts).into_iter().map(|a| (s.clone(), a)).collect::<Vec<_>>()).collect());
+        self.change(take).unwrap_or_default()
     }
 
     // ---- files people add ----
@@ -904,6 +971,56 @@ mod tests {
         assert!(st.put_out(&s.id, &m.person, &[State::In], State::Removed).unwrap().ask);
         let back = st.join(&s.id, "Maya", Some(&pass)).unwrap();
         assert_eq!(back.share.person(&m.person).unwrap().state, State::Waiting);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sending_without_asking_is_off_for_everyone_who_comes_in() {
+        let root = temp();
+        let st = Store::load(&root);
+        let (s, _) = st.create("b", "t1", "Leo", true).unwrap();
+        let m = st.join(&s.id, "Maya", None).unwrap();
+        let pass = m.pass.clone().unwrap();
+        let auto = || st.share(&s.id).unwrap().person(&m.person).unwrap().auto;
+        assert_eq!(st.set_auto(&s.id, &m.person, true).unwrap_err().0, 404);
+        st.let_in(&s.id, &m.person, "Maya").unwrap();
+        assert!(!auto() && st.set_auto(&s.id, &m.person, true).unwrap().person(&m.person).unwrap().auto);
+        // A new name or the link again keeps it; coming back doesn't.
+        st.join(&s.id, "Maya B", Some(&pass)).unwrap();
+        assert!(auto());
+        for to in [State::Left, State::Removed] {
+            st.put_out(&s.id, &m.person, &[State::In], to).unwrap();
+            st.join(&s.id, "Maya", Some(&pass)).unwrap();
+            assert!(!auto());
+            let _ = st.let_in(&s.id, &m.person, "Maya");
+            assert!(!auto());
+            st.set_auto(&s.id, &m.person, true).unwrap();
+        }
+        // On needs the disk, off doesn't.
+        std::fs::create_dir(root.join("shares.json.tmp")).unwrap();
+        st.set_auto(&s.id, &m.person, false).unwrap();
+        assert!(!auto() && st.unsaved() && st.set_auto(&s.id, &m.person, true).unwrap_err().0 == 500 && !auto());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_day_has_a_most_of_messages_by_themselves() {
+        let root = temp();
+        let s = Store::load(&root);
+        let (share, _) = s.create("b", "t_1", "Leo", false).unwrap();
+        let p = s.join(&share.id, "Maya", None).unwrap().person;
+        let now = now_ms();
+        for i in 0..AUTO_MAX {
+            s.count_auto("b", "t_1", &p, now + i as f64).unwrap();
+        }
+        let full = |s: &Store, now: f64| s.share(&share.id).unwrap().person(&p).unwrap().auto_full(now);
+        assert!(full(&s, now + 1000.0) && s.count_auto("b", "t_1", &p, now + 1000.0).is_err());
+        // After a restart too, until the first ones are a day old; the list never grows past the most.
+        let s = Store::load(&root);
+        assert!(full(&s, now + 1000.0) && !full(&s, now + DAY_MS));
+        s.count_auto("b", "t_1", &p, now + DAY_MS + 10.0).unwrap();
+        assert!(s.share(&share.id).unwrap().person(&p).unwrap().auto_sent.len() < AUTO_MAX);
+        assert!(s.count_auto("b", "t_2", &p, now).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
 

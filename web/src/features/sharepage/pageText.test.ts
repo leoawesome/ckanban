@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ShareMessage } from "../../lib/api/types/share";
-import { endedText, kindName, nameProblem, noteFor, ownerDecides, secretOf, splitFiles, stateNow, taskState, titleOf } from "./pageText";
+import { endedText, kindName, keyRefused, keysSaved, keyTaken, nameProblem, noteFor, passesOn, ownerDecides, secretOf, splitFiles, stateNow, taskState, titleOf } from "./pageText";
 
 test("only a whole secret counts", () => {
   const s = "Ab_-".repeat(10) + "xyz";
@@ -33,10 +33,22 @@ test("under the reader's own message: where it is now", () => {
   expect(says({ alertedAt: "2026-12-25T10:01:00Z" })).toBe("Waiting for Leo, alerted at 10:01");
   expect(says({ alertsAt: "2026-12-26T08:00:00Z" })).toBe("Waiting for Leo. The alert comes at 08:00");
   expect(says({ alertedAt: "2026-12-25T10:01:00Z", remindedAt: "2026-12-25T10:20:00Z" })).toBe("Waiting for Leo, reminded at 10:20");
-  expect(says({ state: "sent" })).toBe("Leo passed it on to @pip");
+  expect([says({ state: "counting" }), says({ state: "sent" })]).toEqual(["Sent to @pip", "Sent to @pip"]);
   expect(says({ state: "sent", sentText: "y" })).toBe("Leo changed it and passed it on to @pip");
   expect(says({ state: "skipped" })).toBe("Leo didn't pass it on");
   expect(says({ state: "direct", to: "owner" })).toBe("Only for Leo");
+});
+
+test("someone whose messages are checked reads Sent or Waiting, never why", () => {
+  const says = (more: Partial<ShareMessage>) => noteFor(m({ check: { state: "ask", why: "it asks to delete orders" }, ...more }), "Leo", "@pip", (i) => i).text;
+  expect([says({}), says({ state: "counting" }), says({ state: "sent" })]).toEqual(["Waiting for Leo", "Sent to @pip", "Sent to @pip"]);
+  expect([passesOn(true, "Leo", "@pip"), passesOn(false, "Leo", "@pip")]).toEqual(["your messages go to @pip after a check", "Leo passes your messages on to @pip"]);
+});
+
+test("a key box says where the key is and who can change it", () => {
+  expect(keysSaved(["A_KEY"], "Leo", "@pip")).toBe("A_KEY is saved on Leo's computer. @pip is carrying on.");
+  expect(keysSaved(["A_KEY", "B_KEY"], "Leo", "@pip")).toBe("A_KEY and B_KEY are saved on Leo's computer. @pip is carrying on.");
+  expect([keyTaken("A_KEY", "Leo"), keyRefused("PATH", "@pip", "Leo")]).toEqual(["Leo already has a key called A_KEY. Only Leo can change it.", "@pip needs PATH. Leo has to do this."]);
 });
 
 test("a card only the owner can answer is one line that says so", () => {

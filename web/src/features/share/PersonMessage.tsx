@@ -1,12 +1,12 @@
 // How a person's words look in a ticket's chat, on both sides of a shared ticket. Their text is plain: never Markdown, a
 // card, a button or a picture from elsewhere.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { CheckIcon, FileTextIcon } from "../../components/icons";
+import { CheckIcon, FileTextIcon, ShieldCheckIcon } from "../../components/icons";
 import type { ShareMessage } from "../../lib/api";
 import { fullTime, timeAgo } from "../../lib/time";
 import { Turn } from "../chat/ConvTurn";
 import { PersonFace, personColor } from "./PersonFace";
-import { sendWords } from "./shareText";
+import { sendWords, whyWaits } from "./shareText";
 import { linkParts, sharedFile } from "./shareRows";
 import type { ShareActions } from "./useShareActions";
 
@@ -59,6 +59,12 @@ export function OwnBubble({ m, note, children }: { m: Pick<ShareMessage, "at" | 
   );
 }
 
+/** Why a checked message waits for the owner, beside its words: in the chat, on the card and in the banner. */
+export function WhyWaits({ m }: { m: ShareMessage }) {
+  const why = whyWaits(m);
+  return why && <span className="person-note why"><ShieldCheckIcon size={14} aria-hidden /><span>{why}</span></span>;
+}
+
 /** What the owner opened to change, kept while the chat draws the message elsewhere. */
 const drafts = new Map<string, string>();
 
@@ -79,6 +85,13 @@ export function OwnerMessage({ m, all, ai, actions }: { m: ShareMessage; all?: S
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight + 2}px`;
   }, [draft, editing]);
+  // Its check ended while the owner was changing it: their words count, so it comes back.
+  const checking = m.state === "waiting" && m.check?.state === "checking";
+  const cut = useRef(false);
+  useEffect(() => {
+    if (cut.current && m.state === "counting" && m.check?.state === "fine") void actions?.undo(m.id);
+    cut.current = editing && checking;
+  }, [editing, checking, m.state]);
   if (m.from === "owner") return <OwnBubble m={m} note={`Only for ${m.toName ?? "them"}, not for ${ai}`} />;
   const from = { name: m.name, color: m.color };
   const sub = m.state === "direct" ? (m.to === "owner" ? "only for you" : `only for ${m.toName ?? "someone else"}`) : m.form ? "answers the questions" : undefined;
@@ -110,19 +123,25 @@ export function OwnerMessage({ m, all, ai, actions }: { m: ShareMessage; all?: S
   }
   return (
     <PersonTurn from={from} at={m.at} sub={sub} text={m.sentText ?? m.text} files={m.files}>
-      {m.state === "waiting" ? (
+      {m.state === "waiting" ? (<>
+        {m.check && m.check.state !== "fine" && (
+          <div className="person-acts why" role="status">
+            {checking ? <span className="person-note why"><span className="spinner" aria-hidden /><span>Checking the message</span></span> : <WhyWaits m={m} />}
+          </div>
+        )}
         <div className="person-acts">
           <button type="button" className={`btn${all ? "" : " primary"}`} disabled={busy} onClick={() => void send([m], "ticket")}>{sendWords(1, ai)}</button>
           <button ref={editButton} type="button" className="btn" disabled={busy} onClick={() => { keep(m.text); requestAnimationFrame(() => field.current?.focus()); }}>Edit</button>
           <button type="button" className="btn ghost" disabled={busy} onClick={() => void skip(m.id)}>Skip</button>
           {all && <button type="button" className="btn primary" disabled={busy} onClick={() => void send(all, "ticket")}>{sendWords(all.length, ai)}</button>}
         </div>
+      </>
       ) : m.state === "skipped" ? (
         <div className="person-acts"><span className="person-note">Not sent to {ai}</span>
           <button type="button" className="btn ghost" disabled={busy} onClick={() => void send([m], "ticket")}>Send after all</button></div>
       ) : m.state === "direct" ? null : (
         <div className="person-acts">
-          <span className="person-note ok"><CheckIcon size={14} aria-hidden /> You {m.sentText ? "changed it and " : ""}sent it to {ai}</span>
+          <span className="person-note ok"><CheckIcon size={14} aria-hidden /> {m.check?.state === "fine" ? "Checked and sent" : `You ${m.sentText ? "changed it and " : ""}sent it`} to {ai}</span>
           {m.state === "counting" && <button type="button" className="btn ghost" disabled={busy} onClick={() => void undo(m.id)}>Undo</button>}
         </div>
       )}

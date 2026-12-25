@@ -9,8 +9,8 @@
   "properties": {
     "at": { "type": "string", "format": "date-time" },
     "kind": {
-      "enum": ["simplify", "help-recap", "help-changes", "learn", "link", "squad", "helper", "guest"],
-      "description": "Who made the call. Ticket ledger: simplify (src/chat/simplify.ts), help-recap and help-changes (no longer written, on older lines only), learn (src/board/learner.ts), link (src/board/linker.ts), squad (src/huddle/huddle-templates-api.ts), guest (a Claude chat guest, rust runloop/guest.rs). Quick chat ledger: simplify. helper-spend.jsonl: helper (src/helper/runner.ts)."
+      "enum": ["simplify", "help-recap", "help-changes", "learn", "link", "squad", "helper", "guest", "share"],
+      "description": "Who made the call. Ticket ledger: simplify (src/chat/simplify.ts), help-recap and help-changes (no longer written, on older lines only), learn (src/board/learner.ts), link (src/board/linker.ts), squad (src/huddle/huddle-templates-api.ts), guest (a Claude chat guest, rust runloop/guest.rs), share (the check of a colleague's message on a shared ticket, rust/src/share/check.rs). Quick chat ledger: simplify. helper-spend.jsonl: helper (src/helper/runner.ts)."
     },
     "costUsd": { "type": "number", "minimum": 0, "description": "USD, always above 0 when written." }
   }

@@ -26,6 +26,16 @@
         "secret": { "type": "string", "minLength": 1, "description": "The pasted key, one line. Secret." },
         "board": { "type": "string", "description": "Board slug: a key for that board's runs only. Missing: any board's automations." },
         "savedAt": { "type": "string", "format": "date-time", "description": "When the key was last saved (replaced keys keep createdAt)." },
+        "fromColleague": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["box", "sha256"],
+          "description": "A key a colleague filled in on a shared ticket. Goes when the user saves another value from a key box; never in an answer.",
+          "properties": {
+            "box": { "type": "string", "description": "\"<ticket id>/<box uuid>\": the key box it came from." },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the value they gave: Remove this key takes the key out only while it still has it." }
+          }
+        },
         "oauth": { "$ref": "#/$defs/Client" },
         "tokens": { "$ref": "#/$defs/Tokens" },
         "status": { "enum": ["pending", "connected", "needs_reconnect"] },

@@ -1,9 +1,10 @@
 // What a shared ticket's board card adds: the strip on top, the message that waits, and its button.
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { LinkIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
 import type { ShareMessage, ShareView } from "../../lib/api";
 import { PersonStack } from "./PersonFace";
+import { WhyWaits } from "./PersonMessage";
 import { filesText, howLong, sendWords, sendableHere, shortList } from "./shareText";
 import { noteCardSeen, openShareWindow } from "./store";
 import { useShareActions } from "./useShareActions";
@@ -39,7 +40,7 @@ export function WaitingLines({ waiting, id }: { waiting: readonly ShareMessage[]
   const more = waiting.length - shown.length;
   return (
     <div className={`card-person${here ? "" : " cut"}`} id={id}>
-      {shown.map((m) => <p key={m.id}><b>{m.name}:</b> {[m.text, filesText(m.files.length)].filter(Boolean).join(" · ")}</p>)}
+      {shown.map((m) => <Fragment key={m.id}><p><b>{m.name}:</b> {[m.text, filesText(m.files.length)].filter(Boolean).join(" · ")}</p><WhyWaits m={m} /></Fragment>)}
       {more > 0 && <p className="muted">and {more} more</p>}
     </div>
   );

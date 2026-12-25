@@ -190,8 +190,8 @@ export function formStates(entries: SessionEntry[], replying: boolean | "typed" 
   return out;
 }
 
-/** A colleague's answers the user passed on (rust/src/share/send.rs): who gave them, then their lines quoted. */
-const FROM_COLLEAGUE = /^\(These answers are from "[^"\n]*", a colleague [^\n]*\)\n\n(?=>)/;
+/** A colleague's answers, passed on by the user or by themselves (then without the name) (rust/src/share/send.rs): who gave them, then their lines quoted. */
+const FROM_COLLEAGUE = /^\(These answers are from (?:"[^"\n]*", )?a colleague [^\n]*\)\n\n(?=>)/;
 
 /** A colleague's lines without the marks (what follows them is another message); the user's own answers as they are. */
 function answerLines(text: string): string[] {

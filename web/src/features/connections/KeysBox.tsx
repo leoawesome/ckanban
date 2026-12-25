@@ -1,8 +1,67 @@
 import { useDeskName } from "../ticket/DeskName";
 import { useState } from "react";
-import { api, safeHref, type KeysAsk } from "../../lib/api";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { api, safeHref, type KeyCard, type KeysAsk } from "../../lib/api";
 import { machine } from "../../lib/host";
 import { BoxDone } from "./BoxDone";
+
+/** One password field per key. The values stay in the state of the box around it. */
+export function KeyFields({ keys, values, onChange, disabled }: { keys: KeysAsk["keys"]; values: Record<string, string>; onChange: (name: string, value: string) => void; disabled: boolean }) {
+  return <>{keys.map((k) => {
+    const href = k.createUrl ? safeHref(k.createUrl) : null;
+    return (
+      <label key={k.envName} className="keys-field">
+        <span className="keys-label">
+          {k.label}
+          {(k.help || href) && (
+            <span className="keys-help">
+              {k.help}{k.help && href ? " · " : ""}
+              {href && <a href={href} target="_blank" rel="noopener noreferrer">create one</a>}
+            </span>
+          )}
+        </span>
+        <input type="password" value={values[k.envName] ?? ""} placeholder={k.envName} aria-label={k.label} autoComplete="off" spellCheck={false}
+          data-1p-ignore data-lpignore="true" disabled={disabled}
+          onChange={(e) => onChange(k.envName, e.target.value)} />
+      </label>
+    );
+  })}</>;
+}
+
+/** A box a colleague filled in on the shared ticket: who, which keys, and a way to take them out again. */
+function AddedKeys({ slug, ticketId, uuid, card, Who }: { slug: string; ticketId: string; uuid: string; card: KeyCard; Who: string }) {
+  const [asks, setAsks] = useState(false);
+  const names = card.saved.join(", "), one = card.saved.length === 1;
+  const by = card.by!.name;
+  if (card.removed) {
+    const kept = card.kept ?? [];
+    return (
+      <BoxDone ok={false} verb="Removed" at={kept.length < card.saved.length ? card.removed : undefined}>
+        {by} added {names}.{kept.length > 0 && ` ${kept.join(", ")} stayed: ${kept.length === 1 ? "it was" : "they were"} changed since.`}
+      </BoxDone>
+    );
+  }
+  const it = one ? "this key" : "these keys";
+  return (<>
+    <BoxDone ok verb="Saved" at={card.at} action={<button type="button" className="btn" onClick={() => setAsks(true)}>Remove {it}</button>}>
+      ✓ {by} added {names}. {one ? "It is" : "They are"} saved on this {machine()} and {Who} is carrying on.
+    </BoxDone>
+    {asks && (
+      <ConfirmDialog title={`Remove ${it}?`} confirmLabel="Remove" busyLabel="Removing…" onCancel={() => setAsks(false)}
+        onConfirm={async () => {
+          try {
+            await api.removeKeyCard(slug, ticketId, uuid);
+          } catch (e: any) {
+            // Removed meanwhile, on another page: what the user wanted.
+            if (e?.status !== 409) throw e;
+          }
+          setAsks(false);
+        }}>
+        <p>{Who} may be using {names} now. Work that needs {one ? "it" : "them"} stops until {one ? "a new key is" : "new keys are"} added.</p>
+      </ConfirmDialog>
+    )}
+  </>);
+}
 
 /**
  * Claude asked for keys (ask_keys): one password field per key, Save keys and "I'll do it myself". Save sends the
@@ -18,7 +77,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
   uuid: string;
   ask: KeysAsk;
   /** The ticket's (or quick chat's) keyCards entry for this box, once answered. */
-  answered?: { saved: string[]; self?: boolean; at?: string };
+  answered?: Omit<KeyCard, "at"> & { at?: string };
   /** An unanswered box a newer key box replaced: shown closed (later chat messages alone keep it open). */
   old?: boolean;
   onError: (m: string) => void;
@@ -31,6 +90,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
 
   if (answered) {
     const n = answered.saved.length;
+    if (answered.by && n && ticketId) return <AddedKeys slug={slug} ticketId={ticketId} uuid={uuid} card={{ ...answered, at: answered.at ?? "" }} Who={Who} />;
     return answered.self || !n
       ? <BoxDone ok verb="Answered" at={answered.at}>✓ You'll add it yourself. {Who} is carrying on without it.</BoxDone>
       : <BoxDone ok verb="Saved" at={answered.at}>✓ {answered.saved.join(", ")} saved on this {machine()}. {Who} is carrying on.</BoxDone>;
@@ -60,25 +120,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
         {ask.replace && ` This replaces the ${names.length === 1 ? "key" : "keys"} already saved for this board.`}
         {ask.reason && <> For: {ask.reason}</>}
       </div>
-      {ask.keys.map((k) => {
-        const href = k.createUrl ? safeHref(k.createUrl) : null;
-        return (
-          <label key={k.envName} className="keys-field">
-            <span className="keys-label">
-              {k.label}
-              {(k.help || href) && (
-                <span className="keys-help">
-                  {k.help}{k.help && href ? " · " : ""}
-                  {href && <a href={href} target="_blank" rel="noopener noreferrer">create one</a>}
-                </span>
-              )}
-            </span>
-            <input type="password" value={values[k.envName] ?? ""} placeholder={k.envName} aria-label={k.label} autoComplete="off" spellCheck={false}
-              data-1p-ignore data-lpignore="true" disabled={!!busy}
-              onChange={(e) => setValues((v) => ({ ...v, [k.envName]: e.target.value }))} />
-          </label>
-        );
-      })}
+      <KeyFields keys={ask.keys} values={values} disabled={!!busy} onChange={(name, value) => setValues((v) => ({ ...v, [name]: value }))} />
       <div className="keys-actions">
         <button className="btn primary" disabled={!!busy || !filled.length}>{busy === "save" ? "Saving…" : ask.keys.length === 1 ? "Save key" : "Save keys"}</button>
         <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void send("self")}>I'll do it myself</button>

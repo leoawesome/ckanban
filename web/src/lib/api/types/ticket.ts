@@ -9,6 +9,7 @@ import type { Desk } from "./desk";
 import type { BrowserPick, TicketDevices } from "./browsers";
 import type { PlanUsed } from "./usage";
 import type { GuestDesk, GuestTurn } from "./guests";
+import type { KeyCard } from "./connections";
 import type { ConnectCard, QueuedMessage, SessionSummary } from "./chat";
 import type { ResultCard, ShareJob, ShareLink, TicketLink } from "./files";
 import type { Attention, HelperRuleCardState } from "./helper";
@@ -438,7 +439,7 @@ export interface Ticket {
   /** Automation cards in the chat the user saved (by entry uuid). */
   automationCards?: Record<string, { loopId: string; at: string }>;
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */
-  keyCards?: Record<string, { saved: string[]; self?: boolean; at: string }>;
+  keyCards?: Record<string, KeyCard>;
   /** Connect boxes (ask_connection) answered, by entry uuid: connected, or skipped by the user. */
   connectCards?: Record<string, ConnectCard>;
   /** Question forms closed without an answer, by entry uuid (questionForms.ts ClosedForms). */

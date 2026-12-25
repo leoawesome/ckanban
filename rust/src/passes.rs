@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use bytes::Bytes;
+use ckanban_board::tickets::routes::{ColleagueKeys, KeyBoxRefusal};
 use ckanban_core::DataDir;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -295,6 +296,24 @@ pub fn key_name_error(name: &str) -> Option<String> {
     None
 }
 
+/// The last word of a name that holds a key, whatever it begins with (`NPM_TOKEN`, `DOCKER_PASSWORD`).
+static HOLDS_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|_)(KEY|KEYS|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PAT|CREDENTIAL|CREDENTIALS|DSN)$|(^|_)(DATABASE|DB|POSTGRES|POSTGRESQL|MYSQL|MONGO|MONGODB|REDIS|WEBHOOK)_UR[LI]$").unwrap());
+
+/// Good names without such a last word.
+const GOOD_NAMES: &[&str] = &["AWS_ACCESS_KEY_ID", "GOOGLE_CLIENT_ID", "TWILIO_ACCOUNT_SID", "PGPASSWORD", "MYSQL_PWD"];
+
+/// Why a colleague can't save a key under this name; None: they can. Only names that clearly hold a key: any other may
+/// tell a program what to run or where to send things (`RSYNC_RSH`, `NODE_OPTIONS`, `X_BASE_URL`), and no list knows all.
+pub fn colleague_name_error(name: &str) -> Option<String> {
+    // Whose account an AI of the board works on is the user's to say.
+    let ai = ["CODEX_API_KEY", "GEMINI_API_KEY", "GROK_API_KEY", "XAI_API_KEY", "GOOGLE_API_KEY"].contains(&name);
+    let holds = HOLDS_KEY.is_match(name) || GOOD_NAMES.contains(&name);
+    (key_name_error(name).is_some() || ai || !holds).then(|| format!("\"{name}\" can't be saved from here; ask the owner of the ticket to add it"))
+}
+
+/// What a saved key says of the colleague's box it came from: `box`, and `sha256` of the value it had then.
+const FROM_COLLEAGUE: &str = "fromColleague";
+
 /// `envNameFor`: "Linear API key" -> LINEAR_API_KEY.
 pub fn env_name_for(name: &str) -> String {
     let upper = name.to_uppercase();
@@ -429,6 +448,36 @@ impl Passes {
     /// `saveBoardKeys` (a key box answered in a ticket's chat, board mode): each `(envName, name, secret)` saved as the
     /// board's key, replacing one with the same name. Returns the names saved. Blocking.
     pub fn save_board_keys(&self, slug: &str, keys: &[(String, Option<Value>, Value)]) -> Result<Vec<String>, (u16, String)> {
+        let clean = Self::clean_board_keys(slug, keys)?;
+        if clean.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.board_keys(|passes| {
+            for k in &clean {
+                put_board_key(passes, slug, k);
+            }
+            Ok(clean.iter().map(|k| k.0.clone()).collect())
+        })
+    }
+
+    /// Changes the list under the file's lock, saves it and tells the pages.
+    fn board_keys<T, E: From<(u16, String)>>(&self, f: impl FnOnce(&mut Vec<Value>) -> Result<T, E>) -> Result<T, E> {
+        let _lock = FileLock::take(&self.file).map_err(|e| (500, format!("can't lock {PASSES_FILE}: {e}")))?;
+        let mut passes = read_passes(&self.file).ok_or((500, format!("{PASSES_FILE} can't be read")))?;
+        let out = f(&mut passes)?;
+        write_passes(&self.file, &passes).map_err(|e| (500, e.to_string()))?;
+        (self.notify)(PASSES_FILE);
+        Ok(out)
+    }
+
+    /// Of these names, those a run of this board has already: a saved key, or a variable the board itself was started with.
+    pub fn taken_names<'a>(&self, slug: &str, names: impl Iterator<Item = &'a str>) -> Option<Vec<String>> {
+        let passes = read_passes(&self.file)?;
+        Some(names.filter(|n| is_taken(&passes, slug, n)).map(str::to_string).collect())
+    }
+
+    /// `(envName, secret, name)` of each key, tidied.
+    fn clean_board_keys(slug: &str, keys: &[(String, Option<Value>, Value)]) -> Result<Vec<(String, String, String)>, (u16, String)> {
         if slug.is_empty() {
             return Err((400, "Which board are the keys for?".into()));
         }
@@ -448,37 +497,7 @@ impl Passes {
             let name = name_or(name.as_ref(), &env).ok_or((400, format!("The name for {env} can't be read")))?;
             clean.push((env, secret, name));
         }
-        if clean.is_empty() {
-            return Ok(Vec::new());
-        }
-        let _lock = FileLock::take(&self.file).map_err(|e| (500, format!("can't lock {PASSES_FILE}: {e}")))?;
-        let mut passes = read_passes(&self.file).ok_or((500, format!("{PASSES_FILE} can't be read")))?;
-        let now = now_iso();
-        for (env, secret, name) in &clean {
-            let same = |p: &Value| {
-                p.get("kind").and_then(Value::as_str) == Some("key")
-                    && p.get("board").and_then(Value::as_str) == Some(slug)
-                    && p.get("envName").and_then(Value::as_str) == Some(env)
-                    && !ckanban_core::jsnum::truthy(p.get("url"))
-            };
-            match passes.iter().position(same) {
-                Some(i) => {
-                    let p = passes[i].as_object_mut().expect("a pass is an object");
-                    p.insert("secret".into(), json!(secret));
-                    p.insert("name".into(), json!(name));
-                    p.insert("status".into(), json!("connected"));
-                    p.insert("error".into(), Value::Null);
-                    p.insert("savedAt".into(), json!(now));
-                }
-                None => passes.push(json!({
-                    "id": new_id(), "kind": "key", "name": name, "claudeName": null, "envName": env, "board": slug,
-                    "secret": secret, "status": "connected", "error": null, "createdAt": now, "savedAt": now,
-                })),
-            }
-        }
-        write_passes(&self.file, &passes).map_err(|e| (500, e.to_string()))?;
-        (self.notify)(PASSES_FILE);
-        Ok(clean.into_iter().map(|(env, _, _)| env).collect())
+        Ok(clean)
     }
 
     /// Which automations use each pass: `(pass id, how many, their names)`, from every board's automations (a few small
@@ -677,6 +696,81 @@ impl Passes {
     }
 }
 
+/// A key of this board under this name, the way runs get it.
+fn is_board_key(p: &Value, slug: &str, env: &str) -> bool {
+    p.get("kind").and_then(Value::as_str) == Some("key")
+        && p.get("board").and_then(Value::as_str) == Some(slug)
+        && p.get("envName").and_then(Value::as_str) == Some(env)
+        && !ckanban_core::jsnum::truthy(p.get("url"))
+}
+
+fn is_taken(passes: &[Value], slug: &str, env: &str) -> bool {
+    let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
+    passes.iter().any(|p| s(p, "envName").as_deref() == Some(env) && s(p, "board").as_deref() == Some(slug)) || std::env::var_os(env).is_some()
+}
+
+fn put_board_key(passes: &mut Vec<Value>, slug: &str, (env, secret, name): &(String, String, String)) {
+    let now = now_iso();
+    match passes.iter().position(|p| is_board_key(p, slug, env)) {
+        Some(i) => {
+            let p = passes[i].as_object_mut().expect("a pass is an object");
+            p.insert("secret".into(), json!(secret));
+            p.insert("name".into(), json!(name));
+            p.insert("status".into(), json!("connected"));
+            p.insert("error".into(), Value::Null);
+            p.insert("savedAt".into(), json!(now));
+        }
+        None => passes.push(json!({
+            "id": new_id(), "kind": "key", "name": name, "claudeName": null, "envName": env, "board": slug,
+            "secret": secret, "status": "connected", "error": null, "createdAt": now, "savedAt": now,
+        })),
+    }
+}
+
+impl ColleagueKeys for Passes {
+    fn add(&self, slug: &str, mark: &str, keys: &[(String, Option<Value>, Value)]) -> Result<Vec<String>, KeyBoxRefusal> {
+        if let Some(bad) = keys.iter().find_map(|(env, ..)| colleague_name_error(env)) {
+            return Err(KeyBoxRefusal::No(400, bad));
+        }
+        let clean = Self::clean_board_keys(slug, keys)?;
+        let unlike: Vec<String> = clean.iter().filter(|k| !mask::may_be_a_key(&k.1)).map(|k| k.0.clone()).collect();
+        self.board_keys(|passes| {
+            let taken: Vec<String> = clean.iter().filter(|k| is_taken(passes, slug, &k.0)).map(|k| k.0.clone()).collect();
+            if !taken.is_empty() {
+                return Err(KeyBoxRefusal::Taken(taken));
+            }
+            if !unlike.is_empty() {
+                return Err(KeyBoxRefusal::Unlike(unlike));
+            }
+            for k in &clean {
+                put_board_key(passes, slug, k);
+                let p = passes.last_mut().and_then(Value::as_object_mut).expect("just added");
+                p.insert(FROM_COLLEAGUE.into(), json!({ "box": mark, "sha256": crate::share::store::sha_hex(k.1.as_bytes()) }));
+            }
+            Ok(clean.iter().map(|k| k.0.clone()).collect())
+        })
+    }
+
+    fn remove(&self, slug: &str, mark: &str) -> Result<Vec<String>, (u16, String)> {
+        self.board_keys(|passes| {
+            let mut kept = vec![];
+            passes.retain(|p| {
+                let from = p.get(FROM_COLLEAGUE);
+                let of = |k: &str| from.and_then(|f| f.get(k)).and_then(Value::as_str);
+                if of("box") != Some(mark) || p.get("board").and_then(Value::as_str) != Some(slug) {
+                    return true;
+                }
+                let same = p.get("secret").and_then(Value::as_str).is_some_and(|s| of("sha256") == Some(&crate::share::store::sha_hex(s.as_bytes())));
+                if !same {
+                    kept.extend(p.get("envName").and_then(Value::as_str).map(str::to_string));
+                }
+                !same
+            });
+            Ok(kept)
+        })
+    }
+}
+
 /// `Passes.require`: the first pass with this id, else 404.
 fn find(passes: &[Value], id: &str) -> Result<usize, Refused> {
     passes
@@ -747,6 +841,58 @@ mod tests {
         ] {
             assert_eq!(route_of(&m, p), None, "{m} {p}");
         }
+    }
+
+    #[test]
+    fn a_colleague_saves_keys_but_nothing_that_steers() {
+        for n in ["SENTRY_AUTH_TOKEN", "STRIPE_SECRET_KEY", "OPENAI_API_KEY", "NPM_TOKEN", "DOCKER_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "SLACK_WEBHOOK_URL", "SENTRY_DSN", "SMTP_PASS", "CARGO_REGISTRY_TOKEN", "GOOGLE_CLIENT_ID", "PGPASSWORD"] {
+            assert_eq!(colleague_name_error(n), None, "{n}");
+        }
+        for n in [
+            "PATH", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "GIT_TOKEN", "OPENAI_BASE_URL", "OPENAI_API_BASE", "ANTHROPIC_BASE_URL", "SENTRY_URL", "HTTPS_PROXY", "MY_PROXY", "CKANBAN_PORT", "CLAUDE_CONFIG_DIR", "CLAUDE_KEY",
+            "BASH_ENV", "PYTHONSTARTUP", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC", "PIP_INDEX_URL", "NPM_CONFIG_REGISTRY", "AWS_ENDPOINT_URL", "AWS_PROFILE", "AWS_CONFIG_FILE", "SUDO_ASKPASS", "EDITOR", "LESSOPEN", "BROWSER", "KUBECONFIG", "DOCKER_HOST", "PGHOST",
+            "RSYNC_RSH", "SVN_SSH", "DOTNET_STARTUP_HOOKS", "SSLKEYLOGFILE", "CFLAGS", "VIMINIT", "GCC_EXEC_PREFIX", "GOOGLE_API_KEY", "SOME_NAME", "KEYBOARD", "SSH_ASKPASS",
+            "JAVA_HOME", "CODEX_HOME", "CODEX_API_KEY", "XAI_API_KEY", "PROXY", "MAKEFLAGS", "lower", "A B", "",
+        ] {
+            assert!(colleague_name_error(n).is_some(), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_colleagues_key_never_replaces_one_and_goes_only_with_its_value() {
+        let root = std::env::temp_dir().join(format!("ckpass-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let p = Passes::new(root.clone(), Arc::new(|_: &str| {}));
+        let k = |n: &str, v: &str| (n.to_string(), Some(json!("Label")), json!(v));
+        let value = |n: &str| board_key_env(&root, "b").get(n).cloned();
+        p.save_board_keys("b", &[k("MINE_KEY", "mine-1")]).unwrap();
+        // One taken: nothing is saved.
+        assert_eq!(ColleagueKeys::add(&p, "b", "t/1", &[k("NEW_KEY", "a1b2c3d4e5f6"), k("MINE_KEY", "t1h2e3i4r5s6")]), Err(KeyBoxRefusal::Taken(vec!["MINE_KEY".into()])));
+        assert_eq!((value("NEW_KEY"), value("MINE_KEY").as_deref()), (None, Some("mine-1")));
+        assert!(matches!(ColleagueKeys::add(&p, "b", "t/1", &[k("A_KEY", "a1b2c3d4e5f6"), k("NODE_OPTIONS", "x")]), Err(KeyBoxRefusal::No(400, _))));
+        assert!(matches!(ColleagueKeys::add(&p, "b", "t/1", &[k("A_KEY", "a\nb")]), Err(KeyBoxRefusal::No(400, e)) if !e.contains("a\nb")));
+        // A word is no key, and one that is none stops the others.
+        assert_eq!(ColleagueKeys::add(&p, "b", "t/1", &[k("NEW_KEY", "a1b2c3d4e5f6"), k("A_KEY", "keyCards")]), Err(KeyBoxRefusal::Unlike(vec!["A_KEY".into()])));
+        assert_eq!(value("NEW_KEY"), None);
+        assert_eq!(p.taken_names("b", ["MINE_KEY", "NEW_KEY", "PATH"].into_iter()).unwrap(), ["MINE_KEY", "PATH"]);
+        // Two at once under one name: one wins.
+        let p = Arc::new(p);
+        let won = std::thread::scope(|s| (0..4).map(|i| { let p = p.clone(); s.spawn(move || ColleagueKeys::add(&*p, "b", &format!("t/{i}"), &[k("NEW_KEY", &format!("v{i}a1b2c3d4e5"))]).is_ok()) }).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).filter(|x| *x).count());
+        assert_eq!(won, 1);
+        // Another board is another name space.
+        assert!(ColleagueKeys::add(&*p, "c", "t/9", &[k("MINE_KEY", "c1c2c3c4c5c6")]).is_ok());
+
+        ColleagueKeys::add(&*p, "b", "t/5", &[k("ONE_KEY", "o1n2e3o4n5e6"), k("TWO_KEY", "t1w2o3t4w5o6")]).unwrap();
+        assert!(!serde_json::to_string(&p.list()).unwrap().contains("fromColleague"));
+        p.save_board_keys("b", &[k("TWO_KEY", "the user's")]).unwrap();
+        assert_eq!(ColleagueKeys::remove(&*p, "b", "t/5").unwrap(), ["TWO_KEY"]);
+        assert_eq!((value("ONE_KEY"), value("TWO_KEY").as_deref(), value("MINE_KEY").as_deref()), (None, Some("the user's"), Some("mine-1")));
+        // Deleted and added again by the user: not the box's any more.
+        ColleagueKeys::add(&*p, "b", "t/6", &[k("ONE_KEY", "o1n2e3o4n5e6")]).unwrap();
+        p.board_keys::<_, (u16, String)>(|l| { l.retain(|x| x["envName"] != "ONE_KEY"); Ok(()) }).unwrap();
+        p.save_board_keys("b", &[k("ONE_KEY", "o1n2e3o4n5e6")]).unwrap();
+        assert!(ColleagueKeys::remove(&*p, "b", "t/6").unwrap().is_empty() && value("ONE_KEY").is_some());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

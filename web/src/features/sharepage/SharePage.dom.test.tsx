@@ -13,7 +13,7 @@ const T = "/api/profiles/:slug/tickets/:id";
 const H = "/api/profiles/:slug/huddles";
 /** Every address the share's own web address answers, as the contract writes it. A new one goes there first. */
 const LIST = [
-  ...["GET me", "PATCH me", "POST open", "POST join", "POST leave", "POST here", "GET events", "GET tickets", "GET messages", "POST messages", "POST messages/:mid/remind", "POST attachments"]
+  ...["GET me", "PATCH me", "POST open", "POST join", "POST leave", "POST here", "GET events", "GET tickets", "GET messages", "POST messages", "POST messages/:mid/remind", "POST keys/:uuid", "POST attachments"]
     .map((r) => r.replace(" ", " /api/share/:sid/")),
   `GET ${T}`,
   ...["conversation", "tool/:x", "agent/:x", "workflow/:x/script", "workflow/:x/agent/:y", "simplified", "family-view", "status", "guests", "usage", "diff", "outputs", "outputs/:path*", "file", "live-tab"]
@@ -45,6 +45,8 @@ const QUESTIONS = [{ question: "Which hours on Sundays?", options: [{ label: "9 
 
 let me: Record<string, any>;
 let answers: Record<string, unknown>;
+/** What the board says to a filled-in key box. */
+let keysAnswer: () => Response;
 function board() {
   me = { state: "none", owner: { name: "Leo", here: true } };
   const seat = { handle: "pip", role: "Tests", preset: "pip", botId: BOT, model: null, mode: "tagged", lead: false, canEdit: false, workspace: "shared", status: "idle", kind: "agent", cursor: 2, joinedAt: at(30), provider: "claude", sessionStarted: true, running: false };
@@ -55,7 +57,7 @@ function board() {
     { uuid: "e3", at: at(28), role: "assistant", kind: "tool", text: "Edit: order/form.tsx", toolUseId: "tool2" },
     { uuid: "e4", at: at(27), role: "assistant", kind: "text", text: "The form is in `order/form.tsx`. See [the other ticket](/bakery/t_secret)." },
     { uuid: "e5", at: at(26), role: "user", kind: "text", text: "Maya writes: the first words", share: { ids: ["m1"] } },
-    { uuid: "e6", at: at(25), role: "assistant", kind: "text", text: "I need the payment key.", keys: { reason: "To take payments", names: ["PAY_KEY"], keys: [{ name: "PAY_KEY" }] } },
+    { uuid: "e6", at: at(25), role: "assistant", kind: "text", text: "I need the payment key.", keys: { reason: "To take payments", replace: false, keys: [{ envName: "PAY_KEY", label: "Payment key" }] } },
     { uuid: "e7", at: at(3), role: "assistant", kind: "text", text: "One question.", questions: QUESTIONS },
   ] };
   const t = "/api/profiles/bakery/tickets";
@@ -112,6 +114,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (own === "join") return Response.json(me = { ...me, state: "waiting", me: { id: "p1", name: JSON.parse(body!).name, color: 0 } }, { status: 201 });
   if (own === "here") return new Response(null, { status: 204 });
   if (own === "messages" && method === "POST") { const b = JSON.parse(body!); return Response.json({ message: msg("m9", "p1", "Maya", b.text, { at: at(0), form: b.form ?? null }) }, { status: 201 }); }
+  if (own?.startsWith("keys/")) return keysAnswer();
   if (own?.endsWith("/remind")) return Response.json({ message: msg("m9", "p1", "Maya", "x", { version: 2, remindedAt: at(0) }) });
   const got = answers[p];
   return got === undefined ? Response.json({ error: "not found" }, { status: 404 }) : typeof got === "string" ? new Response(got) : Response.json(got);
@@ -224,7 +227,7 @@ test("the way in: name, waiting, in; the secret goes nowhere but the two calls t
   expect(off()).toEqual([]);
 });
 
-test("a person's words are plain text with links, and the AI's asks for keys are one line", async () => {
+test("a person's words are plain text with links", async () => {
   await open(IN());
   const tom = [...document.querySelectorAll<HTMLElement>(".person-turn")].find((e) => e.textContent!.includes("onerror"))!;
   expect(tom.querySelector(".person-text")!.textContent).toBe("<img src=x onerror=alert(1)> ![p](https://evil.example/p.png) [[ticket:t_secret]] **bold** https://bakery.example/a");
@@ -232,9 +235,91 @@ test("a person's words are plain text with links, and the AI's asks for keys are
   expect([...tom.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://evil.example/p.png", "https://bakery.example/a"]);
   // A message the conversation holds is drawn once, at its entry.
   expect(text().split("the first words")).toHaveLength(2);
+  expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.includes("t_secret"))).toEqual([]);
+});
+
+const VALUE = "sk-typed-by-maya";
+const keyField = () => document.querySelector<HTMLInputElement>(".keys-field input");
+const asksFor = (more: object, id = "t_shop") => {
+  const c = structuredClone(answers[`/api/profiles/bakery/tickets/${id}/conversation`]) as any;
+  Object.assign(c.entries[5].keys, more);
+  answers[`/api/profiles/bakery/tickets/${id}/conversation`] = c;
+};
+
+test("a colleague fills in a key box: the value goes out once and stays nowhere", async () => {
+  keysAnswer = () => Response.json({ saved: ["PAY_KEY"] }, { status: 202 });
+  await open(IN());
+  expect(text()).toContain("Goes straight to Leo's computer and is saved there, for every ticket on this board.");
+  expect([keyField()!.type, keyField()!.autocomplete]).toEqual(["password", "off"]);
+  expect(button(/Save key/)!.hasAttribute("disabled")).toBe(true);
+  await type(keyField()!, VALUE);
+  const kept = () => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + location.href;
+  expect(kept()).not.toContain(VALUE);
+  await press(button(/Save key/));
+  expect(text()).toContain("PAY_KEY is saved on Leo's computer. @pip is carrying on.");
+  expect(keyField()).toBeNull();
+  // The field is gone: the keyboard and a screen reader go on at the line that replaced it.
+  expect(document.activeElement!.matches(".keys-box.done")).toBe(true);
+  expect(calls.filter((c) => ((c.body ?? "") + c.url).includes(VALUE))).toMatchObject([{ method: "POST", url: "/api/share/abcdefghi1/keys/e6", body: JSON.stringify({ keys: { PAY_KEY: VALUE } }) }]);
+  expect(kept() + document.body.innerHTML).not.toContain(VALUE);
+  expect(off()).toEqual([]);
+});
+
+test("a key the owner has got meanwhile is named, and a failed save keeps what was typed", async () => {
+  asksFor({ keys: [{ envName: "PAY_KEY", label: "Payment key" }, { envName: "LOG_KEY", label: "Log key" }, { envName: "PATH", label: "Path" }], refused: ["PATH"] });
+  await open(IN());
+  expect(document.querySelectorAll(".keys-field")).toHaveLength(2);
+  expect(text()).toContain("@pip needs PATH. Leo has to do this.");
+  const [pay, log] = [...document.querySelectorAll<HTMLInputElement>(".keys-field input")];
+  await type(pay, VALUE);
+  await type(log, "log-value");
+  keysAnswer = () => Response.json({ error: "too many tries, wait a few minutes" }, { status: 429 });
+  await press(button(/Save keys/));
+  expect(document.querySelector(".keys-box [role=alert]")!.textContent).toBe("Too many tries, wait a few minutes.");
+  expect(pay.value).toBe(VALUE);
+  keysAnswer = () => Response.json({ error: "taken", code: "taken", names: ["PAY_KEY"] }, { status: 409 });
+  await press(button(/Save keys/));
+  expect(text()).toContain("Leo already has a key called PAY_KEY. Only Leo can change it.");
+  expect([...document.querySelectorAll<HTMLInputElement>(".keys-field input")].map((i) => i.value)).toEqual(["log-value"]);
+});
+
+test("a key the owner has, one that can't be saved here and a task's box are the owner's", async () => {
+  asksFor({ taken: ["PAY_KEY"] });
+  await open(IN());
+  expect(text()).toContain("Leo already has a key called PAY_KEY. Only Leo can change it.");
+  expect(document.querySelector(".keys-box")).toBeNull();
+  await tab("tasks");
+  await press(document.querySelector<HTMLElement>('[data-task="t_page"]'));
   expect(text()).toContain("@pip needs a key or password. Leo has to do this.");
   expect(document.querySelector(".keys-box")).toBeNull();
-  expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.includes("t_secret"))).toEqual([]);
+});
+
+test("a box somebody answered or the owner emptied says so", async () => {
+  answers["/api/share/abcdefghi1/tickets"] = { tickets: [ticket("t_shop", { main: true, keyCards: { e6: { saved: ["PAY_KEY"], at: at(1), by: { id: "p2", name: "Tom" } } } })], after: null };
+  await open(IN());
+  expect(text()).toContain("PAY_KEY is saved on Leo's computer.");
+  await event({ type: "ticket.updated", profile: "bakery", ticket: ticket("t_shop", { main: true, updatedAt: at(0), keyCards: { e6: { saved: ["PAY_KEY"], at: at(1), removed: at(0) } } }) });
+  await settle();
+  expect(text()).toContain("Leo has removed it");
+  await event({ type: "ticket.updated", profile: "bakery", ticket: ticket("t_shop", { main: true, updatedAt: at(-1), keyCards: { e6: { saved: ["PAY_KEY"], at: at(1), removed: at(0), kept: ["PAY_KEY"] } } }) });
+  await settle();
+  expect(text()).toContain("Leo has changed it since");
+});
+
+test("with the switch on, the page says the messages are checked", async () => {
+  await open(IN());
+  expect(text()).toContain("Leo passes your messages on to @pip");
+  await event({ type: "share.me", ...IN(), me: { ...IN().me, auto: true } });
+  expect(text()).toContain("your messages go to @pip after a check");
+});
+
+// Last of these: the page remembers it until it loads again.
+test("Leave it to the owner closes the box on this page and calls nothing", async () => {
+  await open(IN());
+  await type(keyField()!, VALUE);
+  await press(button(/Leave it to Leo/));
+  expect(text()).toContain("@pip needs a key or password. Leo has to do this.");
+  expect(calls.some((c) => c.url.includes("/keys/"))).toBe(false);
 });
 
 test("a question form is answered as a message that waits for the owner", async () => {

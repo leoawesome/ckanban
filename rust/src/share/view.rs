@@ -8,7 +8,6 @@ use ckanban_board::team::memory::personal_id;
 use ckanban_core::time::now_ms;
 use serde_json::{Map, Value, json};
 
-use super::messages::State as M;
 use super::store::{Person, Share, State};
 use super::{Shares, Visitor};
 use crate::board_mode::BoardMode;
@@ -160,9 +159,9 @@ impl Shares {
     pub(super) fn share_view(&self, s: &Share) -> Value {
         let now = now_ms();
         let here = |p: &Person| self.store.here(&s.id, &p.id, now);
-        let people: Vec<Value> = s.people_in().map(|p| json!({ "id": p.id, "name": p.name, "color": p.color, "since": p.since, "here": here(p), "lastAt": p.last_at })).collect();
+        let people: Vec<Value> = s.people_in().map(|p| json!({ "id": p.id, "name": p.name, "color": p.color, "since": p.since, "here": here(p), "lastAt": p.last_at, "auto": p.auto })).collect();
         let joins: Vec<Value> = s.people.iter().filter(|p| p.state == State::Waiting).map(|p| json!({ "id": p.id, "name": p.name, "at": p.since })).collect();
-        let waiting: Vec<Value> = self.log(&s.profile, &s.ticket_id).map(|l| l.lock().pending().iter().filter(|m| m.state == M::Waiting).take(20).map(|m| m.view()).collect()).unwrap_or_default();
+        let waiting: Vec<Value> = self.log(&s.profile, &s.ticket_id).map(|l| l.lock().pending().iter().filter(|m| m.needs_user()).take(20).map(|m| m.view()).collect()).unwrap_or_default();
         let title = self.ticket(&s.profile, &s.ticket_id).map(|t| t.title.clone()).unwrap_or_default();
         let quiet = s.quiet(now) && !people.iter().any(|p| p["here"] == true);
         json!({
@@ -189,7 +188,7 @@ impl Shares {
             return ended(s.why.as_deref().filter(|_| p.state == State::In));
         }
         let owner = || json!({ "name": self.owner_name(), "here": self.owner_here(s, now_ms()) });
-        let me = || json!({ "id": p.id, "name": p.name, "color": p.color });
+        let me = || json!({ "id": p.id, "name": p.name, "color": p.color, "auto": p.auto });
         match p.state {
             State::Waiting => json!({ "state": "waiting", "me": me(), "owner": { "name": self.owner_name() } }),
             State::Declined => json!({ "state": "declined", "me": me(), "owner": { "name": self.owner_name() } }),

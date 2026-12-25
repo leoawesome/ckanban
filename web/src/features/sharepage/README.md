@@ -4,6 +4,7 @@ The page of someone a ticket was shared with: `web/share.html`, opened at `/t/<s
 
 - `SharePage.tsx`: the way in (name, waiting, not let in, in, ended). The secret is in memory only and leaves the address once they are in: never in storage or a log.
 - `TicketPage.tsx`: the ticket with its tabs, their name, `here` every minute while on screen, the count in the tab's title, and the line when the owner's computer is asleep. `SharedChat.tsx`, `SharedTasks.tsx`, `SharedHuddle.tsx` and `TicketDetails.tsx` are its parts; `useConversation.ts` and `useShareTickets.ts` load.
+- `SharedKeys.tsx`: a key box the AI asked for, which the reader can fill in (`POST keys/:uuid`). Typed values live only in its state. A name the board has, one that can't be saved from here and a task's box stay the owner's.
 - `later.ts`: loads the ticket's part; gone after a board update, the page loads itself again once.
 - `pageText.ts`: the words and small rules, pure and tested.
 

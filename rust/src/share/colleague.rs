@@ -81,6 +81,7 @@ impl Shares {
                     // Leaving twice is fine.
                     if let Ok(share) = me.store.put_out(&v.share.id, &v.person.id, &[State::In, State::Waiting, State::Declined], State::Left) {
                         me.store.forget_presence(&share.id, Some(&v.person.id));
+                        me.stop_auto(&share.profile, &share.ticket_id, Some(&v.person.id));
                         me.note_share(&share.id);
                     }
                     me.store.share(&v.share.id).and_then(|share| share.person(&v.person.id).cloned().map(|person| Visitor { share, person }))
@@ -139,7 +140,7 @@ impl Shares {
                 let r = work(move || {
                     let log = me.log(&w.share.profile, &w.share.ticket_id)?;
                     let (list, before) = log.lock().page(before.as_deref(), |m| m.seen_by(Some(&w.person.id)));
-                    Ok(json!({ "messages": list.iter().map(|m| m.view()).collect::<Vec<_>>(), "before": before }))
+                    Ok(json!({ "messages": list.iter().map(|m| m.view_for_people()).collect::<Vec<_>>(), "before": before }))
                 })
                 .await?;
                 match r {
@@ -161,7 +162,7 @@ impl Shares {
                     Ok(m)
                 };
                 match work(write).await? {
-                    Ok(m) => Some(self.answer(&v, 201, json!({ "message": m.view() })).await),
+                    Ok(m) => Some(self.answer(&v, 201, json!({ "message": m.view_for_people() })).await),
                     Err(e) => Some(say(Err(e), 201)),
                 }
             }
@@ -170,9 +171,19 @@ impl Shares {
                 body(req).await?;
                 let (me, w, mid) = (self.clone(), v.clone(), mid.to_string());
                 match work(move || me.remind(&w.share, &w.person, &mid)).await? {
-                    Ok(m) => Some(self.answer(&v, 200, json!({ "message": m.view() })).await),
+                    Ok(m) => Some(self.answer(&v, 200, json!({ "message": m.view_for_people() })).await),
                     Err((404, _)) => None,
                     Err(e) => Some(say(Err(e), 200)),
+                }
+            }
+            ["keys", uuid] if post => {
+                let v = is_in?;
+                let b = body(req).await?;
+                let (me, w, uuid) = (self.clone(), v.clone(), uuid.to_string());
+                match work(move || me.fill_keys(&w, &uuid, &b)).await? {
+                    Ok(saved) => Some(answer(202, &json!({ "saved": saved }))),
+                    Err((404, _)) => None,
+                    Err(e) => Some(say(Err(e), 202)),
                 }
             }
             ["attachments"] if post => self.uploads(is_in?, req).await,

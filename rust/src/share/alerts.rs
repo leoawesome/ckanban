@@ -11,7 +11,7 @@ use ckanban_core::time::{iso, now_ms, parse_date};
 use serde_json::{Value, json};
 
 use super::Shares;
-use super::messages::{Message, State};
+use super::messages::Message;
 use super::store::{self, Share};
 
 const MIN: f64 = 60_000.0;
@@ -53,12 +53,14 @@ impl Shares {
 
     pub(super) fn alerts_tick(self: &Arc<Self>) {
         let now = now_ms();
-        let shares = self.store.open_shares();
-        if shares.is_empty() {
-            return;
-        }
         let night = self.night();
         let dark = in_night(now, &night);
+        if !dark {
+            for (s, a) in self.store.take_key_alerts() {
+                self.tell_keys(&s, &a);
+            }
+        }
+        let shares = self.store.open_shares();
         for s in shares {
             self.joins_told(&s, dark);
             let due = self.due_messages(&s, now, dark, &night);
@@ -96,7 +98,7 @@ impl Shares {
     fn due_messages(self: &Arc<Self>, s: &Share, now: f64, dark: bool, night: &Night) -> Vec<Message> {
         let Ok(log) = self.log(&s.profile, &s.ticket_id) else { return vec![] };
         let mut l = log.lock();
-        let due: Vec<Message> = l.pending().iter().filter(|m| m.state == State::Waiting && now >= next_alert(t(Some(&m.at)).unwrap_or(0.0), t(m.alerted_at.as_deref()))).cloned().collect();
+        let due: Vec<Message> = l.pending().iter().filter(|m| m.needs_user() && now >= next_alert(t(Some(&m.at)).unwrap_or(0.0), t(m.alerted_at.as_deref()))).cloned().collect();
         let changed: Vec<Message> = if dark {
             let morning = iso(night_end(now, night));
             due.into_iter().filter(|m| m.alerts_at.as_deref() != Some(&morning)).map(|mut m| {
@@ -129,7 +131,7 @@ impl Shares {
         let saved = self.log(&s.profile, &s.ticket_id).is_ok_and(|l| {
             let mut l = l.lock();
             // Sent or skipped in between: that state stays.
-            l.get(&m.id).is_some_and(|x| x.version == m.version && x.state == State::Waiting) && l.write(std::slice::from_ref(&m)).is_ok()
+            l.get(&m.id).is_some_and(|x| x.version == m.version && x.needs_user()) && l.write(std::slice::from_ref(&m)).is_ok()
         });
         if saved && !dark {
             self.tell_waiting(s, vec![m.clone()]);
@@ -155,6 +157,14 @@ impl Shares {
                 self.push(s, &format!("{} messages wait for you", more.len()), &format!("From {}.", names.join(", ")), format!("share/{}/{}", s.profile, s.ticket_id), None);
             }
         }
+    }
+
+    /// Somebody saved keys for the board: who and the names, never a value.
+    pub(super) fn tell_keys(self: &Arc<Self>, s: &Share, a: &store::KeyAlert) {
+        let title = format!("{} added {}", a.name, if a.keys.len() == 1 { "a key" } else { "keys" });
+        let told = if a.told { "" } else { " The AI couldn't be told yet: send it a message to carry on." };
+        let body = format!("{}, saved for the whole board. Didn't expect that? Remove it in the ticket's chat.{told}", a.keys.join(", "));
+        self.push(s, &title, &body, format!("share/{}/{}/keys/{}", s.profile, s.ticket_id, a.at), None);
     }
 
     /// Ending or removing couldn't be saved. `lost`: the board started again before it could be.

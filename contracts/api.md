@@ -686,7 +686,8 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 ## Sharing a ticket
 
 The user shares one ticket (with its tasks) by a link. A person opens it at a second web address, types a name, is let
-in, and reads the ticket and writes to it. What they write reaches the ticket's AI only when the user sends it.
+in, and reads the ticket and writes to it. What they write reaches the ticket's AI only when the user sends it, or, for a
+person the user switched on (`auto`), when a check found nothing risky in it (see "Sending without asking").
 On screen such a person is a colleague, never a "guest" (that is a visiting AI teammate). Records are in
 `data-files.md` (`shares.json`, `share-messages.jsonl`).
 
@@ -733,11 +734,13 @@ another program, also with a live pass (inviting people is the user's alone). GE
 | DELETE | same | | 200 `{ended: true}` | 404 not shared |
 | POST | `.../share/link` | `{}` | 200 `{share, link}`: a new secret, the old link stops, people who are in stay in | 404 |
 | POST | `.../share/joins/:personId` | `{answer: "let-in" \| "not-now", name}`; `name`: the one the user saw, needed for `let-in` | 200 `{share}` | 400; 404 no longer asking; 409 `{error, name, share}` they have another name now (`name`) and stay outside |
+| PATCH | `.../share/people/:personId` | `{auto: boolean}`: "Send without asking me" for this person | 200 `{share}` | 400, 404 not in; 500 turning it on can't be saved. Turning it off always answers 200 and counts at once; the board keeps trying to save it (`unsaved`) |
 | DELETE | `.../share/people/:personId` | | 200 `{share}`, with `ask: true` from now on | 404 |
 | GET | `.../share/messages` | `before?` | 200 `{messages: ShareMessage[], before}` newest page first, 50 a page, each page oldest first; `before` is opaque, null at the start. Also after the share ended | |
 | POST | `.../share/messages/send` | `{items: {id, version}[], text?, via?: "ticket" \| "card" \| "banner" \| "alert"}`; `text` (the user's edit) only with one item | 202 `{messages}`: state `counting` until `goAt` (10 s), then the AI gets them as one message | 400, 404, 409 changed, sent or skipped meanwhile |
 | POST | `.../share/messages/:mid/undo` | `{}` | 200 `{messages}`: every message of that Send waits again, also one that was skipped before | 409 too late |
 | POST | `.../share/messages/:mid/skip` | `{}` | 200 `{messages}` | 404, 409 |
+| DELETE | `/api/profiles/:slug/tickets/:id/key-cards/:uuid` | | 200 `TicketView`: "Remove this key" on a box a colleague filled in. The keys that box saved leave the board's store, each only while it still has the value from that box; `keyCards[uuid].removed` is the time, `kept: string[]` the names that stayed because they have another value now | 404 no such box, or the user filled it in; 409 removed already |
 | POST | `/api/shares/address` | `{hostname}`: one name under the board's own domain, for the next share | 200 `{address}` | 400, 409 `name-taken`, or while something is shared |
 
 - `ShareAddress`: `{state, hostname, error?}`. `state`: `none` (the board has no web address), `ready` (nothing shared now),
@@ -754,10 +757,10 @@ another program, also with a live pass (inviting people is the user's alone). GE
   {id, name, at}[], waiting: ShareMessage[]}`. `quiet`: more than a day without a visit, nobody here. `waiting`: at most
   the oldest 20, for the card, the banner and the alert. `ai`: the @name (without the @) of the teammate that gets the
   messages, null at an empty desk.
-- `SharePerson`: `{id, name, color, since, here, lastAt}`; `color` 0 to 5; `here`: their page is open and on screen. The
+- `SharePerson`: `{id, name, color, since, here, lastAt, auto}`; `auto`: false for everyone who comes in, also again; `color` 0 to 5; `here`: their page is open and on screen. The
   owner's `here`: the board's page said "seen" for the ticket in the last 5 minutes. At most 50 people per share.
 - `ShareMessage`: `{id, at, version, from, name, color, text, files, to, toName?, state, form?, goAt?, alertedAt?,
-  alertsAt?, remindedAt?, sentAt?, sentText?}`. `from`: a person's id or `owner`. `to`: `ai`, `owner` or a person's id.
+  alertsAt?, remindedAt?, sentAt?, sentText?, check?}`. `from`: a person's id or `owner`. `to`: `ai`, `owner` or a person's id.
   `state`: `waiting`, `counting`, `sent`, `skipped`, or `direct` (to a person or the owner: nothing to send). `form`: the uuid of the
   question form it answers. `files`: `/api/attachments/...` links, each with `?name=<the name it had>` when it isn't a pasted picture; `POST
   .../messages` takes them the same way. `alertsAt`: set at night, when the alert will come.
@@ -784,6 +787,26 @@ another program, also with a live pass (inviting people is the user's alone). GE
   a message carries `share: {board, ticketId, id, version, buttons}` as a send card's does `send`; its Send posts
   `.../share/messages/send` with `via: "alert"`. A page address `#/<board>/<ticket>` opens the ticket, as today.
 
+**Sending without asking.** A message to the AI from a person with `auto` is checked first. It stays `waiting` with
+`check: {state, why?}`, which only the user's side ever gets:
+
+- `checking`: at most 45 seconds, no alert yet. The user can already send, edit or skip it, which ends the check.
+- `fine`: it goes the way of a Send, `counting` for 10 seconds with Undo, then `sent`. After Undo it waits for the user, and isn't
+  checked again.
+- `ask`: it waits for the user with their alerts, as without `auto`. `waiting` of a `ShareView` leaves out a message that is still `checking`, and Remind gives no alert for it. `why`: plain text, one line of at most 120 characters that
+  reads on after "Waits for you: " ("it asks to delete orders").
+- The check is one background call of the "small" job (`team/jobs.rs`) on its light model, with no tools: the ticket's title,
+  the last few messages of the chat (keys hidden as on the share port, only in their words), what the person wrote in the last hour that is on its way or went in, and the person's text go in as marked data, and only `{"verdict": "fine" | "ask", "why"}` comes out.
+- `ask` for: deleting, going live, paying, writing to other people, reading keys or files outside the ticket, changing settings, saying yes to any of
+  these when the AI asked, and whatever the check is unsure about.
+- Always `ask`, without a call: a message with files (also one linked in its text), one that names an AI teammate, one while an older message of that person waits, and every message after 100 of that person's went by themselves in 24 hours (counted across restarts).
+- `ask` too when the chat holds no words of the AI, or the person wrote more than the check reads as one in the last hour (50 messages or 40,000 characters).
+- A failed, late or unreadable answer, nobody to do the small job, and a check a restart cut off are `ask` too.
+- `check` goes away once the user acts on the message (Send, Undo, Skip), so `fine` on a `counting` or `sent` message always means it went by itself.
+- What is sent is exactly the text that was checked. `auto` turned off, Remove and the end of the share stop a check and a countdown: the message waits, without `check`.
+- Asked once more at the end of the countdown. It turns to `ask` when a question form is open that wasn't at the check, when the AI wrote something new since the check ("yes" was read against the older question; what a run writes that was working at the check and still is doesn't count), the form it answers is closed, or an older message of that person waits.
+- The AI reads that the message came by itself and the user hasn't read it: it is no permission for anything on the list above. It doesn't get the person's name ("a colleague"), which nobody checked; the user's page shows it.
+
 ### The colleague's page
 
 Before a person is in, no answer holds the ticket's title, id, text or the board's name.
@@ -802,15 +825,23 @@ Before a person is in, no answer holds the ticket's title, id, text or the board
 | GET | `/api/share/:sid/messages` | `before?` | as the user's, without other people's `direct` ones | |
 | POST | `/api/share/:sid/messages` | `{text, files?, form?, requestId}` | 201 `{message}`; a repeated `requestId` gives the first one | 400 empty or over 20,000 characters, 409 the form is closed, 429 30 in 10 minutes or 20 waiting |
 | POST | `/api/share/:sid/messages/:mid/remind` | `{}`, own waiting message | 200 `{message}` | 404, 429 `{error, again}` within 10 minutes |
+| POST | `/api/share/:sid/keys/:uuid` | `{keys: {NAME: value}}`: fills in a key box of the shared ticket itself (not of a task); saved at once, no tap | 202 `{saved: string[]}`; the ticket goes on as after the user's own Save, and the user gets one alert: who, and the names, never a value | 400 no key, a name the box didn't ask for or one that can't be saved here, a value over 8,000 characters; with `code: "unlike"` and `names`: a value that doesn't look like a key (`error` says that only the owner can save it), nothing is saved; 404 no open box; 409 with `code`: `taken` (`names`: the board has them; nothing is saved) or `answered`; 429 10 in 10 minutes |
 | POST | `/api/share/:sid/attachments` | as `POST /api/attachments` | 201 `{url}`. A file no message took goes after a day, or when the share ends | as there; 429 20 in 10 minutes for one person, or 500 files that wait for a message. 2 files at a time come in for one person and 6 for all shares together; the next ones wait up to 20 s without being read and go on by themselves, then 429 `{error, line: true}` (also at once for a person's 21st file on its way): nothing was taken in and it doesn't count in the 20, so the page may send it again; 413 more than 500 MB for the whole share, everybody together; 507 less than 2 GB free on the disk |
 
 - `ShareMe`: `{state, why?, me?, owner?, ticket?}`. `state`: `none`, `waiting`, `declined` (may ask again), `in`, `ended`.
   `why` with `ended`: `done`, `stopped`, `removed`, `left`, `quiet` or `deleted`, told only to someone whose pass was in.
-  `me`: `{id, name, color}`; `owner`: `{name, here}`; `ticket`: `{profile, id}`, only when `in`.
+  `me`: `{id, name, color, auto}`; `owner`: `{name, here}`; `ticket`: `{profile, id}`, only when `in`.
 - Events: `share.me` (a `ShareMe`, at once on connect and on each change), `share.ended` (`{why}`, the last one),
   `share.message` (`{message}`), `share.people` (`{owner, people: {id, name, color, here}[]}`), and once in, for the share's
   tickets only, `ticket.updated` (a `ShareTicket`), `ticket.deleted`, `draft`, `activity`, `run-undo` and the `huddle.*`
   ones in the board's shapes, masked as below. `draft` always holds the whole text so far.
+
+**Keys from a colleague.** Only a key the board doesn't have yet, whatever the box's `replace` says: checked and saved under one lock. Only a name
+that clearly holds a key can be saved from here: its last word is `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `DSN` and the like, it is a `DATABASE_URL` or `WEBHOOK_URL`, or it is on a short list
+(`AWS_ACCESS_KEY_ID`, `GOOGLE_CLIENT_ID`...); not the names the board keeps for itself (`CKANBAN_*`, `CLAUDE_*`, `GIT_*`...), nor a key that would move an AI's own runs to another account (`CODEX_API_KEY`, `GEMINI_API_KEY`,
+`GOOGLE_API_KEY`, `XAI_API_KEY`...). The value has to look like a key: no ordinary word, field name, date, id of the board or address without a password in it, since a saved value is hidden wherever it stands. The user's own Save takes any value. A name the board's own program has in its environment
+counts as taken. Only the newest box of the ticket's current chat is open. `keyCards[uuid]` gets `by: {id, name}`; the share port shows `keyCards` too. On the share port a box's `keys` entry also has `taken: string[]` (names the board has) and
+`refused: string[]` (names that can't be saved here), and no answer, event or log ever holds a value.
 
 ### What a person may read
 

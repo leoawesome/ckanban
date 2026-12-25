@@ -107,6 +107,8 @@ test("parseAnswers reads a colleague's answers the user passed on, quoted under 
   expect(isAnswersMessage(sent)).toBe(true);
   expect(parseAnswers(sent, layoutQs)).toEqual({ answers: ["b: cards; but wider\nand calmer", "skipped", null], note: "thanks" });
   // One sent before the quoting.
+  // One that came by itself, without the name.
+  expect(parseAnswers(sent.replace('from "Maya", a', "from a"), layoutQs)).toEqual(parseAnswers(sent, layoutQs));
   expect(parseAnswers("My answers:\n- Skip button? → maybe\n\n(These answers are from Maya, a colleague this ticket is shared with. The user passed them on.)", layoutQs).answers).toEqual([null, "maybe", null]);
 });
 

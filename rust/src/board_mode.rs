@@ -747,7 +747,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     });
     dreaming.start();
     let cf = Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root));
-    let shares = crate::share::Shares::new(root, cf.clone(), core.bus.clone(), Arc::new(secrets_of(root)));
+    let shares = crate::share::Shares::new(root, cf.clone(), core.bus.clone(), Arc::new(secrets_of(root)), Some(ckanban_board::extras::side_caller(Some(team.clone()))));
     Ok(Arc::new(BoardMode {
         core,
         mates,
@@ -2761,7 +2761,14 @@ impl BoardMode {
 
     /// The pass store for key cards; `notify` tells the UI of a change to the passes file.
     pub fn connect_passes(&self, notify: passes::Notify) {
-        let _ = self.passes.set(Arc::new(passes::Passes::new(self.root.clone(), notify)));
+        let passes = Arc::new(passes::Passes::new(self.root.clone(), notify));
+        self.writes.set_colleague_keys(passes.clone());
+        let _ = self.passes.set(passes);
+    }
+
+    /// Of these names, those the board has a key for. None: its list can't be read. Blocking.
+    pub fn taken_keys(&self, slug: &str, names: &[String]) -> Option<Vec<String>> {
+        self.passes.get()?.taken_names(slug, names.iter().map(String::as_str))
     }
 
     /// Before the process ends: every run is stopped without an outcome (chat replies cut off are marked) so the next

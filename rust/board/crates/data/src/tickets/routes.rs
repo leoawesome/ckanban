@@ -134,6 +134,43 @@ fn err((status, msg): Refusal) -> Reply {
 /// Saves a board's keys from a key box (`passes.saveBoardKeys`, the server's pass store): the names saved.
 pub type SaveKeys = Arc<dyn Fn(&str, &[(String, Option<Value>, Value)]) -> Result<Vec<String>, Refusal> + Send + Sync>;
 
+/// Keys a colleague filled in on a shared ticket, in the server's pass store. `mark` names the box they came from.
+pub trait ColleagueKeys: Send + Sync {
+    /// Saves them for the board, only when it has none of these names yet: checked and saved under one lock.
+    fn add(&self, slug: &str, mark: &str, keys: &[(String, Option<Value>, Value)]) -> Result<Vec<String>, KeyBoxRefusal>;
+    /// Takes out the keys of a box that still have the value it gave them. The names that have another one now stay.
+    fn remove(&self, slug: &str, mark: &str) -> Result<Vec<String>, Refusal>;
+}
+
+/// Why a colleague's keys weren't saved.
+#[derive(Debug, PartialEq)]
+pub enum KeyBoxRefusal {
+    NotOpen,
+    Answered,
+    /// The board has these already: nothing was saved.
+    Taken(Vec<String>),
+    /// These values don't look like a key: nothing was saved.
+    Unlike(Vec<String>),
+    No(u16, String),
+}
+
+impl From<Refusal> for KeyBoxRefusal {
+    fn from((status, msg): Refusal) -> KeyBoxRefusal {
+        KeyBoxRefusal::No(status, msg)
+    }
+}
+
+/// A box's place in the pass store.
+fn box_mark(id: &str, uuid: &str) -> String {
+    format!("{id}/{uuid}")
+}
+
+/// The names a key box asks for, each with its label.
+fn asked_keys(ask: &Value) -> Vec<(String, Value)> {
+    let list = ask.get("keys").and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(|k| Some((k.get("envName")?.as_str()?.to_string(), k.get("label").cloned().unwrap_or(Value::Null)))).collect()
+}
+
 /// The page keeps the ticket and its id (503 is no refusal).
 fn still_saving() -> Refusal {
     (503, "This ticket is still being saved. Try again in a moment.".into())
@@ -171,6 +208,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("GET" | "POST", ["profiles", _, "tickets", _, "comments"]) => true,
         ("POST" | "DELETE", ["profiles", _, "tickets", _, "snooze"]) => true,
         ("POST", ["profiles", _, "tickets", _, "key-cards" | "connect-cards", _]) => true,
+        ("DELETE", ["profiles", _, "tickets", _, "key-cards", _]) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::families::routes::wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::runloop_wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::chat_wanted(m, rest) => true,
@@ -190,6 +228,8 @@ pub struct Writes {
     pub save_keys: SaveKeys,
     /// Key boxes being saved right now ("<board>/<ticket>/<box>").
     in_flight: parking_lot::Mutex<std::collections::HashSet<String>>,
+    /// Where a colleague's keys go, once the server has made it.
+    colleague_keys: std::sync::OnceLock<Arc<dyn ColleagueKeys>>,
     /// Families, plans and the feature status (R2b), once board mode has made them.
     families: std::sync::OnceLock<Arc<crate::families::Families>>,
     /// The run loop (R7a): chat, queue, stop, limits, follow-ups.
@@ -218,7 +258,11 @@ pub fn body_obj(req: &Req) -> Result<Map<String, Value>, Refusal> {
 
 impl Writes {
     pub fn new(tickets: Arc<Tickets>, reads: Arc<Reads>, sessions: Arc<dyn SessionInfo>, save_keys: SaveKeys) -> Writes {
-        Writes { tickets, reads, sessions, save_keys, in_flight: Default::default(), families: Default::default(), runs: Default::default(), chat_extras: Default::default(), opened: Default::default() }
+        Writes { tickets, reads, sessions, save_keys, in_flight: Default::default(), colleague_keys: Default::default(), families: Default::default(), runs: Default::default(), chat_extras: Default::default(), opened: Default::default() }
+    }
+
+    pub fn set_colleague_keys(&self, k: Arc<dyn ColleagueKeys>) {
+        let _ = self.colleague_keys.set(k);
     }
 
     /// The chat extras (R7b): their routes answer from them.
@@ -1813,6 +1857,7 @@ impl Writes {
                 }
                 put(current()?.as_ref(), "ideaCards", c)
             }
+            "key-cards" if req.method == "DELETE" => self.remove_colleague_keys(req, slug, id, uuid),
             "key-cards" => self.key_card(req, slug, id, uuid),
             "connect-cards" => self.connect_card(req, slug, id, uuid),
             "proposal-cards" => {
@@ -1865,20 +1910,92 @@ impl Writes {
             .and_then(|e| e.get(field).cloned())
     }
 
-    /// `POST .../key-cards/<box>`: the user's keys saved for the board, then the ticket goes on in a new run.
-    fn key_card(&self, req: &Req, slug: &str, id: &str, uuid: &str) -> Result<Reply, Refusal> {
-        self.user_only(req, "Saving keys")?;
-        let flight = format!("{slug}/{id}/{uuid}");
-        if !self.in_flight.lock().insert(flight.clone()) {
-            return Err((409, "These keys are being saved already".into()));
-        }
+    /// Holds a key box while its answer is saved, so two at once can't both save.
+    fn hold_box(&self, slug: &str, id: &str, uuid: &str) -> Option<impl Drop + '_> {
         struct Release<'a>(&'a Writes, String);
         impl Drop for Release<'_> {
             fn drop(&mut self) {
                 self.0.in_flight.lock().remove(&self.1);
             }
         }
-        let _release = Release(self, flight);
+        let flight = format!("{slug}/{id}/{uuid}");
+        self.in_flight.lock().insert(flight.clone()).then(|| Release(self, flight))
+    }
+
+    /// Keys a colleague filled in on a shared ticket (`share/keybox.rs` in the server, which checked who they are and the
+    /// names): saved for the board like the user's own, but never over a key it has. `by`: `{id, name}`. The names
+    /// saved, and whether the AI could be told to go on. Blocking.
+    pub fn colleague_keys(&self, slug: &str, id: &str, uuid: &str, given: &Map<String, Value>, by: Value) -> Result<(Vec<String>, bool), KeyBoxRefusal> {
+        let store = self.colleague_keys.get().ok_or_else(|| KeyBoxRefusal::No(503, "the board is still starting; try again in a moment".into()))?;
+        let _release = self.hold_box(slug, id, uuid).ok_or(KeyBoxRefusal::Answered)?;
+        let t = self.tickets.get(slug, id).ok_or(KeyBoxRefusal::NotOpen)?;
+        if t.get("keyCards").and_then(|c| c.get(uuid)).is_some_and(|v| truthy(Some(v))) {
+            return Err(KeyBoxRefusal::Answered);
+        }
+        // Only the newest box of the current chat is open (as the Inbox counts them).
+        let sid = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or(KeyBoxRefusal::NotOpen)?;
+        let entries = self.sessions.entries(sid);
+        let ask = entries.iter().rev().find(|e| truthy(e.get("keys"))).filter(|e| e.get("uuid").and_then(Value::as_str) == Some(uuid)).ok_or(KeyBoxRefusal::NotOpen)?;
+        let asked = asked_keys(&ask["keys"]);
+        if given.iter().any(|(k, v)| !v.is_string() || !asked.iter().any(|(n, _)| n == k)) {
+            return Err(KeyBoxRefusal::No(400, "send only the keys this box asks for".into()));
+        }
+        let input: Vec<(String, Option<Value>, Value)> = asked
+            .iter()
+            .filter_map(|(env, label)| given.get(env).filter(|v| v.as_str().is_some_and(|v| !js_trim(v).is_empty())).map(|v| (env.clone(), Some(label.clone()), v.clone())))
+            .collect();
+        if input.is_empty() {
+            return Err(KeyBoxRefusal::No(400, "paste at least one key".into()));
+        }
+        // What names something on this ticket (its branch, a file in its chat): hidden as a key, it would be gone from the
+        // user's page.
+        let mut own = t.json.clone();
+        own.retain(|k, _| k != "title" && k != "body");
+        let own = Value::Object(own).to_string();
+        let chat = serde_json::to_string(&entries).unwrap_or_default();
+        let named = |v: &str| own.contains(v) || chat.contains(&format!("/attachments/{v}"));
+        let ids: Vec<String> = input.iter().filter(|(.., v)| v.as_str().map(js_trim).is_some_and(named)).map(|(n, ..)| n.clone()).collect();
+        if !ids.is_empty() {
+            return Err(KeyBoxRefusal::Unlike(ids));
+        }
+        let saved = store.add(slug, &box_mark(id, uuid), &input)?;
+        // No name in it: it is a colleague's own words, and this is the board's message.
+        let text = format!("A colleague this ticket is shared with filled in the key box. {}", keys_answer_text(&asked, &saved, false));
+        let told = block(self.hooks().chat_next_run(slug, id, &crate::sessions::markers::board_resume(&text)));
+        if let Err(e) = &told {
+            eprintln!("board: {slug}/{id}: a colleague's keys are saved, but the AI couldn't be told: {e}");
+        }
+        // The keys are in the store by now: the user hears of them also when this can't be written.
+        if let Err((_, e)) = self.tickets.set_entry(slug, id, "keyCards", uuid, json!({ "saved": saved, "at": now(), "by": by })) {
+            eprintln!("board: {slug}/{id}: a colleague's keys are saved, but not that the box is answered: {e}");
+        }
+        Ok((saved, told.is_ok()))
+    }
+
+    /// `DELETE .../key-cards/<box>`: "Remove this key" on a box a colleague filled in.
+    fn remove_colleague_keys(&self, req: &Req, slug: &str, id: &str, uuid: &str) -> Result<Reply, Refusal> {
+        self.user_only(req, "Removing keys")?;
+        let _release = self.hold_box(slug, id, uuid).ok_or((409, "This key box is being answered right now".to_string()))?;
+        let t = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+        let card = t.get("keyCards").and_then(|c| c.get(uuid)).and_then(Value::as_object).filter(|c| truthy(c.get("by")));
+        let mut card = card.cloned().ok_or_else(|| (404, "No colleague filled in that key box".to_string()))?;
+        if truthy(card.get("removed")) {
+            return Err((409, "These keys were removed already".into()));
+        }
+        let store = self.colleague_keys.get().ok_or_else(|| (503, "the board is still starting; try again in a moment".to_string()))?;
+        let kept = store.remove(slug, &box_mark(id, uuid))?;
+        card.insert("removed".into(), now().into());
+        if !kept.is_empty() {
+            card.insert("kept".into(), json!(kept));
+        }
+        let t = self.tickets.set_entry(slug, id, "keyCards", uuid, Value::Object(card))?;
+        Ok(Reply::Json(200, self.view(slug, &t)))
+    }
+
+    /// `POST .../key-cards/<box>`: the user's keys saved for the board, then the ticket goes on in a new run.
+    fn key_card(&self, req: &Req, slug: &str, id: &str, uuid: &str) -> Result<Reply, Refusal> {
+        self.user_only(req, "Saving keys")?;
+        let _release = self.hold_box(slug, id, uuid).ok_or((409, "These keys are being saved already".to_string()))?;
         let t = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         if t.get("keyCards").and_then(|c| c.get(uuid)).is_some_and(|v| truthy(Some(v))) {
             return Err((409, "This key box was already answered".into()));
@@ -1887,12 +2004,7 @@ impl Writes {
         let b = body_obj(req)?;
         let self_ = b.get("self") == Some(&Value::Bool(true));
         let given = b.get("keys").and_then(Value::as_object).cloned().unwrap_or_default();
-        let asked: Vec<(String, Value)> = match ask.get("keys") {
-            Some(Value::Array(a)) => {
-                a.iter().filter_map(|k| Some((k.get("envName")?.as_str()?.to_string(), k.get("label").cloned().unwrap_or(Value::Null)))).collect()
-            }
-            _ => Vec::new(),
-        };
+        let asked = asked_keys(&ask);
         let input: Vec<(String, Option<Value>, Value)> = if self_ {
             Vec::new()
         } else {

@@ -177,8 +177,8 @@ pub fn form_states(entries: &[FormEntry], replying: bool, closed: &[String], clo
 pub const ANSWERS: &str = "My answers:\n";
 static ANSWERS_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^[{JS_SPACE_CLASS}]*My answers:\n")).unwrap());
 
-/// A colleague's answers the user passed on (`share/send.rs` in the server crate): who gave them, then their lines quoted.
-static FROM_COLLEAGUE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^\\(These answers are from \"[^\"\n]*\", a colleague [^\n]*\\)\n\n>").unwrap());
+/// A colleague's answers, passed on by the user or by themselves (then without the name) (`share/send.rs` in the server crate): who gave them, then their lines quoted.
+static FROM_COLLEAGUE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^\\(These answers are from (?:\"[^\"\n]*\", )?a colleague [^\n]*\\)\n\n>").unwrap());
 
 /// Their lines without the marks; None for the user's own answers.
 fn colleagues_answers(text: &str) -> Option<String> {
@@ -347,6 +347,8 @@ mod tests {
         let qs: Vec<Question> = serde_json::from_value(serde_json::json!([{ "question": "Size?", "options": [] }, { "question": "Colour?", "options": [] }])).unwrap();
         let sent = "My answers:\n(These answers are from \"Maya\", a colleague this ticket is shared with. x)\n\n> - Size? → 5ft\n>   wide\n> \n> thanks\n\nPassed on from \"Tom\"\n\n> - Colour? → red";
         assert_eq!(parse_answers(sent, &qs), (vec![Some("5ft\nwide".into()), None], "thanks".into()));
+        // One that came by itself, without the name.
+        assert_eq!(parse_answers(&sent.replace("from \"Maya\", a", "from a"), &qs), parse_answers(sent, &qs));
     }
 
     #[test]

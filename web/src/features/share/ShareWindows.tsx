@@ -10,7 +10,7 @@ import { toast } from "../../components/toast";
 import { useNow } from "../../hooks/useNow";
 import { api, copy, copyLater, type ShareView } from "../../lib/api";
 import { PersonFace } from "./PersonFace";
-import { finishText, howLong, joinSaid, lastHere, nameList, peopleOf, removedText, stopText, stoppedText } from "./shareText";
+import { autoText, finishText, howLong, joinSaid, lastHere, nameList, peopleOf, removedText, stopText, stoppedText } from "./shareText";
 import { answerJoin, dropShare, keepLink, onSharedDone, openShareWindow, putShare, shareOf, useLinkOf, useShareWindow, useShares, type ShareWindow } from "./store";
 import { useStep } from "./useStep";
 
@@ -63,16 +63,21 @@ const Can = ({ title, items, yes }: { title: string; items: string[]; yes?: bool
   </div>
 );
 
-function AskSwitch({ on, onChange, disabled }: { on: boolean; onChange: (on: boolean) => void; disabled?: boolean }) {
+interface Switched { on: boolean; onChange: (on: boolean) => void; disabled?: boolean }
+
+/** of: whose switch it is, for a screen reader, where several have the same words. */
+function Switch({ title, hint, of, on, onChange, disabled }: Switched & { title: string; hint: string; of?: string }) {
   const id = useId();
   return (
     <label className="sh-switch">
-      <span><b id={`${id}-l`}>Ask me before someone new comes in</b><small id={`${id}-h`}>You get an alert and let them in with one tap.</small></span>
+      <span><b id={`${id}-l`}>{title}{of && <span className="sr-only">, {of}</span>}</b><small id={`${id}-h`}>{hint}</small></span>
       <input type="checkbox" role="switch" className="switch" checked={on} disabled={disabled} aria-labelledby={`${id}-l`} aria-describedby={`${id}-h`}
         onChange={(e) => onChange(e.target.checked)} />
     </label>
   );
 }
+
+const AskSwitch = (p: Switched) => <Switch title="Ask me before someone new comes in" hint="You get an alert and let them in with one tap." {...p} />;
 
 const Ends = () => (
   <Fine icon={<ClockIcon size={16} aria-hidden />}>
@@ -219,6 +224,7 @@ function PeopleWindow({ share: s, fresh, onClose }: { share: ShareView; fresh: b
     await answerJoin(s, id, name, a);
     toast(...joinSaid(name, a));
   });
+  const setAuto = (id: string, auto: boolean) => step(id, async () => putShare((await api.updatePerson(s.profile, s.ticketId, id, { auto })).share));
   const setAsk = (ask: boolean) => step("ask", async () => putShare((await api.updateShare(s.profile, s.ticketId, { ask })).share));
 
   return (
@@ -250,10 +256,11 @@ function PeopleWindow({ share: s, fresh, onClose }: { share: ShareView; fresh: b
           <ul className="sh-people">
             <li><PersonFace name={ownerName ?? "You"} color="owner" size={32} here /><span className="who"><b>{ownerName ?? "You"}</b><small>You</small></span></li>
             {s.people.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} className="sh-person">
                 <PersonFace name={p.name} color={p.color} size={32} here={p.here} />
                 <span className="who"><b>{p.name}</b><small className={p.here ? "here" : undefined}>{lastHere(p)}</small></span>
                 <button type="button" className="btn" aria-label={`Remove ${p.name}`} disabled={!!busy} onClick={() => void remove(p.id, p.name)}>Remove</button>
+                <Switch title="Send without asking me" hint={autoText(p.name, !!p.auto)} of={p.name} on={!!p.auto} disabled={!!busy} onChange={(on) => void setAuto(p.id, on)} />
               </li>
             ))}
             {/* Somebody asks while this window covers the banner. */}

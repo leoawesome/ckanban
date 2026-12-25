@@ -29,7 +29,7 @@
 // first is taken and removed; none left behaves as FAKE_MODE. A step: { mode?, status?, summary?, text? (the reply, instead of "Work complete."), prUrl?, noiseKb? (that
 // many assistant text events of about 1 KB each, for a long run log), files?: {rel: text}
 // (written in cwd), tryIt?: string (the result line's tryIt), ideas?: unknown[] (the result line's ideas), way?: string (the result line's way), closeOnMerge?: boolean (the result line's closeOnMerge), shape?: object (the result line's shape), writes?: {rel: text} (as files, each also named in a Write tool call), sh?: string[] (each run with sh -c in cwd), outputs?: {rel: text} (in CKANBAN_OUTPUT_DIR),
-// tools?: [{name, input, result?, error?}] (each emitted as a tool call and its result (`result`, else "ok"), an error result when error is set; nothing is run),
+// tools?: [{name, input, id?, result?, error?}] (`id`: else tu_t<n>; each emitted as a tool call and its result (`result`, else "ok"), an error result when error is set; nothing is run),
 // drafts?: string[] (the reply as it is typed: each piece as a stream event, FAKE_DRAFT_MS apart, default 100),
 // calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET and its live pass, `{ticket}` standing for its id; each answer appended to
 // <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends) }.
@@ -240,7 +240,7 @@ if (process.env.FAKE_ARGS_FILE) {
 }
 if (gate && args.includes("/context")) process.exit(0);
 type Step = { mode?: string; status?: string; summary?: string; text?: string; tryIt?: string; ideas?: unknown[]; way?: string; closeOnMerge?: boolean; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
-  tools?: { name: string; input: Record<string, unknown>; result?: string; error?: string }[]; drafts?: string[];
+  tools?: { id?: string; name: string; input: Record<string, unknown>; result?: string; error?: string }[]; drafts?: string[];
   calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string; limitResetInS?: number };
 let scriptName: string | null = null;
 let step: Step | null = null;
@@ -389,7 +389,7 @@ if (step) {
     }
   }
   (step.tools ?? []).forEach((t, i) => {
-    const id = `tu_t${i}`;
+    const id = t.id ?? `tu_t${i}`;
     emit({ type: "assistant", message: { content: [{ type: "tool_use", id, name: t.name, input: t.input }] } });
     emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !!t.error, content: t.error ?? t.result ?? "ok" }] } });
   });

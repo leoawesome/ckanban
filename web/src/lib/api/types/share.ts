@@ -17,6 +17,15 @@ export interface SharePerson {
   /** Their page is open and on screen. */
   here: boolean;
   lastAt: string | null;
+  /** "Send without asking me": their messages are checked, and only risky ones wait. */
+  auto?: boolean;
+}
+
+/** The check of a message from someone with `auto`. Only the owner's side gets it. */
+export interface ShareCheck {
+  state: "checking" | "fine" | "ask";
+  /** Plain text that reads on after "Waits for you: ". */
+  why?: string | null;
 }
 
 /** A message on a shared ticket, from a person or, to one person only, from the owner. */
@@ -47,6 +56,7 @@ export interface ShareMessage {
   sentAt?: string | null;
   /** Only when the owner changed it. */
   sentText?: string | null;
+  check?: ShareCheck | null;
 }
 
 export interface ShareView {
@@ -93,7 +103,7 @@ export type ShareEndedWhy = "done" | "stopped" | "removed" | "left" | "quiet" | 
 export interface ShareMe {
   state: "none" | "waiting" | "declined" | "in" | "ended";
   why?: ShareEndedWhy | null;
-  me?: { id: string; name: string; color: number } | null;
+  me?: { id: string; name: string; color: number; auto?: boolean } | null;
   owner?: { name: string; here: boolean } | null;
   /** Only when in. */
   ticket?: { profile: string; id: string } | null;

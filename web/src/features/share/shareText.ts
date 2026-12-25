@@ -1,5 +1,5 @@
 // The words about people in a shared ticket. Pure: no React, no api.
-import type { ShareView } from "../../lib/api/types/share";
+import type { ShareMessage, ShareView } from "../../lib/api/types/share";
 
 const MIN = 60_000;
 
@@ -77,6 +77,13 @@ export function addressee<P extends { name: string }>(text: string, people: read
   return [...people].sort((a, b) => b.name.length - a.name.length)
     .find((p) => rest.startsWith(p.name.toLowerCase()) && !GOES_ON.test(rest.slice(p.name.length))) ?? null;
 }
+
+/** Whether a message waits for the user: one that is still being checked doesn't yet. */
+export const needsOwner = (m: Pick<ShareMessage, "state" | "check">) => m.state === "waiting" && m.check?.state !== "checking";
+/** Why a checked message waits, or null: it wasn't checked. */
+export const whyWaits = (m: Pick<ShareMessage, "state" | "check">): string | null =>
+  m.state === "waiting" && m.check?.state === "ask" ? `Waits for you${m.check.why ? `: ${m.check.why}` : ""}` : null;
+export const autoText = (name: string, on: boolean) => (on ? `${name}'s messages are checked first. Risky ones wait for you.` : `You send each of ${name}'s messages yourself.`);
 
 /** The button that passes waiting messages on. */
 export const sendWords = (n: number, ai: string) => (n < 2 ? `Send to ${ai}` : n === 2 ? `Send both to ${ai}` : `Send all ${n} to ${ai}`);

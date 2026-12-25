@@ -27,6 +27,8 @@ const { api, copyLater } = await import("../../lib/api");
 const store = await import("./store");
 const { OwnerMessage } = await import("./PersonMessage");
 const { ShareWindows } = await import("./ShareWindows");
+const { WaitingLines } = await import("./CardShare");
+const { KeysBox } = await import("../connections/KeysBox");
 const { TicketMenu } = await import("../ticket/TicketMenu");
 type ShareMessage = import("../../lib/api").ShareMessage;
 
@@ -74,6 +76,58 @@ test("after Send there is Undo while it counts, then none; a skipped one can sti
   const direct = await message(m({ state: "direct", to: "owner" }));
   expect(direct.querySelector("button")).toBeNull();
   expect(direct.textContent).toContain("only for you");
+});
+
+test("a message being checked can still be sent, edited or skipped; a risky one says why", async () => {
+  const all = ["Send to @pip", "Edit", "Skip"];
+  const host = await message(m({ id: "c1", check: { state: "checking" } }));
+  expect(host.textContent).toContain("Checking the message");
+  expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(all);
+  const risky = await message(m({ id: "c2", check: { state: "ask", why: "it asks to delete <b>orders</b>" } }));
+  expect(risky.querySelector(".person-acts")!.textContent).toBe("Waits for you: it asks to delete <b>orders</b>");
+  expect([...risky.querySelectorAll("button")].map((b) => b.textContent)).toEqual(all);
+  const fine = await message(m({ id: "c3", state: "counting", check: { state: "fine" } }));
+  expect(fine.textContent).toContain("Checked and sent to @pip");
+  expect([...fine.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Undo"]);
+  expect((await message(m({ id: "c4", state: "sent" }))).textContent).toContain("You sent it to @pip");
+  const card = await render(createElement(WaitingLines, { waiting: [m({ files: [], check: { state: "ask", why: "it asks to pay" } })] }));
+  expect(card.textContent).toContain("Waits for you: it asks to pay");
+});
+
+test("a check that ends while the user changes the message takes it back", async () => {
+  did.length = 0;
+  let show!: (x: ShareMessage) => void;
+  const { useState } = await import("react");
+  const Live = () => { const [x, set] = useState(m({ id: "c5", check: { state: "checking" } })); show = set; return createElement(OwnerMessage, { m: x, ai: "@pip", actions: actions as any }); };
+  await render(createElement(Live));
+  await press("Edit");
+  await act(async () => show(m({ id: "c5", version: 4, state: "counting", check: { state: "fine" } })));
+  expect(did).toEqual([["undo", "c5"]]);
+  await act(async () => show(m({ id: "c5", version: 5 })));
+  expect(document.querySelector("textarea")).not.toBeNull();
+});
+
+test("a key a colleague added is named, asked about once and then removed", async () => {
+  const box = (more = {}) => createElement(KeysBox, { slug: "b", ticketId: "t1", uuid: "k1", onError: () => {}, ask: { keys: [{ envName: "PAY_KEY", label: "Pay" }], reason: "", replace: false },
+    answered: { saved: ["PAY_KEY"], at: new Date().toISOString(), by: { id: "p1", name: "Maya" }, ...more } });
+  const host = await render(box());
+  expect(host.textContent).toContain("Maya added PAY_KEY. It is saved on this Mac and");
+  await press("Remove this key");
+  expect(calls).toHaveLength(0);
+  await press("Remove");
+  expect(calls).toHaveLength(0);
+  await act(async () => document.querySelector<HTMLElement>("[role=alertdialog] .btn.danger")!.click());
+  await settle();
+  expect(calls).toMatchObject([{ method: "DELETE", url: "/api/profiles/b/tickets/t1/key-cards/k1" }]);
+  expect(document.querySelector("[role=alertdialog]")).toBeNull();
+  const gone = await render(box({ removed: new Date().toISOString() }));
+  expect([gone.textContent!.includes("Removed"), gone.querySelector("button")]).toEqual([true, null]);
+  // A key the user changed since stays, and the line says so.
+  const some = await render(box({ saved: ["PAY_KEY", "MAP_KEY"], kept: ["MAP_KEY"], removed: new Date().toISOString() }));
+  expect(some.textContent).toContain("Maya added PAY_KEY, MAP_KEY. MAP_KEY stayed: it was changed since.");
+  const none = await render(box({ kept: ["PAY_KEY"], removed: new Date().toISOString() }));
+  expect(none.textContent).toContain("PAY_KEY stayed: it was changed since.");
+  expect(none.textContent).not.toContain("Removed");
 });
 
 const SHARE = { id: "s1", profile: "b", profileName: "B", ticketId: "t1", title: "Cart", ai: "pip", since: new Date().toISOString(), ask: true, quiet: false, lastVisitAt: null, joins: [], waiting: [],
@@ -217,6 +271,23 @@ test("a name that changed before Let in shows, and nobody is let in", async () =
   await press("Let in");
   expect(document.querySelector("[role=alert]")!.textContent).toBe('They changed their name to "Eve". Look again before you let them in.');
   expect([...document.querySelectorAll(".sh-people .who b")].map((x) => x.textContent)).toEqual(["Leo", "Eve"]);
+});
+
+test("Send without asking me is a switch for each person, off at first", async () => {
+  const tom = { ...SHARE.people[0], id: "p2", name: "Tom" };
+  const two = (auto: boolean) => ({ ...SHARE, people: [{ ...SHARE.people[0], auto }, tom], waiting: [m({ check: { state: "checking" } })] });
+  await board(two(false));
+  expect(store.shareOf("b", "t1")!.waiting).toHaveLength(0);
+  await act(async () => store.openShareWindow({ kind: "people", slug: "b", ticketId: "t1" }));
+  const first = () => document.querySelector<HTMLInputElement>(".sh-person [role=switch]")!;
+  expect(first().checked).toBe(false);
+  expect(document.body.textContent).toContain("You send each of Tom's messages yourself.");
+  answer = () => Response.json({ share: two(true) });
+  await act(async () => first().click());
+  await settle();
+  expect(calls).toMatchObject([{ method: "PATCH", url: "/api/profiles/b/tickets/t1/share/people/p1", body: { auto: true } }]);
+  expect(first().checked).toBe(true);
+  expect(document.body.textContent).toContain("Maya's messages are checked first. Risky ones wait for you.");
 });
 
 test("Remove says that newcomers have to ask from now on, before and after the tap", async () => {

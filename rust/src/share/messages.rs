@@ -28,6 +28,38 @@ pub enum State {
     Direct,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckState {
+    Checking,
+    Fine,
+    Ask,
+}
+
+/// The look at a message of a person who sends without asking (`check.rs`). Only the user's side ever gets it. It goes
+/// when the user acts on the message, so `fine` on one that counts or was sent means it went by itself.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Check {
+    pub state: CheckState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+impl Check {
+    pub fn checking() -> Check {
+        Check { state: CheckState::Checking, why: None }
+    }
+    pub fn fine() -> Check {
+        Check { state: CheckState::Fine, why: None }
+    }
+    pub fn ask(why: &str) -> Check {
+        Check { state: CheckState::Ask, why: Some(why.into()) }
+    }
+}
+
+/// Why a message waits whose check a restart cut off.
+const CUT_OFF: &str = "the board restarted during the check";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -64,16 +96,43 @@ pub struct Message {
     /// The Send it goes out with (a UUID, the same for all of that Send). Never shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
+    /// What the AI waited for an answer to when this was checked (`check.rs`). Never shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saw: Option<String>,
 }
 
 impl Message {
+    /// For the user's side only.
     pub fn view(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Value::Object(m) = &mut v {
             m.shift_remove("requestId");
             m.shift_remove("batch");
+            m.shift_remove("saw");
         }
         v
+    }
+    /// For the people of the share: nothing of a check.
+    pub fn view_for_people(&self) -> Value {
+        let mut v = self.view();
+        if let Value::Object(m) = &mut v {
+            m.shift_remove("check");
+        }
+        v
+    }
+    /// Its check isn't over: no alert yet.
+    pub fn checking(&self) -> bool {
+        self.state == State::Waiting && self.check.as_ref().is_some_and(|c| c.state == CheckState::Checking)
+    }
+    /// It counts down because its check said so, not because the user sent it.
+    pub fn by_itself(&self) -> bool {
+        self.state == State::Counting && self.check.as_ref().is_some_and(|c| c.state == CheckState::Fine)
+    }
+    /// It waits for the user to do something.
+    pub fn needs_user(&self) -> bool {
+        self.state == State::Waiting && !self.checking()
     }
     pub fn pending(&self) -> bool {
         matches!(self.state, State::Waiting | State::Counting)
@@ -122,6 +181,10 @@ impl Log {
                 log.note(m, Spot { at: log.size, len: n as u32 });
             }
             log.size += n;
+        }
+        // Nothing checks them any more. Said again at each start until something else is written.
+        for m in log.pending.iter_mut().filter(|m| m.checking()) {
+            m.check = Some(Check::ask(CUT_OFF));
         }
         Ok(log)
     }
@@ -206,7 +269,8 @@ impl Log {
         // At most 500 looked at for one page, when most are not for this person.
         while i > 0 && out.len() < PAGE && end - i < 500 {
             i -= 1;
-            out.extend(self.read(&mut f, &self.order[i]).filter(&keep));
+            let now = self.pending.iter().find(|m| m.id == self.order[i]).cloned();
+            out.extend(now.or_else(|| self.read(&mut f, &self.order[i])).filter(&keep));
         }
         out.reverse();
         (out, (i > 0).then(|| i.to_string()))
@@ -220,8 +284,23 @@ mod tests {
     fn msg(id: &str, state: State) -> Message {
         Message {
             id: id.into(), at: "2026-12-26T10:00:00.000Z".into(), version: 1, from: "p_1".into(), name: "Maya".into(), color: 0, text: format!("text {id}"), files: vec![], to: "ai".into(), to_name: None,
-            state, form: None, go_at: None, alerted_at: None, alerts_at: None, reminded_at: None, sent_at: None, sent_text: None, request_id: Some(format!("r{id}")), batch: None,
+            state, form: None, go_at: None, alerted_at: None, alerts_at: None, reminded_at: None, sent_at: None, sent_text: None, request_id: Some(format!("r{id}")), batch: None, check: None, saw: None,
         }
+    }
+
+    #[test]
+    fn a_check_a_restart_cut_off_waits_for_the_user() {
+        let dir = std::env::temp_dir().join(format!("cklog-{}", super::super::store::random_id(12)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut m = msg("a", State::Waiting);
+        m.check = Some(Check::checking());
+        Log::open(&dir).unwrap().write(&[m]).unwrap();
+        let log = Log::open(&dir).unwrap();
+        for m in [log.get("a").unwrap(), log.page(None, |_| true).0.remove(0)] {
+            assert!(m.needs_user() && m.check == Some(Check::ask(CUT_OFF)));
+            assert!(m.view()["check"]["state"] == "ask" && m.view_for_people().get("check").is_none());
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

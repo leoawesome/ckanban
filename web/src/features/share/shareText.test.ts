@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ShareMessage } from "../../lib/api/types/share";
 import { entryMessages, linkParts, needsOlder, sharedFile, shareRows } from "./shareRows";
-import { addressee, barText, finishText, howLong, lastHere, nameList, removedText, sendWords, sendableHere, shortList, stopText } from "./shareText";
+import { addressee, autoText, needsOwner, whyWaits, barText, finishText, howLong, lastHere, nameList, removedText, sendWords, sendableHere, shortList, stopText } from "./shareText";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -41,6 +41,13 @@ test("a message for one person starts with their whole name", () => {
   expect(addressee("hi @Ann", people)).toBeNull();
   expect(["@ann/app.ts is broken", "@ann.ts", "@ann-2"].map((x) => addressee(x, people))).toEqual([null, null, null]);
   expect(addressee("@Ann. Look", people)?.name).toBe("Ann");
+});
+
+test("a checked message waits for the user only once the check says so, with its reason", () => {
+  const c = (state: ShareMessage["state"], check?: ShareMessage["check"]) => ({ state, check });
+  expect([c("waiting"), c("waiting", { state: "checking" }), c("waiting", { state: "ask" }), c("waiting", { state: "fine" }), c("counting", { state: "fine" })].map(needsOwner)).toEqual([true, false, true, true, false]);
+  expect([c("waiting", { state: "ask", why: "it asks to delete orders" }), c("waiting", { state: "ask" }), c("waiting"), c("sent", { state: "ask", why: "x" })].map(whyWaits)).toEqual(["Waits for you: it asks to delete orders", "Waits for you", null, null]);
+  expect([autoText("Maya", true), autoText("Tom", false)]).toEqual(["Maya's messages are checked first. Risky ones wait for you.", "You send each of Tom's messages yourself."]);
 });
 
 const m = (id: string, more: Partial<ShareMessage> = {}): ShareMessage => ({ id, at: ago(5), version: 1, from: "p1", name: "Maya", color: 0, text: "x", files: [], to: "ai", state: "waiting", ...more });

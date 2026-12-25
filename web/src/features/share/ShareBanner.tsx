@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { CloseIcon } from "../../components/icons";
 import { tapFailed } from "../../components/tapFailed";
 import { toast } from "../../components/toast";
 import { type ShareView } from "../../lib/api";
 import { PersonFace } from "./PersonFace";
+import { WhyWaits } from "./PersonMessage";
 import { joinSaid, sendWords, sendableHere } from "./shareText";
 import { answerJoin, useCardsSeen, useShares } from "./store";
 import { useShareActions } from "./useShareActions";
@@ -68,7 +69,7 @@ function Waits({ share: s, onOpen, onClose }: { share: ShareView; onOpen: () => 
       <PersonFace name={first.name} color={first.color} size={36} />
       <div className="share-float-text" role="status">
         <span className="share-float-head"><b>{title}</b><span className="ticket-name">{s.title}</span></span>
-        {(here ?? [first]).map((m) => <span key={m.id} className={`said${here ? "" : " cut"}`}>{names.size > 1 && <b>{m.name}: </b>}{m.text}</span>)}
+        {(here ?? [first]).map((m) => <Fragment key={m.id}><span className={`said${here ? "" : " cut"}`}>{names.size > 1 && <b>{m.name}: </b>}{m.text}</span><WhyWaits m={m} /></Fragment>)}
       </div>
       <div className="share-float-acts">
         <button type="button" className={`btn${here ? "" : " primary"}`} onClick={onOpen}>Open</button>

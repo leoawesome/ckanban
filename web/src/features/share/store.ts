@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { api, NotStarted, onReconnect, subscribe, type ShareMessage, type SharesState, type ShareView } from "../../lib/api";
 import { setBeforeDone } from "../../lib/api/client";
+import { needsOwner } from "./shareText";
 
 interface State extends SharesState {
   /** false: not asked yet, or a board from before sharing. Nothing about sharing shows then. */
@@ -16,6 +17,9 @@ const emit = () => { for (const f of [...subs]) f(); };
 const listen = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 const set = (next: Partial<State>) => { state = { ...state, ...next }; emit(); };
 
+/** A message that is still being checked isn't waiting for the user: no card, banner or button for it. */
+const settled = (s: ShareView): ShareView => (s.waiting.every(needsOwner) ? s : { ...s, waiting: s.waiting.filter(needsOwner) });
+
 export const sharesNow = () => state;
 export const useShares = (): State => useSyncExternalStore(listen, sharesNow, sharesNow);
 
@@ -26,7 +30,8 @@ export const useShareOf = (slug: string, ticketId: string): ShareView | null =>
   useSyncExternalStore(listen, () => shareOf(slug, ticketId), () => null);
 
 /** An answer that holds one share: shown at once, before the event says the same. */
-export function putShare(share: ShareView) {
+export function putShare(got: ShareView) {
+  const share = settled(got);
   const at = state.shares.findIndex((s) => s.id === share.id);
   set({ shares: at < 0 ? [...state.shares, share] : state.shares.map((s, i) => (i === at ? share : s)) });
 }
@@ -47,7 +52,7 @@ export function putWaiting(slug: string, ticketId: string, messages: ShareMessag
   const share = shareOf(slug, ticketId);
   if (!share) return;
   const waiting = share.waiting.filter((m) => !messages.some((x) => x.id === m.id));
-  putShare({ ...share, waiting: [...waiting, ...messages.filter((m) => m.state === "waiting")].sort((a, b) => a.at.localeCompare(b.at)) });
+  putShare({ ...share, waiting: [...waiting, ...messages.filter(needsOwner)].sort((a, b) => a.at.localeCompare(b.at)) });
 }
 
 let asked = 0;
@@ -57,7 +62,7 @@ async function load() {
     const now = await api.shares();
     if (n !== asked || !Array.isArray(now?.shares)) return;
     forgetLinks(now.shares);
-    set({ ...now, unsaved: !!now.unsaved, known: true });
+    set({ ...now, shares: now.shares.map(settled), unsaved: !!now.unsaved, known: true });
   } catch (e: any) {
     // A board from before sharing (404): nothing shows. Anything else: it comes back on its own (onReconnect).
     if (n === asked && e?.status === 404) set(NOTHING);
@@ -74,7 +79,7 @@ export function useSharesSync() {
         if (e.type !== "shares.updated") return;
         asked++;
         forgetLinks(e.shares);
-        set({ shares: e.shares, address: e.address, ownerName: e.ownerName, unsaved: !!e.unsaved, known: true });
+        set({ shares: e.shares.map(settled), address: e.address, ownerName: e.ownerName, unsaved: !!e.unsaved, known: true });
       }),
     ];
     setBeforeDone(askDone);

@@ -72,11 +72,25 @@ export interface ConnectAsk {
   reason: string;
 }
 
+/** An answered key box. by: the colleague who filled it in on a shared ticket; removed: when the user took those keys out. */
+export interface KeyCard {
+  saved: string[];
+  self?: boolean;
+  at: string;
+  by?: { id: string; name: string };
+  removed?: string;
+  /** With removed: names that stayed, because the user gave them another value since. */
+  kept?: string[];
+}
+
 /** ask_keys' input as the chat shows it (src/integrations/ask-keys.ts). */
 export interface KeysAsk {
   keys: { envName: string; label: string; help?: string; createUrl?: string }[];
   reason: string;
   replace: boolean;
+  /** On a shared ticket's page: names the board has already, and names that can't be saved from there. */
+  taken?: string[];
+  refused?: string[];
 }
 
 /** The four AIs a connection can be turned on for (`provider::CLAUDE` etc. on the server). */

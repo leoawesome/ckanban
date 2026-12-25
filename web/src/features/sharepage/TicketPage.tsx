@@ -24,7 +24,7 @@ import { DeskName } from "../ticket/DeskName";
 import { UsagePanel, useTicketUsage } from "../usage/UsagePanel";
 import type { SharedTicket, ShareClient } from "./api";
 import { LoadingScreen } from "./DoorScreens";
-import { NAME_MAX, nameProblem, stateNow, titleOf } from "./pageText";
+import { NAME_MAX, nameProblem, passesOn, stateNow, titleOf } from "./pageText";
 import { SharedChat, type Say } from "./SharedChat";
 import { SharedHuddle } from "./SharedHuddle";
 import { SharedTasks } from "./SharedTasks";
@@ -44,7 +44,7 @@ export function TicketPage({ sid, api, me: my, onMe }: { sid: string; api: Share
   const slug = my.ticket?.profile ?? "";
   const id = my.ticket?.id ?? "";
   const owner = my.owner?.name ?? "The owner";
-  const me = my.me ?? { id: "", name: "You", color: 0 };
+  const me = my.me ?? { id: "", name: "You", color: 0, auto: false };
   const { ticket: root, tasks, error, reload } = useShareTickets(api, slug, id);
   const list = useMessageList(`share:${sid}`, api.messages, () => true);
   const off = useOffline();
@@ -84,7 +84,7 @@ export function TicketPage({ sid, api, me: my, onMe }: { sid: string; api: Share
               <Me me={me} api={api} owner={owner} onMe={onMe} phone={false} />
             </header>
           )}
-          <TicketView key={shown.id} slug={slug} ticket={shown} feature={root} tasks={task ? [] : tasks} tab={tab} onTab={setTab} owner={owner} ownerHere={!!my.owner?.here && !off} phone={phone}
+          <TicketView key={shown.id} slug={slug} ticket={shown} feature={root} tasks={task ? [] : tasks} tab={tab} onTab={setTab} auto={!!me.auto} owner={owner} ownerHere={!!my.owner?.here && !off} phone={phone}
             say={task ? null : say} onOpenTask={(t) => { setTaskId(t); setTab("chat"); }} onBack={task ? closeTask : undefined} onMain={() => { setTaskId(null); setTab("chat"); }}
             me={phone ? <Me me={me} api={api} owner={owner} onMe={onMe} phone /> : null} off={off} />
         </div>
@@ -93,8 +93,8 @@ export function TicketPage({ sid, api, me: my, onMe }: { sid: string; api: Share
   );
 }
 
-function TicketView({ slug, ticket, feature, tasks, tab, onTab, owner, ownerHere, phone, say, onOpenTask, onBack, onMain, me, off }: {
-  slug: string; ticket: SharedTicket; feature: SharedTicket; tasks: SharedTicket[]; tab: Tab; onTab: (t: Tab) => void; owner: string; ownerHere: boolean; phone: boolean;
+function TicketView({ slug, ticket, feature, tasks, tab, onTab, auto, owner, ownerHere, phone, say, onOpenTask, onBack, onMain, me, off }: {
+  slug: string; ticket: SharedTicket; feature: SharedTicket; tasks: SharedTicket[]; tab: Tab; onTab: (t: Tab) => void; auto: boolean; owner: string; ownerHere: boolean; phone: boolean;
   say: Say | null; onOpenTask: (id: string) => void; onBack?: () => void; onMain: () => void; me: React.ReactNode; off: boolean;
 }) {
   const isTask = ticket.id !== feature.id;
@@ -119,7 +119,7 @@ function TicketView({ slug, ticket, feature, tasks, tab, onTab, owner, ownerHere
   const withOwner = <span className="shp-with"><PersonFace name={owner} color="owner" size={20} here={ownerHere} /> With {owner}<span className="sr-only">{ownerHere ? ", here now" : ", not here now"}</span></span>;
 
   const hello = !isTask && (
-    <p className="shp-hello">You are on <b>{owner}'s</b> ticket with <b>{ai}</b>{handle ? `, ${owner}'s AI teammate` : ""}. You see this ticket as {owner} does, and {owner} passes your messages on to {ai}.</p>
+    <p className="shp-hello">You are on <b>{owner}'s</b> ticket with <b>{ai}</b>{handle ? `, ${owner}'s AI teammate` : ""}. You see this ticket as {owner} does, and {passesOn(auto, owner, ai)}.</p>
   );
   const foot = isTask && (
     <div className="shp-foot"><span>Something to say about this task? Write it in the main chat.</span><button type="button" className="btn" onClick={onMain}>Open the main chat</button></div>

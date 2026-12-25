@@ -23,6 +23,7 @@ import { AgentRows } from "../chat/AgentRow";
 import { ChatComposer } from "../chat/ChatComposer";
 import { CARDS, ChatFiles, group, speaker, UserText, WakeNote } from "../chat/ChatParts";
 import { jumpAfterScroll } from "../chat/chatFollow";
+import { laterCounts } from "../chat/chatMemo";
 import { chatTimeline, placeByTime } from "../chat/chatTurns";
 import { ChatTeammate, LetterAvatar, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, useWorkingRing, WorkingRow } from "../chat/ConvTurn";
 import { guestParts, GuestPartView, useGuests } from "../chat/GuestTurn";
@@ -45,6 +46,7 @@ import { QuestionsForm } from "../ticket/QuestionsForm";
 import { blankReply, replyText } from "../ticket/simplifyText";
 import type { SharedTicket, ShareClient } from "./api";
 import { ownerDecides, noteFor, splitFiles } from "./pageText";
+import { SharedKeys } from "./SharedKeys";
 import { useConversation } from "./useConversation";
 
 type Block = ReturnType<typeof group>[number];
@@ -53,7 +55,7 @@ type Block = ReturnType<typeof group>[number];
 export interface Say {
   client: ShareClient;
   list: MessageList & { add: (got: ShareMessage[]) => void };
-  me: { id: string; name: string };
+  me: { id: string; name: string; auto?: boolean };
   /** The page can't reach the owner's computer. */
   off: boolean;
   draftKey: string;
@@ -119,6 +121,7 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, top, foot, mat
   const triesAt = placeByTime(ticket.tryIts ?? [], blockAts, place, ready);
 
   const openForms = formStates(entries, false, new Set(closedHere(ticket)));
+  const { lastKeys } = useMemo(() => laterCounts(entries), [entries]);
   const lastBlock = blocks0.at(-1)?.kind;
   const lastOwner = blocks.findLastIndex((b) => speaker(b) === "user");
   const { stepsLive, workingRow } = liveProgress({ running, streaming, lastBlock, userAfter: lastOwner >= 0 && lastOwner === blocks.length - 1, waitingOn: false, stalled: false });
@@ -162,12 +165,13 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, top, foot, mat
     const own = !b.card || !text;
     const mine = own ? cards.get(e.uuid) : undefined;
     if (!b.card && blankReply(e, !!mine?.length)) return null;
-    const asks = b.card ? CARDS.filter((k) => e[k] && k !== "questions") : [];
+    const asks = b.card ? CARDS.filter((k) => e[k] && k !== "questions" && k !== "keys") : [];
     return (
       <Turn start={l.start} at={e.at} entry={own ? e.uuid : undefined}>
         {!b.card && text && <div className="reply-text"><Markdown text={text} drafts /></div>}
         {!b.card && text && <ReplyActions text={() => text} newest={i === blocks.length - 1} lastOfTurn={l.lastReply} />}
         {b.card && e.questions && drawForm(e.uuid, b.index, e.questions)}
+        {b.card && e.keys && <SharedKeys uuid={e.uuid} ask={e.keys} card={ticket.keyCards?.[e.uuid]} old={lastKeys > b.index} client={say?.client ?? null} off={!!say?.off} ai={ai} owner={owner} />}
         {asks.map((k) => <div key={k} className="shp-decides" role="note">{ownerDecides(k, ai, owner)}</div>)}
         {own && e.mockups && (
           <div className="chat-mockups">

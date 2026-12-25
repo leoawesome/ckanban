@@ -54,6 +54,12 @@ impl RunLoop {
         Ok(())
     }
 
+    /// Whether this Send went in already, once this returns true for good. Blocking.
+    pub fn passed_on(&self, slug: &str, id: &str, request: &str) -> bool {
+        let ids = ckanban_core::DataDir::new(self.root.clone()).ticket_dir(slug, id).join(sent_ids::FILE);
+        matches!(sent_ids::claim(ids, Some(request)), Sent::Before(_))
+    }
+
     /// Whether this questions form still waits for its answers.
     pub fn form_is_open(&self, slug: &str, id: &str, form: &str) -> bool {
         self.get(slug, id).is_some_and(|t| self.open_form_id(&t).as_deref() == Some(form))
@@ -61,6 +67,11 @@ impl RunLoop {
 }
 
 impl RunLoop {
+    /// Whether a message names an AI or a teammate of this board anywhere, the one at the desk too. Blocking.
+    pub fn mentions_teammate(&self, slug: &str, id: &str, text: &str) -> bool {
+        super::guest::parse_mentions(text).iter().any(|n| self.names_teammate(slug, id, n))
+    }
+
     /// Whether "@<name>" in the user's message means an AI or a teammate of this board.
     pub fn names_teammate(&self, slug: &str, id: &str, name: &str) -> bool {
         // Read with each way people write a name of two words: a colleague can't take one that is close to it.

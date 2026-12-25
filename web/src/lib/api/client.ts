@@ -569,6 +569,8 @@ export const api = {
   answerJoin: (slug: string, id: string, person: string, name: string, answer: "let-in" | "not-now") =>
     req<{ share: ShareView }>("POST", `${shareUrl(slug, id)}/joins/${encodeURIComponent(person)}`, { answer, name }),
   removePerson: (slug: string, id: string, person: string) => req<{ share: ShareView }>("DELETE", `${shareUrl(slug, id)}/people/${encodeURIComponent(person)}`),
+  /** "Send without asking me" for one person. */
+  updatePerson: (slug: string, id: string, person: string, patch: { auto: boolean }) => req<{ share: ShareView }>("PATCH", `${shareUrl(slug, id)}/people/${encodeURIComponent(person)}`, patch),
   shareMessages: (slug: string, id: string, before?: string | null) =>
     req<ShareMessagePage>("GET", `${shareUrl(slug, id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   sendShareMessages: (slug: string, id: string, body: { items: { id: string; version: number }[]; text?: string; via: ShareVia }) =>
@@ -758,6 +760,9 @@ export const api = {
   /** A key box's Save ({ keys: { NAME: value } }) or "I'll do it myself" ({ self: true }). */
   answerKeyCard: (slug: string, ticketId: string, uuid: string, answer: { keys: Record<string, string> } | { self: true }) =>
     req<Ticket>("POST", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/key-cards/${encodeURIComponent(uuid)}`, answer),
+  /** "Remove this key" on a box a colleague filled in. */
+  removeKeyCard: (slug: string, ticketId: string, uuid: string) =>
+    req<Ticket>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/key-cards/${encodeURIComponent(uuid)}`),
   /** A connect box's answer: the service is connected now, or the user skipped it. Either resumes the ticket. */
   answerConnectCard: (slug: string, ticketId: string, uuid: string, state: "connected" | "skipped") =>
     req<Ticket>("POST", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/connect-cards/${encodeURIComponent(uuid)}`, { state }),

@@ -68,7 +68,7 @@ const LISTED = [
   /^GET \/api\/profiles\/[^/]+\/huddles(\/[^/]+(\/participants\/[^/]+\/session(\/tool\/[^/]+)?)?)?$/,
   /^GET \/api\/attachments\/[^/]+(\/info)?$/, /^GET \/api\/avatars$/,
   /^GET \/api\/share\/[^/]+\/(me|events|tickets|messages)$/, /^PATCH \/api\/share\/[^/]+\/me$/,
-  /^POST \/api\/share\/[^/]+\/(open|join|leave|here|messages|messages\/[^/]+\/remind|attachments)$/,
+  /^POST \/api\/share\/[^/]+\/(open|join|leave|here|messages|messages\/[^/]+\/remind|attachments|keys\/[^/]+)$/,
   /^GET \/(t\/[^/]+|assets\/.*|[^/]+\.(png|ico|svg))$/,
 ];
 const listed = (r: { method: string; path: string }) => LISTED.some((x) => x.test(`${r.method} ${r.path}`));

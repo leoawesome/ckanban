@@ -256,6 +256,15 @@ impl Shares {
         }
         keyfiles::step(&mut v);
         keyfiles::rows(&mut v);
+        if chat && v.get("entries").and_then(Value::as_array).is_some_and(|e| e.iter().any(|e| e.get("keys").is_some())) {
+            let (me, slug) = (self.clone(), who.share.profile.clone());
+            v = tokio::task::spawn_blocking(move || {
+                me.mark_key_boxes(&slug, &mut v);
+                v
+            })
+            .await
+            .ok()?;
+        }
         self.ok(who, r.status, v).await
     }
 

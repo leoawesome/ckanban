@@ -1,5 +1,6 @@
 // The words and small rules of the shared ticket's page. Pure: no React, no api.
 import type { ShareEndedWhy, ShareMessage } from "../../lib/api/types/share";
+import { nameList } from "../share/shareText";
 
 const SECRET = /^#([A-Za-z0-9_-]{43})$/;
 /** The link's secret: what stands after "#". */
@@ -53,11 +54,11 @@ export const KIND: Record<string, string> = { explore: "Research", design: "Desi
 /** Its kind in a word; a step the owner does names them. */
 export const kindName = (kind: string | null | undefined, owner: string) => (kind === "with_you" ? `With ${owner}` : KIND[kind ?? ""] ?? "Task");
 
-/** Under the reader's own message: where it is now. ok: it reached the AI. */
+/** Under the reader's own message: where it is now. ok: it reached the AI, by the owner's Send or by itself after a check: the page isn't told which. */
 export function noteFor(m: ShareMessage, owner: string, ai: string, clock: (iso: string) => string): { text: string; ok?: boolean; waits?: boolean } {
   switch (m.state) {
     case "sent":
-    case "counting": return { text: m.sentText ? `${owner} changed it and passed it on to ${ai}` : `${owner} passed it on to ${ai}`, ok: true };
+    case "counting": return { text: m.sentText ? `${owner} changed it and passed it on to ${ai}` : `Sent to ${ai}`, ok: true };
     case "skipped": return { text: `${owner} didn't pass it on` };
     case "direct": return { text: `Only for ${m.to === "owner" ? owner : m.toName ?? "one person"}` };
     default: {
@@ -66,6 +67,14 @@ export function noteFor(m: ShareMessage, owner: string, ai: string, clock: (iso:
     }
   }
 }
+
+/** What happens to what the reader writes, in the hello box. */
+export const passesOn = (auto: boolean, owner: string, ai: string) => (auto ? `your messages go to ${ai} after a check` : `${owner} passes your messages on to ${ai}`);
+
+const are = (names: readonly string[]) => (names.length === 1 ? "is" : "are");
+export const keysSaved = (names: readonly string[], owner: string, ai: string) => `${nameList(names)} ${are(names)} saved on ${owner}'s computer. ${ai} is carrying on.`;
+export const keyTaken = (name: string, owner: string) => `${owner} already has a key called ${name}. Only ${owner} can change it.`;
+export const keyRefused = (name: string, ai: string, owner: string) => `${ai} needs ${name}. ${owner} has to do this.`;
 
 /** A card in the chat that only the owner can answer, in one line. */
 export function ownerDecides(card: string, ai: string, owner: string): string {

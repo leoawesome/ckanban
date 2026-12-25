@@ -18,6 +18,8 @@ export function shareClient(sid: string) {
     tickets: (after?: string | null) => req<{ tickets: SharedTicket[]; after: string | null }>("GET", `${at}/tickets${after ? `?after=${encodeURIComponent(after)}` : ""}`),
     messages: (before?: string | null) => req<ShareMessagePage>("GET", `${at}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
     say: (body: { text: string; files?: string[]; form?: string; requestId: string }) => req<{ message: ShareMessage }>("POST", `${at}/messages`, body),
+    /** The values go nowhere but this one call. */
+    keys: (uuid: string, keys: Record<string, string>) => req<{ saved: string[] }>("POST", `${at}/keys/${encodeURIComponent(uuid)}`, { keys }),
     remind: (id: string) => req<{ message: ShareMessage }>("POST", `${at}/messages/${encodeURIComponent(id)}/remind`),
   };
 }

@@ -122,7 +122,7 @@ impl Follow {
                     Ok(Note::Changed { share }) if share == self.sid => matches!(self.look(&mut told, &mut people).await, Next::On),
                     Ok(Note::Message { share, message }) if share == self.sid => {
                         if self.is_in() && message.seen_by(Some(&self.person)) {
-                            self.send_value(json!({ "type": "share.message", "message": message.view() })).await
+                            self.send_value(json!({ "type": "share.message", "message": message.view_for_people() })).await
                         } else {
                             true
                         }

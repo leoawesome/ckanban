@@ -173,11 +173,24 @@ impl Shares {
                 })
                 .await
             }
+            ("PATCH", ["people", person]) => {
+                let (s, person) = (need()?, person.to_string());
+                let on = body.get("auto").and_then(Value::as_bool).ok_or_else(|| error(400, "auto must be true or false"))?;
+                work(move || {
+                    let s = me.store.set_auto(&s.id, &person, on).map_err(refusal)?;
+                    if !on {
+                        me.stop_auto(&slug, &id, Some(&person));
+                    }
+                    done(&me, s, None)
+                })
+                .await
+            }
             ("DELETE", ["people", person]) => {
                 let (s, person) = (need()?, person.to_string());
                 work(move || {
                     let s = me.store.put_out(&s.id, &person, &[State::In], State::Removed).map_err(refusal)?;
                     me.store.forget_presence(&s.id, Some(&person));
+                    me.stop_auto(&slug, &id, Some(&person));
                     done(&me, s, None)
                 })
                 .await

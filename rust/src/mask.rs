@@ -55,16 +55,51 @@ fn ptr<'a>(p: &'a Value, path: &str) -> Option<&'a str> {
     p.pointer(&format!("/{path}")).and_then(Value::as_str)
 }
 
-/// `maskSavedJson`: each secret, as it appears inside a JSON string, becomes `***`.
+/// `maskSavedJson`: each secret, as it appears inside a JSON string, becomes `***`. Field names stay: a saved word that
+/// is one (`keyCards`) would take the field away from the page. A text that isn't JSON is masked whole.
 pub fn mask_saved_json(secrets: &[String], json: &str) -> String {
-    let mut out = json.to_string();
-    for s in secrets {
-        let quoted = serde_json::to_string(s).unwrap_or_default();
-        let form = &quoted[1..quoted.len() - 1];
-        if out.contains(form) {
-            out = out.replace(form, "***");
-        }
+    let forms: Vec<String> = secrets
+        .iter()
+        .map(|s| {
+            let quoted = serde_json::to_string(s).unwrap_or_default();
+            quoted[1..quoted.len() - 1].to_string()
+        })
+        .filter(|f| json.contains(f.as_str()))
+        .collect();
+    // Mostly: no saved secret in it.
+    if forms.is_empty() {
+        return json.to_string();
     }
+    let hide = |t: &str| forms.iter().fold(t.to_string(), |t, f| if t.contains(f.as_str()) { t.replace(f.as_str(), "***") } else { t });
+    if serde_json::from_str::<serde::de::IgnoredAny>(json).is_err() {
+        return hide(json);
+    }
+    let b = json.as_bytes();
+    let mut out = String::with_capacity(json.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let from = i + 1;
+        i = from;
+        while b[i] != b'"' {
+            i += if b[i] == b'\\' { 2 } else { 1 };
+        }
+        let to = i;
+        i += 1;
+        // In JSON only a field name has a colon behind it.
+        if b[i..].iter().find(|c| !c.is_ascii_whitespace()) != Some(&b':') {
+            out.push_str(&hide(&json[copied..from]));
+            out.push_str(&hide(&json[from..to]));
+        } else {
+            out.push_str(&hide(&json[copied..from]));
+            out.push_str(&json[from..to]);
+        }
+        copied = to;
+    }
+    out.push_str(&hide(&json[copied..]));
     out
 }
 
@@ -234,6 +269,38 @@ pub fn looks_like_a_key(v: &str) -> bool {
         let turns = p.as_bytes().windows(2).filter(|w| digit(&w[0]) != digit(&w[1])).count();
         p.len() >= 8 && digits >= 2 && digits < p.len() && (turns >= 3 || p.len() >= 16)
     })
+}
+
+/// The board's and the AIs' own ids, times and the names of versions: hidden everywhere as a "key", they would take the
+/// owner's page apart.
+static OWN_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{40}|(?:t|s|p|c|h|tu|toolu|srvtoolu|msg|req|run|call|resp|box)_.*|[0-9]{4}-?[0-9]{2}-?[0-9]{2}(?:[T_ -].*)?)$").unwrap()
+});
+/// An address that holds a key: a password or a DSN's key before the `@`.
+static KEY_IN_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^\s/:@]*:[^\s/@]+|[^\s/:@]{8,})@").unwrap());
+
+/// Whether a value somebody else gives as a key can be one. A saved key is hidden wherever it stands, so an ordinary
+/// word, a field name, an id or a date must never become one. It refuses too much rather than too little: the user's own
+/// Save takes anything.
+pub fn may_be_a_key(v: &str) -> bool {
+    let v = v.trim();
+    if v.len() < 12 || OWN_ID.is_match(v) {
+        return false;
+    }
+    // A service account's file on one line.
+    if v.starts_with('{') {
+        return v.contains("PRIVATE KEY") && serde_json::from_str::<serde::de::IgnoredAny>(v).is_ok();
+    }
+    if v.contains(char::is_whitespace) || v.starts_with(['/', '.', '~', '$', '#', '@']) {
+        return false;
+    }
+    if v.contains("://") {
+        return KEY_IN_URL.is_match(v) || HOOKS.is_match(v);
+    }
+    // Base64 cut into short pieces by its "/" and "+" (an AWS secret).
+    let has = |f: fn(&u8) -> bool| v.bytes().filter(|b| f(b)).count();
+    let base64 = v.len() >= 32 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) && has(u8::is_ascii_uppercase) >= 3 && has(u8::is_ascii_lowercase) >= 3 && has(u8::is_ascii_digit) >= 3;
+    base64 || SHAPES.is_match(v) || MORE_SHAPES.is_match(v) || looks_like_a_key(v)
 }
 
 /// Whether a name with a value behind it means a key: some names say so by themselves, "token" is also a word of design
@@ -484,6 +551,34 @@ mod tests {
         assert_eq!(mask_saved_json(&secrets, &text), r#"{"a":"has *** in it"}"#);
     }
 
+    #[test]
+    fn mask_saved_json_leaves_field_names() {
+        let s = vec!["keyCards".to_string(), "12345678".to_string()];
+        assert_eq!(mask_saved_json(&s, r#"{"keyCards" : {"a":"my keyCards","b":["keyCards","x\\"],"c":"\"keyCards\":"},"keyCardsOld":1}"#), r#"{"keyCards" : {"a":"my ***","b":["***","x\\"],"c":"\"***\":"},"keyCardsOld":1}"#);
+        // Not JSON (a prompt, a cut line): hidden everywhere.
+        assert_eq!(mask_saved_json(&s, r#"see "keyCards": keyCards"#), r#"see "***": ***"#);
+        assert_eq!(mask_saved_json(&s, r#"{"a":"12345678 ä"}"#), r#"{"a":"*** ä"}"#);
+        assert_eq!(mask_saved_json(&s, r#""keyCards""#), r#""***""#);
+    }
+
+    #[test]
+    fn a_colleagues_key_is_no_word_id_or_date() {
+        for v in [
+            "keyCards", "profiles", "assistant", "openQuestions", "in_progress_and_more", "correct-horse-battery-staple", "2026-12-25", "2026-12-25T20:03:09.601Z", "20261225T200309Z", "t_20261225_l7xe", "ck/t_20261225_pwzo-server-check",
+            "s_NiyEgtZHMqgp1x2y", "toolu_01AbCdEf2345GhJk", "ff0e3610-335e-4eb7-ab15-e179b4454438", "3b2fb1a50c1d2e3f405162738495a6b7c8d9e0f1", "claude-opus-4-5-20251101", "https://leo.example.dev/t/a1b2c3d4e5f6a7b8", "/api/attachments/0123456789abcdef0123456789abcdef.png",
+            "the key a1b2c3d4e5f6a7b8", "a1b2c3d4", "123456789012345678", "", "{\"a\":\"a1b2c3d4e5f6a7b8\"}", "postgres://localhost/shop1", "src/components/MenuSheet/Index2/Panel",
+        ] {
+            assert!(!may_be_a_key(v), "{v}");
+        }
+        for v in [
+            "sk-proj-abcdefghijklmnopqrst", "ghp_abcdefghijklmnopqrst0123", "0123456789abcdef0123456789abcdef", "a1b2c3d4-e5f6g7h8", "Tr0ub4dor&3xyz", concat!("AKIA", "IOSFODNN7EXAMPLE"), concat!("wJ4lrXUt/FEMI+K7MDE/", "bPxRfi/YEXA1PLE/EYxq"),
+            "postgres://app:hunter2x@db.example.com/shop", "https://0a1b2c3d4e5f@o1.ingest.example.io/42", "https://hooks.slack.com/services/T0/B0/abc", "123456789012-a1b2c3d4e5f6g7h8.apps.googleusercontent.com", concat!("AC0123456789abcdef", "0123456789abcdef"),
+            "{\"type\":\"service_account\",\"private_key\":\"-----BEGIN PRIVATE KEY-----\\nabc\"}",
+        ] {
+            assert!(may_be_a_key(v), "{v}");
+        }
+    }
+
     // Expected values from Bun: maskText(input, ["s3cr3t-value"]).
     #[test]
     fn mask_text_matches_bun() {
@@ -530,7 +625,7 @@ mod tests {
             ("ghp_abcdefghijklmnopqrstuvwxyz0123456789", "abcdef"),
             ("github_pat_11ABCDEFG0123456789_abcdefg", "ABCDEFG"),
             ("xoxb-123456789012-abcdef", "123456"),
-            ("AKIAABCDEFGHIJKLMNOP", "ABCDEF"),
+            (concat!("AKIA", "ABCDEFGHIJKLMNOP"), "ABCDEF"),
             ("AIzaSyA0123456789abcdefghijklmnopqrstuv", "SyA012"),
             ("ckb_abcdefghijklmnopqrstuvwxyz", "abcdef"),
             ("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl end", "eyJ"),

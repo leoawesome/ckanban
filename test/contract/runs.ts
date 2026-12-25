@@ -37,7 +37,7 @@ export interface Step {
   writes?: Record<string, string>;
   sh?: string[];
   /** Emitted as tool calls and their results (an error result when `error` is set); nothing is run. */
-  tools?: { name: string; input: Record<string, unknown>; result?: string; error?: string }[];
+  tools?: { id?: string; name: string; input: Record<string, unknown>; result?: string; error?: string }[];
   /** The reply as it is typed: each piece a stream event. */
   drafts?: string[];
   outputs?: Record<string, string>;
