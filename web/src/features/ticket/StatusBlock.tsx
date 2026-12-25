@@ -6,7 +6,7 @@
 // broken, waiting on you and next step from Claude's update_status. The chat lists what waits on the user in its
 // "N waiting on you" button (TaskSheet.tsx).
 import { useDeskName } from "./DeskName";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { api, NotStarted, type FeatureStatus, type Ticket } from "../../lib/api";
 import { familyState, featureRows, isFeature, STATE_WORDS, shownState, type FamilyState } from "../family/family";
 import { CHECK_INS, PlanActions, planDone, PlanFinished, planHeld, PlanState, PlanStuck } from "../family/PlanPanel";
@@ -26,41 +26,61 @@ const CHANGES_SHOWN = 30;
 
 const NONE: ReadonlySet<string> = new Set();
 
+/** An answer for one ticket (key: board and ticket). asked: which question it answers, counted up. */
+interface Answer { key: string; asked: number; status: FeatureStatus; repaired: ReadonlySet<string> }
+
+/** The last status of each feature, while this page is open: the chat and the Tasks tab share it, and a second open
+ *  starts finished. The newest ANSWERS features only. */
+const answers = new Map<string, Answer>();
+const ANSWERS = 50;
+let questions = 0;
+const watchers = new Set<() => void>();
+const watch = (f: () => void) => {
+  watchers.add(f);
+  return () => void watchers.delete(f);
+};
+function keepAnswer(a: Answer) {
+  // The answer to an older question can come after a newer one's.
+  if ((answers.get(a.key)?.asked ?? 0) > a.asked) return;
+  answers.delete(a.key);
+  answers.set(a.key, a);
+  if (answers.size > ANSWERS) answers.delete(answers.keys().next().value!);
+  watchers.forEach((f) => f());
+}
+
 /**
  * The feature status when ticket is a feature's top ticket (its main chat), reloaded as the family changes. repaired:
  * tests that found a problem the board no longer lists as broken. Only those that already had it when this answer was
- * asked for: one found since isn't in it yet.
+ * asked for: one found since isn't in it yet. status is the newest one any part of this page got for the ticket (null:
+ * none yet); loaded says that this caller's own question was answered, or failed.
  */
 export function useFeatureStatus(slug: string, ticket: Ticket, tickets: Ticket[]): { status: FeatureStatus | null; repaired: ReadonlySet<string>; reload: () => void; loaded: boolean } {
   // Its own feature: a sub-feature has its own status (its parent's shows it as one line).
   const rows = useMemo(() => featureRows(tickets, ticket.id), [tickets, ticket.id]);
   const main = rows[0]?.ticket.id === ticket.id && isFeature(tickets, ticket);
   const key = rows.map((r) => `${r.ticket.id}:${r.ticket.status}:${r.ticket.outcome}:${r.ticket.verdict ?? ""}:${(r.ticket.prs ?? []).map((p) => p.state).join(",")}:${r.ticket.running ? 1 : 0}`).join("|");
-  const [status, setStatus] = useState<FeatureStatus | null>(null);
-  const [repaired, setRepaired] = useState(NONE);
+  const at = `${slug}/${ticket.id}`;
+  const answer = useSyncExternalStore(watch, () => answers.get(at));
   // The ticket whose status answered (or failed) at least once: its notes join the chat's first paint.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
-    if (!main) {
-      setStatus(null);
-      return;
-    }
+    if (!main) return;
     let live = true;
-    const id = ticket.id;
+    const id = ticket.id, asked = ++questions;
     const problems = rows.filter((r) => familyState(r.ticket) === "problem").map((r) => r.ticket.id);
     api.featureStatus(slug, id).then((s) => {
       if (!live) return;
-      setStatus(s);
       const broken = new Set(s.facts.broken.map((b) => b.id));
-      setRepaired(new Set(problems.filter((p) => !broken.has(p))));
+      keepAnswer({ key: at, asked, status: s, repaired: new Set(problems.filter((p) => !broken.has(p))) });
       setLoadedFor(id);
     }, () => live && setLoadedFor(id));
     return () => {
       live = false;
     };
   }, [slug, ticket.id, main, ticket.statusAt, key, n]);
-  return { status: main ? status : null, repaired: main ? repaired : NONE, reload: () => setN((x) => x + 1), loaded: !main || loadedFor === ticket.id };
+  const known = main ? answer : undefined;
+  return { status: known?.status ?? null, repaired: known?.repaired ?? NONE, reload: () => setN((x) => x + 1), loaded: !main || loadedFor === ticket.id };
 }
 
 const Pill = ({ tone, children }: { tone: "ok" | "run" | "bad" | "you"; children: React.ReactNode }) => <span className={`ws-pill ${tone}`}>{children}</span>;

@@ -15,11 +15,14 @@ import { closeOutput, type FormPreview, openOutput as openOutputState } from "./
 /** What a ticket's tab strip showed: which of its late tabs, and the numbers on them. */
 interface TabStrip { changes: number; huddle: boolean; meeting: Huddle | null; outputs: number; usage: boolean; usagePct: string | null; runs: number }
 
+/** What stays of a strip: its number of changes only once a real list came (null: none yet). */
+type SeenStrip = Omit<TabStrip, "changes"> & { changes: number | null };
+
 /** The strip each ticket showed last, while this page is open, so a second open draws its tabs in place at once
  *  instead of moving them as the answers come. The newest STRIPS tickets only. */
-const strips = new Map<string, TabStrip>();
+const strips = new Map<string, SeenStrip>();
 const STRIPS = 200;
-function keepStrip(key: string, s: TabStrip) {
+function keepStrip(key: string, s: SeenStrip) {
   strips.delete(key);
   strips.set(key, s);
   if (strips.size > STRIPS) strips.delete(strips.keys().next().value!);
@@ -63,18 +66,24 @@ export function useDrawerTabs({
   const latest = huddleState.latest;
   const plan = usagePlanOf(ai);
   const pct = usage && plan ? ticketPlan(usage, "fiveHour", plan) : null;
+  const seen = last?.changes ?? null;
+  const ranSince = ticket.runCount > (last?.runs ?? 0);
+  const saved = ticket.changeSize?.files ?? null;
   const strip: TabStrip = {
-    changes: diffState.diff?.files.length ?? (ticket.worktree || ticket.baseSha ? last?.changes ?? 0 : 0),
+    // Before the answer: as last seen, or the count the board saved after the run (that one first when it ran since), so
+    // the tab doesn't slip in under a finger. Not once the list failed to load: that would leave an empty tab.
+    changes: diffState.diff?.files.length
+      ?? (ticket.worktree || ticket.baseSha ? (diffState.error ? seen : ranSince ? saved ?? seen : seen ?? saved) ?? 0 : 0),
     huddle: huddleState.list.length > 0 || (!huddleAnswered && !!last?.huddle),
     meeting: latest?.hostTicket === ticket.id ? latest : huddleAnswered ? null : last?.meeting ?? null,
     outputs: outputCount,
     // Before the answer: as last seen, or there when the ticket has had a run since (nearly every run has usage), so the
     // tab doesn't slip in under a finger later.
-    usage: usage ? hasUsage : !!last?.usage || ticket.runCount > (last?.runs ?? 0),
+    usage: usage ? hasUsage : !!last?.usage || ranSince,
     usagePct: usage ? (hasUsage && pct !== null ? planPct(pct) : null) : last?.usagePct ?? null,
     runs: ticket.runCount,
   };
-  useEffect(() => keepStrip(stripKey, strip));
+  useEffect(() => keepStrip(stripKey, { ...strip, changes: diffState.diff?.files.length ?? seen }));
   const tabs = drawerTabs({
     family: tasksTab,
     changes: !!(ticket.worktree || inFolder) && (strip.changes > 0 || tabPick === "changes"),

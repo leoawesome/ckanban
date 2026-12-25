@@ -24,6 +24,9 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
   // and finished tickets fetched by id or search: a reload asks for them again so they stay.
   const donePaged = useRef(new Set<string>());
   const extraIds = useRef(new Set<string>());
+  // Tickets whose family is here whole when they are its top: the unfinished ones of the last reload, and families
+  // fetched by id (donePaging.ts familyMissing).
+  const whole = useRef(new Set<string>());
   const [doneLoading, setDoneLoading] = useState(false);
   const doneLoadingRef = useRef(false);
   const doneUnseenRef = useRef(0);
@@ -45,6 +48,7 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
         next = r.tickets;
         donePaged.current = r.paged;
         // Asked extras the answer lacks were deleted: stop asking for them.
+        whole.current = new Set(page.tickets.filter((t) => t.status !== "done").map((t) => t.id));
         const got = new Set(page.tickets.map((t) => t.id));
         for (const id of reload.ids) if (!got.has(id)) extraIds.current.delete(id);
       } else next = mergeTickets(cur, page.tickets);
@@ -90,9 +94,13 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
       setDoneLoading(false);
     });
   }, [takeTickets, loadTickets]);
-  /** Finished tickets fetched outside Done's pages (search finds, a ticket opened by link): kept on reloads. */
-  const takeExtra = useCallback((board: string, page: TicketPage) => {
+  /**
+   * Finished tickets fetched outside Done's pages (search finds, a ticket opened by link): kept on reloads.
+   * families: the page holds whole families (fetched by id).
+   */
+  const takeExtra = useCallback((board: string, page: TicketPage, families = false) => {
     if (!takeTickets(board, page)) return;
+    if (families) for (const t of page.tickets) whole.current.add(t.id);
     for (const t of page.tickets) if (t.status === "done") extraIds.current.add(t.id);
   }, [takeTickets]);
   // A finished ticket that isn't loaded changed or went: only the counts are asked again (a search for nothing carries them).
@@ -135,5 +143,5 @@ export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
       loadSchedules(board);
     }, 300);
   }, [loadSchedules]);
-  return { jobs, schedules, jobTick, scheduleTick, doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets, recountSoon, refreshSchedulesSoon, setDoneUnseen, setTagsUnseen, tagsUnseen, takeExtra, ticketsRef };
+  return { jobs, schedules, jobTick, scheduleTick, doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets, recountSoon, refreshSchedulesSoon, setDoneUnseen, setTagsUnseen, tagsUnseen, takeExtra, ticketsRef, whole };
 }

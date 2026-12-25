@@ -69,7 +69,7 @@ import type { RestartState, VersionInfo } from "../lib/api/types/disk";
 import { ClaudeSignInStrip } from "../features/claudeSignin/ClaudeSignInStrip";
 import { useUsage } from "../hooks/useUsage";
 import { Board, useCollapsedColumns } from "../features/board/Board";
-import { doneNotDrawn, joinsBoard } from "../features/board/donePaging";
+import { doneNotDrawn, familyHere, familyMissing, joinsBoard } from "../features/board/donePaging";
 import { pruneCardMemory } from "../features/board/Card";
 import { boardColumnOf, columnNeighbours, columnOrder, nextInColumn, STATUS_MENU, type Place } from "../features/board/columns";
 import { isOwnAction } from "../features/helper/sounds";
@@ -550,7 +550,7 @@ export function App() {
   slugRef.current = slug;
   const {
     doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, jobs, schedules, jobTick, scheduleTick, loadJobs, loadMoreDone, loadSchedules, loadTickets,
-    recountSoon, refreshSchedulesSoon, setDoneUnseen, setTagsUnseen, tagsUnseen, takeExtra, ticketsRef,
+    recountSoon, refreshSchedulesSoon, setDoneUnseen, setTagsUnseen, tagsUnseen, takeExtra, ticketsRef, whole,
   } = useBoardData({
     setLoadedSlug, setTickets, slugRef, tickets,
   });
@@ -1685,7 +1685,7 @@ export function App() {
         </div>
       )}
 
-      {slug && ticketsLoaded && openId && (!open || open.status === "done") && (
+      {slug && ticketsLoaded && openId && (!open || open.status === "done" || familyMissing(tickets, openId, whole.current)) && (
         <TicketLookup key={hashFor(slug, openId)} board={slug} id={openId} held={!!open}
           takeExtra={takeExtra} close={closeTicket} toInbox={() => withoutTicket(() => askInbox((n) => n + 1))} />
       )}
@@ -1948,7 +1948,7 @@ export function App() {
         );
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
-      {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
+      {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} familyHere={familyHere(tickets, open.id, whole.current)} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
         backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         onWrite={writeIn === open.id ? () => setWriteIn(null) : undefined}
@@ -2028,8 +2028,9 @@ export function App() {
 /** What a screen reader hears when a search settles; the tiles show it as their counts. */
 const matchLine = (n: number) => `${n} ${n === 1 ? "ticket matches" : "tickets match"}`;
 
-// A linked Done ticket and its family may be outside the loaded pages. Keep one
-// request per opening, including when its own result turns an absent card into Done.
+// A linked Done ticket and its family may be outside the loaded pages, and so may the finished
+// brothers of an open task left over in a finished feature (familyMissing). Keep one request
+// per opening, including when its own result turns an absent card into Done.
 function TicketLookup({ board, id, held, takeExtra, close, toInbox }: {
   board: string;
   id: string;
@@ -2045,7 +2046,7 @@ function TicketLookup({ board, id, held, takeExtra, close, toInbox }: {
     api.ticketsByIds(board, [id]).then(page => {
       if (!current) return;
       if (!page.tickets.some(ticket => ticket.id === id)) return setResult("missing");
-      takeExtra(board, page);
+      takeExtra(board, page, true);
       setResult("found");
     }).catch(() => { if (current) setResult("error"); });
     return () => { current = false; };

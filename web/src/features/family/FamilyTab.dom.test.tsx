@@ -293,7 +293,9 @@ test("the feature's tab: count and Pause first, then Broken and Next, then the t
     expect(text(".plan-actions button")).toEqual(["Start plan"]);
     // No status to show: the state and Pause stay.
     api.featureStatus = async () => { throw new Error("offline"); };
-    await show({ ...main, statusAt: "x" } as Ticket);
+    const lost = { ...main, id: "lost", statusAt: "x" } as Ticket;
+    await act(async () => root.render(<FamilyTab key="lost" slug="b" profile={{ slug: "b" } as Profile} ticket={lost} tickets={[lost]}
+      planTasks={[task]} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />));
     expect(text(".plan-head")).toEqual(["Plan · Running · 0 of 1 done"]);
     expect(text(".plan-actions button")).toEqual(["Pause"]);
   } finally {
@@ -442,5 +444,117 @@ test("a waiting task says after what, with the full names in its title", async (
     expect(tab.title("alone")).toBe("alone");
   } finally {
     tab.end();
+  }
+});
+
+/** A main ticket with a running plan and `n` tasks; its status answers when the test says so. */
+function heldTab(id: string) {
+  const panel = document.body.appendChild(document.createElement("div"));
+  let root = createRoot(panel);
+  const original = api.featureStatus;
+  const asked: { yes: (next: string) => void; no: () => void }[] = [];
+  api.featureStatus = (() => new Promise((yes, no) => asked.push({
+    yes: (next) => yes({ saved: { next }, facts: { groups: [], loose: { total: 2, counts: { working: 2 } }, rounds: [], broken: [], paused: [], needsYou: [], prs: [] } } as never),
+    no: () => no(new Error("offline")),
+  }))) as never;
+  api.familyView = async () => [];
+  const main = { id, title: "Shop", main: true, status: "in_progress", plan: { state: "running" } } as unknown as Ticket;
+  const task = (t: string) => ({ id: `${id}-${t}`, title: t, tool: true, partOf: id, parentId: id, status: "in_progress", running: true }) as unknown as Ticket;
+  return {
+    asked,
+    show: (n = 2) => act(async () => {
+      const tasks = ["Cart", "Pay", "Mail"].slice(0, n).map(task);
+      root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={main} tickets={[main, ...tasks]} planTasks={tasks} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />);
+    }),
+    close: () => { act(() => root.unmount()); root = createRoot(panel); },
+    say: (what: () => void) => act(async () => { what(); await Promise.resolve(); }),
+    wait: (ms: number) => act(async () => { await Bun.sleep(ms); }),
+    /** What is drawn: the status's Next, the older plan panel, the tasks, the waiting line. */
+    drawn: () => [panel.querySelector(".tstat-v")?.textContent, panel.querySelector(".plan-head") && "old panel", panel.querySelectorAll(".ft-title").length, panel.querySelector("[role=status]")?.textContent?.trim()].filter((x) => x),
+    end: () => { act(() => root.unmount()); panel.remove(); api.featureStatus = original; },
+  };
+}
+
+test("until the feature's status is in the whole Tasks tab waits, so the list never drops; a later open starts finished", async () => {
+  const tab = heldTab("held");
+  try {
+    await tab.show();
+    expect(tab.drawn()).toEqual([]);
+    await tab.wait(330);
+    expect(tab.drawn()).toEqual(["Loading tasks…"]);
+    await tab.say(() => tab.asked[0].yes("Build the email"));
+    expect(tab.drawn()).toEqual(["Build the email", 2]);
+    tab.close();
+    await tab.show();
+    expect(tab.drawn()).toEqual(["Build the email", 2]);
+    await tab.say(() => tab.asked[1].yes("Try it on a phone"));
+    expect(tab.drawn()).toEqual(["Try it on a phone", 2]);
+    // A later answer that fails keeps what was there.
+    tab.close();
+    await tab.show();
+    await tab.say(() => tab.asked[2].no());
+    expect(tab.drawn()).toEqual(["Try it on a phone", 2]);
+  } finally {
+    tab.end();
+  }
+});
+
+test("the chat and the Tasks tab share one status: the first answer draws both, and an older one never replaces a newer", async () => {
+  const tab = heldTab("shared");
+  const other = heldTab("shared");
+  try {
+    await tab.show();
+    await other.show();
+    expect(other.asked).toHaveLength(2);
+    await tab.say(() => other.asked[1].yes("Build the email"));
+    expect([tab.drawn(), other.drawn()]).toEqual([["Build the email", 2], ["Build the email", 2]]);
+    await tab.say(() => other.asked[0].yes("Old"));
+    expect([tab.drawn(), other.drawn()]).toEqual([["Build the email", 2], ["Build the email", 2]]);
+  } finally {
+    other.end();
+    tab.end();
+  }
+});
+
+test("a status that can't be loaded gives the older plan panel with the list", async () => {
+  const tab = heldTab("fails");
+  try {
+    await tab.show();
+    expect(tab.drawn()).toEqual([]);
+    await tab.say(() => tab.asked[0].no());
+    expect(tab.drawn()).toEqual(["old panel", 2]);
+  } finally {
+    tab.end();
+  }
+});
+
+test("a list already on screen stays when the ticket becomes a feature and its first status is on its way", async () => {
+  const tab = heldTab("grows");
+  try {
+    await tab.show(1);
+    expect(tab.drawn()).toEqual(["old panel", 1]);
+    await tab.show(3);
+    expect(tab.asked).toHaveLength(1);
+    expect(tab.drawn()).toEqual(["old panel", 3]);
+    await tab.say(() => tab.asked[0].yes("Build the email"));
+    expect(tab.drawn()).toEqual(["Build the email", 3]);
+  } finally {
+    tab.end();
+  }
+});
+
+test("a status that doesn't answer for 10 seconds gives the list and the older plan panel", async () => {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((f: () => void, ms?: number) => real(f, ms === 10_000 ? 500 : ms)) as never;
+  const tab = heldTab("never");
+  try {
+    await tab.show();
+    await tab.wait(350);
+    expect(tab.drawn()).toEqual(["Loading tasks…"]);
+    await tab.wait(300);
+    expect(tab.drawn()).toEqual(["old panel", 2]);
+  } finally {
+    tab.end();
+    globalThis.setTimeout = real;
   }
 });

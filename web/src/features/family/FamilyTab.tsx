@@ -51,6 +51,11 @@ const holds = (r: FamilyRow<Ticket>, kids: Map<string, unknown[]>) => !subRow(r)
 /** Finished rows drawn when the Done fold opens, and added by each "Show more". */
 const DONE_PAGE = 50;
 
+/** A wait shorter than this shows nothing. */
+const QUIET_MS = 300;
+/** A status that takes longer counts as not coming: the list shows with the plan's own panel. */
+const STATUS_WAIT_MS = 10_000;
+
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** A task's progress line from its run plan (the family view's copy, else the ticket's), as on its card. Tapping it
@@ -73,6 +78,16 @@ function RowPlan({ t, v, open, onToggle }: { t: Ticket; v: FamilyViewRow | undef
   );
 }
 
+/** Until the feature's status is in: nothing for a moment, then a quiet spinner (MASTER.md, "Empty and loading states"). */
+function TasksWait() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), QUIET_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return <div className="empty" role="status">{slow && <><span className="spinner" aria-hidden /> Loading tasks…</>}</div>;
+}
+
 export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTicket, onError, onMarkDone, onAddMore }: {
   slug: string;
   /** The board: its model, Main ticket model and effort fill in what a ticket leaves unset. */
@@ -93,6 +108,19 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   const top = rows[0]?.ticket;
   const rate = usePlanRate();
   const feature = useFeatureStatus(slug, ticket, tickets);
+  // The first answer decides what stands above the list, so the whole tab waits for it; drawn once, the list stays.
+  const here = `${slug}/${ticket.id}`;
+  const [lateFor, setLateFor] = useState<string | null>(null);
+  const drawnFor = useRef<string | null>(null);
+  const waiting = !feature.status && !feature.loaded && lateFor !== here && drawnFor.current !== here;
+  useEffect(() => {
+    if (!waiting) {
+      drawnFor.current = here;
+      return;
+    }
+    const t = setTimeout(() => setLateFor(here), STATUS_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [waiting, here]);
   // Reload the server's view (costs, summaries) when any ticket of the family changes.
   const key = rows.map((r) => `${r.ticket.id}:${r.ticket.updatedAt}`).join("|");
   const [view, setView] = useState<Map<string, FamilyViewRow>>(new Map());
@@ -166,6 +194,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   // "Make it its own work" asks first: it can't be undone from here.
   const [ownWork, setOwnWork] = useState<Ticket | null>(null);
   if (!top) return null;
+  if (waiting) return <section ref={section} className="family-tab" aria-busy><TasksWait /></section>;
   const act = (id: string, p: Promise<unknown>, done?: string) => {
     setActing(id);
     p.then(() => done && toast(done), (e) => onError((e as Error).message)).finally(() => setActing(null));

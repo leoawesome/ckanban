@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Question } from "../../lib/api";
 import { autoGrow } from "../../lib/autoGrow";
 import { browserStore, forget, loadSaved } from "../../lib/drafts";
-import { type Answer, answersMessage, answerText, fresh, parseAnswers, type Progress, startProgress } from "./questionForms";
+import { type Answer, answersMessage, answerText, carriedProgress, fresh, parseAnswers, type Progress, startProgress } from "./questionForms";
 import { CheckIcon } from "../../components/icons";
+import { keyboardTaken } from "./formKeyboard";
 import { mockupOptions, pickAnswer, pickButton, typeAnswer } from "./formPreview";
 import { MockupViewer } from "./MockupViewer";
 import { usePersistentState } from "../../hooks/usePersistentState";
@@ -53,7 +54,7 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
  * Keys: 1-9 pick an option, ↑/↓ move between the answers without picking, Enter goes next, Backspace/← goes back when
  * not typing.
  */
-export function QuestionsForm({ questions, answered, answer, replaced, closed, why, replied, disabled: off, onSubmit, onClose, storageKey, onPreview, loadMockup }: {
+export function QuestionsForm({ questions, answered, answer, replaced, closed, why, replied, disabled: off, onSubmit, onClose, storageKey, earlier, onPreview, loadMockup }: {
   questions: Question[];
   answered: boolean;
   /** The message that answered it (its "My answers:" list pairs each question with its answer), when known. */
@@ -77,13 +78,18 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
   loadMockup?: (mockup: string) => Promise<string>;
   /** Where to keep unsent progress so it survives leaving the ticket; omit to not save. */
   storageKey?: string;
+  /** The form before this one, which the user answered with a typed message: his own picks there are filled in here. */
+  earlier?: { key: string; questions: Question[] };
 }) {
   const { who, Who } = useDeskName();
   const key = answered || replaced || closed || replied ? null : storageKey ?? null;
   // Progress saved for this form, or for the earlier form it asks again (same key), carried over question by question.
   const [progress, setProgress] = usePersistentState<Progress>(
     key,
-    () => startProgress(questions, key ? loadSaved<Progress>(browserStore(), key) : null),
+    () => {
+      const saved = key ? loadSaved<Progress>(browserStore(), key) : null;
+      return key && !saved && earlier ? carriedProgress(questions, earlier.questions, loadSaved<Progress>(browserStore(), earlier.key)) : startProgress(questions, saved);
+    },
     (p) => JSON.stringify(p) === JSON.stringify(fresh(questions)),
     (p) => startProgress(questions, p) === p,
   );
@@ -103,8 +109,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
   useEffect(() => {
     if (key) progressKey.current = key;
     // Picks and words not sent yet stay when the AI took the form back: the folded form shows them.
-    if ((answered || (closed && !why) || replied) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
-  }, [answered, closed, why, replied, storageKey, key]);
+    // After a typed message they wait for the form that asks again (carriedProgress).
+    if ((answered || (closed && !why)) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
+  }, [answered, closed, why, storageKey, key]);
+  // Taken over, and saved under this form's own key by now: a form put back to how it came doesn't fetch them again.
+  const taken = key ? earlier?.key : undefined;
+  useEffect(() => { if (taken) forget(browserStore(), taken); }, [taken]);
   const root = useRef<HTMLDivElement>(null);
   const total = questions.length;
   // Phone, two or more questions: one question per step with a progress bar, then "Check your answers".
@@ -115,7 +125,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
 
   const shownStep = useRef(step);
   useEffect(() => {
-    if (!answered && !replaced && !closed && !replied) root.current?.focus({ preventScroll: true });
+    // It takes the keyboard on every move of its own; when it arrives, only if nobody is using it.
+    const open = !answered && !replaced && !closed && !replied;
+    if (open && root.current && (shownStep.current !== step || !keyboardTaken(root.current))) root.current.focus({ preventScroll: true });
     // A step on the phone can be shorter than the one before: bring the card's top back into view if it went above.
     const el = root.current;
     const log = el?.closest(".chat-log");
@@ -239,6 +251,8 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
       e.preventDefault();
       return;
     }
+    // ⌘⇧Enter / Ctrl+Shift+Enter is the ticket's own shortcut (TicketDrawer): it doesn't answer the form too.
+    if (e.key === "Enter" && e.shiftKey && (e.metaKey || e.ctrlKey)) return;
     if (disabled) return;
     if (!summary && /^[1-9]$/.test(e.key)) {
       const opt = q.options[Number(e.key) - 1];

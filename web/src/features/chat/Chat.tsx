@@ -831,7 +831,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   const {
     answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate,
-    familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
+    earlierForm, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
     restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo,
   } = useChatForms({
     entries, onError, onOpenTicket, onPendingProposal, pending, running, slug, ticket, tickets,
@@ -1051,7 +1051,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   disabled={running} onSubmit={(text) => send(text, { draft: false, form: true })}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
                   loadMockup={loadMockup}
-                  storageKey={pendingReply ? undefined : formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
+                  storageKey={pendingReply ? undefined : formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} earlier={earlierForm(b.index)} />
               )}
               {e.proposal && (
                 <ProposalCard proposal={e.proposal} state={stateOf(e.uuid, e.proposal)}

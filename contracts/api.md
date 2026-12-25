@@ -2182,7 +2182,9 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
 - `scope=list`: query `status?` (one of `STATUSES`), `tool=1`, `q`, `tags` (comma list), `limit`, `after`; 200
   `listScope()` page with `tickets: TicketView[]`. Without `status` only open tickets; tool tickets (tasks without a
   card) only with `tool=1`.
-- `scope=board`: query `done` (how many Done), `ids` (comma list), `after`.
+- `scope=board`: query `done` (how many Done), `ids` (comma list), `after`. Every unfinished ticket with everything
+  above and under it, the whole families of `ids`, and the first `done` Done cards. The finished brothers of an open task
+  in a finished feature stay out: ask for them with `scope=ids`.
 - `scope=done`: query `offset`, `limit` (default `DONE_PAGE`), `after`.
 - `scope=search`: query `q`, `tags`; searches Done tickets only, in the title, description and id. The ticket whose id is exactly `q` always comes along, also past the newest 100 matches.
   Without `q`: the Done cards with any of the `tags`, in the column's order, 100 at a time after the first `skip`, with

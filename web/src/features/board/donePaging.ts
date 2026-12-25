@@ -1,7 +1,7 @@
 // The board loads its finished tickets in pieces (server: ticketScope.ts): Done's pages, search finds and tickets
 // opened directly. These keep the board's one list of tickets and the Done count right as the pieces arrive.
 import { boardColumnOf, groupByColumn, type Status } from "./columns";
-import { onBoard } from "../family/family";
+import { byIdOf, onBoard, parentLink, type FamilyTicket } from "../family/family";
 
 type Countable = { id: string; status: string; tool?: boolean; showOnBoard?: boolean | null };
 
@@ -34,6 +34,33 @@ export const unseenDone = (doneTotal: number, tickets: Countable[]): number => M
  * out (it is one of Done's not-yet-loaded cards, and loads with its page).
  */
 export const joinsBoard = (t: { status: string }): boolean => t.status !== "done";
+
+/**
+ * Whether tickets of id's family may be missing from this list, so opening it asks for them. The board's first load
+ * sends a finished feature's leftover open tasks and what is above them, without their finished brothers (server:
+ * scope.rs open_work). Unfinished features come whole: `whole` holds the ids known to be, so one that left Done since
+ * (or whose top isn't held) counts as missing some.
+ */
+export function familyMissing<T extends FamilyTicket>(tickets: T[], id: string, whole: ReadonlySet<string>): boolean {
+  const top = topOf(tickets, id);
+  return !!top && (top.status === "done" || !whole.has(top.id));
+}
+
+/** Whether id's family is known to be here whole: until then a task that isn't held may still be on its way. */
+export const familyHere = <T extends FamilyTicket>(tickets: T[], id: string, whole: ReadonlySet<string>): boolean =>
+  whole.has(topOf(tickets, id)?.id ?? "");
+
+/** The top ticket of id's family, as far as this list holds the way up. */
+function topOf<T extends FamilyTicket>(tickets: T[], id: string): T | undefined {
+  const byId = byIdOf(tickets);
+  const seen = new Set<string>();
+  let top: T | undefined;
+  for (let t = byId.get(id); t && !seen.has(t.id); t = byId.get(parentLink(t)?.id ?? "")) {
+    seen.add(t.id);
+    top = t;
+  }
+  return top;
+}
 
 /** Done cards per page (the server sends this many: ticketScope.ts DONE_PAGE). */
 export const DONE_PAGE = 20;
@@ -84,7 +111,7 @@ export function doneCursor<T extends Paged>(held: T[], paged: Set<string>): { af
 /**
  * Held Done cards the column doesn't draw yet, while Done has cards left to load: the ones below the last card that came
  * by page. The first load also holds finished tickets of families with open work (a run step in Review brings its main
- * ticket and every finished run), and tickets opened by link: they sit anywhere in Done, so drawn among a partial column
+ * ticket), and tickets opened by link: they sit anywhere in Done, so drawn among a partial column
  * they would show above cards that haven't loaded yet. Hidden until their page arrives, the column draws exactly its top
  * in its final order and each page only adds below. A card that shows in another column (a Done main ticket with a
  * running step shows In progress) stays drawn. paged: ids of the cards Done's pages brought (none yet: nothing drawn).

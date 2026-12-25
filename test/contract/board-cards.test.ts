@@ -111,6 +111,24 @@ describe("seen, follow-ups and own-work", () => {
   });
 });
 
+describe("the board's first load", () => {
+  test("a finished feature sends its open task and the way up to it; by id its whole family", async () => {
+    const main = await newTicket("Finished feature", { main: true });
+    const tasks = [];
+    for (const n of [1, 2, 3, 4]) tasks.push(await newTicket(`Part ${n}`, { partOf: main.id }));
+    for (const t of [...tasks.slice(1), main]) expect((await d.api("PATCH", `${P}/tickets/${t.id}`, { status: "done" })).status).toBe(200);
+    const family = [main, ...tasks].map((t) => t.id).sort();
+    const got = async (query: string) => (await d.api("GET", `${P}/tickets?${query}`)).data.tickets.map((t: any) => t.id).filter((id: string) => family.includes(id)).sort();
+    expect(await got("scope=board")).toEqual([main.id, tasks[0].id].sort());
+    expect(await got(`scope=board&ids=${tasks[2].id}`)).toEqual(family);
+    expect(await got(`scope=ids&ids=${tasks[0].id}`)).toEqual(family);
+    // Back at work: whole again.
+    expect((await d.api("PATCH", `${P}/tickets/${main.id}`, { status: "review" })).status).toBe(200);
+    expect(await got("scope=board")).toEqual(family);
+    for (const t of [tasks[0], main]) await d.api("PATCH", `${P}/tickets/${t.id}`, { status: "done" });
+  });
+});
+
 describe("Done paging on a board with many Done tickets", () => {
   const ids: string[] = [];
 

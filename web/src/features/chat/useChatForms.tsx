@@ -5,6 +5,7 @@ import { followUpFor, followUpPlace, followUpState } from "../ticket/followUp";
 import { parentLink } from "../family/family";
 import { type FollowUp } from "../family/ProposalCard";
 import { askClosed, closedHere } from "../family/family";
+import { formKey } from "../../lib/drafts";
 import { type Pending } from "../../lib/pendingBubbles";
 import { type FormState, formStates, isAnswersMessage } from "../ticket/questionForms";
 import { canStartFromProposal } from "../../app/keynav";
@@ -66,6 +67,11 @@ export function useChatForms({
   const replacedBy = (index: number) => { const f = formState(index); return f.state === "replaced" ? f : undefined; };
   /** Where an open form saves its progress: shared with the earlier forms it asks again. */
   const openKey = (index: number) => { const f = formState(index); return f.state === "open" ? f.key : undefined; };
+  /** The form he answered with a typed message, when an open form asks again after it: where its picks are, and its questions. */
+  const earlierForm = (index: number) => {
+    const f = formState(index);
+    return f.state === "open" && f.from ? { key: formKey(slug, ticket.id, f.from.key), questions: entries[f.from.at].questions! } : undefined;
+  };
   /** The ticket says what the card says (the title aside: appliedText). */
   const isAppliedText = (p: Proposal) =>
     (!p.description || p.description.trim() === ticket.body.trim()) &&
@@ -212,5 +218,5 @@ export function useChatForms({
     } : null);
   }, [pendingProposal?.uuid, offersStart, startKeeps]);
   useEffect(() => () => onPendingProposal?.(null), []);
-  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
+  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, earlierForm, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
 }

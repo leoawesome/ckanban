@@ -174,17 +174,18 @@ test.each([1280, 390])("Open plan on the board and in the Inbox opens the Tasks 
   expect(get(".panel-tasks")).toBeNull();
 });
 
-test("Open plan: the reason keeps the ring and the keyboard when the feature's status comes later and draws it anew", async () => {
+test("Open plan: a status that takes long still ends at the reason, with the ring and the keyboard", async () => {
   let come = (_: object) => {};
   await board({ ...plan, ticket: { ...plan.ticket, statusAt: at }, status: new Promise((yes) => { come = yes; }) });
   button(".sortable-card", "Open plan")!.click();
-  const first = await wait(() => get(".panel-tasks .plan-reason.attn-flash"), 10_000);
+  await wait(() => get(".panel-tasks .family-tab"), 10_000);
+  // Longer than the 3 seconds the jump looks for its place on a tab that is drawn.
+  await settled(3_300);
+  expect(!!get(".plan-reason")).toBe(false);
   come({ saved: null, facts: { needsYou: [], broken: [], groups: [], loose: { counts: {}, total: 1 }, rounds: [], prs: [], subFeatures: [] } });
-  await wait(() => !first.isConnected, 3_000);
-  await settled(100);
-  expect(!!get(".panel-tasks .plan-reason.attn-flash")).toBe(true);
+  await wait(() => get(".panel-tasks .plan-reason.attn-flash"), 3_000);
   expect(document.activeElement === get(".plan-reason")).toBe(true);
-});
+}, 20_000);
 
 const task = { id: "t_task", title: "Cart", status: "review", outcome: "failed", error: "Exit 1", tool: true, partOf: "t_box", parentId: "t_box", tags: [], needs: [], createdAt: at, updatedAt: at, body: "", sessionId: "s2", session: {} };
 const press = async (words: string) => {

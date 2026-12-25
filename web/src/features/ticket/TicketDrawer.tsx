@@ -98,11 +98,13 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onLeaveTracking, onWidth, onDirty, top, onWrite }: {
+export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onLeaveTracking, onWidth, onDirty, top, onWrite }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
   tickets: Ticket[];
+  /** Its whole family is in `tickets`; false: some may still be loading. */
+  familyHere?: boolean;
   onOpenTicket: (id: string) => void;
   onClose: () => void;
   backLabel?: string;
@@ -597,7 +599,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       if (e.key !== "Enter" || !e.shiftKey || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
       if (document.querySelector(".overlay")) return;
       e.preventDefault();
-      nextStepRef.current();
+      // Held down it stays one step: Mark done opens the next ticket, which the same press must not finish too.
+      if (!e.repeat) nextStepRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -913,7 +916,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <span className="field-key" title="A running plan starts this ticket once these are done">Waits for</span>
                 <span className="dep-list">
                   {deps.map((d) => typeof d === "string"
-                    ? <span key={d} className="muted small">{d} (missing)</span>
+                    ? <span key={d} className="muted small">{familyHere ? `${d} (missing)` : "Not loaded yet"}</span>
                     : <button key={d.id} className="link-btn ticket-link" onClick={() => onOpenTicket(d.id)}>{d.title}</button>)}
                 </span>
               </div>

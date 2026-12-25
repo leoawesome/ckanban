@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { groupByColumn } from "./columns";
 import { onBoard, parentLink, type FamilyTicket } from "../family/family";
-import { doneCursor, doneDrifted, doneIdsHash, doneNotDrawn, heldDoneColumn, heldDoneHead, mergeTickets, reloadAsk, takeReload, unseenDone } from "./donePaging";
+import { doneCursor, doneDrifted, doneIdsHash, doneNotDrawn, familyMissing, heldDoneColumn, heldDoneHead, mergeTickets, reloadAsk, takeReload, unseenDone } from "./donePaging";
 
 // The server is the Rust binary now. This is a copy of the Bun server's Done scopes (src/board/ticket-scope.ts:
 // the first load, the Done column and its pages) as the model the page is paged against.
@@ -325,4 +325,14 @@ test("Done draws exactly the top of its column, and each page only adds below, w
 test("a Done main ticket with a running step below the cursor still shows (in In progress)", () => {
   const held = [{ id: "a", status: "done", order: 1 }, { id: "b", status: "done", order: 2, main: true, stepsRunning: 1 }, { id: "c", status: "done", order: 3 }] as any[];
   expect([...doneNotDrawn(held, new Set(["a"]))]).toEqual(["c"]);
+});
+
+test("familyMissing: a finished feature's leftover task, one back from Done, and one whose main ticket isn't held", () => {
+  const t = (id: string, status: string, parentId: string | null = null) => ({ id, title: id, status, createdAt: "1", parentId });
+  const held = [t("done", "done"), t("left", "backlog", "done"), t("open", "review"), t("task", "done", "open"), t("back", "review"), t("stray", "review", "away")];
+  const whole = new Set(["left", "open", "stray"]);
+  const missing = (id: string) => familyMissing(held, id, whole);
+  expect(["left", "done", "open", "task", "back", "stray", "nobody"].map(missing)).toEqual([true, true, false, false, true, false, false]);
+  // Links in a circle (old data) end.
+  expect(familyMissing([t("a", "review", "b"), t("b", "review", "a")], "a", new Set(["b"]))).toBe(false);
 });

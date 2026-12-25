@@ -81,9 +81,41 @@ export function startProgress(questions: Question[], saved: Progress | null | un
   return { ...base, answers, note: typeof saved.note === "string" ? saved.note : "" };
 }
 
+/** An answer the user gave himself; one only filled in beforehand isn't (pick any: the picks differ from how it came). */
+function ownPick(q: Question, a: Answer): boolean {
+  if (!q.multiSelect) return !!a.tapped && a.picked.length > 0;
+  const { picked } = initial(q);
+  return a.picked.length !== picked.length || a.picked.some((l) => !picked.includes(l));
+}
+
+/**
+ * Where a form starts that asks again after the user typed a message instead of answering `before`: his own picks and
+ * words (and the note) for every question with the same text and options, the new recommendation for all the rest.
+ */
+export function carriedProgress(questions: Question[], before: Question[], saved: Progress | null | undefined): Progress {
+  const base = fresh(questions);
+  if (!saved) return base;
+  const old = startProgress(before, saved);
+  const same = (q: Question) => JSON.stringify([questionSig(q), !!q.multiSelect]);
+  const olds = before.map(same);
+  const answers = questions.map((q, i) => {
+    const j = olds.indexOf(same(q));
+    if (j < 0) return base.answers[i];
+    const a = old.answers[j];
+    if (ownPick(before[j], a)) return a;
+    if (!a.other.trim()) return base.answers[i];
+    // Only words: beside the picks of a "pick any" the new recommendation stands, on a pick-one they are the answer.
+    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: true, other: a.other };
+  });
+  return { ...base, answers, note: old.note };
+}
+
 export type FormState =
-  /** Waiting for the user's answers. */
-  | { state: "open"; key: string }
+  /**
+   * Waiting for the user's answers. from: the form he typed a message at instead of answering, when this is the next one
+   * after it: at is its entry index, key where its progress is kept (carriedProgress).
+   */
+  | { state: "open"; key: string; from?: { key: string; at: number } }
   /** by: the index of the user's message that answered it, when it is in the chat (not while the answer is on its way). */
   | { state: "answered"; by?: number }
   /** The user closed it without answering (Skip), or it closed by itself when they answered in its task's chat. */
@@ -114,27 +146,35 @@ const closesForm = (e: SessionEntry) => answers(e) && !e.keepsForm && (!e.steer 
  * The state of every questions form in the chat, by entry index. A form followed by another one before the user
  * answered is replaced by it; a chain of such forms shares one saved-progress key (the first form's uuid), so what the
  * user typed into the old form shows up in the new one. replying: the user's answer is on its way ("typed": a message
- * they typed, not the form's answers).
+ * they typed, not the form's answers). After a typed message the next form keeps its own key and says where the old
+ * form's progress is (from).
  * closed: the uuids of forms the user closed (Ticket.closedForms); closeLatest: the newest open form counts as closed
  * too (askClosed: closed after the last run ended, also when the board only knows that it closed, not which form).
  */
 export function formStates(entries: SessionEntry[], replying: boolean | "typed" = false, closed: ReadonlySet<string> = new Set(), closeLatest = false): Map<number, FormState> {
   const out = new Map<number, FormState>();
-  let chain = null as { key: string; last: number } | null;
+  let chain = null as { key: string; last: number; from?: { key: string; at: number } } | null;
+  let typedOver: { key: string; at: number } | undefined;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (closesForm(e)) {
       // A typed message isn't the form's answers: say so instead of "Answered" (an entry without its words, from an
       // older caller, still reads as answered).
-      if (chain) out.set(chain.last, typeof e.text === "string" && !ANSWERS_HEAD.test(e.text) ? { state: "replied", by: i } : { state: "answered", by: i });
+      const typed = typeof e.text === "string" && !ANSWERS_HEAD.test(e.text);
+      if (chain) {
+        out.set(chain.last, typed ? { state: "replied", by: i } : { state: "answered", by: i });
+        typedOver = typed ? { key: chain.key, at: chain.last } : undefined;
+      }
       chain = null;
       continue;
     }
     if (!e.questions) continue;
     if (chain) out.set(chain.last, { state: "replaced", same: signature(entries[chain.last].questions!) === signature(e.questions) });
     const key: string = chain?.key ?? e.uuid;
-    chain = { key, last: i };
-    out.set(i, { state: "open", key: chain.key });
+    const from = chain ? chain.from : typedOver;
+    typedOver = undefined;
+    chain = { key, last: i, from };
+    out.set(i, { state: "open", key, ...(from ? { from } : {}) });
     // A closed form ends its chain: a later form starts fresh, and nothing answers the closed one.
     if (closed.has(e.uuid)) {
       out.set(i, { state: "closed" });

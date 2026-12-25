@@ -1,7 +1,7 @@
 // Question forms: small safe markdown (web/src/features/ticket/miniMarkdown.ts), the optional context, and replies that only repeat a form.
 import { expect, test } from "bun:test";
 import { inlineMarkdown, miniMarkdown, plainMarkdown } from "./miniMarkdown";
-import { answersMessage, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress } from "./questionForms";
+import { answersMessage, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
 
 test("markdown: raw HTML is escaped, never passed through", () => {
   expect(miniMarkdown(`<img src=x onerror="alert(1)"> & <script>x</script>`))
@@ -105,4 +105,27 @@ test("progress saved before a pick and words went together still loads; words se
 test("parseAnswers still reads old messages", () => {
   const old = "My answers:\n- Which layout? → b: cards\n- Skip button? → (no preference)";
   expect(parseAnswers(old, layoutQs)).toEqual({ answers: ["b: cards", "(no preference)", null], note: "" });
+});
+
+test("asked again after a typed message: only the user's own picks and words come along", () => {
+  const [layout, skip, parts] = layoutQs;
+  const saved = (...answers: Answer[]): Progress => ({ sig: signature(layoutQs), answers, step: 2, note: "soon" });
+  const carry = (qs: typeof layoutQs, p: Progress | null) => carriedProgress(qs, layoutQs, p);
+  // The new form recommends the other one everywhere.
+  const turned = layoutQs.map((q) => ({ ...q, options: q.options.map((o, i) => ({ label: o.label, recommended: i === 1 })) }));
+  const none = carry(turned, saved(pick("a: compact"), pick("Yes"), pick("API")));
+  expect(none.answers).toEqual([pick("b: cards"), pick("No"), pick("UI")]);
+  expect(none).toMatchObject({ step: 0, note: "soon" });
+  const tapped = { ...pick("a: compact"), tapped: true };
+  const words = { picked: [], otherOn: true, other: "only on phones" };
+  expect(carry(turned, saved(tapped, words, pick("API", "UI"))).answers).toEqual([tapped, words, pick("API", "UI")]);
+  // Pick any: everything taken off is his choice; words beside an untouched pick get the new recommendation.
+  expect(carry(turned, saved(tapped, words, pick())).answers[2]).toEqual(pick());
+  expect(carry(turned, saved(tapped, words, { ...pick("API"), otherOn: true, other: "docs" })).answers[2]).toEqual({ ...pick("UI"), otherOn: true, other: "docs" });
+  // Words typed and deleted again leave nothing of his.
+  expect(carry(turned, saved(pick(), words, pick("API"))).answers[0]).toEqual(pick("b: cards"));
+  // Other text, other options or the other kind of question: new. The order doesn't matter.
+  const other = [{ ...parts, multiSelect: false }, { ...skip, question: "Skip?" }, { ...layout, options: layout.options.slice(0, 1) }, layout] as typeof layoutQs;
+  expect(carry(other, saved(tapped, words, pick("UI"))).answers).toEqual([pick("API"), pick("Yes"), pick("a: compact"), tapped]);
+  expect(carry(turned, null).answers[0]).toEqual(pick("b: cards"));
 });

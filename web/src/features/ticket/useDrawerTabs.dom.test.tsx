@@ -20,20 +20,24 @@ let answers: (() => void)[] = [];
 let files: Record<string, number> = {};
 api.diff = ((_: string, id: string) => new Promise((done) => answers.push(() => done({ files: Array.from({ length: files[id] ?? 0 }, () => ({})) } as never)))) as never;
 api.ticketUsage = ((_: string, id: string) => new Promise((done) => answers.push(() => done({ runs: files[id] ? [{}] : [] } as never)))) as never;
+/** Tickets whose changes can't be read (their copy of the files is gone). */
+let broken: string[] = [];
+const diff = api.diff;
+api.diff = ((slug: string, id: string) => broken.includes(id) ? new Promise((_, no) => answers.push(() => no(new Error("no copy")))) : diff(slug, id, false)) as never;
 const huddles = { list: [], latest: null, huddle: null, loaded: true, error: null } as unknown as HuddleState;
 
-function Strip({ id, pick, runCount }: { id: string; pick: "chat" | "changes"; runCount: number }) {
-  const ticket = { id, title: id, status: "review", worktree: "/w", runCount } as unknown as Ticket;
+function Strip({ id, pick, runCount, size }: { id: string; pick: "chat" | "changes"; runCount: number; size?: number }) {
+  const ticket = { id, title: id, status: "review", worktree: "/w", runCount, ...(size === undefined ? {} : { changeSize: { files: size } }) } as unknown as Ticket;
   const { tabs, strip } = useDrawerTabs({ ai: "claude", children: [], familySize: 1, huddleState: huddles, linked0: { tab: null, file: null }, setTab: () => {}, slug: "b", tabPick: pick, ticket, tickets: [ticket] });
   return <>{tabs.join(" ")} {strip.changes}</>;
 }
 /** Opens a ticket: the strip at its first draw, and once everything answered. */
-async function open(id: string, pick: "chat" | "changes" = "chat", runCount = 0) {
+async function open(id: string, pick: "chat" | "changes" = "chat", runCount = 0, size?: number, answer = true) {
   const root = createRoot(box);
   answers = [];
-  act(() => root.render(<Strip id={id} pick={pick} runCount={runCount} />));
+  act(() => root.render(<Strip id={id} pick={pick} runCount={runCount} size={size} />));
   const first = box.textContent;
-  await act(async () => { answers.forEach((a) => a()); await Promise.resolve(); });
+  if (answer) await act(async () => { answers.forEach((a) => a()); await Promise.resolve(); });
   const then = box.textContent;
   act(() => root.unmount());
   return [first, then];
@@ -69,6 +73,30 @@ test("Usage stands there from the first open when the ticket has had a run", asy
   // It ran since this page last looked.
   files = { new: 1 };
   expect((await open("new", "chat", 1))[0]).toBe("chat outputs usage 0");
+});
+
+test("Changes stands there from the first open with the count the ticket carries, and the real list corrects it", async () => {
+  files = { plain: 5, clean: 0 };
+  expect(await open("plain", "chat", 0, 4)).toEqual(["chat changes outputs 4", "chat changes outputs usage 5"]);
+  expect(await open("clean", "chat", 0, 0)).toEqual(["chat outputs 0", "chat outputs 0"]);
+  // What this page saw last goes before the saved count, until the ticket has run again.
+  expect((await open("plain", "chat", 0, 4))[0]).toBe("chat changes outputs usage 5");
+  expect((await open("plain", "chat", 1, 7))[0]).toBe("chat changes outputs usage 7");
+});
+
+test("changes that can't be loaded leave no empty Changes tab, also when it was closed before the answer", async () => {
+  files = {};
+  broken = ["lost"];
+  expect(await open("lost", "chat", 0, 4)).toEqual(["chat changes outputs 4", "chat outputs 0"]);
+  await open("lost", "chat", 0, 4, false);
+  expect(await open("lost", "chat", 0, 4)).toEqual(["chat changes outputs 4", "chat outputs 0"]);
+  // The list came once, then it can't be loaded: what was seen stays, as before.
+  files = { lost: 3 };
+  broken = [];
+  await open("lost", "chat", 0, 4);
+  broken = ["lost"];
+  expect((await open("lost", "chat", 0, 4))[1]).toBe("chat changes outputs usage 3");
+  broken = [];
 });
 
 test("only the newest 200 tickets are kept", async () => {

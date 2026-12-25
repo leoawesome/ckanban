@@ -1,10 +1,11 @@
 //! Which tickets a board answer carries (`src/board/ticket-scope.ts`), with the Done column's order from
 //! `web/src/features/board/columns.ts` and its fingerprint from `donePaging.ts`: the board's first load (unfinished
-//! work with whole families), Done pages, the Done search, tickets by id, list_tickets' pages and the count.
+//! work with what belongs to it, see `open_work`), Done pages, the Done search, tickets by id, list_tickets' pages and the count.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use super::family::parent_in;
 use super::store::BoardList;
 use super::ticket::Tk;
 
@@ -17,6 +18,8 @@ pub const LIST_MAX: usize = 500;
 pub struct ScopeIndex {
     /// Family key (its top ticket's id) by ticket index.
     pub keys: Vec<String>,
+    /// What the board's first load always sends (`open_work`), by ticket index.
+    pub open: Vec<bool>,
     /// The Done column, in its order (indices).
     pub column: Vec<usize>,
     /// Every tag with how many cards have it, most used first: what a search by it shows (tasks without a card and
@@ -26,7 +29,7 @@ pub struct ScopeIndex {
 
 impl ScopeIndex {
     pub fn build(list: &BoardList) -> ScopeIndex {
-        ScopeIndex { keys: family_keys(list), column: done_column(list), tags: tag_counts(list) }
+        ScopeIndex { keys: family_keys(list), open: open_work(list), column: done_column(list), tags: tag_counts(list) }
     }
 }
 
@@ -64,6 +67,34 @@ fn family_keys(list: &BoardList) -> Vec<String> {
         }
     }
     out.into_iter().map(|k| k.unwrap_or_default()).collect()
+}
+
+/// Each unfinished ticket, everything above it, and everything under it: an unfinished feature or sub-feature is whole,
+/// while a finished one with a leftover open task brings that task and the way up to it, without its finished brothers
+/// (the page asks for those when one of them is opened: `familyMissing` in `donePaging.ts`). Every ticket is passed at
+/// most once in each direction, so a loop in old data ends too.
+fn open_work(list: &BoardList) -> Vec<bool> {
+    let n = list.tickets.len();
+    let (mut up, mut down) = (vec![false; n], vec![false; n]);
+    let mut todo: Vec<usize> = (0..n).filter(|&i| list.at(i).status != "done").collect();
+    for &i in &todo {
+        let mut cur = i;
+        while !up[cur] {
+            up[cur] = true;
+            match parent_in(list, list.at(cur)) {
+                Some((p, _)) => cur = p,
+                None => break,
+            }
+        }
+    }
+    let kids = list.kids();
+    while let Some(i) = todo.pop() {
+        if !down[i] {
+            down[i] = true;
+            todo.extend(kids.of(&list.at(i).id).iter().map(|&(c, _)| c));
+        }
+    }
+    up.iter().zip(&down).map(|(u, d)| *u || *d).collect()
 }
 
 /// `waitsForSlot` for a ticket from its file.
@@ -170,18 +201,17 @@ fn with_families(list: &BoardList, wanted: impl Iterator<Item = usize>) -> Vec<u
     (0..list.tickets.len()).filter(|&i| fams.contains(keys[i].as_str())).collect()
 }
 
-/// The board's first load (`boardScope`).
+/// The board's first load (`boardScope`): unfinished work (`open_work`), the whole families of the tickets asked for by
+/// id, and the first `done` cards of Done.
 pub fn board_scope(list: &BoardList, done: f64, ids: &[String], after: Option<&str>) -> Picked {
     let column = &list.scope().column;
     let done_head = after.map(|a| column.iter().position(|&i| list.at(i).id == a).map(|h| done_ids_hash(column[..=h].iter().map(|&i| list.at(i).id.as_str()))));
-    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let wanted = (0..list.tickets.len()).filter(|&i| list.at(i).status != "done" || ids.contains(list.at(i).id.as_str()));
-    let mut picked: HashSet<usize> = with_families(list, wanted).into_iter().collect();
+    let mut picked: HashSet<usize> = with_families(list, ids.iter().filter_map(|id| list.idx(id))).into_iter().collect();
     let take = if done.is_finite() && done > 0.0 { done.floor() as usize } else if done == f64::INFINITY { usize::MAX } else { 0 };
     for &i in column.iter().take(take) {
         picked.insert(i);
     }
-    Picked { tickets: (0..list.tickets.len()).filter(|i| picked.contains(i)).collect(), done_total: column.len(), done_head }
+    Picked { tickets: (0..list.tickets.len()).filter(|i| list.scope().open[*i] || picked.contains(i)).collect(), done_total: column.len(), done_head }
 }
 
 /// A page of the Done column (`donePage`).
@@ -367,6 +397,52 @@ mod tests {
         assert_eq!(ids(&page.tickets), ["t_1"]);
         assert_eq!(page.done_left, 31);
         assert_eq!(count_scope(&l), (33, 1, 31));
+    }
+
+    /// The ids the board's first load sends, with no Done cards asked for.
+    fn first_load(l: &BoardList, ids: &[&str]) -> Vec<String> {
+        let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        board_scope(l, 0.0, &ids, None).tickets.iter().map(|&i| l.at(i).id.clone()).collect()
+    }
+    fn t(id: &str, status: &str, up: Option<&str>) -> serde_json::Value {
+        json!({"id": id, "status": status, "createdAt": id, "main": id.starts_with('m'), "tool": !id.starts_with('m'), "parentId": up})
+    }
+
+    #[test]
+    fn a_finished_feature_sends_only_its_open_task() {
+        let l = board(vec![t("m", "done", None), t("a", "done", Some("m")), t("b", "backlog", Some("m")), t("c", "done", Some("m")), t("d", "done", Some("m"))]);
+        assert_eq!(first_load(&l, &[]), ["m", "b"]);
+        // Asked for by id: the whole family.
+        assert_eq!(first_load(&l, &["a"]), ["m", "a", "b", "c", "d"]);
+        assert_eq!(first_load(&l, &["m"]), ["m", "a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn an_unfinished_part_of_a_finished_feature_comes_whole() {
+        let l = board(vec![
+            t("m", "done", None),
+            t("a", "done", Some("m")),
+            t("m_sub", "review", Some("m")),
+            t("s1", "done", Some("m_sub")),
+            t("s2", "done", Some("s1")),
+            t("g", "done", Some("m")),
+            t("g1", "review", Some("g")),
+            t("g2", "done", Some("g")),
+        ]);
+        // The sub-feature with everything under it; of the finished group only the way to its open task.
+        assert_eq!(first_load(&l, &[]), ["m", "m_sub", "s1", "s2", "g", "g1"]);
+    }
+
+    #[test]
+    fn an_unfinished_feature_stays_whole_through_its_finished_parts() {
+        let l = board(vec![t("m", "in_progress", None), t("m_sub", "done", Some("m")), t("s1", "done", Some("m_sub")), t("s2", "backlog", Some("m_sub")), t("a", "done", Some("m"))]);
+        assert_eq!(first_load(&l, &[]), ["m", "m_sub", "s1", "s2", "a"]);
+    }
+
+    #[test]
+    fn a_loop_in_old_data_ends_and_keeps_its_open_ticket() {
+        let l = board(vec![t("a", "done", Some("b")), t("b", "review", Some("a")), t("c", "done", Some("c")), t("d", "review", Some("gone"))]);
+        assert_eq!(first_load(&l, &[]), ["a", "b", "d"]);
     }
 
     #[test]

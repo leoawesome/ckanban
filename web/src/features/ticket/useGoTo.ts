@@ -37,7 +37,7 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, ti
     const card = namedCard(ticket);
     if (card) return askCard({ board: slug, ticket: ticket.id, card: card.id, edit: false });
     const onItself = opening || goal.button === CHECK;
-    const until = performance.now() + 3000;
+    let until = performance.now() + 3000;
     const main = () => panelRef.current?.querySelector(".panel-main");
     const newest = (sels: string[]) => {
       for (const sel of sels) {
@@ -70,9 +70,13 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, ti
         if (el === "handled") return;
         if (el) {
           flash(el);
-          // The Tasks tab draws a plan's reason in another place once the feature's status is in: along with it.
+          // The Tasks tab draws a plan's reason in another place when the status comes after the older panel: along with it.
           if (goal.tab === "family") keepWith(el, find);
-        } else if (performance.now() < until) requestAnimationFrame(step);
+          return;
+        }
+        // A Tasks tab that still waits for the feature's status draws nothing yet: the time to look starts after it.
+        if (main()?.querySelector(".family-tab[aria-busy]")) until = performance.now() + 3000;
+        if (performance.now() < until) requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
     };

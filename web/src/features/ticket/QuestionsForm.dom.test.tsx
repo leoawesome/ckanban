@@ -119,6 +119,20 @@ test("card shortcuts and answer field Enter stay separate", async () => {
   expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Red\n- Where? → Office"]]);
 });
 
+for (const mod of ["metaKey", "ctrlKey"]) {
+  test(`the ticket's own shortcut (Shift+Enter with ${mod}) doesn't also send the form's answers`, async () => {
+    const { onSubmit } = await mount(1280);
+    await press(".qcard", "2");
+    await press(".qcard");
+    await press(".qcard", "1");
+    await press(".qcard");
+    await press(".qcard", "Enter", { [mod]: true, shiftKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    await press(".qcard");
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+}
+
 test("one question still sends the chosen answer immediately", async () => {
   const { onSubmit } = await mount(1280, 1);
   expect(await press(".qopt")).toBe(false);
@@ -231,7 +245,7 @@ const type = (text: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
   box.dispatchEvent(new Event("input", { bubbles: true }));
 });
-const picked = () => [...document.querySelectorAll('.qopt[aria-checked="true"] .qlabel')].map((e) => e.textContent);
+const picked = () => [...document.querySelectorAll('.qopt[aria-checked="true"] .qlabel')].map((e) => e.textContent!.replace("Recommended", ""));
 
 for (const multiSelect of [false, true]) {
   test(`Up and Down walk the answers and the own answer, and only that (${multiSelect ? "several picks" : "a pick sends"})`, async () => {
@@ -482,5 +496,56 @@ test("what the user had picked and typed when the AI took it back stays on scree
   const card = find("details.qcard") as HTMLDetailsElement;
   expect(card.open).toBe(true);
   expect(card.textContent).toContain("Your answer, not sent: Blue");
+  localStorage.clear();
+});
+
+for (const width of [1280, 390]) {
+  test(`picks made before a typed message are there when the AI asks again (${width}px)`, async () => {
+    const old = [...questions, { question: "When?", multiSelect: false, options: [{ label: "Now", recommended: true }, { label: "Later" }] }];
+    const again = [old[0], old[1], { ...old[2], options: [{ label: "Now" }, { label: "Later", recommended: true }] }];
+    const storageKey = `ckanban.qform.t.old${width}`;
+    const earlier = { key: storageKey, questions: old };
+    const { render } = await arrows({ storageKey }, old, width);
+    await type("Green");
+    // On its way (no key), then in the chat.
+    await render({ replied: true, storageKey: undefined });
+    await render({ replied: true });
+    expect(find(".qcard-title").textContent).toBe("Replied in chat instead");
+    act(() => root.unmount());
+    const next = { storageKey: `ckanban.qform.t.new${width}`, earlier };
+    await arrows(next, again, width);
+    expect((find("textarea.qother") as unknown as HTMLTextAreaElement).value).toBe("Green");
+    expect(picked()).toEqual([]);
+    click(".qmain");
+    click(".qmain");
+    expect(picked()).toEqual(["Later"]);
+    // From here on it is this form's own: what he changes now stays after leaving the ticket.
+    click(".qback");
+    click(".qback");
+    await type("");
+    click(".qopt");
+    await settle(300);
+    act(() => root.unmount());
+    await arrows(next, again, width);
+    if (width === 390) click(".qback");
+    expect(picked()).toEqual(["Blue"]);
+    localStorage.clear();
+  });
+}
+
+test("a form put back to how it came doesn't fetch the earlier picks again", async () => {
+  const qs = [{ question: "Which parts?", multiSelect: true, options: [{ label: "API", recommended: true }, { label: "UI" }] }];
+  const earlier = { key: "ckanban.qform.t.a", questions: qs };
+  const { render } = await arrows({ storageKey: earlier.key }, qs);
+  click(".qopt:nth-child(2)");
+  await render({ replied: true });
+  act(() => root.unmount());
+  const next = { storageKey: "ckanban.qform.t.b", earlier };
+  await arrows(next, qs);
+  expect(picked()).toEqual(["API", "UI"]);
+  click(".qopt:nth-child(2)");
+  act(() => root.unmount());
+  await arrows(next, qs);
+  expect(picked()).toEqual(["API"]);
   localStorage.clear();
 });
