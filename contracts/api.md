@@ -1959,11 +1959,11 @@ files, teammates, snippets, squads, skills, schedules, automations, alert rules 
 which is one table (`rust/board/src/dreaming/policy.rs`), so a page has to be ready for a change of any kind. Several changes to
 the same thing on one night are one ticket; a ticket deleted before it is done counts as a no. One night covers all
 boards, so these routes have no board in them.
-- A line of the board's own memory that Dreaming wrote follows the user's newer words by itself. It is a ticket when words about
-  asking first, sending, paying, deleting or a limit would go, or when the user wrote the line. One whose words the user changed
-  on the Memory page is checked as strictly as before.
-- A new line that only says something is no longer used, or that a step comes at once, is saved in the board's own memory, unless it
-  touches one of those subjects.
+- A line of the board's own memory that nobody but Dreaming ever wrote follows the user's newer words by itself. It is a ticket when
+  words about asking first, sending, paying, deleting, other people or a limit would go, or a never or only that isn't about a
+  browser, a window or a form of words. A line the user wrote is always a ticket; one they changed is checked as strictly as any other.
+- A new line that only says a named tool is no longer used, or that a small step comes at once ("say so at once"), is saved in the
+  board's own memory, unless it touches one of those subjects.
 - A habit seen at least 5 times on 4 days gets one offer, a memory line or a ticket (at most three habits a night on each board).
   Once it got one, or the user said no to it (ticket deleted, change undone), nothing new is offered for it.
 Reading is for whoever may read the boards. The writes follow the rule of `/learned/...` (the user, or a live run or chat

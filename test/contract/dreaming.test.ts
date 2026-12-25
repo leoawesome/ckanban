@@ -1012,6 +1012,13 @@ describe("dreaming: what a night does today", () => {
     const line = v.changes.find((c: any) => c.title === "Fold it");
     expect([habits()["asks-to-print"].state, habits()["asks-to-fold"].state]).toEqual(["suggested", "built"]);
 
+    // Redo makes it one that was given again.
+    for (const [way, state] of [["undo", "turned_down"], ["redo", "built"]]) {
+      expect((await d.api("POST", `/api/dreaming/changes/${line.id}/${way}`, {})).status).toBe(200);
+      again();
+      await dream({});
+      expect(habits()["asks-to-fold"].state).toBe(state);
+    }
     // The next nights don't ask for one again, and other words for the same thing are no new offer.
     const other = { ...print, title: "A print button", body: "Add a button that prints." };
     again();
@@ -1034,7 +1041,8 @@ describe("dreaming: what a night does today", () => {
     const offer = { title: "Do a1", body: "Do a1 by itself.", proof: [{ id: "a1" }], habit: "a1" };
     const block = () => prompts(FIND).at(-1)!.split("HABITS:")[1]!.split("OFFER NOW")[1]?.split(">>>")[0] ?? "";
     again();
-    await dream({ tickets: [offer] }, { "Do a1": "It helps nobody." });
+    const twice = await dream({ tickets: [offer, { ...offer, title: "Also a1", body: "Do a1 in another way." }] }, { "Do a1": "It helps nobody." });
+    expect(why(twice, "Also a1")).toBe("It was offered to you already.");
     for (const [id, there] of [["a1", true], ["a2", true], ["a3", true], ["a4", false]] as const) expect(block().includes(`${id}: `)).toBe(there);
     // Once a day at most.
     again();

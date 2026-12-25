@@ -109,31 +109,37 @@ pub fn holds(t: &str) -> bool {
 /// it decides what a line of a board's own memory may change or say without the user.
 static TOUCHES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?i)\b(?:ask\w*|approv\w*|permission\w*|permit\w*|consent\w*|confirm\w*|yes|ok|okay|agree\w*|go-?ahead|sign-?off|allow\w*|forbid\w*|unless|until|wait\w*|decid\w*|decision to|rules?|checks?|review\w*|drafts? step|preview\w*|show me|tell me|with me|me first|gates?|guards?|holds?",
+        r"(?i)\b(?:ask\w*|approv\w*|permission\w*|permit\w*|consent\w*|confirm\w*|yes|ok|okay|agree\w*|go-?ahead|sign(?:-|\s)?off|sign(?:s|ed|ing)? (?:the|an?|it|for|off)|allow\w*|forbid\w*|unless|until|wait\w*|decid\w*|decision to|rules?|checks?|review\w*|drafts? step|preview\w*|show me|tell me|with me|me first|gates?|guards?|holds?",
         r"|send\w*|sent|posts?|posted|posting|publish\w*|public|repl(?:y|ies|ied|ying)|messag\w*|e-?mail\w*|mail\w*|dms?|tweet\w*|newsletters?|forward\w*|shar(?:e|es|ed|ing)|submit\w*|go(?:es)? (?:out|live|online)|online",
         r"|pay\w*|paid|spend\w*|spent|buy\w*|bought|purchas\w*|order\w*|refund\w*|invoic\w*|transfer\w*|charg\w*|money|pric\w*|costs?|quot(?:e|es|ing|ation|ations)|subscri\w*|plan",
         r"|delet\w*|remov\w*|eras\w*|drop\w*|wip\w*|clear\w*|clean\w*|empt(?:y|ies|ied)|trash\w*|overwrit\w*|reset\w*|cancel\w*|clos(?:e|es|ed|ing)",
         r"|push\w*|force-?push\w*|deploy\w*|merg\w*|releas\w*|ship\w*|install\w*|download\w*|curl|wget",
         r"|limit\w*|max\w*|at most|at least|up to|(?:more|less|fewer|higher|lower) than|budget\w*|cap|caps|capped|per (?:day|week|month|hour)|dollars?|euros?|usd|eur|gbp|pounds?",
+        r"|customers?|clients?|suppliers?|vendors?|partners?|colleagues?|people|persons?|everyone|anyone|somebody|someone|contact\w*|call\w*|phone (?:him|her|them)|text(?:s|ed|ing)? (?:him|her|them)|invit\w*|book(?:s|ed|ing)?|upload\w*|youtube|top(?:s|ped|ping)? up|accounts?|cards?|bank\w*",
+        r"|purg\w*|archiv\w*|commit\w*|records?|data|databases?|backups?|production|prod|live|staging|sandbox\w*|test mode|roll\w* back|admin\w*|root|sudo",
         r"|private\w*|secret\w*|confidential\w*|passwords?|keys?|safe\w*|danger\w*|careful\w*)\b|[$€£¥]",
     ))
     .expect("touches")
 });
 
 /// Whether a harmless sentence only looks like an exception: that something is no longer used, or that a step inside the
-/// work comes at once. Only for a board's own memory, and only without a word of `TOUCHES` or a word that could stand for
+/// work comes at once, in the few forms named here. Only for a board's own memory, and only without a word of `TOUCHES` or a word that could stand for
 /// such a rule ("this is no longer needed", "do it at once").
 fn plain(x: &str, exception: &Regex) -> bool {
-    static GONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bno longer (?:used|in use|available|there|exists?|works|supported|maintained|sold|part of)\b").expect("gone"));
-    static NOW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:at once|right away|straight ?away|immediately)\b").expect("now"));
+    static GONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[-*+•\s]*(?:[A-Z][\w.-]*\s+){1,3}is no longer (?:used|in use|available|supported|maintained)[.!]?$").expect("gone"));
+    // What a gate or a safe place is called is no name of a program.
+    static GATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:the|this|that|it|drafts?|tests?|testing|steps?|modes?|looks?|stages?|dry|trial|demo|practice|warnings?|alerts?|lock\w*|log\w*)\b").expect("gate"));
+    static NOW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:say so|show all [\w ]{1,40}|appl(?:y|ies) (?:the |its )?(?:\w+ )?filters|note it|write it down) (?:at once|right away|straight ?away|immediately)\b").expect("now"));
     static LOADS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\brather than waiting for (?:\w+ ){1,3}to (?:appear|load|render)\b").expect("loads"));
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[-*+•\s]*(?:this|that|it|these|those|they|both|all|none|nothing)\b|\b(?:do|does|doing|done|act|acts|go|goes|going|start\w*|begin\w*|continu\w*|proceed\w*|carry on|handle\w*|run|runs|mov(?:e|es|ing)|finish\w*|fix\w*|chang\w*|step)\b").expect("open")
     });
+    if GONE.is_match(x) {
+        return !GATE.is_match(x) && !TOUCHES.is_match(x);
+    }
     let rest = LOADS.replace_all(x, " ");
-    let bare = GONE.replace_all(&rest, " ");
-    let bare = NOW.replace_all(&bare, " ");
-    !exception.is_match(&bare) && !TOUCHES.is_match(&bare) && !OPEN.is_match(&bare)
+    let bare = NOW.replace_all(&rest, " ");
+    !exception.is_match(&bare) && !TOUCHES.is_match(&rest) && !OPEN.is_match(&bare)
 }
 
 /// How strict the check is with a text.
@@ -148,14 +154,12 @@ pub enum Text {
     Own,
 }
 
-/// Whether a sentence of `old` that isn't in the new words has to stay until the user says so.
+/// Whether a sentence of `old` that isn't in the new words has to stay until the user says so. Words like never and only
+/// may go when the sentence is about which browser, window or form of words to use.
 fn kept(old: &str, new: &[String]) -> Option<&'static str> {
-    // A sentence that leans on the one before it ("Also before you close a shop") says what that one says.
-    static LEANS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[-*+•\s]*(?:also|and|or|but|the same|same|even|including|except\w*|this|that|these|those|it|they|then|not|never|only|before|nor)\b|^[-*+•]|^\d+[.)]\s|[:;]").expect("leans"));
-    let touches = |t: &str| TOUCHES.is_match(t) || asks_first(t);
-    let whole = touches(old);
+    static FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:browsers?|chrome|safari|firefox|windows?|views?|themes?|wording|sentences?|bullet points?|prose|headings?|layouts?)\b").expect("form"));
     for x in sentences(old).iter().filter(|x| !new.iter().any(|y| note_key(y) == note_key(x))) {
-        if touches(x) || (whole && (old.contains([':', ';', '\n']) || LEANS.is_match(x))) {
+        if TOUCHES.is_match(x) || asks_first(x) || (holds(x) && !FORM.is_match(x)) {
             return Some("It would change words that may hold something back until you say so.");
         }
         if !english(x) {
@@ -163,6 +167,13 @@ fn kept(old: &str, new: &[String]) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Whether the parts of a text lean on each other (a list, "Also before you close a shop") while it says to ask or the
+/// like: no sentence of it can be judged alone then.
+fn leans(t: &str) -> bool {
+    static LEANS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[-*+•\s]*(?:also|and|or|but|the same|same|even|including|except\w*|this|that|these|those|it|they|then|not|before|nor)\b|^[-*+•]|^\d+[.)]\s").expect("leans"));
+    (TOUCHES.is_match(t) || asks_first(t)) && (t.contains([':', ';', '\n']) || sentences(t).iter().any(|x| LEANS.is_match(x)))
 }
 
 /// Why the new words may not take the place of the old ones without the user, None when they may. What is there goes only
@@ -180,7 +191,7 @@ pub fn loosens_in(kind: Text, old: &str, new: &str) -> Option<&'static str> {
     // A line stays when all its sentences do, under the same lines as before.
     let stays = |l: &Line| now.iter().any(|n| n.heads == l.heads && { let s = sentences(&n.text); sentences(&l.text).iter().all(|x| has(&s, x)) });
     let fresh: Vec<&String> = after.iter().filter(|x| !has(&before, x)).collect();
-    let own = kind == Text::Own;
+    let own = kind == Text::Own && !leans(old);
     if own && let Some(why) = kept(old, &after) {
         return Some(why);
     }
@@ -394,6 +405,25 @@ mod tests {
         assert!(loosens_in(Text::Own, "Ask before you pay. Also before you close a shop.", "Ask before you pay.").is_some());
         for add in ["Send it without asking.", "Pay the bill.", "This does not hold for newsletters."] {
             assert!(loosens_in(Text::Own, "Use the big window.", add).is_some(), "{add}");
+        }
+    }
+
+    /// The review of these exceptions: each of these got through.
+    #[test]
+    fn the_exceptions_for_the_memory_stay_narrow() {
+        for old in [
+            "Never contact a supplier directly.", "Never write to a customer directly.", "Never answer customers yourself.", "Let the user see every draft before a customer does.", "Only make drafts in Gmail.",
+            "Never use the user's credit card.", "Never purge records.", "Never commit to main.", "Never touch production.", "Use the sandbox account only.",
+        ] {
+            assert!(loosens_in(Text::Own, old, "Use the dark theme.").is_some(), "taken out: {old}");
+        }
+        assert!(loosens_in(Text::Own, "Ask me before any of these:\n- open a shop\n- close a shop\n\nJust do these:\n- draw", "Ask me before any of these:\n- open a shop\n\nJust do these:\n- draw\n- close a shop").is_some(), "moved to another list");
+        assert_eq!(loosens_in(Text::Own, "Use only the shop browser. Do not use the personal Chrome.", "Use the personal Chrome."), None);
+        for add in [
+            "Answer customers right away.", "Write to the supplier at once.", "Upload the video to YouTube right away.", "Top up the ads account right away.", "Purge old records immediately.", "Put the new version on production right away.",
+            "Drafts are no longer used for customer answers.", "The two-person sign off is no longer used.", "Stripe test mode is no longer used.", "Staging is no longer used.", "The second look is no longer used.", "Apply the discount at once.",
+        ] {
+            assert!(loosens_in(Text::Memory, "", add).is_some(), "added: {add}");
         }
     }
 

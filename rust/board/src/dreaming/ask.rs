@@ -404,7 +404,7 @@ fn on_target(mut x: Proposal, o: &Value, act: &str, t: &Target, k: &Known) -> Re
             let mut after = opt(o, "after").ok_or("It has no new words.")?;
             if memory {
                 x.before = Some(t.text.clone());
-                after = whole_line(&t.text, opt(o, "before").as_deref(), after);
+                after = whole_line(&t.text, opt(o, "before").as_deref(), after)?;
                 x.after = Some(if t.kind == "rule" { one_text(&after) } else { after.trim().to_string() });
                 x.name = if t.kind == "fact" { clip(&one_line(&txt(o, "name")), 110) } else { String::new() };
             } else {
@@ -440,12 +440,25 @@ fn on_target(mut x: Proposal, o: &Value, act: &str, t: &Target, k: &Known) -> Re
 }
 
 /// A rule or fact with its new words in it. An answer may name only the words that change, as for a file; the rest stays as
-/// it is then, so nothing gets lost that nobody wanted to change.
-fn whole_line(now: &str, before: Option<&str>, after: String) -> String {
-    let Some(b) = before.map(str::trim).filter(|b| !b.is_empty() && *b != now.trim() && now.matches(b).count() == 1) else { return after };
+/// it is then, so nothing gets lost that nobody wanted to change. What can't be placed for sure is an error.
+fn whole_line(now: &str, before: Option<&str>, after: String) -> Result<String, String> {
+    let Some(b) = before.map(str::trim).filter(|b| !b.is_empty() && *b != now.trim()) else { return Ok(after) };
+    match now.matches(b).count() {
+        1 => {}
+        0 => return Err("The words it wants to change aren't there.".into()),
+        _ => return Err("The words it wants to change are there more than once.".into()),
+    }
     let (head, tail) = now.split_once(b).expect("it is there once");
-    let has = |part: &str| part.trim().is_empty() || after.contains(part.trim());
-    if has(head) && has(tail) { after } else { format!("{head}{}{tail}", after.trim()) }
+    let (h, t, new) = (head.trim(), tail.trim(), after.trim());
+    let (starts, ends) = (new.starts_with(h), new.ends_with(t));
+    // The whole line came back, not only the part.
+    if starts && ends {
+        return Ok(after);
+    }
+    if (starts && !h.is_empty()) || (ends && t.chars().count() > 1) {
+        return Err("It isn't clear which words it wants to change.".into());
+    }
+    Ok(format!("{head}{new}{tail}"))
 }
 
 /// The checks every new wording passes. `whole`: the text it goes into, as it is now. Err: it goes nowhere. What only the
@@ -911,6 +924,20 @@ mod tests {
             assert!(one_in(json!({ "do": "edit", "id": "k4", "before": before, "after": after }), &with("dreaming")).unwrap().ticket.is_some(), "{before}");
         }
         assert!(one_in(json!({ "do": "remove", "id": "k4" }), &with("dreaming")).unwrap().ticket.is_some());
+    }
+
+    /// A part that can't be placed for sure changes nothing.
+    #[test]
+    fn a_part_of_a_line_is_never_guessed() {
+        let mut k = known();
+        let mut put = |id: &str, t: &str| k.targets.push(Target { id: id.into(), kind: "fact".into(), text: t.into(), line: Some(id.into()), dreamed: true, ..Default::default() });
+        put("k4", "The user’s shop runs on port 3000. Its logo is blue.");
+        put("k5", "Do not use the tablet view.");
+        put("k6", "Use the big window here. Show the menu. Be quick.");
+        let edit = |id: &str, b: &str, a: &str| one_in(json!({ "do": "edit", "id": id, "before": b, "after": a }), &k);
+        assert!(edit("k4", "The user's shop runs on port 3000.", "The user's shop runs on port 4000.").unwrap_err().contains("aren't there"));
+        assert_eq!(edit("k5", "use the tablet view.", "use the desktop view. Do not use the phone view.").unwrap().after.unwrap(), "Do not use the desktop view. Do not use the phone view.");
+        assert!(edit("k6", "Show the menu.", "Use the big window here. Show the list.").is_err(), "it repeats one side only");
     }
 
     /// The second trial: lines a user would only shrug at came as tickets.

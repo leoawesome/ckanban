@@ -139,17 +139,36 @@ impl Known {
     }
 }
 
-/// Whether the last one to write these words was Dreaming, by the memory's own log: a line keeps its author when the user
-/// changes it on the Memory page. A change that is no longer in the log doesn't count. `fact`: its id; a rule has none.
+/// Whether nobody but Dreaming ever wrote a line, by the memory's own log, back to when it was added: a line keeps its
+/// author when the user changes it on the Memory page. What the log no longer has doesn't count. `fact`: its id; a rule has none.
 fn dreamed(log: &[Value], board: &str, fact: Option<&str>, text: &str) -> bool {
-    let wrote = |c: &&Value| match fact {
-        Some(id) => list(c, "edits").iter().any(|e| {
-            let has = |side: &str| s(e, "role") == "facts" && list(e, side).iter().any(|f| s(f, "id") == id && s(f, "text") == text);
-            s(e, "slug") == board && has("after") && !has("before")
-        }),
-        None => s(c, "slug") == board && !matches!(s(c, "kind"), "removed" | "forgot") && s(c, "text") == text,
-    };
-    log.iter().rev().filter(|c| !c["undoneAt"].is_string()).find(wrote).is_some_and(|c| s(c, "by") == DREAMING)
+    let mut now = text.to_string();
+    for c in log.iter().rev().filter(|c| !c["undoneAt"].is_string()) {
+        let (touched, last) = match fact {
+            Some(id) => {
+                let of = |side: &str| list(c, "edits").iter().filter(|e| s(e, "slug") == board && s(e, "role") == "facts").flat_map(|e| list(e, side)).find(|f| s(f, "id") == id).map(|f| s(f, "text").to_string());
+                let (before, after) = (of("before"), of("after"));
+                if after.as_ref().is_some_and(|a| *a != now) {
+                    return false;
+                }
+                let touched = after.is_some();
+                (touched, before)
+            }
+            None if s(c, "slug") == board && !matches!(s(c, "kind"), "removed" | "forgot") && s(c, "text") == now => (true, list(c, "old").first().and_then(Value::as_str).map(str::to_string)),
+            None => (false, None),
+        };
+        if !touched {
+            continue;
+        }
+        if s(c, "by") != DREAMING {
+            return false;
+        }
+        match last {
+            Some(t) => now = t,
+            None => return s(c, "kind") == "added",
+        }
+    }
+    false
 }
 
 impl Dreaming {
@@ -281,5 +300,27 @@ impl Dreaming {
             let thing = Thing { kind: "automation".into(), board: board.into(), id: get("id"), ..Default::default() };
             k.add(Target { kind: "automation".into(), thing: Some(thing), name: get("name"), text: get("instructions"), proved, note, ..Default::default() });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A line the user changed is never Dreaming's own again, also after Dreaming added to it.
+    #[test]
+    fn a_line_the_user_touched_is_not_its_own() {
+        let c = |by: &str, kind: &str, old: &str, new: &str| {
+            let f = |t: &str| if t.is_empty() { json!([]) } else { json!([{ "id": "f_1", "text": t }]) };
+            json!({ "by": by, "kind": kind, "slug": "b", "text": new, "old": if old.is_empty() { json!([]) } else { json!([old]) }, "undoneAt": null, "edits": [{ "role": "facts", "slug": "b", "before": f(old), "after": f(new) }] })
+        };
+        let own = |log: &[Value], text: &str| (dreamed(log, "b", None, text), dreamed(log, "b", Some("f_1"), text));
+        let add = c("dreaming", "added", "", "A.");
+        assert_eq!(own(&[add.clone()], "A."), (true, true));
+        assert_eq!(own(&[add.clone(), c("dreaming", "edited", "A.", "B.")], "B."), (true, true));
+        assert_eq!(own(&[add.clone(), c("you", "edited", "A.", "A. Never call.")], "A. Never call."), (false, false));
+        assert_eq!(own(&[add.clone(), c("you", "edited", "A.", "A. Never call."), c("dreaming", "edited", "A. Never call.", "A. Never call. C.")], "A. Never call. C."), (false, false));
+        assert_eq!(own(&[c("dreaming", "edited", "A.", "B.")], "B."), (false, false), "where it began is not in the log");
     }
 }

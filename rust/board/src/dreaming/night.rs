@@ -457,7 +457,9 @@ impl Dreaming {
         // What the board can tell by itself, before anyone reviews it.
         let mut turned: Vec<Value> = found.refused.iter().map(|(t, why)| turned(t, why, "board")).collect();
         let habit_of = &found.habit_of;
-        found.proposals.retain(|x| match said_no(x, &offers).or_else(|| offered(x, &kept[habit_of.get(&x.id)?])) {
+        let mut one_each = std::collections::HashSet::new();
+        let mut once = |x: &Proposal, id: &String| offered(x, &kept[id]).or_else(|| (!x.newer && !one_each.insert(id.clone())).then_some(OFFERED));
+        found.proposals.retain(|x| match said_no(x, &offers).or_else(|| once(x, habit_of.get(&x.id)?)) {
             Some(why) => {
                 turned.push(turned_of(x, why, "board"));
                 false
@@ -529,7 +531,8 @@ impl Dreaming {
             match judge(x, &proof.0[i], &help.0[i], &offers) {
                 Ok(()) => agreed.push(x.clone()),
                 Err((by, why)) => {
-                    if by != "board" {
+                    // A reviewer that said nothing about it is no answer.
+                    if [&proof.0[i], &help.0[i]].iter().any(|v| matches!(v, Some((false, ..)))) {
                         refused.extend(found.habit_of.get(&x.id).cloned());
                     }
                     turned.push(turned_of(x, &why, by));
@@ -699,8 +702,8 @@ impl Dreaming {
         let now = iso(now_ms());
         let log = memory::changes(&self.data());
         let mut gone: Vec<String> = Vec::new();
-        // Habits whose change the user took back, with their board.
-        let mut back: Vec<(String, String)> = Vec::new();
+        // The last thing each habit got, by board and habit: whether the user took it back.
+        let mut last: std::collections::BTreeMap<(String, String), bool> = Default::default();
         self.offers_change(|l| {
             for o in l.iter_mut().filter(|o| o["noAt"].is_null()) {
                 if o["ticketId"].is_string() && o["done"] != true {
@@ -732,16 +735,18 @@ impl Dreaming {
                     l.push(json!({ "id": id, "board": c["slug"].as_str().unwrap_or(""), "all": c["slug"].is_null(), "at": at, "title": c["text"], "key": note_key(s(c, "text")), "state": "taken_out", "noAt": at }));
                 }
             }
-            let no = |o: &&Value| o["noAt"].is_string() && o["habit"].is_string() && s(o, "state") != "turned_down";
-            back.extend(l.iter().filter(no).map(|o| (s(o, "board").to_string(), s(o, "habit").to_string())));
+            // Only what was made at once: a ticket is followed by its card (`gone`).
+            let made = l.iter().filter(|o| o["habit"].is_string() && s(o, "state") == "made");
+            last.extend(made.map(|o| ((s(o, "board").to_string(), s(o, "habit").to_string()), o["noAt"].is_string())));
         })?;
         let mut h = self.habits()?;
-        back.retain(|(b, id)| s(&h["boards"][b][id], "state") == "built");
-        if gone.is_empty() && back.is_empty() {
+        // Undone, or put back with Redo.
+        last.retain(|(b, id), no| s(&h["boards"][b][id], "state") == if *no { "built" } else { "turned_down" } && !h["boards"][b][id]["card"].is_string());
+        if gone.is_empty() && last.is_empty() {
             return Ok(());
         }
-        for (b, id) in back {
-            h["boards"][&b][&id]["state"] = "turned_down".into();
+        for ((b, id), no) in last {
+            h["boards"][&b][&id]["state"] = if no { "turned_down" } else { "built" }.into();
         }
         for x in h["boards"].as_object_mut().into_iter().flat_map(|b| b.values_mut()).flat_map(|m| m.as_object_mut().into_iter().flat_map(|m| m.values_mut())).filter(|x| s(x, "state") == "suggested") {
             if gone.iter().any(|id| id == s(x, "card")) {
@@ -861,6 +866,8 @@ fn mark_offers(habits: &mut Value, journal: &Value) -> bool {
     any
 }
 
+const OFFERED: &str = "It was offered to you already.";
+
 /// Why nothing is offered for a habit a second time. A line of the memory may still be made clearer, or follow the user's
 /// newer words, for a habit that got something.
 fn offered(x: &Proposal, habit: &Value) -> Option<&'static str> {
@@ -869,7 +876,7 @@ fn offered(x: &Proposal, habit: &Value) -> Option<&'static str> {
     match s(habit, "state") {
         _ if x.newer => None,
         "turned_down" | "leave" => Some("You said no to an offer for this habit."),
-        "suggested" | "built" if !better => Some("It was offered to you already."),
+        "suggested" | "built" if !better => Some(OFFERED),
         _ if habit["refused"].is_string() && by_count => Some("An offer for this habit was turned down before."),
         _ => None,
     }
