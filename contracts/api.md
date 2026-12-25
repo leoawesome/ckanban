@@ -1993,6 +1993,7 @@ with its pass; see [the user](#from-the-user)).
   `restart`: the board restarts first, and the night starts right after. That is so only when nothing else is active, when the
   restart holds new work, or less than an hour before it does; with other runs holding the restart back the night starts on time
   and the restart waits for it too. `soon`: it starts within half a minute. `failed`: it couldn't start; the board keeps trying.
+  Such a night stays due: `nextAt` keeps its time until a start could save the day, and the day keeps no trace of the failed tries.
 - `nextAt`: null while no board is on. `latest`: the newest date with a day, null when there is none.
 - `used`: what the nights of the last 7 days took. `ai` is the AI that did them (null: no night used one). `weekPercent` is
   the share of that AI's weekly plan, rounded to one decimal; null when it isn't known (an AI without a weekly plan). `costUsd`

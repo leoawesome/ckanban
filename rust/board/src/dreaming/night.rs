@@ -67,6 +67,12 @@ fn restart_first(hold_in: Option<f64>, held: bool, others: usize) -> bool {
     held || hold_in.is_some_and(|ms| ms < NIGHT_ROOM_MS || others == 0)
 }
 
+/// Whether a night's line is left from a start that failed before it saved the next time and couldn't take the line out
+/// again: a night that began moved that time past its own start, so one from after the time that is still `due` never did.
+fn never_began(night: &Value, due: Option<f64>) -> bool {
+    s(night, "state") == "running" && due.zip(value_ms(night.get("at"))).is_some_and(|(due, at)| at >= due)
+}
+
 fn failed(e: impl std::fmt::Display) -> Bad {
     eprintln!("[dreaming] {e}");
     ("failed", "Something on the board went wrong while it read or saved the records.".into())
@@ -236,7 +242,8 @@ impl Dreaming {
         }
     }
 
-    /// The night's line in its day, and the next time. The switched-on boards, in the user's order.
+    /// The night's line in its day, then the next time: a night that can't save its day stays due. The switched-on boards, in
+    /// the user's order.
     fn open_night(&self, run: &Running, now: f64) -> Result<Vec<(String, f64)>, Fail> {
         let _l = self.lock.lock();
         let e500 = |e: String| (500, e);
@@ -245,12 +252,8 @@ impl Dreaming {
         if on.is_empty() {
             return Err((400, "Switch a board on first.".into()));
         }
-        self.files.settings_change(|v| {
-            // A time that has passed is used up by this night; one still to come stays.
-            if value_ms(v.get("nextAt")).is_none_or(|t| t <= now) {
-                v["nextAt"] = store::next_at(s(v, "at"), now).map(|t| iso(t).into()).unwrap_or(Value::Null);
-            }
-        }).map_err(e500)?;
+        let due = value_ms(set.get("nextAt")).filter(|t| *t <= now);
+        let before = self.files.day(&run.date).map_err(e500)?;
         self.files.day_change(&run.date, |d| {
             if !d["read"].is_array() {
                 d["read"] = json!([]);
@@ -261,9 +264,25 @@ impl Dreaming {
                 }
             }
             if let Some(l) = d["nights"].as_array_mut() {
+                l.retain(|n| !never_began(n, due));
                 l.push(json!({ "at": run.at, "endedAt": null, "state": "running", "error": null, "messages": 0, "boardsRead": 0, "weekPercent": null, "costUsd": null }));
             }
         }).map_err(e500)?;
+        let next = self.files.settings_change(|v| {
+            // A time that has passed is used up by this night; one still to come stays.
+            if value_ms(v.get("nextAt")).is_none_or(|t| t <= now) {
+                v["nextAt"] = store::next_at(s(v, "at"), now).map(|t| iso(t).into()).unwrap_or(Value::Null);
+            }
+        });
+        if let Err(e) = next {
+            // The day as it was. Should that fail too, `never_began` clears the line at the next try.
+            let name = format!("days/{}.json", run.date);
+            match before {
+                Some(d) => self.files.save(&name, &d).unwrap_or_else(|e| eprintln!("[dreaming] {e}")),
+                None => self.files.remove(&name),
+            }
+            return Err(e500(e));
+        }
         self.files.old_nights_go(&day_key(now - NIGHTS_DAYS * DAY_MS));
         Ok(on)
     }
@@ -1099,6 +1118,15 @@ mod tests {
         assert!(restart_first(hours(0.5), false, 2), "it would cut a long night off");
         assert!(restart_first(hours(0.0), true, 2), "new work is held");
         assert!(restart_first(None, true, 2));
+    }
+
+    #[test]
+    fn only_a_start_that_failed_loses_its_line() {
+        let n = |at: f64, state: &str| json!({ "at": iso(at), "state": state });
+        assert!(never_began(&n(20.0, "running"), Some(10.0)));
+        assert!(!never_began(&n(5.0, "running"), Some(10.0)), "an earlier night");
+        assert!(!never_began(&n(20.0, "failed"), Some(10.0)), "a night that a stop cut off");
+        assert!(!never_began(&n(20.0, "running"), None), "Run now, with no night due");
     }
 
     #[test]

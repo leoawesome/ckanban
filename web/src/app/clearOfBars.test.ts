@@ -52,6 +52,14 @@ test("pages end at an open side panel, so it hides none of their buttons", () =>
   expect(rule(css, ".app:has(.dock) .app-col > .phone-inbox").join()).toContain("var(--page-cover)");
 });
 
+// A phone on its side: the faces cover the right edge from top to bottom, so scrolling can't free a button there.
+test("on short screens Team, Memory and Dreaming end left of the faces, their top row and Defaults too", () => {
+  const short = Array.from(css.matchAll(/@media \(max-height: 480px\) and \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+  expect(short).toMatch(/\.team-page \{ --faces-w: calc\([^;]*var\(--ai-face\)/);
+  expect(short).toMatch(/\.team-page :is\(\.tp-list, \.tp-side, \.tp-single\) \{ padding-right: var\(--faces-w\)/);
+  expect(short).toMatch(/\.team-page :is\(\.tp-top, \.bset-scope, \.bset-pane\) \{ padding-right: calc\(var\(--faces-w\)/);
+});
+
 // "Get alerts on this phone?" is fixed above the bottom bar, where a page keeps Save.
 test("the phone's alerts card hides while a window, a menu or the phone's search is open or a Save bar shows", () => {
   const hides = css.split("}").filter((r) => /display: none/.test(r)).map((r) => r.split("{")[0].trim());

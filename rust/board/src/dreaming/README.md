@@ -10,7 +10,8 @@ The AIs have no tools. The board prepares what they read, checks every answer in
   Per board and part: read, finder, the board's checks, both reviewers at once, `journal.json`, changes, then the place.
   A due night starts although a restart waits, as long as other work holds that restart back; the restart then waits for the
   night too. It lets the restart go first (`restart_first`) when nothing else is active, when new work is held, or less than an
-  hour before that (`NIGHT_ROOM_MS`), so it isn't cut off. `waiting` tells the page why a due night isn't running.
+  hour before that (`NIGHT_ROOM_MS`), so it isn't cut off. `waiting` tells the page why a due night isn't running. A start
+  that fails leaves the night due and the day as it was (`open_night` saves the day before the next time), so the clock tries again.
   The boards take turns, part by part, and a night reads at most `NIGHT_PARTS`; the rest is read the next night.
 - `policy.rs`: the one table that says for each kind whether Dreaming changes it itself (with Undo) or makes a ticket. Today only a board's own memory is changed. Switch a kind over there and nowhere else; `CKANBAN_TEST_DREAM_ITSELF` does it for tests, so the code for the other kinds stays tested.
 - `read.rs`: what is new in a board's records between two times. Answers of web pages, browsers and connections are never read; pasted text never counts as the user's words, nor does a ticket that an automation or a remote agent wrote. A failed step of somebody's own program keeps only the kind of its error, and each kind of step is counted (worked, failed), so one that mostly works isn't called broken. About once a week per board, `ways` is a list of the last two weeks as facts about form (own words, links, pasted, attached) in a fixed size: habits that are thin on each day.

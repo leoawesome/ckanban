@@ -1,6 +1,6 @@
 /** Dreaming: settings, days, a night with stand-in AI answers, Undo and Redo (contracts/api.md, "Dreaming"). */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDaemon, type Daemon, until } from "./daemon";
@@ -1167,5 +1167,63 @@ describe("dreaming: a night that is due while a restart waits", () => {
     chmodSync(join(d.home, "dreaming"), 0o755);
     await until(async () => (await state()).running, 15_000, "the night");
     expect((await state()).waiting).toBe(null);
+  }, 120_000);
+
+  const days = () => join(d.home, "dreaming/days");
+  const saved = () => JSON.parse(readFileSync(settings(), "utf8"));
+  // While a start is being tried the board says it is running for a moment, so both of these wait for what stays.
+  const failing = () => until(async () => { const v = await state(); return v.waiting === "failed" && v; }, 15_000, "the reason");
+  const began = (l: string[]) => until(async () => (await nights()).map((n: any) => n.state).join() === l.join(), 15_000, `the nights ${l}`);
+  /** The local date, as the board names the day. */
+  const today = () => { const n = new Date(); return [n.getFullYear(), n.getMonth() + 1, n.getDate()].map((x) => String(x).padStart(2, "0")).join("-"); };
+
+  test("a night whose day can't be saved stays due, leaves nothing behind and is tried again", async () => {
+    await setup();
+    mkdirSync(days(), { recursive: true });
+    chmodSync(days(), 0o555);
+    due();
+    const at = saved().nextAt;
+    await failing();
+    // A few more tries change nothing.
+    await Bun.sleep(1_000);
+    expect(await failing()).toMatchObject({ running: null, nextAt: at, latest: null });
+    expect(readdirSync(days())).toEqual([]);
+    // A time the user picks meanwhile stays.
+    const picked = new Date(Date.now() + 3 * 60 * MIN);
+    const hm = [picked.getHours(), picked.getMinutes()].map((x) => String(x).padStart(2, "0")).join(":");
+    const next = (await d.api("PATCH", "/api/dreaming", { at: hm })).data.nextAt;
+    await Bun.sleep(1_000);
+    expect(await state()).toMatchObject({ waiting: null, nextAt: next, settings: { at: hm } });
+    due();
+    await failing();
+    chmodSync(days(), 0o755);
+    await began(["running"]);
+    expect((await state()).nextAt).toBe(next);
+  }, 120_000);
+
+  test("a start that can't save the next time puts the day back as it was", async () => {
+    await setup();
+    mkdirSync(days(), { recursive: true });
+    const file = join(days(), `${today()}.json`);
+    const earlier = { at: ago(60 * MIN), endedAt: ago(55 * MIN), state: "nothing", error: null, messages: 1, boardsRead: 1, weekPercent: null, costUsd: null };
+    const before = JSON.stringify({ date: today(), nights: [earlier], boards: [], read: ["one"] }, null, 2) + "\n";
+    writeFileSync(file, before);
+    writeFileSync(settings(), JSON.stringify({ ...saved(), nextAt: ago(-1500) }));
+    chmodSync(join(d.home, "dreaming"), 0o555);
+    await failing();
+    await Bun.sleep(1_000);
+    // Each try saves the day and takes it back at once.
+    await until(() => readFileSync(file, "utf8") === before, 5_000, "the day as it was");
+    chmodSync(join(d.home, "dreaming"), 0o755);
+    await began(["nothing", "running"]);
+  }, 120_000);
+
+  test("a line left from a start that failed isn't a second night", async () => {
+    await setup();
+    mkdirSync(days(), { recursive: true });
+    const line = (at: number, state: string) => ({ at: ago(at), endedAt: null, state, error: null, messages: 0, boardsRead: 0, weekPercent: null, costUsd: null });
+    writeFileSync(join(days(), `${today()}.json`), JSON.stringify({ date: today(), nights: [line(60 * MIN, "nothing"), line(MIN, "running")], boards: [], read: ["one"] }));
+    due();
+    await began(["nothing", "running"]);
   }, 120_000);
 });
