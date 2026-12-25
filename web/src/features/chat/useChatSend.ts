@@ -13,17 +13,22 @@ import { oldChatOk, OLD_CHAT_OK_MAX } from "./ChatParts";
 import type { PickedMention } from "../../lib/api/types/guests";
 
 type TypedDraft = { typed: string; mentions?: PickedMention[]; noRestart?: true };
-export type ChatDraft = string | { suggestion: string } | TypedDraft;
+/** `edited`: the user changed the suggested words, so the message is theirs too. */
+export type ChatDraft = string | { suggestion: string; edited?: true } | TypedDraft;
 export const isTypedDraft = (v: ChatDraft): v is TypedDraft =>
   typeof v === "object" && v !== null && "typed" in v && typeof v.typed === "string";
 export const draftText = (v: ChatDraft) => typeof v === "string" ? v : isTypedDraft(v) ? v.typed : v.suggestion;
+
+/** Whose words a message sent from the box is: typed, or a ready reply the user changed (`own`) or left as it was. */
+export const whose = (v: ChatDraft, text: string): { typed: boolean; own?: string } =>
+  typeof v === "string" || isTypedDraft(v) ? { typed: true } : v.edited ? { typed: false, own: text } : { typed: false };
 
 // Repeated mentions resolve once per handle on the server. Keep the binding
 // through moves and surrounding edits until the last matching token is gone.
 export function editDraft(prev: ChatDraft, text: string, pick?: PickedMention): ChatDraft {
   if (!text.trim()) return { typed: text };
   const typed = isTypedDraft(prev);
-  if (!pick && !typed && draftText(prev).trim()) return typeof prev === "string" ? text : { suggestion: text };
+  if (!pick && !typed && draftText(prev).trim()) return typeof prev === "string" ? text : { suggestion: text, edited: true };
   const next: TypedDraft = { typed: text };
   if (typed ? prev.noRestart : draftText(prev).trim()) next.noRestart = true;
   if (typed && prev.mentions?.length) {
@@ -95,7 +100,8 @@ export function useChatSend({
     send(draft, { draft: true, restartEligible: isTypedDraft(stored), fresh: true });
   };
 
-  /** `draft: false` (a quick reply tap) leaves what the user is typing in the message box alone. */
+  /** `draft: true`: what stands in the message box. Anything else is a button's or a ready reply's words, never typed,
+   *  and leaves what the user is typing in the box alone. */
   const send = async (text: string, how: SendHow = {}, retry?: Failure) => {
     // A command goes as `/name args`, the way the server queues it and the session shows it.
     const t = retry ? text : messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
@@ -118,7 +124,8 @@ export function useChatSend({
     return found === "removed" && r.running ? "later" : found;
   };
   const sendOnce = async (t: string, { draft: fromBox, form, ...how }: SendHow, retry?: Failure) => {
-    const mode: SendMode = retry?.mode ?? (fromBox !== false && (typeof stored === "string" || isTypedDraft(stored)) ? how : { ...how, typed: false });
+    // A failed send kept from before `typed` was always written was a typed one.
+    const mode: SendMode = retry ? { typed: true, ...retry.mode } : { ...how, ...(fromBox ? whose(stored, t) : { typed: false }) };
     if (!retry && fromBox && isTypedDraft(stored)) {
       if (stored.mentions?.length) mode.mentions = stored.mentions;
       if (stored.noRestart) mode.restartEligible = false;

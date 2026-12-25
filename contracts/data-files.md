@@ -620,6 +620,16 @@ Fix it.
     `{ "type": "ckanban_rewind_undo", "session_id" }` (Undo: the session's last cut is taken back). A chat read from
     the log once Claude's file is gone leaves out what was cut. Rewinds from before these markers can't be told from
     the log (its events carry no `parentUuid`), so their dropped messages still show there. Quick chats write them too.
+  - `by`, only on a message (a `user` event without a tool result), is who wrote it, set by the sender when it is sent:
+    `user` (typed in a text box of the board's page), `form` (answers to a form: picks, and what was typed into it),
+    `button` (a button, a ready reply or a saved snippet), `board` (the board itself: "continue" after a usage limit, a
+    restart, a hand-over, a follow-up, a status check, a run's instructions), `ticket` (another ticket's teammate), `ai`
+    (a quick chat, a remote agent, a session outside the board), `automation`, or `unknown`: the sender didn't say.
+    Only `user` and what was typed in a `form` are the user's words. `typed` holds only those words when a `user` message
+    has others in it: comments on a page or on changes, a snippet with words around it, messages of the user sent
+    together with the board's. The AI never sees either field. A line without `by` is from before 26 December 2026,
+    or its message waited in a queue an older board wrote. A waiting message keeps the same two fields in `queued` (a
+    quick chat: `pending`, `held`, `interrupted`, `accountBlock`). A huddle post has `source` instead.
 - **Writer:** `Store.appendActivity` (append). Saved keys are masked in the line (`maskSavedJson`). If a compressed
   copy exists, it is decompressed back first (see below).
 - **Reader:** paged from the end (`readJsonlPage`, about 512 KB per page); incomplete or bad lines are skipped. The

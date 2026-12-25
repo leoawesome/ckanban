@@ -27,14 +27,39 @@ test("each send identifies typed words and carries a distinct request ID", async
   }
   const root = createRoot(document.createElement("div"));
   act(() => root.render(createElement(Host)));
-  await act(async () => { await chat.send("ask @codex"); });
+  await act(async () => { await chat.send("ask @codex", { draft: true }); });
   await act(async () => { await chat.send("Ask @gemini", { draft: false }); });
   act(() => root.unmount());
   expect(sent).toMatchObject([{ text: "ask @codex" }, { text: "Ask @gemini", typed: false }]);
   expect(sent[0].typed).toBe(true);
+  expect(sent[1].own).toBeUndefined();
   expect(sent.map(r => r.restartEligible)).toEqual([false, false]);
   expect(sent[0].requestId).toMatch(/^[a-f0-9-]{36}$/);
   expect(sent[1].requestId).not.toBe(sent[0].requestId);
+});
+
+test("a button's words are never typed, and a changed ready reply is the user's", async () => {
+  let chat!: ReturnType<typeof useChatSend>;
+  const nothing = () => {};
+  const send = async (draft: Parameters<typeof editDraft>[0], text: string, how?: { draft: boolean }) => {
+    function Host() {
+      chat = useChatSend({
+        commands: null, draft, images: { uploading: false, clearError: nothing } as any, onError: nothing, running: false, setDraft: nothing,
+        setPending: nothing, setUndo: nothing, setUndone: nothing, slug: "b", stickToBottom: { current: true }, stopping: false, ticket: { id: "t1" } as any,
+      });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(createElement(Host)));
+    await act(async () => { await chat.send(text, how); });
+    act(() => root.unmount());
+    const { typed, own } = sent.at(-1);
+    return { typed, own };
+  };
+  // Try again under a failed run, while something typed stands in the box.
+  expect(await send({ typed: "half a thought" }, "Please try again")).toEqual({ typed: false, own: undefined });
+  expect(await send({ suggestion: "Ship it" }, "Ship it", { draft: true })).toEqual({ typed: false, own: undefined });
+  expect(await send(editDraft({ suggestion: "Ship it" }, "Ship it today"), "Ship it today", { draft: true })).toEqual({ typed: false, own: "Ship it today" });
 });
 
 test("a message the board took is marked sent, so it leaves Sending… once the run has it", async () => {

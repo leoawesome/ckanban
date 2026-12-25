@@ -180,7 +180,7 @@ export function useFileComments({ slug, chatId, file, html }: {
   const send = async () => {
     if (!key || file === null) return;
     try {
-      const n = await sendComments(key, (list) => mockMessage(file, list, c.missing), (text, requestId) => api.chat(slug, chatId, text, { typed: false, requestId }));
+      const n = await sendComments(key, (list) => mockMessage(file, list, c.missing), (text, requestId, own) => api.chat(slug, chatId, text, { typed: false, own, requestId }));
       if (n) toast(sentLabel(n), { tone: "ok" });
     } catch (e) {
       if (!(e instanceof NotStarted)) toast(`Comments not sent: ${e instanceof Error ? e.message : e}`, { tone: "error" });

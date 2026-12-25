@@ -444,8 +444,8 @@ export const api = {
   chat1: (slug: string, id: string) => req<QuickChat>("GET", chatsUrl(slug, id)),
   /** A new chat starts with its first message. */
   newChat: (slug: string, text: string, ai?: string, { restartEligible = false }: { restartEligible?: boolean } = {}) => req<QuickChat>("POST", chatsUrl(slug), { text, ai, typed: restartEligible, restartEligible, requestId: crypto.randomUUID() }),
-  /** Ask aside: a new chat on a copy of a working ticket's conversation, starting with this question. */
-  askAside: (slug: string, ticketId: string, text: string) => req<QuickChat>("POST", chatsUrl(slug), { text, asideOf: ticketId }),
+  /** Ask aside: a new chat on a copy of a working ticket's conversation, starting with this question. `mark`: whose words it is (`whose`). */
+  askAside: (slug: string, ticketId: string, text: string, mark: { typed: boolean; own?: string }) => req<QuickChat>("POST", chatsUrl(slug), { text, asideOf: ticketId, ...mark }),
   /** Who can float as a chat on this board (null: no board, the AIs alone) and who does. The choice is app wide. */
   floatingAis: (slug: string | null) => req<{ ais: FloatingAi[] }>("GET", floatingUrl(slug)),
   /** off: the AIs switched off; on: the other teammates switched on; order: every id in the chosen order. */
@@ -608,9 +608,11 @@ export const api = {
   /** fresh: "Send in a fresh chat" (the old chat stays visible, Claude no longer sees it). */
   /** `fresh`: "Send in a fresh chat". `keep`: "Send anyway" on an old chat, so the server keeps it (no automatic fresh chat).
    *  `requestId`: a Retry repeats its message's id, and the board takes a repeated id once (`sentBefore`: when).
-   *  `typed: false`: words the page put together or the user only tapped, so an @name in them calls no visitor. */
-  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: false; mentions?: PickedMention[]; restartEligible?: boolean; requestId?: string; signal?: AbortSignal } = {}) =>
-    req<Ticket & { guestTurn?: string; sentBefore?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: opts.requestId ?? crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), mentions: opts.mentions, typed: opts.typed !== false, restartEligible: opts.restartEligible === true }, opts.signal),
+   *  `typed: true`: the user typed the words. Without it they are ones the page put together or the user only tapped, so
+   *  an @name in them calls no visitor and they are never taken for the user's.
+   *  `own`: the words in such a message the user did type; the run log keeps them as theirs (`by`, `typed`). */
+  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; mentions?: PickedMention[]; restartEligible?: boolean; requestId?: string; signal?: AbortSignal } = {}) =>
+    req<Ticket & { guestTurn?: string; sentBefore?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: opts.requestId ?? crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), mentions: opts.mentions, typed: opts.typed === true, own: opts.own, restartEligible: opts.restartEligible === true }, opts.signal),
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),

@@ -9,6 +9,8 @@
   "properties": {
     "run": { "type": "integer", "minimum": 1, "description": "The ticket's run number. Quick chats always write 1." },
     "at": { "type": "string", "format": "date-time" },
+    "by": { "enum": ["user", "form", "button", "board", "ticket", "ai", "automation", "unknown"], "description": "Only on a message (a user event without a tool result): who wrote it, said by its sender. Missing on lines from before 26 December 2026 and on messages an older board had queued." },
+    "typed": { "type": "string", "description": "Only with by user: the words the user typed, when the message holds other words too." },
     "event": {
       "type": "object",
       "additionalProperties": true,

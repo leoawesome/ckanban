@@ -122,7 +122,7 @@ test("handoffs protect queued text, stale windows and converted sessions", async
     const file = (path: string) => JSON.parse(readFileSync(join(dir, path.split("/").at(-1) + ".json"), "utf8"));
     const saved = file(interrupted);
     expect(saved.interrupted.face).toBe(a);
-    expect(saved.pending).toEqual([{ face: b, prompt: "For B after restart" }]);
+    expect(saved.pending).toEqual([{ face: b, prompt: "For B after restart", by: "unknown" }]);
     writeFileSync(join(dir, "legacy.json"), JSON.stringify({ ...file(changed), id: "legacy", pending: ["Unaddressed"] }));
     await d.respawn();
     await until(async () => (await get(interrupted)).accountBlock?.ai === a, 20000, "interruption held");

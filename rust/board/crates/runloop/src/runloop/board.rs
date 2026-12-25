@@ -108,6 +108,8 @@ pub struct RunSt {
     pub steer_starts_work: bool,
     /// Queued messages written to this claude process (id, the text it was given), in order.
     pub in_flight: Vec<(String, String)>,
+    /// What this claude process was given and hasn't read yet, with who wrote it.
+    pub sent: super::writer::Sent,
     pub prompt_msg_id: Option<String>,
     /// Chat guests' answers sent to this process and not read yet: the message that carries them (None: the prompt)
     /// and their turn ids (`guest.rs`). Marked as delivered once the AI read that message; dropped with the process.

@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use super::board::{ActiveRun, RunError, RunLoop, corrupt, msg_id, msg_state, now_iso, obj, queued_of, ts};
 use super::rules;
 use super::types::ChatOptions;
+use super::writer::Writer;
 use crate::index::ticket::Tk;
 use crate::quickchat::text::localize_attachments;
 use crate::runs::js;
@@ -137,7 +138,9 @@ impl RunLoop {
         if let Some((_, ids)) = &guests {
             run.st.lock().guest_notes.push((Some(id.clone()), ids.clone()));
         }
+        run.st.lock().sent.steer(&text, super::writer::Writer::of(msg));
         if !h.send(&text, slash.as_deref() == Some("local")) {
+            run.st.lock().sent.not_sent(&text);
             run.st.lock().guest_notes.retain(|(m, _)| m.as_deref() != Some(id.as_str()));
             return false;
         }
@@ -308,7 +311,7 @@ impl RunLoop {
     }
 
     /// `editQueued`: fix a message Claude hasn't received yet; it keeps its place. Under the board's choice, as above.
-    pub fn edit_queued(&self, slug: &str, id: &str, msg: &str, text: &str) -> Result<Arc<Tk>, RunError> {
+    pub fn edit_queued(&self, slug: &str, id: &str, msg: &str, text: &str, writer: Writer) -> Result<Arc<Tk>, RunError> {
         if js::trim(text).is_empty() {
             return Err(RunError::other("message is empty"));
         }
@@ -319,8 +322,9 @@ impl RunLoop {
             let fix = |q: &mut Vec<Value>| {
                 for x in q.iter_mut().filter(|x| x.get("id").and_then(Value::as_str) == Some(&m)) {
                     x["text"] = Value::String(text.clone());
-                    // The user's own words now.
+                    // No longer the board's words.
                     if let Some(m) = x.as_object_mut() {
+                        writer.clone().changed(m, &text);
                         m.shift_remove("carriesOn");
                     }
                 }
@@ -368,7 +372,7 @@ impl RunLoop {
             self.patch_quiet(slug, id, p);
             return;
         }
-        let chat = super::types::Chat { text: String::new(), mode: "refine".into(), ..Default::default() };
+        let chat = super::types::Chat { text: String::new(), mode: "refine".into(), writer: super::writer::By::Board.into(), ..Default::default() };
         self.start(slug, id, Some(chat), None);
     }
 }
@@ -376,6 +380,8 @@ impl RunLoop {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    use super::super::writer::{By, Writer};
 
     /// Take back and Edit while the board decides: the rest ends at this very moment and takes the message along.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -386,12 +392,27 @@ mod tests {
             let id = super::super::test_board::ticket(&b, "Rests", json!({ "queued": q }));
             let going = b.runs.decide.lock();
             let (runs, i) = (b.runs.clone(), id.clone());
-            let click = std::thread::spawn(move || if edit { runs.edit_queued("b", &i, "q1", "new words") } else { runs.discard_queued("b", &i, "q1") }.map(|_| ()).map_err(|e| e.message));
+            let click = std::thread::spawn(move || if edit { runs.edit_queued("b", &i, "q1", "new words", Writer::default()) } else { runs.discard_queued("b", &i, "q1") }.map(|_| ()).map_err(|e| e.message));
             std::thread::sleep(std::time::Duration::from_millis(200));
             // `go_on` has read the message and hands it to the run now.
             b.runs.drop_queued("b", &id, &["q1".to_string()]);
             drop(going);
             assert_eq!(click.join().unwrap(), Err("message not found".to_string()), "edit: {edit}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_changed_message_is_whoever_changed_its() {
+        let b = super::super::test_board::board();
+        let q = json!([{ "id": "q1", "text": "My comments: too big", "at": "2026-12-17T00:00:00.000Z", "state": "held", "by": "user", "typed": "too big" }]);
+        let id = super::super::test_board::ticket(&b, "Rests", json!({ "queued": q }));
+        let edit = |text: &str, by: By| {
+            let t = b.runs.edit_queued("b", &id, "q1", text, by.into()).unwrap();
+            Writer::of(t.get("queued").unwrap()[0].as_object().unwrap())
+        };
+        let part = Writer { by: By::User, typed: Some("too big".into()) };
+        assert_eq!(edit("My comments: too big!", By::User), part, "the page's own words around them stay the page's");
+        assert_eq!(edit("Do it another way", By::Ai), By::Ai.into());
+        assert_eq!(edit("Use blue", By::User), By::User.into());
     }
 }

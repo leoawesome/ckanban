@@ -13,6 +13,7 @@ pub mod followup;
 pub mod limit;
 pub mod rules;
 pub mod types;
+pub mod writer;
 pub mod board;
 mod followups;
 mod followup_wait;

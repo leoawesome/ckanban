@@ -5,7 +5,7 @@ import { refused } from "../../lib/refused";
 import type { PickedMention } from "../../lib/api/types/guests";
 import type { Found } from "./findSent";
 
-export type SendMode = { expectedFace?: string; mentions?: PickedMention[]; fresh?: boolean; keep?: boolean; typed?: false; restartEligible?: boolean };
+export type SendMode = { expectedFace?: string; mentions?: PickedMention[]; fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; restartEligible?: boolean };
 /** A message the board hasn't confirmed, refused into the box, or the user dismissed. */
 export type Failure = {
   /** Its first request's id; `requestId` is the one its next Retry repeats. */

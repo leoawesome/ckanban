@@ -74,9 +74,32 @@ test("the words and their pictures go to a side chat, not to the ticket", async 
   typed(text);
   await draw();
   await press();
-  expect(posts).toEqual([{ url: "/api/profiles/b/chats", body: { text, asideOf: "t_1" } }]);
+  expect(posts).toEqual([{ url: "/api/profiles/b/chats", body: { text, asideOf: "t_1", typed: true } }]);
   expect(opened.map((c) => c.id)).toEqual(["side1"]);
   expect(box().value).toBe("");
+});
+
+test("a ready reply in the box isn't said to be typed; a changed one is the user's", async () => {
+  for (const [draft, mark] of [[{ suggestion: "What is left?" }, { typed: false }], [{ suggestion: "What is left?", edited: true }, { typed: false, own: "What is left?" }]] as const) {
+    posts.length = 0;
+    save(localStorage, draftKey("b", "t_1"), draft);
+    await draw();
+    await press();
+    expect(posts[0]?.body).toEqual({ text: "What is left?", asideOf: "t_1", ...mark });
+    await act(async () => root.render(null));
+  }
+});
+
+test("a waiting message taken back is still the user's own", async () => {
+  await draw({ running: false, queued: [{ id: "q1", text: "Use blue", at, state: "held" }] });
+  await act(async () => {
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Take back")!.click();
+    await new Promise((r) => setTimeout(r, 40));
+  });
+  expect(box().value).toBe("Use blue");
+  await draw();
+  await press();
+  expect(posts.at(-1)?.body).toEqual({ text: "Use blue", asideOf: "t_1", typed: true });
 });
 
 test("refused: the words are in the box with the reason, until they change", async () => {

@@ -164,7 +164,8 @@ impl QuickChats {
                 if let Some(token) = retry {
                     fields.insert("homeRetry".into(), token.clone());
                 }
-                self.send_new_on(slug, &msg, fields)
+                // Only the user's page gets here with a message.
+                self.send_new_on(slug, &msg, fields, crate::runloop::writer::By::User.into())
                     .map_err(|e| Error::other(e.message))
             }
             "history" | "edit" | "forget" | "undo" => {
@@ -416,12 +417,12 @@ async fn home_profile_limit_finishing_during_read() -> io::Result<()> {
     c.begin_question(SLUG, &cid, &mut chat, "Why?", None)?;
     let token = chat["homePending"]["token"].clone();
     // This current-thread test never yields to the spawned provider task.
-    c.start(SLUG, Map::new(), c.save(SLUG, chat), "Why?".into(), None);
+    c.start(SLUG, Map::new(), c.save(SLUG, chat), "Why?".into(), None, Default::default());
     let run = c.runs.lock()[&key(SLUG, &cid)].clone();
     let writer = c.clone();
     AFTER_PROFILE_READ.with(|hook| {
         hook.set(Some(Box::new(move || {
-            writer.hold(SLUG, &cid, json!({"error":"limit"}), &limit_resume());
+            writer.hold(SLUG, &cid, json!({"error":"limit"}), &limit_resume(), &Default::default());
             writer.finished(&run);
         })));
     });

@@ -69,5 +69,5 @@ export function finishUpload(key: string, token: string, replacement: string, er
   const text = typeof draft === "string" ? draft : "typed" in draft ? draft.typed : draft.suggestion;
   if (typeof text !== "string" || !text.includes(token)) return;
   const next = swapHolder(text, token, replacement, 0, 0).value;
-  save(store, key, typeof draft === "string" ? next : "typed" in draft ? { ...draft, typed: next } : { suggestion: next });
+  save(store, key, typeof draft === "string" ? next : "typed" in draft ? { ...draft, typed: next } : { ...draft, suggestion: next });
 }

@@ -14,6 +14,7 @@ import { TapTip } from "../../components/TapTip";
 import { TicketText } from "../../components/TicketText";
 import { CheckIcon, ChevronLeftIcon, MoreIcon, RefreshIcon } from "../../components/icons";
 import { comparedWith, fileCount, showTree } from "./changesText";
+import { ownWords } from "./commentStore";
 import { stepIndex } from "../../app/keynav";
 
 /**
@@ -114,7 +115,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
     try {
       await saveSent(withSent(sent, fresh));
       try {
-        await api.chat(slug, ticket.id, reviewMessage(fresh), { typed: false });
+        await api.chat(slug, ticket.id, reviewMessage(fresh), { typed: false, own: ownWords(fresh.map((c) => c.text)) });
       } catch (e) {
         await saveSent(sent).catch(() => {});
         throw e;

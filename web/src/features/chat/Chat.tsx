@@ -112,7 +112,7 @@ import { recentOutputs } from "../files/outputsOnce";
 import { useStop } from "./useStop";
 import { BackgroundBar, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
 import { useChatForms, type CardActions } from "./useChatForms";
-import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend } from "./useChatSend";
+import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend, whose } from "./useChatSend";
 import { clearAsked, SideChatContext, useQuotesIn } from "./sideChat";
 import { addQuote } from "./askQuote";
 import { QuickReplies } from "./QuickReplies";
@@ -280,7 +280,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     setAsking(true);
     setAsideError(null);
     try {
-      const chat = await api.askAside(slug, ticket.id, draft.trim());
+      const chat = await api.askAside(slug, ticket.id, draft.trim(), whose(asked, draft.trim()));
       clearAsked(slug, ticket.id, asked);
       storeDraft((now) => (draftText(now) === draftText(asked) ? "" : now));
       sideChats.open(chat);
@@ -744,9 +744,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     commands, draft: stored, images, onError, onStaleMention: guests.invalidate, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
   });
-  /** Hold on a quick reply: it goes into the message box to edit before sending. */
-  const editQuick = (t: string) => {
-    storeDraft({ suggestion: t });
+  /** Words put into the message box, to edit before sending. */
+  const intoBox = (t: string, v: ChatDraft) => {
+    storeDraft(v);
     requestAnimationFrame(() => {
       const box = composer.current;
       if (!box) return;
@@ -754,6 +754,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       box.setSelectionRange(t.length, t.length);
     });
   };
+  /** Hold on a quick reply: it isn't the user's until they change it. */
+  const editQuick = (t: string) => intoBox(t, { suggestion: t });
 
   // A ⌘K chat search hit (chatJump.ts): this chat loads older pages until the message is in, then scrolls to it and
   // rings it. A hit in one of this ticket's tasks opens that task's panel, whose chat takes it. (hitJump: above.)
@@ -1489,7 +1491,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // An AI that reads messages only between turns (Gemini, Grok): Send now ends its turn early.
   const waitsForTurn = (q: QueuedMessage) => running && !caps.steer && q.state !== "unsent" && !q.slash && !editable(q);
   // A message the user takes back goes into the box again, unless something new is typed there.
-  const takeBack = (text: string) => { if (!draft.trim()) editQuick(text); };
+  const takeBack = (text: string) => { if (!draft.trim()) intoBox(text, { typed: text, noRestart: true }); };
   const heldTurn = {
     now: (t: { id: string }) => void api.sendQueued(slug, ticket.id, t.id).catch((e) => onError(e.message)),
     back: (t: { id: string; text: string }) => void api.discardQueued(slug, ticket.id, t.id).then(() => takeBack(t.text), (e) => onError(e.message)),

@@ -6,6 +6,7 @@
 //!   `note` until the AI has been told that this is a side question.
 //! - `sideRun`: the launch (`SideSeed`), never sent to the page.
 
+use crate::runloop::writer::Writer;
 use super::*;
 use crate::provider::CLAUDE;
 use crate::runloop::aside::{self, SideSeed};
@@ -46,7 +47,7 @@ impl QuickChats {
 
     /// "Ask aside": `text` in a new side chat on a copy of the ticket's conversation as it is now. Err(409, body) when
     /// it can't be asked now. Blocking: copies the conversation with nothing held.
-    pub fn ask_aside(&self, slug: &str, ticket: &str, text: &str) -> Result<Value, (u16, Value)> {
+    pub fn ask_aside(&self, slug: &str, ticket: &str, text: &str, writer: Writer) -> Result<Value, (u16, Value)> {
         let no = |status: u16, m: &str| (status, json!({ "error": m }));
         let msg = js::trim(text).to_string();
         if msg.is_empty() {
@@ -83,7 +84,7 @@ impl QuickChats {
                 return Err(no(503, "The board is restarting. Try again in a moment."));
             }
             self.write_chat(slug, &saved, saved.clone()).map_err(|e| no(e.status, &e.message))?;
-            self.start(slug, profile, saved.clone(), msg, recipient);
+            self.start(slug, profile, saved.clone(), msg, recipient, writer);
         }
         self.emit(slug, &saved);
         Ok(self.view(slug, &saved))

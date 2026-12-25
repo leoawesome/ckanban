@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value, json};
 
+use super::writer::{By, Writer};
+
 /// `ActiveRun["chat"]`: set for runs started from the ticket chat (not the Ready queue).
 ///
 /// raw: `text` is the full prompt (planner wakes); return_to: the column such a run goes back to; quiet: a reply to
@@ -31,6 +33,8 @@ pub struct Chat {
     pub carries_on: bool,
     /// The board (not the user) sent this message while the ticket's last run still waited for the user's answer.
     pub asked: bool,
+    /// Who wrote `text`, for its line in the run log.
+    pub writer: Writer,
 }
 
 impl Chat {
@@ -83,6 +87,9 @@ impl Chat {
 /// `ChatOptions` of `Board.chat`.
 #[derive(Clone, Default)]
 pub struct ChatOptions {
+    /// Who wrote the message. A sender whose other options don't tell (`wrote`) says it here; one that says nothing is
+    /// `unknown` in the run log, never the user.
+    pub writer: Writer,
     /// Checked right before the message is queued: false refuses it (`StillRefused`) and nothing is queued.
     pub still: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     pub peer: bool,
@@ -128,6 +135,22 @@ impl ChatOptions {
         !self.peer && !self.from_planner && !self.host_wake && !self.follow_up && self.automation.is_none()
     }
 
+    /// Who wrote it, as said or as the other options tell.
+    pub fn wrote(&self) -> Writer {
+        if self.writer != Writer::default() {
+            return self.writer.clone();
+        }
+        if self.automation.is_some() {
+            By::Automation.into()
+        } else if self.from.is_some() {
+            By::Ticket.into()
+        } else if self.peer || self.host_wake || self.follow_up || self.board_resume || self.carries_on {
+            By::Board.into()
+        } else {
+            Writer::default()
+        }
+    }
+
     /// `flags(o)`: the queued-message fields these options set, in Bun's key order.
     pub fn flags(&self) -> Map<String, Value> {
         let mut m = Map::new();
@@ -170,6 +193,7 @@ impl ChatOptions {
         if let Some(f) = &self.closes_form {
             m.insert("closesForm".into(), Value::String(f.clone()));
         }
+        self.wrote().mark(&mut m);
         m
     }
 
@@ -178,6 +202,7 @@ impl ChatOptions {
         let b = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
         let o = |k: &str| m.get(k).filter(|v| v.is_object()).cloned();
         ChatOptions {
+            writer: Writer::of(m),
             peer: b("peer"),
             from_planner: b("fromPlanner"),
             from: o("from"),
@@ -201,4 +226,31 @@ impl ChatOptions {
 pub fn msg_flags(m: &Map<String, Value>) -> (bool, bool, Option<String>, bool, bool) {
     let b = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
     (b("peer"), b("fromPlanner"), m.get("slash").and_then(Value::as_str).map(str::to_string), b("hostWake"), b("followUp"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every kind of message says who wrote it, also after it waited in the queue; one that says nothing is nobody's.
+    #[test]
+    fn a_message_says_who_wrote_it() {
+        let d = ChatOptions::default;
+        let by = |o: ChatOptions| {
+            let m = o.flags();
+            assert_eq!(ChatOptions::of_message(&m).wrote(), o.wrote());
+            assert_eq!(super::super::rules::chat_for(&Map::new(), &m).writer, o.wrote());
+            m["by"].as_str().unwrap().to_string()
+        };
+        assert_eq!(by(d()), "unknown");
+        // "continue" after a usage limit, by itself or by the button, and a hand-over.
+        assert_eq!(by(ChatOptions { carries_on: true, wake: true, ..d() }), "board");
+        for o in [ChatOptions { host_wake: true, ..d() }, ChatOptions { follow_up: true, ..d() }, ChatOptions { peer: true, ..d() }, ChatOptions { board_resume: true, ..d() }] {
+            assert_eq!(by(o), "board");
+        }
+        assert_eq!(by(ChatOptions { from_planner: true, from: Some(json!({ "ticketId": "t_1", "title": "T" })), ..d() }), "ticket");
+        assert_eq!(by(ChatOptions { from_planner: true, automation: Some(json!({ "loopId": "l" })), ..d() }), "automation");
+        // The user's own message that waited for the reset is still theirs.
+        assert_eq!(by(ChatOptions { writer: By::User.into(), after_limit: true, wake: true, ..d() }), "user");
+    }
 }

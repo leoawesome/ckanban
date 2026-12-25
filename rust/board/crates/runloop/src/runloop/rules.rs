@@ -87,6 +87,10 @@ pub fn chat_mode_for(status: &str) -> &'static str {
 /// queued message (`text`, `peer`, `fromPlanner`, `slash`, `hostWake`, `followUp`). An outcome the ticket doesn't
 /// have reads as null in `from`.
 pub fn chat_for(t: &Map<String, Value>, msg: &Map<String, Value>) -> Chat {
+    Chat { writer: super::writer::Writer::of(msg), ..chat_of(t, msg) }
+}
+
+fn chat_of(t: &Map<String, Value>, msg: &Map<String, Value>) -> Chat {
     let text = s(msg, "text").unwrap_or("").to_string();
     let status = s(t, "status").unwrap_or("").to_string();
     let asked = s(t, "outcome") == Some("needs_input");

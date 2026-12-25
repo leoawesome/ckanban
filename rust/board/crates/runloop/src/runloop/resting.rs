@@ -109,7 +109,7 @@ impl RunLoop {
         // An interview held before its first question asks it now.
         if kept.is_empty() && text == CONTINUE_TEXT && t.is_some_and(|t| t.status == "planning" && !t.is("sessionStarted")) {
             self.patch(slug, id, obj(json!({ "limit": null, "outcome": null, "error": null })))?;
-            let chat = super::types::Chat { mode: "refine".into(), ..Default::default() };
+            let chat = super::types::Chat { mode: "refine".into(), writer: super::writer::By::Board.into(), ..Default::default() };
             if let Some(why) = self.start(slug, id, Some(chat), None) {
                 return Err(RunError::conflict(why));
             }
@@ -157,7 +157,7 @@ impl RunLoop {
         if run.st.lock().prompt_msg_id.is_some() || c.nudge || c.carries_on || c.slash.is_some() || crate::runs::js::trim(&c.text).is_empty() {
             return;
         }
-        let opts = ChatOptions { peer: c.quiet, host_wake: c.host_wake, follow_up: c.follow_up, from_planner: !c.user, ..Default::default() };
+        let opts = ChatOptions { peer: c.quiet, host_wake: c.host_wake, follow_up: c.follow_up, from_planner: !c.user, writer: c.writer.clone(), ..Default::default() };
         self.queue_unread(&run.slug, &run.id, &c.text, &opts);
     }
 

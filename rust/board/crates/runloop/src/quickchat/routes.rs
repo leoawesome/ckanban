@@ -193,9 +193,10 @@ impl QuickChats {
             };
             let me = self.clone();
             let text = text_of(&b);
+            let writer = self.writer_of(req.page, &text, b.as_ref());
             // "Ask aside" on a working ticket: the message starts a side chat on a copy of its conversation.
             if let Some(ticket) = b.as_ref().and_then(|b| b.get("asideOf")).and_then(Value::as_str).map(str::to_string) {
-                return blocking(move || match me.ask_aside(&slug, &ticket, &text) {
+                return blocking(move || match me.ask_aside(&slug, &ticket, &text, writer) {
                     Ok(v) => reply(201, v),
                     Err((status, body)) => reply(status, body),
                 })
@@ -213,7 +214,7 @@ impl QuickChats {
                 {
                     return reply(409, block);
                 }
-                me.send_new_on(&slug, &text, fields).map_or_else(from, |v| reply(201, v))
+                me.send_new_on(&slug, &text, fields, writer).map_or_else(from, |v| reply(201, v))
             })
             .await
             .unwrap_or_else(|| err(500, "send failed"));
@@ -333,7 +334,8 @@ impl QuickChats {
                     {
                         return reply(409, block);
                     }
-                    let v = match me.send_with(&slug, Some(&cid), &text, None, false, false, b.as_ref().and_then(|v| v.get("expectedFace"))) {
+                    let writer = me.writer_of(page, &text, b.as_ref());
+                    let v = match me.send_with(&slug, Some(&cid), &text, None, false, false, b.as_ref().and_then(|v| v.get("expectedFace")), writer) {
                         Ok(v) => v,
                         Err(e) => return from(e),
                     };

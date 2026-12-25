@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::board::{RunError, RunLoop, ts};
+use super::board::{RunError, RunLoop, obj, ts};
 use super::followups::FollowSet;
 use crate::tickets::sent_ids::{self, Sent};
 use super::types::ChatOptions;
+use super::writer::{By, Writer};
 use crate::tickets::rights::{Who, split_run};
 use crate::tickets::routes::{Reply, Req, Writes, body_obj};
 use crate::tickets::writer::{Refusal, bad, block};
@@ -105,6 +106,18 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
                 "POST" => "Waiting message sent",
                 _ => "Waiting message taken back",
             };
+            // Changed on the board's own page: the user typed it. A run or a chat changed it: its words.
+            let writer = |text: &str| -> Result<Writer, Refusal> {
+                let target = runs.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+                let r = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() }.rights(req.caller(), slug, Some(&target))?;
+                Ok(if r.any() {
+                    By::Ai.into()
+                } else if req.source.as_deref() == Some("ui") {
+                    Writer::of_page(text, &obj(json!({ "typed": true })), &crate::tickets::files::list_snippets(&runs.root, None))
+                } else {
+                    Writer::default()
+                })
+            };
             // A message held for a visitor at its limit (`guest_held`): the same edit, take back and send now; one sent
             // meanwhile says so (409).
             if runs.has_guest_turn(slug, id, msg) {
@@ -115,7 +128,7 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
                         if text.is_empty() {
                             return Err(bad("text is required"));
                         }
-                        runs.edit_held_guest(slug, id, msg, &text)
+                        runs.edit_held_guest(slug, id, msg, &text, writer(&text)?)
                     }
                     "POST" => runs.send_held_guest(slug, id, msg),
                     _ => runs.discard_held_guest(slug, id, msg),
@@ -131,7 +144,7 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
                     if text.is_empty() {
                         return Err(bad("text is required"));
                     }
-                    runs.edit_queued(slug, id, msg, &text)
+                    runs.edit_queued(slug, id, msg, &text, writer(&text)?)
                 }
                 "POST" => runs.send_queued(slug, id, msg),
                 _ => runs.discard_queued(slug, id, msg),
@@ -486,13 +499,21 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         // A remote agent's message says whose it is in the text Claude reads too, so it is never taken for the user's.
         None if !by_user && r.agent.is_none() => (
             format!("Message from {}: {text}", r.by.trim_start_matches("by ")),
-            ChatOptions { from_planner: true, fresh, keep, ..Default::default() },
+            ChatOptions { from_planner: true, fresh, keep, writer: By::Ai.into(), ..Default::default() },
         ),
         None => {
+            // Only the board's own page can say the user typed it.
+            let writer = if outside.is_some() {
+                By::Ai.into()
+            } else if page {
+                Writer::of_page(&text, &b, &crate::tickets::files::list_snippets(&runs.root, None))
+            } else {
+                Writer::default()
+            };
             (match &req.agent {
             Some(name) => format!("Message from the remote agent \"{name}\" (not the user): {text}"),
             None => text.clone(),
-        }, ChatOptions { fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() })
+        }, ChatOptions { writer, fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() })
         }
     };
     // Before the message is written, so the message in the conversation is never older than its mark.

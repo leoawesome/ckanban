@@ -433,7 +433,7 @@ impl RunLoop {
         if retry {
             let text = done_check::retry_prompt(&cmd, last.as_ref());
             self.patch(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, json!({ "at": now_iso(), "state": "retry", "command": cmd })) })))?;
-            return self.chat(slug, id, &text, super::types::ChatOptions::default());
+            return self.chat(slug, id, &text, super::types::ChatOptions { writer: super::writer::By::Button.into(), ..Default::default() });
         }
         self.note(slug, id, &format!("Marked done anyway: the done check ({cmd}) was skipped this time."));
         let mut p = obj(json!({
@@ -814,7 +814,12 @@ impl RunLoop {
             });
         };
         // A new process: notes sent to the one before and never read go out again.
-        run.st.lock().guest_notes.clear();
+        {
+            let mut st = run.st.lock();
+            st.guest_notes.clear();
+            // A run's own prompt, and what a later step of it is told, are the board's words.
+            st.sent.start(chat.as_ref().filter(|_| !resumed).map_or(super::writer::By::Board.into(), |c| c.writer.clone()));
+        }
         let chrome_note = browsers.as_ref().and_then(|b| b.note.clone());
         if browsers.as_ref().is_some_and(|b| b.no_chrome) {
             prep.prompt = crate::prompts::rules::without_chrome_rule(&prep.prompt);
@@ -1026,7 +1031,12 @@ impl RunLoop {
 
     /// `store.appendActivity`: one line of the run log, saved keys hidden.
     pub(crate) fn append_activity(&self, slug: &str, id: &str, run_no: f64, ev: &Value) {
-        let line = json!({ "run": ckanban_core::jsnum::num(run_no), "at": now_iso(), "event": ev });
+        self.append_activity_by(slug, id, run_no, ev, None);
+    }
+
+    /// `by`: who wrote the message this event is, when it is one.
+    fn append_activity_by(&self, slug: &str, id: &str, run_no: f64, ev: &Value, by: Option<super::writer::Writer>) {
+        let line = super::writer::line(ckanban_core::jsnum::num(run_no), &now_iso(), ev, by);
         let text = (self.opts.mask_json)(&js::stringify(&line));
         let file = self.tickets.ticket_dir(slug, id).join("activity.jsonl");
         if let Err(e) = crate::runs::run_log::append_line(&file, &text) {
@@ -1118,7 +1128,8 @@ impl RunLoop {
         if let Some(read) = rules::replay_text(ev) {
             self.delivered(run, &read);
         }
-        self.append_activity(slug, id, run_no, ev);
+        let by = run.st.lock().sent.read(ev);
+        self.append_activity_by(slug, id, run_no, ev, by);
         self.bus.emit_json(json!({ "type": "activity", "profile": slug, "id": id, "run": ckanban_core::jsnum::num(run_no), "event": ev }));
         let Some(sum) = summarize_event(ev, false) else { return };
         if run.st.lock().stop_requested {

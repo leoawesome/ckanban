@@ -188,6 +188,7 @@ impl RunLoop {
         if chat.carries_on {
             i.insert("carriesOn".into(), Value::Bool(true));
         }
+        chat.writer.mark(&mut i);
         if !draft.is_empty() {
             i.insert("partial".into(), Value::String(draft));
         }
@@ -522,7 +523,7 @@ impl RunLoop {
                     self.note(&slug, &t.id, "Follow-up interrupted by daemon restart; resuming.");
                     let back = rt.get("returnTo").and_then(Value::as_str).unwrap_or("review").to_string();
                     self.patch_quiet(&slug, &t.id, obj(json!({ "status": back, "lastActivity": null })));
-                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode: "act".into(), raw: true, return_to: Some(back), follow_up: true, ..Default::default() };
+                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode: "act".into(), raw: true, return_to: Some(back), follow_up: true, writer: super::writer::By::Board.into(), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                     continue;
                 }
@@ -584,10 +585,10 @@ impl RunLoop {
                 let b = |k: &str| crate::runs::js::truthy(i.get(k));
                 let mode = i.get("mode").and_then(Value::as_str).unwrap_or("act").to_string();
                 if let Some(p) = i.get("prompt").filter(|v| crate::runs::js::truthy(Some(v))) {
-                    let chat = Chat { text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), quiet: b("quiet"), user: b("user"), carries_on: b("carriesOn"), ..Default::default() };
+                    let chat = Chat { text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), writer: i.as_object().map(super::writer::Writer::of).unwrap_or_default(), quiet: b("quiet"), user: b("user"), carries_on: b("carriesOn"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 } else if self.waiting(&slug, &t.id).is_empty() {
-                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), carries_on: b("carriesOn"), ..Default::default() };
+                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, writer: super::writer::By::Board.into(), quiet: b("quiet"), user: b("user"), carries_on: b("carriesOn"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 }
             }
@@ -791,7 +792,7 @@ impl RunLoop {
         let text = crate::prompts::planning::status_nudge_prompt(&path.to_string_lossy(), &changes, &open);
         {
             let mut st = run.st.lock();
-            st.chat = Some(Chat { text, mode, raw: true, quiet: true, nudge: true, ..Default::default() });
+            st.chat = Some(Chat { text, mode, raw: true, quiet: true, nudge: true, writer: super::writer::By::Board.into(), ..Default::default() });
             st.prompt_msg_id = None;
             st.in_flight.clear();
             st.handle = None;

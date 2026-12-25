@@ -6,6 +6,7 @@
 //! `cleanup_worktree`; a deleted ticket's copy is removed the same way. Both only report with `CKANBAN_RUST_DELETE=0`
 //! (then the start-up sweep finds the copy later).
 
+use crate::runloop::writer::By;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -452,7 +453,8 @@ impl crate::git::ops::BoardOps for TicketOps {
         let (slug, id, text) = (slug.to_string(), id.to_string(), text.to_string());
         Box::pin(async move {
             let Some(r) = runs else { return Err(super::hooks::NOT_YET.to_string()) };
-            let opts = crate::runloop::types::ChatOptions { peer, ..Default::default() };
+            let writer = if peer { By::Board } else { By::Button }.into();
+            let opts = crate::runloop::types::ChatOptions { peer, writer, ..Default::default() };
             tokio::task::spawn_blocking(move || r.chat(&slug, &id, &text, opts).map(|t| Value::Object(t.json.clone())).map_err(|e| e.message))
                 .await
                 .map_err(|e| e.to_string())?

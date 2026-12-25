@@ -27,6 +27,7 @@ use super::ai::{self, Talk};
 use super::index::{CHAT_PAGE, Chat, ChatIndex};
 use crate::team::ai::{RunOn, run_on, saved_for};
 use crate::team::who::Who;
+use crate::runloop::writer::{self, By, Sent, Writer};
 use super::text::{self, CONTINUE_TEXT, Draft, DraftTracker, MESSAGE_MAX, TITLE_MAX};
 use crate::bus::Bus;
 use crate::runs::activity::summarize_event;
@@ -110,6 +111,8 @@ impl Default for RestartGate {
 struct RunState {
     handle: Option<RunHandle>,
     started: bool,
+    /// What the reply's AI was given and hasn't read yet, with who wrote it.
+    sent: Sent,
     /// Sent after the run stopped taking input: the next run starts with them.
     later: Vec<Value>,
     activity: Option<String>,
@@ -130,6 +133,7 @@ struct ActiveChat {
     id: String,
     /// The message this run started with, until Claude has it (a restart before then sends it again).
     prompt: String,
+    writer: Writer,
     state: Mutex<RunState>,
     done: watch::Sender<bool>,
 }
@@ -473,7 +477,12 @@ impl QuickChats {
     /// Result lines of the chat's runs, for today's spend (same shape as a ticket's activity log).
     /// One line of the chat's run log (`{run: 1, at, event}`), saved keys hidden.
     pub fn append_log(&self, slug: &str, id: &str, ev: &Value) {
-        let line = rjs::stringify(&json!({ "run": 1, "at": now(), "event": ev }));
+        self.append_log_by(slug, id, ev, None);
+    }
+
+    /// `by`: who wrote the message this event is, when it is one.
+    fn append_log_by(&self, slug: &str, id: &str, ev: &Value, by: Option<Writer>) {
+        let line = rjs::stringify(&writer::line(1.into(), &now(), ev, by));
         let line = match self.mask_json.get() {
             Some(m) => m(&line),
             None => line,
@@ -740,31 +749,41 @@ impl QuickChats {
         self.bus.emit_json(e);
     }
 
+    /// Who wrote a message the chat gets: only the board's own page can say the user typed it.
+    pub(super) fn writer_of(&self, page: bool, text: &str, body: Option<&Value>) -> Writer {
+        match body.and_then(Value::as_object) {
+            Some(b) if page => Writer::of_page(text, b, &crate::tickets::files::list_snippets(&self.dir.root, None)),
+            _ => Writer::default(),
+        }
+    }
+
     /// `send`: a message in a new chat (id None), to a reply in progress, or as a new reply in the same conversation.
     /// Blocking (file reads and writes).
     pub fn send(&self, slug: &str, id: Option<&str>, text_in: &str) -> Result<Value, ChatError> {
         let fields = if id.is_none() { Some(self.new_chat_fields(slug, None)?) } else { None };
-        self.send_with(slug, id, text_in, fields, false, false, None)
+        self.send_with(slug, id, text_in, fields, false, false, None, Writer::default())
     }
 
     /// A new chat with the AI or teammate `fields` names (`fields_for`), starting with its first message.
-    pub fn send_new_on(&self, slug: &str, text_in: &str, fields: Map<String, Value>) -> Result<Value, ChatError> {
-        self.send_with(slug, None, text_in, Some(fields), false, false, None)
+    pub fn send_new_on(&self, slug: &str, text_in: &str, fields: Map<String, Value>, writer: Writer) -> Result<Value, ChatError> {
+        self.send_with(slug, None, text_in, Some(fields), false, false, None, writer)
     }
 
     /// `send` to an existing chat for a new run: a reply in progress doesn't read it, the run after it does (a key
     /// box's or Connect box's answer: a key saved or a tool connected now reaches only runs that start afterwards).
     pub(crate) fn send_next_run(&self, slug: &str, id: &str, text_in: &str) -> Result<Value, ChatError> {
-        self.send_with(slug, Some(id), text_in, None, true, false, None)
+        self.send_with(slug, Some(id), text_in, None, true, false, None, By::Board.into())
     }
 
     /// `with`: who a new chat is with (none uses the board default).
     pub fn board_command(&self, slug: &str, id: Option<&str>, text: &str, ai: Option<&str>, expected: Option<&Value>) -> Result<Value, ChatError> {
         let fields = if id.is_none() { Some(self.new_chat_fields(slug, ai)?) } else { None };
-        self.send_with(slug, id, text, fields, false, true, expected)
+        self.send_with(slug, id, text, fields, false, true, expected, Writer::default())
     }
 
-    pub(super) fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, with: Option<Map<String, Value>>, next_run: bool, command: bool, expected: Option<&Value>) -> Result<Value, ChatError> {
+    /// `writer`: who wrote the message; a caller that doesn't know leaves it at the default, which is not the user.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, with: Option<Map<String, Value>>, next_run: bool, command: bool, expected: Option<&Value>, mut writer: Writer) -> Result<Value, ChatError> {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let retry = with.as_ref().and_then(|m| s(m,"homeRetry")).map(str::to_owned);
         let mut msg = js::trim(text_in).to_string();
@@ -821,10 +840,17 @@ impl QuickChats {
                         && let Some(Value::Array(held)) = c.get_mut("held")
                         && held.first().is_some_and(|item| item["prompt"] == msg)
                     {
-                        held.remove(0);
+                        // "Try again": still whose it was, also when nobody kept that (`By::Old`).
+                        if let Some(w) = held.remove(0).as_object().map(Writer::of) {
+                            writer = w;
+                        }
                         if held.is_empty() { c.shift_remove("held"); }
                     }
-                    c.shift_remove("accountBlock");
+                    if let Some(b) = c.shift_remove("accountBlock").filter(|b| b["unsent"] == msg)
+                        && let Some(w) = b.as_object().map(Writer::of)
+                    {
+                        writer = w;
+                    }
                 }
                 c
             }
@@ -870,9 +896,13 @@ impl QuickChats {
             }
             Some(recipient)
         } else { None };
-        let queued = |msg: String| match &recipient {
-            Some((id, _)) => json!({"face":id,"prompt":msg}),
-            None => Value::String(msg),
+        let queued = |msg: String| {
+            let mut m = obj(json!({ "prompt": msg }));
+            if let Some((id, _)) = &recipient {
+                m.insert("face".into(), json!(id));
+            }
+            writer.mark(&mut m);
+            Value::Object(m)
         };
         let saved = if command {
             self.save(slug, c)
@@ -887,8 +917,10 @@ impl QuickChats {
             // Claude is replying: it reads the message at its next step. Once its input has closed, the next run takes it.
             let local = text::localize_attachments(&msg, &self.attachments_dir());
             let mut st = run.state.lock();
+            st.sent.steer(&local, writer.clone());
             let sent = !next_run && !st.stop_requested && st.handle.as_ref().is_some_and(|h| h.send(&local, false));
             if !sent {
+                st.sent.not_sent(&local);
                 st.later.push(queued(msg));
             }
             drop(st);
@@ -896,7 +928,7 @@ impl QuickChats {
         } else {
             let saved=Arc::new(c);
             self.write_chat(slug,&saved,saved.clone())?;
-            self.start(slug, profile, saved.clone(), msg, recipient);
+            self.start(slug, profile, saved.clone(), msg, recipient, writer);
             saved
         };
         drop(_w);
@@ -909,7 +941,7 @@ impl QuickChats {
         Ok(self.view(slug, &saved))
     }
 
-    fn start(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>) {
+    fn start(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>, writer: Writer) {
         let id = s(&c, "id").unwrap_or("").to_string();
         let prompt = match crate::runloop::restart_asked::told(&self.dir.root, &format!("{slug}/{id}"), "quick") {
             Some(note) => format!("{prompt}\n\n{}", crate::prompts::chat::restart_done_note(&note)),
@@ -922,7 +954,9 @@ impl QuickChats {
             slug: slug.to_string(),
             id: id.clone(),
             prompt,
+            writer,
             state: Mutex::new(RunState {
+                sent: Sent::default(),
                 handle: None,
                 started: false,
                 later: Vec::new(),
@@ -983,16 +1017,18 @@ impl QuickChats {
             let me = self.clone();
             let (sl, cid, c0, unsent) = (slug.clone(), id.clone(), c.clone(), prompt_in.clone());
             let recipient = run.recipient.clone();
+            let run3 = run.clone();
             let got = tokio::task::spawn_blocking(move || {
+                let run = run3;
                 let talk = me.talk(&sl, &c0);
                 if recipient.is_some_and(|(face, _)| face != talk.face) {
-                    me.hold(&sl, &cid, ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent);
+                    me.hold(&sl, &cid, ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent, &run.writer);
                     return None;
                 }
                 match me.ready(&talk) {
                     Ok(()) => Some(talk),
                     Err(block) => {
-                        me.hold(&sl, &cid, block, &unsent);
+                        me.hold(&sl, &cid, block, &unsent, &run.writer);
                         None
                     }
                 }
@@ -1136,6 +1172,7 @@ impl QuickChats {
                 None => prompt,
             };
             setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
+            run.state.lock().sent.start(run.writer.clone());
             let me = self.clone();
             let r = run.clone();
             let (ev_provider, mut ev_session) = (provider.clone(), (ai != crate::provider::CLAUDE).then(|| sid.clone()));
@@ -1253,10 +1290,10 @@ impl QuickChats {
                     let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
                     // Known to be full before it started: Claude never got the message, so it waits whole.
                     let unread = crate::provider::claude::accounts::never_started(&out2.events);
-                    let text = if started && !unread { limit_resume() } else { prompt_in.clone() };
+                    let (text, writer) = if started && !unread { (limit_resume(), By::Board.into()) } else { (prompt_in.clone(), run2.writer.clone()) };
                     me.patch(&run2.slug, &run2.id, patch)?;
                     let block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
-                    me.hold(&run2.slug, &run2.id, block, &text);
+                    me.hold(&run2.slug, &run2.id, block, &text, &writer);
                     return None;
                 }
                 if out2.code != 0 && !handle2.stopped() {
@@ -1314,9 +1351,12 @@ impl QuickChats {
 
     /// The reply can't start, or stopped at a limit: the chat says why and until when
     /// (`error`), and keeps the whole answer with the message that would go on (`accountBlock`). Blocking.
-    fn hold(&self, slug: &str, id: &str, mut block: Value, unsent: &str) {
+    fn hold(&self, slug: &str, id: &str, mut block: Value, unsent: &str, writer: &Writer) {
         let error = block.get("error").cloned().unwrap_or(Value::Null);
         block["unsent"] = json!(unsent);
+        if let Some(m) = block.as_object_mut() {
+            writer.mark(m);
+        }
         self.patch(slug, id, obj(json!({ "error": error, "accountBlock": block })));
     }
 
@@ -1374,7 +1414,8 @@ impl QuickChats {
         }
         // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
         // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
-        self.append_log(slug, id, ev);
+        let by = st.sent.read(ev);
+        self.append_log_by(slug, id, ev, by);
         if let Some((at, text)) = crate::runloop::account_note::line_of(ev) {
             self.account_line(slug, id, at, text);
         }
@@ -1634,6 +1675,9 @@ impl QuickChats {
                     let mut pending = c.get("pending").and_then(Value::as_array).cloned().unwrap_or_default();
                     pending.extend(st.later.iter().cloned());
                     let mut interrupted = if st.started && !c.contains_key("botId") { json!({}) } else { json!({ "prompt": run.prompt }) };
+                    if interrupted.get("prompt").is_some() && let Some(m) = interrupted.as_object_mut() {
+                        run.writer.mark(m);
+                    }
                     if let Some((face, _)) = &run.recipient {
                         interrupted["face"] = json!(face);
                     }
@@ -1689,27 +1733,30 @@ impl QuickChats {
         let cut = next.shift_remove("interrupted").filter(|_| interrupted);
         let generated = cut.as_ref().is_some_and(|v| v["prompt"].is_null());
         let pending = next.shift_remove("pending").unwrap_or_default();
-        let mut texts = Vec::new();
+        let mut texts: Vec<(String, Writer)> = Vec::new();
         for item in cut.iter().chain(pending.as_array().into_iter().flatten()) {
             let prompt = item.as_str().or_else(|| item["prompt"].as_str()).unwrap_or(CONTINUE_TEXT);
+            let writer = if item.is_object() && item["prompt"].is_null() { By::Board.into() } else { item.as_object().map_or(By::Old.into(), Writer::of) };
             let face = item.get("face").and_then(Value::as_str);
             let matches = match &recipient {
                 Some((id, _)) => available && !id.is_empty() && (face == Some(id.as_str()) || home && face.is_none()),
                 None => face.is_none(),
             };
             if matches {
-                texts.push(prompt.to_owned());
+                texts.push((prompt.to_owned(), writer));
             } else {
                 let held = next.entry("held").or_insert_with(|| json!([]));
                 let Some(held) = held.as_array_mut() else { return };
-                held.push(json!({"face":face, "prompt":prompt}));
+                let mut m = obj(json!({"face":face, "prompt":prompt}));
+                writer.mark(&mut m);
+                held.push(Value::Object(m));
             }
         }
         if next.contains_key("botId") && !js::truthy(next.get("homePending")) {
             // Older shutdown records have only the queued input. Never
             // promote a generated continuation to an owner message.
             let user = texts.iter().skip(usize::from(generated))
-                .filter(|t| crate::sessions::markers::user_text(&json!(t)).is_some())
+                .map(|(t, _)| t).filter(|t| crate::sessions::markers::user_text(&json!(t)).is_some())
                 .cloned().collect::<Vec<_>>().join("\n\n");
             if !user.is_empty() {
                 next.insert("homePending".into(), json!({"user":user,"at":now(),"token":text::random_uuid()}));
@@ -1722,7 +1769,9 @@ impl QuickChats {
             return;
         }
         if !texts.is_empty() {
-            self.start(slug, profile, next, texts.join("\n\n"), recipient);
+            let writer = Writer::join(&texts);
+            let prompt = texts.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join("\n\n");
+            self.start(slug, profile, next, prompt, recipient, writer);
         }
     }
 
@@ -2141,7 +2190,8 @@ mod tests {
         assert!(!v.to_string().contains("v-123"));
         assert_eq!(c.answer_key_box(SLUG, "a1", "tu_keys", &keys, &e).unwrap_err().status, 409, "answered once");
         let held = c.get(SLUG, "a1").unwrap();
-        let msg = held["pending"][0].as_str().unwrap();
+        let msg = held["pending"][0]["prompt"].as_str().unwrap();
+        assert_eq!(held["pending"][0]["by"], "board");
         assert!(msg.contains("\nSaved on this Mac for this board: $SENTRY_AUTH_TOKEN (Sentry token)") && !msg.contains("v-123"), "{msg}");
         // Connect box.
         assert_eq!(c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "maybe" }), &e).unwrap_err().status, 400);
@@ -2152,14 +2202,14 @@ mod tests {
         assert_eq!(v["keyCards"]["tu_keys"]["saved"], json!(["SENTRY_AUTH_TOKEN"]), "the key box stays answered");
         assert_eq!(c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "connected" }), &e).unwrap_err().status, 409);
         let held = c.get(SLUG, "a1").unwrap();
-        assert!(held["pending"][1].as_str().unwrap().contains("\nI skipped connecting Gmail."));
+        assert!(held["pending"][1]["prompt"].as_str().unwrap().contains("\nI skipped connecting Gmail."));
         // "I'll do it myself" saves nothing and still resumes.
         chat(&c, "a2", false);
         let v = c.answer_key_box(SLUG, "a2", "tu_keys", &json!({ "self": true }), &e).unwrap();
         assert_eq!(v["keyCards"]["tu_keys"]["self"], true);
         // Every resume message is the board's, hidden from the chat (and from all that counts the user's messages).
         for m in c.get(SLUG, "a1").unwrap()["pending"].as_array().unwrap().iter().chain(c.get(SLUG, "a2").unwrap()["pending"].as_array().unwrap()) {
-            let m = m.as_str().unwrap();
+            let m = m["prompt"].as_str().unwrap();
             assert!(m.contains(r#"hidden="resume""#), "{m}");
             assert_eq!(crate::sessions::markers::user_text(&json!(m)), None, "{m}");
         }
@@ -2189,6 +2239,11 @@ mod tests {
         c.send(SLUG, Some("a1"), "again").unwrap();
         let got = c.get(SLUG, "a1").unwrap();
         assert!(got.get("accountBlock").is_none() && got["error"].is_null());
+        // "Try again" on one from before writers were kept: nobody knows whose it was, so its line gets no mark.
+        chat(&c, "o1", false);
+        c.patch(SLUG, "o1", obj(json!({ "accountBlock": { "code": "account-out", "unsent": "old words" } })));
+        c.send_with(SLUG, Some("o1"), "old words", None, false, false, None, By::Button.into()).unwrap();
+        assert_eq!(c.get(SLUG, "o1").unwrap()["pending"][0].get("by"), None);
         std::fs::remove_file(dir.path().join("usage-last.json")).unwrap();
         chat(&c, "r1", false);
         c.patch(SLUG, "r1", obj(json!({ "teammate": "rex", "teammateAt": "2026-12-12T00:00:00.000Z" })));

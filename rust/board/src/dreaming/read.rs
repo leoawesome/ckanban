@@ -22,6 +22,7 @@ use serde_json::Value;
 use super::store::s;
 use crate::prompts::question_forms::{ANSWERS, parse_answers};
 use crate::prompts::types::Question;
+use crate::runloop::writer::without_snippets;
 use crate::sessions::markers;
 
 /// One line of a log longer than this (a picture, a huge output) is skipped without parsing it.
@@ -55,6 +56,8 @@ pub struct Said {
     pub before: String,
     pub after: String,
     pub new_ticket: bool,
+    /// Its line said who wrote it.
+    pub marked: bool,
 }
 
 /// A step of a run that went wrong, or a run that ended without its result.
@@ -150,13 +153,20 @@ pub fn own_words(text: &str) -> String {
     if out.is_empty() { own.chars().take(FIRST).collect() } else { out.trim().to_string() }
 }
 
-/// Texts of the board, of other tickets and of buttons that stand where a typed message would.
+/// Texts of the board, of other tickets and of buttons that stand where a typed message would. Only for lines from
+/// before the board kept who wrote a message (`runloop::writer`, 26 Dec 2026): nothing is added for a new text. Once
+/// those lines are older than `WAYS_DAYS`, this, `TYPED_NOTE` and `not_theirs` can go.
 static NOT_TYPED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^(?:\d+ updates? from |Automatic CI|Pinned brief|The feature.s family|Tool ticket|Message from |This session is being|\[?Request interrupted|<",
         r"|/[a-z]|My answers:|Look again at (?:this idea|these \d+ ideas)|This change is already [\d,.]+ lines|That run stopped with an error",
         r"|Read the link and suggest what to do next|Help me refine this ticket\. Interview me|CI failed on PR #|Continue the work on this ticket\. You take over",
-        r"|From the (?:chat|run) of |Your previous run|Output token|These files changed in this ticket)",
+        r"|From the (?:chat|run) of |Your previous run|Output token|These files changed in this ticket",
+        r"|You closed the (?:huddle|meeting)\. Its summary |The board (?:restarted while you were replying|couldn't read your (?:questions|ticket proposal))",
+        r"|PR #\S+ \(\S*\) has conflicts with |That reply stopped with an error|Look at the picture and suggest what to do next",
+        r"|Please start .{1,300} again, so I can look at it\. It doesn't answer on this Mac",
+        // A quick chat's AI passing something on, before the board named the sender itself.
+        r"|(?:From )?[A-Z][^\s.,]+ (?:asked in a quick chat|\(via quick chat\))|From [^\s.,]+'s quick chat)",
     ))
     .expect("board texts")
 });
@@ -164,9 +174,59 @@ static NOT_TYPED: LazyLock<Regex> = LazyLock::new(|| {
 static TYPED_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:|What you remember.*|Which Chrome.*|Reply interrupted.*|Shared folder.*)$").expect("notes"));
 static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<ckanban-context note="([^"]*)""#).expect("a note"));
 
-/// The words the user typed in a log's user message, None when the board, a tool, another ticket or a button wrote it.
-fn typed(e: &Value) -> Option<String> {
-    from_user(e).filter(|t| !NOT_TYPED.is_match(t))
+/// "continue" alone says nothing about how the user wants to work, whoever sent it (mostly the board, after a limit).
+static BARE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:please )?continue(?: please)?[\s.!]*$").expect("a bare go-on"));
+
+/// The words the user typed in a log line's message, None when the board, a tool, another ticket or a button wrote it.
+fn typed(d: &Value) -> Option<String> {
+    let e = &d["event"];
+    let t = match d.get("by").and_then(Value::as_str) {
+        // Who wrote it is on the line: only the user's own words count, also those in a message that holds others.
+        Some("user") => match d.get("typed").and_then(Value::as_str) {
+            Some(own) => own.trim().to_string(),
+            None => message_words(e).filter(|t| !t.starts_with('/'))?,
+        },
+        Some(_) => return None,
+        None => from_user(e).filter(|t| !NOT_TYPED.is_match(t))?,
+    };
+    (!t.is_empty() && !BARE.is_match(&t)).then_some(t)
+}
+
+/// The answers to a form in a log line, None when it is none or not the user's.
+fn form_answers(d: &Value) -> Option<String> {
+    let t = match d.get("by").and_then(Value::as_str) {
+        Some("form") => message_words(&d["event"]),
+        Some(_) => None,
+        None => from_user(&d["event"]),
+    };
+    t.filter(|t| t.starts_with(ANSWERS))
+}
+
+/// Takes out of `l[from..]`, messages of older lines, what the board's other records say the user didn't type: what a
+/// Claude outside the board sent (`outsideIn` on the ticket), and saved snippets.
+fn not_theirs(l: &mut Vec<Said>, from: usize, outside: Option<&Value>, snippets: &[Value]) {
+    const NEAR: f64 = 10.0 * 60_000.0;
+    let marks: Vec<(f64, &str)> = outside.and_then(Value::as_array).into_iter().flatten().filter_map(|m| Some((value_ms(m.get("at"))?, s(m, "text")))).collect();
+    let mut i = from;
+    while i < l.len() {
+        let m = &mut l[i];
+        if m.marked {
+            i += 1;
+            continue;
+        }
+        let mut drop = marks.iter().any(|(at, t)| m.at >= at - 1_000.0 && m.at - at < NEAR && !t.is_empty() && m.text.starts_with(t));
+        if !drop && let Some(own) = without_snippets(&m.text, snippets) {
+            drop = own.is_empty();
+            m.len = own.chars().count();
+            m.own = own_words(&own);
+            m.text = own;
+        }
+        if drop {
+            l.remove(i);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// What the user typed into a form: each answer that is none of the options, and the note below. The questions and the
@@ -191,17 +251,22 @@ fn typed_answers(text: &str, asked: &[Question]) -> Option<(String, String)> {
     (!own.is_empty()).then(|| (own.join("\n"), about.join("\n")))
 }
 
+/// The words of a message in an older line that may be the user's, by its form.
 fn from_user(e: &Value) -> Option<String> {
     let set = |k: &str| e.get(k).is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
     if set("parent_tool_use_id") || set("isSynthetic") || set("origin") {
         return None;
     }
     let content = &e["message"]["content"];
-    let whole = markers::result_text(content);
-    if NOTE.captures(&whole).is_some_and(|c| !TYPED_NOTE.is_match(&c[1])) {
+    if NOTE.captures(&markers::result_text(content)).is_some_and(|c| !TYPED_NOTE.is_match(&c[1])) {
         return None;
     }
-    let u = markers::user_text(content)?;
+    message_words(e)
+}
+
+/// A message without what the board added for the AI; None for a command or a meeting's.
+fn message_words(e: &Value) -> Option<String> {
+    let u = markers::user_text(&e["message"]["content"])?;
     let t = u.text.trim();
     (u.kind == "text" && u.huddle.is_none() && u.command.is_none() && !t.is_empty()).then(|| t.to_string())
 }
@@ -416,20 +481,20 @@ fn read_log(path: &Path, from: &Where, (since, until): (f64, f64), out: &mut New
         }
         let results: Vec<&Value> = e["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result").collect();
         if results.is_empty() {
-            if let Some((own, about)) = from_user(e).filter(|t| t.starts_with(ANSWERS)).and_then(|t| typed_answers(&t, &asked)) {
+            if let Some((own, about)) = form_answers(&d).and_then(|t| typed_answers(&t, &asked)) {
                 if inside && own != last_typed {
                     open_said = Some(out.said.len());
                     let before = if about.is_empty() { tail(&last_answer, NEAR_MAX) } else { clip(&format!("(asked in a form) {about}"), NEAR_MAX) };
-                    out.said.push(Said { at, from: from.clone(), own: own_words(&own), len: own.chars().count(), text: clip(&own, TEXT_MAX), before, ..Default::default() });
+                    out.said.push(Said { at, from: from.clone(), own: own_words(&own), len: own.chars().count(), text: clip(&own, TEXT_MAX), before, marked: !d["by"].is_null(), ..Default::default() });
                 }
                 last_typed = own;
-            } else if let Some(t) = typed(e) {
+            } else if let Some(t) = typed(&d) {
                 let again = t == last_typed || offered.contains(&t.to_lowercase());
                 last_typed = t.clone();
                 offered.clear();
                 if inside && !again {
                     open_said = Some(out.said.len());
-                    out.said.push(Said { at, from: from.clone(), own: own_words(&t), len: t.chars().count(), text: clip(&t, TEXT_MAX), before: tail(&last_answer, NEAR_MAX), ..Default::default() });
+                    out.said.push(Said { at, from: from.clone(), own: own_words(&t), len: t.chars().count(), text: clip(&t, TEXT_MAX), before: tail(&last_answer, NEAR_MAX), marked: !d["by"].is_null(), ..Default::default() });
                 }
             }
             continue;
@@ -538,6 +603,7 @@ pub fn gather(dir: &DataDir, index: &crate::index::store::Index, slug: &str, sin
     let window = (since, until);
     let fresh = |p: &Path| std::fs::metadata(p).ok().and_then(|m| m.modified().ok()).is_some_and(|t| ckanban_core::time::system_ms(t) > since);
     let inside = |v: Option<&Value>| value_ms(v).filter(|t| *t > since && *t <= until);
+    let snippets = crate::tickets::files::list_snippets(&dir.root, Some(slug));
     // The board's tickets are kept in memory; each costs one stat here.
     for t in &index.list(slug).tickets {
         let from = Where { slug: slug.into(), ticket: Some(t.id.clone()), title: t.title.clone() };
@@ -554,10 +620,12 @@ pub fn gather(dir: &DataDir, index: &crate::index::store::Index, slug: &str, sin
         }
         // A log packed after Done has nothing new: a ticket that goes on gets its plain log back first.
         let log = dir.activity_path(slug, &t.id);
-        if fresh(&log)
-            && let Err(e) = read_log(&log, &from, window, &mut out)
-        {
-            eprintln!("[dreaming] {}: {e}", log.display());
+        if fresh(&log) {
+            let n = out.said.len();
+            if let Err(e) = read_log(&log, &from, window, &mut out) {
+                eprintln!("[dreaming] {}: {e}", log.display());
+            }
+            not_theirs(&mut out.said, n, t.json.get("outsideIn"), &snippets);
         }
     }
     let names = |d: PathBuf, end: &'static str| -> Vec<(PathBuf, String)> {
@@ -566,7 +634,9 @@ pub fn gather(dir: &DataDir, index: &crate::index::store::Index, slug: &str, sin
     for (p, id) in names(dir.chats_dir(slug), ".activity.jsonl") {
         if fresh(&p) {
             let title = ckanban_core::datafile::read_json(&p.with_file_name(format!("{id}.json"))).ok().flatten().map(|v| s(&v, "title").to_string()).unwrap_or_default();
+            let n = out.said.len();
             let _ = read_log(&p, &Where { slug: slug.into(), ticket: None, title: format!("quick chat {title}").trim().into() }, window, &mut out);
+            not_theirs(&mut out.said, n, None, &snippets);
         }
     }
     for (p, id) in names(dir.profile_dir(slug).join("huddles"), ".messages.jsonl") {
@@ -580,7 +650,7 @@ pub fn gather(dir: &DataDir, index: &crate::index::store::Index, slug: &str, sin
             let text = s(&m, "text").trim();
             if s(&m, "from") != "you" {
                 before = tail(text, NEAR_MAX);
-            } else if let Some(at) = inside(m.get("ts")).filter(|_| !text.is_empty()) {
+            } else if let Some(at) = inside(m.get("ts")).filter(|_| !text.is_empty() && s(&m, "source") == "ui") {
                 let host = ckanban_core::datafile::read_json(&p.with_file_name(format!("{id}.json"))).ok().flatten();
                 let ticket = host.as_ref().map(|h| s(h, "hostTicket").to_string()).filter(|t| !t.is_empty());
                 let from = Where { slug: slug.into(), ticket, title: format!("meeting: {}", host.as_ref().map(|h| s(h, "topic")).unwrap_or("")) };
@@ -833,15 +903,81 @@ mod tests {
 
     #[test]
     fn only_what_the_user_typed_counts() {
-        let ev = |t: &str| json!({ "type": "user", "message": { "role": "user", "content": t } });
+        let ev = |t: &str| json!({ "event": { "type": "user", "message": { "role": "user", "content": t } } });
         assert_eq!(typed(&ev("Shorter please")).as_deref(), Some("Shorter please"));
         assert_eq!(typed(&ev("Shorter please\n\n<ckanban-context note=\"What you remember\">\nx\n</ckanban-context>")).as_deref(), Some("Shorter please"));
         for no in ["3 updates from the board\n\n<ckanban-context note=\"Update from the board\">x</ckanban-context>", "Message from ticket t_20260101_abcd (\"A\"): do it", "/clear", "My answers:\n- yes", "<task-notification>x</task-notification>"] {
             assert_eq!(typed(&ev(no)), None, "{no}");
         }
         let mut e = ev("done");
-        e["origin"] = json!({ "kind": "task-notification" });
+        e["event"]["origin"] = json!({ "kind": "task-notification" });
         assert_eq!(typed(&e), None);
+    }
+
+    /// The user never typed these, though older logs have them in the form of a typed message: one of each way found.
+    #[test]
+    fn older_lines_without_a_writer() {
+        let steer = "\n\n<ckanban-context note=\"\">\n(Sent from the kanban board's ticket chat)\n</ckanban-context>";
+        let old = |t: &str| typed(&json!({ "event": say(t) }));
+        for no in [
+            // The board after a usage limit, the Continue button, a hand-over and a main ticket's word to its task.
+            "continue", "Continue.", "please continue",
+            "Continue the work on this ticket. You take over from Claude: the hand-off summary sent with this message says where it stands.",
+            "You closed the huddle. Its summary is in your outputs folder: huddles/h_1/summary.md. If it changes what this ticket should do next, tell the user.",
+            "The board restarted while you were replying. Continue where you left off.",
+            "PR #12 (https://github.com/a/b/pull/12) has conflicts with main. Resolve them:\n1. `git fetch`",
+            "That reply stopped with an error. Please try again.",
+            "Look at the picture and suggest what to do next.",
+            "Sam asked in a quick chat to add this to the ticket.",
+            "From Sam (via quick chat): ask the customer about the size.",
+            "From Sam's quick chat, 22 Dec 23:16: the customer said yes.",
+        ] {
+            assert_eq!(old(&format!("{no}{steer}")), None, "{no}");
+            assert_eq!(old(no), None, "{no}");
+        }
+        for yes in ["Continue with the blue one", "continue, but keep it short", "Can you continue?", "You closed the wrong one", "I asked in a quick chat, no answer"] {
+            assert_eq!(old(&format!("{yes}{steer}")).as_deref(), Some(yes));
+        }
+    }
+
+    /// A line that says who wrote it is believed, whatever its text looks like.
+    #[test]
+    fn only_a_line_marked_as_the_users_counts() {
+        let by = |by: &str, t: &str| typed(&json!({ "event": say(t), "by": by }));
+        assert_eq!(by("user", "Shorter please").as_deref(), Some("Shorter please"));
+        for who in ["board", "button", "ticket", "ai", "automation", "unknown", "someone new"] {
+            assert_eq!(by(who, "Shorter please"), None, "{who}");
+        }
+        // Words that look like the board's are the user's when they typed them, but a bare "continue" says nothing.
+        assert_eq!(by("user", "Your previous run was better").as_deref(), Some("Your previous run was better"));
+        assert_eq!(by("user", "continue"), None);
+        assert_eq!(by("user", "/clear"), None);
+        // The user's own words in a message that holds others too: it waited for a limit's reset, or is a comment on a page.
+        let mixed = json!({ "event": say("continue\n\nUse blue"), "by": "user", "typed": "Use blue" });
+        assert_eq!(typed(&mixed).as_deref(), Some("Use blue"));
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("l");
+        let mark = |at: &str, e: Value, by: &str| format!("{}\n", json!({ "run": 1, "at": at, "event": e, "by": by }));
+        let form = "My answers:\n- Which color? → Red\n\nKeep it short.";
+        std::fs::write(&f, mark(&t(1), say("continue"), "board") + &mark(&t(2), say(form), "form") + &mark(&t(3), say("Use red"), "unknown") + &mark(&t(4), say("Use blue"), "user")).unwrap();
+        let mut n = New::default();
+        read_log(&f, &Where::default(), (ms(0), ms(9)), &mut n).unwrap();
+        assert_eq!(n.said.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["Keep it short.", "Use blue"]);
+    }
+
+    /// A saved snippet and a message from a Claude outside the board, in older lines.
+    #[test]
+    fn what_the_board_keeps_elsewhere_tells_too() {
+        let said = |at: u32, t: &str| Said { at: ms(at), text: t.into(), own: t.into(), ..Default::default() };
+        let snips = [json!({ "text": "Check it on the phone and on the Mac." })];
+        let marks = json!([{ "at": t(3), "text": "Fix the login", "host": "Claude Code" }]);
+        let mut l = vec![said(1, "Check it on the phone and on the Mac."), said(2, "Make it blue. Check it on the phone and on the Mac."), said(3, "Fix the login"), said(50, "Fix the login")];
+        not_theirs(&mut l, 0, Some(&marks), &snips);
+        assert_eq!(l.iter().map(|x| (x.at, x.text.as_str())).collect::<Vec<_>>(), [(ms(2), "Make it blue."), (ms(50), "Fix the login")]);
+        // A line that says it was the user's is theirs, whatever was said beside it at the time.
+        let mut l = vec![Said { marked: true, ..said(3, "Fix the login") }];
+        not_theirs(&mut l, 0, Some(&marks), &snips);
+        assert_eq!(l.len(), 1);
     }
 
     fn line(at: &str, e: Value) -> String {

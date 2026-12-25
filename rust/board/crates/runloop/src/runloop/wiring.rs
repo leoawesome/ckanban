@@ -182,7 +182,7 @@ impl RunControl for LateRuns {
 /// otherwise.
 impl PlanRuns for RunLoop {
     fn wake(&self, slug: &str, id: &str, text: String, return_to: Option<String>) {
-        let chat = Chat { text, mode: "act".into(), raw: true, return_to, ..Default::default() };
+        let chat = Chat { text, mode: "act".into(), raw: true, return_to, writer: super::writer::By::Board.into(), ..Default::default() };
         if let Some(e) = self.start(slug, id, Some(chat), None) {
             eprintln!("[board] plan wake of {slug}/{id}: {e}");
         }

@@ -151,10 +151,10 @@
       "items": {
         "oneOf": [
           { "type": "string" },
-          { "type": "object", "required": ["face", "prompt"], "properties": { "face": { "type": "string" }, "prompt": { "type": "string" } } }
+          { "type": "object", "required": ["prompt"], "properties": { "face": { "type": "string" }, "prompt": { "type": "string" }, "by": { "type": "string" }, "typed": { "type": "string" } } }
         ]
       },
-      "description": "Queued messages checked against the current recipient before dispatch."
+      "description": "Queued messages checked against the current recipient before dispatch. by, typed: who wrote it, as in the run log."
     },
     "held": {
       "type": "array",

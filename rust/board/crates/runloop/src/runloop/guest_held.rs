@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::board::{RunError, RunLoop, obj};
 use super::guest::{GuestWho, Job, Pick, QUEUE_MAX};
+use super::writer::{By, Writer};
 use crate::index::ticket::Tk;
 use crate::provider::choice::{self, AiInfo};
 use crate::provider::provider_name;
@@ -59,6 +60,12 @@ pub fn full_text(text: &str) -> Option<(String, Value)> {
 /// A held turn's words, whole.
 pub fn words(stub: &Map<String, Value>) -> String {
     stub.get("fullText").and_then(Value::as_str).or_else(|| stub.get("text").and_then(Value::as_str)).unwrap_or("").to_string()
+}
+
+/// Whose words they are: only the user's own wait for a visitor, unless somebody else changed them since.
+fn held_writer(stub: &Map<String, Value>) -> Writer {
+    let w = Writer::of(stub);
+    if w.by == By::Old { By::User.into() } else { w }
 }
 
 /// Why a turn can't be changed or taken back: it was sent, or it is gone.
@@ -132,7 +139,7 @@ impl RunLoop {
     }
 
     /// Changes a held turn's words (blocking).
-    pub fn edit_held_guest(&self, slug: &str, id: &str, turn: &str, text: &str) -> Result<(), RunError> {
+    pub fn edit_held_guest(&self, slug: &str, id: &str, turn: &str, text: &str, writer: Writer) -> Result<(), RunError> {
         let (turn, text) = (turn.to_string(), text.to_string());
         self.tickets
             .update_with(slug, id, move |meta| {
@@ -142,6 +149,7 @@ impl RunLoop {
                     return Err(not_held(&turns, &turn));
                 };
                 let clipped: String = text.chars().take(TEXT_MAX).collect();
+                writer.changed(m, &text);
                 m.insert("text".into(), Value::from(clipped.clone()));
                 m.insert("fullText".into(), if clipped != text { Value::from(text.clone()) } else { Value::Null });
                 m.insert("editedAt".into(), Value::from(ckanban_core::time::iso(ckanban_core::time::now_ms())));
@@ -204,7 +212,7 @@ impl RunLoop {
         // It took over the desk since: the message is an ordinary one to whoever sits here, not a visit. Sent before it
         // leaves the list, so an error loses nothing.
         if self.get(slug, id).is_some_and(|t| self.seat_key(slug, &t) == pick.key) {
-            self.chat(slug, id, &words(stub), super::types::ChatOptions::default())?;
+            self.chat(slug, id, &words(stub), super::types::ChatOptions { writer: held_writer(stub), ..Default::default() })?;
             return self.discard_held_guest(slug, id, &turn);
         }
         let at_ms = stub.get("at").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).unwrap_or_else(|| self.now());
@@ -306,14 +314,16 @@ mod tests {
         let id = super::super::test_board::ticket(&b, "Visit", json!({ "guestTurns": [turn] }));
         // The sender read the message, then the user's change came in.
         let read = b.runs.held_guest_turn("b", &id, "g1").unwrap();
-        b.runs.edit_held_guest("b", &id, "g1", "new words").unwrap();
+        b.runs.edit_held_guest("b", &id, "g1", "new words", By::Ai.into()).unwrap();
+        assert_eq!(held_writer(&read), By::User.into(), "only the user's own words wait for a visitor");
+        assert_eq!(held_writer(&b.runs.held_guest_turn("b", &id, "g1").unwrap()), By::Ai.into(), "an AI changed them");
         // The visitor is busy, so what it will read can be looked at.
         b.runs.guest_jobs.lock().insert(format!("b/{id}/codex"), crate::runloop::guest::Slot { current: Some("g0".into()), ..Default::default() });
         b.runs.release_held_guest("b", &id, &read).unwrap();
         let sent: Vec<String> = b.runs.guest_jobs.lock()[&format!("b/{id}/codex")].queue.iter().map(|j| j.text.clone()).collect();
         assert_eq!(sent, ["new words"]);
         // Once it is sent the user is told so.
-        for e in [b.runs.edit_held_guest("b", &id, "g1", "too late").unwrap_err(), b.runs.discard_held_guest("b", &id, "g1").unwrap_err()] {
+        for e in [b.runs.edit_held_guest("b", &id, "g1", "too late", By::User.into()).unwrap_err(), b.runs.discard_held_guest("b", &id, "g1").unwrap_err()] {
             assert_eq!((e.status, e.message.as_str()), (409, "this message was already sent to @codex"));
         }
     }

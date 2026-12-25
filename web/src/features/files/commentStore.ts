@@ -57,12 +57,15 @@ export const useComments = (key: string | null): MockComment[] =>
 const sending = new Set<string>();
 export const useSending = (key: string | null): boolean => useSyncExternalStore(subscribe, () => key !== null && sending.has(key));
 
+/** The words the user typed in a message the page puts together from their comments. */
+export const ownWords = (notes: string[]) => notes.map((n) => n.trim()).join("\n");
+
 /**
  * Send all comments of a file as one message (`post`). They leave only once the board took it, each only if its words
  * are still those that were sent. The message's id is saved before it goes: the board takes a message tried again
  * once, also from another view, another tab or after a reload (`write` must give the same words again for that). Null when there is nothing to send or it is on its way.
  */
-export async function sendComments(key: string, write: (list: MockComment[]) => string | Promise<string>, post: (text: string, id: string) => Promise<unknown>): Promise<number | null> {
+export async function sendComments(key: string, write: (list: MockComment[]) => string | Promise<string>, post: (text: string, id: string, own: string) => Promise<unknown>): Promise<number | null> {
   const going = readComments(key);
   if (!going.length || sending.has(key)) return null;
   sending.add(key);
@@ -72,7 +75,7 @@ export async function sendComments(key: string, write: (list: MockComment[]) => 
     const text = await write(going);
     let last = loadSaved<{ text: string; id: string }>(browserStore(), at);
     if (last?.text !== text) save(browserStore(), at, (last = { text, id: crypto.randomUUID() }));
-    await post(text, last.id);
+    await post(text, last.id, ownWords(going.map((c) => c.note)));
     forget(browserStore(), at);
     const sent = new Map(going.map((c) => [c.id, c.note]));
     changeComments(key, (all) => all.filter((c) => sent.get(c.id) !== c.note));

@@ -215,7 +215,7 @@ export function useWebComments({ slug, chatId, session, page, canvas, width, onS
         const pictures = await uploadPictures(key, views);
         without = views.filter((v) => !pictures.has(v.id)).length;
         return webMessage(list, (v) => pictures.get(v.id) ?? null);
-      }, (text, requestId) => api.chat(slug, chatId, text, { typed: false, requestId }));
+      }, (text, requestId, own) => api.chat(slug, chatId, text, { typed: false, own, requestId }));
       if (!n) return;
       forget(browserStore(), picturesKey(key));
       void dropUnused();
