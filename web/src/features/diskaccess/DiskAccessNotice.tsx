@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { DiskAccessSteps } from "./DiskAccessSteps";
-import { READS_ALL, useDiskAccess, useOpenSettings } from "./useDiskAccess";
+import { OPENS_FINDER, READS_ALL, useDiskAccess, useOpenSettings } from "./useDiskAccess";
 
 /** How long "it is on" stays before the notice is gone. */
 const DONE_MS = 10_000;
@@ -53,7 +53,7 @@ export function DiskAccessNotice() {
           {access.here
             ? "macOS asked for access to other apps' data. Full Disk Access stops this popup."
             : "macOS asked for access to other apps' data. Turn on Full Disk Access at your Mac to stop this popup."}
-          <span className="access-help">{READS_ALL(access.here ? "this Mac" : "it")}</span>
+          <span className="access-help">{READS_ALL(access.here ? "this Mac" : "it")}{access.here && !opened && ` ${OPENS_FINDER}`}</span>
           {wrong && <span className="field-error" role="alert">{wrong}</span>}
         </span>
         {access.here && !opened && <button className="btn primary" disabled={opening} onClick={() => void open()}>Turn on Full Disk Access</button>}

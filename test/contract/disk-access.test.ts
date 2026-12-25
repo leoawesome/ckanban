@@ -73,6 +73,13 @@ mac("only the user on this Mac opens its windows, and nothing they send picks a 
   const [finder, settings, ...rest] = readFileSync(f("opened.log"), "utf8").trim().split("\n");
   expect(finder).toMatch(/^-R \/.*ckanban-rs$/);
   expect([settings, rest]).toEqual(["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles", []]);
+
+  // Already on: there is no file to add, so no Finder window.
+  rmSync(f("opened.log"));
+  access(true);
+  expect((await asUser(d.url, "POST", "/api/disk-access/open", {})).data).toEqual({ opened: true });
+  expect(readFileSync(f("opened.log"), "utf8").trim()).toBe(settings!);
+  access(false);
 }, 60_000);
 
 mac("the watch ends with the board, also when the board is killed; a log that can't be read costs only the notice", async () => {

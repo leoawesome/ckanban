@@ -223,12 +223,17 @@ impl DiskAccess {
         Ok(self.view(&self.state.lock()))
     }
 
-    /// Shows this program in Finder, then System Settings at Full Disk Access in front of it.
+    /// Opens System Settings at Full Disk Access. While the access isn't on, this program shows in Finder behind it, to
+    /// drag into the list.
     pub async fn open(self: &Arc<Self>) -> Result<(), String> {
         // First: the page may go away while the windows open.
         self.changed(|s| s.soon_until = Some(Instant::now() + SOON_FOR)).await;
-        let exe = ckanban_core::this_program().map_err(|e| e.to_string())?;
-        ckanban_board::git::share::reveal_file(&exe).await.map_err(|e| e.message)?;
+        self.check().await;
+        let on = self.state.lock().granted == Some(true);
+        if !on {
+            let exe = ckanban_core::this_program().map_err(|e| e.to_string())?;
+            ckanban_board::git::share::reveal_file(&exe).await.map_err(|e| e.message)?;
+        }
         let bin = std::env::var("CKANBAN_OPEN_BIN").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "open".into());
         let out = Command::new(bin).arg(SETTINGS_URL).stdin(Stdio::null()).output().await.map_err(|e| e.to_string())?;
         if !out.status.success() {

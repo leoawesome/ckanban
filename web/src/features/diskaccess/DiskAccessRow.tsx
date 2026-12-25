@@ -1,6 +1,6 @@
 import { Row } from "../settings/settingsParts";
 import { DiskAccessSteps } from "./DiskAccessSteps";
-import { READS_ALL, useDiskAccess, useOpenSettings } from "./useDiskAccess";
+import { OPENS_FINDER, READS_ALL, useDiskAccess, useOpenSettings } from "./useDiskAccess";
 
 /** Board settings, "This Mac": whether Full Disk Access is on, and the way to it. It works without the notice. */
 export function DiskAccessRow() {
@@ -14,6 +14,7 @@ export function DiskAccessRow() {
       help={<>
         Stops the "access data from other apps" popup, for all boards. {READS_ALL("this Mac")}
         {!access.here && <> Change it in System Settings on the Mac itself.</>}
+        {access.here && !opened && !on && <> {OPENS_FINDER}</>}
         {access.here && opened && !on && <DiskAccessSteps then="This row then says On." />}
       </>}>
       {access.here && <button type="button" className="btn" disabled={opening} onClick={() => void open()}>Open Mac settings</button>}

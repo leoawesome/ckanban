@@ -5,6 +5,9 @@ import type { DiskAccess } from "../../lib/api/types/diskAccess";
 /** What the AI teammates get with it: both places say it. */
 export const READS_ALL = (where: string) => `Your AI teammates can then read every file on ${where}, including Mail and Messages.`;
 
+/** Said before the button opens a Finder window, which it does only while the access isn't on. */
+export const OPENS_FINDER = "The button also shows the ckanban-rs file in Finder, for you to drag into the list.";
+
 /** Full Disk Access as the server knows it: read on open, on reconnect and when the page gets the focus, then kept by `disk-access.updated`. */
 export function useDiskAccess() {
   const [access, setAccess] = useState<DiskAccess | null>(null);
@@ -22,7 +25,7 @@ export function useDiskAccess() {
   return { access, setAccess };
 }
 
-/** Opens Mac settings and Finder on the board's Mac; `opened` once both are there. */
+/** Opens Mac settings on the board's Mac, and Finder while the access isn't on; `opened` once they are there. */
 export function useOpenSettings() {
   const [opening, setOpening] = useState(false);
   const [opened, setOpened] = useState(false);

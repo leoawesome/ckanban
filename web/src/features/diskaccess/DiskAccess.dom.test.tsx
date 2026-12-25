@@ -91,6 +91,15 @@ test("back from Mac settings, the row reads the access again", async () => {
   await until(() => row()!.querySelector(".access-state.on"));
 });
 
+test("the Finder window is announced before the button opens it, and only while the access isn't on", async () => {
+  await show(notice);
+  expect(notice()!.textContent).toContain("Finder");
+  expect(row()!.textContent).toContain("Finder");
+  event({ supported: true, granted: true, notice: false });
+  await until(() => row()!.querySelector(".access-state.on"));
+  expect(row()!.textContent).not.toContain("Finder");
+});
+
 test("nothing on a board that isn't on a Mac", async () => {
   Object.assign(access, { supported: false, granted: null, notice: false, here: false });
   await show(() => true);

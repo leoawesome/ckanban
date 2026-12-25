@@ -8,4 +8,5 @@ popup and reads whether the access is on.
 - `DiskAccessRow.tsx`: the row in Board settings, "This Mac".
 - `useDiskAccess.ts`, `DiskAccessSteps.tsx`: the state, the button's action and the steps both share.
 
-Only a page open on that Mac (`here`) gets the button that opens windows. Nothing shows when the board isn't on a Mac.
+Only a page open on that Mac (`here`) gets the button that opens windows: Mac settings, and Finder with the program's
+file only while the access isn't on. Nothing shows when the board isn't on a Mac.
