@@ -60,15 +60,32 @@ test("on short screens Team, Memory and Dreaming end left of the faces, their to
   expect(short).toMatch(/\.team-page :is\(\.tp-top, \.bset-scope, \.bset-pane\) \{ padding-right: calc\(var\(--faces-w\)/);
 });
 
+// Every other page's own controls at the right edge, measured at 844x390: New schedule, Browse… and the switches, Answer and
+// Open, a connection's Add and Refresh.
+test("on short screens Schedules, Board settings, Connections, the Inbox and a message end left of the faces too", () => {
+  const short = Array.from(css.matchAll(/@media \(max-height: 480px\) and \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+  const [, sized] = short.match(/\.app-col > :is\(([^)]*)\) \{ --faces-w: calc\(var\(--right-cover/) ?? [];
+  for (const page of [".team-page", ".routine-page", ".settings-page", ".phone-inbox", ".messages-page"]) expect(sized).toContain(page);
+  for (const part of [/\.routine-page > header \{/, /\.routine-page :is\(\.routine-content, \.routine-empty\) \{/, /\.settings-page \.bset-pane \{/,
+    /\.connections-page :is\(\.form\.mcp, \.cx-bar, \.cx-body\) \{/, /\.phone-inbox \{/, /\.messages-page \.messages-body \{/]) {
+    expect(short).toMatch(new RegExp(`${part.source}[^}]*padding-right: [^;]*var\\(--faces-w\\)`));
+  }
+  // Beside an open side panel Schedules has no room for two columns: the list stands over the detail with its own scroll.
+  expect(short).toMatch(/\.side-panels:not\(\[hidden\]\)\) [^{]*\.routine-columns \{ flex-direction: column/);
+  expect(short).toMatch(/\.side-panels:not\(\[hidden\]\)\) [^{]*\.routine-list \{[^}]*max-height: [^}]*padding-right: [^;]*var\(--faces-w\)/);
+  // The board keeps its equal margins.
+  expect(short).not.toMatch(/\.board\.bento[^{]*\{[^}]*padding-right/);
+});
+
 // The same screens: a notice strip's buttons sit at its right end, under the faces. The strips stand beside the pages in
 // the column, so a page that already ends left of the faces gets the room once.
 test("on short screens the notice strips under the top bar end left of the faces, on every page", () => {
   const short = Array.from(css.matchAll(/@media \(max-height: 480px\) and \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
-  expect(short).toMatch(/\.app-col > :is\(\.team-page, \.banner, \.access-open\) \{ --faces-w: calc\([^;]*var\(--ai-face\)/);
+  expect(short).toMatch(/\.app-col > :is\([^)]*\.banner, \.access-open\) \{ --faces-w: calc\([^;]*var\(--ai-face\)/);
   expect(short).toMatch(/\.app-col > :is\(\.banner, \.access-open\) \{ padding-right: [^;]*var\(--faces-w\)/);
   expect(short).not.toMatch(/\.app-col (?:> )?\{[^}]*padding-right/);
   // An open ticket covers the page behind it: counting its width would squeeze the strips' words and move the page.
-  expect(short).toMatch(/\.app:has\(\.dock\):has\(\.ai-fab\):has\(\.drawer-wrap\) \.app-col > :is\(\.banner, \.access-open\) \{ --faces-w: calc\(var\(--ai-face\) \+ var\(--sp-5\)\)/);
+  expect(short).toMatch(/\.app:has\(\.dock\):has\(\.ai-fab\):has\(\.drawer-wrap\) \.app-col > :is\([^)]*\.banner, \.access-open\) \{ --faces-w: calc\(var\(--ai-face\) \+ var\(--sp-5\)\)/);
 });
 
 // "Get alerts on this phone?" is fixed above the bottom bar, where a page keeps Save.
