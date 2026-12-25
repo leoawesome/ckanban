@@ -11,6 +11,9 @@
 // FAKE_MODE=workflow|workflow-nostop: starts a workflow (a background task) with FAKE_WF_AGENTS helper agents (default 5),
 // one every FAKE_WF_STEP_MS (default 20), each writing a transcript in FAKE_WF_DIR that costs $0.04. The host can stop
 // it with a stop_task control request (workflow-nostop refuses, like a CLI that can't).
+// FAKE_SIDE_FILE=<json>: with FAKE_SIDE_JSON, the first entry of this list whose `match` words are all in the call's
+// arguments or prompt answers it: `[{match: [..], text | limit: true, waitFile?}]` (read at each call; waitFile: answer once it exists;
+// `<<regex>>` in the text becomes what its first group finds in the prompt).
 // FAKE_SIDE_JSON=1: a side call (`-p --output-format json`, e.g. simplify) prints one JSON
 // result like the real CLI (text FAKE_SIDE_TEXT, cost $0.002) and exits; without it side calls get stream lines and fail.
 // FAKE_PLAN_FILE=<path>: JSON [{match, tools?: [{name, input}], text?, status?}]. A turn whose message contains `match` (the first
@@ -36,7 +39,7 @@
 // With --input-format stream-json it reads user messages from stdin like the real CLI: messages that
 // arrive mid-run are picked up at the next step (replayed with --replay-user-messages), later ones
 // get their own turn, and it exits at end of input.
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 // `claude auth status|login` (the board's sign-in strip and sheet), answered before anything is recorded so other tests
@@ -136,10 +139,18 @@ function recordedEnv(): Record<string, string | null> | undefined {
 // A small job streams its events while "Use extra credit" is off; it never reads messages from stdin.
 const sideStream = !args.includes("--input-format") && args.includes("--no-session-persistence") && args[args.indexOf("--output-format") + 1] === "stream-json";
 if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && (sideStream || args[args.indexOf("--output-format") + 1] === "json")) {
+  const picks: { match: string[]; text?: string; limit?: boolean; waitFile?: string }[] = process.env.FAKE_SIDE_FILE ? JSON.parse(readFileSync(process.env.FAKE_SIDE_FILE, "utf8")) : [];
+  const asked = process.env.FAKE_SIDE_STDIN || picks.length ? await Bun.stdin.text() : null;
+  const pick = picks.find((p) => p.match.every((m) => args.join("\n").includes(m) || asked!.includes(m)));
   // FAKE_ARGS_SIDE=1: side calls are recorded in FAKE_ARGS_FILE too (with their stdin as the prompt).
   if (process.env.FAKE_ARGS_FILE && process.env.FAKE_ARGS_SIDE) {
     const env = recordedEnv();
-    appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: process.env.FAKE_SIDE_STDIN ? await Bun.stdin.text() : null, side: true, ...(env ? { env } : {}) }) + "\n");
+    appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: asked, side: true, ...(env ? { env } : {}) }) + "\n");
+  }
+  while (pick?.waitFile && !existsSync(pick.waitFile)) await Bun.sleep(20);
+  if (pick?.limit) {
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your weekly limit · resets 5am", total_cost_usd: 0, session_id: "side" }) + "\n");
+    process.exit(1);
   }
   if (accountLimit && !existsSync(`${configDir}/.fake-side-free`)) {
     process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: `You've hit your session limit · resets |${accountLimit}`, total_cost_usd: 0, session_id: "side" }) + "\n");
@@ -150,7 +161,7 @@ if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && (sideStrea
     if (sideStream) process.stdout.write(JSON.stringify(creditEvent("side")) + "\n");
     await Bun.sleep(Number(process.env.FAKE_CREDIT_MS ?? 2500));
   }
-  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: process.env.FAKE_SIDE_TEXT ?? "In plain words: it is done.", total_cost_usd: 0.002, session_id: "side" }) + "\n");
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: pick?.text?.replace(/<<(.+?)>>/g, (_, re) => new RegExp(re).exec(asked ?? "")?.[1] ?? "") ?? process.env.FAKE_SIDE_TEXT ?? "In plain words: it is done.", total_cost_usd: 0.002, session_id: "side" }) + "\n");
   process.exit(0);
 }
 const streamIn = args.includes("--input-format");

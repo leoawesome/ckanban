@@ -531,7 +531,7 @@ const GENERAL: &str = "A lesson is one short rule about one thing (at most 200 c
 /// How a lesson is sorted: the learning call and the sort pass both use it.
 const AUDIENCE: &str = "Set \"for\" to \"replies\" when the rule is only about how a teammate talks with the user (how it words, orders or shortens its replies and reports to the user, what it asks the user and when, when it waits for the user's yes) or about steps that only the run talking to the user takes (asking the user, getting approvals, marking tasks or tickets done, reporting progress, putting the work live, restarting the app, asking the user to pick new work). Set it to \"work\" when the rule is about doing the work itself (checks, tests, tools, files, finishing every part, trying a fix on the real screen), even when the mistake showed up in a reply. Drafts of messages, posts or documents written for other people (customers, colleagues, the public) are work too, so a rule about how to write them is \"work\". Teammates also run tasks that nobody talks to and that report to another teammate: they get the \"work\" rules only.";
 
-pub(super) const PLAIN: &str = "Write for a person who is not technical: plain everyday words. No filler, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in.";
+pub const PLAIN: &str = "Write for a person who is not technical: plain everyday words. No filler, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in.";
 
 pub static LEARN_SYSTEM: LazyLock<String> = LazyLock::new(|| {
     format!(

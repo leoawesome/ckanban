@@ -131,6 +131,9 @@ pub fn morning_digest_at(ms: f64, n: &Night) -> f64 {
     if in_night(ms, n) { night_end(ms, n) + MORNING_GRACE_MS } else { ms }
 }
 
+/// One change of `helper.json` at a time: each reads it whole and writes it whole.
+static WRITES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
 /// `<root>/helper.json`.
 pub struct HelperSettingsStore {
     pub file: PathBuf,
@@ -181,6 +184,7 @@ impl HelperSettingsStore {
 
     /// Changes model, night and nightOptIn; Err with a plain message on bad input.
     pub fn update(&self, raw: &Value) -> Result<HelperSettings, String> {
+        let _g = WRITES.lock();
         let mut s = self.get();
         let Some(r) = raw.as_object() else { return Ok(s) };
         if let Some(m) = r.get("model") {
@@ -219,6 +223,7 @@ impl HelperSettingsStore {
         if len16(&t) > FEEDBACK_MAX {
             return Err(format!("text is too long ({} characters, max {FEEDBACK_MAX})", len16(&t)));
         }
+        let _g = WRITES.lock();
         let mut s = self.get();
         let now = (self.now)();
         let id = format!("f_{}{}", base36(now as u64), hex(2));
@@ -237,7 +242,25 @@ impl HelperSettingsStore {
         Ok(line)
     }
 
+    /// New words for a line the board added itself (Dreaming, its Undo and Redo), only while it still says `old`. Its
+    /// time stays, so the change by itself is no news to the alerts job.
+    pub fn change_feedback(&self, id: &str, old: &str, text: &str) -> Result<(), String> {
+        let t = trim(&squash_ws(text)).to_string();
+        if t.is_empty() || len16(&t) > FEEDBACK_MAX {
+            return Err(format!("an alert rule has 1 to {FEEDBACK_MAX} characters"));
+        }
+        let _g = WRITES.lock();
+        let mut s = self.get();
+        let line = s.feedback.iter_mut().find(|f| f.get("id").and_then(Value::as_str) == Some(id)).ok_or("that alert rule is gone")?;
+        if line["text"].as_str() != Some(old) {
+            return Err("that alert rule has changed since".into());
+        }
+        line["text"] = t.into();
+        self.save(&s)
+    }
+
     pub fn remove_feedback(&self, id: &str) -> bool {
+        let _g = WRITES.lock();
         let mut s = self.get();
         let before = s.feedback.len();
         s.feedback.retain(|f| f.get("id").and_then(Value::as_str) != Some(id));
@@ -280,5 +303,19 @@ mod tests {
         assert_eq!(hm("24:00"), None);
         assert_eq!(hm("7:0"), None);
         assert_eq!(hm("007:00"), None);
+    }
+
+    #[test]
+    fn an_alert_rule_changes_only_from_the_words_it_has() {
+        let d = tempfile::tempdir().unwrap();
+        let st = HelperSettingsStore::new(d.path(), std::sync::Arc::new(|| 1.0));
+        let line = st.add_feedback(Some(&"Old words".into()), "suggested").unwrap();
+        let id = line["id"].as_str().unwrap();
+        st.change_feedback(id, "Old words", " New   words ").unwrap();
+        assert_eq!((st.get().feedback[0]["text"].as_str(), st.get().feedback[0]["id"].as_str()), (Some("New words"), Some(id)));
+        assert!(st.change_feedback(id, "Old words", "Other").unwrap_err().contains("changed since"));
+        assert!(st.change_feedback("nope", "New words", "Other").unwrap_err().contains("gone"));
+        assert!(st.change_feedback(id, "New words", " ").is_err());
+        assert_eq!(st.get().feedback[0]["text"], "New words");
     }
 }

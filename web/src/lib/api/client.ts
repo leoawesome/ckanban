@@ -20,6 +20,7 @@ import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, 
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
+import type { DreamChange, DreamDay, DreamingState } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
 import type { AiTool } from "./types/aiTools";
@@ -412,6 +413,12 @@ export const api = {
   /** Undo (or redo) a change of the memory. */
   undoLearned: (slug: string, id: string, redo = false) =>
     req<Omit<MemoryChange, "undo">>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
+  /** Dreaming: its settings, a night running now and what the nights used. It covers every board. */
+  dreaming: () => req<DreamingState>("GET", "/api/dreaming"),
+  setDreaming: (patch: { at?: string; boards?: Record<string, boolean> }) => req<DreamingState>("PATCH", "/api/dreaming", patch),
+  /** One day, or the newest one ("latest"). */
+  dreamDay: (date: string) => req<DreamDay>("GET", `/api/dreaming/days/${encodeURIComponent(date)}`),
+  undoDream: (id: string, redo = false) => req<DreamChange>("POST", `/api/dreaming/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
   inviteToHuddle: (slug: string, id: string, ticketId: string) => req<HuddleParticipant>("POST", `${hud(slug, id)}/invite`, { ticketId }),
   huddleFindings: (slug: string, id: string, action: "add" | "resolve", arg: { text?: string; id?: string }) =>
     req<HuddleFinding[]>("POST", `${hud(slug, id)}/findings`, { action, ...arg }),

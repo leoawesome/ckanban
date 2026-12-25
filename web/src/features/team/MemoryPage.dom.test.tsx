@@ -31,7 +31,7 @@ async function page(answer: Answer, props: Partial<Parameters<typeof MemoryPage>
   }) as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  flushSync(() => root.render(<><MemoryPage slug="sample" {...props} /><Toaster /></>));
+  flushSync(() => root.render(<><MemoryPage slug="sample" boardName="Bakery" {...props} /><Toaster /></>));
   await settle();
   const button = (name: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(name))!;
   return {
@@ -53,31 +53,48 @@ async function page(answer: Answer, props: Partial<Parameters<typeof MemoryPage>
   };
 }
 
-test("rules by board, facts by topic, and a search opens what it finds", async () => {
+test("one side at a time, facts by topic, and a search finds on both", async () => {
   const opened: string[] = [];
   const memory = view({
-    rules: [...[1, 2, 3, 4, 5].map((n) => rule(`r${n}`, `Rule ${n}`)), rule("r6", "Everywhere", { scope: "all", source: { ...USER, kind: "ticket", by: "board", ticket: "t_old" } })],
+    rules: [...[1, 2, 3, 4, 5, 6].map((n) => rule(`r${n}`, `Rule ${n}`)), rule("r7", "Everywhere", { scope: "all", source: { ...USER, kind: "ticket", by: "board", ticket: "t_old" } })],
     facts: [fact("f_1", "Prices", "Stone tops", { opened: 6, source: { ...USER, kind: "meeting" }, date: "2026-12-16" }), fact("f_2", "Shop", "Hours", { scope: "all" }), fact("f_3", "prices", "Delivery")],
   });
   const p = await page((url) => (url === "memory" ? memory : learned()), { onOpenTicket: (id) => opened.push(id) });
   try {
-    expect([...p.host.querySelectorAll(".mem-h")].map((h) => h.textContent)).toEqual(["Rules 6", "Facts 3"]);
-    // A phone shows the first five; the topics are closed.
+    const heads = () => [...p.host.querySelectorAll(".mem-h")].map((h) => h.textContent);
+    const side = (name: string) => p.button(name, p.host.querySelector("[role=group][aria-label='Whose memory']")!);
+    const pressed = () => ["This board", "All boards"].map((n) => side(n).getAttribute("aria-pressed"));
+    expect(heads()).toEqual(["Rules 6", "Facts 2"]);
+    expect(pressed()).toEqual(["true", "false"]);
+    expect(side("This board").textContent).toBe("This board Only teammates on Bakery get these. 6 rules, 2 facts");
+    expect(side("All boards").textContent).toBe("All boards Every teammate on every board gets these. 1 rule, 1 fact");
+    // The first five; the topics are closed. "Show all" puts the keyboard on the first line it adds.
     expect(p.titles()).toEqual(["Rule 1", "Rule 2", "Rule 3", "Rule 4", "Rule 5"]);
     await p.click("Show all 6");
-    expect([...p.host.querySelectorAll(".mem-pin")].map((h) => h.textContent)).toEqual(["This board", "All boards"]);
+    expect(p.titles().length).toBe(6);
+    expect(document.activeElement).toBe(p.button("Rule 6"));
+    await p.click("All boards");
+    expect(pressed()).toEqual(["false", "true"]);
+    expect(heads()).toEqual(["Rules 1", "Facts 1"]);
+    expect(p.titles()).toEqual(["Everywhere"]);
+    expect(p.host.querySelectorAll(".mem-pin").length).toBe(0);
     expect(p.button("Everywhere").textContent).toBe("EverywhereYour correction, 17 Dec");
     await p.click("Everywhere");
     await p.click("Open the ticket");
     expect(opened).toEqual(["t_old"]);
+    await p.click("This board");
     await p.click("Prices 2");
     expect(p.button("Stone tops").textContent).toBe("Stone topsFrom a meeting, 16 Dec, opened 6 times");
     await p.click("Stone tops");
     expect(p.host.textContent).toContain("Stone tops. The whole of it.");
     await p.type(".mem-tools input", "hours");
     expect(p.titles()).toEqual(["Hours"]);
-    expect(p.button("Hours").textContent).toBe("HoursYou wrote it, all boards, not opened yet");
-    expect(p.host.textContent).toContain("Nothing found.");
+    expect(p.button("Hours").textContent).toBe("HoursYou wrote it, not opened yet");
+    expect(p.host.querySelector("[aria-label=Facts] .mem-pin")!.textContent).toBe("All boards");
+    expect(p.host.querySelector("p[role=status]")!.textContent).toBe("1 found: 1 for all boards");
+    expect(p.host.querySelector("[aria-label=Rules]")!.textContent).toContain("Nothing found.");
+    await p.type(".mem-tools input", "r");
+    expect([...p.host.querySelectorAll("[aria-label=Rules] .mem-pin")].map((h) => h.textContent)).toEqual(["This board", "All boards"]);
     expect(p.button("Clean-up and changes")).toBeUndefined();
   } finally { p.close(); }
 });
@@ -136,6 +153,86 @@ test("a line is added, edited and forgotten, each with Undo", async () => {
       ["DELETE", "memory/r2"],
       ["POST", "learned/changes/c_gone/undo", {}],
     ]);
+  } finally { p.close(); }
+});
+
+test("a line that is added, moved or brought back is shown on its side", async () => {
+  // A small memory with an undo: every change keeps what was there before.
+  let now: any = view({ rules: [rule("a", "Here one"), rule("b", "Here two"), rule("c", "Everywhere", { scope: "all" })] });
+  const before = new Map<string, any>();
+  let n = 0, changes: any[] = [];
+  const write = (next: any) => {
+    const id = `ch${++n}`;
+    before.set(id, now);
+    changes = [{ id, at: "2026-12-20T10:00:00.000Z", kind: "edited", slug: null, text: id, old: [], by: "you", undo: true }];
+    now = { ...now, ...next };
+    return id;
+  };
+  const p = await page((url, method, body) => {
+    const id = url.split("/")[1];
+    if (url === "memory" && method === "POST") {
+      const line = body.kind === "fact" ? { ...fact(`f${n}`, "Prices", body.text), ...body, title: body.text, topic: "Prices" } : { ...rule(`n${n}`, body.text), ...body };
+      return { ...line, changeId: write(body.kind === "fact" ? { facts: [line, ...now.facts] } : { rules: [line, ...now.rules] }) };
+    }
+    if (method === "PUT") { const line = { ...now.rules.find((r: any) => r.id === id), ...body }; return { ...line, changeId: write({ rules: now.rules.map((r: any) => (r.id === id ? line : r)) }) }; }
+    if (method === "DELETE") { const line = now.rules.find((r: any) => r.id === id); return { ...line, changeId: write({ rules: now.rules.filter((r: any) => r.id !== id) }) }; }
+    if (url.endsWith("/undo")) { now = before.get(url.split("/")[2]); changes = []; return {}; }
+    return url === "memory" ? now : learned({ changes });
+  });
+  const side = () => p.host.querySelector(".mem-side[aria-pressed=true] b")?.textContent;
+  const scope = async (name: string) => { await p.click(name, p.dialog().querySelector("[aria-label='Which boards']")!); };
+  const save = async () => { p.dialog().querySelector<HTMLButtonElement>(".tp-foot .primary")!.click(); await settle(); };
+  const on = () => document.activeElement?.querySelector(".mem-t")?.textContent;
+  try {
+    // Add starts on the open side, and goes where the line went when that is changed.
+    await p.click("All boards");
+    await p.click("Add");
+    expect(p.dialog().querySelector("[aria-label='Which boards'] [aria-checked=true]")!.textContent).toBe("All boards");
+    await p.type("#mem-text", "New one");
+    await scope("This board");
+    await save();
+    expect([side(), on()]).toEqual(["This board", "New one"]);
+
+    // Moved to all boards, then back with Undo.
+    await p.click("Here two");
+    await p.click("Edit");
+    await scope("All boards");
+    await save();
+    expect([side(), on()]).toEqual(["All boards", "Here two"]);
+    expect(undoLatest()).toBe(true);
+    await settle();
+    expect([side(), on()]).toEqual(["This board", "Here two"]);
+
+    // Forget stays on its side: the keyboard goes to a neighbour there. Undo comes back from the other side.
+    await p.click("Forget");
+    expect(p.titles()).toEqual(["New one", "Here one"]);
+    expect(on()).toBe("Here one");
+    await p.click("All boards");
+    undoLatest();
+    await settle();
+    expect([side(), on()]).toEqual(["This board", "Here two"]);
+
+    // A new line a search would hide ends the search; a fact opens its topic.
+    await p.type(".mem-tools input", "here");
+    await p.click("Add");
+    p.dialog().querySelector<HTMLInputElement>("input[value=fact]")!.click();
+    await settle();
+    await p.type("#mem-text", "Tops cost 330");
+    await save();
+    expect(p.host.querySelector<HTMLInputElement>(".mem-tools input")!.value).toBe("");
+    expect(on()).toBe("Tops cost 330");
+
+    // Undo in the list of changes says where the line is when that is the other side.
+    await p.click("All boards");
+    await p.click("Everywhere");
+    await p.click("Forget");
+    await p.click("This board");
+    await p.click("Clean-up and changes");
+    await p.click("Undo", p.host.querySelector(".mem-change")!);
+    expect(side()).toBe("This board");
+    expect(document.body.textContent).toContain("“Everywhere” is for all boards now.");
+    await p.click("Show");
+    expect([side(), on()]).toEqual(["All boards", "Everywhere"]);
   } finally { p.close(); }
 });
 
@@ -261,7 +358,10 @@ test("a memory that can't be read says so and tries again", async () => {
     ok = true;
     p.host.querySelector<HTMLButtonElement>(".load-banner button")!.click();
     await settle();
-    expect(p.host.textContent).toContain("No rules yet.");
+    expect(p.host.textContent).toContain("No rules for this board yet.");
+    await p.click("All boards");
+    expect(p.host.textContent).toContain("No rules for all boards yet.");
+    expect(p.host.textContent).toContain("No facts for all boards yet.");
   } finally { p.close(); }
 });
 

@@ -9231,17 +9231,29 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 /* Squads and Memory. */
 .tp-h { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
 .tp-squads .tp-pad-s, .tp-meetings .team-huddles { padding-inline: 0; }
-/* The Memory page: tools, then two columns (one on a phone), then the clean-up. */
+/* The Memory page: tools, the switch between its two sides, then two columns (one on a phone), then the clean-up. */
 .mem-page { gap: var(--sp-6); }
 .mem-tools { display: flex; gap: var(--sp-3); }
 .mem-tools .tp-field { flex: 1; min-width: 0; font-size: var(--fs-lg); }
 .mem-tools .btn { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2h); min-height: var(--tap); }
+/* The switch: two choice cards (.bw-opt) that are buttons, with an icon where those have a radio. */
+.mem-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.mem-side { align-items: center; gap: var(--sp-4); min-height: 64px; color: inherit; font: inherit; text-align: left; touch-action: manipulation; }
+.mem-side:active { background: var(--surface-2); }
+.mem-side.on { box-shadow: inset 0 0 0 1px var(--accent); }
+.mem-side-ic { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent-soft); }
+.mem-side.on .mem-side-ic { background: var(--surface); }
+.mem-side .mem-side-ic.all { background: var(--accent-strong); color: var(--on-accent); }
+.mem-side-t { min-width: 0; overflow-wrap: anywhere; }
+.mem-side-t b { display: block; font-size: var(--fs-lg); font-weight: 600; }
+.mem-side-t small { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mem-side-n { white-space: nowrap; }
 .mem-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-6); align-items: start; }
 .mem-h { margin: 0; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mem-h .tp-muted, .mem-g .tp-muted { font-weight: 500; }
 .mem-cols .tp-box { margin-top: var(--sp-3h); }
 .mem-cols .tp-quiet { padding: var(--sp-4) 0; }
-.mem-item + .mem-item, .mem-group + .mem-group, .mem-g + .mem-line, .mem-g + .mem-item { border-top: 1px solid var(--border); }
+.mem-part + .mem-part, .mem-item + .mem-item, .mem-group + .mem-group, .mem-g + .mem-line, .mem-g + .mem-item { border-top: 1px solid var(--border); }
 .mem-pin { margin: 0; padding-top: var(--sp-3); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .mem-line-b.mem-g { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mem-g .need-chip { margin-left: var(--sp-3); }
@@ -9294,6 +9306,10 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
   .tp-tail .btn, .mem-acts .btn, .mem-view .btn, .tp-ln .btn, .tp-alert .btn { min-height: var(--tap); }
   .tp-tail .btn { flex: 1 0 100%; }
   .mem-cols { grid-template-columns: minmax(0, 1fr); }
+  .mem-sides { gap: var(--sp-3); }
+  .mem-side { min-height: 52px; padding: var(--sp-3h) var(--sp-4); }
+  .mem-side-ic, .mem-side-say { display: none; }
+  .mem-side-n { white-space: normal; }
   .mem-old summary { min-height: var(--tap); }
   .bot-own .btn { min-height: var(--tap); }
   .tp-field { font-size: var(--fs-lg); }
@@ -9307,6 +9323,62 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
   .tp-tabs button, .tp-link, .mem-old summary { min-height: var(--tap); }
 }
 .tp-ln-n small.tp-clamp2, .tp-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---- The Dreaming page (features/dreaming): one day at a time in an 800px column, on the pages' shared .tp- parts ---- */
+.drm { background: var(--bg); }
+.drm > .tp-wide { max-width: 800px; }
+.drm p { margin: 0; overflow-wrap: anywhere; }
+.drm-head { display: flex; align-items: center; gap: var(--sp-3); }
+.drm-head h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.drm .btn { min-height: var(--tap-desk); }
+.drm .drm-ic { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--tap); min-height: var(--tap); padding: 0; }
+.drm-ic[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.drm-ic[aria-disabled="true"]:is(:hover, :active) { background: var(--surface); }
+.drm-day { display: flex; flex-direction: column; gap: var(--sp-5); }
+.drm-why { color: var(--muted); font-size: var(--fs-sm); }
+.drm-mid { text-align: center; }
+.drm .bad { color: var(--err); }
+.drm :is(a, .link-btn) { font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.drm-chips { display: flex; gap: var(--sp-3); overflow-x: auto; scrollbar-width: none; }
+.drm-chips .chip { flex: none; min-height: var(--tap-desk); padding-inline: var(--sp-4); }
+.drm-chips .chip:focus-visible { outline-offset: -2px; }
+.drm-chips[data-more-right] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+.drm-chips[data-more-left] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+.drm-chips[data-more-left][data-more-right] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+.drm-note.tp-box { padding: var(--sp-5) var(--sp-4); color: var(--muted); }
+.drm-board { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; }
+.drm-board .tp-muted { font-size: var(--fs-sm); font-weight: 400; }
+.drm-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent-soft); }
+.drm-ico.all { background: var(--accent-strong); color: var(--on-accent); }
+.drm-row { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-3h) 0; }
+.drm-row + .drm-row, .drm-row + .drm-group, .drm-group + .drm-group, .drm-group > .drm-row { border-top: 1px solid var(--border); }
+.drm-row .btn { flex: none; }
+.drm-kind { display: inline-flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; overflow-wrap: anywhere; }
+.drm-kind svg { flex: none; }
+.undone .drm-t { color: var(--muted); text-decoration: line-through; }
+.drm summary { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; list-style: none; touch-action: manipulation; }
+.drm summary::-webkit-details-marker { display: none; }
+.drm summary svg { flex: none; color: var(--muted); transition: transform var(--dur-fast); }
+.drm details[open] > summary svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .drm summary svg { transition: none; } }
+.drm summary:active { opacity: 0.7; }
+.drm-group > summary { justify-content: space-between; min-height: var(--tap); font-weight: 600; font-variant-numeric: tabular-nums; }
+.drm-group > summary .tp-muted { font-weight: 500; }
+.drm-diff > summary { width: max-content; max-width: 100%; min-height: var(--tap-desk); color: var(--muted); font-size: var(--fs-sm); }
+.drm-diff p { margin-bottom: var(--sp-2); padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); font-size: var(--fs-sm); white-space: pre-wrap; }
+.drm-diff b { display: block; font-size: var(--fs-xs); }
+.drm-old { background: var(--err-soft); }
+.drm-new { background: var(--ok-soft); }
+.drm-note.tp-box.bad { color: var(--err); }
+.modal.drm-modal .modal-head { padding-right: var(--sp-5); }
+.drm-modal > .tp-muted { padding: 0 var(--sp-5) var(--sp-3); font-size: var(--fs-sm); }
+.drm-sets { padding: 0 var(--sp-5) var(--sp-4); }
+.drm-sets .bset-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0; }
+@media (max-width: 720px) {
+  .drm .btn, .drm-chips .chip, .drm-diff > summary { min-height: var(--tap); }
+}
 
 .card-face { display: inline-flex; flex: none; }
 .question-link { border: 0; background: none; padding: 0; color: var(--warn); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }

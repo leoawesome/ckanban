@@ -211,6 +211,7 @@ dependencies = [
  "futures-util",
  "parking_lot",
  "regex",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

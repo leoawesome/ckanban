@@ -8,9 +8,9 @@ import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
 
 /** The pages both layouts share, and "ask": a teammate's full-screen chat on a phone, opened from its face. */
-export type PhoneTab = "board" | "inbox" | "ask" | "team" | "memory" | "settings" | "connections";
+export type PhoneTab = "board" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
-export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", settings: "Board settings", connections: "Connections" };
+export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
 
 /** "7 waiting, 1 urgent": what the Inbox's badge means, after its name. Each ticket counts once. */
 export function inboxSays(total: number, urgent: number): string | undefined {
@@ -128,7 +128,7 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
 }
 
 /** Menu's items in order: the tiles, then the rows under Settings (the theme picker sits before the last one). */
-export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Memory", "Connections", "Sent messages"];
+export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Memory", "Dreaming", "Connections", "Sent messages"];
 export const PHONE_MENU_ROWS = ["Board settings", "Notifications", "Report a bug"];
 
 /** The bottom bar's Menu: plan usage on top, then tiles, settings and the version. An item missing from `items` (no board open) is left out. */

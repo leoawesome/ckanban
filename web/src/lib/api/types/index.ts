@@ -5,6 +5,7 @@ export * from "./claudeSignin";
 export * from "./connections";
 export * from "./desk";
 export * from "./disk";
+export * from "./dreaming";
 export * from "./diskAccess";
 export * from "./files";
 export * from "./floatingAis";

@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, wri
 import { dirname, join, resolve } from "node:path";
 import type { Daemon } from "../test/contract/daemon";
 import type { Step } from "../test/contract/runs";
+import { DREAM_BOARDS, sampleDays } from "./practice-dreaming";
 import { chatLine, encodeProjectDir, ticketText } from "./speedcheck/sample-files";
 
 const SRC = resolve(import.meta.dir, "..");
@@ -106,7 +107,7 @@ class Board {
   private chats = 0;
   constructor(readonly home: string, readonly claudeDir: string, readonly project: string) {}
 
-  ticket(key: string, title: string, status: string, o: { body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; fields?: Record<string, unknown> } = {}): void {
+  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; fields?: Record<string, unknown> } = {}): void {
     const at = new Date(Date.now() - (o.hoursAgo ?? 30) * 3_600_000).toISOString();
     const fields: Record<string, unknown> = { mode: "auto", ...(status === "done" ? { doneAt: at, outcome: "done", runCount: 1, lastRunAt: at } : {}), ...o.fields };
     if (typeof fields.lastActivity === "string") fields.lastActivity = JSON.stringify(fields.lastActivity);
@@ -116,7 +117,7 @@ class Board {
       writeFileSync(join(ROOT, "scripts", `${key}.json`), JSON.stringify([{ waitFile: STOP, ...o.work }]));
       writeFileSync(join(ROOT, "scripts", `${SLUG}--${id(key)}.name`), key);
     }
-    const dir = join(this.home, "profiles", SLUG, "tickets", id(key));
+    const dir = join(this.home, "profiles", o.board ?? SLUG, "tickets", id(key));
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "ticket.md"), ticketText(id(key), title, status, this.order++, at, fields) + (o.body ?? ""));
   }
@@ -184,6 +185,26 @@ function mixed(b: Board): void {
   for (const [i, t] of ["Contact form sends a copy to the customer", "Allergy icons on every cake", "Fix the broken link to the wedding page", "Bigger text on the opening hours sign", "Old prices removed from the footer"].entries()) {
     b.ticket(`don${i}`, t, "done", { hoursAgo: 6 + i * 20, fields: { lastActivity: "Done and checked on phone and desktop." } });
   }
+}
+
+/** Dreaming's sample days, with the boards and tickets they name. */
+function dreams(b: Board, home: string): void {
+  DREAM_BOARDS.forEach(({ slug, name }, i) => {
+    const path = join(ROOT, "folders", slug);
+    mkdirSync(path, { recursive: true });
+    mkdirSync(join(home, "profiles", slug), { recursive: true });
+    writeFileSync(join(home, "profiles", slug, "profile.json"), JSON.stringify({ name, slug, path, baseBranch: "main", model: null, createdAt: `2026-09-0${i + 2}T08:00:00.000Z` }, null, 2) + "\n");
+  });
+  b.ticket("wrap", "Gift wrap as an extra", "done", { board: "flowers", hoursAgo: 30 });
+  const card = (key: string, title: string, board: string, place: string, now: string, next: string) =>
+    b.ticket(key, `Dreaming: ${title}`, "backlog", {
+      board, hoursAgo: 4, fields: { mode: "auto", tags: ["dreaming"] },
+      body: `The board's nightly run suggests this; nothing was changed yet. Starting this ticket is the user's yes: make exactly what is below, word for word, and nothing else.\n\n### ${title}\n\n**Where:** ${place}\n\n**Now:**\n\`\`\`\n${now}\n\`\`\`\n\n**New wording:**\n\`\`\`\n${next}\n\`\`\``,
+    });
+  card("dfil", "AGENTS.md should say to open the shop before the order test", SLUG, "The file `AGENTS.md` in this project.", "Run the order test after each change.", "Run the order test after each change. It only passes with a pickup day in the future, so set one first.");
+  card("dpip", "Pip should check the keyboard on a phone too", SLUG, "The instructions of the teammate @pip, the ones for this board.", "Order a cake on a phone from start to end.", "Order a cake on a phone from start to end, also with the keyboard open.");
+  card("agnt", "AGENTS.md should say how to start the shop on a Mac", "flowers", "The file `AGENTS.md` in this project.", "Start the shop first.", "Start the shop first with `make shop`.");
+  sampleDays(home, SLUG, id);
 }
 
 /** The planning chat goes on, so its ticket sits in Planning (one that waits for an answer is in Need me). */
@@ -257,7 +278,9 @@ try {
       writeFileSync(profile, JSON.stringify({ name: "Corner bakery", slug: SLUG, path: project, baseBranch: "main", model: null, createdAt: "2026-09-01T08:00:00.000Z" }, null, 2) + "\n");
       // A board in use: no first-start notice (and, by its age, no Get started list).
       writeFileSync(join(home, "helper-state.json"), JSON.stringify({ noticeSeenAt: new Date().toISOString() }) + "\n");
-      scene.tickets(new Board(home, claudeDir, project));
+      const b = new Board(home, claudeDir, project);
+      scene.tickets(b);
+      if (name === "mixed") dreams(b, home);
     },
   });
   board = await starting;

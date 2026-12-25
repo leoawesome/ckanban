@@ -424,3 +424,38 @@ for (const remaining of [0, 20]) test(`deleting the last schedule on a page retu
     host.remove();
   }
 });
+
+test("a schedule paused by the nightly run says Dreaming, in its line and its history", async () => {
+  const original = globalThis.fetch;
+  const at = "2026-12-20T21:45:00.000Z";
+  const by = { ticketId: "dreaming" };
+  const row = { ...existing, enabled: false, pausedAt: at, pausedBy: { ...by, title: null } };
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname.endsWith("/history")) return Response.json([{ at, kind: "edited", action: "paused", fields: [], by, ticket: null }, { at, kind: "edited", action: "updated", fields: ["body"], by: { ticketId: "t_20261201_gone" }, ticket: null }]);
+    if (url.pathname.endsWith("/schedules")) return Response.json({ total: 1, offset: 0, rows: [row], detail: row, finished: 0 });
+    if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [] });
+    return Response.json([]);
+  }) as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(SchedulesDialog, {
+      profile: { slug: "one", name: "one" } as any, tickets: [], scheduleTick: 0, jobTick: 0,
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {},
+    })));
+    await act(async () => {});
+    expect(host.textContent).toContain("by Dreaming");
+    expect(host.textContent).not.toContain("a teammate in a ticket that was deleted");
+    const open = [...host.querySelectorAll("button")].find((b) => /history/i.test(`${b.textContent} ${b.getAttribute("aria-label")}`))!;
+    await act(async () => open.click());
+    await act(async () => {});
+    const lines = [...document.querySelectorAll(".sched-entry")].map((e) => e.textContent);
+    expect(lines[0]).toEndWith("byDreaming");
+    expect(lines[1]).toContain("t_20261201_gone (deleted)");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+});

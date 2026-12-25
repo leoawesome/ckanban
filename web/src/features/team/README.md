@@ -9,9 +9,9 @@ The Team page has three tabs (saved in `ckanban.team.view`):
 
 A teammate on Claude has an Accounts row under "How it works": it opens Defaults for all boards at the Claude card with the accounts open, and Back returns to the teammate (`accounts` in `TeamRequest`).
 
-The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, then two columns (one on phones):
-- **Rules**: in the prompt in full, This board then All boards. One marked `withUser` ends its small line with "only when you’re there" (tasks that work alone and meetings don't get it); Edit can take that mark off, not put it on. A row opens to Edit, Open the ticket and Forget with Undo.
-- **Facts**: by topic, only titles in the prompt, with how often each was opened. The last group is Claude's own memory of the project, to read only and with no count (Claude opens those files itself).
+The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, a switch with two big buttons, **This board** and **All boards** (each with its counts), then the open side in two columns (one on phones). Find looks on both sides: its count takes the switch's place and each match sits under its side's name. Add starts with the open side's scope. After Add, Edit or Undo the page opens the side the line is on and puts the keyboard on it (`reveal`); an Undo in the list of changes says where the line went, with Show.
+- **Rules**: in the prompt in full, the first 5 and then "Show all". One marked `withUser` ends its small line with "only when you’re there" (tasks that work alone and meetings don't get it); Edit can take that mark off, not put it on. A row opens to Edit, Open the ticket and Forget with Undo.
+- **Facts**: by topic, only titles in the prompt, with how often each was opened. This board's last group is Claude's own memory of the project, to read only, with no count of how often it was opened (Claude opens those files itself) and left out of the side's number of facts.
 - **Clean-up and changes** (`CleanUp.tsx`): Clean up now, and every change with Undo and Redo, 20 at a time. Opening it clears the count on Memory.
 
 `LineSheet.tsx` is the dialog for Add and Edit; `memoryText.ts` has the words (where a line came from, what a change did), tested in `memoryText.test.ts`.

@@ -1,5 +1,23 @@
 // The Memory page's words: where a line came from, how often a fact was opened, and what a change did.
-import type { MemoryChange, MemoryFact, MemoryLine } from "../../lib/api";
+import type { MemoryChange, MemoryFact, MemoryLine, MemoryView } from "../../lib/api";
+
+/** The two memories, in the order the page shows them. */
+export const SIDES = [["board", "This board"], ["all", "All boards"]] as const;
+
+export const countText = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** "3 found: 2 on this board, 1 for all boards". */
+export function foundText(board: number, all: number): string {
+  const both = [board && `${board} on this board`, all && `${all} for all boards`].filter(Boolean);
+  return both.length ? `${board + all} found: ${both.join(", ")}` : "Nothing found.";
+}
+
+/** The lines of `now` that `was` didn't have in that place: what an undo or a redo brought back or moved. */
+export function landed(was: Pick<MemoryView, "rules" | "facts">, now: Pick<MemoryView, "rules" | "facts">): MemoryLine[] {
+  const key = (l: MemoryLine) => `${l.scope}:${l.kind}:${l.id}`;
+  const old = new Set([...was.rules, ...was.facts].map(key));
+  return [...now.rules, ...now.facts].filter((l) => !old.has(key(l)));
+}
 
 /** "15 Nov" from "2026-11-15", or from a full time. */
 export const shortDate = (d: string): string => new Date(d.length > 10 ? d : `${d}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });

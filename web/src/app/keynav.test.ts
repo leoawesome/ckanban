@@ -329,8 +329,8 @@ test("G opens the Go to list, V the Needs you filter: plain keys only", () => {
 });
 
 test("goStep: a page's letter opens it, any other key closes the list, a modifier or a held key leaves it", () => {
-  expect(["b", "S", "a", "m", ",", "c", "u"].map((key) => goStep({ ...bare, key }, true)))
-    .toEqual(["board", "schedules", "automations", "memory", "settings", "connections", "usage"]);
+  expect(["b", "S", "a", "m", "d", ",", "c", "u"].map((key) => goStep({ ...bare, key }, true)))
+    .toEqual(["board", "schedules", "automations", "memory", "dreaming", "settings", "connections", "usage"]);
   for (const key of ["n", "g", "Escape", "Enter", "Tab"]) expect(goStep({ ...bare, key }, true)).toBe("close");
   expect(goStep({ ...bare, key: "c", metaKey: true }, true)).toBe("close");
   expect(goStep({ ...bare, key: "Shift" }, true)).toBeNull();

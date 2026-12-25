@@ -176,6 +176,8 @@ export type BusEvent =
   /** unread: urgent alerts still waiting on the user; alerts: the same number (newer servers send both). */
   | { type: "messages.updated"; unread: number; alerts?: number }
   | { type: "learned.updated"; profile: string | null }
+  /** `date`: the day that changed; null: the settings did. */
+  | { type: "dreaming.updated"; date: string | null }
   | { type: "huddle.updated"; profile: string; huddle: Huddle }
   | { type: "huddle.message"; profile: string; huddleId: string; message: HuddleMessage }
   | { type: "huddle.activity"; profile: string; huddleId: string; handle: string; lastActivity: string | null; liveCostUsd?: number; contextTokens?: number }

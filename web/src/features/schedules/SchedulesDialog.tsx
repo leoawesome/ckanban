@@ -43,6 +43,9 @@ import {
 } from "./scheduleRunsOn";
 import type { RunsOnAi } from "../team/runsOn";
 
+/** A change by Dreaming, the nightly run (contracts/data-files.md, a schedule's history): it has no ticket. */
+const isDreaming = (by: Schedule["pausedBy"] | { ticketId: string }) => !!by && by !== "user" && by.ticketId === "dreaming";
+
 export const CRON_PRESETS: { label: string; cron: string }[] = [
   { label: "Hourly", cron: "0 * * * *" },
   { label: "Daily 09:00", cron: "0 9 * * *" },
@@ -253,8 +256,9 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
       <>
         Paused {timeAgo(s.pausedAt)}
         {by === "user" && " by you"}
-        {by && by !== "user" && by.board && <> by a teammate in {by.title ?? by.ticketId} on board {by.board}</>}
-        {by && by !== "user" && !by.board && (by.title
+        {isDreaming(by) && " by Dreaming"}
+        {by && by !== "user" && !isDreaming(by) && by.board && <> by a teammate in {by.title ?? by.ticketId} on board {by.board}</>}
+        {by && by !== "user" && !isDreaming(by) && !by.board && (by.title
           ? <> by a teammate in <button type="button" className="link-btn sched-by" onClick={() => openOn(by.ticketId, s.board)}>{by.title}</button></>
           : " by a teammate in a ticket that was deleted")}
       </>
@@ -515,6 +519,8 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
                 <span className="muted small">by</span>
                 {e.by === "user"
                   ? <span className="muted small">you</span>
+                  : isDreaming(e.by)
+                  ? <span className="muted small">Dreaming</span>
                   : e.by.board
                   ? <span className="muted small">A teammate in {t?.title ?? e.by.ticketId} on board {e.by.board}</span>
                   : t

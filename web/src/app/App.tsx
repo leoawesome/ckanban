@@ -23,7 +23,7 @@ import { allTags, hasTags, parseSearch, typedTags, unseenTagged, type TagCount }
 import { KnownTags } from "../features/board/knownTags";
 import { BoardSearch } from "../features/board/BoardSearch";
 
-import { BoardIcon, MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { BoardIcon, MemoryIcon, MoonIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import { useInboxRows } from "../features/helper/inboxRows";
@@ -145,17 +145,20 @@ takeReadFromHash();
 
 // xterm.js and highlight.js only load once the panel is opened. After an upgrade the old chunk is gone:
 // reload once to get the new build instead of blanking the whole page.
-// The Team and Memory pages.
+// The Team, Memory and Dreaming pages.
 const TeamPage = lazy(() => import("../features/team/Team").then((m) => ({ default: m.TeamPage }), () => ({
   default: () => <div className="empty">Couldn't load Team. Reload the page.</div>,
 })));
 const MemoryPage = lazy(() => import("../features/team/MemoryPage").then((m) => ({ default: m.MemoryPage }), () => ({
   default: () => <div className="empty">Couldn't load Memory. Reload the page.</div>,
 })));
-const isPage = (tab: PhoneTab): tab is "team" | "memory" => tab === "team" || tab === "memory";
+const DreamingPage = lazy(() => import("../features/dreaming/DreamingPage").then((m) => ({ default: m.DreamingPage }), () => ({
+  default: () => <div className="empty">Couldn't load Dreaming. Reload the page.</div>,
+})));
+const isPage = (tab: PhoneTab): tab is "team" | "memory" | "dreaming" => tab === "team" || tab === "memory" || tab === "dreaming";
 type Routine = "schedules" | "automations";
 /** What the page puts back after it loaded a new version by itself; the address has the board, the ticket and its tab. */
-type KeptPlace = { board: string; tab: PhoneTab; routine: Routine | null; team: TeamRequest; filters: FilterId[]; tags: string[] };
+type KeptPlace = { board: string; tab: PhoneTab; routine: Routine | null; team: TeamRequest; dream?: string | null; filters: FilterId[]; tags: string[] };
 const isRoutine = (page: PhoneTab | Routine): page is Routine => page === "schedules" || page === "automations";
 /** The address in front names the Inbox (#/~messages), not one message. */
 const isInboxAddress = () => messagesRoute(location.hash)?.id === null;
@@ -477,6 +480,8 @@ export function App() {
       history.replaceState(onInbox.current ? { ...state, ckInbox: true } : state, "");
     });
   }, [paged, phoneTab, routine]);
+  /** The day Dreaming shows; null: the newest. Kept while another page is open, so Back shows it again. */
+  const [dreamDay, setDreamDay] = useState<string | null>(null);
   const [teamRequest, setTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const cameFrom = useRef<PageFrom | null>(null);
   /** What Team shows now (it reports it). */
@@ -805,7 +810,7 @@ export function App() {
     // Typed or changed work the page itself knows of, the phone's search and chat, an open panel, a change on its way.
     busy: () => settingsDirty || ticketDirty || !!setup || changesUnderway() || phoneSearch || phoneTab === "ask" || !!panels.state.open || !!phonePanel,
     reload: () => {
-      if (slug) keepPlace({ board: slug, tab: phoneTab, routine, team: teamPlace.current, filters: [...filters], tags: tagFilter } satisfies KeptPlace);
+      if (slug) keepPlace({ board: slug, tab: phoneTab, routine, team: teamPlace.current, dream: dreamDay, filters: [...filters], tags: tagFilter } satisfies KeptPlace);
       keepPlacesForLoad();
       location.reload();
     },
@@ -1320,6 +1325,7 @@ export function App() {
         label: "Memory", icon: <MemoryIcon />, onSelect: () => openMemory(), title: "What your teammates know",
         badge: learnedNew > 0 ? <span className="need-chip" aria-label={lessonsText(learnedNew)}>{learnedNew} new</span> : null,
       },
+      { label: "Dreaming", icon: <MoonIcon />, onSelect: () => openDreaming(), title: "What the night learned from your boards, each change with Undo" },
       {
         label: "Snippets", icon: <AtIcon />, onSelect: () => setSnippetsOpen(true),
         title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
@@ -1339,7 +1345,7 @@ export function App() {
   ];
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
   // The desktop top bar's ⋯: what has no button of its own there or in the dock.
-  const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Board settings"].includes(it.label));
+  const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Dreaming", "Board settings"].includes(it.label));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
     inboxDone, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
@@ -1495,6 +1501,7 @@ export function App() {
       if (placeKept.routine) setRoutine(placeKept.routine);
       else if (placeKept.tab === "team") openTeam(placeKept.team);
       else if (placeKept.tab === "memory") openMemory();
+      else if (placeKept.tab === "dreaming") openPage("dreaming", () => setDreamDay(placeKept.dream ?? null));
       else if (placeKept.tab !== "board") showPhoneTab(placeKept.tab);
     });
   }, [profile]);
@@ -1510,7 +1517,7 @@ export function App() {
   };
   /**
    * G then a letter: the same handlers as the dock and top bar buttons. Those can't be reached with a ticket open, so
-   * these also take the ticket out of the way (Memory and a new Schedules tab do by themselves, and Back returns
+   * these also take the ticket out of the way (Memory, Dreaming and a new Schedules tab do by themselves, and Back returns
    * to it), and ask first when its description has unsaved edits.
    */
   const goPage = (page: GoPage) => ticketDiscard.leave(() => {
@@ -1521,6 +1528,7 @@ export function App() {
   const showPage = (page: GoPage) => {
     switch (page) {
       case "memory": return openMemory();
+      case "dreaming": return openDreaming();
       case "schedules": return routine === "schedules" ? withoutTicket(() => openSchedules()) : openSchedules();
       case "automations": return routine === "automations" ? withoutTicket(() => setRoutine("automations")) : setRoutine("automations");
       case "usage": return withoutTicket(() => setUsageRequest({ at: Date.now() }));
@@ -1528,6 +1536,7 @@ export function App() {
     }
   };
   const openMemory = () => openPage("memory", () => {});
+  const openDreaming = () => openPage("dreaming", () => setDreamDay(null));
 
   // ⌘K actions run the same handlers as their buttons, keys and menu items. An open ticket's own entries come first
   // (ticketActions.ts); with a card focused on the board, that card's.
@@ -1557,6 +1566,7 @@ export function App() {
       { id: "board", label: "Board", keys: goKeys("board"), icon: <BoardIcon size={14} />, run: () => goPage("board") },
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, defaults", run: () => openTeam() },
       { id: "memory", label: "Open Memory", icon: <MemoryIcon size={14} />, hint: learnedNew ? lessonsText(learnedNew) : "what your teammates know", keys: goKeys("memory"), run: () => openMemory() },
+      { id: "dreaming", label: "Open Dreaming", icon: <MoonIcon size={14} />, hint: "what the night learned and changed", keys: goKeys("dreaming"), run: () => openDreaming() },
       { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openTeam({ action: "huddles" }) },
       { id: "new-teammate", label: "Add teammate…", ...(newOn === "team" ? { keys: ["Shift", "N"] } : {}), icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
     ] : []),
@@ -1779,8 +1789,11 @@ export function App() {
                 <TeamPage key={profile.slug} slug={profile.slug} boardName={profile.name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
                   onOpenMemory={openMemory} onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)}
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
+              ) : phoneTab === "dreaming" ? (
+                // One night covers every board, so no key: it stays while a ticket of another board is open over it.
+                <DreamingPage board={profile} day={dreamDay} onDay={setDreamDay} onOpenTicket={(board, id) => openTicket(id, board, true, true)} />
               ) : (
-                <MemoryPage key={profile.slug} slug={profile.slug}
+                <MemoryPage key={profile.slug} slug={profile.slug} boardName={profile.name}
                   onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)} />
               )}
             </Suspense>
@@ -1879,6 +1892,7 @@ export function App() {
           { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
           { id: "memory", label: "Memory", keys: goKeys("memory"), on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
             badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
+          { id: "dreaming", label: "Dreaming", keys: goKeys("dreaming"), on: phoneTab === "dreaming" && !routine && !msgRoute, onSelect: () => openDreaming() },
           { id: "settings", label: "Board settings", keys: goKeys("settings"), on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") },
         ]} />
       )}

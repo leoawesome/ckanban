@@ -84,6 +84,7 @@ for (const width of [390, 1280]) {
 
   test(`${width}: switching the two tabs adds no step, and Back returns to the page they were opened from`, async () => {
     await start(width);
+    await go("d", "Dreaming");
     await go("m", "Memory");
     await go("s", "Schedules");
     const depth = history.length;
@@ -94,6 +95,8 @@ for (const width of [390, 1280]) {
     expect(history.length).toBe(depth);
     await back();
     expect(page()).toBe("Memory");
+    await back();
+    expect(page()).toBe("Dreaming");
     await back();
     expect(page()).toBe("Board");
   });

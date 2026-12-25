@@ -29,7 +29,7 @@ pub fn asks_first(text: &str) -> bool {
     END.split(&t).any(|x| ACT.is_match(x) && (ASK.is_match(x) || NEVER.is_match(x) || SHOWN.is_match(x)))
 }
 
-const ACTS: &str = r"\b(send|sends|sending|sent|post|posts|posting|posted|publish\w*|repl(?:y|ies|ying)|messag\w*|e-?mails?|pay|pays|paying|paid|payments?|spend|spending|buy|buying|purchas\w*|order|orders|ordering|delet\w*|remov\w*|submit\w*|transfer\w*|shar(?:e|es|ing)|quot(?:e|es|ing|ation|ations)|prices?|goes out|public)\b";
+const ACTS: &str = r"\b(send|sends|sending|sent|post|posts|posting|posted|publish\w*|repl(?:y|ies|ying)|messag\w*|e-?mails?|pay|pays|paying|paid|payments?|spend|spending|buy|buying|purchas\w*|order|orders|ordering|delet\w*|remov\w*|submit\w*|transfer\w*|shar(?:e|es|ing)|quot(?:e|es|ing|ation|ations)|prices?|goes out|public|(?:force-?)?push\w*|deploy\w*|merg(?:e|es|ed|ing)|install\w*|curl|wget)\b";
 static ACT: LazyLock<Regex> = LazyLock::new(|| Regex::new(ACTS).expect("acts"));
 
 /// Whether the shorter words of such a line still say it, in one sentence or two.

@@ -101,6 +101,7 @@ pub struct BoardMode {
     pub agents: Arc<Agents>,
     /// Lessons, links finder, recall, ticket and team usage (R12).
     pub extras: Arc<ckanban_board::extras::Extras>,
+    pub dreaming: Arc<ckanban_board::dreaming::Dreaming>,
     /// Schedules, one-time jobs and automations, and their timers (R10).
     pub schedules: Arc<ckanban_board::schedules::Schedules>,
     /// R9: devices, board browsers, named Chromes and the terminal.
@@ -729,6 +730,20 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let h = helper.clone();
     mates.on_alerts_job(Arc::new(move |by, off| h.set_alerts_job(by, off)));
     start_teammates(&core, &mates, desks);
+    let dreaming = ckanban_board::dreaming::Dreaming::new(ckanban_board::dreaming::Deps {
+        core: core.clone(),
+        team: team.clone(),
+        extras: extras.clone(),
+        schedules: schedules.clone(),
+        helper: helper.clone(),
+        runs: runs.clone(),
+        side: ckanban_board::extras::side_caller(Some(team.clone())),
+        mask: {
+            let secrets = secrets_of(root);
+            Arc::new(move |t: &str| crate::outside::bugreport::mask_tokens(&mask::mask_text(t, &secrets()[..])))
+        },
+    });
+    dreaming.start();
     Ok(Arc::new(BoardMode {
         core,
         mates,
@@ -737,6 +752,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         huddles,
         agents,
         extras,
+        dreaming,
         schedules,
         sessions,
         chats,
@@ -1518,6 +1534,55 @@ impl BoardMode {
         Ok(self.json(a.status, &a.value, a.status < 400))
     }
 
+    /// Dreaming (`ckanban_board::dreaming::routes`). The board's gate first, as for the team routes; a change follows the
+    /// rule of the memory's: the user, or a live run or chat with its pass.
+    #[allow(clippy::result_large_err)]
+    pub async fn answer_dreaming(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
+        use ckanban_board::dreaming::routes as dr;
+        let h = req.headers();
+        let Some(parts) = req.uri().path().strip_prefix("/api/").and_then(api_parts) else { return Err(req) };
+        if !dr::claims(&parts) || wants_upgrade(h) {
+            return Err(req);
+        }
+        let ours = |scheme: &str, v: &str| ["localhost", "127.0.0.1"].iter().any(|l| v == format!("{scheme}{l}:{}", self.public_port));
+        let host_ok = joined(h, HOST.as_str()).is_some_and(|host| ours("", &host));
+        let mutation = req.method() != Method::GET && req.method() != Method::HEAD;
+        let origin_ok = joined(h, ORIGIN.as_str()).is_none_or(|o| o.is_empty() || ours("http://", &o));
+        if !host_ok || (mutation && !origin_ok) {
+            return Ok(plain(StatusCode::FORBIDDEN, "forbidden"));
+        }
+        if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT) {
+            let ctype = joined(h, CONTENT_TYPE.as_str()).unwrap_or_default();
+            if crate::js::trim(ctype.split(';').next().unwrap_or("")).to_lowercase() != "application/json" {
+                return Ok(self.json(415, &json!({ "error": "content-type must be application/json" }), false));
+            }
+        }
+        let live = live_of(&req);
+        if mutation && live.is_none() && ([RUN_HEADER, HUDDLE_HEADER].iter().any(|n| request::has(h, n)) || !self.from_user(h, peer, via).await) {
+            return Ok(self.json(403, &json!({ "error": write_routes::stranger_refusal("Changing Dreaming").1 }), false));
+        }
+        let method = req.method().as_str().to_string();
+        let body = if mutation {
+            match Limited::new(req.into_body(), MAX_BODY).collect().await {
+                Ok(b) => b.to_bytes(),
+                Err(e) if e.is::<http_body_util::LengthLimitError>() => return Ok(self.json(413, &json!({ "error": "request body too large" }), false)),
+                Err(_) => return Ok(plain(StatusCode::BAD_REQUEST, "bad request")),
+            }
+        } else {
+            Bytes::new()
+        };
+        let (status, v) = dr::answer(&self.dreaming, &method, &parts, &body).await;
+        if mutation && status < 400 {
+            let what = match (parts.get(1).map(String::as_str), parts.get(3).map(String::as_str)) {
+                (Some("run"), _) => "Started a night of Dreaming".to_string(),
+                (Some("changes"), Some(act)) => format!("Dreaming: {act} of the change \"{}\"", v["title"].as_str().unwrap_or("")),
+                _ => "Changed the settings of Dreaming".to_string(),
+            };
+            self.log_ai(live.as_ref(), Some(what)).await;
+        }
+        Ok(self.json(status, &v, status < 400))
+    }
+
     /// The schedules, one-time jobs and automations routes and `POST /api/automation-call` (R10,
     /// `ckanban_board::schedules::routes`). Bun's gate first, as for the team routes.
     #[allow(clippy::result_large_err)]
@@ -2107,6 +2172,10 @@ impl BoardMode {
             Err(r) => r,
         };
         let req = match self.answer_extras(req, peer, via, native).await {
+            Ok(res) => return res,
+            Err(r) => r,
+        };
+        let req = match self.answer_dreaming(req, peer, via).await {
             Ok(res) => return res,
             Err(r) => r,
         };

@@ -1109,6 +1109,12 @@ impl Learner {
             if !undoable(&cs[i]) {
                 return Err(err(409, "that change can't be undone here; change or forget the line itself"));
             }
+            // A nightly change (Dreaming) says so instead of putting the rest back around words that changed since.
+            if s(&cs[i], "by") == DREAMING
+                && let Some(why) = changed_since(&me.dir, &cs[i], redo)
+            {
+                return Err(err(409, why));
+            }
             let fail = |e: String| err(500, format!("couldn't change it back: {e}"));
             // All files can be read before one is written. A write that fails leaves the change as it is: trying again
             // finishes it.
@@ -1517,6 +1523,34 @@ enum Back {
 
 /// Whether a change can be taken back: not one without edits (a clash), nor one from before Dec 2026 to the lines only
 /// one teammate had, which are facts now.
+/// `by` of a change of the memory that the nightly run made.
+pub const DREAMING: &str = "dreaming";
+
+/// Why a change can't be undone (or, with `redo`, made again) without writing over later words: a line it left is no
+/// longer there as it left it. None when it can. Blocking: the memory's files.
+pub fn changed_since(dir: &DataDir, c: &Value, redo: bool) -> Option<String> {
+    let (from, to) = if redo { ("before", "after") } else { ("after", "before") };
+    for e in c.get("edits").and_then(Value::as_array).into_iter().flatten() {
+        let scope = if s(e, "scope") == "general" { Scope::General } else { Scope::Repo };
+        let gone = if s(e, "role") == "facts" {
+            let read = |k: &str| serde_json::from_value::<Vec<Fact>>(e[k].clone()).unwrap_or_default();
+            let Ok(now) = facts::read(&facts::file(dir, s(e, "slug"), scope)) else { return Some("The memory can't be read right now.".into()) };
+            let to = read(to);
+            read(from).iter().filter(|f| !to.contains(f)).any(|f| !now.iter().any(|n| (&n.id, &n.title, &n.text) == (&f.id, &f.title, &f.text)))
+        } else {
+            let read = |t: Option<&str>| t.map(memory::every_line).unwrap_or_default();
+            let Ok(now) = memory::read(&memory::file(dir, s(e, "slug"), ALL_ROLES, scope)) else { return Some("The memory can't be read right now.".into()) };
+            let (now, to) = (read(now.as_deref()), read(e.get(to).and_then(Value::as_str)));
+            let has = |l: &[Note], n: &Note| l.iter().any(|x| x.text == n.text);
+            read(e.get(from).and_then(Value::as_str)).iter().filter(|n| !has(&to, n)).any(|n| !has(&now, n))
+        };
+        if gone {
+            return Some("These words have changed since, so nothing was put back.".into());
+        }
+    }
+    None
+}
+
 fn undoable(c: &Value) -> bool {
     let edits = c.get("edits").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     !edits.is_empty() && edits.iter().all(|e| matches!(s(e, "role"), "rules" | "facts" | ALL_ROLES))

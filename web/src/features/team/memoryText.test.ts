@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { MemoryChange, MemoryFact } from "../../lib/api";
-import { byTopic, changedBy, changeText, inMemory, openedText, sourceText } from "./memoryText";
+import type { MemoryChange, MemoryFact, MemoryRule } from "../../lib/api";
+import { byTopic, changedBy, changeText, countText, foundText, inMemory, landed, openedText, sourceText } from "./memoryText";
 
 const change = (kind: MemoryChange["kind"], over: Partial<MemoryChange> = {}): MemoryChange => ({ id: "c", at: "2026-12-20T10:00:00.000Z", kind, slug: "b", text: "Look twice", old: [], undo: true, ...over });
 
@@ -12,6 +12,18 @@ test("where a line came from", () => {
   expect(sourceText({ source: { kind: "teammate", by: "qa" }, date: null })).toBe("From @qa");
   expect(sourceText({ source: { kind: "older" }, date: "2026-11-01" })).toBe("Saved earlier, 1 Nov");
   expect([0, 1, 6].map((n) => openedText(n))).toEqual(["not opened yet", "opened once", "opened 6 times"]);
+});
+
+test("what a search found, and on which side", () => {
+  expect([countText(1, "rule"), countText(0, "fact")]).toEqual(["1 rule", "0 facts"]);
+  expect([foundText(2, 1), foundText(0, 4), foundText(0, 0)]).toEqual(["3 found: 2 on this board, 1 for all boards", "4 found: 4 for all boards", "Nothing found."]);
+});
+
+test("a line that came back or changed sides has landed, one that went has not", () => {
+  const r = (id: string, scope: "board" | "all") => ({ id, kind: "rule", scope }) as MemoryRule;
+  const at = (...rules: MemoryRule[]) => ({ rules, facts: [] });
+  expect(landed(at(r("a", "board"), r("b", "board")), at(r("a", "all"), r("c", "board"))).map((l) => l.id)).toEqual(["a", "c"]);
+  expect(landed(at(r("a", "board")), at())).toEqual([]);
 });
 
 test("search and topics ignore capitals", () => {

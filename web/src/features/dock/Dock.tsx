@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { Keys } from "../../components/KeyHint";
-import { BoardIcon, ClockIcon, GearIcon, MemoryIcon, PlusIcon, TeamIcon } from "../../components/icons";
+import { BoardIcon, ClockIcon, GearIcon, MemoryIcon, MoonIcon, PlusIcon, TeamIcon } from "../../components/icons";
 
 /** Where a dock button leads; `on` marks the place showing (a raised pill with its name). */
-export interface DockPlace { id: "board" | "schedules" | "team" | "memory" | "settings"; label: string; on: boolean; onSelect: () => void; badge?: number; says?: string;
+export interface DockPlace { id: "board" | "schedules" | "team" | "memory" | "dreaming" | "settings"; label: string; on: boolean; onSelect: () => void; badge?: number; says?: string;
   /** Its key, shown in the tip: ["T"] or ["G", "then", "S"]. */
   keys: string[] }
 
@@ -12,6 +12,7 @@ const ICONS: Record<DockPlace["id"], () => ReactNode> = {
   schedules: () => <ClockIcon size={20} />,
   team: () => <TeamIcon size={20} />,
   memory: () => <MemoryIcon size={20} />,
+  dreaming: () => <MoonIcon size={20} />,
   settings: () => <GearIcon size={20} />,
 };
 

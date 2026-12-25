@@ -173,6 +173,8 @@ pub fn form_states(entries: &[FormEntry], replying: bool, closed: &[String], clo
     out
 }
 
+/// How the message a form sends starts.
+pub const ANSWERS: &str = "My answers:\n";
 static ANSWERS_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^[{JS_SPACE_CLASS}]*My answers:\n")).unwrap());
 
 /// The answers in the message a form sent, paired with its questions by their text (`parseAnswers`).

@@ -24,6 +24,8 @@ let version: string;
 let nameless = 0;
 let asked: number;
 let loads: number;
+/** The days Dreaming asked for. */
+const days: string[] = [];
 globalThis.fetch = (async (url: string) => {
   const path = new URL(url, location.href).pathname;
   if (path === "/") {
@@ -35,6 +37,7 @@ globalThis.fetch = (async (url: string) => {
   if (path === "/api/version") return Response.json({ version, install: { state: "idle" } });
   if (path === "/api/profiles") return Response.json(["east", "west"].map((slug) => ({ slug, name: slug.toUpperCase(), path: `/${slug}` })));
   if (path.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+  if (path.startsWith("/api/dreaming/days/")) days.push(path.split("/").pop()!);
   return new Promise(() => {});
 }) as unknown as typeof fetch;
 location.reload = () => { loads++; };
@@ -229,6 +232,15 @@ test("the open page and the board's filters come back", async () => {
   sessionStorage.setItem("ckanban.pageAfterLoad", JSON.stringify({ ...place, board: "west", tab: "memory" }));
   await open();
   expect(document.querySelector(".team-page")).toBeNull();
+});
+
+test("Dreaming comes back on the day it showed", async () => {
+  const place = { board: "east", tab: "dreaming", dream: "2026-12-24", routine: null, team: { action: "show", view: "teammates" }, filters: [], tags: [] };
+  sessionStorage.setItem("ckanban.pageAfterLoad", JSON.stringify(place));
+  await open(".team-page .drm");
+  expect(document.querySelector(".team-page")!.getAttribute("aria-label")).toBe("Dreaming");
+  await until(() => days.length);
+  expect(days).toEqual(["2026-12-24"]);
 });
 
 test("what isn't quiet", () => {

@@ -59,7 +59,12 @@ pub fn scrub(text: &str, data_root: Option<&str>, home: &str) -> String {
     if !home.is_empty() && home != "/" {
         out = out.replace(home, "~");
     }
-    mask_secrets(&TOKEN_RE.replace_all(&out, "***"))
+    mask_secrets(&mask_tokens(&out))
+}
+
+/// Keys that show by their shape (GitHub, OpenAI, Anthropic, Slack, AWS).
+pub fn mask_tokens(text: &str) -> String {
+    TOKEN_RE.replace_all(text, "***").into_owned()
 }
 
 /// `screenshotNames`: screenshot file names referenced in the texts, first seen first.

@@ -36,6 +36,12 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
     expect(names()).toEqual(["Memory", "New ticket"]);
     expect(get(".dock-memory .dock-tip")).toBeNull();
     expect(get(".dock-settings .dock-tip")?.textContent).toBe("Board settingsG then ,");
+    get(".dock-dreaming")!.click();
+    await wait(".team-page .drm");
+    expect(current()).toEqual(["Dreaming"]);
+    expect(get(".mem-tools")).toBeNull();
+    history.back();
+    await wait(".team-page .mem-tools");
     get(".dock-team")!.click();
     await wait(".team-page .tp-tabs");
     expect(current()).toEqual(["Team"]);

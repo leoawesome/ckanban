@@ -205,7 +205,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `ticket.updated`, `ticket.deleted`, `activity`, `profile.updated`, `session.updated`, `draft`, `mcp.updated`,
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
-`learned.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
+`learned.updated`, `dreaming.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
 `chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone, or a task's work was copied in and can be undone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `disk-access.updated` (`{access: {supported, granted, notice}}`, see `GET /api/disk-access`), `update.updated` (the fields of
@@ -1945,6 +1945,87 @@ GET `/huddle-templates` converts old presets to bot and role references on read.
 plus `unavailable:true`. Show them for repair. PUT/POST and POST `/squads` store explicit IDs, custom roles,
 handles and room settings. They omit focus, effort, ticket text and personal context. They never install teammates.
 Historical combined prompts stay in the old room. Re-enter any custom instructions when saving such a room.
+
+## Dreaming
+
+Once a night an AI reads what is new on the boards that are switched on, and improves what the teammates know. Two reviewers
+check every idea first. For now it changes one thing by itself: a board's own memory (rules and facts, never one the user wrote),
+with Undo. Everything else becomes a Backlog ticket with the exact wording, "Dreaming: ..." with the tag `dreaming`: project
+files, teammates, snippets, squads, skills, schedules, automations, alert rules and the memory for all boards. Which kind is
+which is one table (`rust/board/src/dreaming/policy.rs`), so a page has to be ready for a change of any kind. Several changes to
+the same thing on one night are one ticket; a ticket deleted before it is done counts as a no. One night covers all
+boards, so these routes have no board in them.
+Reading is for whoever may read the boards. The writes follow the rule of `/learned/...` (the user, or a live run or chat
+with its pass; see [the user](#from-the-user)).
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/dreaming` | | 200 `{settings, running, nextAt, latest, used}` (below); reads no day | |
+| PATCH | `/api/dreaming` | any of `{at, boards}`: `at` `"HH:MM"` (24 h, this Mac's time), `boards` `{"<slug>": true \| false}`, only the ones to change | 200 the new `GET` answer | 403, 400 bad time or not a boolean, 404 no such board (nothing changed) |
+| POST | `/api/dreaming/run` | | 202 the `GET` answer with `running` set: a night starts now, in the background; its results join today | 403, 409 one is running, 400 no board is on |
+| GET | `/api/dreaming/days/:date` | `:date` `YYYY-MM-DD`, or `latest` | 200 one day (below) | 400 not a date, 404 nothing is kept for that date (`latest`: no night yet) |
+| POST | `/api/dreaming/changes/:id/undo` | | 200 the change | 403, 404 no such change, 409 `{error}` already undone, or the text has changed since (nothing is overwritten; `error` says so in plain words) |
+| POST | `/api/dreaming/changes/:id/redo` | | 200 the change | same, the other way round |
+
+`GET /api/dreaming`:
+
+```json
+{"settings": {"at": "05:40", "boards": [{"slug": "kanban", "name": "kanban", "on": true}, {"slug": "personal", "name": "personal", "on": false}]},
+ "running": {"at": "2026-12-26T21:40:00.000Z", "step": "reading"},
+ "nextAt": "2026-12-27T21:40:00.000Z", "latest": "2026-12-26",
+ "used": {"days": 7, "nights": 6, "ai": "Claude", "weekPercent": 4, "costUsd": 2.1}}
+```
+
+- `settings.boards`: every board in the user's order, archived ones left out. A new board, and every board of a new user, is off.
+- `running`: null when no night runs. `step`: `reading`, `reviewing` or `changing`.
+- `nextAt`: null while no board is on. `latest`: the newest date with a day, null when there is none.
+- `used`: what the nights of the last 7 days took. `ai` is the AI that did them (null: no night used one). `weekPercent` is
+  the share of that AI's weekly plan, rounded to one decimal; null when it isn't known (an AI without a weekly plan). `costUsd`
+  is the list price, null when unknown.
+
+A day is the local date a night started on. A second night on the same date (Run now, a retry) adds to it.
+
+```json
+{"date": "2026-12-26", "older": "2026-12-25", "newer": null, "state": "done",
+ "nights": [{"at": "2026-12-25T21:40:00.000Z", "endedAt": "2026-12-25T21:49:00.000Z", "state": "done", "error": null,
+             "messages": 131, "boardsRead": 3, "weekPercent": 1, "costUsd": 0.4}],
+ "boards": [
+  {"slug": null, "name": "Shared by all boards", "shared": false, "changes": [], "tickets": [], "noticed": [], "turnedDown": []},
+  {"slug": "kanban", "name": "kanban", "shared": false,
+   "changes": [{"id": "d_9k2m", "kind": "file", "action": "edited", "target": "AGENTS.md", "title": "The quick build works for one test file too",
+                "before": "A plain bun test looks for the release build.", "after": "A plain bun test looks for the release build. Point it at the quick build with the line below.",
+                "why": "Two runs lost about 10 minutes each on this.", "sources": [{"slug": "kanban", "ticketId": "t_20261220_ab12", "title": "Fix the 4 backlog tests"}],
+                "undo": true, "undoneAt": null, "stuck": null}],
+   "tickets": [{"slug": "kanban", "ticketId": "t_20261226_cd34", "title": "Show “live” once the restart is done", "why": "You ask for it after most tickets.", "status": "backlog"}],
+   "noticed": [{"id": "asks-if-live", "text": "You ask “is it live?” after a ticket finishes", "times": 4, "days": 3}],
+   "turnedDown": [{"id": "n_41x", "title": "Always run every test before landing", "why": "It contradicts your rule to run only related tests.", "by": "help"}]}],
+ "quietBoards": 8}
+```
+
+- `state`, of a night: `running`, `done` (it changed, offered, noticed or turned down something), `nothing` (it read, and nothing was
+  worth changing), `idle` (nothing was new, so no AI was started) or `failed`. The day's `state` is `running` or `failed`
+  when its last night is, else `done` when any night was, else `nothing`, else `idle`.
+- `more`, of a night: `true` when there was more to read than one night does; the rest is read the next night, from where this one
+  ended. Left out otherwise.
+- `error`: null, or `{code, text}` of a failed night. `code`: `limit` (the AI is at its usage limit), `stopped` (the board or the
+  Mac stopped it), `no_ai` (nobody can do it) or `failed`. `text`: one plain sentence. The next night reads those messages again.
+- `older`, `newer`: the nearest dates that have a day, null at the ends. The page moves with these; there is no list of all days.
+- `boards`: only those with something in one of the four lists. All boards together (`slug` null) comes first, then the user's order.
+  `quietBoards`: how many other switched-on boards had nothing. `shared`: colleagues share that project (also when the board
+  can't tell).
+- A change's `kind`: `rule`, `fact`, `file`, `teammate`, `snippet`, `squad`, `skill`, `schedule`, `automation` or `alert`. `action`:
+  `added`, `edited`, `removed` (only what another line replaces), `paused` or `hidden`. `target`: what it is, as the user knows it (a path in
+  the project, `@qa-lead`, a schedule's title); null for a rule or fact. `title`: the change in one plain line. `before` is null
+  for something new and `after` for something taken out or paused; both are the whole part that changed, never a file around it.
+- `undo`: whether Undo (or, with `undoneAt` set, Redo) can be used now. When not, `stuck` says why in plain words. A change of the
+  memory is one entry of `learned/changes.json`: Undo here and Undo on the Memory page are the same, and each shows the other's.
+- `sources`: where the proof is, at most 5. A ticket that is gone keeps its title with `ticketId` null.
+- `tickets[].status`: the ticket's column now, null when it was deleted.
+- `turnedDown[].by`: `proof` (the reviewer that opened the records), `help` (the one that checks that it helps), `both`, or `board` (the board's
+  own check refused it, for example because the words are there already or no record shows it).
+
+Event: `dreaming.updated` `{date}` when a night starts, moves on or ends, a change is undone or redone (`date`: that day), or the settings change
+(`date` null). A night never sends an alert, adds to a count or leaves a card.
 
 ## Huddles
 

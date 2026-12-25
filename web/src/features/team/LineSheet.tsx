@@ -3,14 +3,15 @@ import { useState } from "react";
 import { api, type MemoryLine, type MemoryPatch, type MemoryView } from "../../lib/api";
 import { FormError } from "../../components/formParts";
 import { Modal } from "../../components/Modal";
-import { sourceText } from "./memoryText";
+import { SIDES, sourceText } from "./memoryText";
 
 const KINDS = [["rule", "Rule", "In the prompt in full"], ["fact", "Fact", "Only its title is in the prompt, opened when needed"]] as const;
 
-export function LineSheet({ slug, line, view, onClose, onSaved }: {
-  slug: string; line: MemoryLine | null; view: MemoryView; onClose: () => void; onSaved: (l: MemoryLine) => void;
+/** `scope`: where a new line starts, the side of the page that is open. */
+export function LineSheet({ slug, line, scope: side, view, onClose, onSaved }: {
+  slug: string; line: MemoryLine | null; scope: MemoryLine["scope"]; view: MemoryView; onClose: () => void; onSaved: (l: MemoryLine) => void;
 }) {
-  const was = { kind: line?.kind ?? "rule", text: line?.text ?? "", title: line?.kind === "fact" ? line.title : "", topic: line?.kind === "fact" ? line.topic : "", scope: line?.scope ?? "board" } as const;
+  const was = { kind: line?.kind ?? "rule", text: line?.text ?? "", title: line?.kind === "fact" ? line.title : "", topic: line?.kind === "fact" ? line.topic : "", scope: line?.scope ?? side } as const;
   const [kind, setKind] = useState<MemoryLine["kind"]>(was.kind);
   const [text, setText] = useState<string>(was.text);
   const [title, setTitle] = useState<string>(was.title);
@@ -70,7 +71,7 @@ export function LineSheet({ slug, line, view, onClose, onSaved }: {
         </>
       )}
       <div className="segmented tp-scope" role="radiogroup" aria-label="Which boards">
-        {([["board", "This board"], ["all", "All boards"]] as const).map(([id, name]) => (
+        {SIDES.map(([id, name]) => (
           <button key={id} type="button" role="radio" aria-checked={scope === id} className={scope === id ? "on" : undefined} onClick={() => setScope(id)}>{name}</button>
         ))}
       </div>

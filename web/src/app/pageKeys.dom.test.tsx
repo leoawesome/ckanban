@@ -85,9 +85,11 @@ test("G then a letter opens each page, typed fast or from the list", async () =>
   expect(list()).toBeNull();
   press("g");
   await wait(list);
-  expect([...document.querySelectorAll(".goto kbd")].map((k) => k.textContent)).toEqual(["B", "S", "A", "M", ",", "C", "U"]);
+  expect([...document.querySelectorAll(".goto kbd")].map((k) => k.textContent)).toEqual(["B", "S", "A", "M", "D", ",", "C", "U"]);
   press("m");
   await wait(() => current() === "Memory");
+  press("g"); press("d");
+  await wait(() => current() === "Dreaming");
   press("g"); press(",");
   await wait(() => current() === "Board settings");
   press("g"); press("c");
