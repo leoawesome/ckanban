@@ -33,3 +33,24 @@ export function searchBoard<T extends Searchable>(tickets: T[], hit: (t: T) => b
   const shown = tickets.filter((t) => onBoard(t) && (hit(t) || via.has(t.id)) && keep(t));
   return { shown, via, lead: lead && shown.includes(lead) ? lead.id : null };
 }
+
+type Step = FamilyTicket & { tool?: boolean; status: string; outcome?: string | null; runEndedAt?: string | null };
+const STEP_OUTCOME: Record<string, string> = { questions: "needs_input", failed: "failed", blocked: "blocked", limit: "limit" };
+/** What the board writes after a task's name (`step_wait` in data/src/index/attention.rs: change both). */
+const STEP_WORDS = /^ (asks a question|failed|is blocked|hit the usage limit|needs you)/;
+
+/**
+ * The task a main ticket's line names ("Build: Cart failed: …"). The board sends its id (`stepId`) only when the main
+ * ticket waits for nothing itself. A plan that stopped with the task counts as a wait, so there the task is found by its
+ * name. Null when the main ticket's own run asks, is blocked or failed: its own chat says why.
+ */
+export function namedStep<T extends Step>(ticket: { outcome?: string | null; attention?: { label: string; step?: string; stepId?: string } | null }, tasks: T[]): string | null {
+  const att = ticket.attention;
+  if (!att?.step) return null;
+  if (att.stepId) return att.stepId;
+  if (ticket.outcome && Object.values(STEP_OUTCOME).includes(ticket.outcome)) return null;
+  const says = (t: T) => [att.label, att.label.replace(/^\w+: /, "")].some((l) => l.startsWith(t.title) && STEP_WORDS.test(l.slice(t.title.length)));
+  // The oldest first, as the board picks it; of two names that both fit, the longer one.
+  return tasks.filter((t) => t.tool && t.status !== "done" && t.outcome === STEP_OUTCOME[att.step!] && says(t))
+    .sort((a, b) => b.title.length - a.title.length || (a.runEndedAt ?? "").localeCompare(b.runEndedAt ?? ""))[0]?.id ?? null;
+}

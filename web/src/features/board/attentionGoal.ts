@@ -13,7 +13,16 @@ export interface AttentionGoal {
    * feature status's saved "Waiting on you" line; the targets are the last fallback.
    */
   find?: "ask";
+  /** A key box or a connect box waits in the chat: the chat takes the user there, also when it isn't loaded yet (Chat.tsx). */
+  box?: BoxKind;
+  /** A main ticket's task that failed or asks: the button opens that task. */
+  task?: string;
 }
+
+/** The box an AI asked for keys or a service with, named as the chat entry's field that holds it. */
+export type BoxKind = "keys" | "connect";
+/** Each kind's open box in the chat; the newest is the one that counts. */
+export const OPEN_BOX: Record<BoxKind, string> = { keys: ".keys-box:not(.done):not(.connect-box)", connect: ".connect-box:not(.done)" };
 
 /** The labels of a question asked in words, with no form: today's, and the one an older server sent. */
 export const ASKED_IN_WORDS = new Set(["Needs your answer", "Answer Claude"]);
@@ -34,16 +43,20 @@ export const runFailed = (t: FailedRun & { attention?: { kind: string; label: st
   failedRun(t) && t.attention?.kind === "failed" && t.attention.label === "Run failed" && !t.attention.step;
 
 /** The thing to do for a ticket that waits on the user, or null when there is nothing to lead to. own: runFailed. */
-export function attentionGoal(att: { kind: string; label: string } | null | undefined, own = false): AttentionGoal | null {
-  if (!att) return null;
+export function attentionGoal(att: { kind: string; label: string; stepId?: string } | null | undefined, own = false): AttentionGoal | null {
+  const goal = att ? goalOf(att, own) : null;
+  return goal && att!.stepId && goal.tab === "chat" ? { ...goal, task: att!.stepId } : goal;
+}
+
+function goalOf(att: { kind: string; label: string }, own: boolean): AttentionGoal | null {
   switch (att.kind) {
     case "questions":
       // ASKED_IN_WORDS: it asked in words, with no form left to answer (also when the user typed instead of
       // answering one): the message box, unless a form is open after all.
       if (ASKED_IN_WORDS.has(att.label)) return { button: REPLY, tab: "chat", targets: [".qcard:not(.answered)", ".composer"] };
       // A key box or a connect box waits in the chat: its own words, and the box itself (the newest open one).
-      if (att.label === "Connect a service") return { button: "Connect a service", tab: "chat", targets: [".connect-box:not(.done)", ".reply-text"] };
-      if (att.label === "Add keys") return { button: "Add keys", tab: "chat", targets: [".keys-box:not(.done):not(.connect-box)", ".reply-text"] };
+      if (att.label === "Connect a service") return { button: "Connect a service", tab: "chat", targets: [OPEN_BOX.connect, ".reply-text"], box: "connect" };
+      if (att.label === "Add keys") return { button: "Add keys", tab: "chat", targets: [OPEN_BOX.keys, ".reply-text"], box: "keys" };
       if (MESSAGE_LABEL.test(att.label)) return { button: CHECK, tab: "chat", targets: [".send-card:not(.done)", ".reply-text"] };
       return { button: "Answer questions", tab: "chat", targets: [".qcard:not(.answered)", ".task-card", ".reply-text"] };
     case "proposal":
@@ -61,6 +74,9 @@ export function attentionGoal(att: { kind: string; label: string } | null | unde
       return null;
   }
 }
+
+/** "Open plan": the one button on the board and in the Inbox that opens the ticket on its Tasks tab. */
+export const opensTasks = (att: { kind: string; label: string } | null | undefined): boolean => attentionGoal(att)?.tab === "family";
 
 /** Phrases that ask the user to act even without a question mark ("Let me know which one", "Please confirm"). */
 const ASK_WORDS = /\b(let me know|please (confirm|choose|pick|reply|approve|decide|answer|check|tell me|send|share)|tell me (which|whether|if|what)|(say|reply) (yes|go|with)|your call|i need (you|your)|do you want|would you like|which (one|option) do you)\b/i;

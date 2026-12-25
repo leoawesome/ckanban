@@ -22,6 +22,7 @@ import { useCardWindow, WINDOW_MIN } from "../../hooks/useCardWindow";
 import { shipLeaveMs, snapLeaving, tokenMs } from "../ship/shipFx";
 import { collision, isTile } from "./dropTarget";
 import { SteadyDrop } from "./steadyDrop";
+import { keepQuietTiles, quietTiles, type QuietTile } from "./quietTiles";
 
 const COLLAPSED_KEY = "ckanban.collapsedColumns";
 
@@ -294,11 +295,16 @@ interface Trace { id: string; title: string; to: Place; expires: number }
  * itself), then shrinks softly to the row; when a card arrives the row grows softly back to the full tile.
  * Returns whether to show the row, and a ref for the tile so the change starts from the tile's height.
  */
-function useCalmRow(on: boolean, empty: boolean, count: number) {
+function useCalmRow(on: boolean, empty: boolean, count: number, loading: boolean) {
   const prev = useRef(count);
   const [holding, setHolding] = useState(false);
   useLayoutEffect(() => {
     if (!on) return;
+    // A board that loads has no card that just left, also right after another board's cards.
+    if (loading) {
+      prev.current = 0;
+      return setHolding(false);
+    }
     const had = prev.current > 0;
     prev.current = count;
     if (count > 0) return setHolding(false);
@@ -306,7 +312,7 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
     setHolding(true);
     const t = setTimeout(() => setHolding(false), shipLeaveMs());
     return () => clearTimeout(t);
-  }, [on, count]);
+  }, [on, count, loading]);
   const clear = on && empty && !holding;
   const tile = useRef<HTMLElement | null>(null);
   const fullHeight = useRef(0);
@@ -339,7 +345,7 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsElsewhere = false, worksElsewhere = false, noMatch = false, lead, slug }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsElsewhere = false, worksElsewhere = false, noMatch = false, lead, slug, quiet = false }: {
   /** The board shown: folded Done asks for its first cards once per board. */
   slug?: string;
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
@@ -367,6 +373,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   traces?: Trace[];
   /** A search matched cards elsewhere but none here: the tile folds to its header, so the matches come up the page. */
   noMatch?: boolean;
+  /** Need me and In Progress, while loading: empty when last seen here (quietTiles.ts), so its low row waits, not grey cards. */
+  quiet?: boolean;
   /** In Progress only: the searched card's id, drawn above the rest when it is in the queue. */
   lead?: string | null;
 }) {
@@ -444,7 +452,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   }, [count]);
   const empty = !loading && !incomplete && count === 0 && !traces?.length;
   // Need me and In Progress fold to a calm row when empty (not while a search filters them).
-  const calm = useCalmRow(id === "review" || id === "in_progress", empty && !filtered, count);
+  const calm = useCalmRow(id === "review" || id === "in_progress", empty && !filtered, count, loading);
   const tileRef = (n: HTMLElement | null) => { setNodeRef(n); calm.tile.current = n; };
   const unknown = loading || (incomplete && id === "done" && !count);
   const countBadge = (
@@ -469,6 +477,14 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       <div className="tile-drop-label"><b>{noDrop ? "Not a drop spot" : takesBack ? "Drop here: back in Need me" : `Move to ${label}`}</b><span>{takesBack ?? DROP_SAYS[id]}</span></div>
     </div>
   );
+  if (quiet) {
+    // The height of the calm row it most likely becomes, so the tiles below stay where they are.
+    return (
+      <section ref={tileRef} className={`column tile col-${id} calm-clear ${id === "review" ? "need-clear" : "run-clear"}`} aria-label={label} aria-busy>
+        <div className="need-clear-row quiet-wait" aria-hidden><i /><i /></div>
+      </section>
+    );
+  }
   if (calm.clear && id === "in_progress") {
     // Nothing running or queued: one calm row on the blue tile (also when In Progress was folded). It stays a drop
     // target: while a card is dragged it grows into the usual drop area.
@@ -958,11 +974,18 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
   // keeps saying so).
   const anyMatch = filtered && !loading && [...byColumn.values()].some((l) => l.length > 0);
 
+  // Need me and In Progress as this device last saw them on this board, for the next time it loads. A search shows only part.
+  const nowQuiet = (["review", "in_progress"] as const).filter((id) => !byColumn.get(id)?.length && !(id === "in_progress" && byColumn.get("ready")?.length)).join();
+  useEffect(() => {
+    if (slug && !loading && !filtered) keepQuietTiles(slug, nowQuiet ? nowQuiet.split(",") as QuietTile[] : []);
+  }, [slug, loading, filtered, nowQuiet]);
+  const wasQuiet = useMemo(() => (loading && !filtered ? quietTiles(slug) : []), [slug, loading, filtered]);
+
   const columnOf = (id: Status) => {
     const c = BOARD_COLUMNS.find((x) => x.id === id)!;
     const here = (byColumn.get(id)?.length ?? 0) + (id === "in_progress" ? byColumn.get("ready")?.length ?? 0 : 0) + (id === "done" ? done?.more ?? 0 : 0);
     return (
-      <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
+      <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} quiet={wasQuiet.some((q) => q === id)} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && dragging && comesBack(dragging) ? (dragging.tracking?.on ? "Tracking only goes off" : "The snooze ends") : undefined} top={c.id === "backlog" ? backlogTop : undefined}
         waitsElsewhere={c.id === "review" && [...byColumn].some(([place, list]) => place !== "review" && list.some((t) => t.attention))}
         worksElsewhere={c.id === "in_progress" && !!byColumn.get("review")?.some((t) => t.running || !!t.familyWorking)}

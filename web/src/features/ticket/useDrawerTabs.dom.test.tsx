@@ -22,16 +22,16 @@ api.diff = ((_: string, id: string) => new Promise((done) => answers.push(() => 
 api.ticketUsage = ((_: string, id: string) => new Promise((done) => answers.push(() => done({ runs: files[id] ? [{}] : [] } as never)))) as never;
 const huddles = { list: [], latest: null, huddle: null, loaded: true, error: null } as unknown as HuddleState;
 
-function Strip({ id, pick }: { id: string; pick: "chat" | "changes" }) {
-  const ticket = { id, title: id, status: "review", worktree: "/w", runCount: 1 } as unknown as Ticket;
+function Strip({ id, pick, runCount }: { id: string; pick: "chat" | "changes"; runCount: number }) {
+  const ticket = { id, title: id, status: "review", worktree: "/w", runCount } as unknown as Ticket;
   const { tabs, strip } = useDrawerTabs({ ai: "claude", children: [], familySize: 1, huddleState: huddles, linked0: { tab: null, file: null }, setTab: () => {}, slug: "b", tabPick: pick, ticket, tickets: [ticket] });
   return <>{tabs.join(" ")} {strip.changes}</>;
 }
 /** Opens a ticket: the strip at its first draw, and once everything answered. */
-async function open(id: string, pick: "chat" | "changes" = "chat") {
+async function open(id: string, pick: "chat" | "changes" = "chat", runCount = 0) {
   const root = createRoot(box);
   answers = [];
-  act(() => root.render(<Strip id={id} pick={pick} />));
+  act(() => root.render(<Strip id={id} pick={pick} runCount={runCount} />));
   const first = box.textContent;
   await act(async () => { answers.forEach((a) => a()); await Promise.resolve(); });
   const then = box.textContent;
@@ -56,6 +56,19 @@ test("a tab that turns out empty leaves when the answer comes, unless it is open
   await open("gone");
   files = {};
   expect(await open("gone")).toEqual(["chat changes outputs usage 2", "chat outputs 0"]);
+});
+
+test("Usage stands there from the first open when the ticket has had a run", async () => {
+  files = { ran: 2 };
+  expect(await open("ran", "chat", 1)).toEqual(["chat outputs usage 0", "chat changes outputs usage 2"]);
+  // Never ran: no tab, and none remembered.
+  expect(await open("new")).toEqual(["chat outputs 0", "chat outputs 0"]);
+  // Ran, but nothing was counted: the tab leaves once, and the next open knows.
+  expect(await open("free", "chat", 1)).toEqual(["chat outputs usage 0", "chat outputs 0"]);
+  expect(await open("free", "chat", 1)).toEqual(["chat outputs 0", "chat outputs 0"]);
+  // It ran since this page last looked.
+  files = { new: 1 };
+  expect((await open("new", "chat", 1))[0]).toBe("chat outputs usage 0");
 });
 
 test("only the newest 200 tickets are kept", async () => {

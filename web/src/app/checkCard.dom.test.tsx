@@ -165,3 +165,21 @@ test("a computer keeps its button at the side: no second one on top", async () =
   await inView("m_ann", false);
   expect(button(".dk-strip", "Check")).toBeUndefined();
 });
+
+test.each([1, 2])("key A goes to the card the row names, with the keyboard on the card itself: Enter then sends nothing (%p cards)", async (n) => {
+  await board({ label: n === 1 ? "Send to m_ann?" : "Send 2 messages?", cards: [card("m_ann", "waiting", 4), card("m_ben", "waiting", 9)].slice(0, n) });
+  get(".sortable-card .card")!.click();
+  await chatIn();
+  // With two, the other card in view doesn't take the side button away.
+  await inView("m_ben", true);
+  expect(button(".ticket-footer", "Check")).toBeDefined();
+  document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+  await settled(250);
+  expect(shown).toEqual(["m_ann"]);
+  const on = document.activeElement as HTMLElement;
+  expect(on.dataset.sendCard).toBe("m_ann");
+  // As a browser does: Enter presses the button that has the keyboard.
+  if (on.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })) && on.matches("button")) on.click();
+  await settled(100);
+  expect(sends()).toEqual([]);
+});

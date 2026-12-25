@@ -13,7 +13,7 @@ import { ticketPlan, usagePlanOf, useTicketUsage } from "../usage/UsagePanel";
 import { closeOutput, type FormPreview, openOutput as openOutputState } from "./formPreview";
 
 /** What a ticket's tab strip showed: which of its late tabs, and the numbers on them. */
-interface TabStrip { changes: number; huddle: boolean; meeting: Huddle | null; outputs: number; usage: boolean; usagePct: string | null }
+interface TabStrip { changes: number; huddle: boolean; meeting: Huddle | null; outputs: number; usage: boolean; usagePct: string | null; runs: number }
 
 /** The strip each ticket showed last, while this page is open, so a second open draws its tabs in place at once
  *  instead of moving them as the answers come. The newest STRIPS tickets only. */
@@ -68,8 +68,11 @@ export function useDrawerTabs({
     huddle: huddleState.list.length > 0 || (!huddleAnswered && !!last?.huddle),
     meeting: latest?.hostTicket === ticket.id ? latest : huddleAnswered ? null : last?.meeting ?? null,
     outputs: outputCount,
-    usage: usage ? hasUsage : !!last?.usage,
+    // Before the answer: as last seen, or there when the ticket has had a run since (nearly every run has usage), so the
+    // tab doesn't slip in under a finger later.
+    usage: usage ? hasUsage : !!last?.usage || ticket.runCount > (last?.runs ?? 0),
     usagePct: usage ? (hasUsage && pct !== null ? planPct(pct) : null) : last?.usagePct ?? null,
+    runs: ticket.runCount,
   };
   useEffect(() => keepStrip(stripKey, strip));
   const tabs = drawerTabs({

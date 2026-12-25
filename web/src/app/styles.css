@@ -9624,6 +9624,11 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .need-clear-ok { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ok-soft); color: var(--ok); }
 .need-clear-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); white-space: nowrap; }
 .need-clear-hint { margin-left: auto; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); white-space: nowrap; }
+/* While the board loads, a tile that was empty when last seen: the same row with grey bars for its sign and words. */
+.quiet-wait { animation: none; }
+.quiet-wait > i { display: block; width: 28px; height: 28px; border-radius: 50%; background: var(--border); animation: skeleton-pulse 1.4s ease-in-out infinite; }
+.quiet-wait > i + i { width: 40%; height: 11px; border-radius: var(--r-sm); }
+@media (prefers-reduced-motion: reduce) { .quiet-wait > i { animation: none; } }
 .calm-clear .tile-drop { justify-content: center; padding: 0 var(--sp-4); }
 .calm-clear.drag-on .need-clear-row { visibility: hidden; }
 .calm-clear .tile-drop-label { position: static; gap: 0; }

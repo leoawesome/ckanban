@@ -277,3 +277,65 @@ test("the files show in every state, and the sent card stays one line", async ()
   await show({ ...base, state: "sent", files }, false, listed("a.png", "b.pdf"));
   expect([pics().length, names()]).toEqual([0, []]);
 });
+
+const onDay = (time: string) => { const d = new Date(); const [h, m, s] = time.split(":").map(Number); d.setHours(h!, m!, s ?? 0, 0); return d.toISOString(); };
+/** A list with each file's own time today. */
+const made = (files: Record<string, string>): Listed => ({ files: Object.entries(files).map(([name, at]) => ({ name, size: 10, updatedAt: onDay(at) })), state: "ready" });
+const changed = () => [...host.querySelectorAll(".send-attach .send-note")].map((x) => x.textContent);
+
+test("a waiting card says that its file was rewritten after he was asked, and Send still works", async () => {
+  const send = spyOn(api, "sendMessage").mockImplementation(answered);
+  const card = { ...base, at: onDay("13:59"), askedAt: onDay("14:00"), files: [`${DIR}/price.pdf`] };
+  await show(card, false, made({ "price.pdf": "13:58" }));
+  expect(changed()).toEqual([]);
+  // The AI writes a file and then offers it; the two times may lie a moment apart.
+  await show(card, false, made({ "price.pdf": "14:00:05" }));
+  expect(changed()).toEqual([]);
+  await show(card, false, made({ "price.pdf": "16:14" }));
+  expect(changed()).toEqual(["The file changed at 16:14, after you were asked. Open it before you send."]);
+  expect(buttons()).toEqual(["Open", "Send", "Edit", "Not now"]);
+  await click("Send");
+  expect(send.mock.calls[0]![3]).toEqual({ version: 1, via: "ticket" });
+  // Offered again after the rewrite: he is asked about this file.
+  await show({ ...card, version: 2, askedAt: onDay("16:15") }, false, made({ "price.pdf": "16:14" }));
+  expect(changed()).toEqual([]);
+  // A card from before `askedAt` goes by the time it was offered.
+  await show({ ...card, askedAt: undefined }, false, made({ "price.pdf": "16:14" }));
+  expect(changed()).toHaveLength(1);
+});
+
+test("several files make one line, a picture counts too, and a file outside Outputs says nothing", async () => {
+  const card = { ...base, at: onDay("14:00"), files: [`${DIR}/price.pdf`, `${DIR}/shop.png`, `${DIR}/gone.pdf`, "/tmp/other.pdf"] };
+  await show(card, false, made({ "price.pdf": "13:00", "shop.png": "16:14", "other.pdf": "16:20" }));
+  expect(changed()).toEqual(["shop.png changed at 16:14, after you were asked. Open it before you send."]);
+  await show(card, false, made({ "price.pdf": "16:09", "shop.png": "16:14" }));
+  expect(changed()).toEqual(["2 files changed, the last at 16:14, after you were asked. Open them before you send."]);
+  await show({ ...card, files: ["/tmp/other.pdf"] }, false, made({ "other.pdf": "16:20" }));
+  expect(changed()).toEqual([]);
+});
+
+test("only a card that waits for his Send says it", async () => {
+  const card = { ...base, at: onDay("14:00"), files: [`${DIR}/price.pdf`] }, files = made({ "price.pdf": "16:14" });
+  for (const c of [{ state: "counting", goAt: new Date(Date.now() + 9_500).toISOString() }, { state: "approved" }, { state: "approved", unsure: true }, { state: "sent" }, { state: "failed" }, { state: "dismissed" }] as Partial<Card>[]) {
+    await show({ ...card, ...c }, false, files);
+    expect(changed()).toEqual([]);
+  }
+});
+
+test("a task's files are looked at again when the chat goes on, not only when the card changes", async () => {
+  let at = "13:58";
+  const asked = spyOn(api, "outputs").mockImplementation(async () => made({ "offer.pdf": at }).files);
+  const card = { ...base, at: onDay("14:00"), from: "t_7", files: [`/data/b/tickets/t_7/outputs/offer.pdf`] };
+  const mine = made({});
+  await show(card, false, mine);
+  expect(changed()).toEqual([]);
+  // Drawn again without anything new: nothing is asked.
+  await show(card, true, { ...mine });
+  expect(asked).toHaveBeenCalledTimes(1);
+  at = "16:14";
+  await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+  // A new message: the chat has its own list again, and the card asks for the task's.
+  await show(card, false, made({}));
+  expect(asked).toHaveBeenCalledTimes(2);
+  expect(changed()).toEqual(["The file changed at 16:14, after you were asked. Open it before you send."]);
+});

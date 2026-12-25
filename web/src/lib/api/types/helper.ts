@@ -6,6 +6,8 @@ export interface Attention {
   since: string;
   /** On a main ticket: it comes from this kind of step wait ("failed": the card says "Step failed"). */
   step?: "questions" | "failed" | "blocked" | "limit";
+  /** That step's ticket, when the wait is the step's own (without it the main ticket waits on something itself too). */
+  stepId?: string;
 }
 
 /** The teammate that did something for the user: its name without the @ and its plain name. */

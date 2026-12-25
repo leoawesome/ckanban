@@ -2,6 +2,7 @@
 // or ticked on a card, and where the cards go in the chat. The card itself is SendCard.tsx.
 import { useSyncExternalStore } from "react";
 import type { SendCard } from "../../lib/api";
+import type { BoxKind } from "../board/attentionGoal";
 
 function store<T>(first: T) {
   let value = first;
@@ -24,8 +25,10 @@ function store<T>(first: T) {
 /**
  * A tap on an alert about a message, or on Check: the ticket opens on its Chat tab, and the card takes this once it is
  * drawn. edit: with its text open to change. focus: the keyboard goes back on its Edit button.
+ * box: Add keys or Connect a service instead of a card (null); the chat takes it, and focus puts the keyboard in its first
+ * field (a connect box has none: on the box, not on its button).
  */
-export interface CardAsk { board: string; ticket: string; card: string; edit: boolean; focus?: boolean }
+export interface CardAsk { board: string; ticket: string; card: string | null; box?: BoxKind; edit: boolean; focus?: boolean }
 
 const ask = store<CardAsk | null>(null);
 

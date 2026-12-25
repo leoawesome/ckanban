@@ -54,7 +54,7 @@ function draw(tickets: Ticket[], over: Partial<Parameters<typeof Board>[0]> = {}
     tickets, collapsed: new Set<Status>(["done"]), temporary: null, usual: "claude", slug: "b",
     setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {}, onMove() {}, ...over,
   })));
-  return document.querySelector<HTMLElement>(`[data-ticket="${tickets[0].id}"] .card`)!;
+  return document.querySelector<HTMLElement>(`[data-ticket="${tickets[0]?.id}"] .card`)!;
 }
 const said = (text: string) => ({ updatedAt: new Date().toISOString(), lastMessage: { role: "assistant", text, at: new Date().toISOString() } }) as Ticket["session"];
 
@@ -497,4 +497,95 @@ test("snoozed cards rest in the Tracking row, say until when, and Unsnooze is th
   const both = document.querySelector<HTMLElement>('[data-ticket="both"]')!;
   expect(both.querySelector(".card-act")?.textContent).toBe("Bring back");
   expect(both.textContent).not.toContain("Snoozed");
+});
+
+/** One board from its first draw to its answer, as App draws it; `load` leaves it loading. */
+const boardOf = (slug: string, tickets: Ticket[] | null) => draw(tickets ?? [], { slug, loading: !tickets });
+const quietTiles = () => ["review", "in_progress"].filter((id) => document.querySelector(`.col-${id}.calm-clear .quiet-wait`));
+const cardsIn = (id: string) => document.querySelectorAll(`.col-${id} .skeleton-card`).length;
+const ask = card({ id: "ask", attention: { kind: "review", label: "Review", since: new Date().toISOString() } as Ticket["attention"] });
+const runs = card({ id: "runs", status: "in_progress", running: true });
+const leave = () => { root?.unmount(); root = undefined; document.body.innerHTML = ""; };
+
+test("while a board loads, a tile that was empty when last seen keeps its low row, in grey and without words", () => {
+  localStorage.clear();
+  // Never seen: as ever.
+  boardOf("shop", null);
+  expect([quietTiles(), cardsIn("review"), cardsIn("in_progress")]).toEqual([[], 2, 2]);
+  boardOf("shop", []);
+  leave();
+  boardOf("shop", null);
+  expect([quietTiles(), cardsIn("review"), cardsIn("in_progress")]).toEqual([["review", "in_progress"], 0, 0]);
+  const tile = document.querySelector<HTMLElement>(".col-review")!;
+  expect([tile.textContent, tile.getAttribute("aria-label"), tile.getAttribute("aria-busy"), tile.querySelector("svg, [role=status]")]).toEqual(["", "Need me", "true", null]);
+  // The answer: the row says it, at once.
+  boardOf("shop", []);
+  expect(document.querySelector(".col-review")!.textContent).toBe("Nothing needs youAll clear");
+  expect(document.querySelector(".quiet-wait")).toBeNull();
+  // Work came: its cards.
+  leave();
+  boardOf("shop", null);
+  boardOf("shop", [ask]);
+  expect(document.querySelector('.col-review [data-ticket="ask"]')).not.toBeNull();
+  // One of the two empty, each on its own; also when the tile is folded.
+  leave();
+  draw([], { slug: "shop", loading: true, collapsed: new Set<Status>(["in_progress", "review", "done"]) });
+  expect(quietTiles()).toEqual(["in_progress"]);
+  boardOf("shop", [runs]);
+  leave();
+  boardOf("shop", null);
+  expect([quietTiles(), cardsIn("review"), cardsIn("in_progress")]).toEqual([["review"], 0, 2]);
+});
+
+test("each board remembers its own quiet tiles, also right after another board's cards", () => {
+  localStorage.clear();
+  boardOf("calm", []);
+  boardOf("busy", null);
+  boardOf("busy", [ask, runs]);
+  // App's first draw of the other board still has the old one's cards.
+  draw([ask, runs], { slug: "calm", loading: true });
+  boardOf("calm", null);
+  expect(quietTiles()).toEqual(["review", "in_progress"]);
+  // No full tile in between, as when a last card has just left.
+  boardOf("calm", []);
+  expect(document.querySelectorAll(".calm-clear").length).toBe(2);
+  boardOf("busy", null);
+  expect(quietTiles()).toEqual([]);
+});
+
+test("a queued ticket keeps In Progress from counting as empty, and a search or a load without an answer changes nothing", () => {
+  localStorage.clear();
+  boardOf("shop", [card({ id: "next", status: "ready" }), ask]);
+  const filter = { key: "x", all: [ask], doneMore: 0, clear() {} };
+  draw([], { slug: "shop", filtered: true, filter });
+  boardOf("shop", null);
+  expect(quietTiles()).toEqual([]);
+  boardOf("shop", []);
+  boardOf("shop", null);
+  leave();
+  boardOf("shop", null);
+  expect(quietTiles()).toEqual(["review", "in_progress"]);
+  // Under a search an empty tile says "No matching tickets", never its calm row.
+  draw([], { slug: "shop", loading: true, filtered: true, filter });
+  expect(quietTiles()).toEqual([]);
+});
+
+test("a device that can't keep or read the quiet tiles draws the board as before", () => {
+  for (const saved of ["{", "null", "7", '["review"]', '{"shop":"review"}', '{"shop":{}}', '{"shop":[7]}']) {
+    localStorage.setItem("ckanban.quietTiles", saved);
+    boardOf("shop", null);
+    expect([quietTiles(), cardsIn("review")]).toEqual([[], 2]);
+    boardOf("shop", []);
+    leave();
+  }
+  const real = globalThis.localStorage;
+  const none = () => { throw new Error("denied"); };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: none, setItem: none } });
+  try {
+    boardOf("shop", []);
+    boardOf("shop", null);
+    expect([quietTiles(), cardsIn("review")]).toEqual([[], 2]);
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: real });
+  }
 });

@@ -40,7 +40,7 @@ import { ticketBeside } from "../chat/sideChatLayout";
 import { escLeavesField, isStopKey, nextStep, stepTab, type DrawerTab } from "../../app/keynav";
 import { afterBar, provideTicketActions } from "../board/ticketActions";
 import type { CommandAction } from "../../app/CommandBar";
-import { attentionGoal, REPLY, runFailed } from "../board/attentionGoal";
+import { attentionGoal, opensTasks, REPLY, runFailed } from "../board/attentionGoal";
 import { KeyHint } from "../../components/KeyHint";
 import { MOD } from "../../app/Shortcuts";
 import { PlanFinished, planDone } from "../family/PlanPanel";
@@ -88,7 +88,9 @@ import { TicketWorkDetails } from "./TicketWorkDetails";
 import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, HelperIcon, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
 import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
+import { namedStep } from "./toolTickets";
 import { useGoTo } from "./useGoTo";
+import { namedCard } from "../board/needMe";
 import { useDrawerSync } from "./useDrawerSync";
 import { usePanelKeys } from "./usePanelKeys";
 import { SignInPauseBanner } from "../browsers/SignInPause";
@@ -119,7 +121,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
   top?: number;
   beside?: { right: number; top: number } | null;
-  /** Opened with Reply or Answer: the chat puts the cursor in its message box if it can, and calls this once. */
+  /** Opened with its button on the board or in the Inbox: the chat puts the cursor in its message box if it can, or goes to
+   *  the message or box that waits; Open plan opens the Tasks tab. Called once that is dealt with. */
   onWrite?: () => void;
   /** Show this tab (e.g. a card's huddle badge); `n` changes for each new request. */
   tabRequest?: { tab: "huddle"; n: number; huddleId?: string } | null;
@@ -179,7 +182,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Limits stay in dollars underneath; shown as plan % with the dollars beside them.
   // A link may name the tab (and the Outputs file) to open on: #/<board>/<ticket>?tab=outputs&file=… (tabLink.ts).
   const [linked0] = useState(() => (hashIsTicket(location.hash, ticket.id) ? readTabLink(location.hash) : { tab: null, file: null }));
-  const [tabPick, setTab] = useState<DrawerTab>(tabRequest?.tab ?? (linked0.tab as DrawerTab | null) ?? "chat");
+  const [tabPick, setTab] = useState<DrawerTab>(tabRequest?.tab ?? (linked0.tab as DrawerTab | null) ?? (onWrite && opensTasks(ticket.attention) ? "family" : "chat"));
   // The huddle round picked in the Huddle tab (null: the default one); kept while the drawer stays on this ticket.
   const [huddlePick, setHuddlePick] = useState<string | null>(tabRequest?.huddleId ?? null);
   useEffect(() => {
@@ -188,10 +191,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     // A card badge or Start huddle shows the current round; a dock row its own.
     setHuddlePick(tabRequest.huddleId ?? null);
   }, [tabRequest?.n]);
-  // Reply on the card of the ticket that is open already, on another tab.
-  useEffect(() => {
-    if (onWrite) setTab("chat");
-  }, [!!onWrite]);
   // A ⌘K chat search hit in this ticket's chat (or one of its tasks'): the Chat tab, where the chat takes the jump.
   const jump = useChatJump();
   useEffect(() => {
@@ -411,7 +410,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const finish = resume ? null : mark;
   // Its own run failed: the chat says why and has Try again.
   const failed = !!att && runFailed(ticket);
-  const goal = attentionGoal(att, failed);
+  const asksTask = useMemo(() => namedStep(ticket, featRows.map((r) => r.ticket)), [ticket, featRows]);
+  const goal = attentionGoal(att && asksTask ? { ...att, stepId: asksTask } : att, failed);
   const questionLabel = currentForm?.count
     ? `Answer ${currentForm.count} question${currentForm.count === 1 ? "" : "s"}`
     : formAttention ? att?.label : null;
@@ -560,8 +560,18 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     setProposalPending(!!card?.apply);
     setCardOffersStart(!!card?.offersStart);
   }, []);
-  const { goTo } = useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, whereShown });
-  const goalOnScreen = useGoalOnScreen(panelRef, goal?.targets ?? null);
+  const { goTo, openAtGoal } = useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, tickets, whereShown });
+  // Opened (or pressed again on the board while it is open, on another tab) with its button: Open plan leads to the plan,
+  // the others to the chat, which does the rest.
+  useEffect(() => {
+    if (!onWrite) return;
+    if (!opensTasks(att)) return setTab("chat");
+    onWrite();
+    openAtGoal();
+  }, [!!onWrite]);
+  // The message the row names, not just any card; a task's own panel is never "on screen" here.
+  const named = namedCard(ticket)?.id;
+  const goalOnScreen = useGoalOnScreen(panelRef, !goal || goal.task ? null : named ? [`[data-send-card="${CSS.escape(named)}"]`] : goal.targets);
   // Every task of a main ticket's plan is done: no Start work; the board moves it to Review, where Mark done shows.
   const finished = runsTasks(ticket) && plan.finished;
   // A main ticket whose tasks already run (or wait in its running plan): no Start work, even while it sits in Planning.

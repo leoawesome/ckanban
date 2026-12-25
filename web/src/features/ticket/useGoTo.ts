@@ -1,11 +1,14 @@
 import { api, type Ticket } from "../../lib/api";
 import { type DrawerTab } from "../../app/keynav";
-import { pickAsk, type AttentionGoal } from "../board/attentionGoal";
+import { CHECK, pickAsk, type AttentionGoal } from "../board/attentionGoal";
+import { namedCard } from "../board/needMe";
+import { askCard } from "../chat/sendCards";
+import { requestChatJump } from "../chatsearch/chatJump";
 import { isTouch } from "../../lib/sheet";
 import type { RefObject } from "react";
 
 /** The ticket panel's "Your turn" jump: opens the tab the ticket waits in and highlights what to act on (moved from TicketDrawer.tsx). */
-export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, whereShown }: {
+export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, tickets, whereShown }: {
   goal: AttentionGoal | null;
   openTab: (t: DrawerTab) => void;
   panelRef: RefObject<HTMLElement>;
@@ -13,15 +16,27 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, wh
   slug: string;
   tabs: DrawerTab[];
   ticket: Ticket;
+  tickets: Ticket[];
   whereShown: boolean;
 }) {
   // Opens the tab the ticket waits in, scrolls to the form, card or message to act on and highlights it for a moment.
   // The chat may still be loading: it looks again on each frame for up to 3 seconds.
   // A blocked ticket ("See what Claude needs") lands on Claude's latest reply that asks something; when none of the
   // recent ones does, on the feature status's "Waiting on you" line in the Tasks tab; else on the last reply.
-  const goTo = () => {
+  // opening: a button on the board or in the Inbox opened the ticket here. The keyboard then stands on the thing itself,
+  // not on a button in it that he hasn't looked at yet.
+  const go = (opening: boolean) => {
     if (!goal) return;
     openTab(goal.tab);
+    // A task that failed or asks: its own panel over this chat (Chat.tsx takes the jump).
+    if (goal.task && tickets.some((t) => t.id === goal.task)) {
+      return requestChatJump({ board: slug, ticket: goal.task, openIn: ticket.id, uuid: null, query: "" });
+    }
+    // The chat takes these there itself: it knows the box or the card, and loads back to a box that isn't loaded.
+    if (goal.box) return askCard({ board: slug, ticket: ticket.id, card: null, box: goal.box, edit: false, focus: !phone && !isTouch() });
+    const card = namedCard(ticket);
+    if (card) return askCard({ board: slug, ticket: ticket.id, card: card.id, edit: false });
+    const onItself = opening || goal.button === CHECK;
     const until = performance.now() + 3000;
     const main = () => panelRef.current?.querySelector(".panel-main");
     const newest = (sels: string[]) => {
@@ -40,7 +55,7 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, wh
       // The keyboard lands in the form too: its first field or button (or the box itself). The message box's first
       // button is its +, so there the text field goes first, except where it would open the on-screen keyboard.
       const box = el.matches(".composer") && !phone && !isTouch() ? el.querySelector<HTMLElement>("textarea:not(:disabled)") : null;
-      const field = box ?? el.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select, button:not(:disabled)");
+      const field = onItself ? null : box ?? el.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select, button:not(:disabled)");
       if (field) field.focus({ preventScroll: true });
       else {
         if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
@@ -53,10 +68,18 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, wh
       const step = async () => {
         const el = await find();
         if (el === "handled") return;
-        if (el) flash(el);
-        else if (performance.now() < until) requestAnimationFrame(step);
+        if (el) {
+          flash(el);
+          // The Tasks tab draws a plan's reason in another place once the feature's status is in: along with it.
+          if (goal.tab === "family") keepWith(el, find);
+        } else if (performance.now() < until) requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
+    };
+    const keepWith = (el: HTMLElement, find: Parameters<typeof land>[0]) => {
+      if (performance.now() >= until) return;
+      if (el.isConnected) requestAnimationFrame(() => keepWith(el, find));
+      else land(find);
     };
     if (goal.find !== "ask") return land(() => newest(goal.targets));
     let statusAsk: Promise<string | undefined> | undefined; // fetched once per press
@@ -86,5 +109,5 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, wh
       return fallback;
     });
   };
-  return { goTo };
+  return { goTo: () => go(false), openAtGoal: () => go(true) };
 }

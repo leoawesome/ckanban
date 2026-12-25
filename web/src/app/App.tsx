@@ -31,7 +31,7 @@ import { useAlertsView } from "../features/chat/Alerts";
 import { onlySnoozed, type SnoozeLength } from "../lib/snooze";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
 import { RecapDialog } from "../features/recap/RecapDialog";
-import { CHECK } from "../features/board/attentionGoal";
+import { CHECK, opensTasks } from "../features/board/attentionGoal";
 import { needsAction } from "../features/recap/recap";
 import { useRecap } from "../features/recap/useRecap";
 import { DevicesDialog } from "../features/browsers/DevicesDialog";
@@ -700,7 +700,8 @@ export function App() {
   }, [slug]);
 
   // The ticket opened with Reply on its card or Answer in the Inbox: its chat puts the cursor in the message box once it
-  // is loaded, then clears this. Opened with Check it shows the message's card. Any other way of opening a ticket clears it too.
+  // is loaded, then clears this. Opened with Check, Add keys or Connect a service it shows that card or box, with Open
+  // plan the Tasks tab. Any other way of opening a ticket clears it too.
   const [writeIn, setWriteIn] = useState<string | null>(null);
   useEffect(() => setWriteIn((id) => (id === openId ? id : null)), [openId]);
   const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false, returns = false) => {
@@ -1378,7 +1379,10 @@ export function App() {
   // Both layouts use InboxPage with the same entries and actions.
   const inboxProps = {
     items: inbox, rows: inboxRows, alerts: inboxAlerts, snoozed, helper: inboxHelper, inboxState, retryInbox,
-    onPick: (i: InboxItem) => openFrom(i.profile, i.id),
+    onPick: (i: InboxItem) => {
+      openFrom(i.profile, i.id);
+      if (opensTasks(i.attention)) setWriteIn(i.id);
+    },
     onAnswer: (i: InboxItem) => { openFrom(i.profile, i.id); setWriteIn(i.id); },
     onMarkDone: (i: InboxItem) => { inboxRows.settle(i); void inboxDone(i); },
     onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void inboxSnooze(i, on, len),

@@ -73,13 +73,13 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
 import { listing, type Listing } from "./sendFiles";
-import { askCard, placeSendCards, useCardAsk, useHeldPlaces } from "./sendCards";
+import { askCard, finishCardAsk, placeSendCards, useCardAsk, useHeldPlaces } from "./sendCards";
 import { type ChatPlace, keepPlace, newSince, openChats, placeOf, topMessage } from "./chatPlace";
 import { ideaGroups } from "../ideas/ideasText";
 import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
-import { ASKED_IN_WORDS, attentionGoal, failedRun, REPLY } from "../board/attentionGoal";
+import { ASKED_IN_WORDS, attentionGoal, failedRun, OPEN_BOX, REPLY, type BoxKind } from "../board/attentionGoal";
 import { namedCard } from "../board/needMe";
 import { failedLine } from "../../lib/failedLine";
 import { FORM_GAP, jumpAfterScroll, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
@@ -180,7 +180,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onNeed?: (need: ChatNeed | null) => void;
   /** The desk's sheet asks someone to visit: their @handle goes in the message box ("" opens the list). `n`: each request. */
   askRequest?: { handle: string; n: number } | null;
-  /** The ticket was opened to reply in it (Reply on its card, Answer in the Inbox) or with Check: called once that is dealt with. */
+  /** The ticket was opened to reply in it (Reply on its card, Answer in the Inbox), or with Check, Add keys or Connect a service: called once that is dealt with. */
   onWrite?: () => void;
 }) {
   // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
@@ -561,7 +561,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const showCard = (id: string) => askCard({ board: slug, ticket: ticket.id, card: id, edit: false });
   const checked = onWrite ? toSend : null;
   useEffect(() => { if (checked) showCard(checked); }, [checked, ticket.id, slug]);
-  if (checked || (cardAsk?.board === slug && cardAsk.ticket === ticket.id) || (hitJump?.board === slug && hitJump.ticket === ticket.id)) {
+  // The box that Add keys or Connect a service leads to, the same way.
+  const boxKind = attentionGoal(ticket.attention)?.box ?? null;
+  const showBox = (box: BoxKind) => askCard({ board: slug, ticket: ticket.id, card: null, box, edit: false });
+  const boxAtOpen = onWrite ? boxKind : null;
+  useEffect(() => { if (boxAtOpen) showBox(boxAtOpen); }, [boxAtOpen, ticket.id, slug]);
+  const boxAsk = cardAsk?.box && cardAsk.board === slug && cardAsk.ticket === ticket.id ? cardAsk : null;
+  if (checked || boxAtOpen || (cardAsk?.board === slug && cardAsk.ticket === ticket.id) || (hitJump?.board === slug && hitJump.ticket === ticket.id)) {
     sentTo.current = ticket.id;
     backTo.current = null;
   }
@@ -587,12 +593,17 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     hold();
   };
   /**
-   * A message's card in the middle of the chat, or from its top when it is taller. At once and held there: a phone's bar
-   * comes or goes at the same moment, which would stop a smooth scroll halfway.
+   * A message's card (or a key or connect box) in the middle of the chat, or from its top when it is taller. At once and
+   * held there: a phone's bar comes or goes at the same moment, which would stop a smooth scroll halfway. The keyboard goes
+   * to the card itself, never to a button in it: Enter right after must not send.
    */
   const landOnCard = (card: HTMLElement) => {
     const el = scroller.current;
     if (!el) return;
+    if (!card.contains(document.activeElement)) {
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+    }
     holding.current = true;
     holdAt(el, card, Math.max(FORM_GAP, (el.clientHeight - card.offsetHeight) / 2), () => false, () => { holding.current = false; });
   };
@@ -761,6 +772,50 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     }).catch(() => { if (!cancelled) finishJump(hitJump); });
     return () => { cancelled = true; };
   }, [hitJump?.n, page, sheet.id, ticket.id, slug]);
+
+  // Add keys or Connect a service: to its box, the newest open one, loading older pages until the message that holds it is
+  // in (500 entries at a time). Its id isn't needed: the board means the newest one too (`pendingKeys`, `pendingConnects`).
+  // His own scroll or tap in the chat meanwhile ends the search.
+  useEffect(() => {
+    const kind = boxAsk?.box;
+    const log = scroller.current;
+    if (!kind || !page || !log) return;
+    let over = false, frame = 0;
+    const events = ["wheel", "touchstart", "pointerdown"];
+    const stop = () => finishCardAsk();
+    for (const event of events) log.addEventListener(event, stop, { passive: true });
+    if (page.entries.some((e) => e[kind])) {
+      // Drawn on the next frames (a long page can take a few): look for up to 2 seconds.
+      const until = performance.now() + 2000;
+      const look = () => {
+        const el = [...log.querySelectorAll<HTMLElement>(OPEN_BOX[kind])].at(-1);
+        if (!el && performance.now() < until) {
+          frame = requestAnimationFrame(look);
+          return;
+        }
+        stop();
+        if (!el) return;
+        flash(el, null);
+        landOnCard(el);
+        if (boxAsk.focus) el.querySelector<HTMLElement>("input:not(:disabled)")?.focus({ preventScroll: true });
+      };
+      frame = requestAnimationFrame(look);
+    } else if (page.start === 0) stop();
+    else {
+      api.conversation(slug, ticket.id, page.start, 500).then((r) => {
+        if (!over) setPage((prev) => prev && prev.start === page.start ? { entries: [...r.entries, ...prev.entries], start: r.start } : prev);
+      }).catch(() => { if (!over) stop(); });
+    }
+    return () => {
+      over = true;
+      cancelAnimationFrame(frame);
+      for (const event of events) log.removeEventListener(event, stop);
+    };
+  }, [boxAsk, page, ticket.id, slug]);
+  // Left before it got there: the next opening of this ticket starts as usual.
+  const asksBox = useRef(false);
+  asksBox.current = !!boxAsk;
+  useEffect(() => () => { if (asksBox.current) finishCardAsk(); }, [slug, ticket.id]);
 
   const loadEarlier = async () => {
     if (!page || page.start === 0) return;
@@ -1315,6 +1370,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const answerNeed = () => {
     if (need?.to === "form" && openFormEl()) return showOpenForm("start");
     if (need?.to === "chat" && toSend) return showCard(toSend);
+    if (need?.to === "chat" && boxKind) return showBox(boxKind);
     // Claude's ask in the chat (the attention's own targets, newest match), then the message box for a typed answer.
     const el = needGoal?.targets.filter((t) => t !== ".composer")
       .map((t) => [...(scroller.current?.querySelectorAll<HTMLElement>(t) ?? [])].at(-1)).find(Boolean);
@@ -1327,19 +1383,22 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const el = scroller.current?.querySelector<HTMLElement>(".dk-result");
     if (el) flash(el, "center");
   };
-  // A phone's bar gets its Check while the named message's card is out of view. A computer has that button at the side.
+  // A phone's bar gets its Check, Add keys or Connect a service while that card or box is out of view (a box also while
+  // the messages it is in aren't loaded). A computer has that button at the side.
   const sendPlace = toSend && [...sendsAt].find(([, l]) => l.some((c) => c.id === toSend))?.[0];
   const [sendOnScreen, setSendOnScreen] = useState(true);
   useEffect(() => {
     const root = scroller.current;
-    const el = phone && toSend ? root?.querySelector(`[data-send-card="${CSS.escape(toSend)}"]`) : null;
+    const el = !phone ? null : toSend ? root?.querySelector(`[data-send-card="${CSS.escape(toSend)}"]`)
+      : boxKind ? [...(root?.querySelectorAll(OPEN_BOX[boxKind]) ?? [])].at(-1) : null;
+    if (phone && page && boxKind && !el) return setSendOnScreen(false);
     if (!root || !el || typeof IntersectionObserver === "undefined") return setSendOnScreen(true);
     const io = new IntersectionObserver((l) => setSendOnScreen(l.at(-1)!.isIntersecting), { root, rootMargin: "-40px 0px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [phone, toSend, sendPlace, blocks.length, entries.length, page === null]);
+  }, [phone, toSend, boxKind, sendPlace, blocks.length, entries.length, page === null]);
   const needNow: Omit<ChatNeed, "answer"> | null = need
-    ? { detail: need.detail, label: needGoal?.button === REPLY ? "Answer" : needGoal?.button ?? "Answer", onScreen: need.to === "form" ? formOnScreen : !toSend || sendOnScreen, found: null }
+    ? { detail: need.detail, label: needGoal?.button === REPLY ? "Answer" : needGoal?.button ?? "Answer", onScreen: need.to === "form" ? formOnScreen : !(toSend || boxKind) || sendOnScreen, found: null }
     : onNeed && found ? { detail: "", label: "See them", onScreen: resultOnScreen, found } : null;
   const answerRef = useRef(answerNeed);
   answerRef.current = need ? answerNeed : showFound;
@@ -1735,7 +1794,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
           </div>
         )}
-        {turnBarShown && turnBar?.inline && turnBar.render(null, null)}
+        {/* Not before the chat it is about is here; page is set (empty) when it can't be loaded. */}
+        {page !== null && turnBarShown && turnBar?.inline && turnBar.render(null, null)}
         {/* Sticky inside the log, so it floats just above the composer. */}
         {chip && !onFormCount && !need && (
           <button className="form-chip" onClick={() => showOpenForm("start")} aria-label={`${chip}: scroll up to the questions form`}>
