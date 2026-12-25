@@ -90,6 +90,10 @@ test("groups keep the window's order and drop empty ones; buttons and the rest",
   expect(needsAction(row({ group: "needs", attention: att("review") }))).toBe("Review");
   expect(needsAction(row({ group: "needs", attention: att("questions") }))).toBe("Answer");
   expect(needsAction(row({ group: "needs", attention: att("failed") }))).toBe("Open");
+  // A message to send: the same word as on the board and in the Inbox.
+  for (const label of ["Send to Mei Ling?", "Send 2 messages?", "A message was not sent"]) {
+    expect(needsAction(row({ group: "needs", attention: { ...att("questions"), label } }))).toBe("Check");
+  }
   expect(moreCount({ counts: { needs: 1, working: 1, finished: 38 }, tickets: rows })).toBe(37);
   expect(manyBoards(rows)).toBe(true);
   expect(manyBoards([row({}), row({ id: "2" })])).toBe(false);

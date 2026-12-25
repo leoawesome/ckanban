@@ -20,6 +20,19 @@ test("the reason Claude needs you wins over the outcome", () => {
   expect(phoneStatus(t({ outcome: "limit", claudeAccount: { name: "B", chrome: false }, limit: { chrome: false } }), null, null).label).toBe("Limit hit");
 });
 
+test("resting at a usage limit says Resting with the time, as its card does; where he must pick it stays Limit hit", () => {
+  const till = new Date(2026, 11, 25, 16, 0).toISOString();
+  const now = new Date(2026, 11, 25, 15, 0).getTime();
+  const rest = { status: "review", outcome: "limit", limit: { auto: true, resetAt: till } };
+  expect(phoneStatus(t({ ...rest, desk: { state: "rest", restsTill: till } }), null, null, 0, now)).toEqual({ label: "Resting · till 16:00", tone: "neutral" });
+  expect(phoneStatus(t({ ...rest, limit: { auto: true }, desk: { state: "rest" } }), null, null, 0, now).label).toBe("Resting");
+  expect(phoneStatus(t({ ...rest, status: "planning", desk: { state: "rest", restsTill: till } }), null, null, 0, now).label).toBe("Resting · till 16:00");
+  expect(phoneStatus(t({ ...rest, limit: { auto: false, resetAt: till }, desk: { state: "pick", restsTill: till } }), null, null, 0, now).label).toBe("Limit hit");
+  // Going on again, or finished: not resting any more.
+  expect(phoneStatus(t({ ...rest, running: true, desk: { state: "working" } }), null, null, 0, now).label).toBe("Replying");
+  expect(phoneStatus(t({ ...rest, status: "done", desk: { state: "rest", restsTill: till } }), null, null, 0, now).label).toBe("Done");
+});
+
 test("outcomes and runs", () => {
   expect(phoneStatus(t({ status: "review", outcome: "done" }), null, null)).toEqual({ label: "Ready for review", tone: "ok" });
   expect(phoneStatus(t({ outcome: "blocked" }), null, null)).toEqual({ label: "Blocked", tone: "warn" });

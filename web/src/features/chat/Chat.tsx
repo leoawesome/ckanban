@@ -73,13 +73,14 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
 import { listing, type Listing } from "./sendFiles";
-import { placeSendCards, useCardAsk } from "./sendCards";
+import { askCard, placeSendCards, useCardAsk, useHeldPlaces } from "./sendCards";
 import { type ChatPlace, keepPlace, newSince, openChats, placeOf, topMessage } from "./chatPlace";
 import { ideaGroups } from "../ideas/ideasText";
 import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, failedRun, REPLY } from "../board/attentionGoal";
+import { namedCard } from "../board/needMe";
 import { failedLine } from "../../lib/failedLine";
 import { FORM_GAP, jumpAfterScroll, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
@@ -179,7 +180,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onNeed?: (need: ChatNeed | null) => void;
   /** The desk's sheet asks someone to visit: their @handle goes in the message box ("" opens the list). `n`: each request. */
   askRequest?: { handle: string; n: number } | null;
-  /** The ticket was opened to reply in it (Reply on its card, Answer in the Inbox): called once that is dealt with. */
+  /** The ticket was opened to reply in it (Reply on its card, Answer in the Inbox) or with Check: called once that is dealt with. */
   onWrite?: () => void;
 }) {
   // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
@@ -276,7 +277,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   /** Kept at the place he was reading for a moment (below): cards loading there are no new messages. */
   const holding = useRef(false);
   const { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf } = useChatFollow(scroller, () => { if (!holding.current) setJump((j) => (j?.fresh ? j : { fresh: true })); },
-    () => formEnds.current ? openFormEl() : undefined);
+    () => {
+      if (formEnds.current) return openFormEl();
+      // Nor past the card whose text he is typing in.
+      const card = document.activeElement?.closest<HTMLElement>(".send-edit")?.closest<HTMLElement>(".send-card");
+      return card && scroller.current?.contains(card) ? card : undefined;
+    });
   const keepOffset = useRef<number | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const running = !!ticket.running;
@@ -546,11 +552,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const previousTail = useRef<string>();
   // Where he was reading when he left this chat (chatPlace.ts): it opens there again. Null once there, or not to be used.
   const backTo = useRef<ChatPlace | null>(null);
-  // An alert's card or a search hit takes the chat somewhere itself, and so does an open form (below).
+  // An alert's card, Check or a search hit takes the chat somewhere itself, and so does an open form (below).
   const hitJump = useChatJump();
   const cardAsk = useCardAsk();
   const sentTo = useRef<string | null>(null);
-  if ((cardAsk?.board === slug && cardAsk.ticket === ticket.id) || (hitJump?.board === slug && hitJump.ticket === ticket.id)) {
+  // The message to send that the ticket's row names; opened with Check, its card comes into view once it is drawn.
+  const toSend = namedCard(ticket)?.id ?? null;
+  const showCard = (id: string) => askCard({ board: slug, ticket: ticket.id, card: id, edit: false });
+  const checked = onWrite ? toSend : null;
+  useEffect(() => { if (checked) showCard(checked); }, [checked, ticket.id, slug]);
+  if (checked || (cardAsk?.board === slug && cardAsk.ticket === ticket.id) || (hitJump?.board === slug && hitJump.ticket === ticket.id)) {
     sentTo.current = ticket.id;
     backTo.current = null;
   }
@@ -574,6 +585,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     };
     for (const t of events) el.addEventListener(t, quit, { passive: true });
     hold();
+  };
+  /**
+   * A message's card in the middle of the chat, or from its top when it is taller. At once and held there: a phone's bar
+   * comes or goes at the same moment, which would stop a smooth scroll halfway.
+   */
+  const landOnCard = (card: HTMLElement) => {
+    const el = scroller.current;
+    if (!el) return;
+    holding.current = true;
+    holdAt(el, card, Math.max(FORM_GAP, (el.clientHeight - card.offsetHeight) / 2), () => false, () => { holding.current = false; });
   };
   useLayoutEffect(() => {
     const key = `${slug}/${ticket.id}`;
@@ -1136,10 +1157,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const offerAt = placeByTime(offer?.at ? [{ at: offer.at }] : [], blockAts, page, ready);
   const offerView = (i: number) => offerAt.has(i) && <SnippetOfferCard slug={slug} ticketId={ticket.id} offer={offer!} onError={onError} />;
   // The messages an AI has ready for someone else, each after the reply that offered it; "Send all" follows the last waiting one.
-  const { at: sendsAt, last: lastSend } = placeSendCards(ticket.sendCards ?? [], (cards) => placeByTime(cards, blockAts, page, ready), ready && page ? blocks.length : null, blocks.map(speaker));
+  const { at: sendsAt, last: lastSend } = placeSendCards(ticket.sendCards ?? [], (cards) => placeByTime(cards, blockAts, page, ready), ready && page ? blocks.length : null, blocks.map(speaker), useHeldPlaces());
   const sendView = (i: number) => sendsAt.get(i)?.map((c) => (
     <Fragment key={c.id}>
-      <SendCard slug={slug} ticket={ticket} card={c} running={running} outputs={sendOutputs} onOpenFile={openSendFile} onError={onError} />
+      <SendCard slug={slug} ticket={ticket} card={c} running={running} outputs={sendOutputs} onShow={landOnCard} onOpenFile={openSendFile} onError={onError} />
       {c.id === lastSend && <SendAll slug={slug} ticketId={ticket.id} cards={ticket.sendCards!} onError={onError} />}
     </Fragment>
   ));
@@ -1293,6 +1314,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   }, [!!onWrite, !!page]);
   const answerNeed = () => {
     if (need?.to === "form" && openFormEl()) return showOpenForm("start");
+    if (need?.to === "chat" && toSend) return showCard(toSend);
     // Claude's ask in the chat (the attention's own targets, newest match), then the message box for a typed answer.
     const el = needGoal?.targets.filter((t) => t !== ".composer")
       .map((t) => [...(scroller.current?.querySelectorAll<HTMLElement>(t) ?? [])].at(-1)).find(Boolean);
@@ -1305,8 +1327,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const el = scroller.current?.querySelector<HTMLElement>(".dk-result");
     if (el) flash(el, "center");
   };
+  // A phone's bar gets its Check while the named message's card is out of view. A computer has that button at the side.
+  const sendPlace = toSend && [...sendsAt].find(([, l]) => l.some((c) => c.id === toSend))?.[0];
+  const [sendOnScreen, setSendOnScreen] = useState(true);
+  useEffect(() => {
+    const root = scroller.current;
+    const el = phone && toSend ? root?.querySelector(`[data-send-card="${CSS.escape(toSend)}"]`) : null;
+    if (!root || !el || typeof IntersectionObserver === "undefined") return setSendOnScreen(true);
+    const io = new IntersectionObserver((l) => setSendOnScreen(l.at(-1)!.isIntersecting), { root, rootMargin: "-40px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [phone, toSend, sendPlace, blocks.length, entries.length, page === null]);
   const needNow: Omit<ChatNeed, "answer"> | null = need
-    ? { detail: need.detail, label: needGoal?.button === REPLY ? "Answer" : needGoal?.button ?? "Answer", onScreen: need.to === "form" ? formOnScreen : true, found: null }
+    ? { detail: need.detail, label: needGoal?.button === REPLY ? "Answer" : needGoal?.button ?? "Answer", onScreen: need.to === "form" ? formOnScreen : !toSend || sendOnScreen, found: null }
     : onNeed && found ? { detail: "", label: "See them", onScreen: resultOnScreen, found } : null;
   const answerRef = useRef(answerNeed);
   answerRef.current = need ? answerNeed : showFound;

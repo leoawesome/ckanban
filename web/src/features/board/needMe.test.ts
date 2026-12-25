@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { messageLine, needAction, needKind } from "./needMe";
+import { messageLine, namedCard, needAction, needKind } from "./needMe";
 
 test("review cards say Mark done, never Approve", () => {
   expect(needAction({ status: "review", attention: { kind: "review", label: "Ready" } })).toEqual({ label: "Mark done", done: true });
@@ -37,6 +37,21 @@ test("a message to send says who and what in one line, and Check opens it", () =
   expect(needKind({ ...t, attention: { kind: "questions", label: "Send 2 messages?" } }).text).toBe("Send?");
   expect(needKind({ ...t, attention: { kind: "questions", label: "A message was not sent" } }).text).toBe("Not sent");
   expect(needKind({ ...t, attention: { kind: "questions", label: "Check if a message went out" } }).text).toBe("Sent?");
+});
+
+test("the card a row names: a waiting one, then one that failed, then one with its yes; Check leads to the same one", () => {
+  const card = (id: string, state: "waiting" | "failed" | "approved" | "sent") => ({ id, state, to: id, where: "WhatsApp", text: "Hi" });
+  const named = (label: string, ...sendCards: ReturnType<typeof card>[]) => {
+    const t = { status: "review", attention: { kind: "questions", label }, sendCards };
+    const c = namedCard(t);
+    expect(messageLine(t)).toBe(c && `To ${c.id} on WhatsApp: Hi`);
+    return c?.id ?? null;
+  };
+  expect(named("A message was not sent", card("Ann", "approved"), card("Ben", "failed"))).toBe("Ben");
+  expect(named("Send to Cat?", card("Ann", "approved"), card("Ben", "failed"), card("Cat", "waiting"), card("Dan", "waiting"))).toBe("Cat");
+  expect(named("Check if a message went out", card("Ann", "sent"), card("Ben", "approved"))).toBe("Ben");
+  // Something else asks first: no card is named.
+  expect(named("Answer 1 question", card("Cat", "waiting"))).toBeNull();
 });
 
 test("a stopped ticket says Stopped, not Review, and keeps Mark done", () => {

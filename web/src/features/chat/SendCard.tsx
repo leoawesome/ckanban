@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, safeHref, type SendCard as Card, type Ticket } from "../../lib/api";
 import { showTicket } from "../../lib/api/request";
 import { sentTime } from "../../lib/time";
@@ -7,22 +7,27 @@ import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { SendAttachments } from "./SendAttachments";
 import type { Listing } from "./sendFiles";
-import { asksUser, canAlways, finishCardAsk, secondsLeft, setCardDraft, unsure, useCardAsk, useCardDrafts } from "./sendCards";
+import { askCard, asksUser, canAlways, finishCardAsk, placeTime, secondsLeft, setCardDraft, unsure, useCardAsk, useCardDrafts } from "./sendCards";
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The field he types in while a new message makes the chat draw its card again, in another place: the cursor goes along. */
+let typing: { id: string; from: number; to: number } | null = null;
 
 /**
  * A message an AI has ready for someone else (offer_message; the ticket's `sendCards`). Only the user's Send lets it
  * go, exactly as the card shows it; for 10 seconds Undo takes it back. The AI then sends it and says how it went.
  * Once sent, the card is one line.
  */
-export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, onError }: {
+export function SendCard({ slug, ticket, card: c, running, outputs, onShow, onOpenFile, onError }: {
   slug: string;
   ticket: Pick<Ticket, "id" | "outputDir">;
   card: Card;
   running: boolean;
   /** This ticket's Outputs, to show the files that go out (SendAttachments.tsx). */
   outputs: Listing;
+  /** An alert or Check asked for this card: the chat brings it into view. */
+  onShow: (card: HTMLElement) => void;
   onOpenFile: (path: string, of: string) => void;
   onError: (msg: string) => void;
 }) {
@@ -39,24 +44,38 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, 
   const open = asksUser(c) || check;
   const editing = asksUser(c) && draft.text !== undefined;
 
-  // An alert's tap: this card comes into view, after Edit with its text open to change.
+  // An alert's tap, or Check: this card comes into view, after Edit with its text open to change.
   const asked = useCardAsk();
   useEffect(() => {
     if (!asked || asked.card !== c.id || asked.ticket !== ticket.id || asked.board !== slug) return;
     finishCardAsk();
     const edit = asked.edit && asksUser(c);
-    if (edit && draft.text === undefined) setCardDraft(c.id, { text: c.text, version: c.version });
+    if (edit && draft.text === undefined) setCardDraft(c.id, { text: c.text, version: c.version, placedAt: placeTime(c) });
     // After the chat's own first scroll to its end.
     setTimeout(() => {
       const el = box.current;
       if (!el) return;
-      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
       el.classList.add("attn-flash");
       setTimeout(() => el.classList.remove("attn-flash"), 2200);
-      el.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+      onShow(el);
       if (edit) field.current?.focus({ preventScroll: true });
+      else if (asked.focus) editButton.current?.focus({ preventScroll: true });
     }, 120);
   }, [asked, c.id, ticket.id, slug]);
+
+  useLayoutEffect(() => {
+    if (typing?.id === c.id && field.current) {
+      field.current.focus({ preventScroll: true });
+      field.current.setSelectionRange(typing.from, typing.to);
+    }
+    return () => {
+      const el = field.current;
+      if (!el || document.activeElement !== el) return;
+      typing = { id: c.id, from: el.selectionStart, to: el.selectionEnd };
+      // Only for a card drawn again at once, not one he comes back to later.
+      queueMicrotask(() => { typing = null; });
+    };
+  }, [c.id]);
 
   // The field is as tall as its text.
   useEffect(() => {
@@ -66,6 +85,10 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, 
     el.style.height = `${el.scrollHeight + 2}px`;
   }, [draft.text, editing]);
 
+  // Changed while its text was open: once that closes, the card goes down to the reply that changed it. He goes along.
+  const moves = editing && draft.placedAt !== undefined && draft.placedAt !== placeTime(c);
+  const follow = () => { if (moves) askCard({ board: slug, ticket: ticket.id, card: c.id, edit: false, focus: true }); };
+
   const act = async (what: () => Promise<{ ticket: Ticket }>) => {
     // A ref too: a double tap comes before the buttons are drawn as disabled.
     if (acting.current) return;
@@ -74,6 +97,7 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, 
     try {
       showTicket(slug, (await what()).ticket);
       setCardDraft(c.id, null);
+      follow();
     } catch (e) {
       onError(reason(e));
     } finally {
@@ -86,11 +110,12 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, 
   }));
   const answer = (what: "undo" | "dismiss" | "restore") => () => void act(() => api.answerMessage(slug, ticket.id, c.id, what));
   const startEdit = () => {
-    setCardDraft(c.id, { text: c.text, version: c.version });
+    setCardDraft(c.id, { text: c.text, version: c.version, placedAt: placeTime(c) });
     requestAnimationFrame(() => field.current?.focus());
   };
   const stopEdit = () => {
-    setCardDraft(c.id, { text: undefined, version: undefined });
+    setCardDraft(c.id, { text: undefined, version: undefined, placedAt: undefined });
+    follow();
     requestAnimationFrame(() => editButton.current?.focus());
   };
 
@@ -99,7 +124,7 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, 
   if (c.state === "sent") {
     const at = sentTime(c.sentAt ?? c.at);
     return (
-      <section ref={box} className="send-card done" aria-label={`Message sent to ${c.to}`}>
+      <section ref={box} data-send-card={c.id} className="send-card done" aria-label={`Message sent to ${c.to}`}>
         <div className="send-line">
           <span className="send-ok"><CheckIcon size={14} aria-hidden /> Sent to {c.to}</span>
           <span className="send-meta" title={at.title}>{c.where}, {at.text}{c.alwaysAdded ? " · next status replies go out without asking" : c.via === "always" ? " · always OK" : ""}</span>
@@ -127,7 +152,7 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onOpenFile, 
   // Changed under an open field: what the user typed stays, and the card says it.
   const moved = editing && draft.version !== undefined && draft.version !== c.version;
   return (
-    <section ref={box} className={`proposal send-card${open ? "" : " done"}`} aria-labelledby={`${id}-t`} aria-busy={busy}>
+    <section ref={box} data-send-card={c.id} className={`proposal send-card${open ? "" : " done"}`} aria-labelledby={`${id}-t`} aria-busy={busy}>
       <div className="send-head">
         <div className="proposal-title" id={`${id}-t`} role="status">{title}</div>
         <div className="send-meta">{meta.join(" · ")}{chat && <>{meta.length > 0 && " · "}{chat}</>}</div>

@@ -9,7 +9,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { api } = await import("../../lib/api");
 const { SendAll, SendCard } = await import("./SendCard");
-const { cardFromHash, placeSendCards, setCardDraft, takeCardFromHash, unsure } = await import("./sendCards");
+const { cardFromHash, finishCardAsk, heldPlaces, placeSendCards, setCardDraft, takeCardFromHash, unsure } = await import("./sendCards");
 const { placeByTime } = await import("./chatTurns");
 
 const base: Card = { id: "m_1", state: "waiting", version: 1, at: "2026-12-23T10:00:00.000Z", to: "Mei Ling", where: "WhatsApp", about: "answers her question", link: "https://web.whatsapp.com/", text: "Saturday at 10am?\nIs that OK?" };
@@ -21,8 +21,9 @@ const DIR = "/data/b/tickets/t_1/outputs";
 const TASK = "/data/b/tickets/t_9/outputs";
 type Listed = { files: { name: string; size: number; updatedAt: string }[]; state: "loading" | "ready" | "unsure" };
 const opened: string[][] = [];
+const shown: (string | undefined)[] = [];
 const show = (c: Card, running = false, outputs: Listed = { files: [], state: "ready" }) =>
-  act(async () => root.render(<SendCard slug="b" ticket={{ id: "t_1", outputDir: DIR }} card={c} running={running} onError={onError}
+  act(async () => root.render(<SendCard slug="b" ticket={{ id: "t_1", outputDir: DIR }} card={c} running={running} onError={onError} onShow={(el) => void shown.push(el.dataset.sendCard)}
     outputs={outputs} onOpenFile={(path, of) => void opened.push([path, of])} />));
 const buttons = () => [...host.querySelectorAll("button")].map((b) => b.textContent);
 const click = (label: string) => act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === label)!.click());
@@ -161,6 +162,50 @@ test("a card goes after the reply of the turn that offered it, so that reply can
   expect(put([one, two, three])).toEqual({ at: [[3, ["one"]], [7, ["two", "three"]]], last: "three" });
   // The closing reply isn't written yet: at the end, where it stays once it is.
   expect(put([one, two], 5)).toEqual({ at: [[3, ["one"]], [5, ["two"]]], last: "two" });
+});
+
+test("a card the AI changed goes after the reply that changed it, but not while its text is open to change", async () => {
+  const at = (m: number) => `2026-12-23T10:0${m}:00.000Z`;
+  const who = ["user", "claude", "user", "claude", "user", "claude"];
+  const times = [0, 1, 3, 4, 5, 7].map(at);
+  const put = (cards: Card[]) => {
+    const { at: m, last } = placeSendCards(cards, (l) => placeByTime(l, times, { start: 0 }, true), who.length, who, heldPlaces());
+    return { at: [...m].map(([i, l]) => [i, l.map((c) => c.id)]), last };
+  };
+  const offered = { ...base, at: at(2) }, other = { ...base, id: "m_2", at: at(4) };
+  const once = { ...offered, version: 2, askedAt: at(4) }, twice = { ...offered, version: 3, askedAt: at(6), text: "Monday?" };
+  // An old card has no askedAt: it stays where it was offered.
+  expect(put([offered, other])).toEqual({ at: [[2, ["m_1"]], [4, ["m_2"]]], last: "m_2" });
+  expect(put([twice, other])).toEqual({ at: [[4, ["m_2"]], [6, ["m_1"]]], last: "m_1" });
+  // The cards themselves come back, with the version he sees.
+  expect(placeSendCards([twice], (l) => placeByTime(l, times, { start: 0 }, true), 6, who).at.get(6)![0]).toBe(twice);
+  // Changed once, then Edit pressed, then changed again: it stands still, not back at its first place.
+  await show(once);
+  await click("Edit");
+  await show(twice);
+  await type("Tuesday?");
+  expect(put([twice, other]).at).toEqual([[4, ["m_1", "m_2"]]]);
+  await click("Cancel");
+  expect(put([twice, other]).at).toEqual([[4, ["m_2"]], [6, ["m_1"]]]);
+  finishCardAsk();
+});
+
+test("a card that moves when its text closes comes back into view, with the keyboard on Edit, never on Send", async () => {
+  const send = spyOn(api, "sendMessage").mockImplementation(answered);
+  shown.length = 0;
+  const later = () => act(async () => { await new Promise((r) => setTimeout(r, 160)); });
+  await show(base);
+  await click("Edit");
+  await click("Cancel");
+  await later();
+  expect(shown).toEqual([]);
+  await click("Edit");
+  await show({ ...base, version: 2, askedAt: "2026-12-23T10:30:00.000Z", text: "Monday?" });
+  await click("Cancel");
+  await later();
+  expect(shown).toEqual(["m_1"]);
+  expect(document.activeElement?.textContent).toBe("Edit");
+  expect(send).not.toHaveBeenCalled();
 });
 
 const listed = (...names: string[]): Listed => ({ files: names.map((name) => ({ name, size: 10, updatedAt: "2026-12-23T09:00:00.000Z" })), state: "ready" });

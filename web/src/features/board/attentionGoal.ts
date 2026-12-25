@@ -21,7 +21,7 @@ export const ASKED_IN_WORDS = new Set(["Needs your answer", "Answer Claude"]);
 export const REPLY = "Reply";
 
 /** The button for a message that waits for the user's Send: the words are too long to approve on the board. */
-export const CHECK = "Check";
+export const CHECK = "Check" as const;
 /** The labels of a message's card (data/src/tickets/send_cards.rs `waiting_label`). */
 const MESSAGE_LABEL = /^(Send (to .+|\d+ messages)\?|A message was not sent|Check if a message went out)$/s;
 

@@ -36,6 +36,9 @@ HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
   const log = this.closest(".chat-log");
   if (!log || log === this) return box(0, isLog(this) ? VIEW : 0);
   const row = this.closest("[data-entry]");
+  const card = this.closest("[data-send-card]");
+  // A card takes no room here: it stands after the messages before it.
+  if (card) return box(messages(log).filter((m) => m.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).length * ROW - log.scrollTop, 0);
   return box((row ? messages(log).indexOf(row) : messages(log).length) * ROW - log.scrollTop, ROW);
 };
 
@@ -49,10 +52,10 @@ const leave = () => { act(() => root?.unmount()); root = null; document.body.inn
 afterEach(leave);
 afterAll(() => GlobalRegistrator.unregister());
 
-async function show(id: string) {
-  const t = { id, title: "Test", status: "review", sessionId: "s", body: "" } as Ticket;
+async function show(id: string, more: object = {}, props: object = {}) {
+  const t = { id, title: "Test", status: "review", sessionId: "s", body: "", ...more } as Ticket;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root!.render(createElement(Chat, { slug: "board", ticket: t, tickets: [t], onOpenTicket: () => {}, onError: () => {} })));
+  await act(async () => root!.render(createElement(Chat, { slug: "board", ticket: t, tickets: [t], onOpenTicket: () => {}, onError: () => {}, ...props })));
   await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
 }
 const log = () => document.querySelector<HTMLElement>(".chat-log")!;
@@ -155,6 +158,28 @@ test("an alert's link to a card still wins", async () => {
   await show("t_card");
   finishCardAsk();
   expect(log().scrollTop).toBe(END(20));
+});
+
+test("opened with Check: the message's card in the middle, held there while things load, until he scrolls", async () => {
+  entries = talk(20);
+  const sendCards = [{ id: "m_1", state: "waiting", version: 1, at: at(7), to: "Mei Ling", where: "WhatsApp", text: "Hi" }];
+  const ticket = { sendCards, attention: { kind: "questions", label: "Send to Mei Ling?", since: at(7) } };
+  const middle = 8 * ROW - VIEW / 2;
+  await show("t_check", ticket);
+  expect(log().scrollTop).toBe(END(20));
+  await scrollTo(3000);
+  leave();
+  // Also over the place he left.
+  await show("t_check", ticket, { onWrite: () => {} });
+  await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+  expect(log().scrollTop).toBe(middle);
+  // The chat's own way back to its end, or a bar that comes on top, doesn't take it away.
+  await act(async () => { log().scrollTop = END(20); await new Promise((r) => setTimeout(r, 60)); });
+  expect(log().scrollTop).toBe(middle);
+  log().dispatchEvent(new Event("wheel"));
+  await scrollTo(450);
+  await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+  expect(log().scrollTop).toBe(450);
 });
 
 test("his own scroll right after coming back is never undone", async () => {

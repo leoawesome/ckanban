@@ -30,11 +30,22 @@ export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "
   return { text: button === "Answer questions" ? "Questions" : "Your turn", tone };
 }
 
+/**
+ * While a message to send is what the ticket asks about: the one its line names, and Check leads to (Chat.tsx). A waiting
+ * one, then one that failed, then one with its yes (`first_line` in `send_cards.rs`: change both).
+ */
+export function namedCard<C extends Pick<SendCard, "state">>(t: Waiting & { sendCards?: C[] }): C | null {
+  if (t.attention?.kind !== "questions" || attentionGoal(t.attention)?.button !== CHECK) return null;
+  for (const state of ["waiting", "failed", "approved"]) {
+    const c = t.sendCards?.find((x) => x.state === state);
+    if (c) return c;
+  }
+  return null;
+}
+
 /** A message waits for the user's Send: "To Mei Ling on WhatsApp: Hi Mei Ling, …" for the card's one line. */
 export function messageLine(t: Waiting & { sendCards?: Pick<SendCard, "state" | "to" | "where" | "text">[] }): string | null {
-  if (t.attention?.kind !== "questions" || attentionGoal(t.attention)?.button !== CHECK) return null;
-  const open = (t.sendCards ?? []).filter((c) => c.state === "waiting" || c.state === "failed" || c.state === "approved");
-  const c = open.find((x) => x.state === "waiting") ?? open[0];
+  const c = namedCard(t);
   // Only the start shows on the card's one line.
   return c ? `To ${c.to} on ${c.where}: ${c.text.slice(0, 200).replace(/\s+/g, " ")}` : null;
 }

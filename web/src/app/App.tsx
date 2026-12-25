@@ -31,6 +31,8 @@ import { useAlertsView } from "../features/chat/Alerts";
 import { onlySnoozed, type SnoozeLength } from "../lib/snooze";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
 import { RecapDialog } from "../features/recap/RecapDialog";
+import { CHECK } from "../features/board/attentionGoal";
+import { needsAction } from "../features/recap/recap";
 import { useRecap } from "../features/recap/useRecap";
 import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
@@ -698,7 +700,7 @@ export function App() {
   }, [slug]);
 
   // The ticket opened with Reply on its card or Answer in the Inbox: its chat puts the cursor in the message box once it
-  // is loaded, then clears this. Any other way of opening a ticket clears it too.
+  // is loaded, then clears this. Opened with Check it shows the message's card. Any other way of opening a ticket clears it too.
   const [writeIn, setWriteIn] = useState<string | null>(null);
   useEffect(() => setWriteIn((id) => (id === openId ? id : null)), [openId]);
   const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false, returns = false) => {
@@ -1819,6 +1821,8 @@ export function App() {
         const previous = location.href;
         history.pushState({ ckRecap: true, ckLayers: keptLayers(history.state) }, "", hashFor(r.profile, r.id));
         hashMoved(previous);
+        // As Check on the board and in the Inbox: to the message's card.
+        if (r.group === "needs" && needsAction(r) === CHECK) setWriteIn(r.id);
       }} />}
 
       {phone && profile && phonePanel && (

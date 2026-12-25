@@ -291,3 +291,37 @@ fn the_approved_text_may_still_go_while_another_is_asked_about() {
     assert!(b.check("Fixed on live.", THREAD).is_some());
     assert!(b.check("Fixed on staging.", THREAD).is_none());
 }
+
+#[test]
+fn a_changed_card_keeps_when_it_asked_again_and_an_unchanged_one_saves_nothing() {
+    let b = board();
+    let c = b.whatsapp();
+    let id = st(&c, "id").to_string();
+    assert!(!c.contains_key("askedAt"));
+    b.offer(json!({"id":id,"text":"Hi, the 12th works.","where":"WhatsApp"}));
+    assert_eq!(b.card(&c), c);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.offer(json!({"id":id,"text":"Hi, the 13th works."}));
+    let changed = b.card(&c);
+    assert_eq!(changed["at"], c["at"]);
+    assert!(st(&changed, "askedAt") > st(&c, "at"));
+    // What goes out still hangs on the version he saw, wherever the card stands.
+    assert_eq!(b.send(&c, json!({})).unwrap_err().0, 409);
+    b.send(&changed, json!({})).unwrap();
+    assert_eq!(b.send(&changed, json!({})).unwrap_err().0, 409);
+    assert_eq!(b.card(&c)["askedAt"], changed["askedAt"]);
+    // A Slack text held back asks again too.
+    let s = b.slack("We are on it.");
+    b.approve(&s);
+    b.check("Fixed now.", THREAD).unwrap();
+    assert!(st(&b.card(&s), "askedAt") > st(&s, "at"));
+}
+
+#[test]
+fn a_failed_message_is_named_before_one_with_its_yes() {
+    let c = |to: &str, state: &str| json!({"id":to,"state":state,"to":to,"where":"WhatsApp","text":"Hi"});
+    let named = |list: Vec<Value>| first_line(&m(json!({"sendCards":list}))).unwrap();
+    assert!(named(vec![c("Ann", "approved"), c("Ben", "failed")]).starts_with("To Ben "));
+    assert!(named(vec![c("Ann", "approved"), c("Ben", "failed"), c("Cat", "waiting")]).starts_with("To Cat "));
+    assert!(named(vec![c("Ann", "approved"), c("Ben", "sent")]).starts_with("To Ann "));
+}

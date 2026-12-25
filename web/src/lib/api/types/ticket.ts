@@ -536,6 +536,8 @@ export interface SendCard {
   /** Goes up with every change of what would be sent; an answer names the version it saw. */
   version: number;
   at: string;
+  /** When the AI last changed what would be sent: its place in the chat (missing: at). */
+  askedAt?: string;
   to: string;
   where: string;
   /** Where exactly, such as the Slack channel and thread. */

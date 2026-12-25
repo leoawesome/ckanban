@@ -110,10 +110,10 @@ pub fn waiting_label(t: &Map<String, Value>, running: bool) -> Option<String> {
 }
 
 /// "To Mei Ling on WhatsApp: Hi Mei Ling, …": the card the user is asked about, as the board's card says it
-/// (`messageLine` in `web/src/features/board/needMe.ts`: change both).
+/// (`namedCard` in `web/src/features/board/needMe.ts`: change both).
 pub fn first_line(t: &Map<String, Value>) -> Option<String> {
-    let open: Vec<&Card> = cards(t).into_iter().filter(|c| matches!(st(c, "state"), "waiting" | "failed" | "approved")).collect();
-    let c = open.iter().find(|c| st(c, "state") == "waiting").or(open.first())?;
+    let list = cards(t);
+    let c = ["waiting", "failed", "approved"].iter().find_map(|s| list.iter().find(|c| st(c, "state") == *s))?;
     Some(format!("To {} on {}: {}", st(c, "to"), st(c, "where"), st(c, "text")))
 }
 
@@ -499,6 +499,8 @@ fn ask_again(c: &mut Card) {
     }
     c.insert("version".into(), (version(c) + 1).into());
     c.insert("state".into(), "waiting".into());
+    // The chat shows the card from here on, after the reply that changed it. Only its place: `version` is what a yes names.
+    c.insert("askedAt".into(), now().into());
     for k in ["goAt", "always", "via", "edited", "error", "closedAt", "approvedAt", "given", "unsure", "passed"] {
         c.shift_remove(k);
     }

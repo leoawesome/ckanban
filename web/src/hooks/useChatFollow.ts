@@ -8,7 +8,8 @@ import { endTop, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS 
  * a picture finishing loading, and the log getting shorter because the message box grew (typing several lines).
  * Scrolled up to read, nothing moves: `onNew` is called instead (the "New messages" button).
  * While the user presses in the log (selecting text, dragging, touching), new content waits until they let go.
- * endForm: the open form at the end of the chat, if any; the chat then follows no further than its top (endTop).
+ * endForm: the open form at the end of the chat, or the message card he types in, if any; the chat then follows no
+ * further than its top (endTop).
  */
 export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew: () => void, endForm?: () => HTMLElement | undefined) {
   const endFormRef = useRef(endForm);
@@ -36,14 +37,16 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    // Only the open ticket has a desk immediately above its panel body. Wrapping
-    // its labels moves the top of the log, while the composer stays put.
-    const sibling = el.closest(".panel-body")?.previousElementSibling;
-    const desk = sibling instanceof HTMLElement && sibling.matches(".dk-strip") ? sibling : null;
-    let deskHeight = desk?.offsetHeight ?? 0;
+    // Only the open ticket has a desk immediately above its panel body. Wrapping its labels, or a phone's bar coming or
+    // going (looked up each time), moves the top of the log, while the composer stays put.
+    const deskNow = () => {
+      const above = el.closest(".panel-body")?.previousElementSibling;
+      return above instanceof HTMLElement && above.matches(".dk-strip") ? above.offsetHeight : 0;
+    };
+    let deskHeight = deskNow();
     rememberSize(el);
     const check = () => {
-      const height = desk?.offsetHeight ?? 0;
+      const height = deskNow();
       const shift = height - deskHeight;
       deskHeight = height;
       if (shift && !stickToBottom.current) {

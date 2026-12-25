@@ -1,5 +1,6 @@
 import { canResume } from "./deskLock";
 import { snoozedText } from "../../lib/snooze";
+import { at } from "./deskView";
 import { boardColumnOf, COLUMNS, familyBusy, placeLabel, saysSnoozed, waitsForSlot, type Status } from "../board/columns";
 import { HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, type FinishMark } from "../board/cardState";
 
@@ -22,7 +23,7 @@ export interface PhoneStatus {
 interface StatusTicket {
   status: Status;
   ticketPaused?: boolean;
-  desk?: { state: string } | null;
+  desk?: { state: string; restsTill?: string | null } | null;
   outcome?: string | null;
   running?: boolean;
   error?: string | null;
@@ -50,7 +51,7 @@ export const attTone = (kind: string): StatusTone => (kind === "failed" || kind 
  * Same order as the desktop header: the just-finished mark, then "Your turn" (its reason), then the run's outcome,
  * else the column name in grey.
  */
-export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { kind: string; label: string } | null, activeTasks = 0): PhoneStatus {
+export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { kind: string; label: string } | null, activeTasks = 0, now = Date.now()): PhoneStatus {
   if (canResume(t)) return { label: "Paused", tone: "neutral" };
   if (finish) return { label: finish.label, tone: finish.tone === "failed" ? "err" : finish.tone, icon: finish.icon };
   if (activeTasks && (!att || att.kind === "review")) {
@@ -78,7 +79,10 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
     case "needs_input": return { label: "Needs your input", tone: "warn" };
     case "failed": return { label: "Failed", tone: "err" };
     case "stopped": return { label: "Stopped", tone: "neutral" };
-    case "limit": return { label: "Limit hit", tone: "warn" };
+    case "limit":
+      // It goes on by itself at the reset: the words of its card (deskView.ts cardDesk).
+      if (t.desk?.state === "rest") return { label: ["Resting", at(t.desk.restsTill, now)].filter(Boolean).join(" · till "), tone: "neutral" };
+      return { label: "Limit hit", tone: "warn" };
     case "done": return t.status === "review" ? { label: "Ready for review", tone: "ok" } : column;
     default: return column;
   }

@@ -1,6 +1,7 @@
 // "Since you left": when this device was away, and the texts of the window. No React, so tests can import it.
 import type { Store } from "../../lib/drafts";
 import type { RecapAnswer, RecapGroup, RecapRow } from "../../lib/api/types/recap";
+import { attentionGoal, CHECK } from "../board/attentionGoal";
 import { answers } from "../board/inboxOrder";
 
 /** When this device last had the board on screen (ms since 1970), kept while the page is visible. */
@@ -123,10 +124,11 @@ export function groupRows(rows: RecapRow[]): { group: RecapGroup; label: string;
   return GROUPS.map((g) => ({ ...g, rows: rows.filter((r) => r.group === g.group) })).filter((g) => g.rows.length > 0);
 }
 
-/** The button on a Needs you row: Review for work to check, Answer for a question, else Open. */
-export function needsAction(r: RecapRow): "Answer" | "Review" | "Open" {
+/** The button on a Needs you row: Review for work to check, Check for a message to send, Answer for a question, else Open. */
+export function needsAction(r: RecapRow): "Answer" | "Review" | "Check" | "Open" {
   if (!r.attention) return "Open";
   if (r.attention.kind === "review") return "Review";
+  if (attentionGoal(r.attention)?.button === CHECK) return CHECK;
   return answers({ attention: r.attention }) ? "Answer" : "Open";
 }
 
