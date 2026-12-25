@@ -3,9 +3,22 @@
 //! since tasks can outlive the plan that originally created them.
 use super::writer::Tickets;
 use crate::index::ticket::Tk;
+use serde_json::Value;
 use std::path::{Component, Path};
 
 pub const NEED_START: &str = "Still in Planning. Ask the user to say “start building” or press Start work. Wait until the main ticket is In Progress before creating implementation tasks.";
+/// The status the page showed when the user pressed (`PATCH`, never saved); AIs, the CLI and older pages send none.
+pub const SAW: &str = "sawStatus";
+/// What a repeated start leaves out of its request.
+pub const START_FIELDS: [&str; 3] = ["status", "freshChat", "oneSession"];
+
+/// A start from a page that still showed Backlog or Planning, for a ticket that has moved on (sent twice on a slow line):
+/// the move was done already, and doing it again would stop the run or send finished work back.
+pub fn repeated(saw: Option<&Value>, wanted: Option<&Value>, now: &str) -> bool {
+    let shaping = |s: &str| matches!(s, "backlog" | "planning");
+    saw.and_then(Value::as_str).is_some_and(shaping) && matches!(wanted.and_then(Value::as_str), Some("ready" | "in_progress")) && !shaping(now)
+}
+
 /// The way out of every design refusal.
 const SAVE_DESIGN: &str = "Save the chosen mockup's full path under ## Target design, or “User skipped mockups” and “Agreed design: …” if the user skipped them";
 

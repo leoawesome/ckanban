@@ -647,8 +647,11 @@ pub static QUICK_CHAT_KEYS_RULE: LazyLock<String> =
 /// `CONNECT_RULE` for a quick chat: the chat carries on by itself, and there are no tool tickets.
 pub static QUICK_CHAT_CONNECT_RULE: LazyLock<String> = LazyLock::new(|| cat!(CONNECT_RULE, " You don't need to come back: this chat carries on by itself once it is connected."));
 
-/// What a quick chat is told about keys, connections, plain words and the board.
-pub static QUICK_CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *QUICK_CHAT_KEYS_RULE, " ", *QUICK_CHAT_CONNECT_RULE, " ", *BOARD_RULE));
+/// `QUICK_REPLIES_RULE` for a quick chat, shorter: no result line, no question form and no Send card there.
+pub const QUICK_CHAT_REPLIES_RULE: &str = "Quick replies: when your message ends waiting on the user and the answer is likely short, end it with one block of 1 to 3 replies they can tap, the likely one first, worded as the user would type them, for example <ckanban-replies>[\"go ahead\", \"Make it shorter\"]</ckanban-replies>. The board hides the block and shows buttons. Leave it out when the answer needs real typing or nothing waits on the user.";
+
+/// What a quick chat is told about keys, connections, plain words, replies to tap and the board.
+pub static QUICK_CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *QUICK_CHAT_KEYS_RULE, " ", *QUICK_CHAT_CONNECT_RULE, " ", QUICK_CHAT_REPLIES_RULE, " ", *BOARD_RULE));
 
 /// The folder has commits to branch from, snapshot and land.
 pub fn can_commit(repo: &str) -> bool {

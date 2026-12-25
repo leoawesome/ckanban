@@ -6,7 +6,8 @@ import type { InboxItem, Ticket } from "../lib/api";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
 const original = globalThis.fetch;
-afterAll(() => { globalThis.fetch = original; return GlobalRegistrator.unregister(); });
+// The last test's own drawing must be over before the page is gone.
+afterAll(() => { flushSync(() => root?.unmount()); globalThis.fetch = original; return GlobalRegistrator.unregister(); });
 const { createElement, useRef, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
@@ -15,13 +16,16 @@ const { useTracking } = await import("./useTracking");
 const { useCardMoves } = await import("./useCardMoves");
 const { useSnooze } = await import("./useSnooze");
 const { useInboxActions } = await import("./useInboxActions");
+const { once } = await import("../features/ticket/startOnce");
 const { boardDown } = await import("../lib/boardDown");
 const { until } = await import("../lib/pageWait");
 
 let up = true;
+const sent: any[] = [];
 /** The board: answers a change with the ticket as saved, or not at all. */
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (!up) throw new TypeError("Failed to fetch");
+  if (init?.method === "PATCH") sent.push(JSON.parse(String(init.body)));
   const id = url.match(/tickets\/([^/]+)/)?.[1];
   return Response.json(id ? { ...tickets.find((t) => t.id === id), ...JSON.parse(String(init?.body ?? "{}")) } : {});
 }) as unknown as typeof fetch;
@@ -145,3 +149,23 @@ for (const [name, tap, says] of done) {
     expect(document.querySelector(".toast:not(.leaving) .toast-text")!.textContent).toBe(says);
   });
 }
+
+test("a start from the board says which status the page showed; another move doesn't", async () => {
+  sent.length = 0;
+  await hooks.move("t1", "backlog");
+  await until(() => shown.find((t) => t.id === "t1")?.status === "backlog");
+  await hooks.move("t1", "ready");
+  expect(sent).toEqual([{ status: "backlog" }, { status: "ready", sawStatus: "backlog" }]);
+});
+
+test("a card doesn't move while its open ticket's Start work is on its way", async () => {
+  sent.length = 0;
+  const wait = Promise.withResolvers<void>();
+  const out = once("b", "t1", "start", () => wait.promise);
+  await hooks.move("t1", "ready");
+  expect(sent).toEqual([]);
+  wait.resolve();
+  await out;
+  await hooks.move("t1", "ready");
+  expect(sent).toEqual([{ status: "ready", sawStatus: "review" }]);
+});

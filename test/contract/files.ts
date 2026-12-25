@@ -44,6 +44,6 @@ export function filesUnder(dir: string): string[] {
 }
 
 /** The 403 for a caller that names a run or huddle without being one that works now (contracts/api.md "Who is calling"). */
-export const notWorking = (what: string) => `${what} is for the user and for this board's runs and chats that are working right now; this caller isn't one of them`;
+export const notWorking = (what: string) => `${what} works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.`;
 /** The same, where the route names the run. */
 export const notLive = (id: string) => `${id} has no active run or chat reply: only the user, and a run or chat that is working right now, may change the board`;

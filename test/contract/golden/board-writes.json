@@ -316,7 +316,7 @@
   "value": {
    "what": "snooze from a run",
    "status": 403,
-   "data": "{\"error\":\"Snoozing is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
+   "data": "{\"error\":\"Snoozing works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.\"}"
   }
  },
  {
@@ -356,7 +356,7 @@
   "value": {
    "what": "card from a run",
    "status": 403,
-   "data": "{\"error\":\"Answering a squad or teammate card is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
+   "data": "{\"error\":\"Answering a squad or teammate card works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.\"}"
   }
  },
  {
@@ -460,7 +460,7 @@
   "value": {
    "what": "avatar from a run",
    "status": 403,
-   "data": "{\"error\":\"Changing a face is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
+   "data": "{\"error\":\"Changing a face works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.\"}"
   }
  },
  {

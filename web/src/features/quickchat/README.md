@@ -2,7 +2,7 @@
 
 Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, the same faces float over the board only and stay visible while scrolling. Taps open full-screen chats with Back and a plus menu for photos and files.
 
-- `QuickChat.tsx`: `QuickChatPane`, one teammate's chats (the conversation, Past chats, a new chat, the board's words when it rests). Used by the window and full-screen phone chat.
+- `QuickChat.tsx`: `QuickChatPane`, one teammate's chats (the conversation, Past chats, a new chat, the board's words when it rests). Used by the window and full-screen phone chat. Under the newest answer stand the replies to tap (`chat/QuickReplies.tsx`, as in a ticket); a tap goes to the teammate who wrote that answer, and asks first when that isn't this chat's teammate. A refused message says why in the banner above the box.
 - A side question (`chat.side`, "Ask aside" in a ticket's chat) is one of these chats: headed "Side question" with the ticket's title, a line on what it knows, and "Add to ticket chat" under each answer.
 - `FloatingChats.tsx`: the shared faces at the bottom right (left of an open panel), the "+N" fold, the chat window and where it opens, the chooser.
 - `AiPick.tsx`: a face (`DeskFace`, with the clock while it rests), the window's teammate switch, and the chooser (on/off and order).

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, NotStarted, type Level, type Proposal, type SessionEntry, type TeammateProposal, type Ticket } from "../../lib/api";
+import { api, NotStarted, START_LIMIT_MS, type Level, type Proposal, type SessionEntry, type TeammateProposal, type Ticket } from "../../lib/api";
 import { usePresets } from "../huddle/HuddleRoster";
 import { followUpFor, followUpPlace, followUpState } from "../ticket/followUp";
 import { parentLink } from "../family/family";
@@ -13,6 +13,7 @@ import { toast } from "../../components/toast";
 import { laterCounts } from "./chatMemo";
 import { freshDefault, proposalPatch } from "../family/freshChat";
 import { applySteps, familyBack } from "./applySteps";
+import { once } from "../ticket/startOnce";
 import { cardOffersStart, foldsEarlier, keyActsOnNewest, offersRestore, proposalState, startKeepsText } from "../family/proposalState";
 
 /**
@@ -107,11 +108,14 @@ export function useChatForms({
    * user changed the description or title since the last card (so their text stays) and keeps what was there for Undo.
    * Update ticket writes through the card route too, whatever changed (the user's own choice).
    */
-  const applyProposal = async (p: Proposal, opts: { uuid: string; start?: boolean }) => {
+  const applyProposal = (p: Proposal, opts: { uuid: string; start?: boolean }) =>
+    opts.start ? once(slug, ticket.id, "start", () => writeProposal(p, opts)) : writeProposal(p, opts);
+  const writeProposal = async (p: Proposal, opts: { uuid: string; start?: boolean }) => {
+    const limit = opts.start ? START_LIMIT_MS : undefined;
     try {
       // The family move first. Not now in the start box (a huddle on the ticket), or any error after it, changes nothing:
       // the text write is taken back and the family link from before goes back (familyBack).
-      const moved = familyNote(p) ? { move: () => api.setPartOf(slug, ticket.id, p.partOf!), moveBack: () => api.setPartOf(slug, ticket.id, familyBack(ticket)) } : {};
+      const moved = familyNote(p) ? { move: () => api.setPartOf(slug, ticket.id, p.partOf!, limit), moveBack: () => api.setPartOf(slug, ticket.id, familyBack(ticket), limit) } : {};
       const st = stateOf(opts.uuid, p);
       const keepText = startKeepsText(st);
       const proposal = { title: p.title, description: p.description };
@@ -119,14 +123,14 @@ export function useChatForms({
         ...(opts.start && keepText ? {} : moved),
         ...(opts.start && !keepText ? {
           write: async () => {
-            const t = await api.proposalCard(slug, ticket.id, opts.uuid, { action: "auto", proposal });
+            const t = await api.proposalCard(slug, ticket.id, opts.uuid, { action: "auto", proposal }, limit);
             // Its own write only (`prev`): an earlier write by the card itself stays, also with a stale chat.
             return t.cardWrite?.uuid === opts.uuid && t.cardWrite.prev !== undefined;
           },
-          unwrite: () => api.proposalCard(slug, ticket.id, opts.uuid, { action: "unwrite" }),
+          unwrite: () => api.proposalCard(slug, ticket.id, opts.uuid, { action: "unwrite" }, limit),
         } : {}),
         update: () => opts.start
-          ? api.updateTicket(slug, ticket.id, proposalPatch({ oneSession: p.oneSession }, { fresh: fresh.on }))
+          ? api.updateTicket(slug, ticket.id, proposalPatch({ oneSession: p.oneSession }, { fresh: fresh.on, saw: ticket.status }), undefined, limit)
           : api.proposalCard(slug, ticket.id, opts.uuid, { action: "write", proposal }),
         isCancel: (e) => e instanceof NotStarted,
       });

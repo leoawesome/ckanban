@@ -8,6 +8,7 @@ import { tapFailed } from "../components/tapFailed";
 import { clearArrival } from "../features/board/arrivals";
 import { boardColumnOf, leavesTracking, placeLabel } from "../features/board/columns";
 import { noteOwnAction } from "../features/helper/sounds";
+import { isUnderway, sawStatus } from "../features/ticket/startOnce";
 import { maySetDone } from "../features/share/store";
 import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
@@ -32,6 +33,9 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
     const before = tickets.find((t) => t.id === id);
     // Need me picked for a tracked or snoozed card: the same as Bring back.
     if (status === "review" && !rests && (before?.tracking?.on || before?.snoozed)) return bringBack(board, id);
+    const saw = sawStatus(status, live.current.tickets.find((t) => t.id === id)?.status);
+    // The open ticket's Start work or Move to Planning is still on its way.
+    if (isUnderway(board, id)) return;
     if (!confirmed && before && parkNeedsConfirm(before, status)) {
       setParkAsk({ id, status: status as "backlog" | "done", order });
       return;
@@ -56,7 +60,7 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
     } : t)));
     try {
       if (wakes) await api.unsnooze(board, id);
-      let saved = await api.updateTicket(board, id, { status, ...(order === undefined ? {} : { order }), ...(untrack ? { tracking: false } : tracking ? { tracking } : {}) });
+      let saved = await api.updateTicket(board, id, { status, ...saw, ...(order === undefined ? {} : { order }), ...(untrack ? { tracking: false } : tracking ? { tracking } : {}) });
       // Tracking only hid a snooze that still runs.
       if (leaves && saved.snoozed) saved = await api.unsnooze(board, id);
       const again = rests?.snoozed && !tracking ? snoozeAgainBody(rests.snoozed.until) : null;

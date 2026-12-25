@@ -240,6 +240,7 @@ mod tests {
         let note = format!("{} {}", quick_chat_note(&json!("Work"), "work", &json!("/w")), quick_chat_keys_note(&[]));
         assert_eq!(note.matches(crate::prompts::rules::TRY_FIRST_RULE).count(), 1, "{note}");
         assert_eq!(note.matches(crate::prompts::rules::SENDER_RULE).count(), 1, "{note}");
+        assert_eq!(note.matches("<ckanban-replies>").count(), 1, "{note}");
     }
 
     #[test]

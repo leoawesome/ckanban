@@ -45,7 +45,7 @@ function ProposalBody({ text }: { text: string }) {
  * Start work moves the ticket to Ready (writing the text first when it isn't yet), shown in the In Progress column.
  * A plan that a newer one replaced folds to one line; once opened it stays open while the chat is.
  */
-export function ProposalCard({ proposal, state, earlier, folded, onUpdate, onStart, onUndo, onRestore, keyHint, followUp, family }: {
+export function ProposalCard({ proposal, state, earlier, folded, onUpdate, onStart, starting, onUndo, onRestore, keyHint, followUp, family }: {
   proposal: Proposal;
   state: ProposalState;
   /** A newer card stands below: "Update ticket" is a plain button here. */
@@ -58,6 +58,8 @@ export function ProposalCard({ proposal, state, earlier, folded, onUpdate, onSta
   onStart?: () => Promise<void>;
   /** Undo on the card that wrote the ticket. */
   onUndo?: () => Promise<void>;
+  /** The ticket's start is on its way, also from another button. */
+  starting?: boolean;
   /** Restore original on the newest card that wrote the ticket (or the one just undone), when an older card already
    *  wrote over the first text (only while Undo shows). */
   onRestore?: () => Promise<void>;
@@ -68,7 +70,8 @@ export function ProposalCard({ proposal, state, earlier, folded, onUpdate, onSta
   /** What Update ticket does to the ticket's family (proposal.partOf), e.g. Moves it under “Outbound calls”. */
   family?: string;
 }) {
-  const [busy, setBusy] = useState<Busy>(null);
+  const [pressed, setBusy] = useState<Busy>(null);
+  const busy = pressed ?? (starting ? "start" : null);
   const [shown, setShown] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   // The line and its button are gone: the keyboard goes along to the card.

@@ -18,6 +18,7 @@ const { until } = await import("../lib/pageWait");
 /** The server: a Review card asks for a check, a Planning card for an answer, unless Tracking only is on. */
 let saved: Ticket;
 let sent: object[];
+const live = { current: {} };
 let hooks: { track: ReturnType<typeof useTracking>; bringBack: ReturnType<typeof useSnooze>["bringBack"]; move: ReturnType<typeof useCardMoves>["move"] };
 let shown: Ticket[];
 const original = api.updateTicket;
@@ -49,7 +50,7 @@ function Page({ first }: { first: Ticket }) {
   const base = { loadInbox() {}, loadTickets: async () => {}, setTickets, slugRef };
   const track = useTracking({ ...base, inbox: [], tickets });
   const { bringBack } = useSnooze({ ...base, profileName: "B", setInbox() {}, setSnoozed() {}, slug: "b", snoozed: [], tickets, track });
-  const { move } = useCardMoves({ ...base, live: { current: { tickets } } as any, slug: "b", tickets, bringBack });
+  const { move } = useCardMoves({ ...base, live: Object.assign(live, { current: { tickets } }) as any, slug: "b", tickets, bringBack });
   hooks = { track, move, bringBack };
   shown = tickets;
   return createElement(Toaster);
@@ -95,7 +96,7 @@ test("a move by hand turns Tracking only off in the same save, and its Undo turn
   expect(place()).toBe("backlog");
   undo();
   await until(() => place() === "tracking");
-  expect(sent).toEqual([{ status: "backlog", order: 1, tracking: false }, { status: "planning", order: 3, tracking: true }]);
+  expect(sent).toEqual([{ status: "backlog", order: 1, tracking: false }, { status: "planning", sawStatus: "backlog", order: 3, tracking: true }]);
 });
 
 test("picking Need me in a move list is Bring back", async () => {
@@ -134,7 +135,7 @@ test("a snoozed card dropped on its own status's tile is snoozed no more; Undo r
   expect(place()).toBe("review");
   undo();
   await until(() => place() === "tracking" && sent.length === 4);
-  expect(sent).toEqual([{ snooze: false }, { status: "planning", order: 1 }, { status: "planning", order: 3 }, { snooze: "hours" }]);
+  expect(sent).toEqual([{ snooze: false }, { status: "planning", sawStatus: "planning", order: 1 }, { status: "planning", sawStatus: "planning", order: 3 }, { snooze: "hours" }]);
 });
 
 test("a snoozed card moved to another tile needs no call of its own; Undo rests it again", async () => {

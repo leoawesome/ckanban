@@ -388,7 +388,7 @@
   "value": {
    "what": "merge from a huddle",
    "status": 403,
-   "data": "{\"error\":\"Merging a task into its main ticket's copy is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
+   "data": "{\"error\":\"Merging a task into its main ticket's copy works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.\"}"
   }
  },
  {
@@ -404,7 +404,7 @@
   "value": {
    "what": "land another run",
    "status": 403,
-   "data": "{\"error\":\"Landing a feature is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
+   "data": "{\"error\":\"Landing a feature works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.\"}"
   }
  },
  {
@@ -412,7 +412,7 @@
   "value": {
    "what": "land other board",
    "status": 403,
-   "data": "{\"error\":\"Landing a feature is for the user and for this board's runs and chats that are working right now; this caller isn't one of them\"}"
+   "data": "{\"error\":\"Landing a feature works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board.\"}"
   }
  },
  {

@@ -151,8 +151,9 @@ for a caller proven to be a run or chat of this board that is working right now:
 - `ask_ticket` answers (`x-ckanban-ask`) read one ticket only. Remote agents have their own rights (below), unchanged.
 
 Refusals read "`<id>` has no active run or chat reply: only the user, and a run or chat that is working right now, may
-change the board" or "`<action>` is for the user and for this board's runs and chats that are working right now; this
-caller isn't one of them". A ticket's own run may still do its own ticket's small things just after it ended (its note,
+change the board" or "`<action>` works only from the user's own browser or from a run or chat of this board that is
+working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the
+board." A ticket's own run may still do its own ticket's small things just after it ended (its note,
 checklist, follow-up, files, questions) when the user's own terminal names it.
 
 What stays the user's alone: phone and Cloudflare access, remote agents' keys, passes, connections, sign-ins and tool
@@ -2754,8 +2755,17 @@ shows `stepsNote` in its session view instead of steps, and the model it runs on
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
 `showOnBoard`, `pinned`, `tracking` (true or false, else 400), `skipDoneCheck` (user or live run), `provider` (user or live run, see "Which AI"), `model`, `effort`, `ultracode` (user or live run), `chrome`,
-`browsers` (user or live run), `confirmParallel`, `closeHuddle` (user or live run; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
+`browsers` (user or live run), `confirmParallel`, `closeHuddle` (user or live run; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400),
+`sawStatus` (a status or null, else 400).
 Notes:
+- `sawStatus` is the status the page showed when the user pressed. With `backlog` or `planning`, and `status` `ready` or
+  `in_progress`, on a ticket that has left Backlog and Planning meanwhile (a start sent again on a slow line, a second
+  press), `status`, `freshChat` and `oneSession` are left out: the run goes on, no huddle question is asked, the rest is
+  saved and the answer is 200 with the ticket as it is. With another status the move happens: sending a ticket back from
+  Review or In Progress restarts it. Left out (AIs, the command line, pages from before Dec 2026): the move happens. It
+  is never saved.
+- `body` with `expectedBody`: 409 when the description is no longer `expectedBody`, unless it already is `body` (the same
+  save sent again; saved keys left out count as equal).
 - `tracking` (Tracking only; the user or a run): `true` stores `tracking: {on: true, since}` (kept when it is already on, unless a follow-up's request is showing: then `since` is renewed and the ticket goes quiet again); `false` removes it. Nothing else clears it: edits, messages, runs, outcomes and moves (Done included, and the move by hand that clears `snooze`) keep it. A tracked ticket has no `attention` (Need me, counts, badge, Inbox) and the helper sends it no alert, reminder or `notify_user` message (`reason: "tracking"`), except a follow-up: when one wakes it the board writes `tracking.wokeAt` (a missed one counts by `followUp.missedAt`), and the ticket asks as usual until the user opens it (`POST .../seen` without `auto` writes `tracking.seenAt`). Turning it off shows what it waits on now in Need me without a sound or push for it.
 - A ticket's saved `ultracode` is kept and returned but runs ignore it: every run uses the board's `ultracode` (and the board's old `effort: "ultracode"`). `/effort ultracode` in a ticket's chat changes nothing and says it is a board setting.
 - There is no spending cap any more (removed 2026-12-22): `runCapUsd` in a PATCH body is ignored like any unknown field, and an old ticket's `runCapUsd`, `capHit` or `capNextUsd` is dropped when it is read (never returned, never an error; a run never stops at a cap).

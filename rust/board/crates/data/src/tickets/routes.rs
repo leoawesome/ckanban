@@ -188,7 +188,7 @@ pub fn user_only_refusal(what: &str) -> Refusal {
 
 /// The refusal for a caller that is neither the user nor a working run or chat of this board.
 pub fn stranger_refusal(what: &str) -> Refusal {
-    (403, format!("{what} is for the user and for this board's runs and chats that are working right now; this caller isn't one of them"))
+    (403, format!("{what} works only from the user's own browser or from a run or chat of this board that is working now. This request came from neither, for example from a browser an AI drives. Ask the user to do it in the board."))
 }
 
 /// Whether the write routes answer this request (method and path only); the rest goes on (to Bun).
@@ -988,13 +988,26 @@ impl Writes {
     }
 
     fn patch(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-        let b = body_obj(req)?;
-        if let Some(st) = b.get("status").filter(|v| !v.is_null())
-            && !st.as_str().is_some_and(|s| STATUSES.contains(&s))
-        {
-            return Err(bad(format!("invalid status {}", js_string(Some(st), ""))));
+        let mut b = body_obj(req)?;
+        for k in ["status", "sawStatus"] {
+            if let Some(st) = b.get(k).filter(|v| !v.is_null())
+                && !st.as_str().is_some_and(|s| STATUSES.contains(&s))
+            {
+                return Err(bad(format!("invalid {k} {}", js_string(Some(st), ""))));
+            }
         }
+        let saw = b.shift_remove("sawStatus").filter(Value::is_string);
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+        // Before the huddle question: a repeated start has nothing to ask.
+        if super::start::repeated(saw.as_ref(), b.get("status"), &target.status) {
+            for k in super::start::START_FIELDS {
+                b.shift_remove(k);
+            }
+            // Nothing else to save (the last two only answer the start's question): the ticket as it is.
+            if b.keys().all(|k| k == "confirmParallel" || k == "closeHuddle") {
+                return Ok(Reply::Json(200, self.view(slug, &target)));
+            }
+        }
         let own = req.own_run(slug, id);
         if b.contains_key("review") || b.contains_key("reviewAnswers") {
             return self.patch_review(req, slug, id, &b);
@@ -1116,6 +1129,10 @@ impl Writes {
         }
         if deferred.is_none() && truthy(b.get("status")) {
             patch.insert("status".into(), b["status"].clone());
+            // Looked at again under the start's lock (`update_guarded`): the same start may be on its way.
+            if let Some(saw) = saw {
+                patch.insert(super::start::SAW.into(), saw);
+            }
         }
         let working = |s: Option<&str>| matches!(s, Some("ready" | "in_progress"));
         let new_status = patch.get("status").and_then(Value::as_str).map(str::to_string);
@@ -1318,7 +1335,7 @@ impl Writes {
             let what: Vec<String> = patch
                 .iter()
                 .filter(|(k, v)| !(k.as_str() == "title" && super::from_link::on(&t.json) && v.as_str() != Some(&t.title)))
-                .filter(|(k, _)| k.as_str() != super::writer::TITLE_ASKED && k.as_str() != "freshChat" && k.as_str() != "oneSession")
+                .filter(|(k, _)| k.as_str() != super::writer::TITLE_ASKED && k.as_str() != "freshChat" && k.as_str() != "oneSession" && k.as_str() != super::start::SAW)
                 .map(|(k, v)| match k.as_str() {
                     "addTags" => "changed tags".into(),
                     "status" => format!("moved it to {}", js_string(Some(v), "")),
@@ -2872,6 +2889,37 @@ mod huddle_gate_route_tests {
         // Another program (the CLI) starts as before.
         let (b, id) = board(WORKING, false);
         assert_eq!(patch(&b, &id, json!({ "status": "ready" }), None, None).0, 200);
+    }
+
+    /// The page's start sent again (a slow line, a second press): the ticket has moved on, so only the rest is saved.
+    #[test]
+    fn a_repeated_start_leaves_a_ticket_that_moved_on_as_it_is() {
+        for (saw, now) in [("backlog", "review"), ("planning", "in_progress"), ("planning", "ready"), ("backlog", "done")] {
+            let (b, id) = board(WORKING, false);
+            b.core.tickets.patch("b", &id, Map::from_iter([("status".into(), now.into())])).unwrap();
+            let again = json!({ "status": "ready", "sawStatus": saw, "freshChat": true, "oneSession": true, "closeHuddle": true, "title": "Renamed" });
+            let (st, v) = patch(&b, &id, again, None, Some("ui"));
+            assert_eq!((st, &v["status"], &v["title"]), (200, &json!(now), &json!("Renamed")), "{saw} then {now}: {v}");
+            assert_eq!(status(&b, &id), now);
+            assert!(b.hooks.closed.lock().is_empty(), "no huddle closes for it");
+        }
+    }
+
+    #[test]
+    fn sent_back_on_purpose_or_without_the_field_a_ticket_starts_again() {
+        for body in [json!({ "status": "ready", "sawStatus": "review", "confirmParallel": true }), json!({ "status": "ready", "confirmParallel": true })] {
+            let (b, id) = board(WORKING, false);
+            b.core.tickets.patch("b", &id, Map::from_iter([("status".into(), "review".into())])).unwrap();
+            assert_eq!(patch(&b, &id, body, None, Some("ui")).0, 200);
+            assert_eq!(status(&b, &id), "ready");
+        }
+        // A first start, and a page that saw Backlog moving it anywhere else.
+        let (b, id) = board(WORKING, false);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "sawStatus": "backlog", "confirmParallel": true }), None, Some("ui")).0, 200);
+        assert_eq!(status(&b, &id), "ready");
+        assert_eq!(patch(&b, &id, json!({ "status": "done", "sawStatus": "backlog" }), None, Some("ui")).0, 200);
+        assert_eq!(status(&b, &id), "done");
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "sawStatus": "nowhere" }), None, Some("ui")).0, 400);
     }
 
     #[test]

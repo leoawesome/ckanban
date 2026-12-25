@@ -220,7 +220,7 @@ test("the next ticket's Start work, in the same place, doesn't take the second c
   await later();
   start.click();
   await settled(60);
-  expect(saves[1]).toEqual(["t_r2", { status: "ready" }]);
+  expect(saves[1]).toEqual(["t_r2", { status: "ready", sawStatus: "planning" }]);
 });
 
 test("a card's Answer that slides under the pointer doesn't take the second click either", async () => {

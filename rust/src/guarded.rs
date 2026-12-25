@@ -22,6 +22,8 @@ pub type Deadline = Arc<Mutex<Option<tokio::time::Instant>>>;
 pub struct Guarded {
     inner: TcpStream,
     stop: StopFuture,
+    /// `stop` finished: a finished future must not be asked again, and the connection stays over.
+    done: bool,
     deadline: Deadline,
     sleep: Option<(tokio::time::Instant, Pin<Box<tokio::time::Sleep>>)>,
 }
@@ -35,11 +37,12 @@ impl Guarded {
             let _ = rx.wait_for(|v| *v != mine).await;
         });
         let deadline = Deadline::default();
-        (Guarded { inner, stop, deadline: deadline.clone(), sleep: None }, deadline)
+        (Guarded { inner, stop, done: false, deadline: deadline.clone(), sleep: None }, deadline)
     }
 
     fn cut(&mut self, cx: &mut Context<'_>) -> bool {
-        if self.stop.as_mut().poll(cx).is_ready() {
+        if self.done || self.stop.as_mut().poll(cx).is_ready() {
+            self.done = true;
             return true;
         }
         let want = *self.deadline.lock();
@@ -116,7 +119,7 @@ mod tests {
         let stop: StopFuture = Box::pin(async move {
             let _ = r.wait_for(|e| *e != 0).await;
         });
-        let mut g = Guarded { inner: server, stop, deadline: Arc::new(Mutex::new(None)), sleep: None };
+        let mut g = Guarded { inner: server, stop, done: false, deadline: Arc::new(Mutex::new(None)), sleep: None };
         let reader = tokio::spawn(async move {
             let mut b = [0u8; 8];
             g.read(&mut b).await
@@ -130,10 +133,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_use_after_the_end_gets_the_same_error() {
+        let (_client, server) = pair().await;
+        let tx = watch::Sender::new(0u64);
+        let (mut g, _) = Guarded::until_changed(server, &tx);
+        tx.send_modify(|e| *e += 1);
+        let mut b = [0u8; 8];
+        for _ in 0..2 {
+            assert_eq!(g.read(&mut b).await.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+        }
+        assert_eq!(g.write(b"x").await.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+        assert_eq!(g.flush().await.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+    }
+
+    #[tokio::test]
     async fn the_stream_ends_at_its_deadline() {
         let (mut client, server) = pair().await;
         let deadline: Deadline = Arc::new(Mutex::new(None));
-        let mut g = Guarded { inner: server, stop: Box::pin(std::future::pending()), deadline: deadline.clone(), sleep: None };
+        let mut g = Guarded { inner: server, stop: Box::pin(std::future::pending()), done: false, deadline: deadline.clone(), sleep: None };
         client.write_all(b"hi").await.unwrap();
         let mut b = [0u8; 2];
         g.read_exact(&mut b).await.unwrap();

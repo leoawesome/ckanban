@@ -40,7 +40,7 @@ interface Extras {
   onContext?: () => void;
 }
 
-export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
+export function TicketSheet({ title, desk, details, columns, current, moveOff, onMove, onRename, focusMove, guard, onClose,
   teammate, model, modelUsed, doing, editing, face, tags, footer }: {
   /** The ticket's tag editor, under the teammate line. */
   tags?: ReactNode;
@@ -58,6 +58,8 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   details?: ReactNode;
   columns: { value: string; label: string; hint?: string }[];
   current: Place;
+  /** A change of status is on its way. */
+  moveOff?: boolean;
   onMove: (column: string) => void;
   onRename: (title: string) => Promise<void>;
   focusMove?: boolean;
@@ -135,11 +137,11 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
               {modelUsed}
             </span></div>
             {tags && <div className="ts-tags">{tags}</div>}
-            <button aria-label={`Change status: ${column}`} ref={moveButton} type="button" className="ts-row change-status" aria-expanded={moving} onClick={() => setMoving(!moving)}>
+            <button aria-label={`Change status: ${column}`} ref={moveButton} type="button" className="ts-row change-status" disabled={moveOff} aria-expanded={moving} onClick={() => setMoving(!moving)}>
               <span>Change status</span><span className="ts-row-value">{column} <ChevronDownIcon size={12} /></span>
             </button>
           </div>
-          {moving && (
+          {moving && !moveOff && (
             <div className="ts-cols" role="group" aria-label="Move to">
               {columns.map((c) => {
                 const here = c.value === current;

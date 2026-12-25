@@ -18,11 +18,11 @@ describe("Start work in a fresh chat (no box: the planning chat's size decides)"
 
   test("Start work sends the choice; the text alone sends none", () => {
     const p = { title: "T", description: "D" } as any;
-    expect(proposalPatch(p, { fresh: true })).toEqual({ title: "T", body: "D", status: "ready", freshChat: true });
-    expect(proposalPatch(p, { fresh: false })).toEqual({ title: "T", body: "D", status: "ready", freshChat: false });
+    expect(proposalPatch(p, { fresh: true, saw: "planning" })).toEqual({ title: "T", body: "D", status: "ready", freshChat: true, sawStatus: "planning" });
+    expect(proposalPatch(p, { fresh: false, saw: "backlog" })).toEqual({ title: "T", body: "D", status: "ready", freshChat: false, sawStatus: "backlog" });
     expect(proposalPatch(p)).toEqual({ title: "T", body: "D" });
     // A small job starts as one session; writing the text alone never switches it.
-    expect(proposalPatch({ ...p, oneSession: true }, { fresh: false })).toEqual({ title: "T", body: "D", status: "ready", freshChat: false, oneSession: true });
+    expect(proposalPatch({ ...p, oneSession: true }, { fresh: false, saw: "planning" })).toEqual({ title: "T", body: "D", status: "ready", freshChat: false, sawStatus: "planning", oneSession: true });
     expect(proposalPatch({ ...p, oneSession: true })).toEqual({ title: "T", body: "D" });
   });
 });

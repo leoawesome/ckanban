@@ -288,6 +288,35 @@ describe("browser-mcp", () => {
     }
   });
 
+  test("a tab keeps its number while the browser's order changes, and a closed tab's number isn't used again", async () => {
+    const f = fakeBrowser();
+    const dir = join(sb.root, "chrome-numbers");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "DevToolsActivePort"), `${f.server.port}\n${f.path}`);
+    const m = browserMcp(["--id", "biz", "--name", "Biz", "--dir", dir]);
+    const list = async () => text(await m.call("browser_tabs", { action: "list" })).split("\n").map((l) => l.replace(/ \(.*/, ""));
+    try {
+      await m.call("browser_tabs", { action: "new", url: "https://a.example/" });
+      await m.call("browser_tabs", { action: "new", url: "https://b.example/" });
+      expect((await list()).map((l) => l[0])).toEqual(["0", "1", "2"]);
+      // Chrome puts the tab used last first.
+      f.targets.reverse();
+      expect((await list()).map((l) => l[0])).toEqual(["0", "1", "2"]);
+      expect(text(await m.call("browser_tabs", { action: "select", index: 1 }))).toBe("Working in tab 1 now.\nPage: Example\nAddress: https://a.example/");
+      expect(text(await m.call("browser_tabs", { action: "close", index: 1 }))).toBe("Closed your tab.");
+      expect(f.targets.map((t) => t.targetId).sort()).toEqual(["own-2", "user-tab"]);
+      expect(text(await m.call("browser_tabs", { action: "close", index: 1 }))).toBe("no tab with that number: call browser_tabs with action list");
+      await m.call("browser_tabs", { action: "new", url: "https://c.example/" });
+      expect((await list()).map((l) => l[0])).toEqual(["0", "2", "3"]);
+      // Without a number: the current tab.
+      expect(text(await m.call("browser_tabs", { action: "close" }))).toBe("Closed your tab.");
+      expect((await list()).map((l) => l[0])).toEqual(["0", "2"]);
+    } finally {
+      m.p.kill();
+      f.server.stop(true);
+    }
+  });
+
   test("a one-at-a-time browser (--single): the run whose turn it is may use any tab, and still closes only its own", async () => {
     const f = fakeBrowser();
     const dir = join(sb.root, "chrome-single");

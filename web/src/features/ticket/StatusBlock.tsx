@@ -17,6 +17,7 @@ import { HandoffButtons, useHandoffInfo } from "../usage/HandoffButtons";
 import { taskProgress } from "./tasksText";
 import { ticketParts } from "../board/ticketLinks";
 import { TicketText } from "../../components/TicketText";
+import { sendStatus } from "./startOnce";
 import { toast } from "../../components/toast";
 import { timeAgo } from "../../lib/time";
 import { hashFor } from "../../app/hash";
@@ -253,7 +254,7 @@ export function StatusBlock({ slug, ticket, tickets, status, plan, onChanged, on
         {f.broken.map((b) => (
           <StepLine key={b.id} title={b.title} onOpen={() => onOpenTicket(b.id)}
             why={b.reason ?? (b.state === "problem" ? "Found a problem" : undefined)}
-            action={b.state === "failed" ? { label: "Try again", run: () => api.updateTicket(slug, b.id, { status: "ready" }).then(after) } : undefined} />
+            action={b.state === "failed" ? { label: "Try again", run: () => sendStatus(slug, { id: b.id, status: tickets.find((t) => t.id === b.id)?.status }, "ready").then(after) } : undefined} />
         ))}
         {saved?.broken && <div className="ws-note"><Clamped lines={4}>{linked(saved.broken)}</Clamped></div>}
       </div>,

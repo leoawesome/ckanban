@@ -32,6 +32,8 @@ import { ownLinks, restoredDraft, rewindOff } from "../ticket/rewindText";
 import { fullTime, timeAgo } from "../../lib/time";
 import { Select } from "../../components/Select";
 import { toast } from "../../components/toast";
+import { QuickReplies } from "../chat/QuickReplies";
+import { quickReplies } from "../chat/quickReplyRules";
 import { ToolRows } from "../chat/ToolRows";
 import { KeysBox } from "../connections/KeysBox";
 import { ConnectBox } from "../connections/ConnectBox";
@@ -459,9 +461,6 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
   return (
     <Modal title={unassigned ? "Chats without a teammate" : `Chats with ${name}`} onClose={onClose} className="qc-sheet" focusDialog>
       <div className="qc-sheet-body">
-        <button className="btn" onClick={() => { setUnassigned(!unassigned); setCursors([]); }}>
-          {unassigned ? "Chats with " + name : "Chats without a teammate"}
-        </button>
         <input type="search" placeholder="Find a chat" aria-label="Find a chat" value={query}
           onChange={e => { setQuery(e.target.value); setCursors([]); }} />
         {!!cursors.length && <button className="btn" onClick={() => setCursors(cursors.slice(0, -1))}>Newer chats</button>}
@@ -482,6 +481,9 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
           </button>
         ))}
         {page?.next && <button className="btn" onClick={() => setCursors([...cursors, page.next!])}>Older chats</button>}
+        <button className="link-btn qc-other-list" onClick={() => { setUnassigned(!unassigned); setCursors([]); }}>
+          {unassigned ? "Chats with " + name : "Chats without a teammate"}
+        </button>
       </div>
     </Modal>
   );
@@ -520,6 +522,9 @@ function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): 
   });
   return out;
 }
+
+/** Why a message didn't go, above the message box: the account's block, or any other refusal's words. */
+type Unsent = { text: string; info: Pick<AccountBlock, "error"> & Partial<AccountBlock> };
 
 /** A 409 that says whoever the chat is with can't answer now (AccountBlock), else null. */
 function accountBlock(e: unknown): AccountBlock | null {
@@ -592,10 +597,10 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
     }
   };
   // It rests or is signed out: the board's words, with until when.
-  const [sendBlock, setBlock] = useState<{ text: string; info: AccountBlock } | null>(null);
+  const [sendBlock, setBlock] = useState<Unsent | null>(null);
   // The same saved on the chat (a limit in the middle of a reply, a box answer's reply, a queued message): shown until
   // the next message, with what would go on.
-  const keptBlock = chat?.accountBlock && !chat.running ? { text: chat.accountBlock.unsent, info: chat.accountBlock } : null;
+  const keptBlock: Unsent | null = chat?.accountBlock && !chat.running ? { text: chat.accountBlock.unsent, info: chat.accountBlock } : null;
   const block = sendBlock ?? keptBlock;
   const [page, setPage] = useState<ConversationPage | null>(null);
   // Reads can finish in either order before React commits the previous page.
@@ -819,23 +824,23 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
   };
 
   const recovery = useSendRecovery(uploadKey, draft, !!id);
-  const [redirect, setRedirect] = useState<{ given?: string; retry?: typeof recovery.failure; text: string } | null>(null);
+  const [redirect, setRedirect] = useState<{ given?: string; retry?: typeof recovery.failure; text: string; tapped?: string } | null>(null);
   const sendingNow = useRef(false);
-  /** Sends the draft, or `given` (Retry) without touching the draft. */
-  const send = async (given?: string, retry?: typeof recovery.failure, confirmed = false) => {
+  /** Sends the draft, or `given` (Retry, a tapped reply) without touching the draft. `tapped`: the face whose answer the reply stands under. */
+  const send = async (given?: string, retry?: typeof recovery.failure, confirmed = false, tapped?: string) => {
     if (!available || chat?.goneTeammate) return;
     const text = (given ?? draft).trim();
-    if (!text || uploadTokens(text).length || sending || images.uploading || images.interrupted) return;
+    if (!text || uploadTokens(text).length || sending || (tapped === undefined && (images.uploading || images.interrupted))) return;
     if (sendingNow.current || stopping) return;
     // Failed replies and server-held messages may predate a handoff.
     // An unknown original recipient also needs an explicit choice.
-    const expected = retry?.mode.expectedFace ?? (given === undefined ? recipient : "");
+    const expected = retry?.mode.expectedFace ?? (given === undefined ? recipient : tapped ?? "");
     if (id && expected !== ai && !confirmed) {
-      setRedirect({ given, retry, text });
+      setRedirect({ given, retry, text, tapped });
       return;
     }
     const origin = { ...(retry?.mode ?? { restartEligible: given === undefined }), ...(id && { expectedFace: ai }) };
-    const attempt = given === undefined || retry ? recovery.start(text, origin, retry) : undefined;
+    const attempt = given === undefined || tapped !== undefined || retry ? recovery.start(text, origin, retry) : undefined;
     if (retry && !attempt) return;
     sendingNow.current = true;
     if (!id) onCreating();
@@ -874,15 +879,14 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
         onMissing(chat);
       }
       const b = accountBlock(e);
-      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, () => setSaved(storedDraft))) return;
-      // Try again on a kept block: it is still there, with the same words.
-      if (b && given !== undefined && keptBlock) toast(b.error, { tone: "error" });
-      else if (b) setBlock({ text, info: b });
-      else toast(e.message, { tone: "error" });
+      // A tapped reply isn't in the box: its button comes back under the answer.
+      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, given === undefined ? () => setSaved(storedDraft) : undefined)) return;
+      setBlock({ text, info: b ?? { error: e.message } });
     } finally {
       sendingNow.current = false;
       setSending(false);
-      if (document.activeElement === document.body) composer.current?.focus();
+      // Not after a tapped reply on a phone: it would open the keyboard.
+      if (document.activeElement === document.body && !(phone && tapped !== undefined)) composer.current?.focus();
     }
   };
 
@@ -944,8 +948,17 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
 
   // Message blocks are drawn again only when what they show changes (MemoBlock): the callbacks they hand out read the
   // latest ones through this ref.
-  const latest = useRef({ forkFrom, rewound, id });
-  latest.current = { forkFrom, rewound, id };
+  /** Hold on a suggested reply: its words in the box, meant for the teammate whose answer it stands under. */
+  const editReply = (typed: string, face: string) => {
+    setSaved(id ? { typed, face } : typed);
+    requestAnimationFrame(() => {
+      const box = composer.current;
+      box?.focus();
+      box?.setSelectionRange(typed.length, typed.length);
+    });
+  };
+  const latest = useRef({ forkFrom, rewound, id, send, editReply });
+  latest.current = { forkFrom, rewound, id, send, editReply };
   const loadTool = useCallback((toolUseId: string) => api.chatTool(slug, latest.current.id!, toolUseId), [slug]);
   const toastError = useCallback((m: string) => void toast(m, { tone: "error" }), []);
   // Rewind's "N later messages" for every message in one pass.
@@ -1016,6 +1029,12 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           });
           const liveActivity = stopping ? "Stopping…" : activity;
           const newest = blocks.findLastIndex(isReply);
+          const answer = blocks[newest]?.kind === "entry" ? blocks[newest].e : undefined;
+          // Suggested replies under the newest answer, as in a ticket's chat.
+          const replies = answer && !closed && !tailFailed ? quickReplies({
+            replies: answer.replies, later: blocks.slice(newest + 1).map(who), old: false,
+            busy: running || stopping || sending || streaming || pending.length > 0 || !!chat?.waiting || !!recovery.failure,
+          }) : [];
           // A running reply on a new session cannot acknowledge a previous session's message.
           const faceOf = (b: Block) => (b.kind === "entry" ? b.e : b.items[0]).chatFace;
           const lastUser = blocks.findLastIndex((b) => who(b) === "user");
@@ -1128,9 +1147,17 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
             const deps = b.kind !== "entry" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
               : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === lastUser, seenBy]
               : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [showBox(b.e), chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
-            return <MemoBlock key={b.kind !== "entry" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => (
+            const row = <MemoBlock deps={deps} render={() => (
               <ChatTeammate.Provider value={speaker}>{drawBlock(b, i, l)}</ChatTeammate.Provider>
             )} />;
+            const face = faceOf(b) ?? "";
+            // Always the same wrapper: a row drawn anew when its buttons come or go would lose what is typed in its box.
+            return <Fragment key={b.kind !== "entry" ? b.items[0].uuid : b.e.uuid}>
+              {row}
+              {i === newest && replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
+                <QuickReplies replies={replies} onTap={(t) => void latest.current.send(t, undefined, false, face)} onEdit={(t) => latest.current.editReply(t, face)} />
+              </Turn>}
+            </Fragment>;
           });
           const summary = rows.splice(deferredAt);
           return (
@@ -1214,8 +1241,9 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           {block.info.code === "owner-missing"
             ? <span tabIndex={0}>This message wasn’t sent. Send it to {name}?<br /><strong>{block.text}</strong></span>
             : <span>{block.info.error}</span>}
-          {block === keptBlock && (
-            <button className="btn small" onClick={() => send(block.text, undefined, block.info.code === "owner-missing")} disabled={sending} title="Goes on where the chat stopped">{sending ? "Trying…" : "Try again"}</button>
+          {/* Refused again: the kept message can still be tried. */}
+          {keptBlock && block.text === keptBlock.text && (
+            <button className="btn small" onClick={() => send(keptBlock.text, undefined, keptBlock.info.code === "owner-missing")} disabled={sending} title="Goes on where the chat stopped">{sending ? "Trying…" : "Try again"}</button>
           )}
           {block === sendBlock && <button className="icon-btn" onClick={() => setBlock(null)} aria-label="Dismiss"><CloseIcon size={14} /></button>}
         </div>
@@ -1224,7 +1252,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
         <ConfirmDialog title="Send this message?" confirmLabel={`Send to ${name}`} cancelPrimary
           onCancel={() => setRedirect(null)} onConfirm={() => {
             setRedirect(null);
-            if ((redirect.given ?? draft).trim() === redirect.text) send(redirect.given, redirect.retry, true);
+            if ((redirect.given ?? draft).trim() === redirect.text) send(redirect.given, redirect.retry, true, redirect.tapped);
           }}>
           This chat may have changed teammates. Check the message before sending it to {name}.
           <p>{redirect.text.slice(0, 180)}{redirect.text.length > 180 && "…"}</p>

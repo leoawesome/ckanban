@@ -1,7 +1,7 @@
 // What counts as an answer from the board, and what a tap on a board that is older than the page says.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { boardDown } from "../boardDown";
-import { req } from "./request";
+import { req, setServerConfirm } from "./request";
 
 const original = globalThis.fetch;
 afterAll(() => { globalThis.fetch = original; boardDown.answered(); });
@@ -44,6 +44,26 @@ test("a request the page gave up on doesn't say the board is gone", async () => 
   answer = () => { stop.abort(); return page(530)(); };
   await req("GET", "/api/x", undefined, stop.signal).catch(() => {});
   expect(boardDown.state()).toBe("up");
+});
+
+test("with a limit, a request that never answers gives up, also halfway its answer; the time of the user's own answer isn't counted", async () => {
+  const usual = globalThis.fetch;
+  const cut = (init: RequestInit) => new Promise<never>((_, no) => init.signal!.addEventListener("abort", () => no(init.signal!.reason)));
+  const tried = async () => { try { await req("PATCH", "/api/x", {}, undefined, 20); } catch (e) { return (e as Error).message; } };
+  try {
+    globalThis.fetch = ((_u: string, init: RequestInit) => cut(init)) as unknown as typeof fetch;
+    expect(await tried()).toBe("The board isn't answering.");
+    expect(boardDown.state()).toBe("checking");
+    globalThis.fetch = (async (_u: string, init: RequestInit) => ({ status: 200, ok: true, json: () => cut(init) })) as unknown as typeof fetch;
+    expect(await tried()).toBe("The board isn't answering.");
+    let n = 0;
+    globalThis.fetch = (async () => n++ ? Response.json({ id: "t" }) : Response.json({ confirm: "huddle-open", error: "x" }, { status: 409 })) as unknown as typeof fetch;
+    setServerConfirm(async () => { await Bun.sleep(60); return "anyway"; });
+    expect(await req<{ id: string }>("PATCH", "/api/x", {}, undefined, 20)).toEqual({ id: "t" });
+  } finally {
+    setServerConfirm(null);
+    globalThis.fetch = usual;
+  }
 });
 
 const NEW = "The board doesn't know this yet. New buttons work after the board has restarted.";

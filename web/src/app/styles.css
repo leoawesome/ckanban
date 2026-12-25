@@ -467,7 +467,7 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   cursor: pointer; font-weight: 600; white-space: nowrap; transition: background var(--dur-fast), border-color var(--dur-fast);
 }
 .btn:hover:not(:disabled) { background: var(--surface-2); }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:disabled, .select-trigger:disabled, .change-status:disabled { opacity: 0.5; cursor: not-allowed; }
 /* SaveButton: wide enough for its spinner and "Saving…", so it doesn't jump. Busy stays at full strength. */
 .save-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); min-width: 116px; }
 .save-btn[aria-busy="true"] { cursor: progress; }
@@ -5272,6 +5272,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-title-btn:hover, .qc-nav:hover { background: var(--surface-2); }
 .qc-sheet-body input { width: 100%; min-height: var(--tap); font-size: var(--fs-lg); margin-bottom: var(--sp-3); }
 .qc-sheet-body .qc-row { flex: none; }
+.link-btn.qc-other-list { align-self: flex-start; min-height: var(--tap); margin-top: var(--sp-3); padding: 0 var(--sp-4); color: var(--muted); font-weight: 400; }
 .qc-sheet-body .qc-row-meta { flex-wrap: wrap; }
 .qc-target { overflow-wrap: anywhere; }
 .qc-phone .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
@@ -5380,6 +5381,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-float .qc-thread .undo-bar, .qc-float .qc-block { margin: 0 var(--sp-3h) var(--sp-3); }
 .banner.inline.qc-block { display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3); background: var(--warn-soft); color: var(--text); }
 .qc-block > span:first-child { flex: 1; min-width: 0; }
+.qc-phone .qc-block .icon-btn { min-width: var(--tap); min-height: var(--tap); }
 .qc-phone .qc-block { margin: 0 var(--sp-3) var(--sp-3); font-size: var(--fs-md); }
 .qc-phone .qc-block .btn { min-height: var(--tap); }
 

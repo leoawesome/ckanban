@@ -194,7 +194,7 @@ describe("messages to send", () => {
     try {
       expect((await tools.call("always_ok", {})).text).toContain(list[0].id);
       // A run may take one away while it works; this one is over, so here the user does.
-      expect((await tools.call("always_ok", { remove: list[0].id })).text).toContain("working right now");
+      expect((await tools.call("always_ok", { remove: list[0].id })).text).toContain("working now");
       expect((await phone(d, "DELETE", `/api/always-ok/${list[0].id}`)).status).toBe(200);
       const asked = await tools.call("offer_message", reply("Closed."));
       expect(asked.text).toContain("is shown to the user with Send, Edit and Not now");

@@ -553,10 +553,10 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; freshChat?: boolean; oneSession?: true; sawStatus?: Status }, signal?: AbortSignal, limit?: number) =>
 {
     const asked = patch.status === "done" ? beforeDone?.(slug, id) : null;
-    const save = () => req<Ticket>("PATCH", t(slug, id), patch, signal);
+    const save = () => req<Ticket>("PATCH", t(slug, id), patch, signal, limit);
     return asked ? asked.then((said) => save().then((ticket) => { said(); return ticket; })) : save();
   },
   // ---- sharing a ticket by link (features/share) ----
@@ -587,7 +587,7 @@ export const api = {
   answerReview: (slug: string, id: string, answers: { id: string; fixed: boolean; note?: string }[]) =>
     req<Ticket>("PATCH", t(slug, id), { reviewAnswers: answers }),
   /** Part of parent's family (null unlinks). */
-  setPartOf: (slug: string, id: string, parent: string | null) => req<Ticket>("PATCH", t(slug, id), { partOf: parent }),
+  setPartOf: (slug: string, id: string, parent: string | null, limit?: number) => req<Ticket>("PATCH", t(slug, id), { partOf: parent }, undefined, limit),
   /** "Show on board" for a task: it gets a card (true) or lives in its feature only again (false). */
   setShowOnBoard: (slug: string, id: string, on: boolean) => req<Ticket>("PATCH", t(slug, id), { showOnBoard: on }),
   /** "Make it its own work": a task becomes its own main ticket (a sub-feature while it stays linked). */
@@ -624,8 +624,8 @@ export const api = {
   /** The proposal card's "Update ticket" (write) and Undo. */
   /** write: Update ticket. auto: Start work's write, never over a hand edit; unwrite takes it back exactly (Not now).
    *  undo / restore: Undo, Restore original. */
-  proposalCard: (slug: string, id: string, uuid: string, body: { action: "undo" | "restore" | "unwrite" } | { action: "write" | "auto"; proposal: Pick<Proposal, "title" | "description"> }) =>
-    req<Ticket>("PUT", `${t(slug, id)}/proposal-cards/${encodeURIComponent(uuid)}`, body),
+  proposalCard: (slug: string, id: string, uuid: string, body: { action: "undo" | "restore" | "unwrite" } | { action: "write" | "auto"; proposal: Pick<Proposal, "title" | "description"> }, limit?: number) =>
+    req<Ticket>("PUT", `${t(slug, id)}/proposal-cards/${encodeURIComponent(uuid)}`, body, undefined, limit),
   /** An idea a run left alone: ticket makes it a new Backlog ticket, dismissed hides it. */
   /** doing: "Check and do it here" (the page then sends the chat message); open: undo doing when that send failed. */
   answerIdea: (slug: string, id: string, ideaId: string, state: "ticket" | "dismissed" | "doing" | "open") =>

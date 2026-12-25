@@ -22,6 +22,7 @@ import { useDeskOptions } from "./useDeskOptions";
 import { carryOn, handedOver } from "./CarrySheet";
 import { toast } from "../../components/toast";
 import { canResume, deskLocked } from "./deskLock";
+import { sendStatus } from "./startOnce";
 
 const NEXT_RUN = "applies from the next run";
 const SAVED_WORKING = "Saved. It counts from the next reply.";
@@ -161,7 +162,7 @@ export function RunSheet({ profile, ticket, settings, locked: held, pausing, onP
         // Saved like Save for later (start = false on the server); starting is the ticket's own Start work.
         showTicket(profile.slug, await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected: expected() }));
         applied = true;
-        if (now) await (onStartWork ? onStartWork() : api.updateTicket(profile.slug, ticket.id, { status: "ready" }));
+        if (now) await (onStartWork ? onStartWork() : sendStatus(profile.slug, ticket, "ready"));
         else toast(handedOver(botName(who)));
       } else {
         const next = await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected: expected() });

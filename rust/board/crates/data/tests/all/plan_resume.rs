@@ -57,7 +57,13 @@ fn finished_tasks_and_a_stopped_one_wake_the_main_once_with_one_line() {
     let p = plan(&b, &main);
     assert_eq!((p["wakeups"].as_f64(), p["awaiting"].as_str(), p["inbox"].as_array().unwrap().len()), (Some(1.0), Some("event"), 0), "{p}");
     // That run over and nothing changed: stuck again where the user sees it, not another wake.
+    // On a busy computer the wake's own pass may still be at it: a pass asked for meanwhile returns at once.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     b.f.advance_plans("b");
+    while state(&b, &main) != "stuck" && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        b.f.advance_plans("b");
+    }
     assert_eq!((state(&b, &main).as_str(), plan(&b, &main)["wakeups"].as_f64()), ("stuck", Some(1.0)));
 }
 

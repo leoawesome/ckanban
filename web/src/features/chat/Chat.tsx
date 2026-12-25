@@ -118,6 +118,7 @@ import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend, whose 
 import { clearAsked, SideChatContext, useQuotesIn } from "./sideChat";
 import { addQuote } from "./askQuote";
 import { QuickReplies } from "./QuickReplies";
+import { sendStatus, useUnderway } from "../ticket/startOnce";
 import { quickReplies } from "./quickReplyRules";
 import { offerDiscarded, type MessageBox } from "./discardUndo";
 import { useQueuedEdits } from "./useQueuedEdits";
@@ -522,6 +523,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Problem and question results from before the user's last own message were already seen: they start closed.
   // Runs that edited a folder without version history in place: their card with Undo, placed at each run's end.
   const runUndo = useRunUndo(slug, ticket.id, ticket.runEndedAt);
+  const underway = useUnderway(slug, ticket.id);
   // A message saved without its time counts as just before what came after it.
   const lastMineAt = useMemo(() => {
     const i = entries.findLastIndex((e) => e.role === "user" && e.kind === "text" && !e.peer);
@@ -1104,7 +1106,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   earlier={e.uuid !== newestProposal} folded={foldedPlan(e.uuid, e.proposal)}
                   onUpdate={() => applyProposal(e.proposal!, { uuid: e.uuid })}
                   onStart={canStart && e.uuid === newestProposal ? () => applyProposal(e.proposal!, { uuid: e.uuid, start: true }) : undefined}
-                  onUndo={canUndo ? () => undoProposal(e.uuid) : undefined} onRestore={restoreOf(e.uuid)}
+                  starting={underway === "start"} onUndo={canUndo ? () => undoProposal(e.uuid) : undefined} onRestore={restoreOf(e.uuid)}
                   keyHint={e === pendingProposal} followUp={followUpOf(e.proposal)} family={familyNote(e.proposal)} />
               )}
               {e.branch && (
@@ -1673,16 +1675,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               <>
                 <p><b>Waiting to start.</b> {TASK_START_HINT[taskStart(ticket) ?? "waits"]}</p>
                 {ticket.waitsForStart && (
-                  <button className="btn" onClick={() => api.updateTicket(slug, ticket.id, { status: "ready" }).catch((e) => { if (!(e instanceof NotStarted)) onError(e.message); })}>
-                    Start this task
+                  <button className="btn" disabled={!!underway} onClick={() => sendStatus(slug, ticket, "ready").catch((e) => { if (!(e instanceof NotStarted)) onError(e.message); })}>
+                    {underway === "start" ? "Starting…" : "Start this task"}
                   </button>
                 )}
               </>
             ) : ticket.status === "backlog" ? (
               <>
                 <p><b>Parked.</b> Move it to Planning when you want {claude} to help shape it: it will ask a few questions, then propose a clear title and description.</p>
-                <button className="btn" onClick={() => api.updateTicket(slug, ticket.id, { status: "planning" }).catch((e) => onError(e.message))}>
-                  Move to Planning
+                <button className="btn" disabled={!!underway} onClick={() => sendStatus(slug, ticket, "planning").catch((e) => onError(e.message))}>
+                  {underway === "plan" ? "Moving…" : "Move to Planning"}
                 </button>
               </>
             ) : ticket.status === "planning" ? (

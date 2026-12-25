@@ -26,28 +26,42 @@ export async function underway<T>(change: Promise<T>): Promise<T> {
   }
 }
 
-export function req<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const answer = ask<T>(method, url, body, signal);
+/** A start (Start work, Move to Planning) without an answer gives up after this long, so its button comes back. */
+export const START_LIMIT_MS = 30_000;
+
+/** `limit` (instead of a `signal`): gives up after this many ms without an answer. Each request has its own, so a question to the user in between isn't counted. */
+export function req<T>(method: string, url: string, body?: unknown, signal?: AbortSignal, limit?: number): Promise<T> {
+  const answer = ask<T>(method, url, body, signal, limit);
   return method === "GET" ? answer : underway(answer);
 }
 
-async function ask<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function ask<T>(method: string, url: string, body?: unknown, signal?: AbortSignal, limit?: number): Promise<T> {
   const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
+  const late = limit === undefined ? undefined : new AbortController();
+  const timer = late && setTimeout(() => late.abort(), limit);
+  const giveUp = () => {
+    boardDown.suspect();
+    return new Error(NO_ANSWER);
+  };
   let r: Response;
   try {
     r = await fetch(url, {
-      method, signal,
+      method, signal: late?.signal ?? signal,
       // x-ckanban-source: the daemon records where huddle posts come from.
       headers: hasBody ? { "content-type": "application/json", "x-ckanban-source": "ui" } : undefined,
       body: hasBody ? JSON.stringify(body ?? {}) : undefined,
     });
   } catch (e) {
     // No answer at all: the board may be down (restarting). The page checks and shows its strip if it stays down.
+    clearTimeout(timer);
+    if (late?.signal.aborted) throw giveUp();
     if (signal?.aborted || !isNoAnswer(e)) throw e;
     boardDown.suspect();
     throw new Error(NO_ANSWER);
   }
   const read: { data: unknown } | null = r.status === 204 ? { data: undefined } : await r.json().then((data) => ({ data }), () => null);
+  clearTimeout(timer);
+  if (!read && late?.signal.aborted) throw giveUp();
   if (!fromBoard(r.status, !!read)) {
     // Stopped by the page while the answer came in: that says nothing about the board.
     if (!signal?.aborted) boardDown.suspect();
@@ -58,7 +72,7 @@ async function ask<T>(method: string, url: string, body?: unknown, signal?: Abor
   const data = read ? read.data : {};
   // The daemon asks first (409 + confirm): resend with the user's yes, or stop with nothing started.
   if (r.status === 409 && askConfirm && body && typeof body === "object") {
-    const asked = await askAndResend(data, body, askConfirm, (again) => req<T>(method, url, again, signal));
+    const asked = await askAndResend(data, body, askConfirm, (again) => req<T>(method, url, again, signal, limit));
     if (asked) return asked.value;
   }
   if (!r.ok) {

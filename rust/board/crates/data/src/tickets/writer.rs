@@ -754,7 +754,14 @@ impl Tickets {
         if !self.starting.lock().insert(key.clone()) {
             return Err((409, "Start work is already being processed.".into()));
         }
-        let result = self.apply_update(slug, id, patch, by_user, request, started_by);
+        // The same start may have gone through since the request was looked at.
+        let moved_on = patch.get(super::start::SAW).is_some() && self.get(slug, id).is_some_and(|t| super::start::repeated(patch.get(super::start::SAW), patch.get("status"), &t.status));
+        let result = if moved_on {
+            let rest: Map<String, Value> = patch.iter().filter(|(k, _)| !super::start::START_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            self.apply_update(slug, id, &rest, by_user, request, None)
+        } else {
+            self.apply_update(slug, id, patch, by_user, request, started_by)
+        };
         self.starting.lock().remove(&key);
         result
     }
@@ -773,9 +780,11 @@ impl Tickets {
                 return Err(bad("The start request changed. Check the plan and ask to start again."));
             }
         }
-        if let (Some(Value::String(_)), Some(Value::String(expected))) = (patch.get("body"), patch.get("expectedBody")) {
+        if let (Some(Value::String(body)), Some(Value::String(expected))) = (patch.get("body"), patch.get("expectedBody")) {
             // The file keeps the text with saved keys left out: an editor that still holds the pasted key matches too.
-            if *expected != current.body && self.mask_ticket_text(slug, expected) != current.body {
+            // The new text there already is the same save sent again (its answer got lost): nothing to refuse.
+            let there = |text: &str| *text == current.body || self.mask_ticket_text(slug, text) == current.body;
+            if !there(expected) && !there(body) {
                 return Err((409, "description changed since you started editing (your teammate may have updated it); reload and retry".into()));
             }
         }
@@ -1527,10 +1536,32 @@ mod tests {
         p.insert("body".into(), "x".into());
         p.insert("expectedBody".into(), "not it".into());
         assert_eq!(t.update("b", &a.id, &p, true).unwrap_err().0, 409);
+        // The same save again (its answer got lost) is saved already, also with a saved key the file leaves out.
+        t.set_ticket_mask(Arc::new(|_: &str, s: &str| s.replace("sk-secret-1", "***")));
+        for text in ["A new plan", "Uses sk-secret-1"] {
+            let was = t.get("b", &a.id).unwrap().body.clone();
+            let p = Map::from_iter([("body".to_string(), Value::from(text)), ("expectedBody".to_string(), was.into())]);
+            for _ in 0..2 {
+                assert_eq!(t.update("b", &a.id, &p, true).map(|_| ()), Ok(()), "{text}");
+            }
+        }
+        assert_eq!(t.get("b", &a.id).unwrap().body, "Uses ***");
 
         t.delete("b", &b.id).unwrap();
         assert!(!t.ticket_dir("b", &b.id).exists());
         assert!(t.list("b").get(&b.id).is_none());
+    }
+
+    /// Two of the same start at once: the second looks at the ticket again once it may start.
+    #[test]
+    fn a_start_that_waited_for_the_same_one_changes_nothing() {
+        let (_d, t) = board();
+        let a = t.create("b", input("A", "backlog")).unwrap();
+        t.patch("b", &a.id, Map::from_iter([("status".to_string(), "review".into())])).unwrap();
+        let start = |saw: &str| Map::from_iter([("status".to_string(), Value::from("ready")), ("sawStatus".to_string(), saw.into()), ("title".to_string(), "Renamed".into())]);
+        let after = t.update("b", &a.id, &start("backlog"), true).unwrap();
+        assert_eq!((after.status.as_str(), after.title.as_str(), after.get("sawStatus")), ("review", "Renamed", None));
+        assert_eq!(t.update("b", &a.id, &start("review"), true).unwrap().status, "ready");
     }
 
     #[test]

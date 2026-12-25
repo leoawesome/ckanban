@@ -15,6 +15,7 @@ import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
 import { boardColumnOf, columnHint, leavesTracking, menuPick, placeLabel, restsAtLimit, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
+import { isUnderway, sendStatus, useUnderway, type Underway } from "./startOnce";
 import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
@@ -529,14 +530,16 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // The drawer may be gone when the save fails, so the error goes to the board's toast.
   // A main ticket with tool tickets: Backlog and Done hold its family, after one confirm.
   const [confirmPark, setConfirmPark] = useState<"backlog" | "done" | null>(null);
-  const setStatus = (status: Status, confirmed = false) => {
+  const underway = useUnderway(slug, ticket.id);
+  const setStatus = (status: Status, confirmed = false, kind?: Underway) => {
+    if (isUnderway(slug, ticket.id)) return;
     if (!confirmed && parkNeedsConfirm(ticket, status)) return setConfirmPark(status as "backlog" | "done");
     // A tracked or snoozed ticket: Need me brings it back, another column takes it out of the Tracking row with the move.
     if (status === "review" && (ticket.tracking?.on || ticket.snoozed)) return onTrack(false);
     const leaves = leavesTracking(ticket, status);
     const finishes = status === "done" && ticket.status !== "done";
     if (leaves || finishes) onMove(status);
-    else return act(() => api.updateTicket(slug, ticket.id, { status }));
+    else return act(() => sendStatus(slug, ticket, status, kind));
     if (status !== "done") return;
     const next = nav?.afterDone ? nav.afterDone(ticket.id) : nav?.next;
     if (next) step(next, true);
@@ -554,7 +557,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // Start work starts at once from Backlog and Planning, like the card's (Stop undoes it); a huddle on the ticket still
   // brings up the start box (the server's 409). When the newest proposal card only moves the ticket, Start work here starts through it (cardStartRef), so the card's
   // oneSession and fresh-chat choice are kept, as with the card's own Start work.
-  const startWork = () => (startTarget === "planning" ? setStatus("planning")
+  const startWork = () => (startTarget === "planning" ? setStatus("planning", false, "start")
     : cardStartRef.current ? void cardStartRef.current() : setStatus("ready"));
   // Its buttons stand where the Mark done of the ticket before stood.
   const clickStart = () => clickAfterDone(startWork);
@@ -804,14 +807,14 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
       {familyBusy && <button className="btn danger outline" disabled={stopping} onClick={() => setConfirmStop(true)} title={`Stop this ticket and its running tasks (${MOD}.)`}>{stopping ? "Stopping…" : "Stop"}<KeyHint keys="⌘." /></button>}
       {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
       {offersStart && (
-        <button className={`btn ${goal ? "" : "primary"}`}
+        <button className={`btn ${goal ? "" : "primary"}`} disabled={!!underway}
           onClick={clickStart} title={`${isTask ? `${claude} works on it now, like its main ticket's other tasks` : startTarget === "planning" ? `${claude} interviews you first` : `${claude} works on its own`} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
-          {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
+          {underway === "start" ? "Starting…" : isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
         </button>
       )}
       {!working && !isTask && ticket.status === "backlog" && (
-        <button className="btn" onClick={() => setStatus("planning")} title={`Move to Planning: ${claude} interviews you (R)`}>
-          Refine with {aiName}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
+        <button className="btn" disabled={!!underway} onClick={() => setStatus("planning")} title={`Move to Planning: ${claude} interviews you (R)`}>
+          {underway === "plan" ? "Moving…" : `Refine with ${aiName}`}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
         </button>
       )}
       {asksDone && (
@@ -837,7 +840,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
           <div className="details-tags-top">{tagEditor}</div>
           {modelLink}
           {modelUsed}
-          {detailsShown && <StatusPill details ticket={ticket} paused={resume} onPick={setStatus} />}
+          {detailsShown && <StatusPill disabled={!!underway} details ticket={ticket} paused={resume} onPick={setStatus} />}
         </div>}
         {ticket.runPlan && <Steps ticket={ticket} plan={ticket.runPlan}
           live={ticket.desk?.state !== "done" && (planLive(ticket, ticket.runPlan, !!ticket.running) || !!ticket.desk?.step)} />}
@@ -1040,7 +1043,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
       <div className={`turn-bar tone-${turn.tone}`} role="status">
         <span className="turn-bar-text"><b>{att ? "Your turn:" : "Next:"}</b> {turn.text}</span>
         {retry ? <button type="button" className="btn small turn-bar-btn" disabled={retry.off} onClick={retry.run}>Try again</button>
-          : <button type="button" className="btn small turn-bar-btn" onClick={openForm ?? stepRun}>{turn.label}</button>}
+          : <button type="button" className="btn small turn-bar-btn" disabled={turn.kind === "start" && !!underway} onClick={openForm ?? stepRun}>{turn.kind === "start" && underway === "start" ? "Starting…" : turn.label}</button>}
       </div>
     ),
   } : null;
@@ -1123,7 +1126,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
                   {/* The pill says it too, but isn't here while the details show. */}
                   {rests && detailsShown && !editing && !resume && <span>· {rests}</span>}
-                  {(!detailsShown || editing) && <StatusPill ticket={ticket} paused={resume} onPick={setStatus} />}
+                  {(!detailsShown || editing) && <StatusPill disabled={!!underway} ticket={ticket} paused={resume} onPick={setStatus} />}
                   {finish ? finishBadge(finish) : stateText}
                   {!ps.count && !resume && !finish && !rests && !headerRequest && !restsHere && !featureBusy(ticket) && !endedWell && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {timed && <TimeWords bar={timed} />}
@@ -1173,7 +1176,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                 {desk}
               </>}
               details={<div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div>}
-              columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
+              moveOff={!!underway} columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
               onRename={rename} />
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />

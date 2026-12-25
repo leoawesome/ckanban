@@ -43,6 +43,38 @@ async function create(title: string, body: string, status = "ready"): Promise<an
   return r.data;
 }
 
+describe("a start sent again", () => {
+  test("from a page that still showed Backlog it changes nothing, while the work runs and after it; sent back on purpose it runs again", async () => {
+    const gate = s.gate("again");
+    const t = await create("Again", `x ${s.set("again", [{ waitFile: gate.file }, { summary: "Second round." }])}`, "backlog");
+    const start = { status: "ready", sawStatus: "backlog" };
+    expect((await d.api("PATCH", `${T}/${t.id}`, start)).status).toBe(200);
+    await until(() => s.runs("again").length === 1, 30_000, "the fake to start");
+    const mid = await d.api("PATCH", `${T}/${t.id}`, start);
+    expect([mid.status, mid.data.status]).toEqual([200, "in_progress"]);
+    gate.release();
+    await settled(d, SLUG, t.id, (x) => x.status === "review" && x.outcome === "done");
+    const late = await d.api("PATCH", `${T}/${t.id}`, start);
+    expect([late.status, late.data.status]).toEqual([200, "review"]);
+    expect(s.runs("again").length).toBe(1);
+    expect((await view(d, SLUG, t.id)).runCount).toBe(1);
+
+    expect((await d.api("PATCH", `${T}/${t.id}`, { status: "ready", sawStatus: "review" })).status).toBe(200);
+    await until(() => s.runs("again").length === 2, 30_000, "the second run");
+    await settled(d, SLUG, t.id, (x) => x.status === "review" && x.runCount === 2);
+    expect("sawStatus" in meta(t.id)).toBe(false);
+  }, 60_000);
+
+  test("the same description saved twice is saved; another text on a stale one is refused", async () => {
+    const t = await create("Twice", "one", "backlog");
+    const save = { body: "two", expectedBody: "one" };
+    expect((await d.api("PATCH", `${T}/${t.id}`, save)).status).toBe(200);
+    expect((await d.api("PATCH", `${T}/${t.id}`, save)).status).toBe(200);
+    expect((await d.api("PATCH", `${T}/${t.id}`, { body: "three", expectedBody: "one" })).status).toBe(409);
+    expect((await view(d, SLUG, t.id)).body).toBe("two");
+  });
+});
+
 describe("queued messages", () => {
   test("a message sent while the run works is queued; after a Stop it is unsent and can be edited, sent or discarded", async () => {
     const gate = s.gate("queue");

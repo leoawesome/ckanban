@@ -248,12 +248,36 @@ fn join_norm(base: &str, parts: &[&str]) -> PathBuf {
 struct State {
     cdp: Option<Arc<Cdp>>,
     own: HashSet<String>,
+    numbers: Numbers,
     /// (targetId, sessionId) of the tab this run works in.
     current: Option<(String, String)>,
     /// What is kept for each tab this run worked in, by targetId: gone when the run closes it.
     tabs: HashMap<String, Tab>,
     /// The drawing of the run's hidden tab, while it goes on (draw.rs).
     draw: Option<draw::Drawing>,
+}
+
+/// Each tab's number for this run: its place in this list of targetIds, given when the run first sees the tab. The
+/// browser's own order changes while others work, and a closed tab's number never means another tab. It grows by one id
+/// per tab seen, for one run.
+#[derive(Default)]
+struct Numbers(Vec<String>);
+
+impl Numbers {
+    fn of(&mut self, target: &str) -> usize {
+        self.0.iter().position(|t| t == target).unwrap_or_else(|| {
+            self.0.push(target.to_string());
+            self.0.len() - 1
+        })
+    }
+}
+
+/// An open tab, as the browser lists it, with its number.
+struct Open {
+    number: usize,
+    target: String,
+    title: String,
+    url: String,
 }
 
 #[derive(Default)]
@@ -754,14 +778,21 @@ impl BrowserMcp {
         }
     }
 
-    async fn tabs(&self) -> R<Vec<(String, String, String)>> {
+    /// The open tabs, by number.
+    async fn tabs(&self) -> R<Vec<Open>> {
         let r = self.send("Target.getTargets", json!({}), None).await?;
         let list = r.get("targetInfos").and_then(Value::as_array).cloned().unwrap_or_default();
-        Ok(list
+        let mut st = self.st();
+        let mut open: Vec<Open> = list
             .iter()
             .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
-            .map(|t| (show(t.get("targetId")), t.get("title").map(to_string).unwrap_or_default(), show(t.get("url"))))
-            .collect())
+            .map(|t| {
+                let target = show(t.get("targetId"));
+                Open { number: st.numbers.of(&target), target, title: t.get("title").map(to_string).unwrap_or_default(), url: show(t.get("url")) }
+            })
+            .collect();
+        open.sort_by_key(|t| t.number);
+        Ok(open)
     }
 
     /// Where to click an element, and whether the click reaches it (click-point.js).
@@ -813,32 +844,30 @@ impl BrowserMcp {
                 }
                 let list = self.tabs().await?;
                 let current = self.st().current.as_ref().map(|c| c.0.clone());
-                let pick = || -> R<usize> {
-                    let i = match a.get("index") {
-                        None => list.iter().position(|t| Some(&t.0) == current.as_ref()).map(|i| i as f64).unwrap_or(-1.0),
-                        Some(v) => number(Some(v)),
+                let pick = || -> R<&Open> {
+                    let found = match a.get("index") {
+                        None => list.iter().find(|t| Some(&t.target) == current.as_ref()),
+                        Some(v) => {
+                            let i = number(Some(v));
+                            list.iter().find(|t| t.number as f64 == i)
+                        }
                     };
-                    if i >= 0.0 && i.fract() == 0.0 && (i as usize) < list.len() {
-                        Ok(i as usize)
-                    } else {
-                        Err("no tab with that number: call browser_tabs with action list".into())
-                    }
+                    found.ok_or_else(|| "no tab with that number: call browser_tabs with action list".into())
                 };
                 if action == "select" {
-                    let i = pick()?;
-                    let url = &list[i].2;
+                    let tab = pick()?;
+                    let url = &tab.url;
                     if !(url.starts_with("http:") || url.starts_with("https:") || url.starts_with("about:blank")) {
                         return Err("Only web page tabs can be used.".into());
                     }
-                    if let Err(e) = tab_usable(self.is_single(), self.st().own.contains(&list[i].0)) {
+                    if let Err(e) = tab_usable(self.is_single(), self.st().own.contains(&tab.target)) {
                         return Err(e.into());
                     }
-                    let s = self.attach(&list[i].0).await?;
-                    return text(format!("Working in tab {i} now.\n{}", self.where_(&s.1).await));
+                    let s = self.attach(&tab.target).await?;
+                    return text(format!("Working in tab {} now.\n{}", tab.number, self.where_(&s.1).await));
                 }
                 if action == "close" {
-                    let i = pick()?;
-                    let t = list[i].0.clone();
+                    let t = pick()?.target.clone();
                     if !self.st().own.contains(&t) {
                         return Err("That tab wasn't opened by this task: leave it open.".into());
                     }
@@ -859,12 +888,11 @@ impl BrowserMcp {
                 let single = self.is_single();
                 text(
                     list.iter()
-                        .enumerate()
-                        .map(|(i, t)| {
-                            let title = if t.1.is_empty() { "(no title)" } else { &t.1 };
-                            let yours = tab_mark(single, st.own.contains(&t.0));
-                            let here = if Some(t.0.as_str()) == cur { " (current)" } else { "" };
-                            format!("{i}: {title} - {}{yours}{here}", t.2)
+                        .map(|t| {
+                            let title = if t.title.is_empty() { "(no title)" } else { &t.title };
+                            let yours = tab_mark(single, st.own.contains(&t.target));
+                            let here = if Some(t.target.as_str()) == cur { " (current)" } else { "" };
+                            format!("{}: {title} - {}{yours}{here}", t.number, t.url)
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -1290,7 +1318,7 @@ pub fn run(argv: &[String]) -> u8 {
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         signed_in: arg(argv, "signed-in").and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null),
         claimed_at: Mutex::new(None),
-        state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), current: None, tabs: HashMap::new(), draw: None })),
+        state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), numbers: Numbers::default(), current: None, tabs: HashMap::new(), draw: None })),
         pages: args_all(argv, "pages").into_iter().filter(|p| !p.is_empty()).map(PathBuf::from).collect(),
         notes: Arc::new(Mutex::new(Vec::new())),
         connecting: tokio::sync::Mutex::new(()),

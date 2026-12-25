@@ -3,7 +3,8 @@ interface Entry { role: "user" | "assistant"; kind: string; text: string; peer?:
 
 /** What to show of a half-written reply: hide board blocks (questions/proposal JSON) and the result line. */
 export function liveView(text: string): { text: string; preparing: string | null } {
-  const cut = text.indexOf("<ckanban-");
+  // Also a tag of which only the first letters are in yet.
+  const cut = text.search(/<ckanban-|<(?:c(?:k(?:a(?:n(?:b(?:a(?:n)?)?)?)?)?)?)?$/);
   const visible = (cut >= 0 ? text.slice(0, cut) : text).replace(/^CKANBAN_RESULT.*$/gm, "").trim();
   if (cut < 0) return { text: visible, preparing: null };
   const rest = text.slice(cut);
