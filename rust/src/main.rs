@@ -29,6 +29,7 @@ mod routes;
 mod screenshot;
 mod self_update;
 mod settings;
+mod share;
 mod web;
 
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -200,6 +201,8 @@ async fn dev(parent: Option<i32>) -> u8 {
     }
     let phone_accept = phone.map(|l| tokio::spawn(phone::serve(l, web.clone(), native.clone(), board.clone())));
     cf.start(web.clone(), native.clone(), board.clone());
+    // Colleagues on a shared ticket: its port listens only while something is shared (share/gate.rs).
+    share::start(&board.shares, &board, settings::share_port_of(&root), web.clone(), native.clone());
     let accept = tokio::spawn(serve(listener, web, native, board.clone()));
     // A restart the board asked for (`POST /api/restart`, once its work is done) ends this process like a SIGTERM;
     // launchd starts it again.
@@ -234,6 +237,7 @@ async fn dev(parent: Option<i32>) -> u8 {
         p.abort();
     }
     cf.close();
+    board.shares.close_port();
     board.stop(0);
     0
 }

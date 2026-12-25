@@ -320,7 +320,7 @@ impl Reads {
         }
     }
 
-    /// `GET /api/inbox`: every board's tickets that need the user, oldest first.
+    /// `GET /api/inbox`: every board's tickets that need the user, oldest first; those a colleague waits on before all.
     pub fn inbox(&self) -> Answer {
         let mut out: Vec<(String, Value)> = Vec::new();
         for profile in self.data().list_profiles().unwrap_or_default() {
@@ -359,7 +359,8 @@ impl Reads {
                 }
             }
         }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        let later = |v: &Value| v.pointer("/attention/kind").and_then(Value::as_str) != Some("share");
+        out.sort_by(|a, b| later(&a.1).cmp(&later(&b.1)).then_with(|| a.0.cmp(&b.0)));
         (200, Value::Array(out.into_iter().map(|x| x.1).collect()))
     }
 

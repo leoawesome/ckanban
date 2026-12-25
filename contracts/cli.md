@@ -713,6 +713,10 @@ From a full grep of `process.env` and env-object reads under `src/`:
 | `CKANBAN_PORT` | listen port on 127.0.0.1; overrides `config.json` `port` (default 7777). The daemon also sets it in automation scripts' environment |
 | `CKANBAN_REMOTE_PORT` | phone access listener port (else `config.json` `remotePort`, else port + 1) |
 | `CKANBAN_CF_PORT` | Cloudflare gate port (else `config.json` `cloudflarePort`, else port + 2); see "Third listener" in `api.md` |
+| `CKANBAN_SHARE_PORT` | share port, where colleagues read a shared ticket (else `config.json` `sharePort`, else port + 3); see "Sharing a ticket" in `api.md` |
+| `CKANBAN_SHARE_PROBE` | test hook: where the board looks whether its share address answers, in place of the address itself; only `http://127.0.0.1:` addresses count |
+| `CKANBAN_SHARE_DISK_FREE` | test hook: free bytes on the disk, as a colleague's upload sees them |
+| `CKANBAN_SHARE_UNDO_MS` | test hook: how long the Undo of a colleague's message lasts, in place of 10 s |
 | `CKANBAN_CF_API` | test hook: the Cloudflare API base the setup calls, in place of `https://api.cloudflare.com/client/v4`; only `http://127.0.0.1:` addresses count |
 | `CKANBAN_CLOUDFLARED` | test hook: the cloudflared binary to use; the setup never installs one when it is set |
 | `CKANBAN_CF_CERTS_URL` | test hook: where the Cloudflare gate fetches the team's keys, in place of `https://<team>/cdn-cgi/access/certs` (the issuer check still uses the team) |

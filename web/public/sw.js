@@ -155,6 +155,8 @@ self.addEventListener("push", (e) => {
     data = { body: e.data ? e.data.text() : "" };
   }
   const send = data.send && typeof data.send === "object" ? data.send : null;
+  // A person's message on a shared ticket: its Send passes it on to the ticket's teammate.
+  const share = !send && data.share && typeof data.share === "object" ? data.share : null;
   e.waitUntil(badgeFrom(data).then(() => self.registration.showNotification(data.title || "ckanban", {
     body: data.body || "A ticket needs you",
     tag: data.tag || undefined,
@@ -164,22 +166,25 @@ self.addEventListener("push", (e) => {
     // Send only where the whole text shows above it: Android's opened alert. A Mac's cuts the text off, and an iPhone's has
     // no buttons. To change the text, tap the alert: it opens the ticket's card. Never two buttons: Chrome on Android
     // reports a press on the first as the second, so a press on an Edit beside it could send the message.
-    ...(send && send.buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: "Send" }] } : {}),
-    data: { url: data.url || "/", messageId: data.messageId || null, ...(send ? { send } : {}) },
+    ...((send || share || {}).buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: "Send" }] } : {}),
+    data: { url: data.url || "/", messageId: data.messageId || null, ...(send ? { send } : {}), ...(share ? { share } : {}) },
   })));
 });
+
+async function post(path, body) {
+  const res = await fetch(`/api/profiles/${path.map(encodeURIComponent).join("/")}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (res.ok) return { ok: true };
+  const b = await res.json().catch(() => null);
+  return { ok: false, why: (b && b.error) || "The board didn't answer. Open the ticket to see if it went out." };
+}
 
 // The user's answer to a message's card on the board. The version is the one the alert showed: a card that was changed,
 // withdrawn or sent since then sends nothing, and the board says why.
 async function answerCard(send, what) {
   try {
-    const path = [send.board, "tickets", send.ticketId, "send-cards", send.id, what].map(encodeURIComponent).join("/");
-    const res = await fetch(`/api/profiles/${path}`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(what === "send" ? { version: send.version, via: "alert" } : {}),
-    });
-    if (res.ok) return { ok: true };
-    const b = await res.json().catch(() => null);
-    return { ok: false, why: (b && b.error) || "The board didn't answer. Open the ticket to see if it went out." };
+    return await post([send.board, "tickets", send.ticketId, "send-cards", send.id, what], what === "send" ? { version: send.version, via: "alert" } : {});
   } catch {
     return { ok: false, why: "The board can't be reached. Open the ticket to see if it went out." };
   }
@@ -197,6 +202,20 @@ async function sendFromAlert(n, what) {
   return show(`Sending to ${send.to}`, "Goes out in 10 seconds.", [{ action: "undo", title: "Undo" }]);
 }
 
+// The same for a person's message on a shared ticket: only the version the alert showed is passed on.
+async function passOn(n, what) {
+  const { share } = n.data;
+  const at = [share.board, "tickets", share.ticketId, "share", "messages"];
+  const show = (title, body, actions = []) => self.registration.showNotification(title, {
+    body, tag: n.tag, icon: "/icon-192.png", badge: "/alert-icon.png", actions, silent: true, data: n.data,
+  });
+  const r = await (what === "undo" ? post([...at, share.id, "undo"], {}) : post([...at, "send"], { items: [{ id: share.id, version: share.version }], via: "alert" }))
+    .catch(() => ({ ok: false, why: "The board can't be reached. Open the ticket to see if it went out." }));
+  if (!r.ok) return show(n.title || "Shared ticket", r.why);
+  if (what === "undo") return show("Not sent", "The message waits in its ticket.");
+  return show("Sending", "Goes out in 10 seconds.", [{ action: "undo", title: "Undo" }]);
+}
+
 // Tap: the link's page (the message's page, or for an urgent alert about one ticket that ticket with "?read=<id>"),
 // on this board's own address (the link may name another one, e.g. the Mac's localhost). A stored message whose link
 // has no page falls back to the message's page.
@@ -205,6 +224,10 @@ self.addEventListener("notificationclick", (e) => {
   const data = e.notification.data || {};
   if (data.send && (e.action === "send" || e.action === "undo")) {
     e.waitUntil(sendFromAlert(e.notification, e.action));
+    return;
+  }
+  if (data.share && (e.action === "send" || e.action === "undo")) {
+    e.waitUntil(passOn(e.notification, e.action));
     return;
   }
   let hash = "";

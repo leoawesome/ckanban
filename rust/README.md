@@ -23,7 +23,7 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   `ckanban-rs mcp` is registered with Claude Code and Codex; `src/guard.rs`: the user-only caller check (`userOnly`:
   no run headers, an Origin, and every process on the caller's end of the connection is a browser this server didn't
   start, nor in a live run's or job's process group or session; kept per connection, `guard::Conn`), with
-  `src/mac_procs.rs` asking macOS which process holds a socket (libproc and sysctl, no `lsof` or `ps`); `src/mask.rs`: hiding saved keys in answers; `src/js.rs`: JavaScript string rules the answers copy.
+  `src/mac_procs.rs` asking macOS which process holds a socket (libproc and sysctl, no `lsof` or `ps`); `src/mask.rs`: hiding saved keys in answers (and `ShareMask`, the stricter one for colleagues); `src/js.rs`: JavaScript string rules the answers copy.
 - `src/floating_ais.rs`: `GET`/`PUT /api/floating-ais?profile=` (routed as an own route in `board_mode.rs`): who floats as
   a chat on a board, using the permanent teammate ID and availability from the kept
   `/api/providers` probe, the Claude sign-in check and the teammates list, with the user's choice
@@ -37,6 +37,15 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
 - `src/cf_gate.rs`: the Cloudflare gate port (CKANBAN_CF_PORT, else the board's port + 2), the only port `cloudflared`
   may point at; it listens only while `cloudflare.json` is ready and lets a request reach the board only with a valid
   Cloudflare Access login (`src/outside/cloudflare/`: the settings file and the RS256 token check).
+- `src/share/`: a ticket shared with colleagues by link (`contracts/api.md`, "Sharing a ticket"). `gate.rs` is the share
+  port (CKANBAN_SHARE_PORT, else the board's port + 3), open only while something is shared and a day after. It has its
+  own closed list of routes and never calls `BoardMode::handle`, so a new board route is shut there until it is added
+  (`colleague.rs`: `/api/share/...`; `reads.rs`: the board's reads; `events.rs`: the live stream; `files.rs`: which
+  files open; `view.rs`: which fields of a ticket leave the board, `TICKET_FIELDS`). Every text goes out through
+  `ShareMask` (`src/mask.rs`). `Listener::Share` is never the user in any check. `address.rs` keeps the second name on
+  the board's Cloudflare tunnel; the tunnel's list is always written whole by `CfSetup::route`, with both names.
+  `store.rs` and `messages.rs` hold `shares.json` and each ticket's `share-messages.jsonl`; `owner.rs` the user's
+  routes; `send.rs` Send, Undo and what the AI gets; `alerts.rs`, `tick.rs` the timers and every way a share ends.
 - `src/remote_agents/`: remote agents (first Grok): per-agent keys (`remote-agents.json`, only SHA-256 hashes) and
   their tool-call logs, the user-only key routes (`/api/remote-agents`) and the `/mcp` endpoint the Cloudflare gate
   port serves before its login check (MCP Streamable HTTP on `src/mcp/`'s shared dispatcher, `Ctx::for_remote`)

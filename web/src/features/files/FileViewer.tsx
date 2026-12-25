@@ -1,3 +1,4 @@
+import { useLookOnly } from "../../lib/lookOnly";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, type FileRootName, type Ticket, type TicketFile } from "../../lib/api";
@@ -81,6 +82,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
   width: number | null;
 }) {
   const beside = width !== null;
+  const look = useLookOnly();
   const [file, setFile] = useState<TicketFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -125,7 +127,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
   const text = file?.content ?? null;
   const shared = file ? outputName(ticket, path, file) : null;
   // One path for a file of Outputs however it was opened, so its comments are the same ones there.
-  const commentFile = kind !== "html" || !file ? null : shared && ticket?.outputDir ? `${ticket.outputDir}/${shared}` : `${file.dir}/${file.path}`;
+  const commentFile = kind !== "html" || !file || look ? null : shared && ticket?.outputDir ? `${ticket.outputDir}/${shared}` : `${file.dir}/${file.path}`;
   const page = useMemo(() => (kind === "html" && text !== null ? forPopup(text) : undefined), [kind, text]);
   const comments = useFileComments({ slug, chatId, file: commentFile, html: page });
 
@@ -157,7 +159,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
     <div className="output-binary muted">
       {file.tooLarge ? `This file is too big to show here (${formatSize(file.size)}).` : "This file can't be shown here."}{" "}
       <a href={download} download={name}>Download it</a>
-      {!phone && file.root === "project" && (
+      {!phone && !look && file.root === "project" && (
         <> or <button className="link-btn" onClick={() => openOnComputer(file.path)}>open it on this computer</button></>
       )}
       .
@@ -175,7 +177,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
           {back && !beside ? <><ChevronLeftIcon size={14} /> {back}</> : <CloseIcon size={14} />}
         </button>
         <span className="output-bar-name" title={path}>{name}</span>
-        {kind === "html" && text !== null && <CommentSwitch c={comments} />}
+        {kind === "html" && text !== null && !look && <CommentSwitch c={comments} />}
         {kind === "html" && text !== null && <OpenInTab name={name} html={text} />}
         {/* On a phone, and for a page beside the ticket (Comment needs the room), Copy is in Share; a file without Share
             keeps it. A PDF's text is raw data, no use pasted. */}
@@ -184,7 +186,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
             {copied ? <><CheckIcon size={12} /> Copied</> : <><CopyIcon size={12} /> Copy</>}
           </button>
         )}
-        {ticket && shared && <ShareMenu slug={slug} ticket={ticket} name={shared} variant="button" text={text} />}
+        {ticket && shared && !look && <ShareMenu slug={slug} ticket={ticket} name={shared} variant="button" text={text} />}
       </div>
       <div ref={body} className="output-body" tabIndex={kind === "html" || kind === "pdf" ? -1 : 0}>
         {error ? <div className="banner error inline" role="alert">Couldn't open this file: {error}</div>
@@ -196,7 +198,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
           : kind === "md" ? <Markdown text={text} wholeLinks />
           : <pre>{text}</pre>}
       </div>
-      {kind === "html" && <CommentBar c={comments} />}
+      {kind === "html" && !look && <CommentBar c={comments} />}
       {comments.editor}
       {file && (
         <div className="file-viewer-where muted small" title={`${file.dir}/${file.path}`}>

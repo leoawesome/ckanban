@@ -67,3 +67,9 @@ test("a stopped ticket says Stopped, not Review, and keeps Mark done", () => {
   expect(needKind({ status: "done", outcome: "stopped" }).text).not.toBe("Stopped");
   expect(needKind({ status: "review", outcome: "done", attention: review }).text).toBe("Review");
 });
+
+test("a person who waits on a shared ticket: their name, and Open", () => {
+  const t = { status: "in_progress", attention: { kind: "share", label: "Maya waits" } };
+  expect(needKind(t)).toEqual({ text: "Maya waits", tone: "ask" });
+  expect(needAction(t)).toEqual({ label: "Open", done: false });
+});

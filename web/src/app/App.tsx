@@ -105,6 +105,10 @@ import { pageCover, panelPlace, type PanelId } from "./panelState";
 import { usePanels, useWindowWidth } from "../hooks/usePanels";
 
 import { toast, Toaster } from "../components/toast";
+import { ShareBanner } from "../features/share/ShareBanner";
+import { ShareBar } from "../features/share/ShareBar";
+import { ShareWindows } from "../features/share/ShareWindows";
+import { useSharesSync } from "../features/share/store";
 import { tapFailed } from "../components/tapFailed";
 import { clearArrival, noteServerMove } from "../features/board/arrivals";
 import { AddTeammate } from "../features/joining/AddTeammate";
@@ -501,7 +505,8 @@ export function App() {
       setPhoneTab(tab => tab === "ask" ? "board" : tab);
     }
   }, [phone]);
-  const [phoneAccess, setPhoneAccess] = useState(false);
+  const [phoneAccess, setPhoneAccess] = useState<boolean | "cloudflare">(false);
+  useSharesSync();
   // "push": opened from the Get started checklist, on the Phone push setting.
   const [notifications, setNotifications] = useState<boolean | "push">(false);
   const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute, slug && openId ? { board: slug, id: openId } : null);
@@ -1096,7 +1101,10 @@ export function App() {
     if (!el) return;
     const ro = new ResizeObserver(() => setTopbarBottom(Math.round(el.getBoundingClientRect().bottom)));
     ro.observe(el);
-    return () => ro.disconnect();
+    // The sharing bar moves the whole page without a change of the top bar's own size.
+    const bar = new MutationObserver(() => setTopbarBottom(Math.round(el.getBoundingClientRect().bottom)));
+    bar.observe(document.documentElement, { attributeFilter: ["data-share-bar"] });
+    return () => { ro.disconnect(); bar.disconnect(); };
   }, []);
   // Opening a ticket (or having it open when it starts waiting) stops its "Your turn" pulse.
   useEffect(() => {
@@ -1365,6 +1373,8 @@ export function App() {
       openTicket(id, board);
     });
   };
+  /** A shared ticket of any board, from the bar, the banner or their list. */
+  const openShared = openFromDialog(() => {});
   const openFrom = (board: string, id: string) => {
     if (board === slug || leaveSetup()) openInboxTicket(board, id);
   };
@@ -1638,6 +1648,8 @@ export function App() {
       {ticketDiscard.dialog}
       {goOpen && <GoTo board={slugKnown} onClose={closeGo} />}
       <HintLegend />
+      <ShareBar phone={phone} open={open && slug ? { slug, id: open.id } : null} onOpen={openShared} />
+      {!(open && profile) && <ShareBanner onOpen={openShared} />}
       <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
@@ -1854,7 +1866,7 @@ export function App() {
       {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
         usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
       {phoneAccess && (
-        <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
+        <PhoneAccessDialog start={phoneAccess === "cloudflare" ? "cloudflare" : undefined} onClose={() => setPhoneAccess(false)}
           onOpenTicket={openFromDialog(() => setPhoneAccess(false))} />
       )}
       {devicesOpen && (
@@ -1992,7 +2004,7 @@ export function App() {
         );
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
-      {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} familyHere={familyHere(tickets, open.id, whole.current)} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
+      {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} familyHere={familyHere(tickets, open.id, whole.current)} onOpenTicket={openTicket} onOpenShared={openShared} onClose={closeTicket} moveTo={moveTo}
         backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         onWrite={writeIn === open.id ? () => setWriteIn(null) : undefined}
@@ -2056,6 +2068,7 @@ export function App() {
       {addMate && slug && (mates?.coreRevision != null
         ? <BotEditor key={slug} slug={slug} ais={null} onClose={() => setAddMate(false)} saved={() => { setAddMate(false); void reloadMates(); }} />
         : <AddTeammate slug={slug} onClose={() => setAddMate(false)} onJoined={() => void reloadMates()} />)}
+      <ShareWindows onOpen={openShared} onSetup={() => setPhoneAccess("cloudflare")} />
       <ParallelConfirm />
       <AvatarEditorHost slug={slug} />
       <Toaster />

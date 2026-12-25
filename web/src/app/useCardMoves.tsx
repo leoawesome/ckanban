@@ -8,6 +8,7 @@ import { tapFailed } from "../components/tapFailed";
 import { clearArrival } from "../features/board/arrivals";
 import { boardColumnOf, leavesTracking, placeLabel } from "../features/board/columns";
 import { noteOwnAction } from "../features/helper/sounds";
+import { maySetDone } from "../features/share/store";
 import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
@@ -35,6 +36,8 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
       setParkAsk({ id, status: status as "backlog" | "done", order });
       return;
     }
+    // Done ends sharing: asked before the card moves.
+    if (status === "done" && !(await maySetDone(board, id))) return;
     // You moved it yourself: it isn't "new" where it lands, and plays no sound (finished, or back in the Inbox by Undo).
     clearArrival(id);
     noteOwnAction(`${board}/${id}`);

@@ -336,6 +336,8 @@ pub struct RunLoop {
     pub(super) ops: std::sync::OnceLock<Arc<dyn crate::git::ops::BoardOps>>,
     /// R12's "What we did before" block for a ticket's first prompt (recall, learned rules, project lessons).
     pub(super) recall: std::sync::OnceLock<Recall>,
+    /// What the AI of a ticket shared by link is told about its colleagues, set by board mode.
+    pub(super) share_hint: std::sync::OnceLock<ShareHint>,
     /// R10: a schedule's ticket's prompt context and a quiet run's history line.
     pub(super) schedules: std::sync::OnceLock<Arc<dyn ScheduleHooks>>,
     /// P1b: a Mac-only notice (title, body, the link a click opens), set by board mode once the helper's channels
@@ -363,6 +365,9 @@ pub type MacOnly = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 /// R12's recall: the block a run's first prompt gets for a ticket of a board ("" for none). The flag is false for a run
 /// nobody talks to (an unattended tool ticket), which gets less of it; the last is the AI it runs on. Blocking.
 pub type Recall = Arc<dyn Fn(&str, &Map<String, Value>, bool, &str) -> String + Send + Sync>;
+
+/// The line for a run on a ticket (board, id) that colleagues read along on; None when it isn't shared.
+pub type ShareHint = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
 /// What runs need from the scheduler (R10). Blocking.
 pub trait ScheduleHooks: Send + Sync {
@@ -457,6 +462,7 @@ impl RunLoop {
             digests: crate::runs::activity_digest::ActivityDigests::new(),
             ops: std::sync::OnceLock::new(),
             recall: std::sync::OnceLock::new(),
+            share_hint: std::sync::OnceLock::new(),
             schedules: std::sync::OnceLock::new(),
             mac_only: std::sync::OnceLock::new(),
             user_typed: std::sync::OnceLock::new(),
@@ -545,6 +551,10 @@ impl RunLoop {
     /// R12's recall, set by board mode once the extras exist.
     pub fn set_recall(&self, f: Recall) {
         let _ = self.recall.set(f);
+    }
+
+    pub fn set_share_hint(&self, f: ShareHint) {
+        let _ = self.share_hint.set(f);
     }
 
     /// R10's scheduler, set by board mode once it exists.
@@ -691,6 +701,11 @@ impl RunLoop {
     fn queued_msg(&self, text: &str, opts: &ChatOptions) -> Map<String, Value> {
         let mid = opts.msg_id.clone().unwrap_or_else(uuid);
         let mut m = obj(json!({ "id": mid, "text": text, "at": now_iso(), "state": "queued" }));
+        // A colleague's messages the user passed on: the page draws those instead of this one.
+        let share = crate::sessions::markers::share_ids(text);
+        if !share.is_empty() {
+            m.insert("share".into(), json!({ "ids": share }));
+        }
         m.extend(opts.flags());
         m
     }

@@ -1,3 +1,4 @@
+import { useLookOnly } from "../../lib/lookOnly";
 import { useDeskName } from "../ticket/DeskName";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiffFile, type DiffLine, type SentComment, type Ticket, type TicketDiff } from "../../lib/api";
@@ -27,9 +28,12 @@ export function useTicketDiff(slug: string, ticket: Ticket) {
   const [loading, setLoading] = useState(false);
   const [ignoreWs, setIgnoreWs] = useState(false);
   const [tick, setTick] = useState(0);
+  const [none, setNone] = useState(false);
   const seq = useRef(0);
   const running = !!ticket.running;
-  const has = hasChanges(ticket);
+  // The shared page isn't told where the ticket's folder is: its answer says whether there are changes.
+  const look = useLookOnly();
+  const has = look || hasChanges(ticket);
   useEffect(() => {
     if (!has) {
       setDiff(null);
@@ -38,12 +42,18 @@ export function useTicketDiff(slug: string, ticket: Ticket) {
     const n = ++seq.current;
     setLoading(true);
     api.diff(slug, ticket.id, ignoreWs)
-      .then((d) => { if (n === seq.current) { setDiff(d); setError(null); } })
-      .catch((e) => { if (n === seq.current) setError(e.message); })
+      .then((d) => { if (n === seq.current) { setDiff(d); setError(null); setNone(false); } })
+      .catch((e) => {
+        if (n !== seq.current) return;
+        // It always asks there; a board with nothing to compare refuses (400, 404), which is no fault to a reader.
+        if (look && (e.status === 400 || e.status === 404)) { setDiff(null); setError(null); setNone(true); }
+        else setError(e.message);
+      })
       .finally(() => { if (n === seq.current) setLoading(false); });
   }, [slug, ticket.id, has, ignoreWs, running, ticket.status, tick]);
   const reload = useLoadAgain(error, () => setTick((t) => t + 1));
-  return { diff, error, loading, ignoreWs, setIgnoreWs, reload };
+  /** none: the board can't compare this ticket's folder with anything. */
+  return { diff, error, loading, ignoreWs, setIgnoreWs, reload, none };
 }
 
 export type DiffState = ReturnType<typeof useTicketDiff>;
@@ -69,8 +79,9 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   onError: (msg: string) => void;
 }) {
   const { who, Who } = useDeskName();
+  const look = useLookOnly();
   const { diff, error, loading, ignoreWs, setIgnoreWs, reload } = state;
-  const [comments, setComments] = usePersistentState<ReviewComment[]>(reviewKey(slug, ticket.id), () => [], (v) => !v.length, isReviewComments);
+  const [comments, setComments] = usePersistentState<ReviewComment[]>(look ? null : reviewKey(slug, ticket.id), () => [], (v) => !v.length, isReviewComments);
   const [picked, setPicked] = useState<string | null>(null);
   const onPhone = usePhone();
   const phone = onPhone || compact;
@@ -86,14 +97,14 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   const tree = useMemo(() => buildTree(files), [files]);
   const ordered = useMemo(() => (asTree ? treeOrder(tree) : files.slice().sort((a, b) => a.path.localeCompare(b.path))), [tree, files, asTree]);
   const file = files.find((f) => f.path === picked) ?? ordered[0] ?? null;
-  const sent: ReviewComment[] = ticket.review ?? [];
+  const sent: ReviewComment[] = look ? [] : ticket.review ?? [];
   const running = !!ticket.running;
   const openSent = sent.filter((c) => isOpen(c, running));
   const fixedCount = sent.filter((c) => c.state === "fixed").length;
   const waitingCount = sent.filter((c) => shownState(c, running) === "waiting").length;
   // Comments that still need something: drafts, and sent ones not marked fixed.
   const countFor = (path: string) => comments.filter((c) => c.path === path).length + sent.filter((c) => c.path === path && c.state !== "fixed").length;
-  const inFolder = !ticket.worktree;
+  const inFolder = !look && !ticket.worktree;
   const diffOn = phone && reading && !!file;
   useLayer(() => setReading(false), { active: diffOn, skipInInputs: true });
   // On a phone the Back gesture closes the file, not the ticket. Only a real phone: in the side column, browser Back stays as it was.
@@ -196,7 +207,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
     ...d.files.map((f) => fileRow(f, baseName(f.path), depth)),
   ];
 
-  if (!hasChanges(ticket)) {
+  if (!look && !hasChanges(ticket)) {
     return <div className="panel-scroll muted small changes-none">No version history for this folder, so changes can't be shown. {Who}'s summary lists the files it changed.</div>;
   }
   if (!diff) {
@@ -325,9 +336,10 @@ export function FileDiff({ file, narrow = false, comments, setComments, sent, ru
   onRemoveSent: (id: string) => void;
 }) {
   const { who, Who } = useDeskName();
+  const look = useLookOnly();
   const [editing, setEditing] = useState<Editing | null>(null);
   // Touch screens: the whole line is the tap target (a 40px "+" would widen the diff); the "+" stays for mouse and keys.
-  const coarse = useMedia("(pointer: coarse)");
+  const coarse = useMedia("(pointer: coarse)") && !look;
   const lines = new Set(file.hunks.flatMap((h) => h.lines.map((l) => l.new)));
   const orphans = comments.filter((c) => !lines.has(c.line));
   const anchors = useMemo(() => {
@@ -406,7 +418,7 @@ export function FileDiff({ file, narrow = false, comments, setComments, sent, ru
           <td className="ln">{l.old ?? ""}</td>
           <td className="ln ln-new">
             {l.new ?? ""}
-            {l.new !== null && (
+            {l.new !== null && !look && (
               <button className="add-cmt" data-line={l.new} aria-label={`Comment on line ${l.new}`} title="Add a comment (C or Enter) · ↑↓ other lines"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -438,7 +450,9 @@ export function FileDiff({ file, narrow = false, comments, setComments, sent, ru
           {orphans.map(shown)}
         </div>
       )}
-      {file.binary || file.tooLarge ? (
+      {file.holdsKeys ? (
+        <div className="diff-note muted small">These lines are hidden: a file like this holds keys and passwords.</div>
+      ) : file.binary || file.tooLarge ? (
         <div className="diff-note muted small">{file.binary ? "Binary file, not shown." : `Too large to show (${file.additions + file.deletions} changed lines).`}</div>
       ) : file.hunks.length === 0 ? (
         <div className="diff-note muted small">{file.status === "R" ? "Renamed without content changes." : "No content changes to show."}</div>

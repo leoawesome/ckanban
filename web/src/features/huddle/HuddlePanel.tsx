@@ -1,3 +1,5 @@
+import { useLookOnly, useViewedOwner } from "../../lib/lookOnly";
+import { PersonFace } from "../share/PersonFace";
 import { BotRoster, rosterProblem, useCatalogue } from "./BotRoster";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
@@ -805,7 +807,7 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
 }
 
 /** forYou: it tags the user since their last post, action or view of the latest message (outlined, and a stop for "next for you"). */
-function Message({ m, p, handles, forYou, byline, byHandle, closed, dim = false }: {
+export function Message({ m, p, handles, forYou, byline, byHandle, closed, dim = false }: {
   m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; forYou: boolean; byline?: string; byHandle: Map<string, HuddleParticipant>; closed: boolean;
   /** The person filter hides it from view: dimmed, still in place. */
   dim?: boolean;
@@ -826,13 +828,15 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed, dim = false 
     // One line of small grey text; roster churn (joined, mode switched) hides on a phone unless it tags you.
     return <div className={`hd-sys${forYou ? " for-you" : rosterNoise(m.text) ? " roster" : ""}${dimmed}`} title={fullTime(m.ts)} data-seq={m.seq}><MentionText text={m.text} handles={handles} /></div>;
   }
-  const mine = m.from === "you";
+  const owner = useViewedOwner();
+  const owners = owner !== null && m.from === "you";
+  const mine = m.from === "you" && !owners;
   return (
     <div className={`hd-msg${mine ? " mine" : ""}${forYou ? " for-you" : ""}${dimmed}`} data-seq={m.seq}>
-      {!mine && <HelperFace p={p ?? { handle: m.from }} size={34} className="hd-face" />}
+      {owners ? <span className="hd-face"><PersonFace name={owner} color="owner" size={32} /></span> : !mine && <HelperFace p={p ?? { handle: m.from }} size={34} className="hd-face" />}
       <div className="hd-msg-body">
         <div className="hd-msg-head">
-          <b>{mine ? "You" : `@${m.from}`}</b>
+          <b>{owners ? owner : mine ? "You" : `@${m.from}`}</b>
           {byline && <span className="hd-byline-ai">· {byline}</span>}
           {/* Role, mode and "for you" are for the wide screen; a phone shows the name and time only. */}
           {!mine && p && p.kind !== "human" && participantRole(p) && <span className="muted hd-wide">{participantRole(p)}</span>}
@@ -850,7 +854,7 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed, dim = false 
 }
 
 /** Changes a helper handed in, on one line ("@qa changed 3 files", Accept / Reject); the summary and file list open with a tap. */
-function HandInCard({ slug, huddle: h, m, p, handles, onError, dim = false }: {
+export function HandInCard({ slug, huddle: h, m, p, handles, onError, dim = false }: {
   slug: string; huddle: Huddle; m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; onError: (m: string) => void; dim?: boolean;
 }) {
   const x: HandIn | undefined = h.handIns?.find((y) => y.id === m.handIn);
@@ -869,7 +873,7 @@ function HandInCard({ slug, huddle: h, m, p, handles, onError, dim = false }: {
       setBusy(false);
     }
   };
-  const open = x?.status === "waiting" && h.status !== "closed";
+  const open = !useLookOnly() && x?.status === "waiting" && h.status !== "closed";
   const line = x ? handInLine(x) : null;
   return (
     <div className={`hd-handin ${x?.status ?? "waiting"}${dim ? " hd-dim" : ""}`} data-seq={m.seq}>
@@ -911,12 +915,13 @@ function HandInCard({ slug, huddle: h, m, p, handles, onError, dim = false }: {
 }
 
 /** Plain text with @mention chips (system lines). */
-function MentionText({ text, handles }: { text: string; handles: string[] }) {
+export function MentionText({ text, handles }: { text: string; handles: string[] }) {
   const known = new Set(handles);
+  const owner = useViewedOwner();
   const parts = text.split(/(@[a-z0-9][a-z0-9_-]*)/gi);
   return <>{parts.map((s, i) => {
     const h = s.slice(1).toLowerCase();
-    return i % 2 && known.has(h) ? <span key={i} className={`at-chip${h === "you" ? " me" : ""}`}>{s}</span> : <Fragment key={i}>{s}</Fragment>;
+    return i % 2 && known.has(h) ? <span key={i} className={`at-chip${h === "you" ? " me" : ""}`}>{h === "you" && owner ? `@${owner}` : s}</span> : <Fragment key={i}>{s}</Fragment>;
   })}</>;
 }
 

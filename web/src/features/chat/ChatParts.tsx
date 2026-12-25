@@ -100,6 +100,7 @@ export function speaker(b: Block): string {
   const e = b.e;
   if (e.kind === "board") return "board";
   if (e.huddleId) return "huddle";
+  if (e.share?.ids.length) return `share:${e.uuid}`;
   if (e.peer?.ticketId) return `peer:${e.peer.ticketId}`;
   if (e.peer?.automation) return `automation:${e.peer.automation}`;
   if (e.peer?.outside) return `outside:${e.peer.outside}`;

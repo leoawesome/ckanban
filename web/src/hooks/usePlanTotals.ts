@@ -1,3 +1,4 @@
+import { shareSid } from "../lib/shareMode";
 import { useSyncExternalStore } from "react";
 import { api, onReconnect, subscribe, type PlanTotals } from "../lib/api";
 import { planPct, usdToPlanPct } from "../lib/plan";
@@ -19,6 +20,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 
 function load(): void {
   last = Date.now();
+  // The owner's plan isn't shown on a shared ticket's page, and its address doesn't answer this.
+  if (shareSid()) return;
   api.planTotals()
     .then((p) => {
       current = p;

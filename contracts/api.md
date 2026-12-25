@@ -36,6 +36,8 @@ under `/mcp/` (after the request target is normalised, so `/mcp/../api/x` is `/a
 token check and go to the remote agents' MCP endpoint, which needs an agent key instead ("Remote agents" below) and
 never reaches any other route. On this Mac's listener and the phone access listener `/mcp` is a plain 404.
 
+**Fourth listener (share port).** Port + 3, for people a ticket is shared with; see "Sharing a ticket".
+
 **Format.** JSON in, JSON out (`content-type: application/json`). Exceptions are named per route (raw uploads, file
 bytes, images, the event stream, an HTML OAuth page, the WebSocket).
 
@@ -679,6 +681,179 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   sender, and never counts as the user's reply. `list_jobs` shows an agent a command job's name, time, state and exit
   code, but `(hidden from remote agents)` for its command and no output.
 - Each tool call is appended to the agent's log and counted (`lastUsedAt`, `actions`), off the request path.
+
+## Sharing a ticket
+
+The user shares one ticket (with its tasks) by a link. A person opens it at a second web address, types a name, is let
+in, and reads the ticket and writes to it. What they write reaches the ticket's AI only when the user sends it.
+On screen such a person is a colleague, never a "guest" (that is a visiting AI teammate). Records are in
+`data-files.md` (`shares.json`, `share-messages.jsonl`).
+
+**Fourth listener (share port).** `CKANBAN_SHARE_PORT`, else `sharePort` in `config.json`, else port + 3, on `127.0.0.1`
+only. It listens while a ticket is shared and for 24 hours after the last share ended. `cloudflared` sends the share
+address there and the board's own address to the gate port, both in the tunnel's one ingress list (always written
+whole, the board's own name first). Every answer carries `x-ckanban-listener: share`. Nobody on this port is ever the
+user: `userOnly`, `user_on` and `cloudflare_user` are not used and there is no way to pass them.
+
+- `Host` must be the share address; a change (and nothing else) needs `Origin: https://<share address>`, exactly.
+- A request with `x-ckanban-run`, `x-ckanban-huddle-agent`, `x-ckanban-quick-chat`, `x-ckanban-ask`, `x-ckanban-agent`,
+  `x-ckanban-agent-pass`, `x-ckanban-team-pass` or `tailscale-user-login`, and any upgrade, is 404.
+- Only the routes under "The colleague's page" and "What a person may read" answer. Everything else, and every ticket
+  outside the share, is `404 {"error":"not found"}`, the same words whatever the reason. The path is normalised,
+  decoded once and split, its ids checked, and the board's route is called with a path and query built anew from the
+  checked parts, never with the caller's text. A new board route is closed here until it is added to the list.
+- Every answer: `cache-control: no-store`, `x-robots-tag: noindex`, `referrer-policy: no-referrer`, `nosniff`; the page
+  also a `content-security-policy`: `script-src 'self'` (no script inside the page's HTML), `style-src 'self'
+  'unsafe-inline'`, `object-src 'none'`, `form-action 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`. A file of
+  the ticket has `content-security-policy: sandbox`.
+- Ending a share, Remove and Leave send `share.ended` and close that person's connections within 2 seconds.
+
+**The link.** `https://<share address>/t/<share id>#<secret>`. The share id is 10 letters and digits; the secret is 43
+base64url characters (32 random bytes). The part after `#` never reaches a server by opening the link, so it is in no
+log and no preview. The board keeps the secret's SHA-256 only, so it can give the link out once, in the answer that
+made it: the page that made it keeps it in that browser for Copy; elsewhere only "Make a new link" gives one.
+
+**The person's pass.** `join` sets the cookie `__Host-ckshare-<share id>` (43 base64url characters, `HttpOnly; Secure;
+SameSite=Strict; Path=/`, 30 days); the board keeps its SHA-256. Remove
+also sets `ask`, since without the cookie the same person looks new. A person who was removed, wasn't let in or left while waiting has to be let in again, also where `ask` is off. A route with a ticket id uses the pass whose share
+covers that ticket; attachments and avatars any pass that is in.
+
+### The user's side
+
+On the board's own listeners (this Mac, Tailscale, Cloudflare). All user only: 403 for a run, a chat, an agent or
+another program, also with a live pass (inviting people is the user's alone). GETs need no Origin.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/shares` | | 200 `{shares: ShareView[], address: ShareAddress, ownerName: string \| null, unsaved: boolean}`, also the `shares.updated` event. `unsaved`: see "Not saved" | |
+| GET | `/api/profiles/:slug/tickets/:id/share` | | 200 `{share: ShareView \| null, address, ownerName}` | 404 |
+| POST | same | `{ownerName, ask}` | 201 `{share, link}`. Waits for Cloudflare to take the address (up to 20 s) | 400 name; 409 with `code`: `no-address` (set the board's web address up first), `name-taken` (a record the board didn't make has that name; `hostname` says which), `cloudflare` (its words in `error`), `port` (another program has the share port; Cloudflare isn't asked), `not-shareable` (Done, or a task: share its feature), `already` (shared already) or `too-many` (20 shares) |
+| PATCH | same | any of `{ask: boolean, ownerName: string, keep: true}`; `keep`: asked again after another quiet day | 200 `{share}` | 400, 404 not shared |
+| DELETE | same | | 200 `{ended: true}` | 404 not shared |
+| POST | `.../share/link` | `{}` | 200 `{share, link}`: a new secret, the old link stops, people who are in stay in | 404 |
+| POST | `.../share/joins/:personId` | `{answer: "let-in" \| "not-now", name}`; `name`: the one the user saw, needed for `let-in` | 200 `{share}` | 400; 404 no longer asking; 409 `{error, name, share}` they have another name now (`name`) and stay outside |
+| DELETE | `.../share/people/:personId` | | 200 `{share}`, with `ask: true` from now on | 404 |
+| GET | `.../share/messages` | `before?` | 200 `{messages: ShareMessage[], before}` newest page first, 50 a page, each page oldest first; `before` is opaque, null at the start. Also after the share ended | |
+| POST | `.../share/messages/send` | `{items: {id, version}[], text?, via?: "ticket" \| "card" \| "banner" \| "alert"}`; `text` (the user's edit) only with one item | 202 `{messages}`: state `counting` until `goAt` (10 s), then the AI gets them as one message | 400, 404, 409 changed, sent or skipped meanwhile |
+| POST | `.../share/messages/:mid/undo` | `{}` | 200 `{messages}`: every message of that Send waits again, also one that was skipped before | 409 too late |
+| POST | `.../share/messages/:mid/skip` | `{}` | 200 `{messages}` | 404, 409 |
+| POST | `/api/shares/address` | `{hostname}`: one name under the board's own domain, for the next share | 200 `{address}` | 400, 409 `name-taken`, or while something is shared |
+
+- `ShareAddress`: `{state, hostname, error?}`. `state`: `none` (the board has no web address), `ready` (nothing shared now),
+  `opening` (made; the board hasn't reached it from outside yet), `open`, `failed`. The default name is the board's own with
+  `-share` after its first part (`leo.ckanban.dev` gives `leo-share.ckanban.dev`).
+- **Lost port.** When another program has the share port (after a restart, say), the board takes the share address out of
+  the tunnel's list, keeps its own name in it, and `ShareAddress` is `failed` with the reason. It looks every 2 seconds
+  and puts the address back once the port is free.
+- **Not saved.** Stop, Done, Remove, Leave and Not now count at once, also when `shares.json` can't be written: `unsaved`
+  is true, the board tries again every 2 seconds and alerts the user once after 4. If it starts again before that, every share
+  has ended (`shares.unsaved.json` in `data-files.md`) and the user is alerted. Whatever lets somebody in or shares
+  something is refused (500) while it can't be saved.
+- `ShareView`: `{id, profile, profileName, ticketId, title, ai, since, ask, quiet, lastVisitAt, people: SharePerson[], joins:
+  {id, name, at}[], waiting: ShareMessage[]}`. `quiet`: more than a day without a visit, nobody here. `waiting`: at most
+  the oldest 20, for the card, the banner and the alert. `ai`: the @name (without the @) of the teammate that gets the
+  messages, null at an empty desk.
+- `SharePerson`: `{id, name, color, since, here, lastAt}`; `color` 0 to 5; `here`: their page is open and on screen. The
+  owner's `here`: the board's page said "seen" for the ticket in the last 5 minutes. At most 50 people per share.
+- `ShareMessage`: `{id, at, version, from, name, color, text, files, to, toName?, state, form?, goAt?, alertedAt?,
+  alertsAt?, remindedAt?, sentAt?, sentText?}`. `from`: a person's id or `owner`. `to`: `ai`, `owner` or a person's id.
+  `state`: `waiting`, `counting`, `sent`, `skipped`, or `direct` (to a person or the owner: nothing to send). `form`: the uuid of the
+  question form it answers. `files`: `/api/attachments/...` links, each with `?name=<the name it had>` when it isn't a pasted picture; `POST
+  .../messages` takes them the same way. `alertsAt`: set at night, when the alert will come.
+  `sentText`: only when the user changed it.
+- `text`, the user's edit and the names of files are kept as everybody sees them: CR, CRLF, U+0085, U+2028 and U+2029 become `\n` (a space in a
+  file's name), and invisible and direction characters are taken out. A single joiner or variation sign stays where emoji and scripts use one.
+- A message (from anyone in) that starts with `@<name>` of a person or the owner is `direct`: only the sender, the one
+  named and the owner see it, and no AI gets it. `@src/app.ts` and `@main.rs` are files, also when somebody is called `src` or `main`. For the owner this is `POST .../chat` as always: a typed text that starts with a
+  person's name answers 202 `TicketView` plus `shareMessage: <id>`, and nothing starts.
+- What the AI gets after the 10 seconds is the user's own message: a line that names the person, then their text quoted. A
+  board tag in it is made harmless and a `/` command stays text. The name stands in quote marks, on one line, with none in it. An AI teammate it mentions is asked as in the user's
+  own message. Answers to a form go in as that form's answers: `My answers:`, a line in brackets that
+  names the person (`(These answers are from "Maya", a colleague ...)`), an empty line, then every line of theirs behind `> `. Whoever reads
+  answers takes them with and without that. The run's system prompt says only how many people are in, never a name. Its `SessionEntry` has
+  `share: {ids: string[]}`: the page draws those messages there instead of the entry's text. While it waits behind a
+  run, the queued message has the same `share`, so the page doesn't show it as the user's own.
+- `TicketView` gets `shared: true` while it is shared and `shared: false` for a day after its share ended.
+  Else it has no `shared`, nothing of it can be sent any more (`.../messages/send` is 409), and the page asks for messages only when an entry of the chat has `share`. While a message waits, `attention` is `{kind: "share", label:
+  "Maya waits"}` (two or more people: "2 people wait"), first in Need me, also while a run works or Tracking only is on.
+- `/api/events` gets `shares.updated` (`{shares: ShareView[], address, ownerName}`, whole) on every change, and `share.message`
+  (`{profile, ticketId, message}`). A `ticket.updated` follows when `attention` changes.
+- A share ends at Done (any way there), Stop, delete, a move to another board, and 7 days without a visit.
+- Alerts: someone wants in; a message waits (at once, after 5 and 15 minutes, then every hour, not at night). A push about
+  a message carries `share: {board, ticketId, id, version, buttons}` as a send card's does `send`; its Send posts
+  `.../share/messages/send` with `via: "alert"`. A page address `#/<board>/<ticket>` opens the ticket, as today.
+
+### The colleague's page
+
+Before a person is in, no answer holds the ticket's title, id, text or the board's name.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/t/:sid`, `/assets/*`, icons | | the page `share.html` (the same bytes for every `:sid`) and its build files | after the last share: 410, a plain page "This link has closed", for every path outside `/api/` |
+| POST | `/api/share/:sid/open` | `{secret}` | 200 `{owner}`: the name for the join form | 410 `{error: "this link has closed"}` for an ended share, an unknown id and a wrong secret alike; 429 after 10 of them in 10 minutes from one visitor |
+| POST | `/api/share/:sid/join` | `{secret, name}` | 201 `ShareMe`, sets the pass. With a pass that waits it changes the name | 400 name (1 to 40 characters, no line breaks or hidden ones, no `/`, `\` or file ending such as `main.rs`); 409 a name that can't be used (somebody here, the owner, an AI or a teammate of the board has it: always the same words); 410, 429 as above; 429 five tries in 10 minutes, or 50 people |
+| GET | `/api/share/:sid/me` | | 200 `ShareMe`, also without a pass (`none`) | |
+| PATCH | `/api/share/:sid/me` | `{name}` | 200 `ShareMe` | 400, 409 as for `join`; 429 five tries in 10 minutes, counted with other names in `join` |
+| POST | `/api/share/:sid/leave` | `{}` | 200 `ShareMe` | |
+| POST | `/api/share/:sid/here` | `{}`: every 60 s while the page is on screen, and when it comes back | 204; it is the visit | |
+| GET | `/api/share/:sid/events` | | the event stream below, also while waiting | 429 more than 10 open for one person |
+| GET | `/api/share/:sid/tickets` | `after?` | 200 `{tickets: ShareTicket[], after}`: the shared ticket, then its tasks, 100 a page | |
+| GET | `/api/share/:sid/messages` | `before?` | as the user's, without other people's `direct` ones | |
+| POST | `/api/share/:sid/messages` | `{text, files?, form?, requestId}` | 201 `{message}`; a repeated `requestId` gives the first one | 400 empty or over 20,000 characters, 409 the form is closed, 429 30 in 10 minutes or 20 waiting |
+| POST | `/api/share/:sid/messages/:mid/remind` | `{}`, own waiting message | 200 `{message}` | 404, 429 `{error, again}` within 10 minutes |
+| POST | `/api/share/:sid/attachments` | as `POST /api/attachments` | 201 `{url}`. A file no message took goes after a day, or when the share ends | as there; 429 20 in 10 minutes for one person, or 500 files that wait for a message; 413 more than 500 MB for the whole share, everybody together; 507 less than 2 GB free on the disk |
+
+- `ShareMe`: `{state, why?, me?, owner?, ticket?}`. `state`: `none`, `waiting`, `declined` (may ask again), `in`, `ended`.
+  `why` with `ended`: `done`, `stopped`, `removed`, `left`, `quiet` or `deleted`, told only to someone whose pass was in.
+  `me`: `{id, name, color}`; `owner`: `{name, here}`; `ticket`: `{profile, id}`, only when `in`.
+- Events: `share.me` (a `ShareMe`, at once on connect and on each change), `share.ended` (`{why}`, the last one),
+  `share.message` (`{message}`), `share.people` (`{owner, people: {id, name, color, here}[]}`), and once in, for the share's
+  tickets only, `ticket.updated` (a `ShareTicket`), `ticket.deleted`, `draft`, `activity`, `run-undo` and the `huddle.*`
+  ones in the board's shapes, masked as below. `draft` always holds the whole text so far.
+
+### What a person may read
+
+The board's own shapes, so the page's parts work unchanged. `T` is `/api/profiles/:slug/tickets/:id` of a ticket in the
+share: the shared one and its tasks at any depth, but no sub-feature (it is one line) and nothing under it.
+
+`GET T` (a `ShareTicket`), `T/conversation`, `T/tool/:id`, `T/agent/:id`, `T/workflow/:id/script`, `T/workflow/:id/agent/:id`,
+`T/simplified`, `T/family-view`, `T/status`, `T/guests`, `T/usage`, `T/diff`, `T/outputs`, `T/outputs/:path*`, `T/file`,
+`T/live-tab`, `POST T/find-files` (a read);
+`GET /api/profiles/:slug/huddles?ticket=<id>`, `.../huddles/:hid`, `.../participants/:handle/session` and
+`.../session/tool/:id` for a huddle one of these tickets hosts; `GET /api/attachments/:name` and `/info`; `GET /api/avatars`.
+Query parameters are the ones those routes document; others are dropped.
+
+- One person has 4 of these reads (and `/tickets`, `/messages`) worked on at a time. More wait in line, up to 20 seconds, then
+  429. A visitor who hangs up doesn't free the place while the board still works on the read.
+- `ShareTicket` is `TicketView` cut to a list of fields kept in one place in the code. Left out: every path on this Mac, session
+  ids and commands to resume, browsers, sign-ins and devices, the names of tickets outside the share, `shared` and the
+  user's settings, and messages ready for other people (`sendCards`). A ticket outside the share is taken out wherever a
+  field points at one. The page takes any missing field as empty.
+  `names`: `{<teammate id>: <@name without the @>}` for every teammate the ticket names (its desk, guests, tasks), since
+  the page can't read the list of teammates.
+- `T/family-view` has the shared ticket's own rows (depth 0 is the shared ticket). A sub-feature right under one of them
+  is one row `{id, depth, parent, subFeature: true, title, status}`.
+- `x-page-url` of `T/live-tab` comes without its query and `#`.
+- The board's answers that hold a path or a session id beside the content leave them out here: `path` of `T/status`,
+  `file` and `sessionId` of a huddle seat's session, `sessionId` and `workspace` of its participants.
+- Outputs come with `content-security-policy: sandbox`: an HTML output is shown in a frame and its scripts don't run.
+- `T/file` and `T/find-files` answer only: files listed in `T/diff`; and files of the ticket's own copy that version history
+  keeps. Never one it leaves out (`.env`), one outside the copy (links are resolved first), or the project folder. In
+  a plain folder: changed files only. `.env` and `.env.*` never open, also when version history keeps them (`.example`,
+  `.sample` and `.template` do), and what they hold doesn't show another way: `T/diff` keeps the file's row with `hunks: []` and
+  `holdsKeys: true`; a step (in `T/tool`, a huddle seat's session, `activity`) that reads, writes or edits one has `(hidden: this file holds keys)`
+  for its words; a step that only names one, or whose output does, shows `NAME=***` for every `NAME=value`; `T/outputs` leaves them out. In `activity`
+  the result of a step that began before the stream opened is hidden. A text over 10 MB is 413, since it is read whole to hide keys in it. Attachments: only
+  names that a chat, description or message shown to the share holds (looked up again after a restart).
+- **Masking.** Every text on this port, the event stream included, shows `***` for: saved keys (`maskSavedJson`),
+  `mask_text`'s patterns, known key shapes (`sk-`, `ghp_`, `github_pat_`, `xox?-`, `AKIA`, `AIza`, `ckb_`, JWTs...) and private key
+  blocks; also the board's own keys outside the pass store (Cloudflare's key and tunnel token, the notification webhook and Telegram token, the push
+  keys, headers and secrets of a board's `board-tools.json`; a new one counts within 2 seconds), Slack and Discord webhook addresses, `.netrc`
+  passwords, and the value behind a name such as `api-key:`, `X-Api-Key:` or `_authToken=`. Behind `token:`, `secret:` and the like a value is hidden
+  when it looks like a key (letters and digits mixed), so `token: color-primary-500` stays. In a `draft` the end of the text is hidden while it may still become a key.
+  Not hidden: a key of an unknown shape in plain words, or of letters only behind `token:`, or behind a bare `key:`. Strings are masked one by one after the JSON is taken apart, never as JSON text. A key in two pieces of a `draft` is caught since each
+  holds the whole text; a block that has begun and not ended is hidden to its end. A cut never leaves part of a key.
+  Pictures and other binary files can't be masked, and neither can what no rule knows.
 
 ## Browsers and devices
 

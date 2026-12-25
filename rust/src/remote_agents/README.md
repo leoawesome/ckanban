@@ -14,4 +14,5 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   valid key is needed on every request, and nothing here reaches another route. The tools run through
   `crate::mcp::handle_message` with `Ctx::for_remote`: they call the board's API from the daemon with the agent's name
   (`x-ckanban-agent`) and none of the caller's headers, so the board treats the agent like a program that isn't the
-  user, and shows what it made as the agent's.
+  user, and shows what it made as the agent's. The share port (`src/share/gate.rs`) has no `/mcp` and refuses every
+  request with an agent's header.

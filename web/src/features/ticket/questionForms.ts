@@ -190,6 +190,18 @@ export function formStates(entries: SessionEntry[], replying: boolean | "typed" 
   return out;
 }
 
+/** A colleague's answers the user passed on (rust/src/share/send.rs): who gave them, then their lines quoted. */
+const FROM_COLLEAGUE = /^\(These answers are from "[^"\n]*", a colleague [^\n]*\)\n\n(?=>)/;
+
+/** A colleague's lines without the marks (what follows them is another message); the user's own answers as they are. */
+function answerLines(text: string): string[] {
+  const head = FROM_COLLEAGUE.exec(text);
+  if (!head) return text.split("\n");
+  const lines = text.slice(head[0].length).split("\n");
+  const end = lines.findIndex((l) => !l.startsWith(">"));
+  return (end < 0 ? lines : lines.slice(0, end)).map((l) => l.replace(/^> ?/, ""));
+}
+
 /**
  * The answers in the message a form sent (answersMessage), paired with its questions by their text: one per question
  * (null when the message doesn't answer it, e.g. the user typed their own message), plus the note after the list.
@@ -199,7 +211,7 @@ export function parseAnswers(text: string, questions: Pick<Question, "question">
   const m = ANSWERS_HEAD.exec(text);
   if (!m) return none;
   const items: string[] = [];
-  const lines = text.slice(m[0].length).split("\n");
+  const lines = answerLines(text.slice(m[0].length));
   let i = 0;
   for (; i < lines.length; i++) {
     const l = lines[i];

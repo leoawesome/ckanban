@@ -208,6 +208,7 @@ pub async fn user_reads(via: ckanban_board::gate::request::Listener, headers: &H
         Listener::Local => from_user_browser(peer_port, std::process::id()).await,
         Listener::Remote => from_phone(headers, peer_port, remote_port).await,
         Listener::Cloudflare => from_connector(peer_port, crate::outside::cloudflare::connector::running_pid(), std::process::id()).await,
+        Listener::Share => false,
     }
 }
 
@@ -218,6 +219,7 @@ pub async fn user_on(via: ckanban_board::gate::request::Listener, headers: &Head
         Listener::Local => user_only(headers, peer_port).await,
         Listener::Remote => phone_user(headers, peer_port, remote_port).await,
         Listener::Cloudflare => cloudflare_user(headers, peer_port).await,
+        Listener::Share => false,
     }
 }
 

@@ -84,6 +84,9 @@ export const DoorIcon = (p: IconProps) => svg(<path d="M4 13.5V3.3c0-.5.4-.8.8-.
 export const HuddleIcon = (p: IconProps) => svg(<><path d="M2.5 3.6c0-.6.5-1.1 1.1-1.1h5.8c.6 0 1.1.5 1.1 1.1v3.8c0 .6-.5 1.1-1.1 1.1H5.6L3.5 10.3V8.5h0c-.6 0-1-.5-1-1.1V3.6z" /><path d="M12.2 5.5h.2c.6 0 1.1.5 1.1 1.1v3.8c0 .6-.4 1.1-1 1.1v1.8l-2.1-1.8H7.6c-.6 0-1.1-.5-1.1-1.1" /></>, p);
 /** An idea. */
 export const BulbIcon = (p: IconProps) => svg(<><path d="M6 11.5h4M6.5 13.8h3" /><path d="M5.9 9.6C4.9 8.9 4.2 7.8 4.2 6.5a3.8 3.8 0 0 1 7.6 0c0 1.3-.7 2.4-1.7 3.1-.3.2-.5.6-.5 1v.9H6.4v-.9c0-.4-.2-.8-.5-1z" /></>, p);
+/** Someone new comes in (Share this ticket). */
+export const UserPlusIcon = (p: IconProps) => svg(<><circle cx="6.4" cy="5.3" r="2.4" /><path d="M2 13.2c0-2.3 1.9-4 4.4-4s4.4 1.7 4.4 4M12.8 5v4M10.8 7h4" /></>, p);
+export const LockIcon = (p: IconProps) => svg(<><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" /><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7" /></>, p);
 /** Learnings: a graduation cap. */
 export const CapIcon = (p: IconProps) => svg(<><path d="M1.8 6.2L8 3.2l6.2 3L8 9.2 1.8 6.2z" /><path d="M4.5 7.6v3c0 .9 1.6 1.9 3.5 1.9s3.5-1 3.5-1.9v-3M14.2 6.2v3.6" /></>, p);
 /** A push pin: the huddle brief, and 📌 pinned tickets. */

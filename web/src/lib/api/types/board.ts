@@ -1,3 +1,4 @@
+import type { ShareAddress, ShareEndedWhy, ShareMe, ShareMessage, ShareView } from "./share";
 import type { AiTool } from "./aiTools";
 import type { Loop } from "../../../features/schedules/automationTypes";
 import type { Status } from "../../../features/board/columns";
@@ -182,6 +183,14 @@ export type BusEvent =
   | { type: "huddle.message"; profile: string; huddleId: string; message: HuddleMessage }
   | { type: "huddle.activity"; profile: string; huddleId: string; handle: string; lastActivity: string | null; liveCostUsd?: number; contextTokens?: number }
   | { type: "huddle.session"; profile: string; huddleId: string; handle: string }
+  /** Shared tickets: all of them, on every change. */
+  | { type: "shares.updated"; shares: ShareView[]; address: ShareAddress; ownerName: string | null; unsaved?: boolean }
+  /** On the user's board with the ticket's place; on a colleague's page the message alone. */
+  | { type: "share.message"; profile?: string; ticketId?: string; message: ShareMessage }
+  // Only on a colleague's page (features/sharepage).
+  | ({ type: "share.me" } & ShareMe)
+  | { type: "share.ended"; why: ShareEndedWhy }
+  | { type: "share.people"; owner: { name: string; here: boolean }; people: { id: string; name: string; color: number; here: boolean }[] }
   | { type: "chat.updated"; profile: string; id: string; chat: QuickChat | null }
   | { type: "floating-ais.updated" }
   | { type: "chat.draft"; chatFace?: string; profile: string; id: string; text: string; final?: string }

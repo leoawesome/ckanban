@@ -82,6 +82,9 @@ function goalOf(att: { kind: string; label: string }, own: boolean): AttentionGo
       return { button: "See what went wrong", tab: "chat", targets: [".reply-text", ".conv-msg"] };
     case "huddle":
       return { button: "Open huddle", tab: "huddle", targets: [".huddle-close-ask", ".for-you", ".hd-banner"] };
+    case "share":
+      // Someone the ticket is shared with waits: their newest message that isn't passed on, with its buttons.
+      return { button: "See the message", tab: "chat", targets: [".person-acts", ".person-turn"] };
     default:
       return null;
   }

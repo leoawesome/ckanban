@@ -12,7 +12,7 @@ test("on computers with the dock, messages sit above the dock's strip", () => {
 });
 
 test("on phones, messages start under the top bar, so Search and New ticket stay reachable", () => {
-  expect(rule(phone, ".toaster").some(r => /top: calc\(var\(--shell-phone\) \+ [^;]*env\(safe-area-inset-top\)\)/.test(r))).toBe(true);
+  expect(rule(phone, ".toaster").some(r => /top: calc\(var\(--shell-phone\) \+ var\(--share-bar\) \+ [^;]*var\(--safe-top\)\)/.test(r))).toBe(true);
 });
 
 test("a dragged card's drop label sticks to the visible top of a tall tile", () => {

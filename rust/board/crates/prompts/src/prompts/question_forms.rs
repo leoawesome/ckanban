@@ -177,10 +177,21 @@ pub fn form_states(entries: &[FormEntry], replying: bool, closed: &[String], clo
 pub const ANSWERS: &str = "My answers:\n";
 static ANSWERS_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^[{JS_SPACE_CLASS}]*My answers:\n")).unwrap());
 
+/// A colleague's answers the user passed on (`share/send.rs` in the server crate): who gave them, then their lines quoted.
+static FROM_COLLEAGUE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^\\(These answers are from \"[^\"\n]*\", a colleague [^\n]*\\)\n\n>").unwrap());
+
+/// Their lines without the marks; None for the user's own answers.
+fn colleagues_answers(text: &str) -> Option<String> {
+    let m = FROM_COLLEAGUE.find(text)?;
+    let quoted = text[m.end() - 1..].split('\n').map_while(|l| l.strip_prefix('>')).map(|l| l.strip_prefix(' ').unwrap_or(l));
+    Some(quoted.collect::<Vec<_>>().join("\n"))
+}
+
 /// The answers in the message a form sent, paired with its questions by their text (`parseAnswers`).
 pub fn parse_answers(text: &str, questions: &[Question]) -> (Vec<Option<String>>, String) {
     let Some(m) = ANSWERS_HEAD.find(text) else { return (questions.iter().map(|_| None).collect(), String::new()) };
-    let lines: Vec<&str> = text[m.end()..].split('\n').collect();
+    let theirs = colleagues_answers(&text[m.end()..]);
+    let lines: Vec<&str> = theirs.as_deref().unwrap_or(&text[m.end()..]).split('\n').collect();
     let mut items: Vec<String> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -329,6 +340,13 @@ mod tests {
     }
     fn user(text: Option<&str>) -> FormEntry {
         FormEntry { uuid: "u".into(), role: "user".into(), kind: "text".into(), text: text.map(str::to_string), ..Default::default() }
+    }
+
+    #[test]
+    fn a_colleagues_quoted_answers_are_read() {
+        let qs: Vec<Question> = serde_json::from_value(serde_json::json!([{ "question": "Size?", "options": [] }, { "question": "Colour?", "options": [] }])).unwrap();
+        let sent = "My answers:\n(These answers are from \"Maya\", a colleague this ticket is shared with. x)\n\n> - Size? → 5ft\n>   wide\n> \n> thanks\n\nPassed on from \"Tom\"\n\n> - Colour? → red";
+        assert_eq!(parse_answers(sent, &qs), (vec![Some("5ft\nwide".into()), None], "thanks".into()));
     }
 
     #[test]

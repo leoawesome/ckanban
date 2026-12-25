@@ -1,6 +1,7 @@
 // The AIs a ticket can run on (GET /api/providers: Claude, Codex), whether each is installed and signed in, its models
 // and which board features it has. Asked once per page and kept (the server keeps its own answer for 5 minutes and
 // probes in the background); a failed ask leaves Claude alone, with every feature.
+import { shareSid } from "../lib/shareMode";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type { ProviderCapabilities, ProviderInfo } from "../lib/api/types/providers";
@@ -27,7 +28,7 @@ function keep(list: ProviderInfo[]): void {
 const KEEP_MS = 5 * 60_000;
 
 function load(): void {
-  if (asking || (kept && Date.now() - keptAt < KEEP_MS)) return;
+  if (shareSid() || asking || (kept && Date.now() - keptAt < KEEP_MS)) return;
   asking = api.providers().then(
     (list) => keep(Array.isArray(list) ? list : []),
     () => { kept ??= []; keptAt = Date.now(); },

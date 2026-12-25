@@ -503,6 +503,14 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
 - Pure logic is checked against Bun: `tests/fixtures/git.json` (`tests/all/git_fixtures.rs`; new answers:
   "Fixture tables" below).
 
+## Shared tickets (`runloop/share.rs`, `index/family.rs`, `index/view.rs`)
+
+The sharing itself is in the server (`rust/src/share/`). The board's part: `RunLoop::pass_on` puts what colleagues wrote
+into the chat as the user's own message, once per Send (`sent-ids.json`), and asks a teammate they name;
+`names_teammate` says which names a colleague can't take; `set_share_hint` adds who reads along to the system prompt.
+`family::shared_rows` and `in_share` say which tickets a share covers. `view::COLLEAGUES` gives a card `shared` and the
+`share` attention, first in Need me. `sessions/markers.rs` reads the messages' ids back from the chat (`SHARE_ATTR`).
+
 ## R7a: the run loop (`src/runloop/`)
 
 The board's runs in Rust, ported from `src/board/board.ts` and its parts (`board-queue`, `board-devices`,

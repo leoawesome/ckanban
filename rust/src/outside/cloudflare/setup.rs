@@ -165,13 +165,25 @@ impl CfSetup {
         *self.agents.lock() = active;
     }
 
+    /// Writes the tunnel's list: the board's own address, and the share address while `shares.json` says it is open
+    /// (read from disk, so the command line's setup keeps it too). Hold `begin`/`begin_wait` around it.
+    pub(crate) async fn route(&self, cf: &Cloudflare, s: &CfSettings) -> Result<(), ApiError> {
+        self.route_with(cf, s, crate::share::store::open_host_on_disk(&self.root)).await
+    }
+
+    /// `route` with this share address (None: only the board's own), whatever the disk says.
+    pub(crate) async fn route_with(&self, cf: &Cloudflare, s: &CfSettings, share: Option<String>) -> Result<(), ApiError> {
+        let port = crate::settings::share_port_of(&self.root);
+        cf.route_tunnel(&s.account_id, &s.tunnel_id, &s.hostname, self.gate_port, share.as_deref().map(|h| (h, port))).await
+    }
+
     fn wants_mcp(&self) -> bool {
         let f = self.agents.lock().clone();
         f()
     }
 
     /// `begin`, waiting up to a minute while a setup, turn-off or another `/mcp` sync holds it.
-    async fn begin_wait(self: &Arc<Self>) -> Result<Working, String> {
+    pub(crate) async fn begin_wait(self: &Arc<Self>) -> Result<Working, String> {
         for _ in 0..240 {
             if let Ok(w) = self.begin() {
                 return Ok(w);
@@ -211,7 +223,7 @@ impl CfSetup {
         read_key(&self.root).is_some()
     }
 
-    fn cloudflare(&self) -> Option<Cloudflare> {
+    pub(crate) fn cloudflare(&self) -> Option<Cloudflare> {
         read_key(&self.root).map(|k| Cloudflare::new((self.connect)(&k)))
     }
 
@@ -400,7 +412,7 @@ impl CfSetup {
                     // Saved at once, so turning off removes it even if a later call fails.
                     let _ = self.save(s).await;
                 }
-                cf.route_tunnel(&s.account_id, &s.tunnel_id, &s.hostname, self.gate_port).await.map_err(|e| api("pointing the tunnel at the board", e))?;
+                self.route(&cf, s).await.map_err(|e| api("pointing the tunnel at the board", e))?;
                 let token = cf.tunnel_token(&s.account_id, &s.tunnel_id).await.map_err(|e| api("getting the tunnel's token", e))?;
                 let root = self.root.clone();
                 tokio::task::spawn_blocking(move || connector::save_token(&root, &token))
@@ -626,7 +638,9 @@ impl CfSetup {
         }
         let root = self.root.clone();
         let _ = tokio::task::spawn_blocking(move || connector::remove_token(&root)).await;
-        let made = !(s.app_id.is_empty() && s.policy_id.is_empty() && s.dns_record_id.is_empty() && s.tunnel_id.is_empty() && s.mcp_app_id.is_empty() && s.mcp_policy_id.is_empty());
+        // The address shared tickets are at goes with it. The daemon forgets its id once this is through (`share/address.rs`).
+        let shared = crate::share::store::record_on_disk(&self.root).and_then(|a| a.dns_record_id);
+        let made = !(shared.is_none() && s.app_id.is_empty() && s.policy_id.is_empty() && s.dns_record_id.is_empty() && s.tunnel_id.is_empty() && s.mcp_app_id.is_empty() && s.mcp_policy_id.is_empty());
         let mut warnings: Vec<String> = Vec::new();
         if made {
             match self.cloudflare() {
@@ -643,6 +657,9 @@ impl CfSetup {
                             false
                         }
                     };
+                    if let Some(id) = &shared {
+                        note("address for shared tickets", cf.delete_record(&s.zone_id, id).await);
+                    }
                     // The `/mcp` rule first (app, then its policy), so the bypass never outlives the email login.
                     if !s.mcp_app_id.is_empty() && note("/mcp rule for agents", cf.delete_app(&acc, &s.mcp_app_id).await) {
                         s.mcp_app_id.clear();

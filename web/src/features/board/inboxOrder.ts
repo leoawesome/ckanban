@@ -1,11 +1,11 @@
 // No imports from api.ts or React: the server typecheck and tests load this file (test/inboxOrder.test.ts).
 // AttentionKind matches api.ts.
-type AttentionKind = "stalled" | "failed" | "limit" | "blocked" | "questions" | "proposal" | "review" | "reply" | "huddle";
+type AttentionKind = "stalled" | "failed" | "limit" | "blocked" | "questions" | "proposal" | "review" | "reply" | "huddle" | "share";
 /** The part of an Inbox item (api.ts InboxItem) the order needs. */
 interface Waiting { attention: { kind: AttentionKind; since: string } }
 
 /** Claude is stopped until you act: these lead the Inbox. The rest (review, reply) are ready to check. */
-export const WAITING_KINDS: ReadonlySet<AttentionKind> = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle"]);
+export const WAITING_KINDS: ReadonlySet<AttentionKind> = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle", "share"]);
 /** Items waiting longer than this fold into "Older". */
 export const OLDER_MS = 7 * 24 * 3600_000;
 
@@ -18,7 +18,8 @@ export interface InboxGroups<T extends Waiting> {
   older: T[];
 }
 
-const newestFirst = (a: Waiting, b: Waiting) => b.attention.since.localeCompare(a.attention.since);
+/** A person on a shared ticket waits for an answer: before everything an AI waits for. */
+const newestFirst = (a: Waiting, b: Waiting) => Number(b.attention.kind === "share") - Number(a.attention.kind === "share") || b.attention.since.localeCompare(a.attention.since);
 
 /** Splits the Inbox into what Claude waits on, what is ready to check, and what has waited over a week. */
 export function groupInbox<T extends Waiting>(items: T[], now: number): InboxGroups<T> {
@@ -35,6 +36,6 @@ export function groupInbox<T extends Waiting>(items: T[], now: number): InboxGro
 }
 
 /** The entry's open action: Answer when Claude asked something, else Open. */
-export const answers = (i: Waiting) => ["questions", "proposal", "reply", "huddle"].includes(i.attention.kind);
+export const answers = (i: Waiting) => ["questions", "proposal", "reply", "huddle", "share"].includes(i.attention.kind);
 /** Review items' one button is Mark done (opening is a tap on the row); the rest answer or open. */
 export const marksDone = (i: Waiting) => i.attention.kind === "review";

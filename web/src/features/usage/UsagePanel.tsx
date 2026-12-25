@@ -1,3 +1,4 @@
+import { useViewedOwner } from "../../lib/lookOnly";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribe } from "../../lib/api";
 import { useLoadAgain } from "../../hooks/useLoadAgain";
@@ -70,6 +71,12 @@ function TeammateLines({ teammates: t }: { teammates: TeammateUsage }) {
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/** Whose plan it is: the reader's, or on a shared ticket's page the owner's. */
+function useYour(): string {
+  const owner = useViewedOwner();
+  return owner ? `${owner}'s` : "your";
+}
+
 /** One of the two boxes: "6%" / "of your 5-hour plan window", a bar, and the share of the window going on now. */
 function PlanBox({ d, label, missing }: { d: PlanShareDetail | null; label: string; missing: string }) {
   const total = d?.total ?? null;
@@ -90,6 +97,7 @@ interface Row { key: string; label: string; title?: string; at: string | null; f
 
 /** A Codex ticket's Usage tab: its share of Codex's own plan windows, per run, from the plan reports Codex sends. */
 function CodexUsage({ usage }: { usage: TicketUsage }) {
+  const your = useYour();
   const five = detail(usage, "fiveHour", "codex");
   const rows = usage.runs.slice().reverse().map((r, i) => ({
     key: `${r.startedAt}-${i}`, label: RUN_KIND_LABEL[r.kind] ?? r.kind, at: r.startedAt,
@@ -99,13 +107,13 @@ function CodexUsage({ usage }: { usage: TicketUsage }) {
   return (
     <div className="ticket-usage">
       <div className="usage-stats usage-plans">
-        {hasFive && <PlanBox d={five} label="of your Codex 5-hour window" missing={CODEX_MISSING} />}
-        <PlanBox d={detail(usage, "week", "codex")} label="of your Codex weekly window" missing={CODEX_MISSING} />
+        {hasFive && <PlanBox d={five} label={`of ${your} Codex 5-hour window`} missing={CODEX_MISSING} />}
+        <PlanBox d={detail(usage, "week", "codex")} label={`of ${your} Codex weekly window`} missing={CODEX_MISSING} />
       </div>
       <div className="usage-table-wrap">
       <table className="usage-table">
         <thead>
-          <tr><th>Run</th><th>When</th>{hasFive && <th className="n" title="Share of your Codex 5-hour window">5-hour</th>}<th className="n" title="Share of your Codex weekly window">Week</th></tr>
+          <tr><th>Run</th><th>When</th>{hasFive && <th className="n" title={`Share of ${your} Codex 5-hour window`}>5-hour</th>}<th className="n" title={`Share of ${your} Codex weekly window`}>Week</th></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
@@ -120,7 +128,7 @@ function CodexUsage({ usage }: { usage: TicketUsage }) {
       </table>
       </div>
       <p className="usage-note">
-        From Codex's own plan reports. Codex counts everything on your Codex account during a run and reports whole
+        From Codex's own plan reports. Codex counts everything on {your} Codex account during a run and reports whole
         percents, so a short run can show 0% and a busy time can come out high.
       </p>
     </div>
@@ -129,6 +137,7 @@ function CodexUsage({ usage }: { usage: TicketUsage }) {
 
 /** The Usage tab. `ai`: the ticket's AI; Codex shows its own plan share, Gemini and Grok the plain reason. */
 export function UsagePanel({ usage, error, onRetry, ai = "claude" }: { usage: TicketUsage | null; error: string | null; onRetry?: () => void; ai?: ProviderId }) {
+  const your = useYour();
   const [showUsd, setShowUsd] = useState(false);
   const plan = usagePlanOf(ai);
   if (!plan) return <p className="usage-off">{noPlanText(ai)} When it does, this ticket's share shows here.</p>;
@@ -169,13 +178,13 @@ export function UsagePanel({ usage, error, onRetry, ai = "claude" }: { usage: Ti
   return (
     <div className="ticket-usage">
       <div className="usage-stats usage-plans">
-        <PlanBox d={five} label="of your 5-hour plan window" missing={missing} />
-        <PlanBox d={week} label="of your weekly plan" missing={missing} />
+        <PlanBox d={five} label={`of ${your} 5-hour plan window`} missing={missing} />
+        <PlanBox d={week} label={`of ${your} weekly plan`} missing={missing} />
       </div>
       <div className="usage-table-wrap">
       <table className="usage-table">
         <thead>
-          <tr><th>Run</th><th>When</th><th className="n" title="Share of your 5-hour plan window">5-hour</th><th className="n" title="Share of your weekly plan">Week</th>
+          <tr><th>Run</th><th>When</th><th className="n" title={`Share of ${your} 5-hour plan window`}>5-hour</th><th className="n" title={`Share of ${your} weekly plan`}>Week</th>
             {showUsd && <th className="n" title="What the same work would cost at pay-as-you-go prices">Cost</th>}</tr>
         </thead>
         <tbody>
@@ -194,7 +203,7 @@ export function UsagePanel({ usage, error, onRetry, ai = "claude" }: { usage: Ti
       <details className="usage-fold" open={showUsd} onToggle={(e) => setShowUsd((e.currentTarget as HTMLDetailsElement).open)}>
         <summary>Show what this would cost at pay-as-you-go prices</summary>
         <p className="usage-note">
-          About {dollars(usage.totals.costUsd)} in total. Your plan doesn't charge this; it's only for comparison.
+          About {dollars(usage.totals.costUsd)} in total. {your === "your" ? "Your" : your} plan doesn't charge this; it's only for comparison.
         </p>
         {t && t.huddles.length > 0 && <TeammateLines teammates={t} />}
       </details>

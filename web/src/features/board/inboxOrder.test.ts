@@ -56,3 +56,8 @@ test("the input list is left as it was", () => {
   groupInbox(list, NOW);
   expect(ids(list)).toEqual(["a", "b"]);
 });
+
+test("a person who waits on a shared ticket leads, before a newer question", () => {
+  const g = groupInbox([item("question", "questions", 60_000), item("maya", "share", 5 * HOUR)], NOW);
+  expect(ids(g.waiting)[0]).toBe("maya");
+});

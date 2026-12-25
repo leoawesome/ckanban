@@ -29,6 +29,23 @@ pub trait PlanShares: Send + Sync {
 }
 pub static PLAN_SHARES: std::sync::OnceLock<Arc<dyn PlanShares>> = std::sync::OnceLock::new();
 
+/// Tickets shared with a colleague by link (`share/` in the server crate, above this one), set when the board starts.
+/// Answers come from memory: every view and inbox row asks.
+pub trait Colleagues: Send + Sync {
+    /// Some(true): the ticket is shared now; Some(false): it was until lately (a day); None: not that anyone remembers.
+    fn shared(&self, slug: &str, id: &str) -> Option<bool>;
+    /// What colleagues wait for on it: the label ("Maya waits") and since when; None when nothing waits.
+    fn waits(&self, slug: &str, id: &str) -> Option<(String, String)>;
+}
+pub static COLLEAGUES: std::sync::OnceLock<Arc<dyn Colleagues>> = std::sync::OnceLock::new();
+
+/// The attention of a shared ticket a colleague waits on. It comes before the ticket's own, also while its run works
+/// or it only tracks, and a snooze doesn't hide it.
+fn colleague_waits(slug: &str, id: &str) -> Option<Value> {
+    let (label, since) = COLLEAGUES.get()?.waits(slug, id)?;
+    Some(json!({ "kind": "share", "label": label, "since": since }))
+}
+
 /// The live state a view needs, per ticket.
 pub trait Live: Send + Sync {
     fn running(&self, slug: &str, id: &str) -> bool;
@@ -266,6 +283,9 @@ fn task_waits_for_folder(slug: &str, list: &BoardList, t: &Tk, live: &dyn Live) 
 
 /// What a ticket waits on the user for, before and after its snooze: (attention, snoozed).
 pub fn attention_of(root: &Path, slug: &str, list: &BoardList, t: &Tk, live: &dyn Live, session: Option<&Value>) -> (Value, Value) {
+    if let Some(a) = colleague_waits(slug, &t.id) {
+        return (a, Value::Null);
+    }
     let running = live.running(slug, &t.id);
     let host = live.host(slug, &t.id);
     let is_running = |x: &str| live.running(slug, x);
@@ -362,6 +382,9 @@ impl Viewer {
         m.insert("desk".into(), Value::Object(desk));
         m.shift_remove(super::desk::UNDO);
         m.insert("attention".into(), attention);
+        if let Some(on) = COLLEAGUES.get().and_then(|c| c.shared(slug, id)) {
+            m.insert("shared".into(), on.into());
+        }
         m.insert("snoozed".into(), snoozed);
         m.insert("huddleBusy".into(), huddle_works.into());
         let line = match (&host, huddle_works) {

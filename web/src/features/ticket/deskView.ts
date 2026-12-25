@@ -60,6 +60,8 @@ export interface DeskView {
   sub: string | null;
   edge: { steps: number; done: number; kind: EdgeKind };
   act: DeskAct;
+  /** A colleague waits, not the teammate. */
+  person?: true;
   /** "pick": the one-tap teammate. */
   likely?: DeskOption | null;
   /** The warning under the strip. */
@@ -117,6 +119,8 @@ export function losesLine(o: DeskOption | null | undefined, handle = (id: string
 /** Amber states other than a plain question: what happened, then what it waits for. */
 function needWords(who: string, t: DeskTicket, need: DeskSeen["need"]): { title: string; sub: string; echo?: boolean } {
   const a = t.attention;
+  // A colleague's message on a shared ticket: its buttons are in the chat.
+  if (a?.kind === "share") return { title: a.label, sub: `A message for @${who}`, echo: true };
   if (need) return { title: `@${who} needs your answer`, sub: need.detail, echo: true };
   if (a?.kind === "failed" || t.outcome === "failed") return { title: `@${who} got stuck`, sub: cut(failedLine(t.error), 80) || "The last try stopped with a problem" };
   // The header line shows the attention's own label: a sub that is that label only repeats it.
@@ -179,7 +183,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   if (d.state === "back") return view("needs", `@${who} needs your answer`, "The meeting asks you something", "needs", "answer");
   if (d.state === "need") {
     const w = needWords(who, t, null);
-    return { ...view("needs", w.title, w.sub, "needs", "answer"), ...(w.echo && { echo: true }) };
+    return { ...view("needs", w.title, w.sub, "needs", "answer"), ...(w.echo && { echo: true }), ...(t.attention?.kind === "share" && { person: true }) };
   }
   if (canResume(t)) return view("plain", "Paused", "Waiting for you to resume.", "idle", "call");
   if (d.state === "done") {
@@ -241,6 +245,7 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
   if (d.state === "back") return line("needs", "Needs your answer", "the meeting asks you", "needs", { warn: true });
   if (d.state === "need") {
     const a = t.attention;
+    if (a?.kind === "share") return line("needs", a.label, "", "needs", { warn: true });
     if (a?.kind === "failed" || t.outcome === "failed") return line("needs", "Got stuck", "", "needs", { warn: true });
     if (a?.kind === "proposal") return line("needs", "Has a proposal", "", "needs", { warn: true });
     if (a?.kind === "reply") return line("needs", "Answered", "your turn", "needs", { warn: true });
@@ -263,7 +268,7 @@ export function boxWords(v: DeskView, d: Desk | undefined, phone: boolean, now: 
     const back = at(d?.restsTill, now);
     return back ? (phone ? `@${v.who} reads this at ${back}` : `Message @${v.who}, it reads this at ${back}`) : `@${v.who} reads this when it is back`;
   }
-  if (v.state === "needs") return "Or answer in your words";
+  if (v.state === "needs" && !v.person) return "Or answer in your words";
   return phone ? `Message @${v.who}` : `Message @${v.who}, or @ someone`;
 }
 

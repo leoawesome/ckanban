@@ -1,0 +1,263 @@
+// The page of someone a ticket was shared with: every address it calls is on the contract's list (contracts/api.md
+// "Sharing a ticket"), it never keeps the link's secret, and it draws a person's words as plain text.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+
+const SECRET = "Ab_-".repeat(10) + "xyz";
+const PAGE = "https://share.example/t/abcdefghi1";
+GlobalRegistrator.register({ url: `${PAGE}#${SECRET}` });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+
+const T = "/api/profiles/:slug/tickets/:id";
+const H = "/api/profiles/:slug/huddles";
+/** Every address the share's own web address answers, as the contract writes it. A new one goes there first. */
+const LIST = [
+  ...["GET me", "PATCH me", "POST open", "POST join", "POST leave", "POST here", "GET events", "GET tickets", "GET messages", "POST messages", "POST messages/:mid/remind", "POST attachments"]
+    .map((r) => r.replace(" ", " /api/share/:sid/")),
+  `GET ${T}`,
+  ...["conversation", "tool/:x", "agent/:x", "workflow/:x/script", "workflow/:x/agent/:y", "simplified", "family-view", "status", "guests", "usage", "diff", "outputs", "outputs/:path*", "file", "live-tab"]
+    .map((r) => `GET ${T}/${r}`),
+  `POST ${T}/find-files`,
+  `GET ${H}`, `GET ${H}/:hid`, `GET ${H}/:hid/participants/:handle/session`, `GET ${H}/:hid/participants/:handle/session/tool/:x`,
+  "GET /api/attachments/:name", "GET /api/attachments/:name/info", "GET /api/avatars",
+].map((r) => new RegExp(`^${r.replace(/:path\*/, ".+").replace(/:\w+/g, "[^/]+")}$`));
+/** The tickets of the share: the one shared and its tasks. */
+const OURS = ["t_shop", "t_list", "t_page"];
+const listed = (method: string, url: string): boolean => {
+  const u = new URL(url, location.href);
+  if (u.origin !== location.origin) return false;
+  const ticket = /\/tickets\/([^/]+)/.exec(u.pathname)?.[1] ?? u.searchParams.get("ticket");
+  if (/\/huddles$/.test(u.pathname) && !u.searchParams.get("ticket")) return false;
+  return LIST.some((r) => r.test(`${method} ${u.pathname}`)) && (!ticket || !u.pathname.startsWith("/api/profiles/") || OURS.includes(ticket));
+};
+
+let calls: { method: string; url: string; body?: string }[] = [];
+const off = () => calls.filter((c) => !listed(c.method, c.url)).map((c) => `${c.method} ${c.url}`);
+const paths = () => new Set(calls.map((c) => `${c.method} ${new URL(c.url, location.href).pathname}`));
+
+const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const BOT = "a".repeat(32);
+const ticket = (id: string, more = {}) => ({ id, title: `Title of ${id}`, status: "in_progress", mode: "auto", order: 0, outcome: "done", createdAt: at(90), updatedAt: at(5), runCount: 1,
+  sessionStarted: true, teammate: BOT, names: { [BOT]: "pip" }, provider: "claude", results: [], ...more });
+const msg = (id: string, from: string, name: string, text: string, more = {}) => ({ id, at: at(4), version: 1, from, name, color: 1, text, files: [], to: "ai", state: "waiting", ...more });
+const QUESTIONS = [{ question: "Which hours on Sundays?", options: [{ label: "9 to 13" }, { label: "Closed" }], multiSelect: false }];
+
+let me: Record<string, any>;
+let answers: Record<string, unknown>;
+function board() {
+  me = { state: "none", owner: { name: "Leo", here: true } };
+  const seat = { handle: "pip", role: "Tests", preset: "pip", botId: BOT, model: null, mode: "tagged", lead: false, canEdit: false, workspace: "shared", status: "idle", kind: "agent", cursor: 2, joinedAt: at(30), provider: "claude", sessionStarted: true, running: false };
+  const huddle = { id: "h_1", hostTicket: "t_shop", status: "live", maxParticipants: 8, findings: [], invited: [], seq: 1, posts: 1, sinceUser: 0, stopReason: null, createdAt: at(30), updatedAt: at(10), template: null, topic: "Is it ready?", brief: null, maxCostUsd: 20, participants: [seat] };
+  const conversation = { start: 0, total: 9, title: null, entries: [
+    { uuid: "e1", at: at(30), role: "user", kind: "text", text: "Build the shop." },
+    { uuid: "e2", at: at(29), role: "assistant", kind: "tool", text: "Read: order/form.tsx", toolUseId: "tool1" },
+    { uuid: "e3", at: at(28), role: "assistant", kind: "tool", text: "Edit: order/form.tsx", toolUseId: "tool2" },
+    { uuid: "e4", at: at(27), role: "assistant", kind: "text", text: "The form is in `order/form.tsx`. See [the other ticket](/bakery/t_secret)." },
+    { uuid: "e5", at: at(26), role: "user", kind: "text", text: "Maya writes: the first words", share: { ids: ["m1"] } },
+    { uuid: "e6", at: at(25), role: "assistant", kind: "text", text: "I need the payment key.", keys: { reason: "To take payments", names: ["PAY_KEY"], keys: [{ name: "PAY_KEY" }] } },
+    { uuid: "e7", at: at(3), role: "assistant", kind: "text", text: "One question.", questions: QUESTIONS },
+  ] };
+  const t = "/api/profiles/bakery/tickets";
+  answers = {
+    "/api/share/abcdefghi1/tickets": { tickets: [ticket("t_shop", { main: true }), ticket("t_list", { partOf: "t_shop", kind: "build", status: "done" }), ticket("t_page", { partOf: "t_shop", kind: "test", running: { startedAt: at(2) } })], after: null },
+    "/api/share/abcdefghi1/messages": { messages: [
+      msg("m1", "p1", "Maya", "the first words", { at: at(27), state: "sent" }),
+      msg("m2", "p2", "Tom", "<img src=x onerror=alert(1)> ![p](https://evil.example/p.png) [[ticket:t_secret]] **bold** https://bakery.example/a"),
+    ], before: null },
+    [`${t}/t_shop/family-view`]: OURS.map((id, i) => ({ id, depth: i ? 1 : 0, parent: i ? "t_shop" : null, model: null, effort: null, costUsd: 0, needsYou: false, summary: null, finishedAt: null, report: false })),
+    [`${t}/t_shop/status`]: { topId: "t_shop", title: "Shop", feature: true, saved: { next: "the hours" }, facts: { size: 3, counts: { done: 1, working: 1 }, groups: [], loose: { total: 2, counts: { done: 1, working: 1 } }, rounds: [], broken: [], paused: [], needsYou: [], prs: [], changes: null }, sections: [{ key: "next", label: "Next", text: "the hours" }], path: "" },
+    "/api/profiles/bakery/huddles": [huddle],
+    "/api/profiles/bakery/huddles/h_1": { huddle, messages: [{ seq: 1, at: at(20), from: "pip", to: [], text: "It works on my phone." }] },
+    "/api/profiles/bakery/huddles/h_1/participants/pip/session": { handle: "pip", kind: "agent", role: "Tests", model: null, mode: "tagged", status: "idle", live: false, costUsd: 0, snapshot: null, ticketId: null, steps: [{ i: 0, kind: "tool", text: "Read: a.ts", at: at(20), toolUseId: "x1" }], total: 1, hasMore: false },
+    "/api/avatars": { [BOT]: { animal: "fox", tile: "cream" } },
+  };
+  for (const id of OURS) Object.assign(answers, {
+    [`${t}/${id}`]: ticket(id), [`${t}/${id}/conversation`]: conversation, [`${t}/${id}/guests`]: { guests: [], turns: [], readOnly: false, readOnlyWhy: null },
+    [`${t}/${id}/outputs`]: [{ name: "plan.md", size: 40, updatedAt: at(8) }, { name: "shop.png", size: 400, updatedAt: at(8) }], [`${t}/${id}/simplified`]: {},
+    [`${t}/${id}/outputs/plan.md`]: "# Plan",
+    [`${t}/${id}/tool/tool1`]: { id: "tool1", name: "Read", input: { file_path: "order/form.tsx" }, output: "x", isError: false },
+    [`${t}/${id}/usage`]: { runs: [{ run: 1, kind: "chat", startedAt: at(30), model: null, tokens: 10, costUsd: 0.01, pct5h: null, plans: {} }], totals: { costUsd: 0.01, tokens: 10, pctCurrentWindow: null, pctLifetime: null }, plans: { claude: { fiveHour: null, week: null } }, family: null, teammates: null, sideCostUsd: 0, window: null },
+    [`${t}/${id}/diff`]: { base: "main", mergeBase: "x", branch: null, additions: 1, deletions: 0, files: [{ path: "order/slots.ts", status: "M", additions: 1, deletions: 0, binary: false, tooLarge: false, hunks: [{ header: "@@ -1 +1 @@", lines: [{ type: "add", text: "const a = 1;", old: null, new: 1 }] }] }] },
+  });
+}
+
+/** The page's event stream, answered by the test. */
+class Stream {
+  static open: Stream[] = [];
+  onmessage: ((m: { data: string }) => void) | null = null;
+  onerror: ((e: unknown) => void) | null = null;
+  onopen: ((e: unknown) => void) | null = null;
+  readyState = 1;
+  constructor(url: string) { calls.push({ method: "GET", url }); Stream.open.push(this); setTimeout(() => this.onopen?.({}), 0); }
+  close() { this.readyState = 2; Stream.open = Stream.open.filter((s) => s !== this); }
+  addEventListener() {}
+  removeEventListener() {}
+}
+const event = (e: object) => act(async () => { for (const s of [...Stream.open]) s.onmessage?.({ data: JSON.stringify(e) }); });
+
+const realFetch = globalThis.fetch;
+const G = globalThis as Record<string, any>;
+const realStream = G.EventSource, realXhr = G.XMLHttpRequest;
+G.EventSource = Stream;
+G.XMLHttpRequest = class { open(method: string, url: string) { calls.push({ method, url }); } setRequestHeader() {} send() {} abort() {} addEventListener() {} upload = { addEventListener() {} }; };
+Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: (url: string) => { calls.push({ method: "POST", url }); return true; } });
+globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+  const url = String(input instanceof Request ? input.url : input), method = (init.method ?? "GET").toUpperCase();
+  const body = init.body ? String(init.body) : undefined;
+  calls.push({ method, url, body });
+  const p = new URL(url, location.href).pathname, own = /^\/api\/share\/abcdefghi1\/(.+)$/.exec(p)?.[1];
+  if (own === "me") return Response.json(me);
+  if (own === "open") return JSON.parse(body!).secret === SECRET ? Response.json({ owner: "Leo" }) : Response.json({ error: "this link has closed" }, { status: 410 });
+  if (own === "join") return Response.json(me = { ...me, state: "waiting", me: { id: "p1", name: JSON.parse(body!).name, color: 0 } }, { status: 201 });
+  if (own === "here") return new Response(null, { status: 204 });
+  if (own === "messages" && method === "POST") { const b = JSON.parse(body!); return Response.json({ message: msg("m9", "p1", "Maya", b.text, { at: at(0), form: b.form ?? null }) }, { status: 201 }); }
+  if (own?.endsWith("/remind")) return Response.json({ message: msg("m9", "p1", "Maya", "x", { version: 2, remindedAt: at(0) }) });
+  const got = answers[p];
+  return got === undefined ? Response.json({ error: "not found" }, { status: 404 }) : typeof got === "string" ? new Response(got) : Response.json(got);
+}) as typeof fetch;
+
+/** This file's own copy of the page's code: the live connection is one per page, and other test files have theirs. */
+const fresh = () => { for (const k of Object.keys(require.cache)) if (k.includes("/web/src/")) delete require.cache[k]; };
+fresh();
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { SharePage } = await import("./SharePage");
+await import("./TicketPage");
+
+let stop = () => {};
+beforeEach(() => { calls = []; board(); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, "", `/t/abcdefghi1#${SECRET}`); });
+afterEach(() => { stop(); stop = () => {}; document.body.innerHTML = ""; });
+afterAll(async () => { fresh(); globalThis.fetch = realFetch; G.EventSource = realStream; G.XMLHttpRequest = realXhr; await GlobalRegistrator.unregister(); });
+
+const settle = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const IN = () => ({ state: "in", me: { id: "p1", name: "Maya", color: 0 }, owner: { name: "Leo", here: true }, ticket: { profile: "bakery", id: "t_shop" } });
+async function open(state?: object) {
+  if (state) me = { ...me, ...state };
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(SharePage, { sid: "abcdefghi1" })));
+  stop = () => act(() => root.unmount());
+  await settle(60);
+}
+const text = () => document.body.textContent ?? "";
+const button = (name: RegExp, all = document) => [...all.querySelectorAll<HTMLElement>("button")].find((b) => name.test((b.getAttribute("aria-label") ?? "") + (b.textContent ?? "")));
+const press = async (el: HTMLElement | null | undefined) => { if (!el) throw new Error("nothing to press"); await act(async () => el.click()); await settle(); };
+const tab = (name: string) => press(document.querySelector<HTMLElement>(`#shp-tab-${name}`));
+const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+test("the list itself says no to anything else", () => {
+  const T1 = "/api/profiles/bakery/tickets/t_shop";
+  for (const [m, u] of [["GET", "/api/state"], ["GET", "/api/profiles"], ["GET", "/api/events"], ["GET", "/api/providers"], ["GET", "/api/profiles/bakery/tickets"], ["POST", `${T1}/chat`], ["PATCH", T1], ["GET", "/api/profiles/bakery/huddles"],
+    ["GET", "/api/profiles/bakery/tickets/t_secret"], ["GET", "https://evil.example/api/avatars"], ["DELETE", "/api/share/abcdefghi1/me"]] as const) expect(listed(m, u), `${m} ${u}`).toBe(false);
+  expect(listed("GET", `${T1}/outputs/mockups/a.html`)).toBe(true);
+});
+
+test("every tab, task, step and button calls only what the shared address answers", async () => {
+  await open(IN());
+  expect(text()).toContain("The form is in");
+  // The steps between two replies, then one step's own text.
+  for (const d of [...document.querySelectorAll<HTMLElement>("#shp-panel button[aria-expanded=false]")]) if (d.isConnected) await press(d);
+  for (const d of [...document.querySelectorAll<HTMLDetailsElement>("details.tool-row")]) await act(async () => { d.open = true; d.dispatchEvent(new Event("toggle")); });
+  await settle();
+  for (const t of ["tasks", "huddle", "changes", "outputs", "usage", "chat"]) {
+    await tab(t);
+    expect(document.querySelector(`#shp-tab-${t}`)?.getAttribute("aria-selected"), t).toBe("true");
+    if (t === "chat") continue;
+    // Whatever can be opened there is opened.
+    for (let i = 0; i < 12; i++) {
+      const b = [...document.querySelectorAll<HTMLElement>("#shp-panel button, #shp-panel summary")][i];
+      if (!b || (b as HTMLButtonElement).disabled || b.matches("[data-task]")) continue;
+      await press(b);
+      if (!document.querySelector(`#shp-tab-${t}`)) break;
+    }
+  }
+  await tab("tasks");
+  const tasks = [...document.querySelectorAll<HTMLElement>("[data-task]")].map((b) => b.dataset.task!);
+  expect(tasks.sort()).toEqual(["t_list", "t_page"]);
+  for (const id of tasks) {
+    await press(document.querySelector<HTMLElement>(`[data-task="${id}"]`));
+    for (const t of ["changes", "outputs", "usage", "chat"]) if (document.querySelector(`#shp-tab-${t}`)) await tab(t);
+    await press(button(/Back to the tasks/));
+  }
+  await event({ type: "ticket.updated", profile: "bakery", ticket: ticket("t_shop", { main: true, running: { startedAt: at(0) } }) });
+  await event({ type: "draft", profile: "bakery", id: "t_shop", text: "Writing now" });
+  await settle(60);
+  expect(off()).toEqual([]);
+  for (const want of ["GET /api/share/abcdefghi1/events", "GET /api/share/abcdefghi1/tickets", "GET /api/profiles/bakery/tickets/t_shop/conversation", "GET /api/profiles/bakery/tickets/t_page/conversation",
+    "GET /api/profiles/bakery/tickets/t_shop/tool/tool1", "GET /api/profiles/bakery/tickets/t_shop/diff", "GET /api/profiles/bakery/tickets/t_shop/usage", "GET /api/profiles/bakery/huddles/h_1"]) expect([...paths()]).toContain(want);
+  // What the page draws loads from the list too: no picture or frame from elsewhere.
+  const loads = [...document.querySelectorAll("img[src], iframe[src]")].map((e) => e.getAttribute("src")!).filter((s) => !/^(data:|blob:|\/assets\/|\/avatars\/)/.test(s));
+  expect(loads.filter((s) => !listed("GET", s))).toEqual([]);
+});
+
+test("a folder without version history has no Changes tab, as on the owner's side", async () => {
+  delete answers["/api/profiles/bakery/tickets/t_shop/diff"];
+  await open(IN());
+  expect(document.querySelector("#shp-tab-outputs")).not.toBeNull();
+  expect(document.querySelector("#shp-tab-changes")).toBeNull();
+});
+
+test("none of the owner's buttons shows", async () => {
+  await open(IN());
+  const seen: string[] = [];
+  for (const t of ["chat", "tasks", "huddle", "changes", "outputs", "usage"]) { await tab(t); seen.push(...[...document.querySelectorAll("button")].map((b) => `${b.getAttribute("aria-label") ?? ""} ${b.textContent ?? ""}`.trim())); }
+  expect(seen.filter((b) => /mark done|start work|\bstop\b|delete|undo change|open in|terminal|invite|add teammate|close huddle|resolve|reveal|finder/i.test(b))).toEqual([]);
+});
+
+test("the way in: name, waiting, in; the secret goes nowhere but the two calls that need it", async () => {
+  await open();
+  expect(document.title).not.toContain("Title of");
+  await type(document.querySelector("input")!, "Maya");
+  await press(document.querySelector<HTMLElement>("button[type=submit]"));
+  expect(text()).toContain("Leo");
+  expect(text()).not.toContain("Title of t_shop");
+  await event({ type: "share.me", ...IN() });
+  await settle(80);
+  expect(text()).toContain("Title of t_shop");
+  expect(document.title).toBe("Title of t_shop");
+  expect(location.hash).toBe("");
+  expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toContain(SECRET);
+  expect(calls.filter((c) => (c.url + (c.body ?? "")).includes(SECRET)).map((c) => c.url)).toEqual(["/api/share/abcdefghi1/open", "/api/share/abcdefghi1/join"]);
+  expect(off()).toEqual([]);
+});
+
+test("a person's words are plain text with links, and the AI's asks for keys are one line", async () => {
+  await open(IN());
+  const tom = [...document.querySelectorAll<HTMLElement>(".person-turn")].find((e) => e.textContent!.includes("onerror"))!;
+  expect(tom.querySelector(".person-text")!.textContent).toBe("<img src=x onerror=alert(1)> ![p](https://evil.example/p.png) [[ticket:t_secret]] **bold** https://bakery.example/a");
+  expect(tom.querySelectorAll("img, button, strong")).toHaveLength(0);
+  expect([...tom.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://evil.example/p.png", "https://bakery.example/a"]);
+  // A message the conversation holds is drawn once, at its entry.
+  expect(text().split("the first words")).toHaveLength(2);
+  expect(text()).toContain("@pip needs a key or password. Leo has to do this.");
+  expect(document.querySelector(".keys-box")).toBeNull();
+  expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.includes("t_secret"))).toEqual([]);
+});
+
+test("a question form is answered as a message that waits for the owner", async () => {
+  await open(IN());
+  const form = document.querySelector<HTMLElement>(".qcard")!;
+  expect(form.querySelector(".qopt.on")!.textContent).toContain("9 to 13");
+  await press(form.querySelector<HTMLElement>(".qmain"));
+  const said = calls.filter((c) => c.method === "POST" && c.url.endsWith("/messages"));
+  expect(said).toHaveLength(1);
+  expect(JSON.parse(said[0].body!)).toMatchObject({ form: "e7" });
+  expect(said[0].body).toContain("9 to 13");
+  expect(off()).toEqual([]);
+});
+
+test("when the share ends, the ticket is gone, the reason shows and nothing calls again", async () => {
+  await open(IN());
+  await event({ type: "share.ended", why: "done" });
+  await settle();
+  expect(text()).toContain("This ticket is finished");
+  expect(text()).not.toContain("Title of t_shop");
+  expect(document.title).toBe("ckanban");
+  const n = calls.length;
+  await settle(100);
+  expect(calls.length).toBe(n);
+  expect(Stream.open).toHaveLength(0);
+});

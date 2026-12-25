@@ -2,6 +2,8 @@ import type { BadgeReader } from "../schedules/jobBadges";
 import { useOwnerName } from "../../hooks/botNames";
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { LiveTabCard } from "./LiveTabCard";
+import { ShareBanner } from "../share/ShareBanner";
+import { ShareButton } from "../share/ShareButton";
 import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
 import { useChatJump } from "../chatsearch/chatJump";
@@ -98,7 +100,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite }: {
+export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -106,6 +108,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   /** Its whole family is in `tickets`; false: some may still be loading. */
   familyHere?: boolean;
   onOpenTicket: (id: string) => void;
+  /** Opens a shared ticket of any board (the banner about someone who waits there). */
+  onOpenShared: (board: string, id: string) => void;
   onClose: () => void;
   backLabel?: string;
   /** The other boards, and the move of this ticket to one (true when it moved): "Move to board" in the ticket menu. */
@@ -1015,7 +1019,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     </div>
   );
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.
-  const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
+  // A person's message has its own buttons in the chat, so no prompt repeats them.
+  const goalLabel = att?.kind === "share" ? null : goal?.button ?? null;
+  const turn = turnStep({ status: ticket.status, working, att, goalLabel, reason, finished, isTask,
     taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun, snoozed: rests ? ticket.snoozed!.attention.kind : undefined });
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? clickStart : clickDone;
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
@@ -1127,6 +1133,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
               </div>
             )}
             <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
+            <ShareButton slug={slug} ticket={ticket} ai={claude} phone={phone} />
             {!phone && menu}
             {dialog}
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
@@ -1146,7 +1153,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
           {timed && <TimeBar bar={timed} head />}
         </header>
 
-        <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} hideFormPrompt={!!questionLabel || !!formClosed} failureShown={failed && tab === "chat"} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
+        <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} hideFormPrompt={!!questionLabel || !!formClosed} failureShown={failed && tab === "chat"} goalLabel={goalLabel === REPLY ? "Answer" : goalLabel} onGoal={goTo}
           sheet={deskPanel} selectSheet={setDeskPanel} settings={settings}
           locked={locked} pausing={pending || stopping} onPause={pause ? changeRun : undefined} onStarted={() => void huddleState.reload()} onError={onError}
           onOpenMeeting={openMeeting}
@@ -1181,6 +1188,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
           )}
 
           <div className="panel-main">
+            <ShareBanner ticket={{ slug, id: ticket.id }} onOpen={onOpenShared} />
             {panelError && (
               <div className="banner error inline panel-error" role="alert">
                 <span>{panelError}</span>

@@ -1,4 +1,5 @@
 import { type ChannelLike, LIVE_NAME, type LocksLike, type PageLike, type SourceLike, createLive } from "../../app/liveEvents";
+import { shareSid, shareSource } from "../shareMode";
 import { NO_ANSWER, boardDown, fromBoard, isNoAnswer } from "../boardDown";
 import type { BusEvent } from "./types/board";
 import type { Ticket } from "./types/ticket";
@@ -73,11 +74,11 @@ async function ask<T>(method: string, url: string, body?: unknown, signal?: Abor
   return data as T;
 }
 
-// One live connection per browser, shared across board tabs (see liveEvents.ts).
+// One live connection per browser, shared across board tabs (see liveEvents.ts). A shared ticket's page has its own.
 const live = createLive<BusEvent>({
-  makeSource: () => new EventSource("/api/events") as unknown as SourceLike,
-  locks: typeof navigator !== "undefined" && navigator.locks ? (navigator.locks as unknown as LocksLike) : null,
-  makeChannel: typeof BroadcastChannel !== "undefined" ? () => new BroadcastChannel(LIVE_NAME) as unknown as ChannelLike : null,
+  makeSource: () => (shareSid() ? shareSource() : new EventSource("/api/events")) as unknown as SourceLike,
+  locks: !shareSid() && typeof navigator !== "undefined" && navigator.locks ? (navigator.locks as unknown as LocksLike) : null,
+  makeChannel: !shareSid() && typeof BroadcastChannel !== "undefined" ? () => new BroadcastChannel(LIVE_NAME) as unknown as ChannelLike : null,
   page: typeof document !== "undefined" ? pageEvents() : null,
   makeAbort: typeof AbortController !== "undefined" ? () => new AbortController() : null,
   onReturn: () => boardDown.suspect(),
@@ -118,6 +119,20 @@ export function onLost(fn: () => void): () => void {
 /** Only allow https links from untrusted data (e.g. PR URLs reported by Claude). */
 export function safeHref(url: string | null | undefined): string | undefined {
   return url && /^https:\/\//.test(url) ? url : undefined;
+}
+
+/**
+ * Copies a text that is still on its way (the answer to the tap that asks for it). An iPhone only lets a page copy
+ * during the tap, so the clipboard gets the promise at once. False: it couldn't be copied; it throws when the text fails.
+ */
+export async function copyLater(text: Promise<string>): Promise<boolean> {
+  if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+      return true;
+    } catch { /* not this browser, or the text failed: which one shows below */ }
+  }
+  return copy(await text);
 }
 
 /** Resolves false when nothing could be copied. Over plain http (a phone on the LAN) navigator.clipboard is missing. */

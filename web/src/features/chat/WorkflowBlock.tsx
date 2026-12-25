@@ -1,3 +1,4 @@
+import { useLookOnly } from "../../lib/lookOnly";
 import { useEffect, useState } from "react";
 import { api, type SessionEntry, type WorkflowAgent, type WorkflowAgentDetail, type WorkflowAgentStatus, type WorkflowInfo } from "../../lib/api";
 import { duration, fullTime } from "../../lib/time";
@@ -31,6 +32,7 @@ export function workflowCounts(w: WorkflowInfo): { done: number; ended: number; 
 }
 
 function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; w: WorkflowInfo }) {
+  const look = useLookOnly();
   const running = w.status === "running";
   const now = useTicker(running);
   const asPlan = useUsdAsPlan();
@@ -79,7 +81,7 @@ function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; 
       {showScript && <pre className="wf-script">{script ?? "Loading…"}</pre>}
       <div className="wf-foot">
         <button className="btn small" onClick={toggleScript}>{showScript ? "Hide script" : "Show script"}</button>
-        {running && w.taskId && <button className="btn small" onClick={stop} disabled={stopping}>{stopping ? "Stopping…" : "Stop workflow"}</button>}
+        {running && w.taskId && !look && <button className="btn small" onClick={stop} disabled={stopping}>{stopping ? "Stopping…" : "Stop workflow"}</button>}
         {total > 0 && <span className="wf-hint">Click an extra agent to see what it did</span>}
       </div>
     </div>

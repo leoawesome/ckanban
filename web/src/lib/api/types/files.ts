@@ -22,6 +22,8 @@ export interface DiffFile {
   deletions: number;
   binary: boolean;
   tooLarge: boolean;
+  /** Only for a colleague on a shared ticket: a file like `.env`, sent without its lines. */
+  holdsKeys?: true;
   hunks: { header: string; lines: DiffLine[] }[];
   /** Not a file: the last row, "… and N more changed files (not shown)" (TicketDiff.moreFiles). */
   more?: boolean;

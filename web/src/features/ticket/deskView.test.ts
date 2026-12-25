@@ -85,6 +85,14 @@ describe("the strip", () => {
     expect(stripRepeats(view({ status: "review", desk: { who: "claude", state: "done" } }, { found: 2 }), none)).toBe(false);
     expect(stripRepeats(view(working), none)).toBe(false);
   });
+  test("a colleague's message waits: nobody says the teammate needs an answer, and the strip leaves the room to the message", () => {
+    const t: DeskTicket = { status: "review", desk: { who: "qa", state: "need" }, attention: { kind: "share", label: "Maya waits" } };
+    const v = view(t);
+    expect(v).toMatchObject({ title: "Maya waits", sub: "A message for @qa" });
+    expect(stripRepeats(v, { button: false, people: false })).toBe(true);
+    expect(boxWords(v, t.desk, false, 0)).toBe("Message @qa, or @ someone");
+    expect(cardDesk(t, "claude", { now: 0 })).toMatchObject({ word: "Maya waits", note: "" });
+  });
   test("nobody here, finished, and just sitting", () => {
     expect(view({ status: "ready", desk: { who: null, state: "empty" } })).toMatchObject({ who: null, title: "Nobody sits here yet", act: "signin" });
     const done: DeskTicket = { status: "review", runStartedAt: T(13, 0), runEndedAt: T(13, 34), runPlan: { ...plan, runStartedAt: T(13), items: plan.items.map((i) => ({ ...i, state: "done" })) }, desk: { who: "codex", state: "done" } };

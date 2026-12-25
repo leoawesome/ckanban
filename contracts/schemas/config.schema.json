@@ -8,6 +8,8 @@
   "properties": {
     "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "The board's HTTP port. Default 7777." },
     "prPollMinutes": { "type": "number", "minimum": 0, "description": "Default 5. Kept in the type; no code reads it today." },
-    "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Loopback port `tailscale serve` points at for phone access. Missing: port + 1 (remoteListenPort in src/integrations/remote.ts)." }
+    "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Loopback port `tailscale serve` points at for phone access. Missing: port + 1 (remoteListenPort in src/integrations/remote.ts)." },
+    "cloudflarePort": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Loopback port cloudflared sends the board's web address to. Missing: port + 2 (cloudflare_port in rust/src/settings.rs)." },
+    "sharePort": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Loopback port cloudflared sends the address of shared tickets to. Missing: port + 3 (share_port in rust/src/settings.rs)." }
   }
 }

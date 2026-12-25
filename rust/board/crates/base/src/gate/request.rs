@@ -25,12 +25,14 @@ pub const FORBIDDEN: &str = "forbidden";
 
 /// `Listener`: the board's own port (this Mac), the phone access port (only `tailscale serve` points at it) or the
 /// Cloudflare gate port (only `cloudflared` points at it; the server checks each request's Cloudflare Access login
-/// before the board sees it).
+/// before the board sees it). `Share` is where colleagues read a shared ticket (`share/gate.rs` in the server): nobody on
+/// it is ever the user, and its requests never reach the board's own request handling; every check says no to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listener {
     Local,
     Remote,
     Cloudflare,
+    Share,
 }
 
 impl Listener {
@@ -134,7 +136,7 @@ pub fn refusal(req: &Seen, port: u16, remote: Option<&RemoteConfig>, via: Listen
         return None;
     }
     // The Cloudflare port has its own gate (`cloudflare_refusal`); this one never lets it in.
-    if via == Listener::Cloudflare {
+    if via == Listener::Cloudflare || via == Listener::Share {
         return Some(FORBIDDEN);
     }
     let Some(remote) = remote else { return Some(PHONE_OFF) };
@@ -162,7 +164,7 @@ pub fn socket_allowed(req: &Seen, port: u16, remote: Option<&RemoteConfig>, via:
     match via {
         Listener::Local => LOCAL_HOSTS.iter().any(|h| origin == format!("http://{h}:{port}")),
         Listener::Remote => remote.is_some_and(|r| origin == remote_url(&r.host)),
-        Listener::Cloudflare => false,
+        Listener::Cloudflare | Listener::Share => false,
     }
 }
 

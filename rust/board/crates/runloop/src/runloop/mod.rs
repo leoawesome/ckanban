@@ -51,6 +51,7 @@ pub mod guest;
 mod guest_held;
 mod send_file;
 pub mod send_cards;
+pub mod share;
 pub mod routes;
 pub mod branch;
 pub mod followwork;

@@ -107,7 +107,11 @@ pub struct Record {
     pub id: String,
     pub kind: String,
     pub content: String,
+    pub comment: String,
 }
+
+/// The comment on the address people share a ticket at: how the board knows a record as its own.
+pub const SHARE_COMMENT: &str = "Made by ckanban for sharing tickets";
 
 /// The calls the setup makes, on top of `Http`.
 pub struct Cloudflare {
@@ -181,12 +185,13 @@ impl Cloudflare {
         Ok(id)
     }
 
-    /// The tunnel sends `host` to the gate port only; everything else gets a 404.
-    pub async fn route_tunnel(&self, account: &str, id: &str, host: &str, gate_port: u16) -> Result<(), ApiError> {
-        let config = json!({ "config": { "ingress": [
-            { "hostname": host, "service": format!("http://127.0.0.1:{gate_port}") },
-            { "service": "http_status:404" }
-        ] } });
+    /// The tunnel sends `host` to the gate port only, and the share address (`crate::share`), while it is open, to the
+    /// share port; everything else gets a 404. The whole list is written each time, so every caller names both.
+    pub async fn route_tunnel(&self, account: &str, id: &str, host: &str, gate_port: u16, share: Option<(&str, u16)>) -> Result<(), ApiError> {
+        let mut ingress = vec![json!({ "hostname": host, "service": format!("http://127.0.0.1:{gate_port}") })];
+        ingress.extend(share.map(|(h, port)| json!({ "hostname": h, "service": format!("http://127.0.0.1:{port}") })));
+        ingress.push(json!({ "service": "http_status:404" }));
+        let config = json!({ "config": { "ingress": ingress } });
         self.call("PUT", &format!("/accounts/{account}/cfd_tunnel/{id}/configurations"), Some(config)).await.map(|_| ())
     }
 
@@ -211,12 +216,25 @@ impl Cloudflare {
     pub async fn records(&self, zone: &str, host: &str) -> Result<Vec<Record>, ApiError> {
         let r = self.call("GET", &format!("/zones/{zone}/dns_records?name={}", enc(host)), None).await?;
         Ok(r.as_array()
-            .map(|a| a.iter().filter(|x| text(x, "name") == host).map(|x| Record { id: text(x, "id"), kind: text(x, "type"), content: text(x, "content") }).collect())
+            .map(|a| a.iter().filter(|x| text(x, "name") == host).map(|x| Record { id: text(x, "id"), kind: text(x, "type"), content: text(x, "content"), comment: text(x, "comment") }).collect())
             .unwrap_or_default())
     }
 
+    fn cname_for(host: &str, tunnel_id: &str, comment: &str) -> Value {
+        json!({ "type": "CNAME", "name": host, "content": tunnel_target(tunnel_id), "proxied": true, "ttl": 1, "comment": comment })
+    }
+
     fn cname(host: &str, tunnel_id: &str) -> Value {
-        json!({ "type": "CNAME", "name": host, "content": tunnel_target(tunnel_id), "proxied": true, "ttl": 1, "comment": "Made by ckanban for phone access" })
+        Self::cname_for(host, tunnel_id, "Made by ckanban for phone access")
+    }
+
+    /// The share address's record: made (`id` None) or pointed at this tunnel again. Its id.
+    pub async fn share_cname(&self, zone: &str, id: Option<&str>, host: &str, tunnel_id: &str) -> Result<String, ApiError> {
+        let body = Some(Self::cname_for(host, tunnel_id, SHARE_COMMENT));
+        match id {
+            Some(id) => self.call("PUT", &format!("/zones/{zone}/dns_records/{id}"), body).await.map(|_| id.to_string()),
+            None => Ok(text(&self.call("POST", &format!("/zones/{zone}/dns_records"), body).await?, "id")),
+        }
     }
 
     pub async fn create_cname(&self, zone: &str, host: &str, tunnel_id: &str) -> Result<String, ApiError> {

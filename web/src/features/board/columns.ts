@@ -24,7 +24,10 @@ interface Placed {
 export const saysSnoozed = <T extends Pick<Placed, "snoozed" | "tracking">>(t: T): t is T & { snoozed: NonNullable<T["snoozed"]> } => !!t.snoozed && !t.tracking?.on;
 
 /** Kinds that stop the AI until the user acts: they lead Need me (inboxOrder.ts WAITING_KINDS, kept in step). */
-const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle"]);
+const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle", "share"]);
+
+/** Someone the ticket is shared with waits for the user: it leads Need me, also while a run works, snoozed or on Tracking only. */
+const personWaits = (t: Placed): boolean => t.attention?.kind === "share" && t.status !== "done";
 
 /**
  * Need me (status `review`'s column) is a view, not a status: every Review card, and every card that waits on the
@@ -32,7 +35,7 @@ const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled
  * and a card whose own run is working stays where it works. A main ticket in Review whose tasks work, or whose run goes on
  * with its plan, waits on nobody unless the server names something; nor does one resting at a usage limit. Cards on Tracking only have rules of their own (placeOf).
  */
-export const needsMe = (t: Placed): boolean => (t.status === "review" && !(!t.attention && (familyBusy(t) || planGoesOn(t) || restsAtLimit(t)))) || (!!t.attention && t.status !== "done" && !t.running);
+export const needsMe = (t: Placed): boolean => personWaits(t) || (t.status === "review" && !(!t.attention && (familyBusy(t) || planGoesOn(t) || restsAtLimit(t)))) || (!!t.attention && t.status !== "done" && !t.running);
 
 /** Whether this card in Need me blocks the AI (it leads the column) rather than waits to be checked. */
 export const blocksAi = (t: Placed): boolean => !!t.attention && BLOCKING.has(t.attention.kind);
@@ -106,6 +109,7 @@ export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Place,
 
 /** The list a ticket joins: the queue, Tracking, Need me, In Progress for a busy feature or one resting at a limit, else its status. */
 export function placeOf(t: Placed): Place {
+  if (personWaits(t)) return "review";
   if (waitsForSlot(t)) return "ready";
   // Snoozed, it rests in the Tracking row whatever its status, unless its own run or a step of its own works.
   if (t.snoozed && t.status !== "done" && t.status !== "ready") return t.running || t.stepsRunning ? "in_progress" : "tracking";
@@ -136,8 +140,10 @@ function byCheck(a: Placed, b: Placed): number {
   return x && y ? x.localeCompare(y) || a.order - b.order : x ? -1 : y ? 1 : a.order - b.order;
 }
 
-/** Need me's order: pinned first, then cards that block the AI, then cards to check; newest wait first in each. */
+/** Need me's order: a person who waits first, then pinned, then cards that block the AI, then cards to check; newest wait first in each. */
 function byNeed(a: Placed, b: Placed): number {
+  const person = Number(personWaits(b)) - Number(personWaits(a));
+  if (person) return person;
   if (a.pinnedAt || b.pinnedAt) return byPlace(a, b);
   const block = Number(blocksAi(b)) - Number(blocksAi(a));
   if (block) return block;

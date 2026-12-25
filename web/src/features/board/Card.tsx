@@ -43,6 +43,8 @@ import { machine } from "../../lib/host";
 import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
 import { CarrySheet } from "../ticket/CarrySheet";
 import { CardFoot, RowFace } from "./CardFoot";
+import { ShareStrip, WaitingButton, WaitingLines } from "../share/CardShare";
+import { useShareOf } from "../share/store";
 import { cardDesk, deskWho } from "../ticket/deskView";
 import { timeBar } from "./finishTime";
 
@@ -298,6 +300,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const timed = working && !!(ticket.finishTime?.by || fc?.finish || fc?.finishAll);
   const now = useNow(att || timed || ticket.snoozed || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
   // The desk: who sits here, one word, the count of its steps (a main ticket's tasks while it has none of its own).
+  // Shared by link: a frame and a strip; a person's message shows whole, with Send.
+  const shared = useShareOf(limit?.slug ?? "", ticket.id);
+  const personWaits = !!shared?.waiting.length && !done;
   const desk = cardDesk(ticket, ai, { now, works: !ownWorking && familyWorks && !att ? (fc?.line ? familyLineText(fc.line, fc) : "its tasks work") : null, tasks: fc ? taskCount(fc) : null });
   const bar = timed ? timeBar(ticket, Date.now(), !!att) : null;
   const [picking, setPicking] = useState(false);
@@ -393,7 +398,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const waitsHere = !!att && waitsWhereItWorks(ticket, column);
   const kind = column === "review" || waitsHere ? needKind(ticket) : null;
   const rests = quietRow && saysSnoozed(ticket) ? ticket.snoozed : null;
-  const status = rests ? <span className="badge stopped">{snoozedText(rests.until, now)}</span> : quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork && !waitsHere ? null
+  const status = rests ? <span className="badge stopped">{snoozedText(rests.until, now)}</span> : quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork && !waitsHere && !personWaits ? null
     : kind ? <><span className={`need-kind ${kind.tone}`}>{kind.text}</span>{(desk.state === "choose" || desk.state === "resting") && desk.note && <span> {desk.note}</span>}</>
     : badge) || null;
   const foot = !row || (column === "backlog" && atWork);
@@ -440,13 +445,15 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const action = dragging ? null
     : onBack ? <button type="button" className="btn small card-act" onClick={(e) => { e.stopPropagation(); onBack(); }} onPointerDown={stop} onKeyDown={stop}>{rests ? "Unsnooze" : "Bring back"}</button>
     : limit && desk.pick ? <button type="button" className="btn small primary card-act" onClick={(e) => { e.stopPropagation(); setPicking(true); }} onPointerDown={stop} onKeyDown={stop}>Pick</button>
+    : personWaits ? <WaitingButton share={shared} ai={sits} onOpen={() => { clearArrival(ticket.id); onClick?.(); }} />
     : need ? <NeedButton ticket={ticket} need={need} />
     : stalled && foot ? <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} /> : null;
   return (
     <ChatTeammate.Provider value={owner ? { handle: owner, name: sits } : null}>
     <article ref={ref}
-      className={`card${row ? " is-row" : ""} ${dragging ? "dragging" : ""} ${done ? "is-done" : ""} ${queued && !working ? "is-queued" : ""} ${working || huddleLine ? "is-running" : ""} ${quiet ? "is-quiet" : ""} ${att ? `needs-you att-${att.kind}` : ""}${arrival.ring ? " just-arrived" : ""}${pinned ? " is-pinned" : ""}${pinBtn ? " has-pin" : ""}${pinBtn && phone ? " pin-phone" : ""}`}
+      className={`card${row ? " is-row" : ""} ${dragging ? "dragging" : ""} ${done ? "is-done" : ""} ${queued && !working ? "is-queued" : ""} ${working || huddleLine ? "is-running" : ""} ${quiet ? "is-quiet" : ""} ${att ? `needs-you att-${att.kind}` : ""}${arrival.ring ? " just-arrived" : ""}${pinned ? " is-pinned" : ""}${pinBtn ? " has-pin" : ""}${pinBtn && phone ? " pin-phone" : ""}${shared ? " is-shared" : ""}`}
       onClick={() => { clearArrival(ticket.id); onClick?.(); }} onMouseEnter={arrival.isNew ? () => clearArrival(ticket.id) : undefined}>
+      {shared && <ShareStrip share={shared} />}
       {pinBtn && <PinButton pinned={pinned} onPin={onPin} />}
       {pinned && <div className="card-pinned-label" aria-hidden><PinIcon size={12} /> Pinned</div>}
       {part && (
@@ -484,7 +491,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {aiWait && (
         <div className="card-ai-wait" title={aiWait}><ClockIcon size={12} strokeWidth={1.8} /><span>{aiWait}</span></div>
       )}
-      {!aiWait && (message ? (
+      {personWaits ? <WaitingLines waiting={shared.waiting} id={a11yId && `${a11yId}-line`} /> : !aiWait && (message ? (
         <div className="card-last card-message" title={message} id={a11yId && `${a11yId}-line`}>{message}</div>
       ) : failed ? (
         <div className="card-note" title={failed} id={a11yId && `${a11yId}-line`}>{failed}</div>

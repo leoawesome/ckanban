@@ -18,15 +18,16 @@ type Tab = (typeof TABS)[number];
 /**
  * Header menu → Phone access, two tabs: Tailscale (the tailnet link, its QR code and the on/off switch, same as
  * `ckanban remote`) and Your web address (Cloudflare with an email login, same as `ckanban remote cloudflare`).
+ * start: the tab to open on (sharing a ticket needs the web address).
  */
-export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => void; onOpenTicket?: (board: string, id: string) => void }) {
+export function PhoneAccessDialog({ onClose, onOpenTicket, start }: { onClose: () => void; onOpenTicket?: (board: string, id: string) => void; start?: Tab }) {
   const [state, setState] = useState<RemoteState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [cf, setCf] = useState<CfState | null>(null);
   const [cfFailed, setCfFailed] = useState(false);
-  const [tab, setTab] = useState<Tab>("tailscale");
+  const [tab, setTab] = useState<Tab>(start ?? "tailscale");
   // Keep the last snapshot visible, but never authorize edits from stale data.
   const [verified, setVerified] = useState<boolean>();
   const version = useRef(0);
@@ -38,7 +39,7 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
   const [leave, setLeave] = useState<(() => void) | null>(null);
   const privateWork = keyDirty || agentDirty;
   const dirty = access.dirty || privateWork;
-  const picked = useRef(false);
+  const picked = useRef(!!start);
   const ids = useId();
   useNow();
 

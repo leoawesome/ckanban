@@ -35,3 +35,5 @@ On phones, tapping a small tile scrolls the row of tiles to the top, so the list
 While a card is held on a phone, `Board.tsx` stops the page from scrolling under the finger (a `touchmove` listener that is there before the touch starts); otherwise the phone would scroll and end the drag.
 
 `SentMessagesDialog.tsx` (Menu, Sent messages): what goes out without asking, each with Remove, and the messages that went out on every board, a page at a time.
+
+A shared ticket's card (`features/share/CardShare.tsx`) has a strip on top. While a person waits (`attention.kind` "share") it leads Need me, also while its run works, and shows their words with Send.

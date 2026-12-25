@@ -1,3 +1,4 @@
+import { shareSid } from "../shareMode";
 import type { Loop, LoopInput, LoopTest, Pass } from "../../features/schedules/automationTypes";
 import type { Status } from "../../features/board/columns";
 import type { ContextView } from "../../features/chat/contextText";
@@ -38,6 +39,7 @@ import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, R
 import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { AlwaysOk, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage } from "./types/usage";
+import type { ShareAddress, ShareMessage, ShareMessagePage, SharesState, ShareVia, ShareView } from "./types/share";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
 
@@ -63,6 +65,12 @@ const jb = (slug: string, id?: string) =>
 
 const t = (slug: string, id?: string) =>
   `/api/profiles/${encodeURIComponent(slug)}/tickets${id ? `/${encodeURIComponent(id)}` : ""}`;
+
+const shareUrl = (slug: string, id: string) => `${t(slug, id)}/share`;
+
+/** Asks before a ticket is marked done by hand while someone else is in it (features/share); it throws NotStarted on "Not yet". */
+let beforeDone: ((slug: string, id: string) => Promise<() => void> | null) | null = null;
+export function setBeforeDone(fn: typeof beforeDone) { beforeDone = fn; }
 
 const floatingUrl = (slug: string | null) => `/api/floating-ais${slug ? `?profile=${encodeURIComponent(slug)}` : ""}`;
 const chatsUrl = (slug: string, id?: string) =>
@@ -546,7 +554,28 @@ export const api = {
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
   updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
-    req<Ticket>("PATCH", t(slug, id), patch, signal),
+{
+    const asked = patch.status === "done" ? beforeDone?.(slug, id) : null;
+    const save = () => req<Ticket>("PATCH", t(slug, id), patch, signal);
+    return asked ? asked.then((said) => save().then((ticket) => { said(); return ticket; })) : save();
+  },
+  // ---- sharing a ticket by link (features/share) ----
+  shares: () => req<SharesState>("GET", "/api/shares"),
+  startShare: (slug: string, id: string, body: { ownerName: string; ask: boolean }) => req<{ share: ShareView; link: string }>("POST", shareUrl(slug, id), body),
+  updateShare: (slug: string, id: string, patch: { ask?: boolean; ownerName?: string; keep?: true }) => req<{ share: ShareView }>("PATCH", shareUrl(slug, id), patch),
+  stopShare: (slug: string, id: string) => req<{ ended: true }>("DELETE", shareUrl(slug, id)),
+  newShareLink: (slug: string, id: string) => req<{ share: ShareView; link: string }>("POST", `${shareUrl(slug, id)}/link`),
+  /** name: the one on this page. When it changed meanwhile nobody is let in: 409 with the `name` and `share` of now. */
+  answerJoin: (slug: string, id: string, person: string, name: string, answer: "let-in" | "not-now") =>
+    req<{ share: ShareView }>("POST", `${shareUrl(slug, id)}/joins/${encodeURIComponent(person)}`, { answer, name }),
+  removePerson: (slug: string, id: string, person: string) => req<{ share: ShareView }>("DELETE", `${shareUrl(slug, id)}/people/${encodeURIComponent(person)}`),
+  shareMessages: (slug: string, id: string, before?: string | null) =>
+    req<ShareMessagePage>("GET", `${shareUrl(slug, id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
+  sendShareMessages: (slug: string, id: string, body: { items: { id: string; version: number }[]; text?: string; via: ShareVia }) =>
+    req<{ messages: ShareMessage[] }>("POST", `${shareUrl(slug, id)}/messages/send`, body),
+  answerShareMessage: (slug: string, id: string, message: string, what: "undo" | "skip") =>
+    req<{ messages: ShareMessage[] }>("POST", `${shareUrl(slug, id)}/messages/${encodeURIComponent(message)}/${what}`),
+  setShareAddress: (hostname: string) => req<{ address: ShareAddress }>("POST", "/api/shares/address", { hostname }),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>
     req<void | { cancelledJobs: Job[] }>("DELETE", `${t(slug, id)}${cancelJobs?.length ? `?cancelJobs=${cancelJobs.map(encodeURIComponent).join(",")}` : ""}`),
@@ -612,7 +641,7 @@ export const api = {
    *  an @name in them calls no visitor and they are never taken for the user's.
    *  `own`: the words in such a message the user did type; the run log keeps them as theirs (`by`, `typed`). */
   chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; mentions?: PickedMention[]; restartEligible?: boolean; requestId?: string; signal?: AbortSignal } = {}) =>
-    req<Ticket & { guestTurn?: string; sentBefore?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: opts.requestId ?? crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), mentions: opts.mentions, typed: opts.typed === true, own: opts.own, restartEligible: opts.restartEligible === true }, opts.signal),
+    req<Ticket & { guestTurn?: string; shareMessage?: string; sentBefore?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: opts.requestId ?? crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), mentions: opts.mentions, typed: opts.typed === true, own: opts.own, restartEligible: opts.restartEligible === true }, opts.signal),
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),
@@ -834,7 +863,7 @@ export const api = {
   uploadAttachment,
   /** Whether this page can take a Mac screenshot (only the board opened on the Mac it runs on); asked once per page. */
   screenshotAvailable: (): Promise<boolean> =>
-    (shotAvailable ??= fetch("/api/screenshot").then((r) => (r.ok ? r.json() : null)).then((d: any) => d?.available === true, () => false)),
+    (shotAvailable ??= shareSid() ? Promise.resolve(false) : fetch("/api/screenshot").then((r) => (r.ok ? r.json() : null)).then((d: any) => d?.available === true, () => false)),
   /**
    * Shows the Mac's crosshair and keeps the dragged region as an attachment: `{url}`, or `{cancelled}` after Esc. A
    * screenshot already open (409) counts as cancelled; other refusals throw with the server's words.

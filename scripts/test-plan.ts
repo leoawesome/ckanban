@@ -57,7 +57,11 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/data/src/tickets/routes.rs", ["board-writes", "board-family-writes", "ticket", "upload-arrived"]],
   // Codex, Gemini, Grok and ACP: the contract tests that run them on their fakes (test/fixtures/fake-codex.ts, fake-agy.ts).
   ["rust/board/crates/ais/src/provider/", ["acp-", "chat-rewind-ais", "providers", "ask-ticket", "avatars", "handoff", "lost-session"]],
-  ["rust/src/outside/cloudflare/", ["cloudflare", "remote"]],
+  ["rust/src/outside/cloudflare/", ["cloudflare", "remote", "share-address"]],
+  // Sharing a ticket by link: its port, people, messages and alerts (test/contract/share.ts sets it up).
+  ["rust/src/share/", ["share-"]],
+  ["rust/src/mask.rs", ["share-hidden", "passes"]],
+  ["rust/board/crates/runloop/src/runloop/share.rs", ["share-messages", "share-people"]],
   ["rust/src/outside/claude_signin.rs", ["claude-signin"]],
   ["rust/src/outside/signin/", ["claude-signin"]],
   ["rust/src/mcp/", ["mcp", "connections", "passes", "cli-", "run-plan"]],

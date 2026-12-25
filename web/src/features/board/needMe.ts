@@ -14,6 +14,7 @@ export const waitsWhereItWorks = (t: Waiting, column: string): boolean =>
 /** The kind chip in a Need me card's bottom line, its one status ("Review", "Stopped", "Questions", "Failed"…). */
 export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "stop" | "ask" } {
   const kind = t.attention?.kind;
+  if (kind === "share") return { text: t.attention!.label, tone: "ask" };
   if (kind === "failed") return { text: "Failed", tone: "stop" };
   if (kind === "stalled") return { text: "Stalled", tone: "stop" };
   if (kind === "limit") return { text: "Limit", tone: "stop" };
@@ -58,6 +59,7 @@ const SHORT: Record<string, string> = { "Answer questions": "Answer", "See what 
  * says the ticket needs ("Answer", "See why"), else Open. A failed run's card says why itself: Open.
  */
 export function needAction(t: Waiting): { label: string; done: boolean } {
+  if (t.attention?.kind === "share") return { label: "Open", done: false };
   if (t.attention?.kind === "review" || (t.status === "review" && !t.attention)) return { label: "Mark done", done: true };
   if (runFailed(t)) return { label: "Open", done: false };
   const goal = attentionGoal(t.attention);

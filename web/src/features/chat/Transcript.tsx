@@ -5,6 +5,7 @@ import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
 import { keepInside } from "./outsideText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
+import { useLookOnly } from "../../lib/lookOnly";
 import { MAX_LINKED_IDS, TicketLinkContext, type TicketHit } from "../../lib/ticketLinkContext";
 import { ticketIdsIn } from "../board/ticketLinks";
 import { ticketChips } from "./ticketChips";
@@ -53,9 +54,10 @@ const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 /** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
 type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null };
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>, wholeLinks?: boolean): string {
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>, wholeLinks?: boolean, look?: boolean): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (guarded) keepInside(doc);
+  if (look) boardLinks(doc);
   if (commands?.length) mentionChips(doc, commands);
   if (handles?.length) handleChips(doc, handles);
   // Pasted images: the UI URL, or the absolute file path Claude was given in its prompt (seen in the chat history).
@@ -81,6 +83,21 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   copyBars(doc);
   if (drafts) draftCards(doc);
   return doc.body.innerHTML;
+}
+
+/** On the page of someone a ticket was shared with, a link into the board (this Mac, or a ticket's address) opens
+ *  nothing for them: its words stay. Files and other sites keep their link. */
+const HERE = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
+const TICKET_HASH = /^#\/[^/]+\/t_\d{8}_/;
+function boardLinks(doc: Document) {
+  doc.querySelectorAll("a[href]").forEach((a) => {
+    const href = a.getAttribute("href")!;
+    if (ATTACHMENT_SRC.test(href)) return;
+    let to: URL;
+    try { to = new URL(href, location.origin); } catch { return; }
+    if (to.origin !== location.origin && !HERE.test(to.hostname) && !TICKET_HASH.test(to.hash)) return;
+    a.replaceWith(...a.childNodes);
+  });
 }
 
 /** An address inside a typed-out command ("Run curl https://…") goes back to plain text. */
@@ -440,6 +457,7 @@ const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, Tick
  */
 export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped, names, wholeLinks }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean; names?: ReadonlyMap<string, string>; wholeLinks?: boolean }) {
   const links = useContext(FileLinkContext);
+  const look = useLookOnly();
   const clean = useMemo(() => DOMPurify.sanitize((tagsAsTyped ? asTyped.parse(text, { async: false }) : marked.parse(text, { async: false, breaks: true })) as string, PURIFY), [text, tagsAsTyped]);
   // Inside a ticket, paths of files that exist become chips; they show once the board says which exist.
   const wanted = useMemo(() => (links ? pathsIn(clean, names) : []), [clean, links, names]);
@@ -465,7 +483,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const board = tickets?.board ?? null;
   const shown = useMemo(() => (tickets && ids.length ? { found, board } : undefined), [tickets, ids.length > 0, found, board]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names, wholeLinks), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names, wholeLinks]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names, wholeLinks, look), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names, wholeLinks, look]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   // A photo opened from this text: the viewer steps through this message's photos.
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);

@@ -413,6 +413,8 @@ export interface Ticket {
   session?: SessionSummary | null;
   /** Why the ticket is waiting on you ("Your turn"), computed by the server. */
   attention?: Attention | null;
+  /** Shared by link now (true) or once (false: its chat still has people's messages). Missing: never. */
+  shared?: boolean;
   /** Snoozed from the Inbox: what it waits for and until when (attention is null meanwhile). */
   snoozed?: { attention: Attention; until: string } | null;
   /** Older tickets can still host a room opened before restart. */

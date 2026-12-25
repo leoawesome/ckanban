@@ -3,6 +3,7 @@ import { api, COLUMNS, type InboxItem, type Status, type Ticket } from "../lib/a
 import { toast } from "../components/toast";
 import { tapFailed } from "../components/tapFailed";
 import { noteOwnAction } from "../features/helper/sounds";
+import { maySetDone } from "../features/share/store";
 
 /** One line for a tap on several tickets, with the first one's reason. */
 function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
@@ -28,6 +29,8 @@ export function useInboxActions({
 }) {
   // Inbox triage on any board: the entry leaves the list (and the counts) at once, the server confirms.
   const inboxDone = async (i: InboxItem) => {
+    // Done ends sharing: asked before the row leaves.
+    if (!(await maySetDone(i.profile, i.id))) return;
     noteOwnAction(`${i.profile}/${i.id}`);
     setInbox((l) => l.filter((x) => x !== i));
     setSnoozed((l) => l.filter((x) => x !== i));

@@ -65,6 +65,8 @@ export interface QueuedMessage {
   slash?: "prompt" | "local";
   /** A Connect box's or key box's "carry on" message from the board: Claude reads it, the chat never shows it. */
   boardResume?: boolean;
+  /** People's messages the user sent on, on their way to the AI: the chat draws those, not this one. */
+  share?: { ids: string[] };
 }
 
 export interface SessionMessage {
@@ -118,6 +120,8 @@ export interface SessionEntry {
   agent?: AgentInfo;
   /** A workflow Claude started (kind "workflow"): its phases and helper agents. */
   workflow?: WorkflowInfo;
+  /** People's messages the user sent on (features/share): the chat draws those here instead of the entry's text. */
+  share?: { ids: string[] };
   questions?: Question[];
   proposal?: Proposal;
   /** Claude offered to branch this ticket (Branch button). */

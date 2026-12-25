@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Status } from "./columns";
-import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, nextCheck, nextInColumn, regroupByColumn, STATUS_MENU, staysPut } from "./columns";
+import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, needsMe, nextCheck, nextInColumn, regroupByColumn, STATUS_MENU, staysPut } from "./columns";
 import { opensNewTab } from "../../lib/links";
 
 const tk = (id: string, status: Status, order: number, extra: { slotWait?: { at: string }; pinnedAt?: string | null } = {}) => ({ id, status, order, ...extra });
@@ -288,4 +288,13 @@ test("a card shown in In Progress with another status, let go in that tile, chan
   expect(staysPut({ ...card, status: "in_progress", running: true }, "in_progress")).toBe(false);
   expect(staysPut({ ...card, status: "ready" }, "in_progress")).toBe(false);
   expect(staysPut({ ...card, status: "review" }, "in_progress")).toBe(false);
+});
+
+test("a person who waits on a shared ticket leads Need me, also while its run works; a Done one stays done", () => {
+  const maya = { kind: "share", label: "Maya waits", since: "2026-12-25T10:00:00.000Z" };
+  const running = { ...tk("shared", "in_progress", 5), running: true, attention: maya };
+  expect(needsMe(running)).toBe(true);
+  expect(rests("in_progress", { running: true, attention: maya })).toBe("review");
+  expect(columnOrder([tk("pinned", "review", 0, { pinnedAt: "2026-12-25T11:00:00.000Z" }), running], "review")[0]).toBe("shared");
+  expect(needsMe({ ...tk("over", "done", 0), attention: maya })).toBe(false);
 });

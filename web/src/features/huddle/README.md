@@ -16,3 +16,5 @@ Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to the
 - `api.meetingOptions`, and `progress`, `doing`, `gone`, `waitUntil`, `leftOut` and `result` in `lib/api/types/huddle.ts`, follow contracts/api.md "Huddles: a meeting called from a desk". The Huddle tab also marks a deleted teammate ("deleted from your team") and a waiting meeting ("starts 16:00").
 - `MeetingSheet.tsx` "Call a meeting": one question, a squad or teammates picked by hand, then Start (the likely squad is picked already). With someone resting: "Start with 4" or "Wait for all". Spending limits and own roles stay in the Huddle tab's form (`HuddleStart.tsx`), opened from its last line.
 - `LookIn.tsx`: who is in the meeting and what each one is doing. `MeetingResult.tsx`: the answer in the chat. Words and rules: `meetingText.ts`; who is in, and fetching the result: `meetingPeople.ts`.
+
+The page of someone a ticket was shared with shows a huddle to read (`features/sharepage/SharedHuddle.tsx`): `HuddlePanel.tsx` and `HuddleSession.tsx` hide the owner's buttons and session ids inside `LookOnly`.

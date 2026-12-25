@@ -1,3 +1,4 @@
+import { useLookOnly } from "../../lib/lookOnly";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { copy } from "../../lib/api";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
@@ -40,11 +41,13 @@ export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; s
  */
 export function ClaudeAvatar() {
   const { who, name } = useSpeaker();
+  const look = useLookOnly();
   const label = `Change ${possessive(name)} avatar`;
   // Its blink pauses while scrolled out of view (stillOffscreen.ts).
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => (ref.current ? stillOffscreen(ref.current) : undefined), []);
   if (!who) return null;
+  if (look) return <span className="turn-av claude"><ClaudeFace size={36} /></span>;
   return (
     <button ref={ref} type="button" className="turn-av claude turn-av-btn" aria-label={label} title={label}
       onClick={(e) => { e.stopPropagation(); openAvatarEditor(who); }}>

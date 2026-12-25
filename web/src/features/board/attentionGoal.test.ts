@@ -69,3 +69,7 @@ test("an open key box or connect box leads to the box with its own words", () =>
   expect(k.button).toBe("Add keys");
   expect(k.targets[0]).toBe(".keys-box:not(.done):not(.connect-box)");
 });
+
+test("a person who waits leads to their message in the chat", () => {
+  expect(attentionGoal({ kind: "share", label: "Maya waits" })).toEqual({ button: "See the message", tab: "chat", targets: [".person-acts", ".person-turn"] });
+});

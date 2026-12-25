@@ -5,6 +5,8 @@
 // as soon as an answer comes (the live connection's reconnect then refetches everything).
 // Kept free of DOM and React types so bun tests can drive it with a fake clock.
 
+import { therePath } from "./shareMode";
+
 /** "checking": something failed and the page is asking; nothing shows yet, but the error toasts of background loads are held. */
 export type DownState = "up" | "checking" | "down" | "gaveUp";
 
@@ -131,7 +133,7 @@ async function probeBoard(): Promise<boolean> {
   const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
   const t = setTimeout(() => ac?.abort(), PROBE_TIMEOUT_MS);
   try {
-    const r = await fetch("/api/restart", { cache: "no-store", signal: ac?.signal });
+    const r = await fetch(therePath(), { cache: "no-store", signal: ac?.signal });
     return fromBoard(r.status, r.status < 500 || await r.json().then(() => true, () => false));
   } catch {
     return false;

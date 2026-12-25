@@ -185,6 +185,10 @@ pub fn payload_of(m: &Map<String, Value>) -> Value {
     if truthy(m.get("messageId")) {
         p.insert("messageId".into(), m.get("messageId").cloned().unwrap_or(Value::Null));
     }
+    // A colleague's message on a shared ticket (`share/alerts.rs` in the server): what its Send needs. `hide` drops it.
+    if let Some(share) = m.get("share").filter(|s| s.is_object()) {
+        p.insert("share".into(), share.clone());
+    }
     Value::Object(p)
 }
 
@@ -537,6 +541,15 @@ mod tests {
         let mut none = base;
         none["messageId"] = Value::Null;
         assert_eq!(tap_url(&m(none)), "http://localhost:3000/#/b");
+    }
+
+    #[test]
+    fn a_colleagues_message_carries_what_its_send_needs_unless_hidden() {
+        let m = json!({ "title": "Maya wrote", "body": "hi", "url": "http://x/#/b/t1", "tag": "share/b/t1/s1", "share": { "board": "b", "ticketId": "t1", "id": "s1", "version": 1, "buttons": true } });
+        let p = payload_of(m.as_object().unwrap());
+        assert_eq!(p["share"], m["share"]);
+        let h = hide(&p, false);
+        assert!(h.get("share").is_none() && !h.to_string().contains("Maya"), "{h}");
     }
 
     #[test]

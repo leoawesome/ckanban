@@ -458,8 +458,17 @@ pub struct UserText {
     pub wake: Option<String>,
     /// The board told the AI that its questions form is still open (`FORM_OPEN_NOTE`).
     pub form_open: bool,
+    /// The colleagues' messages the user passed on in it (`SHARE_ATTR`): their ids.
+    pub share: Vec<String>,
 }
 
+/// The attribute of a message the user passed on from colleagues on a shared ticket: the ids of what they wrote.
+pub const SHARE_ATTR: &str = "share";
+static SHARE_IDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<ckanban-context\b[^>]* share="([^"]*)""#).expect("valid regex"));
+/// The ids of the colleagues' messages that `text`, a message with the board's blocks after it, passes on.
+pub fn share_ids(text: &str) -> Vec<String> {
+    SHARE_IDS.captures_iter(text).flat_map(|c| c[1].split(',').filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>()).collect()
+}
 static HUDDLE_ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#" huddle="([^"]*)""#).expect("valid regex"));
 static WAKE_ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#" wake="([^"]*)""#).expect("valid regex"));
 static NOTE_ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"note="([^"]*)""#).expect("valid regex"));
@@ -494,7 +503,7 @@ pub fn user_text(content: &Value) -> Option<UserText> {
         Value::String(s) => s,
         _ => return None,
     };
-    let plain = |kind, text: String| UserText { kind, text, huddle: None, setup: None, command: None, wake: None, form_open: false };
+    let plain = |kind, text: String| UserText { kind, text, huddle: None, setup: None, command: None, wake: None, form_open: false, share: Vec::new() };
     // A box's resume message: never shown (only a setup the same run did stays, as its row).
     let (stripped, hidden) = without_hidden(content);
     let content: &str = &stripped;
@@ -517,7 +526,9 @@ pub fn user_text(content: &Value) -> Option<UserText> {
         }
         if !typed.is_empty() {
             let form_open = content[ctx..].contains(&format!("{CONTEXT_TAG} note=\"{FORM_OPEN_NOTE}\">"));
-            return Some(UserText { setup, huddle: huddle.filter(|h| !h.is_empty()), form_open, ..plain("text", typed) });
+            // Any block of the message may carry them: the board's notes of a run can come first.
+            let share = share_ids(&content[ctx..]);
+            return Some(UserText { setup, huddle: huddle.filter(|h| !h.is_empty()), form_open, share, ..plain("text", typed) });
         }
         let note = attr(&NOTE_ATTR, &content[ctx..]).filter(|n| !n.is_empty());
         return Some(UserText { setup, ..plain("board", note.unwrap_or_else(|| "Board sent instructions".into())) });
@@ -705,7 +716,7 @@ mod hidden_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{assistant_block, card_entry, is_publisher, published_json};
+    use super::{SHARE_ATTR, assistant_block, card_entry, is_publisher, published_json, user_text};
     use serde_json::{Value, json};
 
     fn deletion(input: Value) -> Option<Value> {
@@ -744,4 +755,11 @@ mod tests {
         assert_eq!(published_json("Published a.html at https://claude.ai/artifact/x"), None);
     }
 
+    #[test]
+    fn a_passed_on_message_names_what_colleagues_wrote() {
+        let msg = format!("Passed on from Maya:\n> hi{}", crate::prompts::js::context("Shared ticket", "What they wrote.", &[(SHARE_ATTR, "s_1,s_2".to_string())]));
+        let u = user_text(&json!(msg)).unwrap();
+        assert_eq!((u.text.as_str(), u.share), ("Passed on from Maya:\n> hi", vec!["s_1".to_string(), "s_2".to_string()]));
+        assert!(user_text(&json!("hello share=\"s_1\"")).unwrap().share.is_empty());
+    }
 }

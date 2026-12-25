@@ -145,6 +145,263 @@ fn mask_flags(s: &str) -> String {
     out
 }
 
+// ---- what a colleague sees on the share port ----
+
+/// Keys that show by their shape, wherever they stand.
+static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(^|[^A-Za-z0-9])(?:",
+        r"sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9+/=]{8,}",
+        r"|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}",
+        r"|xox[a-z]-[A-Za-z0-9-]{8,}|xapp-[A-Za-z0-9-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{12,}|AIza[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{16,}",
+        r"|ck[bt]_[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{16,}|shp[a-z]{2}_[a-fA-F0-9]{16,}",
+        r"|dop_v1_[a-f0-9]{16,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{8,}|ph[xc]_[A-Za-z0-9]{20,}|AGE-SECRET-KEY-[A-Z0-9]{16,}",
+        r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*)?",
+        r")"
+    ))
+    .unwrap()
+});
+/// The first part of such a key where a text was cut.
+static SHAPE_CUT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{4,}|[sr]k_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|AKIA|ASIA[0-9A-Z]{2,}|AIza|ya29\.|ck[bt]_|npm_|hf_|pypi-|shp[a-z]{2}_|dop_v1_|AGE-SECRET-KEY-|eyJ[A-Za-z0-9_-]{4,})[A-Za-z0-9_.-]*(…|\.\.\.|$)").unwrap()
+});
+/// `PAYMENT_KEY=abc123` also after a quote, a bracket or `;`, and with a quoted value that holds spaces.
+static ENV_PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"((?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9]+_)*(?i-u:key|token|secret|pass|passwd|password|passphrase|credentials?|pat|dsn)(?:_[A-Za-z0-9]+)*=)(\\?"[^"\n]*"?|\\?'[^'\n]*'?|[^\s"',;)}\]]+)"#).unwrap()
+});
+/// `apiKey: "a1b2c3..."`, `"authToken": '...'`.
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"((?i-u:key|token|secret|password|passwd|passphrase|credentials?)\\?["'`]?\s*(?::\s*[A-Za-z_][A-Za-z0-9_<>|\[\] ]{0,40}=|:|=>|=)\s*\\?["'`])([^\s"'`\\]{8,})"#).unwrap()
+});
+static URL_PASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]*:)[^\s/@]+@").unwrap());
+static PEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)").unwrap());
+static PEM_BEGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY").unwrap());
+static PEM_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----").unwrap());
+/// A line of a key's body, when neither its first nor its last line is in the text.
+static PEM_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^([ \t+>-]*)([A-Za-z0-9+/]{64}|[A-Za-z0-9+/]{70}|[A-Za-z0-9+/]{76})(\r?)$").unwrap());
+/// A field whose value is a secret by its name (`{"api_key": "abc"}` taken apart).
+static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:.*[_-])?(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|(?:access|refresh|auth|bearer|session|api|id)[_-]?token|token|credentials?|authorization|cookie)$").unwrap()
+});
+
+/// More shapes, beside the ones above.
+static MORE_SHAPES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(^|[^A-Za-z0-9])(?:",
+        r"lin_(?:api|oauth)_[A-Za-z0-9]{8,}|ntn_[A-Za-z0-9]{16,}|secret_[A-Za-z0-9]{40,}|sbp_[A-Za-z0-9_]{16,}|sb_secret_[A-Za-z0-9_-]{8,}",
+        r"|vc[a-z]_[A-Za-z0-9]{16,}|dckr_[a-z]{3}_[A-Za-z0-9_-]{8,}|cf(?:ut|at|k)_[A-Za-z0-9_-]{16,}|v1\.0-[a-f0-9]{16,}-[a-f0-9]{16,}|eyJhIjoi[A-Za-z0-9+/=_-]{16,}",
+        r"|(?:bot)?[0-9]{8,12}:[A-Za-z0-9_-]{30,}",
+        r"|xai-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|r8_[A-Za-z0-9]{16,}|pplx-[A-Za-z0-9]{16,}|nvapi-[A-Za-z0-9_-]{16,}|tskey-[a-z]+-[A-Za-z0-9-]{8,}",
+        r"|figd_[A-Za-z0-9_-]{16,}|glsa_[A-Za-z0-9_]{16,}|sntry[su]_[A-Za-z0-9+/=_-]{16,}|rubygems_[a-f0-9]{16,}|ATATT3[A-Za-z0-9_=-]{16,}|gl(?:rt|dt|ptt|cbt|ft|soat)-[A-Za-z0-9_-]{12,}",
+        r"|dp\.(?:pt|st|ct|sa)\.[A-Za-z0-9._-]{16,}|pscale_(?:tkn|pw|oauth)_[A-Za-z0-9._-]{8,}|re_[A-Za-z0-9]{6,}_[A-Za-z0-9]{12,}|SK[0-9a-f]{32}|key-[0-9a-f]{32}",
+        r")"
+    ))
+    .unwrap()
+});
+/// The first part of such a key where a text was cut, or at its end. The second list is of beginnings that ordinary
+/// words have too: only before a cut's mark, or for a text that still grows.
+static MORE_CUT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(^|[^A-Za-z0-9])(?:(?:lin_(?:api|oauth)|ntn|sbp|sb_secret|vc[a-z]|dckr_[a-z]{3}|cf(?:ut|at|k)|gsk|figd|glsa|sntry[su]|rubygems|pscale_(?:tkn|pw|oauth))_|(?:xai|pplx|nvapi|tskey|gl(?:rt|dt|ptt|cbt|ft|soat))-|eyJhIjoi|ATATT3|dp\.(?:pt|st|ct|sa)\.)",
+        r"([A-Za-z0-9+/=_.-]*?)(…|\.\.\.|$)"
+    ))
+    .unwrap()
+});
+static GROWING_CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^A-Za-z0-9])(?:secret_[A-Za-z0-9]*|(?:bot)?[0-9]{8,12}:[A-Za-z0-9_-]*|SK[0-9a-f]+|key-[0-9a-f]+|re_[A-Za-z0-9_]+|r8_[A-Za-z0-9]*|v1\.0-[a-f0-9-]*)(…|$)").unwrap());
+/// An address that is a key itself.
+static HOOKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"((?:hooks\.slack\.com/(?:services|workflows|triggers)|discord(?:app)?\.com/api/(?:v[0-9]+/)?webhooks)/)[^\s"'<>`)\]\\]+"#).unwrap());
+/// `token: x`, `X-Api-Key: x`, `_authToken=x`: the name, what stands between, the value. `named_value` decides.
+static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(^|[^A-Za-z0-9_-])([A-Za-z0-9_-]*(?i-u:key|token|secret|passwd|password|passphrase|credentials?|auth))(\\?["'`]?[ \t]*[:=][ \t]*\\?["'`]?)([^\s"'`\\,;<>()\[\]{}…=][^\s"'`\\,;<>()\[\]{}…]*)(…?)"#).unwrap()
+});
+/// `machine x login me password y` of a `.netrc`, on one line or several; and its password line alone.
+static NETRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\b(?:machine\s+\S+|default)\s+(?:login\s+\S+\s+)?(?:account\s+\S+\s+)?password\s+)\S+").unwrap());
+static NETRC_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^([ \t+-]*(?:login[ \t]+\S+[ \t]+)?password[ \t]+)(\S*[0-9]\S*)[ \t]*$").unwrap());
+/// The passes the board gives its own helpers.
+static BOARD_PASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(CKANBAN_(?:HUDDLE_AGENT|QUICK_CHAT|ASK)=)[^\s]+").unwrap());
+
+/// A name whose value is a secret (`X_TOKEN`), as `mask_secrets` reads names.
+pub fn is_secret_name(name: &str) -> bool {
+    SECRET.is_match(name)
+}
+
+/// Letters and digits mixed as no word, name, date or version has them: a piece of 8 or more with at least two digits,
+/// going back and forth between the two, or of 16 or more.
+pub fn looks_like_a_key(v: &str) -> bool {
+    v.split(|c: char| !c.is_ascii_alphanumeric()).any(|p| {
+        let digit = |b: &u8| b.is_ascii_digit();
+        let digits = p.bytes().filter(|b| digit(b)).count();
+        let turns = p.as_bytes().windows(2).filter(|w| digit(&w[0]) != digit(&w[1])).count();
+        p.len() >= 8 && digits >= 2 && digits < p.len() && (turns >= 3 || p.len() >= 16)
+    })
+}
+
+/// Whether a name with a value behind it means a key: some names say so by themselves, "token" is also a word of design
+/// and of text, so its value has to look like one.
+fn named_value(name: &str, v: &str) -> bool {
+    let n: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase();
+    if v.starts_with("//") || v.starts_with("***") {
+        return false;
+    }
+    if ["apikey", "accesskey", "secretkey", "privatekey", "authkey", "signingkey", "encryptionkey", "authtoken", "accesstoken", "refreshtoken", "bearertoken", "sessiontoken", "secret", "password", "passwd", "passphrase"].iter().any(|e| n.ends_with(e)) {
+        return js_len(v) >= 6 && (v.bytes().any(|b| b.is_ascii_digit()) || (js_len(v) >= 20 && v.bytes().all(|b| b.is_ascii_alphanumeric())));
+    }
+    // A plain "key" is a word of code and lists: `key: t_20261225_ab12`.
+    !n.ends_with("key") && looks_like_a_key(v)
+}
+
+/// A part of a saved secret this long, at a cut, is hidden too.
+const PART_MIN: usize = 4;
+
+/// Hides keys in everything a colleague gets: saved keys, `mask_text`'s patterns, keys known by their shape and private
+/// key blocks, also a part of one where a text was cut. It hides too much rather than too little.
+pub struct ShareMask {
+    secrets: std::sync::Arc<Vec<String>>,
+    growing: bool,
+}
+
+impl ShareMask {
+    pub fn new(secrets: std::sync::Arc<Vec<String>>) -> ShareMask {
+        ShareMask { secrets, growing: false }
+    }
+
+    /// For a text that is still being typed: what may turn out to be a key at its end is hidden from its first
+    /// character. Once whole, the same words show when they aren't one.
+    pub fn growing(mut self) -> ShareMask {
+        self.growing = true;
+        self
+    }
+
+    /// One whole text.
+    pub fn text(&self, text: &str) -> String {
+        if text.len() < PART_MIN {
+            return text.to_string();
+        }
+        let out = hide_blocks(text);
+        let out = PEM_LINE.replace_all(&out, |c: &Captures| {
+            let b = &c[2];
+            // A checksum is plain hex; a key's body mixes the cases.
+            if b.bytes().any(|x| x.is_ascii_uppercase()) && b.bytes().any(|x| x.is_ascii_lowercase()) { format!("{}***{}", &c[1], &c[3]) } else { c[0].to_string() }
+        });
+        let out = URL_PASS.replace_all(&out, "$1***@");
+        let out = QUOTED.replace_all(&out, |c: &Captures| if c[2].bytes().any(|b| b.is_ascii_digit()) { format!("{}***", &c[1]) } else { c[0].to_string() });
+        // Both before `mask_text`, which stops at the first space of a quoted value and takes a type for the value.
+        let out = ENV_PAIR.replace_all(&out, "$1***");
+        let out = HOOKS.replace_all(&out, "$1***");
+        let out = NETRC.replace_all(&out, "$1***");
+        let out = NETRC_LINE.replace_all(&out, "$1***");
+        let out = BOARD_PASS.replace_all(&out, "$1***");
+        let out = mask_text(&out, &self.secrets);
+        let out = SHAPES.replace_all(&out, "$1***");
+        let out = MORE_SHAPES.replace_all(&out, "$1***");
+        let out = self.hide_values(&out);
+        let out = SHAPE_CUT.replace_all(&out, "$1***$2");
+        let out = MORE_CUT.replace_all(&out, |c: &Captures| if self.growing || !c[3].is_empty() || c[2].len() >= 4 { format!("{}***{}", &c[1], &c[3]) } else { c[0].to_string() });
+        let out = GROWING_CUT.replace_all(&out, |c: &Captures| if self.growing || !c[2].is_empty() { format!("{}***{}", &c[1], &c[2]) } else { c[0].to_string() });
+        self.hide_parts(&out)
+    }
+
+    /// `token: x` and the like, also a value that was cut or still grows.
+    fn hide_values(&self, text: &str) -> String {
+        VALUE
+            .replace_all(text, |c: &Captures| {
+                let cut = !c[5].is_empty() || c[4].ends_with("...") || (self.growing && c.get(0).is_some_and(|m| m.end() == text.len()));
+                if cut || named_value(&c[2], &c[4]) { format!("{}{}{}***{}", &c[1], &c[2], &c[3], &c[5]) } else { c[0].to_string() }
+            })
+            .into_owned()
+    }
+
+    /// The start of a saved secret at the end of the text or before a `…`.
+    fn hide_parts(&self, text: &str) -> String {
+        let mut cuts: Vec<usize> = text.match_indices('…').map(|(i, _)| i).take(200).collect();
+        cuts.push(text.trim_end().trim_end_matches("...").len());
+        let mut out = text.to_string();
+        for cut in cuts.into_iter().rev() {
+            let head = &text[..cut];
+            let part = self
+                .secrets
+                .iter()
+                .filter_map(|s| s.char_indices().map(|(i, _)| i).filter(|i| *i >= PART_MIN && *i < s.len()).filter(|i| head.ends_with(&s[..*i])).max())
+                .max();
+            if let Some(n) = part {
+                out.replace_range(cut - n..cut, "***");
+            }
+        }
+        out
+    }
+
+    /// Every text of a JSON value, one by one. Lines of one file (a change's lines, a list of lines) are read as one
+    /// text for private key blocks.
+    pub fn value(&self, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = self.text(s),
+            Value::Array(a) => {
+                if a.len() > 1 && a.iter_mut().all(|x| line_of(x).is_some()) {
+                    hide_lines(a);
+                }
+                a.iter_mut().for_each(|x| self.value(x));
+            }
+            Value::Object(m) => {
+                let odd: Vec<String> = m.keys().filter(|k| k.len() >= 16 && self.text(k) != **k).cloned().collect();
+                for k in odd {
+                    if let Some(x) = m.remove(&k) {
+                        m.insert(self.text(&k), x);
+                    }
+                }
+                for (k, x) in m.iter_mut() {
+                    match x {
+                        Value::String(s) if !s.is_empty() && SECRET_FIELD.is_match(k) => *s = "***".into(),
+                        x => self.value(x),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn hide_blocks(text: &str) -> String {
+    if !text.contains("PRIVATE KEY") {
+        return text.to_string();
+    }
+    let mut out = PEM.replace_all(text, "***").into_owned();
+    // The end of a block whose start was cut off.
+    if let Some(m) = PEM_END.find_iter(&out).last() {
+        out.replace_range(..m.end(), "***");
+    }
+    out
+}
+
+/// The text of a list's element when the element is a line: a text, or a change's `{type, text}`.
+fn line_of(v: &mut Value) -> Option<&mut String> {
+    match v {
+        Value::String(s) => Some(s),
+        Value::Object(m) if matches!(m.get("type").and_then(Value::as_str), Some("ctx" | "add" | "del")) => match m.get_mut("text") {
+            Some(Value::String(s)) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn hide_lines(lines: &mut [Value]) {
+    let text = |v: &mut Value| line_of(v).map(|s| (PEM_BEGIN.is_match(s), PEM_END.is_match(s))).unwrap_or_default();
+    let marks: Vec<(bool, bool)> = lines.iter_mut().map(text).collect();
+    if !marks.iter().any(|m| m.0 || m.1) {
+        return;
+    }
+    // Lines before a first end without a start belong to a block too.
+    let mut inside = marks.iter().find(|m| m.0 != m.1).is_some_and(|m| m.1);
+    for (v, (begin, end)) in lines.iter_mut().zip(marks) {
+        if inside || begin || end {
+            if let Some(s) = line_of(v) {
+                *s = "***".into();
+            }
+        }
+        inside = if begin && !end { true } else if end { false } else { inside };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +455,115 @@ mod tests {
         for (input, want) in cases {
             assert_eq!(mask_text(input, &s), want, "{input}");
         }
+    }
+
+    fn share() -> ShareMask {
+        ShareMask::new(std::sync::Arc::new(vec!["hunter2-saved-value".to_string()]))
+    }
+
+    #[test]
+    fn a_colleague_never_sees_a_key() {
+        let m = share();
+        for (text, hidden) in [
+            ("the key is hunter2-saved-value ok", "hunter2"),
+            ("PAYMENT_KEY=abc123", "abc123"),
+            ("run (PAYMENT_KEY=abc123)", "abc123"),
+            ("env \"PAYMENT_KEY=abc123\"", "abc123"),
+            ("PAYMENT_KEY='abc 123' go", "123"),
+            ("PAYMENT_KEY_LIVE=abc123;x", "abc123"),
+            ("Authorization: Bearer abcdefghijklmnop", "abcdefgh"),
+            ("const apiKey: string = 'zz91kd81kd01'", "zz91"),
+            ("{\"authToken\": \"zz91kd81kd01\"}", "zz91"),
+            ("postgres://me:pa55word@db.example/x", "pa55"),
+            (concat!("(sk-", "abcdefghijklmnop0123)"), "abcdef"),
+            ("ghp_abcdefghijklmnopqrstuvwxyz0123456789", "abcdef"),
+            ("github_pat_11ABCDEFG0123456789_abcdefg", "ABCDEFG"),
+            ("xoxb-123456789012-abcdef", "123456"),
+            ("AKIAABCDEFGHIJKLMNOP", "ABCDEF"),
+            ("AIzaSyA0123456789abcdefghijklmnopqrstuv", "SyA012"),
+            ("ckb_abcdefghijklmnopqrstuvwxyz", "abcdef"),
+            ("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl end", "eyJ"),
+            ("a\n-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\nxyz\n-----END RSA PRIVATE KEY-----\nb", "MIIE"),
+            ("a -----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNz still coming", "b3Bl"),
+            ("b3BlbnNz\n-----END OPENSSH PRIVATE KEY-----\nafter", "b3Bl"),
+            ("+AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdEfGhIjKlMnOpQrStUvWxYz", "AbCdEf"),
+            ("a cut one: hunter2-sav", "hunter"),
+            ("a cut one: hunter2-sav… (12 more characters, not sent live)", "hunter"),
+            ("a cut one: sk-ant-ap… more", "ant-ap"),
+            ("a cut one: ghp_ab", "ghp_"),
+        ] {
+            let out = m.text(text);
+            assert!(!out.contains(hidden) && out.contains("***"), "{text} -> {out}");
+        }
+        for text in ["a task-force and risk-free plan", "monkey business", "5b4a1c0b2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbccdde", "keyboard: \"left arrow\"", "/api/attachments/0123456789abcdef0123456789abcdef.png", "The author: Leo", "", "ok"] {
+            assert_eq!(m.text(text), text);
+        }
+    }
+
+    /// The kinds of keys the security check found in full, made up.
+    const X: &str = "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY";
+
+    #[test]
+    fn more_kinds_of_keys_are_hidden_and_never_shown_while_typed() {
+        let hex = "a1".repeat(20);
+        for (before, key) in [
+            ("https://hooks.slack.com/services/", format!("T0AAAAAAA/B0AAAAAAA/{X}")), ("https://discord.com/api/webhooks/", format!("123456789012/{X}")),
+            ("", format!("1234567890:AA{X}x")), ("https://api.telegram.org/", format!("bot1234567890:AA{X}x/sendMessage")),
+            ("", format!("lin_api_{X}")), ("", format!("ntn_{X}")), ("", format!("secret_{X}{X}")), ("", format!("sbp_{hex}")), ("", format!("sb_secret_{X}")), ("", format!("vcp_{X}")),
+            ("", format!("dckr_pat_{X}")), ("", format!("cfut_{X}")), ("", format!("eyJhIjoi{X}")), ("", format!("gsk_{X}")), ("", format!("re_{}_{X}", &X[..8])), ("", format!("key-{}", &hex[..32])),
+            ("token: ", X.into()), ("aws_secret_access_key: ", X.into()), ("api-key: ", X.into()), ("db_password: ", X.into()), ("X-Api-Key: ", X.into()), ("//registry.npmjs.org/:_authToken=", X.into()),
+            ("//registry.npmjs.org/:_auth=", X.into()), ("machine x.dev login me password ", X.into()), ("machine x.dev\n  login me\n  password ", X.into()), ("authToken = ", X.into()), ("client-secret: ", X.into()),
+            ("CKANBAN_HUDDLE_AGENT=h_1/mia/", X.into()),
+        ] {
+            let whole = format!("here {before}{key} end");
+            let out = share().text(&whole);
+            assert!(out.contains("***") && !out.contains(&X[..4]) && !out.contains("a1a1") && out.ends_with(" end") && out.starts_with("here "), "{whole} -> {out}");
+            // Cut anywhere with a mark behind it, and typed letter by letter.
+            for n in 5 + before.len() + 1..=5 + before.len() + key.len() {
+                let part = &whole[..n];
+                let (typed, cut) = (share().growing().text(part), share().text(&format!("{part}…")));
+                assert!(!typed.contains(&X[..2]) && !typed.contains("a1a") && !cut.contains(&X[..4]) && !cut.contains("a1a1"), "{part} -> {typed} | {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_words_about_tokens_stay() {
+        for text in [
+            "token: color-primary-500", "The design token: --sp-4h", "token: surface", "Use the token: primary", "key: t_20261225_ab12", "tokens: 123456789", "The auth: email only", "token: 2026-12-26",
+            "secret_name is a field", "vca_ and re_use", "the key: left arrow", "a machine that has a password field", "password field", "at 20261225: it rained", "https://hooks.slack.com/ is the host", "monkey: banana2go", "token: t_20261225_s1cy",
+        ] {
+            assert_eq!(share().text(text), text);
+        }
+        // While it is typed the end may be hidden; the whole reply shows it.
+        assert_eq!(share().growing().text("Use the token: prim"), "Use the token: ***");
+        assert_eq!(share().growing().text("Use the token: primary for text"), "Use the token: primary for text");
+    }
+
+    #[test]
+    fn a_growing_draft_never_shows_part_of_a_block() {
+        let m = share();
+        let whole = "Here:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\nkqhkiG9w0BAQ\n-----END PRIVATE KEY-----\nPAYMENT_KEY=abc123 and ghp_abcdefghijklmnopqrstuvwxyz0123 done";
+        for n in 0..=whole.len() {
+            let out = m.text(&whole[..n]);
+            assert!(!["MIIE", "kqhk", "abc1", "ghp_"].iter().any(|k| out.contains(k)), "{n}: {out}");
+        }
+    }
+
+    #[test]
+    fn values_are_masked_text_by_text_and_a_change_line_by_line() {
+        let m = share();
+        let line = |t: &str, s: &str| json!({ "type": t, "text": s, "old": 1, "new": 2 });
+        let mut v = json!({
+            "input": { "api_key": "short", "note": "fine", "n": 5 },
+            "lines": [line("ctx", "before"), line("add", "-----BEGIN PRIVATE KEY-----"), line("add", "MIIEshort"), line("add", "-----END PRIVATE KEY-----"), line("ctx", "after")],
+            "tail": [line("ctx", "MIIEshort"), line("del", "-----END PRIVATE KEY-----"), line("ctx", "after")],
+            "list": ["-----BEGIN PRIVATE KEY-----", "MIIEshort"],
+            "escaped": "{\"password\":\"p\\\"q\"}",
+        });
+        m.value(&mut v);
+        let out = v.to_string();
+        assert!(!out.contains("MIIE") && !out.contains("short") && out.contains("before") && out.matches("after").count() == 2, "{out}");
+        assert_eq!((v["input"]["note"].clone(), v["input"]["n"].clone()), (json!("fine"), json!(5)));
     }
 }

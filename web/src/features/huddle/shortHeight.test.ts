@@ -8,5 +8,5 @@ const short = css.split("@media (max-height: 500px) {").slice(1).map((s) => s.sp
 test("on short screens the Huddle tab scrolls as one page and keeps a screen-tall feed", () => {
   expect(short).toBeDefined();
   expect(short).toMatch(/\.panel-main:has\(> div\.huddle\) \{[^}]*overflow-y: auto;/);
-  expect(short).toMatch(/\.panel-main > div\.huddle \{[^}]*flex: none;[^}]*min-height: 100dvh;/);
+  expect(short).toMatch(/\.panel-main > div\.huddle \{[^}]*flex: none;[^}]*min-height: var\(--page-h\);/);
 });

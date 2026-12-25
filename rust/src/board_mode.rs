@@ -105,17 +105,17 @@ pub struct BoardMode {
     /// Schedules, one-time jobs and automations, and their timers (R10).
     pub schedules: Arc<ckanban_board::schedules::Schedules>,
     /// R9: devices, board browsers, named Chromes and the terminal.
-    browsers: Arc<Browsers>,
+    pub(crate) browsers: Arc<Browsers>,
     browser_routes: browsers::routes::RouteCtx,
     /// The same for a phone request: `userOnly` lets the owner's phone in after the header checks (Bun's
     /// `listener === "remote"`; the phone listener's gate already checked the login).
     phone_routes: browsers::routes::RouteCtx,
     /// The same for the Cloudflare gate port: its login was checked before any route (`guard::cloudflare_user`).
     cf_routes: browsers::routes::RouteCtx,
-    sessions: Arc<Sessions>,
+    pub(crate) sessions: Arc<Sessions>,
     chats: Arc<QuickChats>,
-    hooks: Arc<EventHooks>,
-    git: Arc<GitRoutes>,
+    pub(crate) hooks: Arc<EventHooks>,
+    pub(crate) git: Arc<GitRoutes>,
     /// R6: ticket copies; Free up space (`/api/disk/free-up`).
     landing: Arc<git::landing::Git>,
     /// Free space on the disk of the ticket folders (`GET /api/disk`, the low-disk banner).
@@ -123,7 +123,7 @@ pub struct BoardMode {
     /// Full Disk Access on a Mac (disk_access.rs): the popup's notice and the settings row.
     disk_access: Arc<crate::disk_access::DiskAccess>,
     /// R2a: the ticket and board writes.
-    writes: Arc<Writes>,
+    pub(crate) writes: Arc<Writes>,
     /// R7a: the run loop.
     pub runs: Arc<RunLoop>,
     /// Notified when a requested restart may go ahead (no work left, or 2 minutes passed): `dev()` then stops.
@@ -144,6 +144,8 @@ pub struct BoardMode {
     pub cf: Arc<crate::outside::cloudflare::settings::SettingsFile>,
     /// The Cloudflare gate port (set by `dev()`); the setup calls `sync()` on it after it saves `cloudflare.json`.
     pub cf_gate: OnceLock<Arc<crate::cf_gate::CfGate>>,
+    /// Tickets shared with colleagues by link (`crate::share`).
+    pub shares: Arc<crate::share::Shares>,
     updates: UpdateChecker,
     /// Update now (`POST /api/update`): one update at a time, its progress in `install` of `/api/version`.
     installer: Arc<crate::self_update::Installer>,
@@ -157,7 +159,7 @@ pub struct BoardMode {
     plan_kept: OnceLock<Arc<dyn Fn() -> Value + Send + Sync>>,
     /// P2: the outside services (MCP servers, passes and sign-ins, phone access, agents, bug reports), once the server
     /// starts them (`connect_outside`).
-    outside: OnceLock<Arc<crate::outside::routes::Outside>>,
+    pub(crate) outside: OnceLock<Arc<crate::outside::routes::Outside>>,
     outside_sat: Arc<crate::outside::edge::OutsideSatellite>,
     /// The ckanban connection list for runs: run claims, and the offer the sign-ins plug in (`connect_outside`).
     connections: Arc<ckanban_board::runs::connections::Connections>,
@@ -744,6 +746,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         },
     });
     dreaming.start();
+    let cf = Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root));
+    let shares = crate::share::Shares::new(root, cf.clone(), core.bus.clone(), Arc::new(secrets_of(root)));
     Ok(Arc::new(BoardMode {
         core,
         mates,
@@ -776,7 +780,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         remote: RemoteFile::new(root),
         remote_agents: crate::remote_agents::Store::load(root),
         arrivals: Default::default(),
-        cf: Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root)),
+        cf,
+        shares,
         cf_gate: OnceLock::new(),
         updates: UpdateChecker::new(),
         installer,
@@ -905,7 +910,7 @@ fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, 
 }
 
 /// The pass store's secrets, read again only when the passes file changes.
-fn secrets_of(root: &Path) -> impl Fn() -> Arc<Vec<String>> + Send + Sync + 'static {
+pub(crate) fn secrets_of(root: &Path) -> impl Fn() -> Arc<Vec<String>> + Send + Sync + 'static {
     let file = root.join(passes::PASSES_FILE);
     let root = root.to_path_buf();
     let cache: Mutex<Option<((Option<SystemTime>, u64), Arc<Vec<String>>)>> = Mutex::new(None);
@@ -1213,6 +1218,7 @@ impl BoardMode {
             Listener::Remote => Box::new(move || Box::pin(async move { guard::phone_user(&headers, peer_port, remote_port).await })),
             Listener::Cloudflare => Box::new(move || Box::pin(async move { guard::cloudflare_user(&headers, peer_port).await })),
             Listener::Local => Box::new(move || Box::pin(async move { guard::user_only(&headers, peer_port).await })),
+            Listener::Share => Box::new(|| Box::pin(async { false })),
         };
         let query = req.uri().query().map(str::to_string);
         let body = if chat_routes::reads_body(&method) {
@@ -1734,6 +1740,8 @@ impl BoardMode {
                 Listener::Local => &self.browser_routes,
                 Listener::Remote => &self.phone_routes,
                 Listener::Cloudflare => &self.cf_routes,
+                // `route` never lets it here.
+                Listener::Share => return Ok(plain(StatusCode::NOT_FOUND, "not found")),
             };
             let what = (req.method() != Method::GET && !req.uri().path().starts_with("/api/profiles/") && !req.uri().path().ends_with("/sign-in-pause"))
                 .then(|| format!("Changed the board's devices or browsers ({} {})", req.method(), req.uri().path()));
@@ -1819,11 +1827,13 @@ impl BoardMode {
             Listener::Remote => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::phone_user(&headers, port, remote_port)))),
             Listener::Cloudflare => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::cloudflare_user(&headers, port)))),
             Listener::Local => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::user_only(&headers, port)))),
+            Listener::Share => Arc::new(|| false),
         };
         let from_user: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::from_user(via, &fh, port, remote_port))));
         let agents = self.remote_agents.clone();
         let r = write_routes::Req { live, agent_id, method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
         let writes = self.writes.clone();
+        let shares = self.shares.clone();
         let (root, huddles, runs, exit) = (self.root.clone(), self.huddles.clone(), self.runs.clone(), self.exit.clone());
         let reply = match tokio::task::spawn_blocking(move || {
             if r.method == "POST" && r.path.ends_with("/chat")
@@ -1845,6 +1855,25 @@ impl BoardMode {
                 return Some(match command.execute(&root, &huddles, &runs, exit, || Ok((path, view))) {
                     Ok(view) => Reply::Json(202, view),
                     Err((status, why)) => Reply::Json(status, json!({"error":why})),
+                });
+            }
+            // The user's message that starts with a colleague's name is for that person: no AI gets it.
+            if r.method == "POST" && r.path.ends_with("/chat") && r.live.is_none() && r.run.is_none() && !r.huddle && r.agent.is_none() && !indirect
+                && let Some(parts) = ckanban_board::index::routes::path_parts(&r.path)
+                && let [p, slug, t, id, _] = parts.as_slice()
+                && p == "profiles" && t == "tickets" && shares.store.is_shared(slug, id)
+                && let Ok(body) = serde_json::from_slice::<Value>(&r.body)
+                && let Some(text) = body.get("text").and_then(Value::as_str).filter(|t| t.trim_start().starts_with('@'))
+                && (r.user)()
+                && let Some(sent) = shares.owner_writes(slug, id, text, body.get("requestId").and_then(Value::as_str))
+            {
+                return Some(match sent {
+                    Ok(m) => {
+                        let mut view = writes.view_now_pub(slug, id);
+                        view["shareMessage"] = json!(m.id);
+                        Reply::Json(202, view)
+                    }
+                    Err((status, v)) => Reply::Json(status, v),
                 });
             }
             let _admission = if let Some(name) = &r.agent {
@@ -1919,6 +1948,43 @@ impl BoardMode {
         self.public_port
     }
 
+    /// Sharing a ticket by link, the user's side (`share/owner.rs`): only the user, whatever live pass comes along.
+    async fn answer_shares(&self, route: crate::share::owner::Route, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Response<Body> {
+        let live = live_of(&req).is_some();
+        let (head, body) = req.into_parts();
+        let h = &head.headers;
+        let read = head.method == Method::GET;
+        let other = live
+            || [RUN_HEADER, HUDDLE_HEADER, QUICK_CHAT_HEADER, ASK_HEADER, write_routes::AGENT_HEADER, crate::identify::PASS_HEADER].iter().any(|n| h.contains_key(*n));
+        let user = !other
+            && if read {
+                guard::user_reads(via, h, peer.port(), self.remote_port).await
+            } else {
+                guard::user_on(via, h, peer.port(), self.remote_port).await
+            };
+        if !user {
+            return self.error(StatusCode::FORBIDDEN, &guard::refusal("Sharing a ticket"));
+        }
+        let mut v = Value::Null;
+        if !read {
+            let Ok(bytes) = Limited::new(body, 256 * 1024).collect().await else {
+                return self.error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+            };
+            let bytes = bytes.to_bytes();
+            if head.method != Method::DELETE && !json_type(h) {
+                return self.error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "content-type must be application/json");
+            }
+            if !bytes.is_empty() {
+                match serde_json::from_slice(&bytes) {
+                    Ok(b) => v = b,
+                    Err(_) => return self.error(StatusCode::BAD_REQUEST, "invalid JSON body"),
+                }
+            }
+        }
+        let (status, v) = self.shares.owner_answer(route, head.method.as_str(), query_value(head.uri.query(), "before"), v).await;
+        self.json_at(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), &v)
+    }
+
     /// The remote agents' key routes (`crate::remote_agents::api`), user only.
     async fn answer_remote_agents(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Response<Body> {
         let (head, body) = req.into_parts();
@@ -1951,11 +2017,7 @@ impl BoardMode {
             if read {
                 return crate::guard::user_reads(via, h, peer.port(), self.remote_port).await;
             }
-            match via {
-                Listener::Remote => crate::guard::phone_user(h, peer.port(), self.remote_port).await,
-                Listener::Local => crate::guard::user_only(h, peer.port()).await,
-                Listener::Cloudflare => crate::guard::cloudflare_user(h, peer.port()).await,
-            }
+            crate::guard::user_on(via, h, peer.port(), self.remote_port).await
         };
         let runs = self.runs.clone();
         let stop: crate::remote_agents::api::Stopper = Box::new(move |id, name, tickets| crate::remote_agents::stop::stop_runs(&runs, id, name, tickets));
@@ -2012,6 +2074,10 @@ impl BoardMode {
     }
 
     async fn route(self: &Arc<Self>, req: Request<Incoming>, peer: SocketAddr, via: Listener, native: &Native, web: &Web) -> Response<Body> {
+        // The share port has its own routes (`share/gate.rs`) and never calls this.
+        if via == Listener::Share {
+            return plain(StatusCode::NOT_FOUND, "not found");
+        }
         // 2. The gate.
         let remote = self.remote.active();
         let seen = Seen::of(req.method().as_str(), req.headers());
@@ -2072,6 +2138,11 @@ impl BoardMode {
         }
         if crate::remote_agents::api::claims(req.uri().path()) && !wants_upgrade(req.headers()) {
             return self.answer_remote_agents(req, peer, via).await;
+        }
+        if !wants_upgrade(req.headers())
+            && let Some(route) = crate::share::owner::claims(req.uri().path())
+        {
+            return self.answer_shares(route, req, peer, via).await;
         }
         // A form shared from another app that the page's service worker didn't take. The checks above came first.
         if *req.method() == Method::POST && req.uri().path() == crate::web::SHARE_PATH {
@@ -2441,11 +2512,7 @@ impl BoardMode {
         let is_user = if matches!(routes::user_gate(&method, &parts), Some((_, true))) || routes::tools_read(&method, &parts) {
             crate::guard::user_reads(via, h, peer.port(), self.remote_port).await
         } else if routes::may_ask_user(&method, &parts) || routes::user_gate(&method, &parts).is_some() {
-            match via {
-                Listener::Remote => crate::guard::phone_user(h, peer.port(), self.remote_port).await,
-                Listener::Local => crate::guard::user_only(h, peer.port()).await,
-                Listener::Cloudflare => crate::guard::cloudflare_user(h, peer.port()).await,
-            }
+            crate::guard::user_on(via, h, peer.port(), self.remote_port).await
         } else {
             false
         };

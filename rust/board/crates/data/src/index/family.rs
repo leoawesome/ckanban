@@ -109,6 +109,32 @@ pub fn feature_rows(list: &BoardList, id: &str) -> Vec<Row> {
     feature_root(list, id).map(|r| walk(list, r, true)).unwrap_or_default()
 }
 
+/// What a share of `id` covers: the ticket and its tasks at any depth, depth first, without its sub-features.
+pub fn shared_rows(list: &BoardList, id: &str) -> Vec<usize> {
+    let rows = list.idx(id).map(|r| walk(list, r, true)).unwrap_or_default();
+    rows.into_iter().filter(|r| r.depth == 0 || !list.at(r.idx).main).map(|r| r.idx).collect()
+}
+
+/// Whether a share of `shared` covers `id` (`shared_rows`, by going up from `id`).
+pub fn in_share(list: &BoardList, shared: &str, id: &str) -> bool {
+    let Some(mut cur) = list.idx(id) else { return false };
+    let mut seen = HashSet::new();
+    while seen.insert(cur) {
+        let t = list.at(cur);
+        if t.id == shared {
+            return true;
+        }
+        if t.main {
+            return false;
+        }
+        match parent_in(list, t) {
+            Some((p, _)) => cur = p,
+            None => return false,
+        }
+    }
+    false
+}
+
 /// Every open feature's top ticket (`openFeatures`): not Done, a family top or a sub-feature, with a status or 2+ others.
 pub fn open_features(list: &BoardList) -> Vec<usize> {
     (0..list.tickets.len())
@@ -305,6 +331,12 @@ pub(crate) mod tests {
         assert_eq!(ids(feature_rows(&l, "g1")), [("m".into(), 0), ("g".into(), 1), ("g1".into(), 2), ("a".into(), 1), ("s".into(), 1)]);
         assert_eq!(l.at(feature_root(&l, "s1").unwrap()).id, "s");
         assert_eq!(task_tally(&l, &feature_rows(&l, "m")), (1, 2));
+        let shared = |id: &str| shared_rows(&l, id).into_iter().map(|i| l.at(i).id.clone()).collect::<Vec<_>>();
+        assert_eq!(shared("m"), ["m", "g", "g1", "a"]);
+        assert_eq!(shared("s"), ["s", "s1"]);
+        for (from, id, yes) in [("m", "m", true), ("m", "g1", true), ("m", "s", false), ("m", "s1", false), ("m", "x", false), ("s", "s1", true), ("s", "m", false), ("m", "nope", false)] {
+            assert_eq!(in_share(&l, from, id), yes, "{from} {id}");
+        }
         let feats: Vec<_> = open_features(&l).into_iter().map(|i| l.at(i).id.clone()).collect();
         assert_eq!(feats, ["m"]);
         let fam = family_below(&l, "m");

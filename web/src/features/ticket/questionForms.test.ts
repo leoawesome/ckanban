@@ -1,7 +1,7 @@
 // Question forms: small safe markdown (web/src/features/ticket/miniMarkdown.ts), the optional context, and replies that only repeat a form.
 import { expect, test } from "bun:test";
 import { inlineMarkdown, miniMarkdown, plainMarkdown } from "./miniMarkdown";
-import { answersMessage, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
+import { answersMessage, isAnswersMessage, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
 
 test("markdown: raw HTML is escaped, never passed through", () => {
   expect(miniMarkdown(`<img src=x onerror="alert(1)"> & <script>x</script>`))
@@ -100,6 +100,14 @@ test("progress saved before a pick and words went together still loads; words se
   const aside = startProgress(layoutQs, saved({ picked: ["b: cards"], otherOn: false, other: "my own" }));
   expect(aside).toMatchObject({ step: 1, note: "n" });
   expect(aside.answers[0]).toEqual({ picked: ["b: cards"], otherOn: true, other: "my own", tapped: true });
+});
+
+test("parseAnswers reads a colleague's answers the user passed on, quoted under who gave them", () => {
+  const sent = 'My answers:\n(These answers are from "Maya", a colleague this ticket is shared with. The user passed them on. x)\n\n> - Which layout? → b: cards; but wider\n>   and calmer\n> - Skip button? → skipped\n> \n> thanks\n\nPassed on from "Tom", a colleague this ticket is shared with.\n\n> - Which parts? → API';
+  expect(isAnswersMessage(sent)).toBe(true);
+  expect(parseAnswers(sent, layoutQs)).toEqual({ answers: ["b: cards; but wider\nand calmer", "skipped", null], note: "thanks" });
+  // One sent before the quoting.
+  expect(parseAnswers("My answers:\n- Skip button? → maybe\n\n(These answers are from Maya, a colleague this ticket is shared with. The user passed them on.)", layoutQs).answers).toEqual([null, "maybe", null]);
 });
 
 test("parseAnswers still reads old messages", () => {

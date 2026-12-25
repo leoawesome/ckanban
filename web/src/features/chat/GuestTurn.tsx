@@ -1,6 +1,7 @@
 // Chat guests in the ticket chat (@codex, @gemini, @grok, @claude or a teammate): their faces, the guest's turn (the
 // user's line, the short status line while it works, its answer as its own message with file chips and notes, the
 // line saying the ticket's AI gets it), and the data behind them. Words: guestText.ts.
+import { useViewedOwner } from "../../lib/lookOnly";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onReconnect, type GuestOptions, type GuestTurn, type Ticket } from "../../lib/api";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
@@ -120,6 +121,7 @@ export function GuestPartView({ p, ticketAi, load, held }: {
   held?: { now: (t: GuestTurn) => void; back: (t: GuestTurn) => void };
 }) {
   const who = useOwnerName()(guestName(p.turn));
+  const owner = useViewedOwner();
   const t = p.turn.kind === "teammate" ? { ...p.turn, teammate: who } : p.turn;
   const face = (size: number) => <GuestFace kind={t.kind} ai={t.ai} name={p.turn.teammate || p.turn.key} size={size} />;
   if (p.part === "ask") {
@@ -176,13 +178,13 @@ export function GuestPartView({ p, ticketAi, load, held }: {
   return (
     <>
       <Turn start avatar={<span className="turn-av guest-av" aria-hidden>{face(28)}</span>} name={who} className="guest-turn"
-        sub={<>asked by you{model ? ` · ${model}` : ""} · <time dateTime={at} title={fullTime(at)}>{clock(at)}</time></>}>
+        sub={<>asked by {owner ?? "you"}{model ? ` · ${model}` : ""} · <time dateTime={at} title={fullTime(at)}>{clock(at)}</time></>}>
         <div className="guest-bubble">
           <Markdown text={t.answer ?? ""} />
           {(changed || t.plan) && (
             <div className="guest-chips">
               <FileChips t={t} />
-              {t.plan && <span className="guest-chip plan" title={`${who} ran on your own ${aiName(t.ai)} plan`}>on your plan</span>}
+              {t.plan && <span className="guest-chip plan" title={`${who} ran on ${owner ? `${owner}'s` : "your"} own ${aiName(t.ai)} plan`}>on {owner ? `${owner}'s` : "your"} plan</span>}
             </div>
           )}
           {notes.length > 0 && <div className="guest-notes">{notes.map((n) => <div key={n}>{n}</div>)}</div>}

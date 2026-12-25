@@ -1,8 +1,9 @@
+import { useLookOnly } from "../../lib/lookOnly";
 import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, LinkIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, DownloadIcon, ExternalIcon, LinkIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useNow } from "../../hooks/useNow";
@@ -226,6 +227,7 @@ export function Outputs(props: OutputsProps) {
 
 function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, onBackToChat, onShowChat }: OutputsProps) {
   const { Who } = useDeskName();
+  const look = useLookOnly();
   const ticketId = ticket.id;
   const [files, setFiles] = useState<OutputFile[] | null>(null);
   const [open, setOpen] = useState<string | null>(focus ?? null);
@@ -309,7 +311,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   useLoadAgain(result?.request === request ? result?.error ?? null : null, () => setReadAgain((n) => n + 1));
 
   // The path as the AI knows it: the message names the file by it.
-  const commentFile = kind === "html" && open ? `${ticket.outputDir ?? "outputs"}/${open}` : null;
+  const commentFile = kind === "html" && open && !look ? `${ticket.outputDir ?? "outputs"}/${open}` : null;
   const fitted = useMemo(() => (kind === "html" && text !== null ? withFit(text) : undefined), [kind, text]);
   const comments = useFileComments({ slug, chatId: ticketId, file: commentFile, html: result?.error ? undefined : fitted });
 
@@ -374,7 +376,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const withLinks = (body: React.ReactNode) => (
     <>
       <Links links={links} />
-      <WebPages slug={slug} ticket={ticket} onChat={() => onShowChat?.()} />
+      {!look && <WebPages slug={slug} ticket={ticket} onChat={() => onShowChat?.()} />}
       {body}
     </>
   );
@@ -415,7 +417,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
           <button className={`tree-row output-file${f.name === marked ? " selected" : ""}`} style={pad(depth)}
             title={`${f.name}\n${kb(f.size)} · updated ${fullTime(f.updatedAt)}${shared.has(f.name) ? "\nShared as a claude.ai page" : ""}`}
             role="treeitem" aria-selected={f.name === marked} onClick={() => pick(f.name)}
-            draggable onDragStart={(e) => dragFile(e, slug, ticketId, f.name)}>
+            draggable={!look} onDragStart={(e) => dragFile(e, slug, ticketId, f.name)}>
             {caret && <span className="tree-caret" aria-hidden />}
             <span className="tree-icon" aria-hidden>{fileIcon(f.name)}</span>
             <span className="output-name">
@@ -424,7 +426,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
             </span>
             <span className="output-age muted">{timeAgo(f.updatedAt)}</span>
           </button>
-          <ShareMenu slug={slug} ticket={ticket} name={f.name} variant="dots" text={f.name === open ? text : undefined} />
+          {!look && <ShareMenu slug={slug} ticket={ticket} name={f.name} variant="dots" text={f.name === open ? text : undefined} />}
         </div>
   );
   const featuredGroup = featured.length > 0 && !needle && (
@@ -452,11 +454,13 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
             </button>
           )}
           <span className="output-bar-name" title={ticket.outputDir ? `${ticket.outputDir}/${open}` : open}>{baseName(open)}</span>
-          {kind === "html" && <CommentSwitch c={comments} />}
+          {kind === "html" && !look && <CommentSwitch c={comments} />}
           {kind === "html" && (
             <OpenInTab name={open} html={text} />
           )}
-          {!missing && <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" text={kind === "text" || kind === "html" ? text : undefined} />}
+          {!missing && (look
+            ? <a className="btn small output-download" href={api.outputDownloadUrl(slug, ticketId, open)} download={baseName(open)}><DownloadIcon size={14} /> Download</a>
+            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" text={kind === "text" || kind === "html" ? text : undefined} />)}
         </div>
       )}
       <div className="output-body" ref={bodyRef}>
@@ -479,7 +483,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
         : open && MARKDOWN.test(open) ? <Markdown text={text} wholeLinks />
         : <pre>{text.length > 200_000 ? text.slice(0, 200_000) + "\n…(truncated)" : text}</pre>}
       </div>
-      {kind === "html" && <CommentBar c={comments} />}
+      {kind === "html" && !look && <CommentBar c={comments} />}
       {comments.editor}
       {formAt >= 0 && from && (() => {
         const picked = isPicked(browserStore(), from, formFiles[formAt].label);

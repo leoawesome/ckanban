@@ -1,5 +1,6 @@
 import { isImageFile } from "../attachText";
 import { boardDown } from "../boardDown";
+import { shareSid, therePath, uploadPath } from "../shareMode";
 import { subscribe, underway } from "./request";
 import { steadyUpload, type Answer, type Arrived, type Uploaded } from "../steadyUpload";
 
@@ -7,7 +8,7 @@ import { steadyUpload, type Answer, type Arrived, type Uploaded } from "../stead
 function send(file: File, id: string, signal: AbortSignal, moved: () => void): Promise<Answer> {
   return new Promise((yes, no) => {
     const x = new XMLHttpRequest();
-    x.open("POST", "/api/attachments");
+    x.open("POST", uploadPath());
     // Images go up with their type; other files as bytes with their name (the server checks both).
     if (isImageFile(file)) x.setRequestHeader("content-type", file.type);
     else {
@@ -30,6 +31,7 @@ function send(file: File, id: string, signal: AbortSignal, moved: () => void): P
 }
 
 async function arrived(id: string, signal: AbortSignal): Promise<Arrived> {
+  if (shareSid()) return "unknown"; // not on the shared address's list
   const r = await fetch(`/api/attachments/${id}/arrived`, { cache: "no-store", signal });
   const said = await r.json() as { bytes?: number | null };
   // A board from before 24 Dec 2026 doesn't know this question.
@@ -43,7 +45,7 @@ const told = (id: string, fn: (bytes: number) => void) => subscribe((e) => { if 
 
 /** Whether the board itself answers, not a page of something in between. */
 async function boardThere(signal: AbortSignal) {
-  const r = await fetch("/api/restart", { cache: "no-store", signal });
+  const r = await fetch(therePath(), { cache: "no-store", signal });
   if (!r.ok) return false;
   await r.json();
   return true;

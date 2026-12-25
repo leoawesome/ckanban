@@ -258,6 +258,9 @@ bin/cloudflared
 remote-agents.json
 remote-agents/<id>.jsonl
 remote-agents/<id>.1.jsonl
+shares.json
+shares.unsaved.json
+profiles/<slug>/tickets/<id>/share-messages.jsonl
 automation-passes.json
 automation-passes.json.lock
 connections-moved.json
@@ -374,7 +377,7 @@ the daemon; Claude runs or the user put them there. A port must leave unknown fi
 ### `config.json`
 
 - **Format:** JSON object. **Type:** `Config` (`src/core/types.ts`): `{ port: number, prPollMinutes: number,
-  remotePort?: number }`. Nothing reads `prPollMinutes` today. Schema: `schemas/config.schema.json` (every key
+  remotePort?: number, sharePort?: number }`. Nothing reads `prPollMinutes` today. Schema: `schemas/config.schema.json` (every key
   optional).
 - **Writer:** none. The daemon and CLI only read it; the user creates it by hand.
 - **Reader:** `Store.config()`. Missing or unparseable: the defaults `{ "port": 7777, "prPollMinutes": 5 }`. Present:
@@ -604,6 +607,14 @@ Fix it.
 ```json
 {"id":"v2odddnh","author":"ai","text":"Done. Fixed the login.","at":"2026-11-15T07:50:46.838Z"}
 ```
+
+### `tickets/<id>/share-messages.jsonl`
+
+What people wrote on a shared ticket, and the user's messages to them, mode 0600. One compact line per change: the whole
+`ShareMessage` (`api.md`, "Sharing a ticket") plus `requestId` (the page's own id for it: sent again, it gives the same
+message) and `batch` (the Send it goes out with, a UUID), neither ever shown; the last line of an `id` counts, its first
+line gives its place. It stays when the share ends and goes with the ticket. Read through once, line by line, to learn
+where each message is; after that a page at a time from its end.
 
 ### `tickets/<id>/activity.jsonl` (the run log)
 
@@ -1084,6 +1095,8 @@ older version runs is not read back: the teammate wins again at its next save.
 | `cloudflare-visit.json` | `{ lastVisitAt }`, mode 0600: the last request that passed the Cloudflare gate | the gate port, at most every 5 minutes, `.json.tmp` then rename | read when shown | no |
 | `remote-agents.json` | JSON object, pretty +nl, mode 0600: `{ agents: [{ id, name, keyHash, addedAt, lastUsedAt, actions, revokedAt? }] }`; `keyHash` is the SHA-256 (lowercase hex) of the agent's key, never the key; `revokedAt` marks a revoked agent (its key never works again; kept for its log); at most 50 agents that aren't revoked and 50 revoked ones | the daemon (key routes, and after each tool call of a remote agent), `.json.tmp` then rename | read once at start | no |
 | `remote-agents/<id>.jsonl` | one compact line per tool call of that agent: `{ at, tool, ticket, profile, cutOff? }` (`ticket`, `profile` may be null; `cutOff: true` when a revoke cut the call off), mode 0600; past 4 MB it moves to `<id>.1.jsonl` (the one before is dropped); both stay when the agent is revoked and go only when it drops out of the 50 revoked agents kept | the daemon, appended | read from the end, a page at a time | no |
+| `shares.json` | JSON object, pretty +nl, mode 0600: `{ ownerName, address: { hostname, dnsRecordId, open, closesAt }, shares: [{ id, profile, ticketId, secretHash, since, ask, lastVisitAt, askedAt, endedAt?, why?, people: [{ id, name, color, passHash, state, since, lastAt, told?, asks? }], uploads?: [{ name, size, at }], uploaded? }] }`. `secretHash` and `passHash` are SHA-256 (lowercase hex), never the link or pass. `address.dnsRecordId`: only a record the board made; it stays between shares and goes when the web address is turned off. `open`: the tunnel's list names it (whoever writes that list reads this from disk). `closesAt`: when the address leads nowhere again (24 hours after the last share); it stays, as a past time, once closed. `told`: the user was alerted that this person wants in. `asks`: they left while they had to wait, so they wait again when they come back. `uploads`: files people added that no message is known to hold; each is deleted after a day or when the share ends (`share-messages.jsonl` is asked once more first). `uploaded`: bytes of the files messages hold; both together are at most 500 MB. At most 20 open shares; an ended one goes after 24 hours | the daemon's share routes, `.json.tmp` then rename | read once at start | no |
+| `shares.unsaved.json` | `shares.json` as it was before a Stop, Done or Remove that couldn't be written (a full disk). While it is there and `shares.json` isn't, a start takes the owner's name and the address from it and ends every share in it | renamed from `shares.json` when such a write fails; removed by the next one that works | at start, when `shares.json` is missing | no |
 | `cloudflare-key.json` | `{ key }`: the Cloudflare API key the setup uses, mode 0600, never logged or sent back by the API | the Cloudflare setup (`/api/remote/cloudflare/key`, `ckanban remote cloudflare key`); removed by forget | read when used | yes |
 | `cloudflare-tunnel.json` | `{ token }`: the tunnel's run token, mode 0600 | the setup's tunnel step; removed when turned off | read when the connector starts | yes |
 | `cloudflare-tunnel.token` | the bare tunnel token for cloudflared's `TUNNEL_TOKEN_FILE`, mode 0600 | the daemon, before each connector start; removed when turned off | by cloudflared | yes |

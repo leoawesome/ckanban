@@ -121,6 +121,26 @@ impl Web {
     }
 }
 
+impl Web {
+    /// One file of the build by its checked parts, for the share port (`share/gate.rs`): never the page instead of a
+    /// missing file.
+    pub async fn one_file(&self, parts: &[&str]) -> Option<Response<Body>> {
+        let rel = parts.join("/");
+        // Each part was checked by the caller; a second look costs nothing.
+        if relative(&format!("/{rel}")).is_none_or(|r| r != Path::new(&rel)) {
+            return None;
+        }
+        if !self.assets.is_empty() {
+            let url = format!("/{rel}");
+            return self.assets.iter().find(|(p, _)| *p == url).map(|(_, b)| with_static(b, content_type(Path::new(&url))));
+        }
+        let file = tokio::fs::canonicalize(self.dir.join(&rel)).await.ok()?;
+        let dir = tokio::fs::canonicalize(&self.dir).await.ok()?;
+        let bytes = if file.starts_with(&dir) { read_file(&file).await.ok()? } else { return None };
+        Some(with_type(bytes, content_type(&file)))
+    }
+}
+
 /// Whether a path is one of Vite's files under `/assets/`, whose names are unique to each build.
 fn is_build_file(rel: &Path) -> bool {
     rel.starts_with("assets")

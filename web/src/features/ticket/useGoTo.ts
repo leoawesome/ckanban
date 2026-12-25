@@ -36,8 +36,9 @@ export function useGoTo({ goal, openTab, panelRef, phone, slug, tabs, ticket, ti
     if (goal.box) return askCard({ board: slug, ticket: ticket.id, card: null, box: goal.box, edit: false, focus: !phone && !isTouch() });
     const card = namedCard(ticket);
     if (card) return askCard({ board: slug, ticket: ticket.id, card: card.id, edit: false });
-    // The same for a proposal, of a ticket or a teammate: Enter on its first button would start work or save it.
-    const onItself = opening || goal.button === CHECK || ticket.attention?.kind === "proposal";
+    // The same for a proposal, of a ticket or a teammate, and for a person's message: Enter on its first button would
+    // start work, save it or send it.
+    const onItself = opening || goal.button === CHECK || ticket.attention?.kind === "proposal" || ticket.attention?.kind === "share";
     let until = performance.now() + 3000;
     const main = () => panelRef.current?.querySelector(".panel-main");
     const newest = (sels: string[]) => {

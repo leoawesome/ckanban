@@ -63,6 +63,28 @@ pub fn cloudflare_port(board: u16, env_cf: Option<&str>, config_json: Option<&st
         .unwrap_or(board.wrapping_add(2))
 }
 
+/// The share port (`crate::share`, where colleagues read a shared ticket): CKANBAN_SHARE_PORT, else `sharePort` in
+/// config.json, else the board's port + 3.
+pub fn share_port(board: u16, env_share: Option<&str>, config_json: Option<&str>) -> u16 {
+    #[derive(serde::Deserialize)]
+    struct Share {
+        #[serde(rename = "sharePort")]
+        share_port: Option<u16>,
+    }
+    env_share
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|p| *p > 0)
+        .or_else(|| config_json.and_then(|s| serde_json::from_str::<Share>(s).ok()).and_then(|c| c.share_port).filter(|p| *p > 0))
+        .unwrap_or(board.wrapping_add(3))
+}
+
+/// The same from this process's environment and the data folder's config.json (for the command line too).
+pub fn share_port_of(root: &Path) -> u16 {
+    let config = std::fs::read_to_string(root.join("config.json")).ok();
+    let board = board_port(env::var("CKANBAN_PORT").ok().as_deref(), config.as_deref());
+    share_port(board, env::var("CKANBAN_SHARE_PORT").ok().as_deref(), config.as_deref())
+}
+
 /// The source folder (the one with `web/index.html`): CKANBAN_REPO, else the nearest folder above the binary that
 /// has it (the binary sits in `rust/target/release/`).
 pub fn repo_root(env_repo: Option<&Path>, exe: &Path) -> Result<PathBuf, String> {

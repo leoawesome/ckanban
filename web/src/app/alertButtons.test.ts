@@ -129,3 +129,30 @@ test("the small icon of every alert is a shape on clear", async () => {
     expect(a.icon).toBe("/icon-192.png");
   }
 });
+
+// A person's message on a shared ticket: the same one button, answered on the share's own address.
+const SHARED = { board: "bakery", ticketId: "t_1", id: "m1", version: 2, buttons: true };
+const pushShared = (share: object) => run("push", { data: { json: () => ({
+  title: "Maya on Flour order", body: "Use the blue one.", url: "http://localhost:4000/#/bakery/t_1", tag: "s1", messageId: "n1", share,
+}) } });
+
+test("a person's message can be passed on from its alert on Android, and undone", async () => {
+  await pushShared(SHARED);
+  expect(alerts[0].actions).toEqual([{ action: "send", title: "Send" }]);
+  await press("send");
+  expect(posted).toEqual([{ path: "/api/profiles/bakery/tickets/t_1/share/messages/send", body: { items: [{ id: "m1", version: 2 }], via: "alert" } }]);
+  expect(alerts.at(-1)!.actions).toEqual([{ action: "undo", title: "Undo" }]);
+  await press("undo");
+  expect(posted.at(-1)!.path).toBe("/api/profiles/bakery/tickets/t_1/share/messages/m1/undo");
+  expect(alerts.at(-1)!.title).toBe("Not sent");
+});
+
+test("a person's message has no button on other devices, and a tap opens what a tap on any alert does", async () => {
+  await pushShared({ ...SHARED, buttons: false });
+  start("Mozilla/5.0 (iPhone) Safari");
+  await pushShared(SHARED);
+  expect(alerts.every((a) => !a.actions)).toBe(true);
+  await press("");
+  expect(posted).toEqual([]);
+  expect(opened).toEqual([`${ORIGIN}/?from=notif#/~messages/n1`]);
+});

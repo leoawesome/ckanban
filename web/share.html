@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- The page of someone a ticket was shared with (src/features/sharepage). The same bytes for every link: nothing
+         here says what is behind it. No inline script: the shared address's content-security-policy blocks it. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)" />
+    <title>ckanban</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23c96442'/><g fill='%23fff'><rect x='6' y='6.5' width='5.5' height='5.5' rx='1.4'/><rect x='6' y='13.25' width='5.5' height='5.5' rx='1.4'/><rect x='6' y='20' width='5.5' height='5.5' rx='1.4'/><rect x='13.25' y='20' width='5.5' height='5.5' rx='1.4'/><rect x='20.5' y='20' width='5.5' height='5.5' rx='1.4' opacity='.25'/><rect x='20.5' y='14.2' width='6' height='6' rx='1.5' transform='rotate(-14 23.5 17)'/></g></svg>" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/features/sharepage/main.tsx"></script>
+  </body>
+</html>

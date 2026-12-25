@@ -1,3 +1,4 @@
+import { useLookOnly } from "../../lib/lookOnly";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, copy, onReconnect, subscribe, type Huddle, type HuddleParticipant, type ParticipantSession, type SessionStep } from "../../lib/api";
 import { HelperFace } from "../helper/HelperFace";
@@ -26,10 +27,12 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
   onClose: () => void;
   /** J/K or ↑/↓: the next (1) or previous (-1) participant. */
   onStep: (delta: 1 | -1) => void;
-  onMessage: (handle: string) => void;
+  /** These three are the board's; the page of someone the ticket was shared with has none of them. */
+  onMessage?: (handle: string) => void;
   onOpenChat: () => void;
-  onOpenTicket: (id: string) => void;
+  onOpenTicket?: (id: string) => void;
 }) {
+  const look = useLookOnly();
   // Phone: full screen over the huddle, a back arrow instead of the close button.
   const phone = usePhone();
   const [s, setS] = useState<ParticipantSession | null>(null);
@@ -159,10 +162,10 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
         <HelperFace p={p} size={30} mood={live ? (view.current === null ? "thinking" : "working") : participantMood(p, closed)} />
         <div className="hd-session-title">
           <div><b>@{handle}</b> <span className="hd-ro">read-only</span></div>
-          <div className="hd-session-meta" title={view.sessionId ? `Chat ID ${view.sessionId}` : undefined}>{sessionMeta(view, memberPlan(p, rate) === null ? null : `${planPct(memberPlan(p, rate))} of 5-hour window`)}</div>
+          <div className="hd-session-meta" title={view.sessionId && !look ? `Chat ID ${view.sessionId}` : undefined}>{sessionMeta(look ? { ...view, sessionId: null } : view, memberPlan(p, rate) === null ? null : `${planPct(memberPlan(p, rate))} of 5-hour window`)}</div>
         </div>
         <span className="spacer" />
-        {!closed && (
+        {!closed && onMessage && (
           <button className="btn small primary" onClick={() => onMessage(handle)} title={`Write to @${handle} in the huddle`}>Message @{handle}</button>
         )}
         {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close the steps" title="Close (Esc)"><CloseIcon size={12} /><KeyHint keys="Esc" /></button>}
@@ -173,7 +176,7 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
             {view.ticketId === h.hostTicket ? (
               <>@{handle} sits at this ticket's desk: the steps are in the Chat tab. <button className="link-btn" onClick={onOpenChat}>Open Chat</button></>
             ) : view.ticketId ? (
-              <>@{handle} sits at ticket {view.ticketId}: the steps are in that ticket's chat. <button className="link-btn" onClick={() => onOpenTicket(view.ticketId!)}>Open the ticket</button></>
+              <>@{handle} sits at ticket {view.ticketId}: the steps are in that ticket's chat. {onOpenTicket && <button className="link-btn" onClick={() => onOpenTicket(view.ticketId!)}>Open the ticket</button>}</>
             ) : null}
           </div>
         </div>
@@ -198,7 +201,7 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
         <span className={live ? "hd-live" : undefined}>{live && <span className="spinner" />} {sessionState(view, closed)}</span>
         <span className="spacer" />
         <span className="hd-session-keys" aria-hidden><kbd>J</kbd><kbd>K</kbd> in this huddle · <kbd>Esc</kbd> close</span>
-        {view.file && (
+        {view.file && !look && (
           <>
             <button className="link-btn" onClick={reveal} title={view.file}>Open transcript file</button>
             <button className="link-btn" onClick={copyPath} title={view.file}>{copied ? "Copied" : "Copy path"}</button>

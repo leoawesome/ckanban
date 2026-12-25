@@ -50,6 +50,8 @@ export interface Daemon {
   remotePort: number;
   /** The Cloudflare gate port (CKANBAN_CF_PORT); only `cloudflared` would call it on a real Mac. */
   cfPort: number;
+  /** The share port (CKANBAN_SHARE_PORT), where colleagues read a shared ticket; it listens only while something is shared. */
+  sharePort: number;
   /** The data folder (what ~/.claude-kanban is for a real install). */
   home: string;
   /** The board's project folder. */
@@ -142,6 +144,8 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
   while (remotePort === port) remotePort = await freePort();
   let cfPort = await freePort();
   while (cfPort === port || cfPort === remotePort) cfPort = await freePort();
+  let sharePort = await freePort();
+  while ([port, remotePort, cfPort].includes(sharePort)) sharePort = await freePort();
   const env: Record<string, string> = {
     PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
     HOME: userHome,
@@ -149,6 +153,9 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     CKANBAN_PORT: String(port),
     CKANBAN_REMOTE_PORT: String(remotePort),
     CKANBAN_CF_PORT: String(cfPort),
+    CKANBAN_SHARE_PORT: String(sharePort),
+    // The board looks at its share address from outside: here straight at the port, never on the internet.
+    CKANBAN_SHARE_PROBE: `http://127.0.0.1:${sharePort}`,
     CKANBAN_CLAUDE_BIN: join(bin, "claude"),
     // The fake Codex (the stub folder's `codex`, first on PATH, so no CKANBAN_CODEX_BIN that would change every
     // recorded launch's environment): its log of what the board sent it of what the board sent it, and its state ({signedOut}).
@@ -272,7 +279,7 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     }
   };
 
-  return { get pid() { return proc.pid; }, port, url, remotePort, cfPort, home, project, env, chromeStarts, api, cli, log, exited, respawn, kill, stop };
+  return { get pid() { return proc.pid; }, port, url, remotePort, cfPort, sharePort, home, project, env, chromeStarts, api, cli, log, exited, respawn, kill, stop };
 }
 
 /** Polls `fn` until it returns a truthy value (or throws after `ms`). */

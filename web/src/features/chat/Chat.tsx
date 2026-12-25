@@ -87,6 +87,8 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { FileLinkContext } from "../../lib/fileLinkContext";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
+import { SeenByPeople } from "../share/SeenByPeople";
+import { useShareChat } from "../share/useShareChat";
 import { GuestPartView, guestParts, useGuests } from "./GuestTurn";
 import { aim, draftWait, type Reach } from "./guestText";
 import { useSlashCommands, useSlashPicker } from "../../components/SlashPicker";
@@ -129,6 +131,8 @@ const HUDDLE_TAG = /<ckanban-context[^>]* huddle="/;
 
 /** How long the chat keeps an open form in view after coming back from its preview, while cards below it load. */
 const FORM_HOLD_MS = 1500;
+
+const NO_ENTRIES: SessionEntry[] = [];
 
 /** A sender's colour (their letter face's) for its tinted bubble and name: `--peer` in styles.css `.peer-turn`. */
 const peerTint = (seed: string) => ({ "--peer": avatarColor(seed) }) as CSSProperties;
@@ -211,7 +215,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const [pending, setPending] = useState<Pending[]>([]);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
-  const queued = ticket.queued ?? [];
+  // One that passes a person's message on shows as that message (features/share).
+  const queued = (ticket.queued ?? []).filter((q) => !q.share);
   // Unsent text survives closing the drawer, switching tickets and reloads.
   // Older boards saved typed drafts and suggestions as plain strings. Keep guest mentions, but no restart until cleared.
   const uploadKey = draftKey(slug, ticket.id);
@@ -225,9 +230,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
   // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
   const guests = useGuests(slug, ticket);
+  // People the ticket is shared with, and what they wrote.
+  const personChat = useShareChat(slug, ticket, page?.entries ?? NO_ENTRIES, claude);
   const setVisible = (text: string, pick?: PickedMention) =>
     setDraft(markdownOf(editNote(imageNote(draft), text)), pick);
-  const snippets = useSnippetPicker({ slug, ref: composer, setValue: setVisible, lead: guests.lead });
+  const snippets = useSnippetPicker({ slug, ref: composer, setValue: setVisible, lead: personChat.lead(guests.lead) });
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
   // Who sits at this ticket's desk, and (while the box is in use) who else the message could go to.
@@ -742,7 +749,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     asking: askingOld, old, send, sendFresh, submit, failure, retry, dismiss,
   } = useChatSend({
     commands, draft: stored, images, onError, onStaleMention: guests.invalidate, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
-    stopping, ticket,
+    stopping, ticket, toPerson: (text) => !!personChat.to(text),
   });
   /** Words put into the message box, to edit before sending. */
   const intoBox = (t: string, v: ChatDraft) => {
@@ -949,6 +956,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       // What its "Try this" cards link to.
       ...(foldedTries.has(blocks.indexOf(b)) ? [files, ticket.outputDir, runUndo.runs.map((r) => r.id).join()] : [])];
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
+    if (e.share?.ids.length) return null;
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
     if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, b === seenBlock, claude, caps.rewind];
@@ -1009,6 +1017,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 meta={e.at && <time className="muted small" dateTime={e.at} title={fullTime(e.at)}>{timeAgo(e.at)}</time>} />
             );
           }
+          // People's messages the user sent on: as they wrote them, in the user's place in the conversation.
+          if (e.share?.ids.length) return <Fragment key={e.uuid}>{personChat.entry(e)}</Fragment>;
           // A message another ticket's Claude sent: on the left with that ticket's name, never as the user's.
           if (e.peer?.ticketId) {
             return (
@@ -1198,7 +1208,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // before the first block that came after them, and only once the conversation and the steps' messages have loaded, so
   // they paint together with the messages instead of first, under the loading line.
   const blockAts = blocks.map(blockAt);
-  const ready = page !== null && (stepTalk.loaded && feature.loaded || sideWaited);
+  const ready = page !== null && (stepTalk.loaded && feature.loaded && personChat.loaded || sideWaited);
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
   const resultsAt = placeByTime((ticket.results ?? []).map((r) => ({
     ...r, author: authorOf(r.at, ticketById.get(r.ticketId)),
@@ -1211,6 +1221,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const undoAt = placeByTime(runUndo.runs, blockAts, page, ready);
   // Chat guests (@codex, @teammate): the user's line and status while it works, then its answer where it came.
   const guestAt = placeByTime(guestParts(guests.turns), blockAts, page, ready);
+  // People in a shared ticket: what they wrote, and who came in.
+  const personAt = placeByTime(personChat.rows, blockAts, page, ready);
+  const personView = (i: number) => personAt.get(i)?.map(personChat.row);
   const guestView = (i: number) => guestAt.get(i)?.map((p) => <GuestPartView key={`${p.turn.id}-${p.part}`} p={p} ticketAi={claude} load={guests.answers} held={heldTurn} />);
   // The ticket's meeting: who went in, and its answer as one list where it came back.
   const meetingParts = huddle ? [{ at: huddle.createdAt, part: "in" as const }, ...(huddle.closedAt && meetingResult ? [{ at: huddle.closedAt, part: "back" as const }] : [])] : [];
@@ -1565,7 +1578,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
   const wait = draftWait(draft, sits, restsHere ? ticket.desk?.restsTill : null, deskOptions?.options.map(o => ({ ...o, who: botName(o.who) })) ?? [], callers);
-  const waitsFor = wait ? `@${wait.who} reads this at ${clockAt(wait.at)}` : null;
+  const waitsFor = wait && !personChat.to(draft) ? `@${wait.who} reads this at ${clockAt(wait.at)}` : null;
   // The box's own words for the desk's state, unless it shapes a plan, steers a run or stands beside an open form.
   const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks, handle: botName });
   // Who the box talks to, by its handle (a teammate, or the AI itself).
@@ -1602,6 +1615,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {sendView(i)}
         {sideView(i)}
         {guestView(i)}
+        {personView(i)}
         {meetingView(i)}
         {i === dividerAt && divider}
         {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1699,6 +1713,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {sendView(blocks.length)}
         {sideView(blocks.length)}
         {guestView(blocks.length)}
+        {personView(blocks.length)}
         {meetingView(blocks.length)}
         </Fragment>,
         <Fragment key="live">
@@ -1879,6 +1894,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {running && !!ticket.waitingOn?.length && <BackgroundBar tasks={ticket.waitingOn} />}
       <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
         disabled={stopping || images.uploading || images.interrupted} />
+      <SeenByPeople people={personChat.people} />
       <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
         running={running} stopping={stopping} onStop={stop} onSend={submit} sendOff={stopping || asking}
         extra={plusExtras} hint={<KeyHint keys="/" />} pickers={<>{snippets.popup}{slash.popup}</>}
@@ -1895,7 +1911,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           "aria-label": running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
           onFocus: () => setBoxFocus(true),
           placeholder: boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
-            : running && caps.steer ? `Steer ${sitter}…` : refine && !running && newestReply < 0 ? "Describe your idea…" : `Message ${sitter}`,
+            : running && caps.steer ? `Steer ${sitter}…` : refine && !running && newestReply < 0 ? "Describe your idea…" : `Message ${sitter}${personChat.people.length === 1 ? ` or @${personChat.people[0].name}` : ""}`,
           ...(slash.aria ?? snippets.aria ?? {}),
           onSelect: () => { snippets.handlers.onSelect(); slash.handlers.onSelect(); },
           onBlur: () => { setBoxFocus(false); snippets.handlers.onBlur(); slash.handlers.onBlur(); },

@@ -855,6 +855,9 @@ impl RunLoop {
         if let Some(n) = self.desk_instructions(&slug, &prep.ticket) {
             add(&mut prep.system_prompt, n);
         }
+        if let Some(n) = self.share_hint.get().and_then(|f| f(&slug, &id)) {
+            add(&mut prep.system_prompt, n);
+        }
         if !chat.as_ref().is_some_and(|c| c.nudge) && !prep.quiet {
             if let Some(n) = self.feature_note(&slug, &prep.ticket) {
                 add(&mut prep.system_prompt, n);
@@ -1750,7 +1753,7 @@ impl RunLoop {
     }
 
     /// Its id, while it waits.
-    fn open_form_id(&self, t: &Tk) -> Option<String> {
+    pub(super) fn open_form_id(&self, t: &Tk) -> Option<String> {
         let s = ts(t, "sessionId").and_then(|s| self.sessions.summary(s))?;
         if crate::index::family::form_closed(t, Some(&s)) {
             return None;

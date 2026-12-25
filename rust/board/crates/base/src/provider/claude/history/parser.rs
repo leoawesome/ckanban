@@ -263,6 +263,9 @@ impl SessionParser {
         if let Some(w) = &u.wake {
             e.insert("wake".into(), s(w));
         }
+        if !u.share.is_empty() {
+            e.insert("share".into(), json!({ "ids": u.share }));
+        }
         e
     }
 

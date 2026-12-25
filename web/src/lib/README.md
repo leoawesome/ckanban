@@ -12,3 +12,5 @@ Plain helpers with no React components that several features use: the API client
 `askLine.ts`: the bold sentence of a reply that says what the user must do (Need me cards); the server's twin for the Inbox is `rust/board/crates/data/src/index/ask.rs`, and both answer the cases in `test/fixtures/ask-line.json`.
 `pageWait.ts`: for tests only: wait for something to appear (`until`, or `find` for a selector) or for the page to finish drawing (`settled`), instead of a fixed sleep a busy Mac overruns.
 A helper only one feature uses lives in that feature's folder.
+
+`shareMode.ts`: whether this page is a shared ticket's (`/t/<share id>`) and the addresses that differ there (events, "is the board there", uploads). `lookOnly.ts`: the context that turns reused parts into parts to read, with the owner's name for "You".

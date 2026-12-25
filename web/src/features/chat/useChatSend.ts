@@ -52,7 +52,7 @@ type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; form?: boolea
 
 export function useChatSend({
   commands, draft: stored, images, onError, onStaleMention, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
-  ticket,
+  ticket, toPerson,
 }: {
   commands: SlashCommand[] | null;
   draft: ChatDraft;
@@ -68,6 +68,8 @@ export function useChatSend({
   stickToBottom: MutableRefObject<boolean>;
   stopping: boolean;
   ticket: Ticket;
+  /** The text goes to a person the ticket is shared with, not to the AI. */
+  toPerson?: (text: string) => boolean;
 }) {
   const draft = draftText(stored);
   // An old chat re-reads in full: the footer says so, and the first Send asks (Send anyway / Send in a fresh chat).
@@ -80,7 +82,7 @@ export function useChatSend({
   /** Send or Enter in the box: asks first on an old chat; Enter (or Send) again means send anyway. */
   const submit = () => {
     if (!draft.trim() || stopping || images.uploading || images.interrupted) return;
-    if (old && oldUnconfirmed) {
+    if (old && oldUnconfirmed && !toPerson?.(draft)) {
       if (!asking) {
         setAskOld(true);
         return;
@@ -117,6 +119,8 @@ export function useChatSend({
   };
   /** Where a message is that went in before. A command leaves no words in the chat, so nothing says it was removed. */
   const whereIs = async (t: string, r: Awaited<ReturnType<typeof api.chat>>, at: string): Promise<Found> => {
+    // To a person the ticket is shared with: the chat shows it as that message.
+    if (r.shareMessage) return "in";
     if (r.guestTurn) return r.guestTurns?.some((g) => g.id === r.guestTurn) ? "in" : (r.guestTurns?.length ?? 0) < GUEST_TURNS_KEPT ? "removed" : "unknown";
     if (messageCommand(t, commands) || r.queued?.some((q) => norm(q.text) === norm(t))) return "in";
     const found = await findSent(t, at, (before) => api.conversation(slug, ticket.id, before));
@@ -151,7 +155,8 @@ export function useChatSend({
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
       // A message to a chat guest (@codex, @teammate): only the guest gets it, and its turn shows the user's line.
-      if (r.guestTurn || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
+      // To a person (features/share): no AI gets it, and the chat shows it as that message.
+      if (r.guestTurn || r.shareMessage || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
       // The board took it: once the run goes, Claude has it (no more "Sending…", see handedOver).
       else setPending((ps) => ps.map((p) => p.text === t && !p.sent ? { ...p, sent: true } : p));
     } catch (e: any) {
