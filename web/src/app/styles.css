@@ -615,12 +615,10 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .column-empty { font-size: var(--fs-xs); color: var(--muted); text-align: center; padding: var(--sp-5) var(--sp-3h); }
 .column.over { border-color: var(--accent); background: var(--accent-soft); }
 .column-head { min-height: 50px; display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-3h) var(--sp-3h) var(--sp-1) var(--sp-4); }
-.column-head .count:not(.needs-you) { background: transparent; font-size: var(--fs-xs); padding: 0; }
+.column-head .count { background: transparent; font-size: var(--fs-xs); padding: 0; }
 .column-title { margin: 0; line-height: inherit; font-weight: 600; font-size: var(--fs-sm); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .column-head > :not(.column-title) { flex-shrink: 0; white-space: nowrap; }
 .count { display: inline-block; font-size: var(--fs-2xs); color: var(--muted); background: var(--surface); border-radius: var(--r-pill); padding: 0 var(--sp-3); }
-.count.needs-you { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--warn); background: var(--warn-soft); font-weight: 700; }
-.count.needs-you::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
 .column-body { flex: 1; overflow-y: auto; padding: var(--sp-2h) var(--sp-3) var(--sp-3h); display: flex; flex-direction: column; gap: var(--sp-3); min-height: 60px; }
 /* A windowed Done column (useCardWindow.ts) swaps cards for spacers as it scrolls: the browser's scroll anchoring moved
@@ -9537,8 +9535,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   display: inline-block; padding: 0; background: none; border-radius: 0; font-size: var(--fs-2xl); font-weight: 700; line-height: 1;
   letter-spacing: -0.03em; color: var(--tile-c); font-variant-numeric: tabular-nums;
 }
-.board.bento .tile-count.needs-you::before { display: none; }
 .tile-hint { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tile-waits { color: var(--warn); }
 /* A narrow tile gives up its hint before its name: the name never shrinks, the hint ellipsizes away. */
 .tile-head > .column-title { flex-shrink: 0; }
 .tile-head > .tile-hint { flex-shrink: 1; }

@@ -334,10 +334,12 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, noMatch = false, lead, slug }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack, top, traces, waitsBelow = false, noMatch = false, lead, slug }: {
   /** The board shown: folded Done asks for its first cards once per board. */
   slug?: string;
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
+  /** Need me only: a card working in In Progress waits for the user, so the calm row doesn't say that nothing does. */
+  waitsBelow?: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
   /** A pending daemon restart holds the queue. */
@@ -439,13 +441,16 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const tileRef = (n: HTMLElement | null) => { setNodeRef(n); calm.tile.current = n; };
   const unknown = loading || (incomplete && id === "done" && !count);
   const countBadge = (
-    <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count tile-count${needYou > 0 ? " needs-you" : ""}`} role="img"
+    <span ref={countRef} data-ship-count={id === "done" || undefined} className="count tile-count" role="img"
       title={unknown ? undefined : countLabel} aria-label={unknown ? `${label}, loading` : countLabel}>
-      {unknown ? "·" : count}{!unknown && needYou > 0 && " ?"}
+      {unknown ? "·" : count}
     </span>
   );
   const today = id === "done" && !unknown ? tickets.filter((t) => (t.doneAt || t.updatedAt) >= todayStart()).length : 0;
-  const small = id === "in_progress" ? (queue.length ? `+${queue.length} queued` : "working now")
+  // Cards that wait for the user outside Need me (a message to send while the run goes on) are said in words.
+  const waits = !unknown && needYou > 0 ? `${needYou} ${needYou === 1 ? "waits" : "wait"} for you` : "";
+  const queued = queue.length ? `+${queue.length} queued` : "";
+  const small = id === "in_progress" ? queued || (waits ? "" : "working now")
     // Only loaded Done cards are known: while every one of them finished today and more pages wait, the true number may be
     // higher, so say "20+ today" rather than undercount.
     : id === "done" ? (today ? `${today}${today === tickets.length && more > 0 ? "+" : ""} today` : "Finished") : TILE_HINT[id];
@@ -476,8 +481,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       <section ref={tileRef} className={`column tile col-review calm-clear need-clear${isOver ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-label={label}>
         <div className="need-clear-row" role="status">
           <span className="need-clear-ok" aria-hidden><CheckIcon size={16} /></span>
-          <span className="need-clear-title">Nothing needs you</span>
-          <span className="need-clear-hint">All clear</span>
+          <span className="need-clear-title">{waitsBelow ? "Nothing else needs you" : "Nothing needs you"}</span>
+          {!waitsBelow && <span className="need-clear-hint">All clear</span>}
         </div>
         {drop}
       </section>
@@ -502,7 +507,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
         {countBadge}
         {/* The column's hint is the title's tooltip. */}
         <h2 className="column-title" title={claude ? `${hint}. ${CLAUDE_TAG}` : hint}>{label}</h2>
-        {small && <small className="tile-hint">{small}</small>}
+        {(waits || small) && <small className="tile-hint">{waits && <span className="tile-waits">{waits}</span>}{waits && small && ", "}{small}</small>}
         <span className="spacer" />
         {!phone && !peek && (
           <button className="icon-btn tiny column-collapse" title={`Collapse ${label}`} aria-label={`Collapse ${label}`} onClick={() => onCollapse(true)}>
@@ -949,6 +954,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     return (
       <Column key={c.id} {...c} slug={slug} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && dragging && comesBack(dragging) ? (dragging.tracking?.on ? "Tracking only goes off" : "The snooze ends") : undefined} top={c.id === "backlog" ? backlogTop : undefined}
+        waitsBelow={c.id === "review" && !!byColumn.get("in_progress")?.some((t) => t.attention)}
         traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
         collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />

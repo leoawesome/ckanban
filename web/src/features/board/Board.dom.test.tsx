@@ -289,6 +289,23 @@ test("empty Need me is one calm row, and folds to it only after its last card's 
   expect(row()).toBeNull();
 });
 
+test("a working card that waits for you is said in words, and the calm row above doesn't say that nothing does", () => {
+  const working = (over: Partial<Ticket> = {}) => card({ status: "in_progress", running: true, ...over });
+  const waits = { kind: "questions", label: "Send to Ann?", since: new Date().toISOString() } as Ticket["attention"];
+  const head = () => document.querySelector(".col-in_progress .column-head")!;
+  const calm = () => document.querySelector(".need-clear .need-clear-row")!.textContent;
+  draw([working()]);
+  expect(head().querySelector(".count")!.textContent).toBe("1");
+  expect(head().querySelector(".tile-hint")!.textContent).toBe("working now");
+  expect(calm()).toBe("Nothing needs youAll clear");
+  draw([working({ attention: waits })]);
+  expect(head().querySelector(".count")!.textContent).toBe("1");
+  expect(head().querySelector(".tile-hint")!.textContent).toBe("1 waits for you");
+  expect(calm()).toBe("Nothing else needs you");
+  draw([working({ attention: waits }), working({ id: "two", attention: waits }), card({ id: "three", status: "ready" })]);
+  expect(head().querySelector(".tile-hint")!.textContent).toBe("2 wait for you, +1 queued");
+});
+
 test("empty In Progress is one calm blue row that stays a drop target, and a started card brings back the full tile", async () => {
   localStorage.setItem("ckanban.collapsedColumns", "[]");
   root = createRoot(document.body.appendChild(document.createElement("div")));
