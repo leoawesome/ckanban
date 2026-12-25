@@ -3,17 +3,29 @@ import { api } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { messageHash, useHelper } from "../helper/helper";
 import { onAlertLink } from "../helper/push";
-import { PinIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { placeLabel, type Place } from "../board/columns";
 import { Modal } from "../../components/Modal";
 import { useLayer } from "../../lib/layers";
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
-export function useHelperLine(slug: string, ticketId: string): { line: string; msg?: string } | null {
+function useHelperLine(slug: string, ticketId: string): { line: string; msg?: string } | null {
   const { status } = useHelper();
   const key = `${slug}/${ticketId}`;
   const line = status?.on ? status.lines[key] : undefined;
   return line ? { line, msg: status?.lineMsg?.[key] } : null;
+}
+
+/** How full the chat's memory is ("38%"), from the last check only (the Context panel itself checks); null before one. */
+export function useChatMemory(slug: string, ticketId: string, on: boolean): string | null {
+  const [ctx, setCtx] = useState<ContextView | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    api.ticketContext(slug, ticketId, false).then((v) => live && setCtx(v), () => {});
+    return () => { live = false; };
+  }, [slug, ticketId, on]);
+  return ctx?.result ? chipText(ctx) : null;
 }
 
 interface Extras {
@@ -21,16 +33,17 @@ interface Extras {
   ticketId: string;
   /** The plan used, "6% of 5-hour · 1.2% of week", or null before the plan numbers are known. */
   cost: string | null;
+  /** The same in a full sentence: the row's tooltip. */
+  costTitle?: string;
   onCost: () => void;
   /** Missing: the ticket's AI has no Context panel, or the ticket had no chat yet (the row is left out). */
   onContext?: () => void;
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, model, modelUsed, doing, editing, face, tags, menu, footer, pin }: {
+  teammate, model, modelUsed, doing, editing, face, tags, menu, footer }: {
   /** The ticket's tag editor, under the teammate line. */
   tags?: ReactNode;
-  pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
   /** The model button at the right of the teammate's name, and the "Last run used …" line under what it does now. */
   model?: ReactNode;
@@ -89,12 +102,9 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   };
   const column = columns.find(c => c.value === current)?.label ?? placeLabel(current);
   return (
-    // The top row holds only pin, ⋯ and ×; the title is the dialog's name and sits under them, a tap to edit it.
+    // The top row holds only ⋯ and ×; the title is the dialog's name and sits under them, a tap to edit it.
     <Modal title={title} hideTitle onClose={onClose} className="ticket-sheet" focusDialog
-      beforeClose={!editing && !renaming && <>
-        {pin && <button type="button" className="icon-btn pin-toggle" aria-label={pin.on ? "Unpin" : "Pin to top"} aria-pressed={pin.on} onClick={pin.toggle}><PinIcon size={16} /></button>}
-        {menu}
-      </>}
+      beforeClose={!editing && !renaming && menu}
       guard={guard || (renaming && name !== title)}>
       <div ref={box} className="ts-body">
         {!editing && <>
@@ -160,24 +170,15 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   );
 }
 
-export function TicketExtras({ slug, ticketId, cost, onCost, onContext, onClose }: Extras & { onClose?: () => void }) {
+export function TicketExtras({ slug, ticketId, cost, costTitle, onCost, onContext, onClose }: Extras & { onClose?: () => void }) {
   const alert = useHelperLine(slug, ticketId);
-  const [ctx, setCtx] = useState<ContextView | null>(null);
-  const hasContext = !!onContext;
-  useEffect(() => {
-    if (!hasContext) return;
-    let live = true;
-    // The last check's result only (no new check): the Context panel itself checks when opened.
-    api.ticketContext(slug, ticketId, false).then((v) => live && setCtx(v), () => {});
-    return () => { live = false; };
-  }, [slug, ticketId, hasContext]);
+  const memory = useChatMemory(slug, ticketId, !!onContext);
   const go = (fn: () => void) => () => { onClose?.(); fn(); };
   // Nothing to say (no chat yet): the box and its heading go too (styles.css, .details-group:empty).
   if (!cost && !onContext && !alert) return null;
-  const memory = ctx?.result ? chipText(ctx) : null;
   return (
     <div className="ts-rows">
-      {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
+      {cost && <Row label="Plan used" value={cost} title={costTitle} onClick={go(onCost)} />}
       {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
       {alert && <details><summary>Alerts</summary>
         {alert.msg
@@ -188,9 +189,9 @@ export function TicketExtras({ slug, ticketId, cost, onCost, onContext, onClose 
   );
 }
 
-function Row({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) {
+function Row({ label, value, title, onClick }: { label: string; value?: string; title?: string; onClick: () => void }) {
   return (
-    <button type="button" className="ts-row" onClick={onClick}>
+    <button type="button" className="ts-row" title={title} onClick={onClick}>
       <span className="ts-row-label">{label}</span>
       <span className="ts-row-value">{value}<ChevronRightIcon size={12} /></span>
     </button>

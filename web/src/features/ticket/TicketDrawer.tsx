@@ -34,7 +34,7 @@ import { useStop } from "../chat/useStop";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DeleteTicketDialog } from "./DeleteTicketDialog";
 import { DescriptionEditor, useDescriptionCommands } from "./DescriptionEditor";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, ExternalIcon, LinkIcon, PinIcon, SparkIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, LinkIcon, PinIcon, SparkIcon } from "../../components/icons";
 import { useImagePaste } from "../../lib/imagePaste";
 import { useFocusTrap, useLayer } from "../../lib/layers";
 import { ticketBeside } from "../chat/sideChatLayout";
@@ -86,7 +86,7 @@ import { taskStart, TASK_START_HINT } from "./taskStart";
 import { FileLinksProvider } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
 import { TicketSheet, TicketExtras } from "./TicketSheet";
-import { WaitBanner, HelperIcon, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
+import { WaitBanner, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
 import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
 import { namedStep } from "./toolTickets";
 import { useGoTo } from "./useGoTo";
@@ -698,8 +698,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   };
   useEffect(() => provideTicketActions(() => actionsRef.current()), []);
 
-  // The plan used, for the header chip and the phone sheet: "6% of 5-hour · 1.2% of week" (null while unknown). Codex:
-  // its own plan's share; Gemini and Grok: "Not reported by Gemini", greyed.
+  // The plan used, for the details: "6% of 5-hour · 1.2% of week" (null while unknown). Codex:
+  // its own plan's share; Gemini and Grok: "Not reported by Gemini".
   const usagePlan = usagePlanOf(ai.id);
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
@@ -758,7 +758,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   );
   const modelUsed = seated && settings.known && settings.usedOther && <span className="model-used"><UsedVersion model={settings.usedOther} /></span>;
   const extras: React.ComponentProps<typeof TicketExtras> = {
-    slug, ticketId: ticket.id, cost: phone ? planChip : null, onCost: () => openTab("usage"),
+    slug, ticketId: ticket.id, cost: planChip, costTitle: usage ? usageChipTitle(usage, ai.id) : undefined, onCost: () => openTab("usage"),
     onContext,
   };
   const notices = <>
@@ -772,6 +772,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const meetingOpen = !!huddle && !huddle.cancelledAt && huddle.status !== "closed"
     && (!ticket.desk?.meeting || ticket.desk.meeting.id === huddle.id);
   const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} live={!!(ticket.terminalOpen || linked?.live)}
+    slug={slug} pin={canPin ? { on: pinned, toggle: togglePin } : undefined}
+    nav={phone ? undefined : { next: nav?.next ? () => step(nav.next) : undefined, prev: nav?.prev ? () => step(nav.prev) : undefined,
+      off: editing ? "Save or cancel the description first" : undefined }}
     runSettings={{ value: settings.effective.text, carryLocked: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
     tracking={ticket.tool ? undefined : () => onTrack(!ticket.tracking?.on)}
@@ -984,7 +987,11 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   );
   const reason = turnReason(att, attLabel);
   const activity = ps.label;
-  const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
+  // Computers: what the ticket waits on or how it ended, in the phone's words, beside the column. Failed and blocked are red.
+  const endedWell = ticket.outcome === "done" && (ps.tone === "ok" || ps.label === colLabel);
+  const stateText = !questionLink && !ps.count && !finish && !resume && (headerRequest || (endedWell && !rests && !restsHere && ps.label !== colLabel)) ? (
+    <span className={`head-state tone-${ps.tone}`} title={attLabel || undefined}>· {ps.label}</span>
+  ) : null;
   const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits }} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
@@ -1001,7 +1008,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             aria-label={`${resume ? activity : `${colLabel}, ${activity}`}${timed ? `, ${timeText(timed)}` : ""}. Ticket details`}>
             {phoneDot}
             <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}{timed && ps.own && ticket.runStartedAt && <Elapsed since={ticket.runStartedAt} />}</span>
-            {timed ? <span className="pw-time"><TimeWords bar={timed} /> <ChevronDownIcon size={12} aria-hidden /></span> : <ChevronDownIcon size={12} aria-hidden />}
+            {timed ? <span className="pw-time"><TimeWords bar={timed} /></span> : null}
           </button>
         )}
       </span>}
@@ -1034,9 +1041,6 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     await api.updateTicket(slug, ticket.id, { title: t });
     setTitle(t);
   };
-  const costChip = usage && planChip ? (
-    <button className={`head-cost head-plan${usagePlan ? "" : " off"}`} onClick={() => openTab("usage")} title={usageChipTitle(usage, ai.id)}>{planChip}</button>
-  ) : null;
   // The strip's numbers: this open's answers, or the last open's until they come (useDrawerTabs).
   const { meeting } = strip, outputs = strip.outputs + links.length;
   const tabLabel: Record<DrawerTab, React.ReactNode> = {
@@ -1083,37 +1087,24 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                 <ChevronLeftIcon size={14} /> Board
               </button>
             )}
-            {!phone && <button className={`icon-btn sidebar-toggle ${detailsShown ? "on" : ""}`} onClick={() => setDetailsOpen((v) => !v)}
-              aria-label={detailsShown ? "Hide details" : "Show details"} aria-pressed={detailsShown}
-              title={`${detailsShown ? "Hide" : "Show"} details (⌘\\)`}>
-              <KeyHint keys="⌘\" />
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
-                <rect x="2" y="3" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <line x1="11" y1="3.5" x2="11" y2="14.5" stroke="currentColor" strokeWidth="1.5" />
-                {detailsShown && <rect x="11.75" y="3.75" width="3.5" height="10.5" rx="1.5" fill="currentColor" opacity="0.35" />}
-              </svg>
-            </button>}
-            {!phone && canPin && (
-              <button type="button" className={`icon-btn pin-toggle${pinned ? " on" : ""}`} aria-pressed={pinned} aria-label={pinned ? "Unpin" : "Pin to top"}
-                title={pinned ? "Pinned to the top of its column. Click to unpin (P)" : "Pin to the top of its column (P)"} onClick={togglePin}>
-                <PinIcon size={16} />
-                <KeyHint keys="P" />
-              </button>
-            )}
             {phone && phoneWho}
             {/* Keep one line for the title and leave the status controls reachable in narrow panels. */}
             {!phone && (
               <div className="head-who">
                 <div className="head-title-line">
-                  <button ref={headerTitle} type="button" className="ticket-title" title={title} aria-expanded={detailsShown}
-                    aria-label={`Ticket details: ${title || ticket.title}`} onClick={() => {
-                      setDetailsOpen(() => true);
-                      requestAnimationFrame(() => {
-                        if (editing) bodyInput.current?.focus();
-                        else panelRef.current?.querySelector<HTMLElement>(".fixed-id button")?.focus();
-                      });
-                    }}>{titleLine}</button>
-                  <HelperIcon slug={slug} ticketId={ticket.id} />
+                  <span className="title-toggle">
+                    <button ref={headerTitle} type="button" className="ticket-title" title={`${title || ticket.title}\n${detailsShown ? "Hide" : "Show"} details (${MOD}\\)`} aria-expanded={detailsShown}
+                      aria-label={`Ticket details: ${title || ticket.title}`} onClick={() => {
+                        // The keyboard stays on the title, so the next press closes them; a kept draft takes it.
+                        if (!detailsShown && editing) requestAnimationFrame(() => bodyInput.current?.focus());
+                        setDetailsOpen((v) => !v);
+                      }}><b className="pw-title">{title || ticket.title}</b></button>
+                    <KeyHint keys="⌘\" />
+                  </span>
+                  {pinned && canPin && (
+                    <button type="button" className="icon-btn title-pin" aria-label="Pinned to top. Unpin" title="Pinned to the top of its column. Click to unpin (P)"
+                      onClick={() => { headerTitle.current?.focus(); togglePin(); }}><PinIcon size={14} /></button>
+                  )}
                   <span className="save-state" aria-live="polite">
                     {titleSave === "saving" && <span className="muted small">Saving…</span>}
                     {titleSave === "saved" && <span className="saved small"><CheckIcon size={12} /> Saved</span>}
@@ -1123,18 +1114,12 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                   <span className="ticket-face">{face}{who}</span>
                   {questionLink && <>· {questionLink}</>}
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
-                  {!questionLink && !ps.count && headerRequest && headerRequest.kind !== "review" && !finish && !resume && <span title={attLabel}>{activity}</span>}
                   {/* The pill says it too, but isn't here while the details show. */}
                   {rests && detailsShown && !editing && !resume && <span>· {rests}</span>}
                   {(!detailsShown || editing) && <StatusPill ticket={ticket} paused={resume} onPick={setStatus} />}
-                  {finish ? finishBadge(finish) : !questionLink && !ps.count && headerRequest?.kind === "review" && (
-                    <span className={`your-turn inline att-${headerRequest.kind}`} title={attLabel}>
-                      <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
-                    </span>
-                  )}
-                  {!ps.count && !resume && !finish && !rests && !headerRequest && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
+                  {finish ? finishBadge(finish) : stateText}
+                  {!ps.count && !resume && !finish && !rests && !headerRequest && !restsHere && !featureBusy(ticket) && !endedWell && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {timed && <TimeWords bar={timed} />}
-                  {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
                   {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
@@ -1142,16 +1127,6 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
               </div>
             )}
             <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
-            {/* Phones: cost, alerts, pin and moving the ticket are in the details sheet (the title opens it). */}
-            {nav && (
-              <span className="ticket-nav">
-                <button className="icon-btn" disabled={!nav.prev || editing} onClick={() => step(nav.prev)} aria-label="Previous ticket"
-                  title={editing ? "Save or cancel the description first" : "Previous ticket (↑ or K)"}><ChevronUpIcon size={16} /></button>
-                <button className="icon-btn" disabled={!nav.next || editing} onClick={() => step(nav.next)} aria-label="Next ticket"
-                  title={editing ? "Save or cancel the description first" : "Next ticket (↓ or J)"}><ChevronDownIcon size={16} /></button>
-                <KeyHint keys="↑↓ J K" />
-              </span>
-            )}
             {!phone && menu}
             {dialog}
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
@@ -1191,7 +1166,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
               </>}
               details={<div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div>}
               columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
-              pin={canPin ? { on: pinned, toggle: togglePin } : null} onRename={rename} />
+              onRename={rename} />
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
 

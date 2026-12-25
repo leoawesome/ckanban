@@ -1,0 +1,15 @@
+<!doctype html>
+<title>Hover trial</title>
+<style>
+#menu { display: none } #row:hover #menu { display: block }
+#row { width: 300px; min-height: 40px } #else { margin-top: 200px }
+#cover { position: relative; width: 200px; height: 40px } #sheet { position: absolute; inset: 0; background: #eee }
+</style>
+<div id=row>A row<div id=menu><button id=rename>Rename</button></div></div>
+<p id=else>Something else</p>
+<div id=cover><button id=under>Under</button><div id=sheet>A sheet</div></div>
+<script>
+const seen = [];
+document.getElementById("row").addEventListener("mouseenter", () => seen.push("over row"));
+document.getElementById("rename").addEventListener("click", () => seen.push("renamed"));
+</script>

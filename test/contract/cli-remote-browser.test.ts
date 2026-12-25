@@ -240,11 +240,11 @@ describe("browser-mcp", () => {
       expect(init.result.instructions).toStartWith('Tools for the board browser "Fatt WhatsApp": ');
       const list = (await m.ask("tools/list")).result.tools;
       expect(list.map((t: any) => t.name)).toEqual([
-        "browser_tabs", "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
-        "browser_select_option", "browser_evaluate", "browser_wait_for", "browser_take_screenshot", "browser_file_upload", "browser_ask_sign_in",
+        "browser_tabs", "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_hover", "browser_type", "browser_press_key",
+        "browser_select_option", "browser_evaluate", "browser_wait_for", "browser_take_screenshot", "browser_file_upload", "browser_page_log", "browser_ask_sign_in",
       ]);
       expect(list[1].description).toEndWith(' (Board browser "Fatt WhatsApp".)');
-      expect(list[1].inputSchema).toMatchObject({ type: "object", properties: { url: { type: "string" }, size: { enum: ["phone", "desktop"] }, dark: { type: "boolean" } }, required: ["url"] });
+      expect(list[1].inputSchema).toMatchObject({ type: "object", properties: { url: { type: "string" }, size: { type: "string" }, dark: { type: "boolean" } }, required: ["url"] });
       const says = (name: string) => list.find((t: any) => t.name === name).description;
       expect(says("browser_wait_for")).toContain("or just wait time seconds. Both take at most 120 seconds.");
       expect(says("browser_evaluate")).toContain("The function has 30 seconds. To wait, use browser_wait_for.");

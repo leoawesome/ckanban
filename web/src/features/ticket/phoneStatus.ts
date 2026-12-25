@@ -47,7 +47,7 @@ const columnLabel = (s: Status) => COLUMNS.find((c) => c.id === (s === "ready" ?
 export const attTone = (kind: string): StatusTone => (kind === "failed" || kind === "blocked" ? "err" : kind === "review" ? "ok" : "warn");
 
 /**
- * The one label and colour a phone's ticket header shows on its status button, which also moves the ticket.
+ * The one label and colour of a ticket's header: a phone's status button, and on a computer the words beside the column.
  * Same order as the desktop header: the just-finished mark, then "Your turn" (its reason), then the run's outcome,
  * else the column name in grey.
  */

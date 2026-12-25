@@ -13,6 +13,8 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketDrawer } = await import("./TicketDrawer");
 const { aliasVersion } = await import("../../lib/models");
+const { api } = await import("../../lib/api");
+const { setHelperStatus } = await import("../helper/helper");
 const { onlyBaseLayers } = await import("../../lib/layers");
 
 const profile = { slug: "sample", provider: "claude" } as Profile;
@@ -53,7 +55,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-test("desktop title opens the sidebar and close returns focus", async () => {
+test("desktop title opens the sidebar and close returns focus; the title closes it too", async () => {
   localStorage.setItem("ckanban.detailsOpen", "0");
   await mount(1280);
   await click(".ticket-title");
@@ -62,7 +64,112 @@ test("desktop title opens the sidebar and close returns focus", async () => {
   expect(find(".ticket-face").textContent).toContain("@claude");
   await click('[aria-label="Close details"]');
   expect(document.activeElement === find(".ticket-title")).toBe(true);
+  expect(find(".ticket-title").getAttribute("aria-expanded")).toBe("false");
+  for (const open of ["true", "false"]) {
+    await click(".ticket-title");
+    expect(find(".ticket-title").getAttribute("aria-expanded")).toBe(open);
+    expect(document.activeElement === find(".ticket-title")).toBe(true);
+  }
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", metaKey: true })); });
+  expect(find(".ticket-title").getAttribute("aria-expanded")).toBe("true");
 });
+
+type DrawerProps = React.ComponentProps<typeof TicketDrawer>;
+const render = (current: Ticket, more: Partial<DrawerProps> = {}) => act(async () => root.render(createElement(TicketDrawer, {
+  profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {}, ...more } as DrawerProps)));
+const menuRow = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".ticket-menu .menu-item")].find((b) => b.querySelector(".menu-label")!.textContent === name)!;
+const key = (k: string) => act(async () => { find(".panel").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+
+test("the top of a ticket on a computer keeps only ⋯ and Close; pin from the menu, unpin from the title, P does both", async () => {
+  const pins: boolean[] = [];
+  const onPin = (on: boolean) => { pins.push(on); };
+  await mount(1280);
+  await render(ticket, { onPin });
+  expect([...document.querySelectorAll(".head-row1 button")].filter((b) => !b.closest(".head-who")).map((b) => b.getAttribute("aria-label"))).toEqual(["Ticket actions", "Close"]);
+  expect(!!find(".title-pin")).toBe(false);
+  await click(".more-btn");
+  await act(async () => menuRow("Pin to top").click());
+  expect(!!find(".ticket-menu")).toBe(false);
+  await render({ ...ticket, pinnedAt: ticket.createdAt } as Ticket, { onPin });
+  await click(".title-pin");
+  expect(document.activeElement === find(".ticket-title")).toBe(true);
+  await key("p");
+  expect(pins).toEqual([true, false, false]);
+});
+
+test("next and previous: from the menu and the keys, greyed at the ends", async () => {
+  const went: string[] = [];
+  const nav = (prev: string | null, next: string | null) => ({ nav: { prev, next, go: (id: string) => { went.push(id); } } });
+  await mount(1280);
+  await render(ticket, nav("before", "after"));
+  for (const k of ["j", "ArrowDown", "k", "ArrowUp"]) await key(k);
+  expect(went.splice(0)).toEqual(["after", "after", "before", "before"]);
+  for (const name of ["Next ticket", "Previous ticket"]) {
+    await click(".more-btn");
+    await act(async () => menuRow(name).click());
+  }
+  expect(went.splice(0)).toEqual(["after", "before"]);
+  await render(ticket, nav(null, null));
+  await click(".more-btn");
+  for (const name of ["Next ticket", "Previous ticket"]) {
+    expect(menuRow(name).getAttribute("aria-disabled")).toBe("true");
+    await act(async () => menuRow(name).click());
+  }
+  expect(went).toEqual([]);
+});
+
+test("phone: Pin is in ⋯ and leaves the details open; Next and Previous are not there", async () => {
+  const pins: boolean[] = [];
+  await mount(390);
+  await render(ticket, { onPin: (on) => { pins.push(on); }, nav: { prev: "before", next: "after", go() {} } });
+  await click(".phone-who .ticket-title");
+  await click(".ticket-sheet .more-btn");
+  expect(menuRow("Next ticket") ?? menuRow("Previous ticket")).toBeUndefined();
+  await act(async () => menuRow("Pin to top").click());
+  expect(pins).toEqual([true]);
+  expect(!!find(".ticket-menu")).toBe(false);
+  expect(find(".ticket-sheet")).toBeTruthy();
+});
+
+for (const width of [390, 1280]) test(`the details hold what left the top: the plan used and the alert with its message, at ${width}px`, async () => {
+  const kept = api.ticketUsage;
+  const share = { now: null, total: 6, helpers: 0, window: null, pctPerUsd: null };
+  api.ticketUsage = (async () => ({ runs: [{}], windowError: null, plans: { claude: { fiveHour: share, week: { ...share, total: 1.2 } }, codex: null } })) as never;
+  const line = "Urgent: Phone 14:02; reminders stopped when you opened this";
+  try {
+    await mount(width, undefined, { ...ticket, runCount: 1 } as Ticket);
+    await act(async () => setHelperStatus({ on: true, lines: { "sample/sample": line }, lineMsg: { "sample/sample": "m1" } } as never));
+    expect(find(".panel-head").textContent).not.toContain("5-hour");
+    expect(document.querySelectorAll(".panel-head a").length).toBe(0);
+    if (width < 720) await click(".phone-who .ticket-title");
+    await click(".view-details");
+    const plan = [...document.querySelectorAll<HTMLElement>(".ts-rows .ts-row")].find((r) => r.textContent!.startsWith("Plan used"))!;
+    expect(plan.textContent).toBe("Plan used6% of 5-hour · 1.2% of week");
+    expect(plan.title).toContain("6% of your 5-hour plan window");
+    expect(find(".ts-rows details summary").textContent).toBe("Alerts");
+    const alert = find<HTMLAnchorElement>(".ts-rows details a");
+    expect(alert.textContent).toContain(line);
+    expect(alert.getAttribute("href")).toContain("m1");
+  } finally {
+    api.ticketUsage = kept;
+    act(() => setHelperStatus({ on: false, lines: {} } as never));
+  }
+});
+
+for (const [kind, label, tone] of [["review", "Ready for review", "ok"], ["blocked", "Blocked", "err"], ["failed", "Run failed", "err"]] as const) {
+  test(`the top says "${label}" in plain words, the same on a computer and a phone`, async () => {
+    const waiting = { ...ticket, status: "review", attention: { kind, label, since: ticket.createdAt } } as unknown as Ticket;
+    await mount(1280, undefined, waiting);
+    expect(find(".head-status").textContent).toContain(`· ${label}`);
+    expect(find(".head-state").className).toBe(`head-state tone-${tone}`);
+    expect(find(".head-status").textContent).not.toContain("Your turn");
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+    await mount(390, undefined, waiting);
+    expect(find(".pw-word").textContent).toBe(label);
+    expect(find(".pw-details").querySelector("svg")).toBeNull();
+  });
+}
 
 test("phone opens columns only on request, preserves edits on cancelled dismissal and saves", async () => {
   await mount(390);
@@ -205,7 +312,7 @@ test("phone: Escape in the title's edit box cancels the edit and keeps the sheet
   expect(writes).toEqual([]);
 });
 
-test("phone header: two-line title, no status row while its own run works; the sheet has pin, ⋯ and × above the title and the teammate's activity", async () => {
+test("phone header: two-line title, no status row while its own run works; the sheet has ⋯ and × above the title and the teammate's activity", async () => {
   const running = { ...ticket, status: "in_progress", runStartedAt: new Date(Date.now() - 180_000).toISOString(), lastActivity: "Editing Chat.tsx" } as Ticket;
   await mount(390, undefined, running);
   expect(find(".phone-who .ticket-face")).toBeNull();
@@ -217,8 +324,7 @@ test("phone header: two-line title, no status row while its own run works; the s
   const sheet = find(".ticket-sheet");
   expect(sheet.getAttribute("aria-label") ?? sheet.querySelector("h3")?.textContent).toContain(running.title);
   expect(sheet.textContent).not.toContain("Ticket details");
-  expect([...sheet.querySelectorAll(".modal-head button")].map((b) => b.getAttribute("aria-label"))
-    .filter((l) => l !== "Pin to top")).toEqual(["Ticket actions", "Close"]);
+  expect([...sheet.querySelectorAll(".modal-head button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Ticket actions", "Close"]);
   expect(sheet.querySelector(".modal-head")!.compareDocumentPosition(find(".ts-title")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect([...sheet.querySelectorAll("button")].some((b) => b.textContent === "Rename")).toBe(false);
   expect(find(".ts-who").textContent).toContain("@claude");
@@ -602,7 +708,7 @@ for (const width of [390, 1280]) {
     // Nothing to show under "Chat and work": an empty box, which the styles hide with its heading.
     expect(document.querySelectorAll(".details-pinned .details-group")[1].childNodes.length).toBe(0);
     await click(width < 720 ? ".ticket-sheet .more-btn" : ".more-btn");
-    expect([...document.querySelectorAll(".ticket-menu .tm-q")].some((b) => b.textContent === "Context")).toBe(false);
+    expect([...document.querySelectorAll(".ticket-menu .menu-item")].some((b) => b.textContent!.startsWith("Context"))).toBe(false);
   });
 }
 

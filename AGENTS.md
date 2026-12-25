@@ -33,8 +33,8 @@ Many ckanban users don't know git. Their project may be a plain folder, a git re
 The board is used on phones as much as on a Mac.
 - During design planning, show every option in both phone and desktop layouts. Include a visible size switch or separate previews so the user can compare them without resizing the window.
 - Every change in `web/` must work at phone width (about 390px, touch) and at a desktop width; the breakpoint is `PHONE_QUERY` (720px) in `web/src/hooks/usePhone.ts`.
-- Before it lands, check it at both: take screenshots at about 390x844 and at a desktop size (e.g. 1280x800) of every screen you changed, and look at them. With a board browser, `browser_take_screenshot` takes both: `size: "phone"` (390x844 with touch) or `"desktop"`, and `dark: true` or `false`; don't build a frame or a script for it.
-- If a phone screen has a text field, also look at it with the keyboard open: load the practice board in a 390x465 frame.
+- Before it lands, check it at both: take screenshots at about 390x844 and at a desktop size (e.g. 1280x800) of every screen you changed, and look at them. With a board browser, `browser_take_screenshot` takes both: `size: "phone"` (390x844 with touch), `"desktop"` or any width x height such as `"768x1024"`, and `dark: true` or `false`; don't build a frame or a script for it.
+- If a phone screen has a text field, also look at it with the keyboard open: open the practice board with `size: "390x465"`.
 - To look at a screen or try a change, start `bun run practice-board <mixed|feature|huddle>` in the background: a safe trial board with sample tickets and stand-in AIs. It prints its address and removes everything when you stop it. Don't write your own script, and never start a trial server on a real project folder or `~/.claude-kanban`.
 - Phone basics: tap targets at least 40-44px, 16px text in fields (no iPhone zoom), no sideways scroll, nothing hidden behind the keyboard. Dialogs use `Modal.tsx`, which already gives the phone sheet, keyboard fit and swipe to close; long settings windows follow the Automations window (list then detail on phone).
 

@@ -18,30 +18,35 @@ function open(props: Record<string, unknown>) {
   return { host, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 
+/** The rows by group: what stands between the thin lines. */
+const groups = () => [...document.querySelector(".ticket-menu")!.children].reduce<string[][]>((all, el) => {
+  if (el.classList.contains("menu-sep")) all.push([]);
+  else all[all.length - 1]!.push(el.querySelector(".menu-label")!.textContent!);
+  return all;
+}, [[]]);
+const row = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".ticket-menu .menu-item")].find((b) => b.querySelector(".menu-label")!.textContent === name)!;
+const press = (key: string) => act(() => { document.querySelector(".ticket-menu")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+
 for (const branch of [null, "ck/another-name"]) {
-  test(`Copy ID is the first quick button (${branch ?? "no branch"})`, async () => {
+  test(`Copy ID and Copy branch (${branch ?? "no branch"})`, async () => {
     const id = branch ? "t_20261217_abcd" : "t_20261217_efgh";
     const write = navigator.clipboard.writeText;
     const { done } = open({ ticket: { id, branch, status: "backlog", runCount: 0, resumeCommand: "resume" } as Ticket });
     try {
-      const items = [...document.querySelectorAll<HTMLButtonElement>('.tm-quick [role="menuitem"]')];
-      const button = items[0]!;
-      expect(button.textContent).toContain("Copy ID");
-      expect(document.body.textContent).not.toMatch(/Work details|Claude Code chat|Resume in|rough version|last run did/);
+      const button = row("Copy ID");
       if (branch) {
-        expect(items[1]!.textContent).toContain("Copy branch");
-        await act(async () => items[1]!.click());
+        await act(async () => row("Copy branch").click());
         expect(await navigator.clipboard.readText()).toBe(branch);
       } else {
-        expect(document.body.textContent).not.toContain("Copy branch");
+        expect(row("Copy branch")).toBeUndefined();
       }
       navigator.clipboard.writeText = async () => { throw new Error("Denied"); };
       await act(async () => button.click());
-      expect(button.textContent).toContain("Copy failed");
+      expect(button.textContent).toBe("Copy failed");
       navigator.clipboard.writeText = write;
       await act(async () => button.click());
       expect(await navigator.clipboard.readText()).toBe(id);
-      expect(button.textContent).toContain("Copied");
+      expect(button.textContent).toBe("Copied");
     } finally {
       navigator.clipboard.writeText = write;
       done();
@@ -49,80 +54,113 @@ for (const branch of [null, "ck/another-name"]) {
   });
 }
 
-test("grouped cards in order, none of the removed rows, and the done check is a switch", () => {
-  let skips = 0;
-  const { done } = open({
+// Every action the menu can hold, in order, each one run by its own click.
+test("one plain list: every action in its place, one row shape, and each does its own thing", () => {
+  const ran: string[] = [];
+  const on = (name: string) => () => { ran.push(name); };
+  const props = {
     ticket: { id: "t_1", branch: "ck/x", status: "backlog", session: "s", skipDoneCheck: true, runCount: 1 } as unknown as Ticket,
-    runSettings: { value: "Opus · high", onOpen: noop, pause: noop }, doneCheck: () => skips++, onContext: noop,
-    onHuddle: noop, onCarry: noop, onInvite: noop, onMoveToBoard: noop,
-  });
+    pin: { on: false, toggle: on("Pin to top") }, nav: { next: on("Next ticket"), prev: on("Previous ticket") },
+    runSettings: { value: "Opus · high", onOpen: on("Teammate and model"), pause: on("Pause") }, doneCheck: on("Skip the done check"),
+    onHuddle: on("Call a meeting"), onInvite: on("Invite a guest"), onCarry: on("Let someone else carry on"), onBranch: on("Try another direction"),
+    tracking: on("Tracking only"), onMoveToBoard: on("Move to another board…"), onContext: on("Context"), onDelete: on("Delete ticket…"),
+  };
+  const all = [
+    ["Pin to top", "Next ticket", "Previous ticket"],
+    ["Teammate and model", "Skip the done check", "Pause", "Call a meeting", "Invite a guest", "Let someone else carry on", "Try another direction"],
+    ["Tracking only", "Move to another board…", "Context", "Copy ID", "Copy branch"],
+    ["Delete ticket…"],
+  ];
+  let menu = open(props);
+  expect(groups()).toEqual(all);
+  for (const item of document.querySelectorAll(".ticket-menu .menu-item")) {
+    expect(item.children[0]!.className).toBe("menu-icon");
+    expect(item.children[1]!.className).toBe("menu-label");
+    expect(item.querySelector("small")).toBeNull();
+  }
+  expect([...document.querySelectorAll(".ticket-menu .danger")].map((b) => b.textContent)).toEqual(["Delete ticket…"]);
+  expect([...document.querySelectorAll(".ticket-menu kbd")].map((k) => k.textContent)).toEqual(["P", "J", "K"]);
+  expect(row("Teammate and model").querySelector(".menu-value")!.textContent).toBe("Opus · high");
+  menu.done();
+  for (const name of all.flat().filter((n) => !n.startsWith("Copy"))) {
+    ran.length = 0;
+    menu = open(props);
+    act(() => row(name).click());
+    expect(ran).toEqual([name]);
+    // A switch flips in place; anything else closes the menu.
+    expect(!!document.querySelector(".ticket-menu")).toBe(name === "Skip the done check" || name === "Tracking only");
+    menu.done();
+  }
+});
+
+test("rows that show only sometimes: the PR check, an open meeting, Unpin", () => {
+  let checked = 0;
+  const { done } = open({ ticket: { id: "t_1", status: "review", prUrl: "https://example.com/1", runCount: 1 } as unknown as Ticket,
+    onCheckPr: () => checked++, onHuddle: noop, meetingOpen: true, pin: { on: true, toggle: noop } });
   try {
-    const menu = document.querySelector(".ticket-menu")!;
-    expect([...menu.querySelectorAll(".tm-quick [role=menuitem]")].map((b) => b.textContent)).toEqual(["Copy ID", "Copy branch", "Context"]);
-    expect([...menu.querySelectorAll(".tm-head")].map((h) => h.textContent)).toEqual(["How your teammate works", "Get help"]);
-    const groups = [...menu.querySelectorAll(".tm-group")].map((g) => [...g.querySelectorAll(".menu-label")].map((l) => l.firstChild!.textContent));
-    expect(groups).toEqual([
-      ["Teammate and model", "Skip the done check", "Pause"],
-      ["Call a meeting", "Let someone else carry on", "Invite a guest", "Try another direction"],
-      ["Move to another board…", "Delete ticket…"],
-    ]);
-    expect([...menu.querySelectorAll(".tm-chip")].map((c) => c.textContent)).toEqual(["Opus", "high"]);
-    expect(menu.textContent).not.toMatch(/Browsers|Ultracode|Spending cap|Pin to top|Unpin|Report a bug/);
-    const sw = menu.querySelector<HTMLButtonElement>("[role=menuitemcheckbox]")!;
-    expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(sw.querySelector(".tm-switch.on")).not.toBeNull();
-    act(() => sw.click());
-    expect(skips).toBe(1);
-    // The switch flips in place: the menu stays open.
-    expect(document.querySelector(".ticket-menu")).not.toBeNull();
+    expect(groups()).toEqual([["Unpin"], ["Look in on meeting"], ["Check PR status now", "Copy ID"], ["Delete ticket…"]]);
+    act(() => row("Check PR status now").click());
+    expect(checked).toBe(1);
   } finally {
     done();
   }
 });
 
-test("empty groups are hidden and the ticket card keeps only Delete", () => {
+test("a group with no rows takes its line along", () => {
   const { done } = open({ ticket: { id: "t_2", status: "planning", runCount: 0 } as unknown as Ticket });
   try {
-    const menu = document.querySelector(".ticket-menu")!;
-    expect(menu.querySelectorAll(".tm-head").length).toBe(0);
-    expect(menu.querySelectorAll(".tm-group").length).toBe(1);
-    expect(menu.querySelector(".tm-group")!.textContent).toBe("Delete ticket…");
+    expect(groups()).toEqual([["Copy ID"], ["Delete ticket…"]]);
   } finally {
     done();
   }
 });
 
-test("arrow keys move through quick buttons and rows, wrapping round", () => {
+test("a row that can't be picked now stays, greyed, says why and does nothing", () => {
+  let ran = 0;
+  const run = () => ran++;
+  const { done } = open({ ticket: { id: "t_3", status: "backlog", session: "s", runCount: 1 } as unknown as Ticket, working: true,
+    nav: { prev: run }, runSettings: { value: "Opus", onOpen: noop, carryLocked: true }, onCarry: run, onBranch: run, onMoveToBoard: run });
+  try {
+    for (const [name, why] of [["Next ticket", "No ticket after this one in its column"], ["Let someone else carry on", "Wait until your teammate is done"],
+      ["Try another direction", "Wait until your teammate is done"], ["Move to another board…", "Wait until your teammate is done"]]) {
+      expect([name, row(name!).getAttribute("aria-disabled"), row(name!).title]).toEqual([name!, "true", why!]);
+      act(() => row(name!).click());
+    }
+    press("j");
+    expect(ran).toBe(0);
+    expect(row("Previous ticket").getAttribute("aria-disabled")).toBeNull();
+    press("k");
+    expect(ran).toBe(1);
+    expect(document.querySelector(".ticket-menu")).toBeNull();
+  } finally {
+    done();
+  }
+});
+
+test("arrow keys move through the rows, wrapping round", () => {
   const { done } = open({ ticket: { id: "t_3", status: "planning", runCount: 0 } as unknown as Ticket, onHuddle: noop });
   try {
-    const menu = document.querySelector<HTMLElement>(".ticket-menu")!;
-    const items = [...menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".ticket-menu [role=menuitem]")];
     items[0]!.focus();
-    act(() => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    press("ArrowDown");
     expect(document.activeElement).toBe(items[1]!);
-    act(() => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
-    act(() => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+    press("ArrowUp");
+    press("ArrowUp");
     expect(document.activeElement).toBe(items[items.length - 1]!);
   } finally {
     done();
   }
 });
 
-test("Tracking only is a switch in the This ticket group", () => {
-  let flips = 0;
-  const { done } = open({ ticket: { id: "t_2", status: "review", runCount: 1, tracking: { on: true, since: "2026-12-22T00:00:00.000Z" } } as unknown as Ticket, tracking: () => flips++ });
+test("the two switches show and say their state, with what they do as the tooltip", () => {
+  const { done } = open({ ticket: { id: "t_2", status: "review", runCount: 1, tracking: { on: true, since: "2026-12-22T00:00:00.000Z" } } as unknown as Ticket, tracking: noop, doneCheck: noop });
   try {
-    const menu = document.querySelector(".ticket-menu")!;
-    const groups = [...menu.querySelectorAll(".tm-group")];
-    const mine = groups[groups.length - 1]!;
-    expect([...menu.querySelectorAll(".tm-head")].pop()!.textContent).toBe("This ticket");
-    const sw = mine.querySelector<HTMLButtonElement>("[role=menuitemcheckbox]")!;
-    expect(sw.textContent).toContain("Tracking only");
-    expect(sw.textContent).toContain("Moves to Tracking and never asks for you. Follow-ups still come.");
-    expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(sw.querySelector(".tm-switch.on")).not.toBeNull();
-    act(() => sw.click());
-    expect(flips).toBe(1);
+    for (const [name, on] of [["Tracking only", true], ["Skip the done check", false]] as const) {
+      expect(row(name).getAttribute("role")).toBe("menuitemcheckbox");
+      expect(row(name).getAttribute("aria-checked")).toBe(String(on));
+      expect(!!row(name).querySelector(".tm-switch.on")).toBe(on);
+    }
+    expect(row("Tracking only").title).toBe("Moves to Tracking and never asks for you, until you turn it off. Follow-ups still come.");
   } finally {
     done();
   }

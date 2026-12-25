@@ -1,5 +1,5 @@
 // `ckanban browser-mcp` in a hidden tab, against a real Chrome of its own (hidden, own temp profile, a page served from
-// this Mac): a hidden tab is drawn while an AI works in it, and a tab can have phone size. The tools reach Chrome
+// this Mac): a hidden tab is drawn while an AI works in it, and a tab can have phone size or a size of its own. The tools reach Chrome
 // through a small go-between, which counts the thrown-away pictures, can leave them unanswered and can cut the connection.
 // Without Chrome the tests are skipped.
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -322,6 +322,26 @@ describe.skipIf(!CHROME)("a hidden tab of a board browser", () => {
       expect(await js("() => look()")).toEqual({ w: 390, h: 844, touch: true, dark: true });
     });
 
+    test("a size of its own: with touch when narrow, and gone with desktop", async () => {
+      const line = (s: string) => `(This tab has size ${s}. size "desktop" brings the normal window back.)`;
+      expect(await call("browser_navigate", { url, size: "390x465" })).toEndWith(line("390x465 with touch"));
+      expect(await js("() => [startWidth, startTouch, look().h]")).toEqual([390, true, 465]);
+      expect(size(await ask("browser_take_screenshot"))).toBe("390x465");
+      for (const [want, touch] of [["768x1024", true], ["1280x800", false], ["820x300", true]] as const) {
+        const shot = await ask("browser_take_screenshot", { size: want });
+        expect(size(shot)).toBe(want);
+        expect(shot.content.at(-1).text).toBe(line(touch ? `${want} with touch` : want));
+        const [w, h] = want.split("x").map(Number);
+        expect(await js("() => look()")).toMatchObject({ w, h, touch });
+      }
+      expect(await call("browser_click", { selector: "#box" })).toStartWith("Clicked.");
+      expect(await call("browser_take_screenshot", { size: "phone" })).toContain(PHONE);
+      const back = await ask("browser_take_screenshot", { size: "desktop" });
+      expect(size(back)).toStartWith("1000x");
+      expect(back.content.length).toBe(2);
+      expect(await js("() => look()")).toMatchObject(DESKTOP);
+    });
+
     test("the user gets a normal page to sign in", async () => {
       await call("browser_navigate", { url: `${url}sign-in`, size: "phone" });
       const said = await call("browser_ask_sign_in", { site: "Trial" });
@@ -333,7 +353,7 @@ describe.skipIf(!CHROME)("a hidden tab of a board browser", () => {
     test("a size it doesn't know opens nothing", async () => {
       const r = await ask("browser_navigate", { url: `${url}other`, size: "tablet" });
       expect(r.isError).toBe(true);
-      expect(r.content[0].text).toBe('size is "phone" or "desktop"');
+      expect(r.content[0].text).toBe('size is "phone", "desktop" or width x height such as "390x465", each side 200 to 4000');
       expect(await js("() => location.pathname")).toBe("/");
     });
   });

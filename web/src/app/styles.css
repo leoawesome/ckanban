@@ -947,9 +947,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .sortable-card:focus-visible > .card.has-pin:not(.is-pinned) > .card-head > :is(.card-side, .card-face) { visibility: hidden; }
 .card.pin-phone > .card-pin { top: 0; right: 0; width: var(--tap); height: var(--tap); opacity: 1; }
 .card.pin-phone > :is(.card-head, .card-part, .card-pinned-label) { padding-right: var(--sp-7); }
-/* The open ticket's pin toggle. */
-.icon-btn.pin-toggle { width: 30px; height: 30px; }
-.icon-btn.pin-toggle.on { color: var(--accent-text); background: var(--accent-soft); }
 .form label.board-switch { flex-direction: row; align-items: flex-start; gap: var(--sp-3); font-weight: 600; }
 .form label.board-switch input { width: auto; flex: none; margin: var(--sp-1) 0 0; }
 .form label.board-switch > span { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -1971,15 +1968,12 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .panel.resizing { user-select: none; animation: none; }
 .panel.no-slide { animation: none; }
 .panel.leaving { animation: slide-out var(--dur-fast) var(--ease-in) forwards; }
-.ticket-nav { display: inline-flex; gap: var(--sp-1); }
-.ticket-nav .icon-btn:disabled { opacity: 0.35; cursor: default; background: none; }
 .panel.resizing * { cursor: col-resize !important; }
 .panel .drawer-resize { position: absolute; left: -5px; top: 0; bottom: 0; margin: 0; }
 /* Ticket title, activity and view selector. */
-.panel-head { display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); }
+.panel-head { display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-6); border-bottom: 1px solid var(--border); }
 .head-row1 { display: flex; align-items: flex-start; gap: var(--sp-2h); min-width: 0; min-height: 32px; }
 .head-row1 > * { flex-shrink: 0; }
-.head-spacer { flex: 1; }
 /* Desktop: the title column grows; its first line is 32px tall, like the icon buttons beside it, so they share a centre line. */
 .head-row1 > .head-who { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .head-title-line { display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; min-height: 32px; }
@@ -2038,27 +2032,30 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   .plan-step-time { padding-top: var(--sp-2); font-size: var(--fs-sm); }
   .plan-step-split { font-size: var(--fs-sm); }
 }
-.head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
-.head-title-line > .ticket-title, .phone-who > .ticket-title {
+.title-toggle > .ticket-title, .phone-who > .ticket-title {
   flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left;
   font-size: var(--fs-xl); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .ticket-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ticket-title:hover { text-decoration: underline; }
-.ticket-title-line { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.ticket-title-line > svg { flex: none; color: var(--muted); }
-.ticket-title-line .pw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Computers: the title is the switch of the details, so it answers the pointer like a button. Its words keep the left edge
+   of the status line and the tabs; the tint reaches past them. */
+.title-toggle { flex: 0 1 auto; min-width: 0; display: flex; margin-left: calc(-1 * var(--sp-3)); }
+.title-toggle > .ticket-title { display: block; min-height: var(--sp-7); padding: 0 var(--sp-3); border-radius: var(--r-sm); white-space: nowrap; text-overflow: ellipsis; transition: background var(--dur-fast); }
+.title-toggle > .ticket-title:hover { background: var(--surface-2); }
+.title-toggle > .ticket-title:active { background: var(--border); }
+.icon-btn.title-pin { width: var(--tap-desk); height: var(--sp-7); margin-left: calc(-1 * var(--sp-2h)); color: var(--text); }
 .ticket-teammate { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-activity { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+/* What it waits on, beside the column: plain words; colour only when it needs an answer, failed or is blocked. */
+.head-state { white-space: nowrap; }
+.head-state.tone-warn { color: var(--warn); font-weight: 600; }
+.head-state.tone-err { color: var(--err); font-weight: 600; }
 .head-status { overflow-x: auto; }
 /* A finish time is never cut off: in a narrow panel it goes on a second line. */
 .head-status:has(.time-words) { flex-wrap: wrap; row-gap: 0; overflow-x: visible; }
 /* The tag editor at the top of Ticket details: under the title (desktop) or the teammate line (phone sheet), above Change status. */
 .details-tags-top { margin: var(--sp-3) 0; }
 .details-tags-top .tag-editor, .ts-tags .tag-editor { min-width: 0; }
-.helper-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: var(--muted); border-radius: var(--r-sm); }
-.helper-icon:hover, .helper-icon:focus-visible { background: var(--surface-2); color: var(--text); }
-.helper-icon.urgent { color: var(--err); }
 .run-popover { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); padding: var(--sp-2h) 0 var(--sp-2); }
 .menu-label .menu-sub { display: block; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; }
 .head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding-top: var(--sp-2h); }
@@ -2085,17 +2082,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .head-row2 .tabs .tab-count.warn { color: var(--warn); }
 .head-row2 .tabs .for-you-pill { margin-left: 0; }
 .head-row2 .tabs .dot { margin-left: 0; vertical-align: 0; }
-.head-status .your-turn.inline { padding: var(--sp-1) var(--sp-3h); background: var(--warn-soft); font-weight: 600; }
-.head-status .your-turn.inline.att-failed, .head-status .your-turn.inline.att-blocked { background: var(--err-soft); }
-.head-status .your-turn.inline.att-review { background: var(--ok-soft); }
-.head-cost { border: 0; background: none; padding: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); cursor: pointer; border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
-.head-cost:hover, .head-cost:focus-visible { color: var(--text); background: var(--surface-2); }
-/* The plan used, "6% of 5-hour · 1.2% of week": a soft blue chip, as on the board's info chips. */
-.head-cost.head-plan { background: var(--info-soft); color: var(--text); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); }
-.head-cost.head-plan:hover, .head-cost.head-plan:focus-visible { background: var(--surface-2); }
-/* An AI that doesn't report plan usage (Gemini, Grok): greyed, still opens the Usage tab with the reason. */
-.head-cost.head-plan.off { background: var(--surface-2); color: var(--muted); }
-.head-cost.head-plan.off:hover, .head-cost.head-plan.off:focus-visible { color: var(--text); }
 /* The sidebar's main-ticket parts: "Where we are" first, the original brief folded, the old-chat note. */
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
@@ -2175,8 +2161,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .sidebar-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: transparent; transition: background var(--dur-fast); }
 .sidebar-resize:hover::after, .sidebar-resize:focus-visible::after, .panel-body.resizing .sidebar-resize::after { background: var(--accent); }
 .sidebar-resize:focus-visible { outline: none; }
-.sidebar-toggle { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; }
-.sidebar-toggle.on { color: var(--text); }
 .panel-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 /* The details come first in the page. Not in a task's panel (.task-sheet-body), whose title bar stays on top. */
 .panel-body > .panel-main { order: -1; }
@@ -2253,54 +2237,19 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .more-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--surface); }
 /* Desktop: as tall as the window below the ⋯ button allows (the panel's header is always at the top), so the last
    item (Delete) shows without a scroll; a short window still scrolls. More specific than .inbox-menu's
-   60vh, which won before; its 360px width stays. Phones get MenuSheet's bottom sheet instead. */
-.inbox-menu.ticket-menu { max-height: calc(100dvh - 2 * var(--sp-7)); }
+   60vh, which won before. Phones get MenuSheet's bottom sheet instead. */
+.inbox-menu.ticket-menu { width: max-content; min-width: 304px; max-width: 360px; max-height: calc(100dvh - 2 * var(--sp-7)); }
 .menu-heading { display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2h) var(--sp-3) var(--sp-2); }
-.menu-value { margin-left: auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); }
-.menu-item .menu-label + .menu-value { flex: 0 1 auto; }
+/* A row's value at its right ("Opus 5.5 · medium", "38%"): the name stays whole, a long value is cut. */
+.menu-value { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--muted); }
+.menu-item .menu-label:has(+ .menu-value) { flex: none; }
 .menu-item:disabled { cursor: default; opacity: 0.6; }
 /* Can't be picked now, with the reason under its name: the keyboard and screen readers still reach it. */
 .menu-item[aria-disabled="true"] { cursor: default; color: var(--muted); }
+/* The ticket's ⋯ menu gives the reason as a tooltip, so there the whole row fades, icon and key too. */
+.ticket-menu .menu-item[aria-disabled="true"] > * { opacity: 0.55; }
 .menu-hint { margin-left: auto; font-size: var(--fs-2xs); color: var(--accent-text); white-space: nowrap; }
 .menu-item:disabled .menu-hint { color: var(--muted); }
-/* Ticket ⋯ menu as grouped cards (mockup b-grouped-cards): a grey sheet, three quick buttons, then white cards of rows
-   with a small heading above each. Same on the desktop popover and the phone sheet. */
-.inbox-menu.ticket-menu { background: var(--surface-2); padding: var(--sp-3h); }
-.menu-sheet > .ticket-menu { background: var(--surface-2); }
-.tm-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
-.tm-q {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 0; min-height: 56px;
-  padding: var(--sp-3h) var(--sp-2); border: 0; border-radius: var(--r-md); background: var(--surface); color: var(--text);
-  font: inherit; font-size: var(--fs-xs); cursor: pointer; text-align: center; transition: background var(--dur-fast);
-}
-.tm-q > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tm-q .menu-icon { width: auto; }
-.tm-q:hover { background: var(--accent-soft); }
-.tm-q:active { background: var(--border); }
-.tm-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.tm-head { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); padding: 0 var(--sp-2h) var(--sp-2h); }
-.tm-group { background: var(--surface); border-radius: var(--r-md); overflow: hidden; margin-bottom: var(--sp-4); }
-.tm-group:last-child { margin-bottom: 0; }
-.tm-group .menu-item { border-radius: 0; }
-.tm-group .menu-item + .menu-item { border-top: 1px solid var(--border); }
-.tm-group .menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
-.ticket-menu .run-settings-item .menu-label { flex: 1; min-width: 0; }
-/* Option A (mockup c-livelier-menu): each action's icon sits on a tinted tile; the soft status tokens, and a tint of
-   --plan for the teammate. */
-.tm-tile { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--r-sm); }
-.tm-tile.t-info { background: var(--info-soft); color: var(--info); }
-.tm-tile.t-plan { background: color-mix(in srgb, var(--plan) 14%, transparent); color: var(--plan); }
-.tm-tile.t-ok { background: var(--ok-soft); color: var(--ok); }
-.tm-tile.t-warn { background: var(--warn-soft); color: var(--warn); }
-.tm-tile.t-err { background: var(--err-soft); color: var(--err); }
-.tm-tile.t-mute { background: var(--accent-soft); color: var(--muted); }
-.tm-q .tm-tile { width: 34px; height: 34px; border-radius: 50%; }
-.tm-group .menu-item { gap: var(--sp-4); padding-top: var(--sp-2h); padding-bottom: var(--sp-2h); }
-/* The model and its effort as two chips under the row's name, so neither is cut off. */
-.tm-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-1); }
-.tm-chip { font-size: var(--fs-xs); padding: 0 var(--sp-3); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--text); line-height: 20px; }
-.tm-chip.hi { background: color-mix(in srgb, var(--plan) 14%, transparent); color: var(--plan); font-weight: 600; }
-.tm-chev { display: inline-flex; flex: none; color: var(--muted); }
 /* The done-check switch inside a menu row: the same look as input.switch, drawn on a span (the row is the button). */
 .tm-switch { position: relative; flex: none; width: 40px; height: 24px; border-radius: var(--r-pill); background: var(--border-strong); transition: background var(--dur-base); }
 .tm-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--paper); box-shadow: var(--shadow-sm); transition: left var(--dur-base); }
@@ -2861,9 +2810,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 
 /* ============ "Your turn" ============ */
-.your-turn { display: flex; align-items: center; gap: var(--sp-2h); font-size: var(--fs-xs); margin: calc(-1 * var(--sp-1)) 0 var(--sp-2h); color: var(--warn); }
 /* Still by default; only a new, urgent, unopened item pulses (cardState.ts shouldPulse). */
-.your-turn .yt-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .yt-dot.pulse { position: relative; isolation: isolate; }
 /* The pulse: a tinted disc under the dot that grows 6px past its edge and fades (transform and opacity only). */
 .yt-dot.pulse::after {
@@ -2871,17 +2818,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   background: color-mix(in srgb, currentColor 35%, transparent); animation: yt-pulse 2.4s ease-in-out infinite;
 }
 .yt-dot.pulse { --yt-ring: calc(19 / 7); }
-/* The label stays on one line in a narrow column; a long reason wraps beside it instead, with the dot on its first line. */
-.your-turn .yt-label { font-weight: 700; white-space: nowrap; flex: none; }
-.your-turn.att-failed, .your-turn.att-blocked { color: var(--err); }
-.your-turn.att-review { color: var(--ok); }
-/* In the panel's header: the dot and coloured words only, no tinted pill. */
-.your-turn.inline { margin: 0; padding: var(--sp-2) var(--sp-2h); border-radius: var(--r-pill); background: none; flex: none; }
-/* The header's reason leads to the thing to do. */
-button.your-turn.go { border: 0; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
-button.your-turn.go:hover { text-decoration: underline; text-underline-offset: 2px; }
-button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.your-turn .yt-go { flex: none; margin-left: calc(-1 * var(--sp-1)); }
 /* "Your turn" landed here: a ring that fades, so the eye finds the form, card or message. */
 /* The ring sits a little outside the box (outline-offset: no layout shift) so it never touches the text; the scroll
    margin keeps it in view when the box is scrolled to the top. */
@@ -5394,9 +5330,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet > .same-files-menu .sf-files { font-size: var(--fs-sm); }
   .menu-sheet > *::before { content: ""; display: block; width: 36px; height: 4px; border-radius: var(--r-sm); background: var(--border); margin: var(--sp-2) auto var(--sp-3); }
   .menu-sheet :is(.menu-item, .select-item, .inbox-item, .hd-round-pick) { min-height: 44px; font-size: var(--fs-lg); }
-  .menu-sheet .menu-value { max-width: 50vw; }
   .menu-sheet .menu-label .menu-sub { font-size: var(--fs-sm); }
-  .menu-sheet .tm-q { min-height: 64px; font-size: var(--fs-sm); }
+  .menu-sheet .menu-value { font-size: var(--fs-md); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
   /* The Menu's plan usage: the head, then one box with a line per AI (name and chips, then the two cells; the plan's name shows in the desktop popup). */
   .usage-box .plan-head { margin: 0 0 0 var(--sp-3); }
@@ -5560,7 +5495,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .head-row2 { padding-inline: var(--sp-2h); }
   .ticket-strip { flex: 1; }
   .ticket-strip .tabs button { flex: 1 0 auto; padding-inline: var(--sp-3); }
-  .panel-head .ticket-nav, .panel-head .save-state { display: none; }
+  .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
   .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
   .panel-head button.badge.job-chip { min-height: var(--tap); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: 0; }
@@ -5579,7 +5514,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3;
   }
-  .pw-details > svg { flex: none; color: var(--muted); }
   .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
   .pw-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pw-c); font-weight: 500; }
   /* A finish time beside the status word goes under it when both don't fit on one line. */
@@ -5666,9 +5600,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ticket-sheet .editing .details-upper { flex: 1; overflow: hidden; }
   .ticket-sheet .desc-editor.fill textarea { min-height: 0; font-size: var(--fs-lg); }
   .ticket-sheet .ticket-footer { flex: none; }
-  /* Top row: only pin, ⋯ and ×, on the right (the title is under them). */
+  /* Top row: only ⋯ and ×, on the right (the title is under them). */
   .ticket-sheet .modal-head { justify-content: flex-end; gap: var(--sp-1); padding-top: var(--sp-2); padding-bottom: 0; }
-  .ticket-sheet .modal-head .pin-toggle[aria-pressed=true] { color: var(--accent-text); }
   .ticket-sheet .section-head [aria-pressed] { min-width: var(--tap); }
 
   .new-ticket-actions .btn { min-height: 46px; }
@@ -6682,12 +6615,12 @@ label.bset-row.disabled { cursor: default; }
   .inbox-actions > .btn:not(.ghost) { flex: 1; }
   /* No keys to press: hide key badges and key hints (desktop keeps them). */
   .key-hint, .hint-legend { display: none !important; }
-  .header-menu-list kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
+  .header-menu-list kbd, .ticket-menu kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
 }
 /* Phone width without a coarse pointer (some phone browsers report a fine one): no key chips either. */
 @media (max-width: 720px) {
   .key-hint, .hint-legend { display: none !important; }
-  .header-menu-list kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
+  .header-menu-list kbd, .ticket-menu kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
 }
 /* Touch: the rest of the small controls the phone test found, at least 40px tall. Inline text links get padding with
    an equal negative margin, so the tap area grows and the text stays where it was. Later than the sections above. */
@@ -7857,7 +7790,7 @@ a.ts-row > .ts-row-value { flex: none; }
   .tstat-note + .tstat-more { margin-top: var(--sp-2); }
   button.badge.job-chip, button.device-ticket, .msg-sum .btn, .tell-helper .btn, .find-links-foot .btn,
   .btn.small.share-btn, .btn.small[data-alert-control], .device-free,
-  .icon-btn.pin-toggle, .hd-brief-edit, .ft-actions .mini-link, .ws-act.tstat-more, .ws-act.tstat-note, .sched-ticket {
+  .hd-brief-edit, .ft-actions .mini-link, .ws-act.tstat-more, .ws-act.tstat-note, .sched-ticket {
     min-height: var(--tap);
     min-width: var(--tap);
   }
@@ -7909,8 +7842,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .me-more { display: none; }
 .me-off { flex-basis: 100%; text-align: right; font-size: var(--fs-xs); color: var(--muted); }
 /* B19: desktop pointer targets at least 24px tall. */
-.steps-line > summary, .tool-row > summary, .ws-act, .head-cost, .fold-head { min-height: 24px; }
-.steps-line > summary, .head-cost, .ws-act { display: inline-flex; align-items: center; }
+.steps-line > summary, .tool-row > summary, .ws-act, .fold-head { min-height: 24px; }
+.steps-line > summary, .ws-act { display: inline-flex; align-items: center; }
 .tool-row > summary { line-height: 20px; }
 /* B25: the box's hint wraps to a second line instead of being cut before its number. */
 .composer-foot.one-row .composer-hint { white-space: normal; overflow: visible; }
@@ -8045,7 +7978,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .info-tip { position: relative; }
 .info-tip::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); }
 .topbar .usage-pill { line-height: 20px; }
-.head-status .your-turn.inline { min-height: 24px; }
 /* D4: the panel resize handles show the shared focus ring (inside the handle) as well as their accent bar. */
 :is(.drawer-resize, .sidebar-resize, .side-panels-resize):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 720px) {
@@ -9239,7 +9171,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 
 .card-face { display: inline-flex; flex: none; }
 .question-link { border: 0; background: none; padding: 0; color: var(--warn); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
-.head-title-line > .ticket-title, .head-status .question-link { min-height: 24px; }
+.head-status .question-link { min-height: 24px; }
 div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap); }
 .pw-status .question-link { flex: none; }
 .head-row1 .ticket-face { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: var(--sp-2); }
@@ -9271,7 +9203,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Phone: the Switch teammate window's buttons stack full width, the main one on top. */
 @media (max-width: 720px) { .run-sheet .ticket-save { flex-direction: column-reverse; } .run-sheet .ticket-save .btn { width: 100%; } }
 .run-sheet .btn, .head-row2 > .btn { min-height: var(--tap); }
-.run-settings-item .menu-label, .ticket-options .select-item { white-space: normal; overflow-wrap: anywhere; }
+.ticket-options .select-item { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .ticket-options .select-item { min-height: var(--tap); }
 }
@@ -9883,17 +9815,17 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    rules; hitAreas.test.ts lists every selector, and the measuring script is in the pass 9 fix ticket's outputs. */
 @media (min-width: 721px) {
   .file-viewer-head .icon-btn.tiny,
-  .head-row1 .ticket-nav .icon-btn, .head-row1 > .icon-btn, .head-row1 .ticket-menu-wrap > .icon-btn,
-  .head-row1 .sidebar-toggle, .head-row1 .pin-toggle,
+  .head-row1 > .icon-btn, .head-row1 .ticket-menu-wrap > .icon-btn,
   .sp-head .sp-icon,
   .qc-float-head .qc-hbtn, .qc-float-head .header-menu .icon-btn,
   .alert-more-btn,
   .output-row .share-dots { width: var(--tap-desk); height: var(--tap-desk); }
   .alert-more-btn { padding: 0; justify-content: center; }
   .image-pick-group .btn.image-pick.shot-pick { min-width: var(--tap-desk); min-height: var(--tap-desk); }
-  /* The ticket title is cut first (it already ends in "…" after two lines), so the arrows never shrink. */
+  /* The first tab's words start where the title and the status line do. */
+  .head-row2 > .ticket-strip { margin-left: calc(-1 * var(--sp-5)); }
+  /* The ticket title is cut first (it already ends in "…" after two lines), so the buttons beside it never shrink. */
   .head-row1 > .head-who { min-width: 0; }
-  .head-row1 .ticket-nav { flex-shrink: 0; }
   .file-viewer-head { padding-top: 0; padding-bottom: 0; }
   .output-row .share-wrap { right: 0; }
   .output-row .output-file { padding-right: calc(var(--tap-desk) + var(--sp-2)); }

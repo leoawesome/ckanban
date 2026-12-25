@@ -39,11 +39,7 @@
     },
     "size": {
      "type": "string",
-     "enum": [
-      "phone",
-      "desktop"
-     ],
-     "description": "phone: 390x844 with touch. desktop: the normal window. Stays for this tab until you change it; a new tab is desktop."
+     "description": "phone: 390x844 with touch. desktop: the normal window. Or width x height, e.g. 390x465 or 768x1024 (200 to 4000 each; touch when under 1024 wide). Stays for this tab until you change it; a new tab is desktop."
     },
     "dark": {
      "type": "boolean",
@@ -91,6 +87,27 @@
     },
     "doubleClick": {
      "type": "boolean"
+    }
+   }
+  }
+ },
+ {
+  "name": "browser_hover",
+  "description": "Move the mouse over an element (by ref or selector), e.g. to open a menu that shows on hover. It stays there for the next snapshot or screenshot.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "element": {
+     "type": "string",
+     "description": "What the element is, in a few words (for the record)."
+    },
+    "ref": {
+     "type": "string",
+     "description": "The element's ref from the last browser_snapshot, e.g. e12."
+    },
+    "selector": {
+     "type": "string",
+     "description": "A CSS selector instead of ref."
     }
    }
   }
@@ -232,11 +249,7 @@
     },
     "size": {
      "type": "string",
-     "enum": [
-      "phone",
-      "desktop"
-     ],
-     "description": "phone: 390x844 with touch. desktop: the normal window. Stays for this tab until you change it; a new tab is desktop."
+     "description": "phone: 390x844 with touch. desktop: the normal window. Or width x height, e.g. 390x465 or 768x1024 (200 to 4000 each; touch when under 1024 wide). Stays for this tab until you change it; a new tab is desktop."
     },
     "dark": {
      "type": "boolean",
@@ -273,6 +286,24 @@
    "required": [
     "paths"
    ]
+  }
+ },
+ {
+  "name": "browser_page_log",
+  "description": "The current tab's console messages, uncaught errors and requests (method, status, address; failed ones marked). Pages on this Mac (localhost) are listened to from the start. On any other site listening starts only when you call this, because sites can notice it and may hold real logins.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "errors",
+      "console",
+      "requests"
+     ],
+     "description": "Only this kind. errors: uncaught, console errors and failed requests."
+    }
+   }
   }
  },
  {

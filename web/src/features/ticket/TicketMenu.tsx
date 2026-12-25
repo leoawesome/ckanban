@@ -1,23 +1,31 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
-import { AtIcon, BoardIcon, BranchIcon, CheckIcon, ChevronRightIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
+import { ArrowDownIcon, ArrowUpIcon, AtIcon, BoardIcon, BranchIcon, CheckIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
 import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
 import { KeyHint } from "../../components/KeyHint";
 import { MenuSheet } from "../../components/MenuSheet";
+import { useChatMemory } from "./TicketSheet";
 
 /**
- * The ticket's ⋯ actions as grouped cards: three quick buttons (copy ID, copy branch, Context), then "How @name works",
- * "Get help" and the ticket itself (move, PR check, delete). A group with nothing in it is left out.
- * ↑↓ move through every item, Esc closes only the menu.
+ * The ticket's ⋯ actions: one plain list with thin lines between its groups (moving around, how the teammate works and
+ * who helps, the ticket itself, Delete). A row that doesn't apply is left out, and a group with no rows takes its line
+ * along. What a row needs explained is its tooltip, which screen readers read too.
+ * ↑↓ move through every row, a row's own key (J, K, P) picks it, Esc closes only the menu.
  */
-export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, doneCheck, tracking, canBranch = true }: {
+export function TicketMenu({ onPick, pin, nav, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, slug, doneCheck, tracking, canBranch = true }: {
   onPick?: () => void;
+  /** Pin to the top of its column, or unpin; missing when it can't be pinned (Done). */
+  pin?: { on: boolean; toggle: () => void };
+  /** Computers: the neighbouring tickets of the column, each missing at its end. `off`: why none can be opened now. */
+  nav?: { next?: () => void; prev?: () => void; off?: string };
   /** Opens the same staged settings as the avatar. `carryLocked`: someone else can carry on only once the work stops. */
   runSettings?: { pause?: () => void; carryLocked?: boolean; value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
   onContext?: () => void;
+  /** The board, for the share shown beside Context; without it the row has no value. */
+  slug?: string;
   ticket: Ticket;
   working: boolean;
   /** The session is open in a terminal right now. */
@@ -54,10 +62,10 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
   };
   useLayer(() => close(), { active: open });
 
-  const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)") ?? [])];
+  const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem], [role=menuitemcheckbox]") ?? [])];
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => items()[0]?.focus());
+    requestAnimationFrame(() => items().find((i) => i.getAttribute("aria-disabled") !== "true")?.focus());
     const onDown = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) close(false);
     };
@@ -72,6 +80,10 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
     const go = (i: number) => list[(i + list.length) % list.length]?.focus();
     if (e.key === "ArrowDown") { e.preventDefault(); go(at + 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); go(at - 1); }
+    else if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.repeat) {
+      const row = list.find((i) => i.dataset.key === e.key.toUpperCase());
+      if (row) { e.preventDefault(); row.click(); }
+    }
   };
   // Copy, show "Copied" for a moment, then close.
   const copyItem = async (key: string, text: string) => {
@@ -87,15 +99,46 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
   // With onPick the details sheet under this menu closes too: two Back steps go, and a window opened at once would take
   // over only one of them, leaving a Back that does nothing.
   const pick = (fn: () => void) => () => { close(false); if (onPick) { onPick(); afterBackSteps(fn); } else fn(); };
-  const copyLabel = (key: string, label: string) => copied === key ? "Copied ✓" : copied === key + "-failed" ? "Copy failed" : label;
+  // Stays in the ticket: the keyboard goes back to the ⋯ button, and on a phone the details stay open.
+  const stay = (fn: () => void) => () => { close(); fn(); };
+  const copyRow = (key: string, label: string, text: string) => (
+    <Row icon={copied === key ? <CheckIcon size={16} /> : <CopyIcon size={16} />} title={text} onClick={() => copyItem(key, text)}
+      label={<span aria-live="polite">{copied === key ? "Copied" : copied === key + "-failed" ? "Copy failed" : label}</span>} />
+  );
 
   const { who: ai } = useDeskName();
   const wait = `Wait until ${ai} is done`;
-  const showTry = !!(canBranch && ticket.session);
-  const howWorks = !!(runSettings || doneCheck);
-  const getHelp = !!(onHuddle || onCarry || onInvite || showTry);
-  const moveBoard = ticket.status === "backlog" && !!onMoveToBoard;
-  const checkPr = !!ticket.prUrl && ticket.status === "review";
+  const groups: ReactNode[][] = [
+    [
+      pin && <Row icon={<PinIcon size={16} />} label={pin.on ? "Unpin" : "Pin to top"} keyName="P" title={pin.on ? "It is at the top of its column" : "Keep it at the top of its column"} onClick={stay(pin.toggle)} />,
+      nav && <Row icon={<ArrowDownIcon size={16} />} label="Next ticket" keyName="J" off={nav.off ?? (nav.next ? undefined : "No ticket after this one in its column")} title="The one below it in its column (↓ or J)" onClick={stay(() => nav.next?.())} />,
+      nav && <Row icon={<ArrowUpIcon size={16} />} label="Previous ticket" keyName="K" off={nav.off ?? (nav.prev ? undefined : "No ticket before this one in its column")} title="The one above it in its column (↑ or K)" onClick={stay(() => nav.prev?.())} />,
+    ],
+    [
+      runSettings && <Row className="run-settings-item" icon={<SparkIcon size={16} />} label="Teammate and model" title="Change the teammate, model and effort for this ticket's next runs"
+        end={<span className="menu-value" title={runSettings.value}>{runSettings.value}</span>} onClick={pick(runSettings.onOpen)} />,
+      doneCheck && <Row icon={<ShieldCheckIcon size={16} />} label="Skip the done check" on={!!ticket.skipDoneCheck}
+        title="The board runs its done check when a run changed files and says it's done" onClick={doneCheck} />,
+      runSettings?.pause && <Row icon={<PauseIcon size={16} />} label="Pause" onClick={pick(runSettings.pause)} />,
+      onHuddle && <Row icon={<HuddleIcon size={16} />} label={meetingOpen ? "Look in on meeting" : "Call a meeting"} onClick={pick(onHuddle)} />,
+      onInvite && <Row icon={<AtIcon size={16} />} label="Invite a guest" onClick={pick(onInvite)} />,
+      onCarry && <Row icon={<MoveIcon size={16} />} label="Let someone else carry on" off={runSettings?.carryLocked ? wait : undefined} onClick={pick(onCarry)} />,
+      canBranch && ticket.session && <Row icon={<BranchIcon size={16} />} label="Try another direction" off={working ? wait : undefined}
+        title="New ticket in Planning with a copy of this conversation and the work this one has saved" onClick={pick(onBranch)} />,
+    ],
+    [
+      tracking && <Row icon={<EyeIcon size={16} />} label="Tracking only" on={!!ticket.tracking?.on}
+        title="Moves to Tracking and never asks for you, until you turn it off. Follow-ups still come." onClick={tracking} />,
+      ticket.status === "backlog" && onMoveToBoard && <Row icon={<BoardIcon size={16} />} label="Move to another board…" off={working ? wait : undefined}
+        title="Send it to the Backlog of another board, with its title, description, tags and how it starts" onClick={pick(onMoveToBoard)} />,
+      ticket.prUrl && ticket.status === "review" && <Row icon={<RefreshIcon size={16} />} label="Check PR status now" onClick={pick(onCheckPr)} />,
+      onContext && <Row icon={<InfoIcon size={16} />} label="Context" title={`How much ${ai} is holding in mind`}
+        end={slug && <ContextShare slug={slug} ticketId={ticket.id} />} onClick={pick(onContext)} />,
+      copyRow("id", "Copy ID", ticket.id),
+      ticket.branch && copyRow("branch", "Copy branch", ticket.branch),
+    ],
+    [<Row danger icon={<TrashIcon size={16} />} label="Delete ticket…" onClick={pick(onDelete)} />],
+  ];
 
   return (
     <div className="ticket-menu-wrap" ref={root}>
@@ -109,105 +152,12 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
       {open && (
         <MenuSheet onClose={() => close(false)}>
           <div className="inbox-menu ticket-menu" role="menu" aria-label="Ticket actions" ref={menu} onKeyDown={onKey}>
-            <div className="tm-quick" role="group" aria-label="Quick actions">
-              <button role="menuitem" className="tm-q" title={ticket.id} onClick={() => copyItem("id", ticket.id)}>
-                <Tile tone={copied === "id" ? "ok" : "mute"}>{copied === "id" ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</Tile>
-                <span aria-live="polite">{copyLabel("id", "Copy ID")}</span>
-              </button>
-              {ticket.branch && (
-                <button role="menuitem" className="tm-q" title={ticket.branch} onClick={() => copyItem("branch", ticket.branch!)}>
-                  <Tile tone={copied === "branch" ? "ok" : "mute"}>{copied === "branch" ? <CheckIcon size={16} /> : <BranchIcon size={16} />}</Tile>
-                  <span aria-live="polite">{copyLabel("branch", "Copy branch")}</span>
-                </button>
-              )}
-              {onContext && (
-                <button role="menuitem" className="tm-q" title={`How much ${ai} is holding in mind`} onClick={pick(onContext)}>
-                  <Tile tone="info"><InfoIcon size={16} /></Tile>
-                  <span>Context</span>
-                </button>
-              )}
-            </div>
-            {howWorks && <Group title={`How ${ai} works`}>
-              {runSettings && (
-                <button role="menuitem" className="menu-item run-settings-item" onClick={pick(runSettings.onOpen)}
-                  title="Change the teammate, model and effort for this ticket's next runs">
-                  <Tile tone="plan"><SparkIcon size={16} /></Tile>
-                  <span className="menu-label">Teammate and model
-                    <span className="tm-chips">{runSettings.value.split(" · ").map((part, i) => <Fragment key={i}>
-                        {i > 0 && <span className="sr-only"> · </span>}<span className={`tm-chip${i ? " hi" : ""}`}>{part}</span>
-                      </Fragment>)}</span>
-                  </span>
-                  <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
-                </button>
-              )}
-              {doneCheck && (
-                <button role="menuitemcheckbox" aria-checked={!!ticket.skipDoneCheck} className="menu-item" onClick={doneCheck}
-                  title="The board runs its done check when a run changed files and says it's done">
-                  <Tile tone="ok"><ShieldCheckIcon size={16} /></Tile>
-                  <span className="menu-label">Skip the done check</span>
-                  <span className={`tm-switch${ticket.skipDoneCheck ? " on" : ""}`} aria-hidden />
-                </button>
-              )}
-              {runSettings?.pause && <button role="menuitem" className="menu-item" onClick={pick(runSettings.pause)}>
-                <Tile tone="warn"><PauseIcon size={16} /></Tile>
-                <span className="menu-label">Pause</span>
-              </button>}
-            </Group>}
-            {getHelp && <Group title="Get help">
-              {onHuddle && (
-                <button role="menuitem" className="menu-item" onClick={pick(onHuddle)}>
-                  <Tile tone="info"><HuddleIcon size={16} /></Tile>
-                  <span className="menu-label">{meetingOpen ? "Look in on meeting" : "Call a meeting"}</span>
-                  <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
-                </button>
-              )}
-              {onCarry && <button role="menuitem" className="menu-item" disabled={runSettings?.carryLocked} onClick={pick(onCarry)}>
-                <Tile tone="plan"><MoveIcon size={16} /></Tile>
-                <span className="menu-label">Let someone else carry on</span>
-                <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
-              </button>}
-              {onInvite && <button role="menuitem" className="menu-item" onClick={pick(onInvite)}>
-                <Tile tone="ok"><AtIcon size={16} /></Tile>
-                <span className="menu-label">Invite a guest</span>
-                <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
-              </button>}
-              {showTry && (
-                <button role="menuitem" className="menu-item" disabled={working}
-                  title={working ? wait : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
-                  onClick={pick(onBranch)}>
-                  <Tile tone="mute"><BranchIcon size={16} /></Tile>
-                  <span className="menu-label">Try another direction<small className="menu-sub">{working ? wait : "Copy chat and work to a new ticket"}</small></span>
-                  <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
-                </button>
-              )}
-            </Group>}
-            <Group title={tracking ? "This ticket" : undefined}>
-              {tracking && (
-                <button role="menuitemcheckbox" aria-checked={!!ticket.tracking?.on} className="menu-item" onClick={tracking}
-                  title="Keep it on the board without Need me or alerts until you turn it off">
-                  <span className="menu-icon" aria-hidden><EyeIcon size={14} /></span>
-                  <span className="menu-label">Tracking only<small className="menu-sub">Moves to Tracking and never asks for you. Follow-ups still come.</small></span>
-                  <span className={`tm-switch${ticket.tracking?.on ? " on" : ""}`} aria-hidden />
-                </button>
-              )}
-              {moveBoard && (
-                <button role="menuitem" className="menu-item" disabled={working}
-                  title={working ? wait : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard!)}>
-                  <Tile tone="mute"><BoardIcon size={16} /></Tile>
-                  <span className="menu-label">Move to another board…<small className="menu-sub">{working ? wait : "Title, description, tags, how it starts"}</small></span>
-                </button>
-              )}
-              {checkPr && (
-                <button role="menuitem" className="menu-item" onClick={pick(onCheckPr)}>
-                  <Tile tone="info"><RefreshIcon size={16} /></Tile>
-                  <span className="menu-label">Check PR status now</span>
-                </button>
-              )}
-              <button role="menuitem" className="menu-item danger" onClick={pick(onDelete)}>
-                <Tile tone="err"><TrashIcon size={16} /></Tile>
-                <span className="menu-label">Delete ticket…</span>
-              </button>
-            </Group>
+            {groups.map((rows) => rows.filter(Boolean)).filter((rows) => rows.length).map((rows, i) => (
+              <Fragment key={i}>
+                {i > 0 && <div className="menu-sep" role="separator" />}
+                {rows.map((row, j) => <Fragment key={j}>{row}</Fragment>)}
+              </Fragment>
+            ))}
           </div>
         </MenuSheet>
       )}
@@ -215,17 +165,26 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
   );
 }
 
-type Tone = "info" | "plan" | "ok" | "warn" | "err" | "mute";
-/** An action's icon on a small tinted tile: blue for help and info, purple for the teammate, green for on and good,
- *  amber for pause, red for delete, grey for copies. */
-function Tile({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`tm-tile t-${tone}`} aria-hidden>{children}</span>;
+/** One row, always the same shape: a grey icon, the name, then its value, switch or key. `on` makes it a switch.
+ *  `off`: why it can't be picked now; it stays, greyed, with that as its tooltip, and the keyboard still reaches it. */
+function Row({ icon, label, title, off, on, keyName, end, danger, className, onClick }: {
+  icon: ReactNode; label: ReactNode; title?: string; off?: string; on?: boolean; keyName?: string; end?: ReactNode;
+  danger?: boolean; className?: string; onClick: () => void;
+}) {
+  return (
+    <button type="button" role={on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={on} aria-disabled={!!off || undefined}
+      className={`menu-item${danger ? " danger" : ""}${className ? ` ${className}` : ""}`} title={off ?? title} data-key={keyName} onClick={off ? undefined : onClick}>
+      <span className="menu-icon" aria-hidden>{icon}</span>
+      <span className="menu-label">{label}</span>
+      {end}
+      {on !== undefined && <span className={`tm-switch${on ? " on" : ""}`} aria-hidden />}
+      {keyName && <kbd aria-hidden>{keyName}</kbd>}
+    </button>
+  );
 }
 
-/** One card of rows, with its small heading above. */
-function Group({ title, children }: { title?: string; children: ReactNode }) {
-  return <>
-    {title && <div className="tm-head" aria-hidden>{title}</div>}
-    <div className="tm-group" role="group" aria-label={title ?? "This ticket"}>{children}</div>
-  </>;
+/** The share of its memory the chat uses, from the last check; nothing before the first one. */
+function ContextShare({ slug, ticketId }: { slug: string; ticketId: string }) {
+  const share = useChatMemory(slug, ticketId, true);
+  return share && <span className="menu-value">{share}</span>;
 }

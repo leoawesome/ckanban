@@ -166,11 +166,8 @@ test("command search rows take a 40px click on computers and keep the phone tap"
 const wide = Array.from(css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/@media \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
 for (const selector of [
   ".file-viewer-head .icon-btn.tiny",          // Files preview: Copy path, Open in default app
-  ".head-row1 .ticket-nav .icon-btn",          // ticket view: Previous, Next
   ".head-row1 > .icon-btn",                    // ticket view: Close
   ".head-row1 .ticket-menu-wrap > .icon-btn",  // ticket view: Ticket actions
-  ".head-row1 .sidebar-toggle",                // ticket view: Hide details
-  ".head-row1 .pin-toggle",                    // ticket view: Pin to top
   ".sp-head .sp-icon",                         // Files, Terminal, Team: More, Close
   ".qc-float-head .qc-hbtn",                   // floating chat: Bigger or Smaller window, Minimise
   ".qc-float-head .header-menu .icon-btn",     // floating chat: Chat actions
@@ -197,7 +194,6 @@ test("an alert's ⋯ and a Sites row's button keep the full tap on a wide touch 
 
 test("the ticket title gives way before the 40px head buttons do", () => {
   expect(rulesFor(wide, ".head-row1 > .head-who").some(rule => rule.includes("min-width: 0"))).toBe(true);
-  expect(rulesFor(wide, ".head-row1 .ticket-nav").some(rule => /flex-shrink: 0|flex: none/.test(rule))).toBe(true);
 });
 
 test("on computers a message is cut to two lines like on phones, so a stack of Undo messages stays short", () => {

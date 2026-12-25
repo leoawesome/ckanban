@@ -2,7 +2,7 @@
 //! stdio MCP server that drives one board browser over its local debugging port. Each run gets one per browser it may
 //! use, named browser-<id>, so its tools are mcp__browser-<id>__browser_*. Same tools, texts and files as Bun's: the
 //! tool list (tools.json) and the page scripts (page-lib.js, snapshot.js) are Bun's own, written out by
-//! `bun -e` from browser-mcp.ts; click-point.js (does a click reach its element?) is newer. Only 127.0.0.1 is dialled (ckanban_board::browsers::cdp).
+//! `bun -e` from browser-mcp.ts; click-point.js (does the mouse reach its element?) is newer. Only 127.0.0.1 is dialled (ckanban_board::browsers::cdp).
 //!
 //! With `--claim <secret>` (a board run's tools) the browser is held for the run only from its first browser call:
 //! each call tells the board (`POST /api/board-browsers/<id>/claim`, at most once a minute), which starts it if needed.
@@ -14,7 +14,8 @@
 //! board again, so a run that let go of its turn is refused at once.
 //!
 //! Hidden tabs: a run works in background tabs, where Chrome draws no frames, so long lists stop loading. While the run
-//! works in one, it is drawn (draw.rs). A tab can also have phone size and a dark or light look (look.rs).
+//! works in one, it is drawn (draw.rs). A tab can also have another size and a dark or light look (look.rs), and what
+//! its page logs can be read (page_log.rs).
 //!
 //! Last pages: with `--pages <dir>` (once per place: the ticket's, and its schedule's) the run's end saves the
 //! addresses of the tabs it opened, cleaned, before closing them (`ckanban_board::browsers::last_pages`), so the next
@@ -22,6 +23,7 @@
 
 mod draw;
 mod look;
+mod page_log;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -261,6 +263,7 @@ struct Tab {
     look: look::Look,
     /// The session only draw.rs uses, and what keeps its pictures one at a time.
     drawer: draw::Drawer,
+    log: page_log::PageLog,
 }
 
 pub struct BrowserMcp {
@@ -334,10 +337,26 @@ fn page_words(s: &str, max: usize) -> String {
 /// What `browser_click` answers for click-point.js's result: "Clicked." only when the element got the click. What got
 /// it instead is named with the page's own words, always in quotes.
 fn click_said(p: &Value) -> String {
-    if !truthy(p.get("miss")) {
-        return "Clicked.".into();
+    match missed(p) {
+        None => "Clicked.".into(),
+        Some(what) => format!("The click did not reach this element: {what} got it, so it probably did nothing. Look at the page before you click again."),
     }
-    let what = match p.get("got").filter(|g| g.is_object()) {
+}
+
+/// The same for `browser_hover`.
+fn hover_said(p: &Value) -> String {
+    match missed(p) {
+        None => "The mouse is over it.".into(),
+        Some(what) => format!("The mouse did not reach this element: {what} is on top of it there and got the mouse. Look at the page before you go on."),
+    }
+}
+
+/// What gets the mouse at the element's middle instead of the element; None: the element does.
+fn missed(p: &Value) -> Option<String> {
+    if !truthy(p.get("miss")) {
+        return None;
+    }
+    Some(match p.get("got").filter(|g| g.is_object()) {
         None => "nothing on the page".to_string(),
         Some(g) => {
             let word = |k: &str, max| page_words(g.get(k).and_then(Value::as_str).unwrap_or(""), max);
@@ -352,8 +371,7 @@ fn click_said(p: &Value) -> String {
             let words = if words.is_empty() { String::new() } else { format!(" with the text \"{words}\"") };
             format!("\"{tag}{mark}\"{words}")
         }
-    };
-    format!("The click did not reach this element: {what} got it, so it probably did nothing. Look at the page before you click again.")
+    })
 }
 
 impl BrowserMcp {
@@ -427,6 +445,7 @@ impl BrowserMcp {
             st.tabs.values_mut().for_each(|t| {
                 t.session = None;
                 t.drawer = Default::default();
+                t.log.gone();
             });
         }
         let pf = match self.ready_port().await {
@@ -477,8 +496,12 @@ impl BrowserMcp {
                     if st.current.as_ref().is_some_and(|c| gone == Some(c.1.as_str())) {
                         st.current = None;
                     }
-                    st.tabs.values_mut().filter(|t| gone.is_some() && t.session.as_deref() == gone).for_each(|t| t.session = None);
+                    st.tabs.values_mut().filter(|t| gone.is_some() && t.session.as_deref() == gone).for_each(|t| {
+                        t.session = None;
+                        t.log.gone();
+                    });
                 }
+                page_log::heard(&state, c2.upgrade(), &method, &params, session.as_deref());
             }
         });
         self.st().cdp = Some(cdp.clone());
@@ -500,14 +523,13 @@ impl BrowserMcp {
         }
         let r = self.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None).await?;
         let sid = r.get("sessionId").map(to_string).unwrap_or_else(|| "undefined".into());
+        // Known before its events come: where the tab goes decides whether it is listened to.
+        self.st().tabs.entry(target.to_string()).or_default().session = Some(sid.clone());
         let _ = self.send("Page.enable", json!({}), Some(&sid)).await;
         let cur = (target.to_string(), sid);
-        {
-            let mut st = self.st();
-            st.current = Some(cur.clone());
-            st.tabs.entry(target.to_string()).or_default().session = Some(cur.1.clone());
-        }
+        self.st().current = Some(cur.clone());
         self.restore_look(&cur).await;
+        self.settle_log(&cur).await;
         self.report_tab(target);
         Ok(cur)
     }
@@ -536,10 +558,18 @@ impl BrowserMcp {
     async fn new_tab(&self, url: &str) -> R<(String, String)> {
         let cdp = self.connect().await?;
         let url = site_ok(url)?;
-        let r = cdp.send("Target.createTarget", json!({ "url": url, "background": true }), None, ms(30_000)).await.map_err(cdp_err)?;
+        // A page on this Mac is opened from an empty tab, so its log has it from the start.
+        let here = page_log::is_here(&url);
+        let r = cdp.send("Target.createTarget", json!({ "url": if here { "about:blank" } else { &url }, "background": true }), None, ms(30_000)).await.map_err(cdp_err)?;
         let target = r.get("targetId").map(to_string).unwrap_or_else(|| "undefined".into());
         self.st().own.insert(target.clone());
-        self.attach(&target).await
+        let tab = self.attach(&target).await?;
+        if here {
+            self.skip_in_back(&tab).await;
+            // A page that doesn't load shows Chrome's own page about it, as in a tab opened with the address.
+            let _ = self.go(&tab, &url).await;
+        }
+        Ok(tab)
     }
 
     fn is_single(&self) -> bool {
@@ -658,6 +688,9 @@ impl BrowserMcp {
             Some(t) if self.look_of(&t.0) != look::Look::default() && self.set_look(t, look::Look::default()).await.is_ok() => " Your tab is back to its normal size and look.",
             _ => "",
         };
+        if let Some(t) = &tab {
+            self.stop_asked_log(t).await;
+        }
         let url = match &tab {
             Some(t) => self.page_info(&t.1).await.map(|(u, _)| u),
             None => None,
@@ -843,7 +876,7 @@ impl BrowserMcp {
                 let s = self.page().await?;
                 // Before the page loads, so it starts at that size.
                 self.change_look(&s, want).await?;
-                let r = self.send("Page.navigate", json!({ "url": url }), Some(&s.1)).await?;
+                let r = self.go(&s, &url).await?;
                 if let Some(e) = r.get("errorText").filter(|v| truthy(Some(v))) {
                     return Err(format!("couldn't open {url}: {}", to_string(e)));
                 }
@@ -856,7 +889,7 @@ impl BrowserMcp {
             "browser_ask_sign_in" => self.ask_sign_in(a).await.map(Value::String),
             "browser_navigate_back" => {
                 let s = self.page().await?;
-                self.eval30("history.back()", &s.1).await?;
+                self.go_back(&s).await?;
                 self.wait_ready(&s.1).await;
                 self.draw_on(&s);
                 text(self.where_(&s.1).await)
@@ -889,6 +922,21 @@ impl BrowserMcp {
                 sleep(400).await;
                 text(format!("{}\n{}", click_said(&p), self.where_(&s.1).await))
             }
+            "browser_hover" => {
+                let s = self.page().await?;
+                let cdp = self.connect().await?;
+                let p = self.point(a, &s.1).await?;
+                let to = json!({ "type": "mouseMoved", "x": or_null(&p, "x"), "y": or_null(&p, "y") });
+                // A hidden tab gets the move with its next frame (see browser_click), and there is no press to hand it
+                // over: draw the tab meanwhile.
+                let drawing = self.draw_during(&s);
+                cdp.send("Input.dispatchMouseEvent", to, Some(&s.1), ms(30_000)).await.map_err(cdp_err)?;
+                drop(drawing);
+                self.draw_on(&s);
+                sleep(400).await;
+                text(format!("{}\n{}", hover_said(&p), self.where_(&s.1).await))
+            }
+            "browser_page_log" => self.page_log(a).await.map(Value::String),
             "browser_type" => {
                 let s = self.page().await?;
                 let js = format!(
@@ -1056,6 +1104,7 @@ impl BrowserMcp {
                 if !notes.is_empty() {
                     content.push(json!({ "type": "text", "text": notes.join("\n") }));
                 }
+                content.extend(self.errors_said());
                 json!({ "content": content })
             }
             Err(e) => {
@@ -1067,6 +1116,7 @@ impl BrowserMcp {
                 drop(st);
                 let mut content = vec![json!({ "type": "text", "text": e })];
                 content.extend(self.look_said());
+                content.extend(self.errors_said());
                 json!({ "content": content, "isError": true })
             }
         }

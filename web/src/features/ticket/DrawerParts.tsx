@@ -1,13 +1,9 @@
 import { useDeskName } from "./DeskName";
 import { useEffect, useRef, useState } from "react";
 import { api, type Ticket } from "../../lib/api";
-import { BellIcon } from "../../components/icons";
 import { oldChat } from "../chat/cacheNote";
 import { PausedSteps, useFeatureStatus } from "./StatusBlock";
 import { taskProgress } from "./tasksText";
-import { messageHash } from "../helper/helper";
-import { onAlertLink } from "../helper/push";
-import { useHelperLine } from "./TicketSheet";
 
 /**
  * A run waiting on the user (a stall; someone resting is the desk's bar, TicketDesk.tsx): one line and its main button; "Details" opens the
@@ -25,21 +21,6 @@ export function WaitBanner({ line, details, actions }: { line: string; details: 
       {open && <div className="limit-more">{details}</div>}
     </div>
   );
-}
-
-/**
- * What the helper did about this ticket's open wait ("Urgent: Phone 14:02; reminders stopped when you opened this",
- * "In the 16:00 summary: ..."), the same line as the Inbox's, while the helper is on: a small bell next to the title with
- * the line as its tooltip. It opens the alert's message when there is one.
- */
-export function HelperIcon({ slug, ticketId }: { slug: string; ticketId: string }) {
-  const alert = useHelperLine(slug, ticketId);
-  if (!alert) return null;
-  const { line, msg } = alert;
-  const cls = `icon-btn helper-icon${line.startsWith("Urgent") ? " urgent" : ""}`;
-  return msg
-    ? <a className={cls} href={messageHash(msg)} onClick={onAlertLink} title={`${line} · open the message`} aria-label={`${line}. Open the message`}><BellIcon size={14} /></a>
-    : <span className={cls} role="img" tabIndex={0} title={line} aria-label={line}><BellIcon size={14} /></span>;
 }
 
 /**
