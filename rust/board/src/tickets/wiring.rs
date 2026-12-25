@@ -383,6 +383,18 @@ impl crate::git::ops::BoardOps for TicketOps {
         // The index's shared listing; only Done tickets are looked at further, nothing is cloned for the rest.
         self.tickets.list(slug).tickets.iter().filter(|t| t.status == "done").filter_map(|t| crate::git::trim::candidate(&t.json)).collect()
     }
+    fn working(&self) -> Vec<(String, Value)> {
+        let mut out = Vec::new();
+        for p in self.profiles() {
+            let Some(slug) = p.get("slug").and_then(Value::as_str) else { continue };
+            // Nothing is cloned for the tickets that rest; `busy` covers a run too.
+            out.extend(self.tickets.list(slug).tickets.iter().filter(|t| self.busy(slug, &t.id)).map(|t| (slug.to_string(), Value::Object(t.json.clone()))));
+        }
+        out
+    }
+    fn open_tickets(&self, slug: &str) -> Vec<Value> {
+        self.tickets.list(slug).tickets.iter().filter(|t| t.status != "done").map(|t| Value::Object(t.json.clone())).collect()
+    }
     fn patch(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Result<Value, String> {
         self.tickets.patch(slug, id, patch).map(|t| Value::Object(t.json.clone())).map_err(|(_, e)| e)
     }

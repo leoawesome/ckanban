@@ -484,6 +484,9 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
 - At each run's end (`build_free.rs`, called after `after_run`): build output (`rust/target`, `target`, `.next`,
   `node_modules/.cache`, and `build`/`dist` when git ignores them) is freed in task clones and in copies of tickets
   outside a feature, never in an open feature's copy or the project folder, and only when nothing uses the copy.
+- Hourly after the trim (`build_records.rs`): Rust's incremental sets that a newer build of the same crate and kind
+  replaced, unused for 2 days, go from the project folder and open features' copies, never from `target/release` and
+  never because of free space. The rule, and how to list a folder's sets, is at the top of the file.
 - Feature copies: on git boards a feature's task starts on an instant clone of the feature copy (`feature_clone.rs`,
   built on `clone.rs`). On plain-folder boards (`folder_copy.rs`) a task gets an instant clone of the project folder
   with a snapshot of its files (`.ckanban-folder-copy.json`); `merge_into_main` copies the task's added, changed and

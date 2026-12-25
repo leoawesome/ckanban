@@ -17,6 +17,7 @@ pub mod landing;
 pub mod fileops;
 pub mod trim;
 pub mod build_free;
+pub mod build_records;
 pub mod disk;
 pub mod huddle_sweep;
 pub mod pending;

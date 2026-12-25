@@ -84,6 +84,17 @@ pub trait BoardOps: Send + Sync {
     fn trim_candidates(&self, slug: &str) -> Vec<super::trim::Candidate> {
         self.tickets(slug).iter().filter_map(|t| t.as_object().and_then(super::trim::candidate)).collect()
     }
+    /// The tickets of every board with a run, a chat turn or an open huddle right now, Done ones too, each with its
+    /// board. The board answers from its index. Blocking.
+    fn working(&self) -> Vec<(String, Value)> {
+        let slugs = self.profiles().iter().filter_map(|p| s(p, "slug").map(str::to_string)).collect::<Vec<_>>();
+        let of = |slug: String| self.tickets(&slug).into_iter().filter(|t| s(t, "id").is_some_and(|id| self.is_running(&slug, id) || self.busy(&slug, id))).map(|t| (slug.clone(), t)).collect::<Vec<_>>();
+        slugs.into_iter().flat_map(of).collect()
+    }
+    /// The tickets that aren't Done. The board answers from its index without copying the Done ones. Blocking.
+    fn open_tickets(&self, slug: &str) -> Vec<Value> {
+        self.tickets(slug).into_iter().filter(|t| s(t, "status") != Some("done")).collect()
+    }
 }
 
 /// A string field of a ticket or profile.

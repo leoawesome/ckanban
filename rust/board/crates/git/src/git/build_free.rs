@@ -60,12 +60,12 @@ pub fn skip_reason(t: &Value, main_of: Option<&Value>, project: &Path, slug: &st
     None
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// `wt` is `<copies folder>/<id>` by the board's rule and not the project folder (git or plain copy alike).
-fn is_board_copy(project: &Path, slug: &str, id: &str, wt: &Path) -> bool {
+pub(super) fn is_board_copy(project: &Path, slug: &str, id: &str, wt: &Path) -> bool {
     same_path(wt, &repo::worktree_dir(project, slug, id)) && !same_path(wt, project) && wt.is_dir()
 }
 

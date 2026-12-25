@@ -110,6 +110,8 @@ pub struct Git {
     pub(super) on_free_up: Mutex<Option<Arc<dyn Fn(&Value) + Send + Sync>>>,
     /// Report-only trim: copies already logged by the hourly pass.
     pub(super) trim_reported: Mutex<HashSet<String>>,
+    /// Crate ids already read from built files (`build_records.rs`).
+    pub(super) record_links: Mutex<super::build_records::Links>,
     /// Makes a task's instant copy of its feature copy (`feature_clone.rs`); tests give a failing one.
     pub(super) cloner: Mutex<super::feature_clone::Cloner>,
     /// This board's own `Arc`, for work a `&self` method starts on its own task (the project-folder setup after a
@@ -257,6 +259,7 @@ impl Git {
             free_up: Mutex::new(json!({ "state": "idle", "phase": null, "reportOnly": !dryrun::deletes_on(), "startedAt": null, "finishedAt": null, "bytesFreed": 0, "foldersRemoved": 0, "foldersTrimmed": 0 })),
             on_free_up: Mutex::new(None),
             trim_reported: Mutex::new(HashSet::new()),
+            record_links: Mutex::new(HashMap::new()),
             cloner: Mutex::new(super::feature_clone::default_cloner()),
         })
     }
@@ -357,6 +360,12 @@ impl Git {
     /// The board's setup command runs in the ticket's copy right now.
     pub(super) fn setup_running(&self, slug: &str, id: &str) -> bool {
         self.setups.lock().contains_key(&key(slug, id))
+    }
+
+    /// A setup command of any ticket runs in this folder right now.
+    pub(super) fn setup_in(&self, dir: &Path) -> bool {
+        let dirs: Vec<String> = self.setups.lock().values().map(|e| e.dir.clone()).collect();
+        dirs.iter().any(|d| super::build_free::same_path(Path::new(d), dir))
     }
 
     /// Whether the ticket's first start would get its latest version now: does the fetch `ensure_session` does for a new
