@@ -1,7 +1,7 @@
 import { rememberAlertControl, useAlertReturn } from "./useAlertReturn";
 import { useEffect, useRef, useState } from "react";
 import {
-  anyItemOpen, asksNight, clock, dayLabel, helperApi, itemStateKey, itemStateLabel, levelLabel, levelTone, nightQuestion, openedLine, endedLine,
+  alertExtra, anyItemOpen, asksNight, clock, dayLabel, helperApi, itemStateKey, itemStateLabel, levelLabel, levelTone, nightQuestion, openedLine, endedLine,
   asOpenedHistory, messageHash, rowsByBoard, setHelperStatus, setUnread, stillWaitingLine, tapWord, useHelper, userTrail, withoutLinks,
   type HelperStatus, type ItemState, type Message, type SummaryRow, type SummaryView,
 } from "../helper/helper";
@@ -99,8 +99,8 @@ const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "remi
 /**
  * #/~messages/<id>: the full text in large type, why, each ticket with Open, what was sent where (the reminder trail),
  * a "Tell @scout" box and, on urgent ones, its buttons: Open ticket and ⋯ (Stop reminders, Not urgent) for an alert
- * about one ticket; Sign in (I'm signed in while its window is open), Open task and ⋯ for a sign-in alert; for one about no
- * ticket Sign in or Open automation and ⋯, or Stop reminders and Not urgent with nothing else to tap. Opening the page only marks the message read.
+ * about one ticket; ⋯ by the tickets' heading for one about several, whose tickets come before the reason; Sign in (I'm
+ * signed in while its window is open), Open task and ⋯ for a sign-in alert; for one about no ticket Sign in or Open automation and ⋯, or Stop reminders and Not urgent with nothing else to tap. Opening the page only marks the message read.
  */
 export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; draft: React.MutableRefObject<{ id: string; text: string }>; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
   const { status } = useHelper();
@@ -176,6 +176,10 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
   const fix = !m.practice && !m.items.length ? soloAction(m) : null;
   const plain = text.startsWith(m.oneLine) ? text.slice(m.oneLine.length).trim() : text;
   const body = opened ? asOpenedHistory(plain) : plain;
+  // An alert about tickets says each thing once: the title, the reason and the tickets stand in their own places.
+  // "While you slept" and practice alerts keep their whole text.
+  const extra = alert && !m.practice && !m.heldOvernight && m.items.length > 0 ? alertExtra(m, raw, !!m.tapped || !anyItemOpen(m)) : null;
+  const next = extra && (opened ? asOpenedHistory(extra.next) : extra.next);
   const view = m.level === "summary" ? m.summary ?? null : null;
   const open = (r: Pick<SummaryRow, "board" | "ticketId">, key = itemStateKey(r)) => {
     rememberAlertControl(key);
@@ -184,8 +188,19 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
   const boards = [...new Set(m.items.map((i) => i.boardName))];
   const off = !!busy || !!sign.busy;
   // An alert about one ticket (still there): Open ticket is its main button, Stop reminders goes in ⋯.
-  const one = !m.practice && new Set(m.items.map((i) => `${i.board}/${i.ticketId}`)).size === 1 ? m.items[0] : null;
+  const about = m.practice ? 0 : new Set(m.items.map((i) => `${i.board}/${i.ticketId}`)).size;
+  const one = about === 1 ? m.items[0] : null;
   const oneTicket = one && m.itemState?.[itemStateKey(one)]?.state !== "removed" ? one : null;
+  // About several: each has its Open, so the alert's own buttons are in a ⋯ by their heading.
+  const several = alert && about > 1;
+  const live = alert && !m.tapped && anyItemOpen(m);
+  const menu = <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />;
+  const why = m.why && !view && m.level !== "summary" && (
+    <div className="msg-card msg-why">
+      <div className="msg-label">{alert ? "Why I'm interrupting" : "Why"}</div>
+      <div><TicketText text={m.why} /></div>
+    </div>
+  );
   return (
     <main className="messages-page message-page" ref={pageRef} {...swipe}>
       <div className="messages-top">
@@ -208,16 +223,15 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
         <h1 className="msg-big">{m.oneLine}</h1>
         {opened && <div className="msg-opened" role="status"><CheckIcon size={16} />{opened}</div>}
         {ended && <div className="msg-opened" role="status"><CheckIcon size={16} />{ended}</div>}
-        {view ? <SummaryBody view={view} states={m.itemState} onOpen={open} /> : body && <div className="msg-text"><TicketText text={body} /></div>}
-        {m.why && !view && m.level !== "summary" && (
-          <div className="msg-card msg-why">
-            <div className="msg-label">{alert ? "Why I'm interrupting" : "Why"}</div>
-            <div><TicketText text={m.why} /></div>
-          </div>
-        )}
+        {next && <p className="msg-next">{next}</p>}
+        {view ? <SummaryBody view={view} states={m.itemState} onOpen={open} /> : (extra ? extra.rest : body) && <div className="msg-text"><TicketText text={extra ? extra.rest : body} /></div>}
+        {!(several && extra) && why}
         {!view && m.items.length > 0 && (
           <div className="msg-card">
-            <div className="msg-label">{m.items.length === 1 ? "Ticket" : `Tickets · ${m.items.length}`}</div>
+            <div className="msg-tickets-head">
+              <div className="msg-label">{m.items.length === 1 ? "Ticket" : `Tickets · ${m.items.length}`}</div>
+              {several && live && menu}
+            </div>
             {m.items.map((i) => {
               const st = m.itemState?.[itemStateKey(i)];
               const state = itemStateLabel(st);
@@ -230,12 +244,13 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
                     <div className="muted small">{i.boardName}{line ? ` · ${line}` : ""}</div>
                     {state && <div className={`small msg-item-state s-${st!.state}`}>{state}</div>}
                   </div>
-                  {st?.state !== "removed" && <button className="btn primary small" data-alert-control={itemStateKey(i)} onClick={() => open(i)}>Open</button>}
+                  {st?.state !== "removed" && <button className="btn primary small" data-alert-control={itemStateKey(i)} onClick={() => open(i)} aria-label={`Open ${i.title}`}>Open</button>}
                 </div>
               );
             })}
           </div>
         )}
+        {several && extra && why}
         {(m.sends.length > 0 || m.readAt || m.tapped) && (
           <div className="msg-card">
             <div className="msg-label">What I did</div>
@@ -262,28 +277,28 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
             <p className="msg-done small" role="status">{done ?? (m.practice ? "That stopped the reminder. Real alerts work the same way." : `You tapped ${tapWord(m.tapped.how)}: no more reminders for this.`)}</p>
           </div>
         )}
-        {alert && !m.tapped && anyItemOpen(m) && (
+        {live && (!several || done) && (
           <div className="msg-actions">
             {done && <p className="msg-done small" role="status">{done}</p>}
-            {signItem ? (
+            {several ? null : signItem ? (
               <>
                 {(sign.gone ?? sign.failed) && <p className="alert-gone" role="alert">{sign.gone ?? sign.failed}</p>}
                 {sign.words && !sign.gone && <p className="alert-task" role="status"><b>{sign.words.title}.</b> {sign.words.text}</p>}
                 {!sign.gone && <button className={`btn big${sign.primary ? " primary" : ""}`} disabled={off || sign.off} onClick={() => void sign.act()}>{sign.label}</button>}
                 <div className="msg-actions-row">
                   <button className={`btn big${sign.gone ? " primary" : ""}`} data-alert-control="primary" onClick={() => open(signItem, "primary")}>Open task</button>
-                  <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
+                  {menu}
                 </div>
               </>
             ) : oneTicket ? (
               <div className="msg-actions-row">
                 <button className="btn primary big" data-alert-control="primary" onClick={() => open(oneTicket, "primary")}>Open ticket</button>
-                <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
+                {menu}
               </div>
             ) : fix ? (
               <div className="msg-actions-row">
                 <button className="btn primary big" disabled={off} onClick={fix.run}>{fix.label}</button>
-                <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
+                {menu}
               </div>
             ) : (
               <>

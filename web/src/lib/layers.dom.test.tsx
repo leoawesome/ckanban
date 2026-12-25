@@ -133,6 +133,21 @@ test("a Tab in a window under another one doesn't pull the keyboard back down", 
   expect(focused()).toBe("b-first");
 });
 
+test("a window opened from a menu that is gone gives the keyboard to the ticket under it, or to what took it meanwhile", () => {
+  allSeen();
+  const card = behind();
+  const page = (menu: boolean, win: boolean) => createElement(Fragment, null, createElement(Panel, { key: "t", name: "ticket", base: true }),
+    menu && createElement("button", { key: "m", id: "item" }), win && createElement(Win, { key: "w", name: "window" }));
+  const open = () => { draw(page(true, false)); document.getElementById("item")!.focus(); draw(page(false, true)); expect(focused()).toBe("window"); };
+  open();
+  draw(page(false, false));
+  expect(focused()).toBe("ticket");
+  open();
+  card.focus();
+  draw(page(false, false));
+  expect(focused()).toBe("behind");
+});
+
 test("a closing window doesn't take the keyboard from one that opened meanwhile", () => {
   allSeen();
   const card = behind();

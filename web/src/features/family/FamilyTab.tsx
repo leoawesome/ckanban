@@ -497,7 +497,7 @@ export function GatherDialog({ slug, top, tickets, onClose, onError }: {
   return (
     <Modal title={`Add tickets to ${top.title}`} wide onClose={onClose} guard={chosen.length > 0 && !busy}>
       <div className="gather">
-        <input className="gather-search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find tickets…" aria-label="Find tickets to add" />
+        <input className="gather-search" role="searchbox" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find tickets…" aria-label="Find tickets to add" />
         <div className="gather-list">
           {options.map((t) => (
             <label key={t.id} className="gather-row">

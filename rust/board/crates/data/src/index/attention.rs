@@ -262,6 +262,31 @@ fn pending_unanswered(s: Option<&Value>, list: &str, t: &Tk, cards: &str) -> boo
     }
 }
 
+/// The questions form open in its chat, as the badge's words.
+fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
+    let q = if form_closed(t, s) { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
+    (q > 0.0).then(|| format!("Answer {} question{}", js_string(q), if q == 1.0 { "" } else { "s" }))
+}
+
+/// A box in its chat that still waits: keys to add, a service to connect.
+fn box_waiting(t: &Tk, s: Option<&Value>) -> Option<&'static str> {
+    if pending_unanswered(s, "pendingKeys", t, "keyCards") {
+        return Some("Add keys");
+    }
+    pending_unanswered(s, "pendingConnects", t, "connectCards").then_some("Connect a service")
+}
+
+/// A main ticket's plan that stopped because the main ticket asked the user something.
+pub fn stuck_on_questions(t: &Tk) -> bool {
+    t.main && t.plan_state() == Some("stuck") && get_str(t.get("plan"), "reason") == Some(STUCK_ON_QUESTIONS)
+}
+
+/// A main ticket whose plan goes on, or is paused, while its own form is open: the question shows on its card, and its
+/// alert stays the same one while the main ticket's own runs come and go (`helper/watch.rs`).
+pub fn form_beside_plan(t: &Tk, s: Option<&Value>) -> bool {
+    t.main && matches!(t.plan_state(), Some("running") | Some("finishing") | Some("paused")) && form_waiting(t, s).is_some()
+}
+
 fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<Attention> {
     let missed = get(t.get("followUp"), "missedAt");
     if truthy(missed) && !running {
@@ -284,10 +309,21 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     }
     let closed_ask = get_str(t.get("plan"), "reason") == Some(STUCK_ON_QUESTIONS) && ask_closed(t);
     if t.plan_state() == Some("stuck") && (!o.plan_complete.unwrap_or(false) || t.main) && !closed_ask {
+        // The question itself is what the user can act on. A run that goes on meanwhile (a follow-up, another ticket's
+        // message) cleared the outcome without answering it: the user's own message sets the plan going again.
+        if stuck_on_questions(t) {
+            let words = (running || t.outcome_is("needs_input")).then(|| "Needs your answer".to_string());
+            if let Some(label) = form_waiting(t, s).or_else(|| box_waiting(t, s).map(String::from)).or(words) {
+                return Some(Attention::new("questions", label, since));
+            }
+        }
         return Some(Attention::new("blocked", "Plan stuck", or_empty(t.get("updatedAt"))));
     }
     if running || t.status == "in_progress" {
         return None;
+    }
+    if !o.managed && t.status != "backlog" && form_beside_plan(t, s) {
+        return form_waiting(t, s).map(|label| Attention::new("questions", label, since));
     }
     if o.managed || matches!(t.plan_state(), Some("running") | Some("finishing") | Some("paused")) {
         return None;
@@ -315,18 +351,10 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
         let label = if check_gave_up(t) { "Done check failed" } else { "Blocked" };
         return Some(Attention::new("blocked", label, since));
     }
-    let closed = ask_closed(t);
-    let q = if form_closed(t, s) { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
-    if q > 0.0 {
-        return Some(Attention::new("questions", format!("Answer {} question{}", js_string(q), if q == 1.0 { "" } else { "s" }), since));
+    if let Some(label) = form_waiting(t, s).or_else(|| box_waiting(t, s).map(String::from)) {
+        return Some(Attention::new("questions", label, since));
     }
-    if pending_unanswered(s, "pendingKeys", t, "keyCards") {
-        return Some(Attention::new("questions", "Add keys", since));
-    }
-    if pending_unanswered(s, "pendingConnects", t, "connectCards") {
-        return Some(Attention::new("questions", "Connect a service", since));
-    }
-    if t.outcome_is("needs_input") && !closed {
+    if t.outcome_is("needs_input") && !ask_closed(t) {
         return Some(Attention::new("questions", "Needs your answer", since));
     }
     if let Some(label) = card_waiting(t, s, o.schedules.as_ref()) {
@@ -418,7 +446,9 @@ pub fn attention_for(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Opti
         };
     }
     if let Some(a) = &own {
-        if matches!(a.kind.as_str(), "questions" | "blocked" | "failed") {
+        // Its own open form, or the question that stopped its plan, stays on the card: only the user can answer it.
+        let asks = a.kind == "questions" && (form_waiting(t, s).is_some() || stuck_on_questions(t));
+        if !asks && matches!(a.kind.as_str(), "questions" | "blocked" | "failed") {
             return Some(Attention { label: step.label.clone(), step: Some(step.attention.into()), ..a.clone() });
         }
     }
@@ -618,6 +648,92 @@ mod tests {
         // A missed follow-up breaks through too.
         let missed = json!({"id": "a", "status": "review", "tracking": on, "followUp": {"dueAt": "2026-12-06T00:00:00.000Z", "missedAt": "2026-12-07T00:00:00.000Z"}});
         assert_eq!(at(missed, None).as_deref(), Some("Missed follow-up"));
+    }
+
+    /// A main ticket's own question and what its card says: (kind, label).
+    fn main_asks(more: Value, s: Value, running: bool, host: Option<Value>, others: Vec<Value>) -> Option<(String, String)> {
+        let mut m = json!({"id": "m", "title": "Shop", "status": "review", "main": true, "createdAt": "1", "runEndedAt": "2", "updatedAt": "9"});
+        m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let l = board([vec![m], others].concat());
+        ticket_attention(&l, l.get("m").unwrap(), Some(&s), running, host.as_ref(), &|_| false, &HashSet::new).map(|a| {
+            assert_ne!(a.kind == "questions" && a.since == "9", true, "a question waits since it was asked, not since the last save");
+            (a.kind, a.label)
+        })
+    }
+    fn says(kind: &str, label: &str) -> Option<(String, String)> {
+        Some((kind.into(), label.into()))
+    }
+    fn form(n: usize) -> Value {
+        json!({"openQuestions": n, "openFormId": "f1", "openForm": vec![json!({"question": "Which?"}); n], "lastMessage": {"role": "assistant", "at": "3"}})
+    }
+    fn blocked_task() -> Value {
+        json!({"id": "s", "title": "checkout", "status": "review", "tool": true, "parentId": "m", "createdAt": "2", "outcome": "blocked", "runEndedAt": "5"})
+    }
+
+    #[test]
+    fn a_plan_stopped_by_a_question_shows_the_question() {
+        let stuck = |more: Value| {
+            let mut m = json!({"outcome": "needs_input", "plan": {"state": "stuck", "reason": STUCK_ON_QUESTIONS}});
+            m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            m
+        };
+        let said = json!({"lastMessage": {"role": "assistant", "at": "3"}});
+        let ask = |more: Value, s: &Value| main_asks(stuck(more), s.clone(), false, None, vec![]);
+        assert_eq!(ask(json!({}), &form(1)), says("questions", "Answer 1 question"));
+        assert_eq!(ask(json!({}), &form(2)), says("questions", "Answer 2 questions"));
+        let keys = json!({"pendingKeys": ["k1"], "lastMessage": {"role": "assistant", "at": "3"}});
+        assert_eq!(ask(json!({}), &keys), says("questions", "Add keys"));
+        let connect = json!({"pendingConnects": ["c1"], "lastMessage": {"role": "assistant", "at": "3"}});
+        assert_eq!(ask(json!({}), &connect), says("questions", "Connect a service"));
+        // Asked in words, with reply buttons or not.
+        assert_eq!(ask(json!({}), &said), says("questions", "Needs your answer"));
+        // In Backlog and while a meeting runs the wait stays, as "Plan stuck" did.
+        assert_eq!(ask(json!({"status": "backlog"}), &form(1)), says("questions", "Answer 1 question"));
+        assert_eq!(main_asks(stuck(json!({})), said.clone(), false, Some(json!({"working": 2})), vec![]), says("questions", "Needs your answer"));
+        // A follow-up's run doesn't answer it (the user's own message sets the plan going again).
+        assert_eq!(main_asks(stuck(json!({"outcome": null, "status": "in_progress"})), said.clone(), true, None, vec![]), says("questions", "Needs your answer"));
+        // A blocked task beside it: its own question stays.
+        assert_eq!(main_asks(stuck(json!({})), form(1), false, None, vec![blocked_task()]), says("questions", "Answer 1 question"));
+        // Nothing to answer, or stopped by something else: as before.
+        assert_eq!(ask(json!({"outcome": "done"}), &said), says("blocked", "Plan stuck"));
+        let gone = json!({"outcome": "needs_input", "plan": {"state": "stuck", "reason": "the run that plans the steps is blocked"}});
+        assert_eq!(main_asks(gone, form(1), false, None, vec![]), says("blocked", "Plan stuck"));
+        // Closed without an answer: nothing asks for it any more.
+        let skipped = json!({"closedForms": {"f1": {"at": "3", "by": "user", "run": "2"}}});
+        assert_eq!(ask(skipped, &form(1)), says("review", "Ready for review"));
+    }
+
+    #[test]
+    fn an_open_form_shows_while_the_plan_goes_on() {
+        let at = |state: &str, more: Value, s: Value, running: bool, others: Vec<Value>| {
+            let mut m = json!({"outcome": "done", "plan": {"state": state}});
+            m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            main_asks(m, s, running, None, others)
+        };
+        for state in ["running", "finishing", "paused"] {
+            assert_eq!(at(state, json!({}), form(1), false, vec![]), says("questions", "Answer 1 question"), "{state}");
+            assert_eq!(at(state, json!({}), form(2), false, vec![]), says("questions", "Answer 2 questions"), "{state}");
+            // Asked in words, keys, or nothing at all: quiet, as before.
+            assert_eq!(at(state, json!({"outcome": "needs_input"}), json!({"pendingKeys": ["k1"]}), false, vec![]), None, "{state}");
+            assert_eq!(at(state, json!({}), json!({}), false, vec![]), None, "{state}");
+            // Its own run works, it sits in Backlog, or the form was skipped.
+            assert_eq!(at(state, json!({}), form(1), true, vec![]), None, "{state}");
+            assert_eq!(at(state, json!({"status": "backlog"}), form(1), false, vec![]), None, "{state}");
+            assert_eq!(at(state, json!({"closedForms": {"f1": {"at": "3", "by": "user", "run": "2"}}}), form(1), false, vec![]), None, "{state}");
+            assert_eq!(at(state, json!({}), form(1), false, vec![blocked_task()]), says("questions", "Answer 1 question"), "{state}");
+        }
+        // Not a main ticket: its main ticket's plan has it in hand.
+        assert_eq!(at("running", json!({"main": false}), form(1), false, vec![]), None);
+        // A sub-feature: its own form shows, unless the feature above runs and has it in hand (as before).
+        let sub = |up: &str| {
+            let l = board(vec![
+                json!({"id": "up", "title": "Site", "status": "review", "main": true, "createdAt": "1", "plan": {"state": up}}),
+                json!({"id": "m", "title": "Shop", "status": "review", "main": true, "partOf": "up", "parentId": "up", "createdAt": "2", "plan": {"state": "running"}}),
+            ]);
+            ticket_attention(&l, l.get("m").unwrap(), Some(&form(1)), false, None, &|_| false, &HashSet::new).map(|a| a.label)
+        };
+        assert_eq!(sub("done").as_deref(), Some("Answer 1 question"));
+        assert_eq!(sub("running"), None);
     }
 
     #[test]

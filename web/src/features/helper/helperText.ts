@@ -138,6 +138,37 @@ export function asOpenedHistory(text: string): string {
     .trim();
 }
 
+/** What the server closes an alert's text with: when it reminds again, how often it did, "Right call? …" (helper/text.rs). */
+const PLAN_LINE = /^(?:Next: I'll remind you|No reminders planned|Next reminder on |This is the last reminder\.|Right call\?)/;
+const COUNT_LINE = /^Reminder \d+ of \d+, /;
+
+/**
+ * An alert's text without what its page shows anyway: the title, the reason and the tickets, each only where it stands
+ * word for word as a part of its own. `next` is what is said about reminders, in one line (once the alert is `settled`
+ * only which reminder it was); `rest` is any other part.
+ */
+export function alertExtra(m: Pick<Message, "oneLine" | "why" | "items">, text: string, settled: boolean): { next: string; rest: string } {
+  let left = `\n\n${text}\n\n`;
+  const shown = (part: string) => {
+    const words = withoutLinks(part);
+    // A function: "$" in a title is no pattern.
+    if (words) left = left.replace(`\n\n${words}\n\n`, () => "\n\n");
+  };
+  shown(m.oneLine);
+  shown(m.oneLine.replace(/^Reminder: /, ""));
+  if (m.why) shown(`Why: ${m.why}`);
+  for (const i of m.items) {
+    const full = `${i.title} (${i.boardName})`;
+    for (const part of [`${full}\n${i.question}`, `${i.title}\n${i.question}`, full, i.title, i.question]) shown(part);
+  }
+  const parts = left.split("\n\n").map((p) => p.trim()).filter(Boolean);
+  const about = (p: string) => PLAN_LINE.test(p) || COUNT_LINE.test(p);
+  return {
+    next: parts.filter((p) => about(p) && !(settled && PLAN_LINE.test(p))).join(" "),
+    rest: parts.filter((p) => !about(p)).join("\n\n"),
+  };
+}
+
 // ---- words ----
 
 /** Messages pages: #/~messages and #/~messages/<id> ("~" can't start a board slug). */

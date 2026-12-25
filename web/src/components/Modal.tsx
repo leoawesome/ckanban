@@ -1,8 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { KeyHint } from "./KeyHint";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CloseIcon } from "./icons";
+import { ALERT_OPENS } from "../lib/alertOpens";
 import { useFocusTrap, useLayer } from "../lib/layers";
+import { hasWords } from "../lib/typedWords";
 import { useBackdropClose, useCalmTouchFocus, useKeyboardFit, useSwipeClose } from "../lib/sheet";
 import { useBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
@@ -52,13 +55,43 @@ export function PageForms({ onDirty, onClose, children }: {
   return <CloseCtx.Provider value={onClose}><DirtyCtx.Provider value={report}>{children}</DirtyCtx.Provider></CloseCtx.Provider>;
 }
 
+/** The open windows, each saying whether it holds work that isn't saved. */
+const openWindows = new Set<() => boolean>();
+
+/**
+ * A tapped alert opens its page under the windows, so on a computer they close first. A phone is left as it was: a
+ * ticket's address closes them through their Back step (a message's page, pushed on top, doesn't).
+ * With unsaved work in any of them all stay: the one on top may stand in another (a settings page's form), and the page
+ * would stay covered anyway. Work is a guard, an edited form, or words typed here in a field without either (a search
+ * isn't work; `data-saved` on a field says what the board has).
+ */
+function useAlertClose(on: boolean, guarded: boolean, onClose: () => void) {
+  const typed = useRef(new Set<Element>());
+  const now = useRef({ guarded, onClose });
+  now.current = { guarded, onClose };
+  useEffect(() => {
+    if (!on) return;
+    const unsaved = () => now.current.guarded
+      || [...typed.current].some((el) => el.isConnected && !el.matches("[type=search], [role=combobox], [role=searchbox]") && hasWords(el));
+    // At once: the alert's page opens right after.
+    const alert = () => { if (![...openWindows].some((busy) => busy())) flushSync(() => now.current.onClose()); };
+    openWindows.add(unsaved);
+    window.addEventListener(ALERT_OPENS, alert);
+    return () => {
+      openWindows.delete(unsaved);
+      window.removeEventListener(ALERT_OPENS, alert);
+    };
+  }, [on]);
+  return (e: FormEvent) => { typed.current.add(e.target as Element); };
+}
+
 /**
  * Dialog with focus trap and Esc (topmost layer only). `guard` = there is typed work to lose:
  * Esc, the × and clicking outside ask before closing.
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action }: {
+export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, ownAlert }: {
   /** Lets board navigation consult the same guard as Close. */
   dirtyRef?: React.Ref<boolean>;
   title: string;
@@ -69,6 +102,8 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
   /** Shown at the title bar's right instead of the × (e.g. a Done button that closes it). */
   action?: ReactNode;
   beforeClose?: ReactNode;
+  /** This window answers to a tapped alert itself (`ALERT_OPENS`): New ticket, "Since you left". */
+  ownAlert?: boolean;
   /** Extra class on the dialog box. */
   className?: string;
   /** No title bar (the content draws its own, e.g. a phone screen with a back arrow); `title` stays its accessible name. */
@@ -98,7 +133,9 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
   const kind = guard ? guardKind : "changes";
   const tryClose = () => (guarded ? setAsking(true) : onClose());
   useLayer(tryClose);
-  useBackEntry(usePhone() || pageBack, tryClose);
+  const phone = usePhone();
+  useBackEntry(phone || pageBack, tryClose);
+  const onTyped = useAlertClose(!phone && !ownAlert, guarded, onClose);
   useFocusTrap(box, focusDialog);
   useCalmTouchFocus(box);
   useKeyboardFit(overlay, box);
@@ -107,7 +144,7 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
   return (
     <div ref={overlay} className="overlay modal-overlay" {...backdrop}>
       <div ref={box} className={`modal ${wide ? "wide" : ""} ${className ?? ""}`} role="dialog" aria-modal="true"
-        aria-labelledby={bare ? undefined : id} aria-label={bare ? title : undefined} tabIndex={-1}
+        aria-labelledby={bare ? undefined : id} aria-label={bare ? title : undefined} tabIndex={-1} onInput={onTyped}
         onKeyDown={onKeys && ((e) => { if ((e.target as HTMLElement).closest(".modal") === e.currentTarget) onKeys(e); })}>
         {!bare && <div className="modal-grip" aria-hidden {...swipe} />}
         {!bare && (

@@ -65,7 +65,7 @@ export function ProfileDialog({ onClose, onSaved }: {
           <div className="field-label">Pick a folder</div>
           <div className="picker" role="listbox" aria-label="Recent folders">
             {showAll && recent && recent.length > 6 && (
-              <input className="picker-filter" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter…" aria-label="Filter folders" />
+              <input className="picker-filter" role="searchbox" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter…" aria-label="Filter folders" />
             )}
             {recent === null && <div className="picker-empty">Loading…</div>}
             {recent !== null && shown.length === 0 && (

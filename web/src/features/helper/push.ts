@@ -1,5 +1,6 @@
 // Phone notifications on this device (Web Push, src/helper/push.ts): what this browser supports, turning it on/off,
 // and the heartbeat that tells the daemon when the board is on screen here (no push while you look at it).
+import { ALERT_OPENS } from "../../lib/alertOpens";
 import { api, type DroppedPushDevice, type PushDevice } from "../../lib/api";
 import { openFromNotification } from "../chat/msgNav";
 import { hashMoved } from "./helper";
@@ -13,9 +14,7 @@ export const PUSH_HINT_KEY = "ckanban.pushHintDone";
 /** Fired on window when this device turned notifications on or off. */
 export const PUSH_CHANGED = "ckanban-push-changed";
 const CHANGED = PUSH_CHANGED;
-/** Fired on window as a tapped notification is about to open its page: New ticket closes and keeps its words, "Since
- *  you left" waits. Its `detail` is the page's hash. */
-export const ALERT_OPENS = "ckanban-alert-opens";
+export { ALERT_OPENS };
 
 export function isIOS(): boolean {
   return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);

@@ -8,6 +8,11 @@ their lower-case name.
 `MenuSheet.tsx` gives a menu its phone sheet and its Back step: Back closes the menu and nothing else, so a menu adds no
 `useBackEntry` of its own. An item that opens a page or a ticket does it in `afterBackSteps` (`app/backEntry.ts`).
 
+`Modal.tsx` on a computer closes when an alert is tapped (`ALERT_OPENS`, `lib/alertOpens.ts`), so the alert isn't hidden
+behind it. While any open window holds unsaved work, all stay: a `guard`, a form with `useFormDirty`, or words typed in a
+field (not a search field; a field that saves by itself says what is saved in `data-saved`). `ownAlert` is for a window
+that listens itself.
+
 `AttachmentChips.tsx` draws what is attached under every message box, in the order the lines appear in the text: a square
 tile for each photo (`![image](/api/attachments/…)`, read by `draftAttachments` in `lib/attachText.ts`) and a chip for each
 other file; ✕ removes the line or cancels the upload. A photo the board found incomplete (`incompletePhotos` in

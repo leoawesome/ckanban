@@ -195,7 +195,12 @@ export function App() {
   const panels = usePanels(slug);
   const [selectedId, setOpenId] = useState<string | null>(parseHash().ticket);
   // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
-  const [msgRoute, setMsgRoute] = useState(() => messagesRoute(location.hash));
+  const [msgAsked, setMsgRoute] = useState(() => messagesRoute(location.hash));
+  const phone = usePhone();
+  // On a computer a page with unsaved edits stays until they are saved or dropped (asked below): an alert's page takes
+  // its place, and the edits would go with it. The alert then shows, or Back leaves it.
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const msgRoute = !phone && settingsDirty ? null : msgAsked;
   // A notification can cover an existing ticket. Its history entry restores the ticket on Back.
   const openId = msgRoute ? null : selectedId;
   // Keep the current reminder note in memory across a trip to its ticket.
@@ -350,10 +355,11 @@ export function App() {
     return true;
   }, []);
 
-  const [settingsDirty, setSettingsDirty] = useState(false);
   const pageDirty = useRef(false);
   pageDirty.current = settingsDirty;
   const discard = useDiscardAsk(settingsDirty);
+  const msgWaits = msgAsked && !msgRoute ? msgAsked.id ?? "list" : null;
+  useEffect(() => { if (msgWaits) leavePage.current(() => setSettingsDirty(false)); }, [msgWaits]);
   // The open ticket's description has unsaved edits: G then a letter asks before leaving it.
   const [ticketDirty, setTicketDirty] = useState(false);
   const ticketDiscard = useDiscardAsk(ticketDirty);
@@ -413,7 +419,6 @@ export function App() {
   useEffect(() => { if (routineLink || !routine) setAllBoards(false); }, [routineLink, routine]);
   const unlinkRoutine = useCallback(() => { setJobFilter(null); setRoutineBot(undefined); setAutomationPick(null); }, []);
   const [autoTick, setAutoTick] = useState(0);
-  const phone = usePhone();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // The page showing, on both layouts ("ask", the full-screen chat, only on phones).

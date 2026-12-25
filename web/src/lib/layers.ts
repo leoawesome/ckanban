@@ -129,8 +129,10 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, focusContainer 
     return () => {
       el.removeEventListener("keydown", onKey);
       traps.splice(traps.indexOf(trap), 1);
-      // Opened by a link, nothing had focus before: it goes to what is still open below, if anything.
-      const to = prev === document.body ? traps.at(-1)?.el : prev;
+      // Opened by a link, nothing had focus before: it goes to what is still open below, if anything. The same when what
+      // opened it is gone (a menu's item), unless something took the focus meanwhile.
+      const lost = !!prev && !prev.isConnected && (!document.activeElement || document.activeElement === document.body);
+      const to = prev === document.body || lost ? traps.at(-1)?.el : prev;
       // What opened while this one slid away keeps the keyboard.
       const kept = traps.some((t) => !t.el.contains(to ?? null) && t.el.contains(document.activeElement));
       if (to?.isConnected && !kept) to.focus({ preventScroll: true });

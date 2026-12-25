@@ -51,3 +51,24 @@ test("the chip stays where it is the only sign: paused, a question first, the sh
   const done = draw(main({ status: "done", attention: null }));
   expect([done.stuck, done.chip, done.why]).toEqual([1, "Plan stuck", `Stuck: ${reason}`]);
 });
+
+const waits = "there are questions for you";
+const asking = (more: object = {}) => main({ plan: { state: "stuck", reason: waits }, familyCard: { ...family, line: { text: `Stuck: ${waits}`, tone: "warn" } }, desk: { who: "pip", state: "need", since: at }, ...more });
+const form = { lastMessage: { role: "assistant", text: "Two things.", at }, openQuestions: 1, openForm: [{ question: "Which colour?" }] };
+const ask = (label: string) => ({ kind: "questions", label, since: at });
+
+test("stopped by a question: the card shows the question, never \"stuck\"", () => {
+  const drawn = (more: object) => { const got = draw(asking(more)); return [got.line, got.stuck, got.chip]; };
+  expect(drawn({ attention: ask("Answer 1 question"), session: form })).toEqual(["Which colour?", 0, null]);
+  expect(drawn({ attention: ask("Add keys") })).toEqual(["Add keys", 0, null]);
+  const words = { lastMessage: { role: "assistant", text: "**Left or right?**", at }, openQuestions: 0 };
+  expect(drawn({ attention: ask("Needs your answer"), session: words })[0]).toContain("Left or right?");
+  expect(drawn({ attention: ask("Needs your answer"), session: words }).slice(1)).toEqual([0, null]);
+  // Snoozed in the Tracking row: like any other snoozed question.
+  expect(drawn({ attention: null, snoozed: { until: later, attention: ask("Answer 1 question") }, session: form }).slice(1)).toEqual([0, null]);
+});
+
+test("a question on a plan stopped by something else keeps the chip, and so does nothing to answer", () => {
+  expect(draw(main({ attention: ask("Answer 1 question"), familyCard: { ...family, line: null } })).chip).toBe("Plan stuck");
+  expect(draw(asking()).line).toBe(`Stuck: ${waits}`);
+});

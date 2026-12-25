@@ -7,6 +7,7 @@
 mod fixture_update;
 mod gate;
 mod helper;
+mod helper_main_question;
 mod helper_opened;
 mod helper_runner;
 mod helper_urgent_message;

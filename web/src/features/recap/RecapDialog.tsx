@@ -93,7 +93,7 @@ export function RecapDialog({ shown, onOpen, onRefresh, onClose }: {
   const tags = manyBoards(answer.tickets);
   const more = moreCount(answer);
   return (
-    <Modal title="Since you left" onClose={onClose} className="recap-modal" focusDialog>
+    <Modal ownAlert title="Since you left" onClose={onClose} className="recap-modal" focusDialog>
       <p className="recap-sub">{recapSubtitle(answer, awayMs)}</p>
       <div className="recap-body" ref={body} onPointerDown={moveOn} onWheel={moveOn} onKeyDown={moveOn}>
         {groups.map((g) => (

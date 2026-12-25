@@ -9,6 +9,7 @@ Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { openAlert } = await import("../features/helper/push");
 const { App } = await import("./App");
 
 const get = (s: string) => document.querySelector<HTMLElement>(s);
@@ -212,3 +213,38 @@ for (const width of [390, 1280]) {
     await leave();
   });
 }
+
+/** The Automations page with a new name typed for its automation, and a message alert tapped over it. */
+const alertOverEdit = async () => {
+  await start(1280);
+  await go("a", "Automations");
+  (await wait(() => button("Edit"))).click();
+  const name = (await wait(() => get(".auto-name"))) as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Oven");
+  name.dispatchEvent(new Event("input", { bubbles: true }));
+  await settled(30);
+  openAlert("#/~messages/m_1");
+  await settled(60);
+  expect(location.hash).toBe("#/~messages/m_1");
+  expect(get(".messages-page")).toBeNull();
+  expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
+};
+/** Presses a button of the question on top. */
+const answer = async (words: string) => { button(words, "[role=alertdialog] button")!.click(); await settled(30); };
+
+test("a message alert over an edited automation keeps the edit and asks; Discard shows the alert", async () => {
+  await alertOverEdit();
+  expect(document.body.textContent).toContain("Discard changes?");
+  await answer("Cancel");
+  expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
+  await back();
+  expect(location.hash).toBe("#/east");
+  expect((get(".auto-name") as HTMLInputElement).value).toBe("Oven");
+  openAlert("#/~messages/m_1");
+  await settled(60);
+  await answer("Discard");
+  expect(get(".auto-name")).toBeNull();
+  expect(get(".messages-page")).toBeTruthy();
+  await back();
+  expect(page()).toBe("Automations");
+});

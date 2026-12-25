@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use super::core::{HelperCore, OutBody};
 use super::messages::NewMessage;
 use super::notify_settings::kind_on;
-use super::waits::{NewWait, rs, send_identity, sign_in_identity, wait_identity};
+use super::waits::{NewWait, is_open, record_key, rs, send_identity, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
-use crate::index::attention::{step_wait, ticket_attention, tracking_on, tracking_quiet};
+use crate::index::attention::{form_beside_plan, step_wait, stuck_on_questions, ticket_attention, tracking_on, tracking_quiet};
 use crate::index::family::{feature_rows, form_closed};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
@@ -214,9 +214,10 @@ impl Watcher {
     }
 
     /// A ticket's session summary. Not for Done and Backlog tickets, which can't wait on the user (`ownAttention`):
-    /// the start-up stock-take over a big board then reads no transcript of them (the satellite never had them).
+    /// the start-up stock-take over a big board then reads no transcript of them (the satellite never had them). A main
+    /// ticket whose plan stopped on its question waits in Backlog too.
     fn session_of(&self, t: &Tk) -> Option<Value> {
-        if t.status == "done" || t.status == "backlog" {
+        if t.status == "done" || t.status == "backlog" && !stuck_on_questions(t) {
             return None;
         }
         t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.core.board.session(s))
@@ -248,7 +249,13 @@ impl Watcher {
         let board = self.core.board.clone();
         let running = board.running(slug, id);
         let host = board.host(slug, id);
-        let att = ticket_attention(&list, &t, s.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug))?;
+        let att = ticket_attention(&list, &t, s.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug));
+        if att.as_ref().is_none_or(|a| a.step_id.is_some())
+            && let Some(w) = self.still_asked(slug, &t, s.as_ref(), running)
+        {
+            return Some(w);
+        }
+        let att = att?;
         if att.kind == "questions"
             && let Some(step) = att.step_id.as_deref().and_then(|sid| board.ticket(slug, sid))
         {
@@ -273,19 +280,21 @@ impl Watcher {
                 why: None,
             });
         }
-        let form = if att.kind == "questions" { open_form(&t, s.as_ref()) } else { None };
-        let ask = form.as_ref().filter(|f| !f.is_empty()).and_then(|_| s.as_ref().and_then(|s| s.get("openAsk")).cloned());
-        Some(NewWait {
-            board: slug.into(),
-            ticket_id: id.into(),
-            kind: att.kind.clone(),
-            identity: wait_identity(&att.kind, form.as_deref()),
-            question: form.unwrap_or_else(|| att.label.clone()),
-            label: att.label.clone(),
-            since: att.since.clone(),
-            urgent: ask.as_ref().is_some_and(|a| js::truthy(a.get("urgent"))),
-            why: ask.as_ref().and_then(|a| a.get("why")).and_then(Value::as_str).map(str::to_string),
-        })
+        Some(own_wait(slug, &t, s.as_ref(), &att.kind, &att.label, &att.since))
+    }
+
+    /// A main ticket's form stays open while its plan goes on, and each finished task wakes the main ticket for a
+    /// moment (the card then says it works). The question alerted before that run is still the same one, also when the
+    /// run asks it again: its wait goes on, so a feature of ten tasks doesn't alert ten times for one question.
+    fn still_asked(&self, slug: &str, t: &Tk, s: Option<&Value>, running: bool) -> Option<NewWait> {
+        if !(running || t.status == "in_progress") || tracking_quiet(t) || !form_beside_plan(t, s) {
+            return None;
+        }
+        let w = own_wait(slug, t, s, "questions", "", "");
+        let key = record_key(slug, &t.id, &w.identity);
+        let st = self.core.lock();
+        let r = st.waits.get(&key).filter(|r| is_open(r))?;
+        Some(NewWait { label: rs(r, "label").into(), since: rs(r, "since").into(), ..w })
     }
 
     /// On a main ticket: each tool ticket waiting on a question, as a wait under the main ticket (`stepAsks`).
@@ -799,6 +808,23 @@ fn first_error(results: &[Value]) -> Option<String> {
         .iter()
         .find(|r| r.get("channel").and_then(Value::as_str) != Some("mac") && !js::truthy(r.get("empty")) && r.get("error").and_then(Value::as_str).is_some_and(|e| !e.is_empty()))
         .and_then(|r| r.get("error").and_then(Value::as_str).map(str::to_string))
+}
+
+/// A ticket's own wait of this kind: a question is known by its form's words when there is one.
+fn own_wait(slug: &str, t: &Tk, s: Option<&Value>, kind: &str, label: &str, since: &str) -> NewWait {
+    let form = if kind == "questions" { open_form(t, s) } else { None };
+    let ask = form.as_ref().filter(|f| !f.is_empty()).and_then(|_| s.and_then(|s| s.get("openAsk")));
+    NewWait {
+        board: slug.into(),
+        ticket_id: t.id.clone(),
+        kind: kind.into(),
+        identity: wait_identity(kind, form.as_deref()),
+        question: form.unwrap_or_else(|| label.to_string()),
+        label: label.into(),
+        since: since.into(),
+        urgent: ask.is_some_and(|a| js::truthy(a.get("urgent"))),
+        why: ask.and_then(|a| a.get("why")).and_then(Value::as_str).map(str::to_string),
+    }
 }
 
 /// The ticket's open form as one question per line, or None (also when it was closed without an answer).

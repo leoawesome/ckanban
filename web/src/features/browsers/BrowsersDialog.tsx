@@ -353,7 +353,7 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
   return (
     <div className="bw-page">
       <div className="bw-title">
-        <input className="auto-name" value={name} maxLength={40} aria-label="Browser name" onChange={(e) => setName(e.target.value)}
+        <input className="auto-name" value={name} data-saved={b.name} maxLength={40} aria-label="Browser name" onChange={(e) => setName(e.target.value)}
           onBlur={() => void saveName()}
           onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { e.stopPropagation(); setName(b.name); } }} />
         {b.default && <span className="bw-chip"><StarIcon size={12} aria-hidden /> Default</span>}
@@ -442,7 +442,7 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
       {anyCopy && <span className="muted small">Copying again reads the same Chrome profile as before; your {machine()} may ask for its password once.</span>}
 
       <h4 className="bw-h"><label htmlFor={`${ids}-note`}>What it is for</label></h4>
-      <input id={`${ids}-note`} value={note} maxLength={120} placeholder="e.g. General web work, GitHub, Google Docs" onChange={(e) => setNote(e.target.value)}
+      <input id={`${ids}-note`} value={note} data-saved={b.note ?? undefined} maxLength={120} placeholder="e.g. General web work, GitHub, Google Docs" onChange={(e) => setNote(e.target.value)}
         onBlur={() => void saveNote()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
       <span className="muted small">Every AI reads this to choose the right browser.</span>
 
@@ -471,7 +471,7 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
       {b.keepRunning && (
         <label className="browser-start">
           <span className="muted small">Opens at</span>
-          <input value={startUrl} maxLength={300} placeholder="e.g. web.whatsapp.com" aria-label="Page it opens at" inputMode="url" autoCapitalize="off" autoCorrect="off"
+          <input value={startUrl} data-saved={b.startUrl ?? undefined} maxLength={300} placeholder="e.g. web.whatsapp.com" aria-label="Page it opens at" inputMode="url" autoCapitalize="off" autoCorrect="off"
             onChange={(e) => setStartUrl(e.target.value)} onBlur={() => void saveStart()}
             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
         </label>
@@ -860,7 +860,7 @@ function BrowserRow({ browser: b, connected, listedAt, onRename, onRemove }: {
           <label className="field-label" htmlFor={`chrome-${b.deviceId}`}>Name</label>
           <SavedNote shown={saved.shown} />
         </span>
-        <input id={`chrome-${b.deviceId}`} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save()} maxLength={40}
+        <input id={`chrome-${b.deviceId}`} value={name} data-saved={b.name} onChange={(e) => setName(e.target.value)} onBlur={() => void save()} maxLength={40}
           onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(b.name); }}
           placeholder="e.g. Work" />
         <span className="muted small">{status}{b.hint ? ` · last used on ${b.hint.site}` : ""}</span>

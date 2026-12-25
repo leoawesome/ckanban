@@ -7111,11 +7111,15 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .alert-meta .msg-by { font-size: inherit; font-weight: 400; vertical-align: bottom; margin-right: var(--sp-1); }
 .msg-big { margin: 0; font-size: var(--fs-xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
 .msg-text { font-size: var(--fs-lg); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An alert about tickets: what comes next ("Next: I'll remind you…"), one quiet line under the title. */
+.msg-next { margin: 0; color: var(--muted); font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere; }
 .msg-why { background: var(--warn-soft); border-color: transparent; font-size: var(--fs-md); }
 .msg-why .msg-label { color: var(--warn); }
 .night-ask { display: flex; flex-direction: column; gap: var(--sp-2h); font-size: var(--fs-md); }
 .night-ask-btns { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-2); }
 .msg-ticket { display: flex; gap: var(--sp-3h); align-items: center; padding: var(--sp-2) 0; }
+/* "Tickets · 2", and the alert's ⋯ at its right. */
+.msg-tickets-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .msg-ticket + .msg-ticket { border-top: 1px solid var(--border); padding-top: var(--sp-3); }
 .msg-question { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An old message's ticket: "Answered 14:02" (green tick) or "Ticket removed" (muted, no Open). */
@@ -7134,6 +7138,7 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
   .messages-body { padding: var(--sp-4) var(--sp-5); }
   /* The message page takes sideways swipes itself (swipe right to go back); up and down still scroll. */
   .message-page { touch-action: pan-y pinch-zoom; }
+  .msg-tickets-head .alert-more-btn { width: var(--tap); height: var(--tap); padding: 0; }
 }
 .msg-sum-label { font-size: var(--fs-md); color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; margin-top: var(--sp-1); }
 .msg-sum-still { font-size: var(--fs-lg); line-height: 1.45; }
@@ -7688,6 +7693,8 @@ button.composer-old:hover { color: var(--text); }
   text-decoration: none; cursor: pointer;
 }
 .ts-row.static { cursor: default; }
+/* The first row, whichever it is: the box's own edge is line enough. */
+.ts-rows > .ts-row:first-child, .ts-rows > details:first-child > summary { border-top: 0; }
 .ts-row-label { overflow-wrap: anywhere; display: flex; flex-direction: column; min-width: 0; }
 .ts-row-label small { font-size: var(--fs-sm); color: var(--muted); }
 .ts-row-value { min-width: 0; max-width: 60%; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-md); }

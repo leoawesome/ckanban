@@ -249,7 +249,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   };
 
   return (<>
-    <Modal title="New ticket" subtitle={outside && !pickBoard && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) { settleUnsent(); onClose(); } }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
+    <Modal ownAlert title="New ticket" subtitle={outside && !pickBoard && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) { settleUnsent(); onClose(); } }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;

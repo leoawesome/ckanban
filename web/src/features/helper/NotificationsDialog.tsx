@@ -249,7 +249,7 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
                   <>
                     <div className="small">{json ? "Messages go to this address:" : "Install the ntfy app and subscribe to this topic:"}</div>
                     <div className="hs-inline">
-                      <input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => void saveUrl()}
+                      <input className="mono" value={url} data-saved={state.webhookUrl} onChange={(e) => setUrl(e.target.value)} onBlur={() => void saveUrl()}
                         placeholder="https://ntfy.sh/your-secret-topic" spellCheck={false} autoComplete="off" aria-label="ntfy topic address"
                         type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" />
                       {!json && <button type="button" className="btn small" onClick={() => { const t = randomTopic(); setUrl(t); void saveUrl(t); }}>New topic</button>}
@@ -414,9 +414,9 @@ function NightSection() {
           <div className="muted small">In this {machine()}'s time zone.</div>
         </div>
         <div className="hs-times">
-          <input type="time" className="hs-time" value={start} onChange={(e) => setStart(e.target.value)} onBlur={saveNight} aria-label="Night starts" />
+          <input type="time" className="hs-time" value={start} data-saved={status.night.start} onChange={(e) => setStart(e.target.value)} onBlur={saveNight} aria-label="Night starts" />
           <span className="muted">to</span>
-          <input type="time" className="hs-time" value={end} onChange={(e) => setEnd(e.target.value)} onBlur={saveNight} aria-label="Night ends" />
+          <input type="time" className="hs-time" value={end} data-saved={status.night.end} onChange={(e) => setEnd(e.target.value)} onBlur={saveNight} aria-label="Night ends" />
         </div>
       </div>
       {/* One label: a tap on the text toggles the switch too. */}

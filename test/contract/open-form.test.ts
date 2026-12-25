@@ -2,7 +2,7 @@
 // ticket's message leaves the form open and answerable (the AI is told so); the ticket's own main ticket answers for
 // the user, so its message closes it, also one sent while a run works. See contracts/api.md (`GET .../conversation`).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -208,3 +208,36 @@ test("a schedule's task tells its main ticket about a fault: that wakes it in Re
     expect(told.status).toBe(column);
   }
 }, 60_000);
+
+test("a main ticket's form shows while its tasks work: one wait, kept when a finished task wakes the main ticket, until the user answers", async () => {
+  const [first, second] = [s.gate("part-one"), s.gate("part-two")];
+  const task = (title: string, file: string): NonNullable<Step["calls"]>[number] =>
+    ({ method: "POST", path: `${P}/tickets`, body: { title, body: s.set(title.toLowerCase().replace(" ", "-"), [{ ...done, waitFile: file }]) } });
+  const main = await make("Shop", "shop", [{ ...done, calls: [task("Part one", first.file), task("Part two", second.file)] }, { ...ask, status: "done" }, done, done, done], { main: true });
+  writeFileSync(join(s.dir, `${SLUG}--${main}.name`), "shop");
+  const waits = (): any[] => (existsSync(join(d.home, "waits.json")) ? Object.values(JSON.parse(readFileSync(join(d.home, "waits.json"), "utf8")).records) : []).filter((r: any) => r.ticketId === main && r.kind === "questions");
+  const shows = { plan: { state: "running" }, attention: { kind: "questions", label: "Answer 1 question" }, session: { openQuestions: 1 } };
+
+  expect((await d.api("PATCH", `${P}/tickets/${main}`, { status: "ready" })).status).toBe(200);
+  await until(async () => s.out("shop").length === 2 && !(await view(d, SLUG, main)).running, 20_000, "the run that makes the tasks");
+  expect(s.out("shop").map((c) => c.status)).toEqual([201, 201]);
+  await say(main, "How is it going?");
+  await until(async () => s.runs("shop").length === 2 && !(await view(d, SLUG, main)).running, 20_000, "the run that asks");
+  await until(async () => (await view(d, SLUG, main)).attention?.kind === "questions", 20_000, "the question on the card");
+  expect(await view(d, SLUG, main)).toMatchObject(shows);
+  await until(() => waits().length === 1 || null, 20_000, "the wait");
+
+  first.release();
+  await until(async () => s.runs("shop").length >= 3 && !(await view(d, SLUG, main)).running, 30_000, "the wake by the first task");
+  await until(async () => (await view(d, SLUG, main)).attention?.kind === "questions", 20_000, "the question after the wake");
+  expect(await view(d, SLUG, main)).toMatchObject(shows);
+  // Longer than the helper takes to see a change: a wait closed by the wake's run would be in the file by now.
+  await new Promise((r) => setTimeout(r, 3000));
+  expect(waits().map((r) => r.closedAt ?? null)).toEqual([null]);
+
+  await say(main, "My answers:\n- Which colour? → Red");
+  await until(() => waits().every((r) => r.closedAt) || null, 20_000, "the wait to end");
+  expect(waits().map((r) => r.closedWhy)).toEqual(["answered"]);
+  expect((await view(d, SLUG, main)).session.openQuestions).toBe(0);
+  second.release();
+}, 120_000);

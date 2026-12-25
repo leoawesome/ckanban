@@ -45,6 +45,9 @@ import { CardFoot, RowFace } from "./CardFoot";
 import { cardDesk, deskWho } from "../ticket/deskView";
 import { timeBar } from "./finishTime";
 
+/** The reason of a main ticket's plan that stopped on its own question (data/src/index/attention.rs). */
+const STUCK_ON_QUESTIONS = "there are questions for you";
+
 /**
  * The card's 📌 button: Pin to top, or Unpin on a pinned card. Desktop shows it on hover and focus (always on a pinned
  * card); a phone shows it only on a pinned card (Unpin), 40px to tap. A press never opens the card or picks it up.
@@ -349,11 +352,13 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     </span>
   );
   // A stuck plan: the card's line says so and why, so the chip is left out. The chip stays where no line does: a row,
-  // another wait first (a question), its own run or a task at work.
+  // another wait first, its own run or a task at work. Stopped by its own question, the card shows the question
+  // (snoozed: as any snoozed question), so it never says "stuck" too.
   const planStuck = ticket.plan?.state === "stuck";
+  const planAsks = planStuck && ticket.plan!.reason === STUCK_ON_QUESTIONS && (att ?? ticket.snoozed?.attention)?.kind === "questions";
   const stuckWhy = planStuck ? ticket.plan!.reason ? `Stuck: ${ticket.plan!.reason}` : "Plan stuck" : null;
-  const stuckLine = !row && (att ? att.label === "Plan stuck" : !working) ? stuckWhy : null;
-  const saysStuck = !!stuckLine || (underWay && !att && !!fc?.line?.text.startsWith("Stuck: "));
+  const stuckLine = !row && !planAsks && (att ? att.label === "Plan stuck" : !working) ? stuckWhy : null;
+  const saysStuck = !!stuckLine || planAsks || (underWay && !att && !!fc?.line?.text.startsWith("Stuck: "));
   // A main ticket's plan runs in the background: its card shows In progress instead, unless it stopped.
   const planPill = ticket.plan && ticket.plan.state !== "done" && !(planStuck && saysStuck) && !(ticket.main && (ticket.plan.state === "running" || ticket.plan.state === "finishing")) && (
     <span className={`badge plan ${ticket.plan.state}`} title={stuckWhy ?? "This ticket's plan runs its tasks"}>
