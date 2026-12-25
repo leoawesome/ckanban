@@ -210,6 +210,34 @@ async fn set_note(a: &Value, cx: &Ctx) -> R<String> {
     Ok(out)
 }
 
+/// The steps of a `set_plan` call under the names the board knows. An AI that calls the tool before it has seen its
+/// input format guesses `steps`, `title`, `status`, the usual to-do words, or sends the list as JSON text. The correct
+/// name wins when both are there, and what isn't known here goes on as it came, for the board to refuse.
+fn plan_items(a: &Value) -> Value {
+    let named = |v: &Value, name: &str, other: &str| [name, other].iter().find_map(|k| get(v, k).filter(|x| !x.is_null()).cloned());
+    let mut items = named(a, "items", "steps").unwrap_or(Value::Null);
+    if let Some(list) = items.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok()).filter(Value::is_array) {
+        items = list;
+    }
+    for step in items.as_array_mut().into_iter().flatten().filter(|step| step.is_object()) {
+        let mut fixed = Map::new();
+        if let Some(text) = named(step, "text", "title") {
+            fixed.insert("text".into(), text);
+        }
+        if let Some(state) = named(step, "state", "status") {
+            let known = match state.as_str().map(str::trim) {
+                Some("pending") => Some("todo"),
+                Some("in_progress") => Some("doing"),
+                Some("completed") => Some("done"),
+                _ => None,
+            };
+            fixed.insert("state".into(), known.map_or(state, Value::from));
+        }
+        *step = Value::Object(fixed);
+    }
+    items
+}
+
 /// set_plan: this run's live checklist on its own ticket, the whole list each call.
 async fn set_plan(a: &Value, cx: &Ctx) -> R<String> {
     let Some(own) = cx.run_ticket() else { return err("set_plan works inside a board run or ticket chat, on its own ticket") };
@@ -217,7 +245,7 @@ async fn set_plan(a: &Value, cx: &Ctx) -> R<String> {
         return err("teammates in a huddle don't keep a plan; tell @main what you found");
     }
     let slug = cx.slug(a).await?;
-    let items = get(a, "items").cloned().unwrap_or(Value::Null);
+    let items = plan_items(a);
     let r = cx.client.set_plan(&slug, own, &items, cx.run_env()).await?;
     let list = r.get("runPlan").and_then(|p| p.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
     let count = |st: &str| list.iter().filter(|i| i.get("state").and_then(Value::as_str) == Some(st)).count();

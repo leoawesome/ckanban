@@ -138,6 +138,69 @@ describe("run plan", () => {
     }
   });
 
+  test("the set_plan tool takes the likely wrong names and saves the correct ones", async () => {
+    const host = await newTicket("Tool names");
+    const run: Mcp = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/${host}` } });
+    const read = { text: "Read", state: "done" };
+    const write = { text: "Write", state: "doing" };
+    try {
+      const wrong: string[] = [];
+      const forms: [string, Record<string, unknown>, Record<string, unknown>[]][] = [
+        ["steps", { steps: [read, write] }, [read, write]],
+        ["items as text", { items: JSON.stringify([write]) }, [write]],
+        ["steps as text", { steps: JSON.stringify([read]) }, [read]],
+        ["title", { items: [{ title: "Named", state: "done" }] }, [{ text: "Named", state: "done" }]],
+        ["status", { items: [{ text: "Ticked", status: "done" }] }, [{ text: "Ticked", state: "done" }]],
+        ["pending", { items: [{ text: "P", state: "pending" }] }, [{ text: "P", state: "todo" }]],
+        ["in_progress", { items: [{ text: "I", state: "in_progress" }] }, [{ text: "I", state: "doing" }]],
+        ["completed", { items: [{ text: "C", state: "completed" }] }, [{ text: "C", state: "done" }]],
+        // The shape a real first call had (t_20261225_fbkf).
+        [
+          "all at once",
+          { steps: JSON.stringify([{ title: "Look", status: "done" }, { title: "Build", status: "doing" }, { title: "Test", status: "pending" }, { title: "Land", status: "pending" }]) },
+          [{ text: "Look", state: "done" }, { text: "Build", state: "doing" }, { text: "Test", state: "todo" }, { text: "Land", state: "todo" }],
+        ],
+        [
+          "the correct name wins",
+          { items: [{ text: "Right", title: "Wrong", state: "doing", status: "done" }], steps: [{ text: "Other", state: "todo" }] },
+          [{ text: "Right", state: "doing" }],
+        ],
+      ];
+      for (const [name, args, want] of forms) {
+        const r = await run.call("set_plan", args);
+        const saved = bare((await ticket(host)).runPlan?.items ?? []).map(({ added: _a, ...rest }) => rest);
+        if (r.isError || !Bun.deepEquals(saved, want)) wrong.push(`${name}: ${r.text.slice(0, 80)} | saved ${JSON.stringify(saved)}`);
+      }
+      expect(wrong).toEqual([]);
+    } finally {
+      await run.close();
+    }
+  });
+
+  test("the set_plan tool still refuses what it can't read, under any name", async () => {
+    const host = await newTicket("Tool refusals");
+    const run: Mcp = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/${host}` } });
+    try {
+      for (const [args, words] of [
+        [{}, "whole list"],
+        [{ steps: "read, then write" }, "whole list"],
+        [{ items: '{"text":"a"}' }, "whole list"],
+        [{ steps: "[]" }, "empty"],
+        [{ steps: [{ status: "done" }] }, "step 1 needs a text"],
+        [{ steps: [{ title: "  " }] }, "empty text"],
+        [{ steps: [{ title: "a", status: "soon" }] }, 'step 1 has state "soon"; use todo, doing, done or dropped'],
+        [{ items: [{ text: "a", state: "soon", status: "done" }] }, 'step 1 has state "soon"'],
+      ] as const) {
+        const r = await run.call("set_plan", args as Record<string, unknown>);
+        expect(r.isError).toBe(true);
+        expect(r.text).toContain(words);
+      }
+      expect((await ticket(host)).runPlan ?? null).toBeNull();
+    } finally {
+      await run.close();
+    }
+  });
+
   test("a card note reminds the run when its plan hasn't changed since the previous note", async () => {
     const id = await newTicket("Plan reminder");
     const own = { [RUN]: `${SLUG}/${id}` };

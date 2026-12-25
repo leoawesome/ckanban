@@ -771,7 +771,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `gather_tickets` | POST `{t}/{id}/gather` | gather tickets into a feature (optionally a new group, hide) |
 | `update_status` | POST `{t}/{id}/status` | update a feature's status sections, returns its markdown |
 | `set_note` | POST `{t}/{own}/note` | write Claude's one-line note on its own card (`runNote`); refused outside a run and for huddle seats (the card belongs to @main); adds the endpoint's `planReminder` line under its answer when there is one |
-| `set_plan` | POST `{t}/{own}/run-plan` | save this run's live checklist on its own ticket (`runPlan`), the whole list each call; refused outside a run and for huddle seats (the card belongs to @main) |
+| `set_plan` | POST `{t}/{own}/run-plan` | save this run's live checklist on its own ticket (`runPlan`), the whole list each call; refused outside a run and for huddle seats (the card belongs to @main). Also takes, unpublished, what an AI is likely to guess: `steps` for `items`, the list as JSON text, `title` for `text`, `status` for `state`, and `pending`, `in_progress`, `completed` for `todo`, `doing`, `done`; the correct name wins, and the board gets and saves only the correct ones |
 | `ask_ticket` | POST `{t}/{own}/ask` | ask another ticket's session (a fork) a question; answer arrives later as an event |
 | `merge_into_main` | POST `{t}/{own}/merge-into-main` (long) | bring a tool ticket's work into its main ticket's copy |
 | `land_milestone` | POST `{t}/{own}/land` (long) | land the main ticket's copy (push and PR, or merge into the folder) |
