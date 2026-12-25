@@ -202,6 +202,65 @@ describe("questions forms", () => {
     expect((await runsOf(t.id)).at(-1).prompt).not.toContain("pressed Skip");
   }, 30_000);
 
+  test("Answer after all: the user takes their own Skip back while nothing has moved on, and nobody else can", async () => {
+    const t = await newTicket("Reopen me");
+    await chat(t.id, "ASK-TOOL please");
+    const form = await entry(t.id, (e) => e.questions, "the questions form");
+    const asked = await idle(t.id);
+    const at = tp(t.id, `/closed-forms/${form.uuid}`);
+    // Nothing is skipped yet.
+    expect((await phone(d, "DELETE", at)).status).toBe(409);
+    const closed = await phone(d, "PUT", at, {});
+    expect(closed.data.attention?.kind).not.toBe("questions");
+    // The user only: not the ticket's own run by name, nor a program without the board's Origin.
+    expect((await d.api("DELETE", at, undefined, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
+    expect((await d.api("DELETE", at)).status).toBe(403);
+    expect((await phone(d, "DELETE", tp(t.id, "/closed-forms/no-such-form"))).status).toBe(409);
+    expect((await phone(d, "DELETE", tp("t_20260101_none", `/closed-forms/${form.uuid}`))).status).toBe(404);
+    expect(ticketFile(t.id).meta.closedForms).toHaveProperty(form.uuid);
+
+    const stream = await listen();
+    const back = await phone(d, "DELETE", at);
+    expect(back.status).toBe(200);
+    // Said as null, never left out: an open page lays the update over the ticket it has.
+    expect(back.data.closedForms).toBeNull();
+    const told = await until(() => stream.events.findLast((e) => e.type === "ticket.updated" && e.ticket.id === t.id), 5_000, "the page to hear of it");
+    expect(told.ticket.closedForms).toBeNull();
+    stream.stop();
+    expect(back.data.attention).toMatchObject({ kind: "questions", label: "Answer 2 questions" });
+    // Only the mark went: nothing ran and the rest of the ticket is as it was before Skip.
+    const { closedForms: _c, updatedAt: _u, ...was } = asked;
+    const { closedForms: _d, updatedAt: _v, ...now } = back.data;
+    expect(now).toEqual(was);
+
+    // The answers reach the AI without a word about a Skip.
+    const answer = "My answers:\n- Which colour? → Red\n- Which pages? → Board";
+    await chat(t.id, answer);
+    await idle(t.id);
+    const { prompt } = (await runsOf(t.id)).at(-1);
+    expect(prompt).toContain(answer);
+    expect(prompt).not.toContain("pressed Skip");
+  }, 45_000);
+
+  test("Answer after all is refused once something moved on, or when it wasn't the user who closed the form", async () => {
+    const t = await newTicket("Too late");
+    await chat(t.id, "ASK-TOOL please");
+    const form = await entry(t.id, (e) => e.questions, "the questions form");
+    await idle(t.id);
+    const at = tp(t.id, `/closed-forms/${form.uuid}`);
+    expect((await phone(d, "PUT", at, {})).status).toBe(200);
+    // A run the board starts by itself leaves the form the newest one, but it was told of the Skip.
+    expect((await d.api("POST", tp(t.id, "/follow-up"), { after: "2h", note: "Check the reply" })).status).toBe(201);
+    sentAt.set(t.id, Date.now());
+    expect((await d.api("POST", tp(t.id, "/follow-up/now"), {})).status).toBe(202);
+    await until(async () => (await d.api("GET", tp(t.id))).data.running, 10_000, "the wake to run");
+    expect((await phone(d, "DELETE", at)).status).toBe(409);
+    const woken = await idle(t.id);
+    expect(woken.session.openFormId).toBe(form.uuid);
+    expect((await phone(d, "DELETE", at)).status).toBe(409);
+    expect(ticketFile(t.id).meta.closedForms).toHaveProperty(form.uuid);
+  }, 45_000);
+
   test("the older <ckanban-questions> block becomes a form and leaves the text; a broken block stays visible", async () => {
     const t = await newTicket("Block form");
     await chat(t.id, "ASK-BLOCK now");

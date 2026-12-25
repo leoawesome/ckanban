@@ -1,10 +1,11 @@
 // The ticket panel's "Part of" row (link, change, unlink, the board's suggestion); the whole family is in the Family
 // tab (FamilyTab.tsx).
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type Ticket } from "../../lib/api";
 import { featureRows, hideableCard, LINK_WORDS, parentLink, wouldLoop, type FamilyRow, type LinkHow } from "./family";
 import { linkHints } from "../../lib/linkHints";
 import { useLayer } from "../../lib/layers";
+import { dismissToast, toast } from "../../components/toast";
 
 const columnLabel = (status: string) => COLUMNS.find((c) => c.id === status)?.label ?? status;
 
@@ -92,12 +93,26 @@ export function PartOfField({ slug, ticket, tickets, onOpenTicket, onError }: {
     // The server's refusal (too deep, a sub-feature under a sub-feature) is already in plain words.
     p.then(() => { setPicking(false); setSuggestOpen(false); }, (e) => onError((e as Error).message)).finally(() => setBusy(false));
   };
-  const link = (id: string | null) => act(api.setPartOf(slug, ticket.id, id));
+  const undo = useRef(0);
+  const link = (id: string | null) => act(api.setPartOf(slug, ticket.id, id).then(() => {
+    // A new link makes the Undo of an earlier Unlink wrong.
+    dismissToast(undo.current);
+  }));
+  // Undo only where linking again brings back all of it: the server forgets a plan's step, that it was a task, that the
+  // ticket came from its parent's chat, and the copy a ticket made from its parent starts from.
+  const unlink = () => {
+    if (!parent || current?.how !== "linked" || ticket.parentId || ticket.tool || ticket.madeFrom === parent.id) return link(null);
+    act(api.setPartOf(slug, ticket.id, null).then(() => {
+      undo.current = toast(<>Unlinked from <b>{parent.title}</b></>, { action: { label: "Undo", run: () => {
+        api.setPartOf(slug, ticket.id, parent.id).catch((e) => toast((e as Error).message, { tone: "error" }));
+      } } });
+    }));
+  };
   const hints = linkHints(ticket, current?.how ?? null, ticket.main ? Math.max(0, featureRows(tickets, ticket.id).length - 1) : 0);
   const changeUnlink = (
     <>
       <button className="mini-link" disabled={busy} onClick={() => setPicking(true)} title={hints.change}>Change</button>
-      <button className="mini-link" disabled={busy} onClick={() => link(null)} title={hints.unlink}>Unlink</button>
+      <button className="mini-link" disabled={busy} onClick={unlink} title={hints.unlink}>Unlink</button>
     </>
   );
   return (

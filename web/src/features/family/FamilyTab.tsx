@@ -15,7 +15,7 @@ import { useTeammates } from "../../hooks/useTeammates";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { familyMood } from "../avatar/avatarMood";
 import { familyText } from "./FamilyPanel";
-import { Modal } from "../../components/Modal";
+import { Modal, ModalCancel } from "../../components/Modal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { copyText } from "../../lib/share";
@@ -531,7 +531,7 @@ export function GatherDialog({ slug, top, tickets, onClose, onError }: {
     }
   };
   return (
-    <Modal title={`Add tickets to ${top.title}`} wide onClose={onClose} guard={chosen.length > 0 && !busy}>
+    <Modal title={`Add tickets to ${top.title}`} wide onClose={onClose} guard={chosen.length > 0 && !busy} guardKind="changes">
       <div className="gather">
         <input className="gather-search" role="searchbox" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find tickets…" aria-label="Find tickets to add" />
         <div className="gather-list">
@@ -567,7 +567,7 @@ export function GatherDialog({ slug, top, tickets, onClose, onError }: {
           </p>
         )}
         <div className="form-actions">
-          <button className="btn" onClick={onClose}>Cancel</button>
+          <ModalCancel className="btn" />
           <button className="btn primary" disabled={!chosen.length || busy} onClick={() => void gather()}>
             {busy ? "Adding…" : `Add ${chosen.length} ticket${chosen.length === 1 ? "" : "s"}`}
           </button>

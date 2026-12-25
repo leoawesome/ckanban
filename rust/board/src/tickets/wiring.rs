@@ -137,6 +137,13 @@ impl BoardHooks for Wired {
         }
     }
 
+    fn reopens_form(&self, slug: &str, id: &str, uuid: &str) -> Result<Map<String, Value>, (u16, String)> {
+        match &self.runs {
+            Some(r) => r.reopens_form(slug, id, uuid),
+            None => Err((409, format!("bringing a question back is {}", super::hooks::NOT_YET))),
+        }
+    }
+
     fn hand_off(&self, slug: &str, id: &str, to: &str) -> Result<(), (u16, String)> {
         let Some(r) = &self.runs else { return Err((409, format!("handing a ticket to another AI is {}", super::hooks::NOT_YET))) };
         r.runs.hand_off(slug, id, to, false).map(|_| ()).map_err(|e| (e.status, e.message))

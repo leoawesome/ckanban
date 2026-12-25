@@ -11,7 +11,7 @@ globalThis.fetch = (async () => new Response("{}", { status: 503 })) as typeof f
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { api } = await import("../../lib/api");
-const { FamilyTab } = await import("./FamilyTab");
+const { FamilyTab, GatherDialog } = await import("./FamilyTab");
 api.familyView = async () => [];
 
 test("Back to Tasks restores Done, the second page and row focus only on the original entry", async () => {
@@ -556,5 +556,32 @@ test("a status that doesn't answer for 10 seconds gives the list and the older p
   } finally {
     tab.end();
     globalThis.setTimeout = real;
+  }
+});
+
+test("Add tickets: Cancel asks before the picks go, and closes at once without any", async () => {
+  let closed = 0;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const at = "2026-12-26T00:00:00.000Z";
+  const tickets = [{ id: "root", title: "Kitchen", status: "ready", updatedAt: at, createdAt: at }, { id: "other", title: "Kitchen tap", status: "ready", updatedAt: at, createdAt: at }] as unknown as Ticket[];
+  const press = (s: string) => act(async () => { document.querySelector<HTMLElement>(s)!.click(); });
+  try {
+    await act(async () => root.render(<GatherDialog slug="b" top={tickets[0]} tickets={tickets} onError={() => {}} onClose={() => { closed++; }} />));
+    const cancel = ".gather .form-actions .btn:not(.primary)";
+    await press(cancel);
+    expect([closed, !!document.querySelector(".confirm")]).toEqual([1, false]);
+    await press(".gather-row input");
+    await press(cancel);
+    expect(document.querySelector(".confirm")?.textContent).toContain("Your changes here aren't saved yet.");
+    expect(closed).toBe(1);
+    await press(".confirm .btn");
+    expect(document.querySelector<HTMLInputElement>(".gather-row input")!.checked).toBe(true);
+    await press(cancel);
+    await press(".confirm .danger");
+    expect(closed).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

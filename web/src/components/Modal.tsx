@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, forwardRef, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { KeyHint } from "./KeyHint";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -17,10 +17,10 @@ export const PageTakesBack = createContext(false);
 const CloseCtx = createContext<() => void>(() => {});
 export const useModalClose = () => useContext(CloseCtx);
 /** A form's Cancel: closes like × does, so unsaved work is asked about the same way. */
-export function ModalCancel({ label = "Cancel", className = "btn ghost", disabled }: { label?: string; className?: string; disabled?: boolean }) {
+export const ModalCancel = forwardRef<HTMLButtonElement, { label?: string; className?: string; disabled?: boolean }>(function ModalCancel({ label = "Cancel", className = "btn ghost", disabled }, ref) {
   const close = useModalClose();
-  return <button type="button" className={className} onClick={close} disabled={disabled}>{label}</button>;
-}
+  return <button type="button" ref={ref} className={className} onClick={close} disabled={disabled}>{label}</button>;
+});
 
 /** Forms inside a Modal report unsaved edits here; the Modal then asks before closing (as with `guard`). */
 const DirtyCtx = createContext<((key: string, dirty: boolean) => void) | null>(null);

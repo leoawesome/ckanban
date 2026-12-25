@@ -133,7 +133,10 @@ test("computer: an unchanged, saved, cancelled or typed-back description leaves 
       expect(at).toBe(2);
     }
     if (how === "saved") await click(".desc-edit .primary");
-    if (how === "cancelled") await click(".desc-edit .form-actions .ghost");
+    if (how === "cancelled") {
+      await click(".desc-edit .form-actions .ghost");
+      await click(".confirm .danger");
+    }
     if (how === "typed back") await type("Original");
     expect([how, at, fake.state]).toEqual([how, 1, { ckDepth: 1, ckBoard: "red" }]);
     await back();
@@ -167,4 +170,18 @@ test("phone: Back asks over a changed description as before; Discard closes the 
   expect(at).toBe(1);
   await back();
   expect(location.hash).toBe(BOARD);
+});
+
+test("phone: Cancel asks over a changed description; Discard ends the edit and the sheet stays", async () => {
+  await edit(390);
+  await type("Changed");
+  await click(".desc-edit .form-actions .ghost");
+  expect(asks()).toBe(true);
+  await click(".confirm .btn");
+  expect(text()).toBe("Changed");
+  await click(".desc-edit .form-actions .ghost");
+  await click(".confirm .danger");
+  expect(find(".desc-edit")).toBeNull();
+  expect(find(".ticket-sheet")).toBeTruthy();
+  expect(closed).toBe(0);
 });

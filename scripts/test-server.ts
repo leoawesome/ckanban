@@ -1,4 +1,4 @@
-// Which Rust server the contract tests start, and how `bun run test` gets it without a release build.
+// Which Rust server the contract tests and the practice board start, and how they get it without a release build.
 //
 // A check used to run scripts/build-rust.sh (a full release build: opt-level 3, thin LTO) in every ticket copy, then
 // `cargo test` compiled it all again in debug: several GB of build files per copy, and four checks at once could stall
@@ -150,6 +150,8 @@ function place(cwd: string, src: string, copy = false): string {
     copyFileSync(src, tmp);
   }
   renameSync(tmp, dst);
+  // Renaming onto another link to the same file does nothing and leaves `tmp`.
+  rmSync(tmp, { force: true });
   return dst;
 }
 

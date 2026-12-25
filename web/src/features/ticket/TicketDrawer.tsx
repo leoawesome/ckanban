@@ -864,7 +864,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                   }} />
                 {description.error && <div className="form-error" role="alert">{description.error}</div>}
                 <div className="form-actions">
-                  <button className="btn ghost" disabled={description.busy} onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
+                  <button className="btn ghost" disabled={description.busy} onClick={() => dirtyDescription ? setDiscard("editor") : cancelEdit()} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
                   <button className="btn primary" disabled={description.busy || images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}><span aria-live="polite">{description.busy ? "Saving…" : images.uploading ? "Uploading…" : "Save"}</span><KeyHint keys="⌘↵" /></button>
                 </div>
               </div>

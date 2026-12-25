@@ -41,7 +41,8 @@ export function DreamBoards({ day, only, onChanged, onOpenTicket }: { day: Dream
         </div>
       </section>
     ))}
-    {only === null && day.quietBoards > 0 && <p className="drm-why">{day.boards.length ? `${day.quietBoards} other ${day.quietBoards === 1 ? "board" : "boards"}` : `${day.quietBoards} ${day.quietBoards === 1 ? "board" : "boards"}`} had nothing new.</p>}
+    {/* Not after a night that stopped (nobody knows what those boards had) or didn't start an AI (the line under the date says it). */}
+    {only === null && day.state !== "failed" && day.state !== "idle" && day.quietBoards > 0 && <p className={`drm-why${day.boards.length ? "" : " drm-mid"}`}>{day.boards.length ? `${day.quietBoards} other ${day.quietBoards === 1 ? "board" : "boards"}` : `${day.quietBoards} ${day.quietBoards === 1 ? "board" : "boards"}`} had nothing new.</p>}
   </>;
 }
 

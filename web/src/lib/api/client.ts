@@ -619,6 +619,8 @@ export const api = {
     req<Ticket>("PUT", `${t(slug, id)}/teammate-cards/${encodeURIComponent(uuid)}`, card),
   /** Skip: the form closes without an answer and stops waiting on the user; Claude's next turn is told it was skipped. */
   closeForm: (slug: string, id: string, uuid: string) => req<Ticket>("PUT", `${t(slug, id)}/closed-forms/${encodeURIComponent(uuid)}`, {}),
+  /** Answer after all: takes the user's own Skip back while nothing has moved on since (409 otherwise). */
+  reopenForm: (slug: string, id: string, uuid: string) => req<Ticket>("DELETE", `${t(slug, id)}/closed-forms/${encodeURIComponent(uuid)}`),
   /** The proposal card's "Update ticket" (write) and Undo. */
   /** write: Update ticket. auto: Start work's write, never over a hand edit; unwrite takes it back exactly (Not now).
    *  undo / restore: Undo, Restore original. */

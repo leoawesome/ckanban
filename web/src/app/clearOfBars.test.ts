@@ -93,3 +93,9 @@ test("the phone's alerts card hides while a window, a menu or the phone's search
   const hides = css.split("}").filter((r) => /display: none/.test(r)).map((r) => r.split("{")[0].trim());
   expect(hides).toContain("body:has(.overlay, .menu-sheet, .bset-foot, .board-search-done) .push-prompt");
 });
+
+test("New ticket's buttons stay at the bottom of a short, wide window, but not over the field with the keyboard open", () => {
+  const short = css.match(/@media \(min-width: 721px\) and \(min-height: 300px\) and \(max-height: 480px\) \{((?:[^{}]|\{[^{}]*\})*)\}/)?.[1] ?? "";
+  expect(rule(short, ".form-actions.new-ticket-actions").some(r => /position: sticky; bottom: 0/.test(r))).toBe(true);
+  expect(rule(short, ".modal.new-ticket-modal").some(r => /max-height: 100%; overflow-y: auto/.test(r))).toBe(true);
+});

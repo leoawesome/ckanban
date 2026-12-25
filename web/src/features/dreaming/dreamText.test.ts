@@ -34,6 +34,11 @@ test("a stopped night says nothing was changed only when that is so", () => {
   expect(dayNote(day({ state: "running" }), { at: "", step: "reviewing" })).toStartWith("Two reviewers are checking the changes.");
 });
 
+test("a day without results has no box: the line under the date says it already", () => {
+  expect(dayNote(day({ state: "idle", boards: [] }), null)).toBeNull();
+  expect(dayNote(day({ state: "nothing", boards: [] }), null)).toBeNull();
+});
+
 test("what a change is about", () => {
   expect(changeAbout({ kind: "rule", action: "added", target: null })).toBe("Memory, new rule");
   expect(changeAbout({ kind: "fact", action: "edited", target: null })).toBe("Memory, fact corrected");

@@ -549,3 +549,39 @@ test("a form put back to how it came doesn't fetch the earlier picks again", asy
   expect(picked()).toEqual(["API"]);
   localStorage.clear();
 });
+
+// Round 45 Y1: "Answer after all" on a form the user skipped.
+for (const width of [1280, 390]) {
+  test(`a skipped form keeps his picks and words, and Answer after all brings them back (${width}px)`, async () => {
+    const storageKey = `ckanban.qform.t.skip${width}`;
+    const { render } = await arrows({ storageKey }, questions, width);
+    await type("Green");
+    const onReopen = mock(() => {});
+    await render({ closed: true, skipped: true, onReopen });
+    expect(find(".qcard-title").textContent).toBe("Skipped");
+    // Also after a reload in between.
+    act(() => root.unmount());
+    await arrows({ storageKey, closed: true, skipped: true, onReopen }, questions, width);
+    const button = find(".qcard button");
+    expect(button.textContent).toBe("Answer after all");
+    await act(async () => { button.click(); button.click(); });
+    expect(onReopen).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    await arrows({ storageKey }, questions, width);
+    expect((find("textarea.qother") as unknown as HTMLTextAreaElement).value).toBe("Green");
+    // Answered: nothing of it stays behind.
+    act(() => root.unmount());
+    await arrows({ storageKey, answered: true }, questions, width);
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+}
+
+test("a form that closed another way has no button and forgets the picks, as before", async () => {
+  const storageKey = "ckanban.qform.t.task";
+  const { render } = await arrows({ storageKey }, questions);
+  await type("Green");
+  await render({ closed: true });
+  expect(find(".qcard").textContent).toBe("Skipped");
+  expect(find(".qcard").querySelector("button")).toBeNull();
+  expect(localStorage.getItem(storageKey)).toBeNull();
+});

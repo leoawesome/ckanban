@@ -4,7 +4,7 @@ import { usePresets } from "../huddle/HuddleRoster";
 import { followUpFor, followUpPlace, followUpState } from "../ticket/followUp";
 import { parentLink } from "../family/family";
 import { type FollowUp } from "../family/ProposalCard";
-import { askClosed, closedHere } from "../family/family";
+import { askClosed, canReopen, closedHere } from "../family/family";
 import { formKey } from "../../lib/drafts";
 import { type Pending } from "../../lib/pendingBubbles";
 import { type FormState, formStates, isAnswersMessage } from "../ticket/questionForms";
@@ -63,6 +63,11 @@ export function useChatForms({
   /** Why the AI took form uuid back (close_question); undefined for any other close. */
   const closedWhy = (uuid: string) => { const c = ticket.closedForms?.[uuid]; return c?.by === "ai" ? c.why : undefined; };
   const closeForm = (uuid: string) => api.closeForm(slug, ticket.id, uuid).catch((err: Error) => onError(err.message));
+  /** The user skipped form uuid (not closed another way): its picks stay saved. */
+  const skippedForm = (uuid: string) => ticket.closedForms?.[uuid]?.by === "user";
+  /** Brings the skipped form back; undefined once anything has moved on since, also a message still on its way. */
+  const reopenForm = (uuid: string) => !running && !replying && canReopen(ticket, uuid)
+    ? () => api.reopenForm(slug, ticket.id, uuid).catch((err: Error) => onError(err.message)) : undefined;
   const formState = (index: number): FormState => forms.get(index) ?? { state: "answered" };
   const replacedBy = (index: number) => { const f = formState(index); return f.state === "replaced" ? f : undefined; };
   /** Where an open form saves its progress: shared with the earlier forms it asks again. */
@@ -218,5 +223,5 @@ export function useChatForms({
     } : null);
   }, [pendingProposal?.uuid, offersStart, startKeeps]);
   useEffect(() => () => onPendingProposal?.(null), []);
-  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, earlierForm, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
+  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, earlierForm, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, reopenForm, replacedBy, restoreOf, skippedForm, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
 }

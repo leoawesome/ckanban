@@ -156,6 +156,27 @@ test("a line is added, edited and forgotten, each with Undo", async () => {
   } finally { p.close(); }
 });
 
+test("Cancel asks before a typed line goes, and closes at once when nothing was typed", async () => {
+  const p = await page((url) => (url === "memory" ? view() : learned()));
+  const cancel = async () => { [...p.dialog().querySelectorAll<HTMLButtonElement>(".tp-foot button")].at(-1)!.click(); await settle(); };
+  try {
+    await p.click("Add");
+    await cancel();
+    expect(p.dialog()).toBeNull();
+    await p.click("Add");
+    await p.type("#mem-text", "Half a thought");
+    await cancel();
+    const ask = () => document.querySelector(".confirm")!;
+    expect(ask().textContent).toContain("Discard changes?");
+    await p.click("Cancel", ask());
+    expect(document.querySelector<HTMLTextAreaElement>("#mem-text")!.value).toBe("Half a thought");
+    await cancel();
+    await p.click("Discard", ask());
+    expect(document.querySelector("#mem-text")).toBeNull();
+    expect(p.writes).toEqual([]);
+  } finally { p.close(); }
+});
+
 test("a line that is added, moved or brought back is shown on its side", async () => {
   // A small memory with an undo: every change keeps what was there before.
   let now: any = view({ rules: [rule("a", "Here one"), rule("b", "Here two"), rule("c", "Everywhere", { scope: "all" })] });

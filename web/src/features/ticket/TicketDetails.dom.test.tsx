@@ -383,7 +383,7 @@ test("closing a hidden description asks first, then discard closes the drawer on
   expect(writes).toEqual([]);
 });
 
-test("editor Escape guards the edit alone and explicit Cancel needs no prompt", async () => {
+test("editor Escape and Cancel guard the edit alone, and Cancel without a change needs no prompt", async () => {
   await mount(1280);
   await click(".details-desc .section-head .btn");
   type(".desc-edit textarea", "Keep this");
@@ -394,7 +394,17 @@ test("editor Escape guards the edit alone and explicit Cancel needs no prompt", 
   expect(!!find(".drawer-wrap.leaving")).toBe(false);
   await click(".details-desc .section-head .btn");
   type(".desc-edit textarea", "Cancel this");
-  await click(".desc-edit .ghost");
+  await click(".desc-edit .form-actions .ghost");
+  expect(find(".confirm h3").textContent).toBe("Discard draft?");
+  await click(".confirm .btn");
+  expect(find<HTMLTextAreaElement>(".desc-edit textarea").value).toBe("Cancel this");
+  await click(".desc-edit .form-actions .ghost");
+  await click(".confirm .danger");
+  expect(find(".desc-edit")).toBeNull();
+  await click(".details-desc .section-head .btn");
+  expect(find<HTMLTextAreaElement>(".desc-edit textarea").value).toBe("Original");
+  await click(".desc-edit .form-actions .ghost");
+  expect(find(".desc-edit")).toBeNull();
   await click('[aria-label="Close"]');
   expect(find(".confirm")).toBeNull();
   expect(find(".drawer-wrap.leaving")).toBeTruthy();

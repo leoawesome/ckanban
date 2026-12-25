@@ -217,6 +217,10 @@ pub trait BoardHooks: Send + Sync {
     fn closes_form(&self, _slug: &str, _id: &str, _uuid: &str) -> Result<Map<String, Value>, (u16, String)> {
         Err((409, format!("closing a question is {NOT_YET}")))
     }
+    /// Takes the user's own Skip of a questions form back (`reopenForm`): the ticket as written.
+    fn reopens_form(&self, _slug: &str, _id: &str, _uuid: &str) -> Result<Map<String, Value>, (u16, String)> {
+        Err((409, format!("bringing a question back is {NOT_YET}")))
+    }
     /// Adds a line to what the helper knows about the user (the satellite, R13).
     fn helper_rule(&self, _text: &str) -> BoxFuture<'_, Result<bool, (u16, String)>> {
         Box::pin(async { Err((503, "nothing watches the alerts right now".to_string())) })

@@ -33,11 +33,13 @@ export function useQueuedEdits({ composer, onError, pendingRef, queued, running,
       onError(e.message);
     }
   };
-  const discard = (msgId: string) => {
+  /** Whether the board took it out. */
+  const discard = (msgId: string): Promise<boolean> => {
     discarded.current.add(msgId);
-    api.discardQueued(slug, ticket.id, msgId).catch((e) => {
+    return api.discardQueued(slug, ticket.id, msgId).then(() => true, (e) => {
       discarded.current.delete(msgId);
       onError(e.message);
+      return false;
     });
   };
 

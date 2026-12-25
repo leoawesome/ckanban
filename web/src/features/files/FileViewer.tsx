@@ -1,5 +1,5 @@
 import { useLookOnly } from "../../lib/lookOnly";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, type FileRootName, type Ticket, type TicketFile } from "../../lib/api";
 import { formatSize } from "../../lib/attachText";
@@ -53,9 +53,20 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
   children: React.ReactNode;
 }) {
   const [viewing, setViewing] = useState<{ path: string; of?: string } | null>(null);
+  const now = useRef(viewing);
+  now.current = viewing;
+  /** The open file's own way out: it asks about a half-written comment. */
+  const leave = useRef<Leave | null>(null);
   const links = useMemo<FileLinks>(() => ({
     find: fileFinder(async (paths) => Object.keys((await api.findFiles(slug, ticketId, paths)).found)),
-    open: (path, of) => setViewing({ path, of: of === ticketId ? undefined : of }),
+    open: (path, from) => {
+      const of = from === ticketId ? undefined : from;
+      // The file that is open already stays, with what is written there.
+      if (now.current?.path === path && now.current.of === of) return;
+      const go = () => setViewing({ path, of });
+      if (leave.current) leave.current(go);
+      else go();
+    },
   }), [slug, ticketId]);
   const windowWidth = useWindowWidth();
   const width = ticketWidth === undefined ? null : filePlace(windowWidth, ticketWidth);
@@ -66,18 +77,22 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
     <FileLinkContext.Provider value={links}>
       {children}
       {viewing && createPortal(
-        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} chatId={ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} onClose={() => setViewing(null)} />,
+        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} chatId={ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} leaveRef={leave} onClose={() => setViewing(null)} />,
         panel.current ?? document.body,
       )}
     </FileLinkContext.Provider>
   );
 }
 
-function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose }: {
+type Leave = (go: () => void) => void;
+
+function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRef, onClose }: {
   slug: string; ticketId: string;
   /** The ticket whose chat this was opened from: comments on a page go there, also for a file of one of its tasks. */
   chatId: string;
   ticket?: Ticket; back?: string; path: string; onClose: () => void;
+  /** Gets this file's way out, for a link that opens another file in its place. */
+  leaveRef: MutableRefObject<Leave | null>;
   /** Its width beside the ticket; null: over the ticket. */
   width: number | null;
 }) {
@@ -103,7 +118,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
     return () => { live = false; };
   }, [slug, ticketId, path]);
 
-  const close = onClose;
+  const close = () => comments.leave(onClose);
   // Beside the ticket it is a companion, not a window on top: Esc closes it first, every other key stays the ticket's.
   useLayer(close, { skipInInputs: true, escapeOnly: beside });
   // Beside the ticket the keyboard goes along (arrows scroll the file); closing gives it back.
@@ -120,7 +135,8 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
   }, []);
   // On a phone the Back gesture closes the file, not the ticket.
   useBackEntry(phone, close);
-  useAlertShuts(close, phone);
+  // Without the question: the alert's page would open under it.
+  useAlertShuts(onClose, phone);
 
   const name = baseName(path);
   const kind = IMAGE.test(name) ? "image" : PDF.test(name) ? "pdf" : HTML.test(name) ? "html" : MARKDOWN.test(name) ? "md" : "text";
@@ -130,6 +146,11 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, onClose
   const commentFile = kind !== "html" || !file || look ? null : shared && ticket?.outputDir ? `${ticket.outputDir}/${shared}` : `${file.dir}/${file.path}`;
   const page = useMemo(() => (kind === "html" && text !== null ? forPopup(text) : undefined), [kind, text]);
   const comments = useFileComments({ slug, chatId, file: commentFile, html: page });
+
+  useLayoutEffect(() => {
+    leaveRef.current = comments.leave;
+    return () => { leaveRef.current = null; };
+  });
 
   // Esc pressed inside a page. The page in the frame is untrusted: only this frame, and only this one word, counts.
   const { frame } = comments;

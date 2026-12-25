@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, DownloadIcon, ExternalIcon, LinkIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
+import { LoadState } from "../../components/formParts";
 import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useNow } from "../../hooks/useNow";
 import { baseName, BINARY, dragFile, HTML, IMAGE, MARKDOWN } from "../../lib/share";
@@ -317,13 +318,18 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     api.outputText(slug, ticketId, request.path).then((text) => finish(text), (e) => finish(`Could not load: ${e.message}`, e.message));
     return () => { active = false; };
   }, [slug, ticketId, request, readAgain]);
-  useLoadAgain(result?.request === request ? result?.error ?? null : null, () => setReadAgain((n) => n + 1));
+  const failed = result && result.request === request ? result.error ?? null : null;
+  const readRetry = useLoadAgain(failed, () => setReadAgain((n) => n + 1));
+  /** The file's own words, for Open in new tab and Share: never the error shown in their place. */
+  const whole = failed === null ? text : null;
 
   // The path as the AI knows it: the message names the file by it.
   const commentPath = (name: string) => `${ticket.outputDir ?? "outputs"}/${name}`;
   const commentFile = kind === "html" && open && !look ? commentPath(open) : null;
   const fitted = useMemo(() => (kind === "html" && text !== null ? withFit(text) : undefined), [kind, text]);
-  const comments = useFileComments({ slug, chatId: ticketId, file: commentFile, html: result?.error ? undefined : fitted });
+  const comments = useFileComments({ slug, chatId: ticketId, file: commentFile, html: failed === null ? fitted : undefined });
+  // Nothing to pick from: the switch goes off, and comes back with the page.
+  useEffect(() => { if (failed !== null) comments.setOn(false); }, [failed]);
 
   const needle = filter.trim().toLowerCase();
   const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
@@ -346,13 +352,13 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const readerOn = narrow && reading && !!open && !!files && (!!current || missing);
   const order = useMemo(() => [...flatten(tree), ...autos.map((f) => f.name)], [tree, autos]);
   const at = open ? order.indexOf(open) : -1;
-  const closeReader = () => {
+  const closeReader = () => comments.leave(() => {
     setReading(false);
     if (narrow) onOpenFile?.(null);
-  };
+  });
   // Opened from a questions form's Preview: closing (Back, the back button, Esc) returns to the chat, on desktop too.
   const fromForm = !!from && !!onBackToChat;
-  const close = fromForm ? onBackToChat! : closeReader;
+  const close = fromForm ? () => comments.leave(onBackToChat!) : closeReader;
   useLayer(close, { active: readerOn || fromForm, skipInInputs: true });
   // On a phone the Back gesture closes the reader, not the ticket: the reader gets its own history entry. From a form,
   // browser Back on a desktop goes back to the chat too.
@@ -360,25 +366,34 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   // The form question's options that have a mockup, to flip through and pick from.
   const formFiles = useMemo(() => (fromForm && files ? previewOptions(from!, new Set(files.map((f) => f.name))) : []), [fromForm, from, files]);
   const formAt = formFiles.findIndex((o) => o.file === open);
-  const flip = (by: number) => {
+  const flip = (by: number) => comments.leave(() => {
     asked.current = null;
     const next = flipTo(formFiles, open ?? "", by);
     setOpen(next);
     onOpenFile?.(next);
-  };
+  });
   const pickShown = () => {
     if (formAt < 0 || !from) return;
-    pickFromPreview(browserStore(), from, formFiles[formAt].label);
-    onBackToChat?.();
+    comments.leave(() => {
+      pickFromPreview(browserStore(), from, formFiles[formAt].label);
+      onBackToChat?.();
+    });
   };
   useEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [open]);
-  const pick = (name: string) => { asked.current = null; setOpen(name); setReading(true); setOpened(true); onOpenFile?.(name); };
+  const pick = (name: string) => {
+    const go = () => { asked.current = null; setOpen(name); setReading(true); setOpened(true); onOpenFile?.(name); };
+    // The row of the file that is open already loses nothing.
+    if (name === open) go();
+    else comments.leave(go);
+  };
   const stepFile = (by: number) => {
     if (at < 0) return;
-    asked.current = null;
-    const next = order[(at + by + order.length) % order.length];
-    setOpen(next);
-    onOpenFile?.(next);
+    comments.leave(() => {
+      asked.current = null;
+      const next = order[(at + by + order.length) % order.length];
+      setOpen(next);
+      onOpenFile?.(next);
+    });
   };
 
   const links = ticket.links ?? [];
@@ -436,7 +451,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
             </RowName>
             <span className="output-age muted">{timeAgo(f.updatedAt)}</span>
           </button>
-          {!look && <ShareMenu slug={slug} ticket={ticket} name={f.name} variant="dots" text={f.name === open ? text : undefined} />}
+          {!look && <ShareMenu slug={slug} ticket={ticket} name={f.name} variant="dots" text={f.name === open ? whole : undefined} />}
         </div>
   );
   const featuredGroup = featured.length > 0 && !needle && (
@@ -466,11 +481,11 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
           <span className="output-bar-name" title={ticket.outputDir ? `${ticket.outputDir}/${open}` : open}>{baseName(open)}</span>
           {kind === "html" && !look && <CommentSwitch c={comments} />}
           {kind === "html" && (
-            <OpenInTab name={open} html={text} />
+            <OpenInTab name={open} html={whole} />
           )}
           {!missing && (look
             ? <a className="btn small output-download" href={api.outputDownloadUrl(slug, ticketId, open)} download={baseName(open)}><DownloadIcon size={14} /> Download</a>
-            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" plain={comments.on} text={kind === "text" || kind === "html" ? text : undefined} />)}
+            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" plain={comments.on} text={kind === "text" || kind === "html" ? whole : undefined} />)}
         </div>
       )}
       <div className="output-body" ref={bodyRef}>
@@ -481,7 +496,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
           <span className="muted small">{Who} may not have saved it, or saved it under another name.</span>
         </div>
       ) : kind === "html" ? (
-        text === null ? <div className="muted output-html-note">Loading…</div>
+        failed !== null ? <LoadState error={failed} onRetry={() => { setResult(null); readRetry(); }} />
+          : text === null ? <div className="muted output-html-note">Loading…</div>
           : <iframe className="output-html" sandbox="allow-scripts" ref={comments.frame} srcDoc={comments.doc ?? withFit(text)} title={`Preview of ${open}`} />
       ) : kind === "pdf" ? (
         <PdfView key={`${open}@${current?.updatedAt ?? ""}`} url={rawUrl} name={baseName(open ?? "")} downloadUrl={api.outputDownloadUrl(slug, ticketId, open!)} />

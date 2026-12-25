@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, type MemoryLine, type MemoryPatch, type MemoryView } from "../../lib/api";
 import { FormError } from "../../components/formParts";
-import { Modal } from "../../components/Modal";
+import { Modal, ModalCancel } from "../../components/Modal";
 import { SIDES, sourceText } from "./memoryText";
 
 const KINDS = [["rule", "Rule", "In the prompt in full"], ["fact", "Fact", "Only its title is in the prompt, opened when needed"]] as const;
@@ -78,7 +78,7 @@ export function LineSheet({ slug, line, scope: side, view, onClose, onSaved }: {
       <FormError>{err}</FormError>
       <div className="tp-foot">
         <button type="button" className="btn primary" onClick={() => void save()} disabled={busy || !now || !changed || long}>{busy ? "Saving…" : line ? "Save" : "Add"}</button>
-        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <ModalCancel disabled={busy} />
       </div>
     </Modal>
   );

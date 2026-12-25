@@ -3,18 +3,20 @@
  *
  *   bun run practice-board <scene>       (start it in the background; it runs until its process is stopped)
  *
+ * It gets its own server (scripts/test-server.ts): a ready one while rust/ is unchanged, else it builds what changed.
  * It prints one line `Practice board: http://127.0.0.1:<port>/`. Every start gets its own port, data folder and project
  * folder, all inside one new folder in /tmp, and takes no path, so it can't be pointed at a real project or at
  * ~/.claude-kanban. On a Mac the server also runs in a sandbox that refuses to write anywhere else or to reach
  * other machines. The AIs, Chrome, notifications and so on are the tests' stand-ins
  * (test/contract/daemon.ts). The folder goes when the board stops, also after a kill -9 (see `guard`).
  */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Daemon } from "../test/contract/daemon";
 import type { Step } from "../test/contract/runs";
 import { DREAM_BOARDS, sampleDays } from "./practice-dreaming";
 import { chatLine, encodeProjectDir, ticketText } from "./speedcheck/sample-files";
+import { chooseServer } from "./test-server";
 
 const SRC = resolve(import.meta.dir, "..");
 const SLUG = "bakery";
@@ -35,16 +37,20 @@ if (!scene) {
   process.exit(2);
 }
 
-// The newest server built in this copy: the quick build, a release build, or the one `bun run test` picked.
-const server = ["rust/target/debug", "rust/target/release", "node_modules/.cache/ckanban-rs"].map((d) => join(SRC, d, "ckanban-rs"))
-  .filter((f) => existsSync(f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-const missing = [
-  ...(server ? [] : ["There is no server build in this copy yet. Run: (cd rust && ~/.cargo/bin/cargo build)"]),
-  // Its test asks for the board only, where the page may not be built.
-  ...(existsSync(join(SRC, "web/dist/index.html")) || process.env.PRACTICE_BOARD_NO_PAGE === "1" ? [] : ["There is no web page in this copy yet. Run: bun run build:web"]),
-];
-if (missing.length) {
-  console.error(missing.join("\n"));
+// Looked at before the server, which may take a build. Its test asks for the board only, where the page may not be built.
+if (!existsSync(join(SRC, "web/dist/index.html")) && process.env.PRACTICE_BOARD_NO_PAGE !== "1") {
+  console.error("There is no web page in this copy yet. Run: bun run build:web");
+  process.exit(1);
+}
+
+// Read before a build, which can take minutes: `bun run` may be stopped during it (see below).
+const parent = process.ppid;
+// The server, picked like `bun run test` does: a ready one while rust/ is unchanged, else a build of what changed. A
+// test run has picked one already (CKANBAN_CONTRACT_DAEMON). Done before the temp folder and the sandbox exist.
+const picked = process.env.CKANBAN_CONTRACT_DAEMON ? null : chooseServer(SRC, false);
+if (picked) console.error(picked.line);
+if (picked && picked.exitCode !== 0) {
+  console.error("The practice board didn't start: its server couldn't be built. What went wrong is above; if nothing is, Rust's cargo is missing here.");
   process.exit(1);
 }
 
@@ -80,19 +86,18 @@ async function stop(code: number): Promise<void> {
 }
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => void stop(0));
 // `bun run` was stopped without passing it on.
-const parent = process.ppid;
 if (process.env.npm_lifecycle_event === "practice-board") setInterval(() => process.ppid !== parent && void stop(0), 1000);
 
 /** The server's command: on a Mac in a sandbox that can't write outside ROOT or reach other machines. */
-function command(bin: string): string[] {
+function command(server: string[]): string[] {
   const rules = `(version 1)(allow default)
 (deny file-write*)(allow file-write* (subpath (param "ROOT")) (subpath "/dev"))
 (deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))`;
   const box = ["/usr/bin/sandbox-exec", "-D", `ROOT=${ROOT}`, "-p", rules];
   // A sandbox can't start inside another one; that other one already limits what this may change.
-  if (existsSync(box[0]) && Bun.spawnSync([...box, "/usr/bin/true"]).exitCode === 0) return [...box, bin, "dev"];
+  if (existsSync(box[0]) && Bun.spawnSync([...box, "/usr/bin/true"]).exitCode === 0) return [...box, ...server];
   console.log("Note: no sandbox here, so don't add a real project folder to this board.");
-  return [bin, "dev"];
+  return server;
 }
 
 async function send(d: Daemon, method: string, path: string, body: unknown, headers?: Record<string, string>): Promise<any> {
@@ -107,11 +112,11 @@ class Board {
   private chats = 0;
   constructor(readonly home: string, readonly claudeDir: string, readonly project: string) {}
 
-  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; fields?: Record<string, unknown> } = {}): void {
+  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; form?: object[]; fields?: Record<string, unknown> } = {}): void {
     const at = new Date(Date.now() - (o.hoursAgo ?? 30) * 3_600_000).toISOString();
     const fields: Record<string, unknown> = { mode: "auto", ...(status === "done" ? { doneAt: at, outcome: "done", runCount: 1, lastRunAt: at } : {}), ...o.fields };
     if (typeof fields.lastActivity === "string") fields.lastActivity = JSON.stringify(fields.lastActivity);
-    if (o.chat) Object.assign(fields, { sessionId: this.chat(o.chat, at), sessionStarted: true, worktree: JSON.stringify(this.project), runCount: 1, lastRunAt: at });
+    if (o.chat) Object.assign(fields, { sessionId: this.chat(o.chat, at, o.form), sessionStarted: true, ...(o.form ? { runEndedAt: at } : {}), worktree: JSON.stringify(this.project), runCount: 1, lastRunAt: at });
     if (o.work) {
       // The stand-in's script for this ticket's run, tied to it by name (FAKE_SCRIPT_DIR in test/fixtures/fake-claude.ts).
       writeFileSync(join(ROOT, "scripts", `${key}.json`), JSON.stringify([{ waitFile: STOP, ...o.work }]));
@@ -122,13 +127,17 @@ class Board {
     writeFileSync(join(dir, "ticket.md"), ticketText(id(key), title, status, this.order++, at, fields) + (o.body ?? ""));
   }
 
-  private chat([asked, answered]: [string, string], at: string): string {
+  /** form: the reply also asks these questions with a form. */
+  private chat([asked, answered]: [string, string], at: string, form?: object[]): string {
     const sid = `00000000-0000-4000-8000-${String(++this.chats).padStart(12, "0")}`;
     const dir = join(this.claudeDir, "projects", encodeProjectDir(this.project));
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${sid}.jsonl`), [
       chatLine(sid, `${sid}-1`, at, "user", asked, this.project),
-      chatLine(sid, `${sid}-2`, at, "assistant", [{ type: "text", text: answered }]),
+      chatLine(sid, `${sid}-2`, at, "assistant", [
+        { type: "text", text: answered },
+        ...(form ? [{ type: "tool_use", id: `tu_${sid}`, name: "mcp__ckanban__ask_questions", input: { questions: form } }] : []),
+      ]),
     ].join("\n") + "\n");
     return sid;
   }
@@ -173,6 +182,15 @@ function mixed(b: Board): void {
   b.ticket("logo", "Which logo goes on the new bags?", "review", {
     hoursAgo: 2, chat: ["Put our logo on the new bag design.", "I found two logos: the round one from the website and the older one with the wheat.\n\n**Which one should go on the bags?**\n\nThe round one is easier to print small."],
     fields: { outcome: "needs_input", lastActivity: "Which logo should go on the bags: the round one or the one with the wheat?" },
+  });
+  b.ticket("wind", "Cakes for the shop window in January", "review", {
+    hoursAgo: 1, chat: ["Plan the shop window for January.", "I can plan the window once I know three things."],
+    form: [
+      { question: "Which cake stands in the middle?", options: [{ label: "Lemon tart", description: "Sold best last January", recommended: true }, { label: "Carrot cake" }, { label: "Chocolate cake" }] },
+      { question: "Which signs should we print?", multiSelect: true, options: [{ label: "Prices" }, { label: "Allergy icons" }, { label: "Opening hours" }] },
+      { question: "When does the window change?", options: [{ label: "2 January", recommended: true }, { label: "6 January" }] },
+    ],
+    fields: { outcome: "needs_input", lastActivity: "Three questions about the shop window." },
   });
   b.ticket("cart", "Cart keeps its cakes after a reload", "review", {
     hoursAgo: 5, chat: ["The cart is empty after a reload. Fix it.", "The cart now stays as it was after a reload, for 7 days.\n\nI changed `src/cart/store.ts` and added a test that reloads the page."],
@@ -266,6 +284,7 @@ async function huddle(d: Daemon): Promise<void> {
 try {
   // Loaded now, with TMPDIR set, and only once it is known what to start.
   const { startAgentDaemon } = await import("../test/contract/huddle-bots");
+  const server = picked ? [picked.bin, "dev"] : (await import("../test/contract/daemon")).DAEMON_CMD;
   mkdirSync(join(ROOT, "scripts"));
   starting = startAgentDaemon({
     cmd: command(server),
@@ -287,7 +306,7 @@ try {
   if (stopping) await new Promise(() => {});
   writeFileSync(join(ROOT, "server.pid"), String(board.pid));
   await scene.after?.(board);
-  if (!stopping) console.log(`Practice board: ${board.url}/\nScene: ${name}. Server: ${server.slice(SRC.length + 1)}. Stop it with: kill ${process.pid}`);
+  if (!stopping) console.log(`Practice board: ${board.url}/\nScene: ${name}. Stop it with: kill ${process.pid}`);
   await board.exited();
   if (!stopping) {
     console.error(`The practice board's server ended by itself:\n${board.log().split("\n").slice(-20).join("\n")}`);

@@ -309,3 +309,81 @@ test("while commenting is on, the switch is the one filled button in the bar; Sh
   await click(".mc-switch");
   expect(filled()).toEqual(["Share"]);
 });
+
+const page = (name: string) => ({ name, size: 6, updatedAt: "2026-01-01T00:00:00Z" });
+/** Picks a part of the page and types a comment on it. */
+async function write(text: string) {
+  const { CK } = await import("./mockParts");
+  await act(async () => {
+    const e = new Event("message");
+    Object.assign(e, { data: { ck: CK, type: "pick", rect: { x: 0, y: 0, w: 9, h: 9 }, part: { kind: "button", words: "Pay", near: "", selector: "#pay", key: "button|Pay|" } } });
+    Object.defineProperty(e, "source", { value: document.querySelector("iframe")!.contentWindow });
+    window.dispatchEvent(e);
+  });
+  await act(async () => {
+    const el = document.querySelector<HTMLTextAreaElement>(".mc-note")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const asks = () => document.querySelector("[role=alertdialog] h3")?.textContent ?? null;
+const answer = (label: string) => act(async () => { [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((b) => b.textContent!.startsWith(label))!.click(); });
+const name = () => document.querySelector(".output-bar-name")?.textContent ?? null;
+const note = () => document.querySelector<HTMLTextAreaElement>(".mc-note")?.value ?? null;
+
+test("a half-written comment: another file, Files and Next ask first; the open file's own row doesn't", async () => {
+  await render();
+  await settle(lists[0], [page("a.html"), page("b.html")]);
+  await settle(reads[0], "<p>A</p>");
+  const tab = resize; // the editor watches its own size too
+  await write("Green");
+  await pick("a.html");
+  expect([asks(), note()]).toEqual([null, "Green"]);
+  await pick("b.html");
+  expect([asks(), name(), note()]).toEqual(["Discard draft?", "a.html", "Green"]);
+  await answer("Cancel");
+  expect([asks(), name(), note()]).toEqual([null, "a.html", "Green"]);
+  await pick("b.html");
+  await answer("Discard");
+  expect([asks(), name(), note()]).toEqual([null, "b.html", null]);
+  await settle(reads.at(-1)!, "<p>B</p>");
+  // Where the file fills the tab.
+  await act(async () => tab(390));
+  await write("Red");
+  for (const button of [".output-back", ".output-pager .link-btn:last-child"]) {
+    await click(button);
+    expect([asks(), name(), note()]).toEqual(["Discard draft?", "b.html", "Red"]);
+    await answer("Cancel");
+  }
+  await click(".output-back");
+  await answer("Discard");
+  expect([asks(), document.querySelector(".output-view")]).toEqual([null, null]);
+  // Opened again: no left-over editor.
+  await pick("b.html");
+  await settle(reads.at(-1)!, "<p>B</p>");
+  expect(note()).toBeNull();
+});
+
+test("a mockup that can't load says so with Retry; its error isn't handed on as the page", async () => {
+  await render();
+  await settle(lists[0], [page("a.html")]);
+  await settle(reads[0], "<p>A</p>");
+  await click(".mc-switch");
+  refresh();
+  await settle(lists[1], [{ ...page("a.html"), updatedAt: "2026-01-02T00:00:00Z" }]);
+  await settle(reads[1], new Error("offline"));
+  const alert = () => document.querySelector(".output-body [role=alert]")?.textContent ?? null;
+  const off = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.disabled;
+  expect(alert()).toContain("Couldn't load this: offline");
+  expect(document.querySelector("iframe")).toBeNull();
+  expect([name(), off(".mc-switch"), off(".output-bar .link-btn"), document.querySelector(".mc-switch")!.textContent]).toEqual(["a.html", true, true, "Comment"]);
+  await click(".share-btn");
+  // Copy source reads the file again, since nothing of it is here.
+  await act(async () => { [...document.querySelectorAll<HTMLButtonElement>(".share-menu [role=menuitem]")].find((b) => b.textContent!.startsWith("Copy source"))!.click(); });
+  expect(reads).toHaveLength(3);
+  await click(".output-body .load-banner button");
+  expect(alert()).toBeNull();
+  await settle(reads[3], "<p>A2</p>");
+  expect(document.querySelector("iframe")!.getAttribute("srcdoc")).toContain("A2");
+  expect([off(".mc-switch"), off(".output-bar .link-btn")]).toEqual([false, false]);
+});

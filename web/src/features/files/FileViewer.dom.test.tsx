@@ -247,3 +247,81 @@ test("a tapped alert closes a file on the phone; beside the ticket on a computer
     window.innerWidth = width;
   }
 });
+
+test("a half-written comment: the cross, Escape in the page and another link ask first; an alert doesn't", async () => {
+  const { openAlert } = await import("../helper/push");
+  const { CK } = await import("./mockParts");
+  const { FRAME_CLOSE } = await import("./Outputs");
+  const width = window.innerWidth;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let view!: (path: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  const say = (data: unknown) => act(async () => {
+    const e = new Event("message");
+    Object.assign(e, { data });
+    Object.defineProperty(e, "source", { value: document.querySelector("iframe")!.contentWindow });
+    window.dispatchEvent(e);
+  });
+  const type = (text: string) => act(async () => {
+    const el = document.querySelector<HTMLTextAreaElement>(".mc-note")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const part = { kind: "button", words: "Pay", near: "", selector: "#pay", key: "button|Pay|" };
+  const write = async (text: string) => {
+    await say({ ck: CK, type: "pick", rect: { x: 0, y: 0, w: 9, h: 9 }, part });
+    if (text) await type(text);
+  };
+  const press = (label: string) => act(async () => { [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((b) => b.textContent!.startsWith(label))!.click(); });
+  const cross = () => act(async () => document.querySelector<HTMLButtonElement>(".file-viewer .output-back")!.click());
+  const asks = () => document.querySelector("[role=alertdialog] h3")?.textContent ?? null;
+  const shown = () => document.querySelector(".file-viewer")?.getAttribute("aria-label") ?? null;
+  const note = () => document.querySelector<HTMLTextAreaElement>(".mc-note");
+  try {
+    window.innerWidth = 1280;
+    await act(async () => root.render(createElement(FileLinksProvider, { slug: "demo", ticketId: "sample", panel: { current: null }, children: createElement(Trigger) })));
+    await act(async () => view("src/a.html"));
+    await write("Green");
+    // Each way out asks, and Cancel goes back to the words with the keyboard in them.
+    for (const way of [cross, () => say(FRAME_CLOSE), () => act(async () => view("/out/sample/outputs/page.html"))]) {
+      await way();
+      expect([asks(), shown(), note()?.value]).toEqual(["Discard draft?", "a.html", "Green"]);
+      await press("Cancel");
+      expect([asks(), shown(), note()?.value]).toEqual([null, "a.html", "Green"]);
+      expect(document.activeElement).toBe(note());
+    }
+    // A link to the file that is open loses nothing.
+    await act(async () => view("src/a.html"));
+    expect([asks(), note()?.value]).toEqual([null, "Green"]);
+    // Discard goes on to what was asked for.
+    await act(async () => view("/out/sample/outputs/page.html"));
+    await press("Discard");
+    expect([asks(), shown(), note()]).toEqual([null, "page.html", null]);
+    // Nothing typed: at once.
+    await write("");
+    await cross();
+    expect([asks(), shown()]).toEqual([null, null]);
+    // Also where the reader was closed with words in it: the next file opens without a question.
+    await act(async () => view("src/a.html"));
+    await write("Green");
+    await cross();
+    await press("Discard");
+    expect([asks(), shown()]).toEqual([null, null]);
+    await act(async () => view("/out/sample/outputs/page.html"));
+    expect([asks(), shown()]).toEqual([null, "page.html"]);
+    await cross();
+    // An alert on the phone goes to its page as before.
+    window.innerWidth = 390;
+    await act(async () => view("src/a.html"));
+    await write("Green");
+    await act(async () => openAlert("#/demo/t_other"));
+    await act(async () => { await Bun.sleep(30); });
+    expect([asks(), shown()]).toEqual([null, null]);
+  } finally {
+    window.innerWidth = width;
+    act(() => root.unmount());
+  }
+});

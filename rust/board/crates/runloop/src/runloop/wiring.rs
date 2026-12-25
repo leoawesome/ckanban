@@ -333,6 +333,35 @@ impl RunHooks {
         }
         Ok(self.runs.tickets.get(slug, id).map(|n| n.json.clone()).unwrap_or_else(|| t.json.clone()))
     }
+
+    /// `reopenForm` ("Answer after all"): the user takes their own Skip of the newest form back, so it waits for their
+    /// answers again and the next message says nothing of a Skip. Only that one mark goes, and only while nothing has
+    /// moved on since: no run, no message waiting, no Start work. A main ticket's plan that went on goes on.
+    pub fn reopens_form(&self, slug: &str, id: &str, uuid: &str) -> Result<Map<String, Value>, (u16, String)> {
+        let late = || (409, "Something has happened since you skipped this question, so it can't come back; write your answer in the message box instead".to_string());
+        // Runs start under this lock: none begins between the check and the write.
+        let _decision = self.runs.decide.lock();
+        let t = self.runs.tickets.get(slug, id).ok_or((404, format!("ticket {id} not found")))?;
+        if self.runs.is_running(slug, id) {
+            return Err(late());
+        }
+        let newest = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.runs.sessions.summary(s)).and_then(|s| s.get("openFormId").and_then(Value::as_str).map(str::to_string));
+        if newest.as_deref() != Some(uuid) {
+            return Err(late());
+        }
+        let t = self.runs.tickets.update_with(slug, id, |meta| {
+            let s = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+            let mut c = meta.get("closedForms").and_then(Value::as_object).cloned().unwrap_or_default();
+            let mark = c.shift_remove(uuid).ok_or_else(late)?;
+            let same = s(mark.get("by")) == "user" && s(mark.get("run")) == s(meta.get("runEndedAt")) && s(mark.get("sessionId")) == s(meta.get("sessionId"));
+            let moved = matches!(s(meta.get("status")).as_str(), "ready" | "in_progress") || meta.get("queued").and_then(Value::as_array).is_some_and(|q| !q.is_empty());
+            if !same || moved {
+                return Err(late());
+            }
+            Ok(obj(json!({ "closedForms": if c.is_empty() { Value::Null } else { Value::Object(c) } })))
+        })?;
+        Ok(t.json.clone())
+    }
 }
 
 /// What the board's own parts ask of the run loop (the notifier's comments).

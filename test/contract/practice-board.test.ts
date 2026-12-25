@@ -1,10 +1,12 @@
 // `bun run practice-board` (scripts/practice-board.ts): each scene starts with its tickets, inside its own folder only,
-// two at once, and nothing is left after a normal stop or a kill -9.
+// two at once, and nothing is left after a normal stop or a kill -9. It gets its server like `bun run test`: a ready one
+// while rust/ is unchanged, else a build of what changed.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, realpathSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { until } from "./daemon";
+import { rustc } from "../../scripts/test-server";
+import { DAEMON_CMD, until } from "./daemon";
 
 const REPO = resolve(import.meta.dir, "..", "..");
 const started: { kill(signal?: number | NodeJS.Signals): void }[] = [];
@@ -12,18 +14,19 @@ afterEach(() => {
   for (const p of started.splice(0)) p.kill();
 });
 
-function run(args: string[]) {
+type Env = Record<string, string | undefined>;
+function run(args: string[], cwd = REPO, env: Env = {}) {
   const p = Bun.spawn([process.execPath, "scripts/practice-board.ts", ...args], {
-    cwd: REPO, stdout: "pipe", stderr: "pipe",
+    cwd, stdout: "pipe", stderr: "pipe",
     // The caller's own board settings must not matter.
-    env: { ...process.env, PRACTICE_BOARD_NO_PAGE: "1", CKANBAN_HOME: join(homedir(), ".claude-kanban"), CKANBAN_PORT: "7777" },
+    env: { ...process.env, PRACTICE_BOARD_NO_PAGE: "1", CKANBAN_HOME: join(homedir(), ".claude-kanban"), CKANBAN_PORT: "7777", ...env },
   });
   started.push(p);
   return p;
 }
 
-async function start(scene: string) {
-  const p = run([scene]);
+async function start(scene: string, cwd = REPO, env: Env = {}) {
+  const p = run([scene], cwd, env);
   let out = "";
   for await (const chunk of p.stdout.pipeThrough(new TextDecoderStream() as any) as any as AsyncIterable<string>) {
     out += chunk;
@@ -35,7 +38,7 @@ async function start(scene: string) {
   const [board] = await get("api/profiles");
   const root = /^(.*\/ckanban-practice-[^/]+)\//.exec(board.path)?.[1];
   if (!root) throw new Error(`the project folder is ${board.path}`);
-  return { p, url, get, root, board };
+  return { p, url, get, root, board, out };
 }
 
 const gone = (b: { root: string; url: string }) => until(async () => !existsSync(b.root) && !(await fetch(b.url).then(() => true, () => false)), 30_000, `${b.root} and its server to go`);
@@ -86,3 +89,79 @@ test("a kill -9 leaves nothing either", async () => {
   b.p.kill("SIGKILL");
   await gone(b);
 }, 90_000);
+
+/**
+ * A copy of the project with a small rust/ of its own, committed, and no server built yet. Its cargo (CARGO) notes each
+ * call and "builds" the server these tests run with; `broken` makes it fail.
+ */
+function copy() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ck-practice-copy-")));
+  for (const d of ["scripts", "test/contract", "test/fixtures"]) cpSync(join(REPO, d), join(dir, d), { recursive: true, filter: (f) => !f.includes("/golden") });
+  mkdirSync(join(dir, "rust", "src"), { recursive: true });
+  writeFileSync(join(dir, "rust", "Cargo.toml"), `[package]\nname = "ckanban-rs"\n`);
+  writeFileSync(join(dir, "rust", "src", "main.rs"), "// v1\n");
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\nrust/target/\n/cargo*\n/cache/\n/seeds/\n");
+  const cargo = join(dir, "cargo");
+  writeFileSync(cargo, `#!/bin/sh\necho build >> '${dir}/cargo-calls'\n[ -e '${dir}/cargo-broken' ] && { echo 'error: no good' >&2; exit 101; }\nmkdir -p target/debug\ncp -c '${DAEMON_CMD[0]}' target/debug/ckanban-rs 2>/dev/null || cp '${DAEMON_CMD[0]}' target/debug/ckanban-rs\n`);
+  chmodSync(cargo, 0o755);
+  for (const args of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", "commit", "-qm", "init"]]) {
+    const r = Bun.spawnSync(["git", ...args], { cwd: dir, stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  }
+  const env: Env = { CARGO: cargo, CKANBAN_TEST_BIN_CACHE: join(dir, "cache"), CKANBAN_TEST_BUILD_SEED: join(dir, "seeds"), CKANBAN_CONTRACT_DAEMON: undefined, CKANBAN_CONTRACT_CLI: undefined };
+  const builds = () => (existsSync(join(dir, "cargo-calls")) ? readFileSync(join(dir, "cargo-calls"), "utf8").trim().split("\n").length : 0);
+  return { dir, env, builds, broken: join(dir, "cargo-broken") };
+}
+async function stop(b: Awaited<ReturnType<typeof start>>) {
+  b.p.kill("SIGTERM");
+  expect(await b.p.exited).toBe(0);
+  await gone(b);
+}
+
+test.skipIf(!rustc(REPO))("gets its own server: builds only what isn't ready, also for two started at once", async () => {
+  const c = copy();
+  try {
+    await stop(await start("feature", c.dir, c.env));
+    expect(c.builds()).toBe(1);
+
+    // rust/ unchanged and no build folder: the ready server, without a build.
+    rmSync(join(c.dir, "rust", "target"), { recursive: true });
+    const two = await Promise.all([start("feature", c.dir, c.env), start("mixed", c.dir, c.env)]);
+    expect(two[0].root).not.toBe(two[1].root);
+    await Promise.all(two.map(stop));
+    expect(c.builds()).toBe(1);
+    expect(existsSync(join(c.dir, "rust", "target"))).toBe(false);
+    // Nothing piles up in the copy, however often a board starts.
+    expect(readdirSync(join(c.dir, "node_modules", ".cache", "ckanban-rs"))).toEqual(["ckanban-rs"]);
+
+    // An edit in rust/ is built, never the ready server from before it.
+    writeFileSync(join(c.dir, "rust", "src", "main.rs"), "// v2\n");
+    await stop(await start("feature", c.dir, c.env));
+    expect(c.builds()).toBe(2);
+
+    // A test run's server is used as it is.
+    await stop(await start("feature", c.dir, { ...c.env, CKANBAN_CONTRACT_DAEMON: JSON.stringify(DAEMON_CMD) }));
+    expect(c.builds()).toBe(2);
+  } finally {
+    rmSync(c.dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("no page: says so before it builds; a failed build or no cargo: a plain message", async () => {
+  const c = copy();
+  const fails = async (env: Env) => {
+    const p = run(["mixed"], c.dir, { ...c.env, ...env });
+    const [code, err] = [await p.exited, await new Response(p.stderr).text()];
+    expect(code).toBe(1);
+    return err;
+  };
+  try {
+    expect(await fails({ PRACTICE_BOARD_NO_PAGE: undefined })).toContain("bun run build:web");
+    expect(c.builds()).toBe(0);
+    writeFileSync(c.broken, "");
+    expect(await fails({})).toContain("The practice board didn't start: its server couldn't be built");
+    expect(await fails({ CARGO: join(c.dir, "no-cargo") })).toContain("The practice board didn't start: its server couldn't be built");
+  } finally {
+    rmSync(c.dir, { recursive: true, force: true });
+  }
+}, 60_000);

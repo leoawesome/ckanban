@@ -69,6 +69,15 @@ impl Tracker {
         s.0.clone()
     }
 
+    /// `observe`, or taken as known at once (`seed`): then there is nothing to tell.
+    fn observe_or_seed(&mut self, known: bool, key: &str, kind: Option<String>, now: f64) -> Option<String> {
+        if known {
+            self.seed(key, kind, now);
+            return None;
+        }
+        self.observe(key, kind, now)
+    }
+
     /// The settled state: None when never seen, Some(None) when settled on "not waiting".
     pub fn settled_of(&self, key: &str) -> Option<Option<String>> {
         self.states.get(key).map(|s| s.0.clone())
@@ -103,6 +112,30 @@ struct WatchState {
     from_alert: HashSet<String>,
     /// The ones that went out since the last tick, for a "Sent" alert.
     went_out: Vec<super::send_alerts::WentOut>,
+    /// The question forms the user skipped, by "board/ticket" (`note_skips`).
+    skipped: HashMap<String, HashSet<String>>,
+    /// Whose skipped form the user brought back since the last look: "board/ticket", or "board/main~step".
+    came_back: HashSet<String>,
+}
+
+impl WatchState {
+    /// Keeps which forms of the ticket the user skipped. True when one of those marks is gone: only the user's "Answer
+    /// after all" takes one off, so the question that waits again is no news to them.
+    fn note_skips(&mut self, key: &str, t: &serde_json::Map<String, Value>) -> bool {
+        let now: HashSet<String> = t
+            .get("closedForms")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, c)| c.get("by").and_then(Value::as_str) == Some("user"))
+            .map(|(form, _)| form.clone())
+            .collect();
+        let back = self.skipped.remove(key).is_some_and(|had| had.iter().any(|f| !now.contains(f)));
+        if !now.is_empty() {
+            self.skipped.insert(key.to_string(), now);
+        }
+        back
+    }
 }
 
 pub struct Watcher {
@@ -160,14 +193,23 @@ impl Watcher {
                     let id = t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                     let mut st = self.st.lock();
                     add_dirty(&mut st.dirty, format!("{profile}/{id}"));
+                    let mut back = false;
                     if let Some(t) = t.as_object() {
+                        back = st.note_skips(&format!("{profile}/{id}"), t);
+                        if back {
+                            st.came_back.insert(format!("{profile}/{id}"));
+                        }
                         let WatchState { from_alert, went_out, .. } = &mut *st;
                         super::send_alerts::follow(&profile, &id, t, from_alert, went_out);
                     }
                     if js::truthy(t.get("tool")) {
                         drop(st);
                         if let Some(main) = main_ticket_of(&self.core.board.list(&profile), &id) {
-                            add_dirty(&mut self.st.lock().dirty, format!("{profile}/{}", main.id));
+                            let mut st = self.st.lock();
+                            add_dirty(&mut st.dirty, format!("{profile}/{}", main.id));
+                            if back {
+                                st.came_back.insert(format!("{profile}/{}~{id}", main.id));
+                            }
                         }
                     }
                 }
@@ -191,6 +233,7 @@ impl Watcher {
                     {
                         let mut st = self.st.lock();
                         st.tracker.forget(&key);
+                        st.skipped.remove(&key);
                         for sid in st.step_keys.remove(&key).unwrap_or_default() {
                             st.tracker.forget(&format!("{key}~{sid}"));
                         }
@@ -342,6 +385,7 @@ impl Watcher {
                     let WatchState { from_alert, went_out, .. } = &mut *st;
                     super::send_alerts::follow(&slug, &id, &t.json, from_alert, went_out);
                     let key = format!("{slug}/{id}");
+                    st.note_skips(&key, &t.json);
                     if tracking_quiet(t) {
                         st.tracked.insert(key.clone());
                     }
@@ -391,13 +435,28 @@ impl Watcher {
             let w = self.wait_of(slug, id);
             let asks = self.step_asks(slug, id);
             let t = self.core.board.ticket(slug, id);
+            // The user's own press brought these questions back: known already, shown in Need me without an alert.
+            let back: HashSet<String> = {
+                let mut st = self.st.lock();
+                let steps = format!("{key}~");
+                let (back, rest) = std::mem::take(&mut st.came_back).into_iter().partition(|k| *k == key || k.starts_with(&steps));
+                st.came_back = rest;
+                back
+            };
+            let known = w.as_ref().is_some_and(|w| {
+                w.kind == "questions" && (back.contains(&key) || asks.iter().any(|a| a.wait.identity == w.identity && back.contains(&format!("{key}~{}", a.step_id))))
+            });
+            // Its record opens again as told: without one, `still_asked` loses the question at the ticket's next short run.
+            if known && let Some(w) = &w {
+                self.core.lock().waits.add(w, false, Some("seed"));
+            }
             if self.tracking_turned_off(&key, t.as_deref(), w.as_ref(), &asks, now) {
                 continue;
             }
             let (before, identity, after) = {
                 let mut st = self.st.lock();
                 let before = st.tracker.settled_of(&key);
-                let identity = st.tracker.observe(&key, w.as_ref().map(|w| w.identity.clone()), now);
+                let identity = st.tracker.observe_or_seed(known, &key, w.as_ref().map(|w| w.identity.clone()), now);
                 (before, identity, st.tracker.settled_of(&key))
             };
             let step_ids: Vec<String> = asks.iter().map(|a| a.wait.identity.clone()).collect();
@@ -409,7 +468,7 @@ impl Watcher {
             {
                 fire.push(w.clone());
             }
-            fire.extend(self.observe_steps(&key, slug, id, &asks, after.flatten(), now));
+            fire.extend(self.observe_steps(&key, slug, id, &asks, &back, after.flatten(), now));
         }
         let settings = self.core.settings();
         fire.into_iter().filter(|w| kind_on(&settings, &w.kind) && self.core.board.ticket(&w.board, &w.ticket_id).is_some() && self.core.board.has_profile(&w.board)).collect()
@@ -439,7 +498,7 @@ impl Watcher {
         true
     }
 
-    fn observe_steps(&self, key: &str, slug: &str, id: &str, asks: &[StepAsk], current: Option<String>, now: f64) -> Vec<NewWait> {
+    fn observe_steps(&self, key: &str, slug: &str, id: &str, asks: &[StepAsk], back: &HashSet<String>, current: Option<String>, now: f64) -> Vec<NewWait> {
         let mut fire = Vec::new();
         let mut known = self.st.lock().step_keys.get(key).cloned().unwrap_or_default();
         for a in asks {
@@ -453,7 +512,7 @@ impl Watcher {
             let (before, identity, after, unsettled) = {
                 let mut st = self.st.lock();
                 let before = st.tracker.settled_of(&sk);
-                let identity = st.tracker.observe(&sk, a.map(|a| a.wait.identity.clone()), now);
+                let identity = st.tracker.observe_or_seed(a.is_some() && back.contains(&sk), &sk, a.map(|a| a.wait.identity.clone()), now);
                 let after = st.tracker.settled_of(&sk);
                 (before, identity, after, st.tracker.unsettled().contains(&sk))
             };

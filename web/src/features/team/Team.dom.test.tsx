@@ -245,7 +245,9 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
         await refresh();
         expect(button("Save").disabled).toBe(true);
       }
-      button("Cancel").click();
+      document.querySelector<HTMLButtonElement>(".tp-edit .tp-foot .ghost")!.click();
+      await settle();
+      document.querySelector<HTMLButtonElement>(".confirm .danger")!.click();
       await settle();
       if (scenario === "removed") {
         expect(document.activeElement?.textContent?.includes("zeta-7")).toBe(true);

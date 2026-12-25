@@ -55,13 +55,17 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
  * Keys: 1-9 pick an option, ↑/↓ move between the answers without picking, Enter goes next, Backspace/← goes back when
  * not typing.
  */
-export function QuestionsForm({ questions, answered, answer, replaced, closed, why, replied, disabled: off, onSubmit, onClose, storageKey, earlier, onPreview, loadMockup }: {
+export function QuestionsForm({ questions, answered, answer, replaced, closed, skipped, onReopen, why, replied, disabled: off, onSubmit, onClose, storageKey, earlier, onPreview, loadMockup }: {
   questions: Question[];
   answered: boolean;
   /** The message that answered it (its "My answers:" list pairs each question with its answer), when known. */
   answer?: string;
   /** Closed without answering (Skip, or answered in its task's chat). */
   closed?: boolean;
+  /** The user closed it (Skip): what they picked and typed stays saved, for when it comes back. */
+  skipped?: boolean;
+  /** Answer after all: brings the skipped form back; omit once anything has moved on since. */
+  onReopen?: () => void | Promise<unknown>;
   /** Closed by the AI that asked (close_question): why, shown as "No longer needed: <why>" with the questions folded under it. */
   why?: string;
   /** The user typed a chat message instead of answering: shown as "Replied in chat instead", with the questions. */
@@ -111,8 +115,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
     if (key) progressKey.current = key;
     // Picks and words not sent yet stay when the AI took the form back: the folded form shows them.
     // After a typed message they wait for the form that asks again (carriedProgress).
-    if ((answered || (closed && !why)) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
-  }, [answered, closed, why, storageKey, key]);
+    // After Skip they wait for "Answer after all" (drafts.ts drops old ones).
+    if ((answered || (closed && !why && !skipped)) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
+  }, [answered, closed, why, skipped, storageKey, key]);
   // Taken over, and saved under this form's own key by now: a form put back to how it came doesn't fetch them again.
   const taken = key ? earlier?.key : undefined;
   useEffect(() => { if (taken) forget(browserStore(), taken); }, [taken]);
@@ -183,11 +188,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
       root.current.focus({ preventScroll: true });
     }
   }, [disabled]);
-  const close = () => {
-    if (sendingRef.current || disabled || !onClose) return;
+  /** Skip, or its way back: one press at a time. */
+  const once = (act?: () => void | Promise<unknown>) => {
+    if (sendingRef.current || disabled || !act) return;
     sendingRef.current = true;
     setSending(true);
-    void Promise.resolve().then(() => onClose()).catch(() => {}).finally(() => {
+    void Promise.resolve().then(() => act()).catch(() => {}).finally(() => {
       sendingRef.current = false;
       setSending(false);
     });
@@ -219,7 +225,10 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
   if (closed) {
     return (
       <div className="qcard answered replaced closed">
-        <div className="qcard-head"><span className="qcard-title">Skipped</span></div>
+        <div className="qcard-head">
+          <span className="qcard-title">Skipped</span>
+          {onReopen && <button className="btn ghost small" disabled={disabled} onClick={() => once(onReopen)}>Answer after all</button>}
+        </div>
       </div>
     );
   }
@@ -378,7 +387,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, w
       <div className="qfoot">
         {total > 1 && <button className="btn ghost small qback" disabled={step === 0} onClick={() => setStep(backStep(step))}>Back</button>}
         {onClose && (
-          <button className="btn ghost small qclose" disabled={disabled} onClick={close}
+          <button className="btn ghost small qclose" disabled={disabled} onClick={() => once(onClose)}
             title={`Skip without answering: ${who} stops waiting on you, and is told you skipped it the next time it works`}>Skip</button>
         )}
         <span className="muted small qhint">{keyHint(total, q.multiSelect, a.other, summary)}</span>

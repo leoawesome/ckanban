@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 /// A board whose one ticket, its chat and its run the test sets.
 struct Board {
     ticket: Mutex<Value>,
+    /// A step of it (`t2`) with the same chat, when the test has one.
+    step: Mutex<Option<Value>>,
     session: Mutex<Value>,
     running: AtomicBool,
 }
@@ -28,14 +30,17 @@ impl Board {
     fn tk(&self) -> Arc<Tk> {
         Arc::new(Tk::from_json(self.ticket.lock().as_object().unwrap().clone(), false))
     }
+    fn step(&self) -> Option<Arc<Tk>> {
+        self.step.lock().as_ref().map(|s| Arc::new(Tk::from_json(s.as_object().unwrap().clone(), false)))
+    }
 }
 
 impl HelperBoard for Board {
     fn ticket(&self, _: &str, id: &str) -> Option<Arc<Tk>> {
-        (id == "t1").then(|| self.tk())
+        if id == "t2" { self.step() } else { (id == "t1").then(|| self.tk()) }
     }
     fn list(&self, slug: &str) -> Arc<BoardList> {
-        Arc::new(BoardList::new(slug, vec![self.tk()], 0))
+        Arc::new(BoardList::new(slug, std::iter::once(self.tk()).chain(self.step()).collect(), 0))
     }
     fn profiles(&self) -> Vec<(String, String)> {
         vec![("p".into(), "Product".into())]
@@ -99,7 +104,7 @@ impl Rig {
         let clock = Arc::new(AtomicU64::new(start as u64));
         let c = clock.clone();
         let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || c.load(Ordering::SeqCst) as f64);
-        let board = Arc::new(Board { ticket: Mutex::new(ticket), session: Mutex::new(json!({})), running: AtomicBool::new(false) });
+        let board = Arc::new(Board { ticket: Mutex::new(ticket), step: Mutex::new(None), session: Mutex::new(json!({})), running: AtomicBool::new(false) });
         let side: SideFn = Arc::new(|_| Box::pin(async { SideCallResult::Err { error: "no reply".into(), cost_usd: None } }));
         let h = Helper::with_clock(&dir, board.clone(), Arc::new(NoSend), side, Arc::new(Bus::new()), None, now);
         h.watch.stock_take();
@@ -127,6 +132,13 @@ impl Rig {
             self.h.core.route(w).await;
         }
         labels
+    }
+
+    /// The step as given, then as `now`.
+    async fn step(&self, step: Value, session: Value) -> Vec<String> {
+        *self.board.step.lock() = Some(step.clone());
+        self.h.watch.on_event(&Arc::new(BusEvent::new(json!({ "type": "ticket.updated", "profile": "p", "ticket": step }))));
+        self.now(false, json!({}), session).await
     }
 
     /// Every wait of the ticket ever recorded, and how many are open.
@@ -210,4 +222,59 @@ async fn a_question_in_words_that_stopped_the_plan_is_one_wait_too() {
     assert_eq!(rig.records(), (1, 1));
     assert!(rig.now(true, json!({ "status": "in_progress", "outcome": null, "plan": { "state": "running" } }), said).await.is_empty());
     assert_eq!(rig.records(), (1, 0));
+}
+
+/// Skip and "Answer after all" on the ticket's own form.
+#[tokio::test]
+async fn a_skipped_question_that_comes_back_sends_no_second_alert() {
+    // `restart`: the board starts anew between the two.
+    for (name, restart) in [("back", false), ("back-restart", true)] {
+        let rig = Rig::new(name, json!({ "id": "t1", "title": "Shop", "status": "review", "sessionId": "s1", "outcome": "needs_input", "runEndedAt": "2026-12-10T03:00:00.000Z", "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" }));
+        let ask = asks("f1", Q, "2026-12-10T03:00:00.000Z");
+        assert_eq!(rig.now(false, json!({}), ask.clone()).await, vec!["Answer 1 question"], "{name}");
+        let skip = json!({ "closedForms": { "f1": { "at": "2026-12-10T03:01:00.000Z", "by": "user", "run": "2026-12-10T03:00:00.000Z", "sessionId": "s1" } } });
+        rig.now(false, skip.clone(), ask.clone()).await;
+        if restart {
+            rig.h.watch.stock_take();
+        }
+        assert!(rig.now(false, json!({ "closedForms": {} }), ask.clone()).await.is_empty(), "{name}: it came back by the user's own press");
+        // Later looks stay quiet too, and the next question alerts as ever, also the same words asked anew.
+        assert!(rig.now(false, json!({ "title": "Shop 2" }), ask.clone()).await.is_empty(), "{name}");
+        rig.now(false, skip, ask).await;
+        let next = json!({ "closedForms": { "f1": { "at": "2026-12-10T03:01:00.000Z", "by": "user", "run": "2026-12-10T03:00:00.000Z", "sessionId": "s1" } }, "runEndedAt": "2026-12-10T04:00:00.000Z" });
+        assert_eq!(rig.now(false, next, asks("f2", Q, "2026-12-10T04:00:00.000Z")).await, vec!["Answer 1 question"], "{name}");
+    }
+}
+
+/// The same for a step that talks to the user: its question is a wait of the main ticket.
+#[tokio::test]
+async fn a_steps_skipped_question_that_comes_back_sends_no_second_alert() {
+    let main = json!({ "id": "t1", "title": "Shop", "status": "review", "main": true, "outcome": "done", "plan": { "state": "running" }, "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" });
+    let rig = Rig::new("step", main);
+    let step = |closed: Value, ended: &str| {
+        json!({ "id": "t2", "title": "Colours", "status": "review", "tool": true, "kind": "with_you", "parentId": "t1", "sessionId": "s1", "outcome": "needs_input", "runEndedAt": ended, "closedForms": closed, "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" })
+    };
+    let (first, second) = ("2026-12-10T03:00:00.000Z", "2026-12-10T04:00:00.000Z");
+    let ask = asks("f1", Q, first);
+    assert!(!rig.step(step(json!({}), first), ask.clone()).await.is_empty());
+    let skipped = json!({ "f1": { "at": "2026-12-10T03:01:00.000Z", "by": "user", "run": first, "sessionId": "s1" } });
+    assert!(rig.step(step(skipped.clone(), first), ask.clone()).await.is_empty());
+    assert!(rig.step(step(json!({}), first), ask.clone()).await.is_empty());
+    assert!(rig.step(step(skipped.clone(), first), ask).await.is_empty());
+    assert!(!rig.step(step(skipped, second), asks("f2", Q, second)).await.is_empty(), "asked anew: an alert again");
+}
+
+/// On a main ticket whose tasks go on, the returned question also stays quiet through the short runs they wake it for.
+#[tokio::test]
+async fn a_returned_question_stays_quiet_when_a_task_wakes_its_main_ticket() {
+    let mut main = main_ticket(json!({ "state": "running" }));
+    main["runEndedAt"] = json!("2026-12-10T03:00:00.000Z");
+    let rig = Rig::new("back-wake", main);
+    let ask = asks("f1", Q, "2026-12-10T03:00:00.000Z");
+    assert_eq!(rig.now(false, json!({}), ask.clone()).await, vec!["Answer 1 question"]);
+    let skip = json!({ "closedForms": { "f1": { "at": "2026-12-10T03:01:00.000Z", "by": "user", "run": "2026-12-10T03:00:00.000Z", "sessionId": "s1" } } });
+    assert!(rig.now(false, skip, ask.clone()).await.is_empty());
+    assert!(rig.now(false, json!({ "closedForms": {} }), ask.clone()).await.is_empty());
+    assert!(rig.now(true, json!({ "status": "in_progress", "outcome": null }), ask.clone()).await.is_empty());
+    assert!(rig.now(false, json!({ "status": "review", "outcome": "done" }), ask).await.is_empty(), "the same question again");
 }

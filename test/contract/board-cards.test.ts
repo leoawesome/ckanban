@@ -38,6 +38,7 @@ describe("card routes", () => {
     const cases: [string, string, string][] = [
       ["PUT", "automation-cards", userOnly("Answering an automation card")],
       ["PUT", "closed-forms", notWorking("Closing a question")],
+      ["DELETE", "closed-forms", userOnly("Bringing a skipped question back")],
       ["PUT", "schedule-delete-cards", notWorking("Deleting a schedule")],
       ["PUT", "helper-rule-cards", userOnly("Adding to what a teammate knows about you")],
       ["POST", "key-cards", userOnly("Saving keys")],

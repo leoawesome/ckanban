@@ -29,6 +29,7 @@ import { KeyHint } from "../../components/KeyHint";
 import { newTicketKey } from "../../app/keynav";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
+import { useMedia } from "../../hooks/usePhone";
 import { MOD } from "../../app/Shortcuts";
 import { uploadTokens } from "../../lib/attachText";
 import { FormError } from "../../components/formParts";
@@ -195,7 +196,9 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
     setPickedName(m.name);
 
   };
-  useLayoutEffect(() => autoGrow(noteRef.current, 10), [note]);
+  // A phone or small window on its side: the note starts a line lower, for the buttons pinned under it (styles.css).
+  const short = useMedia("(max-height: 480px) and (orientation: landscape)");
+  useLayoutEffect(() => autoGrow(noteRef.current, 10), [note, short]);
 
   // Which board a shared form is for. Not while something of it is on its way, or may be on this board already.
   const pickBoard = outside && !!onBoard && boards.length > 1;
@@ -303,7 +306,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
         <div className="new-ticket-description">
           <label className="field-label" htmlFor="new-ticket-note">Description <span className="muted">(optional)</span></label>
           <DescriptionEditor readOnly={busy} slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
-            rows={3} placeholder="Add details"
+            rows={short ? 2 : 3} placeholder="Add details"
             note={{ attachments: body, settings: (
               <button type="button" className="icon-btn" aria-label="Model and effort" title="Model and effort"
                 aria-expanded={more} onClick={() => setMore((v) => !v)}><SlidersIcon size={16} /></button>

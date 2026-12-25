@@ -37,7 +37,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { DeleteSheet } = await import("./TeamSheets");
+const { DeleteSheet, EditSheet } = await import("./TeamSheets");
 
 let root: ReturnType<typeof createRoot> | null = null;
 afterEach(() => {
@@ -115,4 +115,28 @@ test("alert status shows the watcher label while keeping the Inbox count", async
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => { root!.render(createElement(HelperStatusLine, { status, total: 10 })); });
   expect(document.body.textContent).toContain("@QA lead is watching, checked 0:05 · 10 need you on all boards");
+});
+
+test("Edit: Cancel asks before typed words go, and closes at once when nothing changed", async () => {
+  let closed = 0;
+  const mate = { name: "otter", label: "Otter", does: "Checks", prompt: "Check it.", scope: "global", editTarget: {} } as unknown as import("../../lib/api").Teammate;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => { root!.render(createElement(EditSheet, { slug: "b", mate, taken: [], unavailable: null, onRename() {}, onSaved() {}, onClose: () => { closed++; } })); });
+  await settle();
+  const press = async (s: string) => { await act(async () => { document.querySelector<HTMLElement>(s)!.click(); }); await settle(); };
+  await press(".tp-foot .ghost");
+  expect([closed, !!document.querySelector(".confirm")]).toEqual([1, false]);
+  const box = document.querySelector<HTMLTextAreaElement>("#tp-edit-otter-p")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")!.set!.call(box, "Check it twice.");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press(".tp-foot .ghost");
+  expect(document.querySelector(".confirm")?.textContent).toContain("Discard changes?");
+  expect(closed).toBe(1);
+  await press(".confirm .btn");
+  expect(box.value).toBe("Check it twice.");
+  await press(".tp-foot .ghost");
+  await press(".confirm .danger");
+  expect(closed).toBe(2);
 });

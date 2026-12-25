@@ -217,6 +217,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards" | "proposal-cards" | "idea-cards", _]) => {
             true
         }
+        ("DELETE", ["profiles", _, "tickets", _, "closed-forms", _]) => true,
         _ => false,
     }
 }
@@ -1712,11 +1713,19 @@ impl Writes {
                 put(current()?.as_ref(), field, Value::Object(c))
             }
             "closed-forms" => {
-                req.live_or("Closing a question", &*req.user)?;
+                // DELETE is "Answer after all": taking the user's own Skip back is theirs alone.
+                let reopen = req.method == "DELETE";
+                if reopen {
+                    self.user_only(req, "Bringing a skipped question back")?;
+                } else {
+                    req.live_or("Closing a question", &*req.user)?;
+                }
                 if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
                     return Err(bad("the question's id is missing"));
                 }
-                let t = self.hooks().closes_form(slug, id, uuid).map_err(|(s, e)| (if s == 409 { 409 } else { 404 }, e))?;
+                let hooks = self.hooks();
+                let done = if reopen { hooks.reopens_form(slug, id, uuid) } else { hooks.closes_form(slug, id, uuid) };
+                let t = done.map_err(|(s, e)| (if s == 409 { 409 } else { 404 }, e))?;
                 let t = Tk::from_json(t, false);
                 self.tickets.emit(slug, &t);
                 Ok(Reply::Json(200, self.view(slug, &t)))

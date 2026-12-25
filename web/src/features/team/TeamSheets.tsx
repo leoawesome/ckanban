@@ -3,7 +3,7 @@
 // and the rest of what the old editor had).
 import { useLayoutEffect, useRef, useState } from "react";
 import { api, type Handover, type HandoverItem, type Level, type Teammate, type TeammateJob } from "../../lib/api";
-import { Modal } from "../../components/Modal";
+import { Modal, ModalCancel } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { FormError } from "../../components/formParts";
 import { BoardIcon, ClockIcon, DoorIcon, BellIcon, PenIcon } from "../../components/icons";
@@ -346,7 +346,7 @@ export function EditSheet({ rename, onRename, unavailable, slug, mate: m, taken,
       <FormError>{err}</FormError>
       <div className="tp-foot">
         <button type="button" className="btn primary" onClick={save} disabled={!!unavailable || busy || !changed || !!blocked} title={blocked ?? undefined}>{busy ? "Saving…" : "Save"}</button>
-        <button type="button" className="btn ghost" ref={cancel} onClick={onClose} disabled={busy}>Cancel</button>
+        <ModalCancel ref={cancel} disabled={busy} />
       </div>
       {changed && blocked && <p className="tp-hint bad">{blocked}</p>}
     </Modal>

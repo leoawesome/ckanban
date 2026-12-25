@@ -119,6 +119,7 @@ import { clearAsked, SideChatContext, useQuotesIn } from "./sideChat";
 import { addQuote } from "./askQuote";
 import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
+import { offerDiscarded, type MessageBox } from "./discardUndo";
 import { useQueuedEdits } from "./useQueuedEdits";
 import { useChatRewind } from "./useChatRewind";
 import { SignInPauseBanner } from "../browsers/SignInPause";
@@ -872,7 +873,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate,
+    answerOf, answeredAfter, applyProposal, canStart, closeForm, closedWhy, counts, dismissTeammate, reopenForm, skippedForm,
     earlierForm, familyNote, foldedPlan, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
     restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo,
   } = useChatForms({
@@ -1092,7 +1093,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {b.card && <>
               {e.questions && (
                 <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
-                  replaced={replacedBy(b.index)} closed={form?.state === "closed"} why={closedWhy(e.uuid)} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
+                  replaced={replacedBy(b.index)} closed={form?.state === "closed"} why={closedWhy(e.uuid)} skipped={skippedForm(e.uuid)} onReopen={reopenForm(e.uuid)} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
                   disabled={running} onSubmit={(text) => send(text, { draft: false, form: true })}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
                   loadMockup={loadMockup}
@@ -1505,6 +1506,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const waitsForTurn = (q: QueuedMessage) => running && !caps.steer && q.state !== "unsent" && !q.slash && !editable(q);
   // A message the user takes back goes into the box again, unless something new is typed there.
   const takeBack = (text: string) => { if (!draft.trim()) intoBox(text, { typed: text, noRestart: true }); };
+  // The box as it is now, for an Undo pressed later: this chat may show another ticket by then, or be closed.
+  const boxNow = useRef<MessageBox | null>(null);
+  useLayoutEffect(() => {
+    boxNow.current = { key: uploadKey, text: draft, put: takeBack };
+    return () => { boxNow.current = null; };
+  });
+  const discardMine = (q: QueuedMessage) => {
+    const key = uploadKey;
+    const gone = discard(q.id);
+    if (q.state === "held") takeBack(q.text);
+    else void gone.then((ok) => { if (ok) offerDiscarded({ id: q.id, key, text: q.text }, () => boxNow.current); });
+  };
   const heldTurn = {
     now: (t: { id: string }) => void api.sendQueued(slug, ticket.id, t.id).catch((e) => onError(e.message)),
     back: (t: { id: string; text: string }) => void api.discardQueued(slug, ticket.id, t.id).then(() => takeBack(t.text), (e) => onError(e.message)),
@@ -1551,7 +1564,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   <button className="btn primary small" disabled={stopping}
                     onClick={() => api.sendQueued(slug, ticket.id, q.id).catch((e) => onError(e.message))}>Send</button>
                 )}
-                <button className="btn ghost small" onClick={() => { discard(q.id); if (q.state === "held") takeBack(q.text); }}>{q.state === "held" ? "Take back" : "Discard"}</button>
+                <button className="btn ghost small" onClick={() => discardMine(q)}>{q.state === "held" ? "Take back" : "Discard"}</button>
               </div>
             )}
           </>

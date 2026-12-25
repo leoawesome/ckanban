@@ -623,6 +623,20 @@ export function askClosed(t: { closedForms?: ClosedForms | null; runEndedAt?: st
     typeof c?.run === "string" ? c.run === ended : typeof c?.at === "string" && c.at >= ended);
 }
 
+/**
+ * Whether the form the user skipped can still come back ("Answer after all"): their own Skip of the newest form, in
+ * this conversation, and nothing has moved on since: no run, no message, no Start work. The server checks the same
+ * (`reopens_form`).
+ */
+export function canReopen(t: {
+  closedForms?: ClosedForms | null; sessionId?: string | null; runEndedAt?: string | null; running?: boolean; status?: string;
+  queued?: readonly unknown[] | null; session?: { openFormId?: string | null } | null;
+}, uuid: string): boolean {
+  const c = t.closedForms?.[uuid];
+  return c?.by === "user" && !!c.sessionId && c.sessionId === t.sessionId && (c.run ?? "") === (t.runEndedAt ?? "")
+    && t.session?.openFormId === uuid && !t.running && t.status !== "ready" && t.status !== "in_progress" && !t.queued?.length;
+}
+
 /** A group is finished (folds) once every child is Done, Passed or Found a problem. */
 export const settled = (s: FamilyState) => s === "done" || s === "passed" || s === "problem";
 

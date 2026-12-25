@@ -29,6 +29,8 @@ export interface FrameComments {
   locked: boolean;
   edit: (id: string) => void;
   remove: (id: string) => void;
+  /** Runs `go`, which leaves this page. With a half-written comment open it asks first, and runs only on Discard. */
+  leave: (go: () => void) => void;
   /** The open editor; draw it anywhere in the view. */
   editor: ReactNode;
 }
@@ -55,9 +57,12 @@ export function useFrameComments({ html, file, list, save, remove, locked = fals
   const doc = useMemo(() => (html === undefined ? undefined : withComments(html)), [html]);
   /** Words typed in the open editor and not added yet. */
   const typed = useRef(false);
+  /** What "Discard" goes on to, while the question about a half-written comment is open. */
+  const [leaving, setLeaving] = useState<{ go: () => void } | null>(null);
 
   useEffect(() => {
     setEditing(null);
+    setLeaving(null);
     setMissing(new Set());
     typed.current = false;
   }, [file]);
@@ -131,7 +136,16 @@ export function useFrameComments({ html, file, list, save, remove, locked = fals
     };
   }, [writing]);
 
-  const close = () => { typed.current = false; setEditing(null); };
+  const close = () => { typed.current = false; setLeaving(null); setEditing(null); };
+  const leave = (go: () => void) => {
+    if (!editing || !typed.current) {
+      close();
+      return go();
+    }
+    // Cancel gives the keyboard back to what had it when the question opened: the words, not the button just pressed.
+    document.querySelector<HTMLElement>(".mc-note")?.focus();
+    setLeaving({ go });
+  };
   const edit = (id: string) => {
     const c = list.find((x) => x.id === id);
     if (!c || locked) return;
@@ -147,6 +161,7 @@ export function useFrameComments({ html, file, list, save, remove, locked = fals
         return box ? { box, rect: editing.rect } : null;
       }}
       onTyped={(dirty) => { typed.current = dirty; }} onClose={close}
+      leaving={!!leaving} onStay={() => setLeaving(null)} onLeave={() => { close(); leaving?.go(); }}
       onSave={(note) => {
         const { kind, words, near, selector, key } = editing.part;
         save(old ? { ...bare(old), note } : { id: newMarkId(), kind, words, near, selector, key, note });
@@ -154,7 +169,7 @@ export function useFrameComments({ html, file, list, save, remove, locked = fals
       }}
       onDelete={() => { if (old) remove(old.id); close(); }} />
   );
-  return { frame, doc, on, setOn, list, missing, locked, edit, remove, editor };
+  return { frame, doc, on, setOn, list, missing, locked, edit, remove, leave, editor };
 }
 
 const bare = ({ n: _, ...c }: Numbered): MockComment => c;
@@ -264,6 +279,10 @@ interface EditorProps {
   onSave: (note: string) => void;
   onDelete: () => void;
   onClose: () => void;
+  /** The page around it is being left: asks about the typed words. */
+  leaving?: boolean;
+  onStay?: () => void;
+  onLeave?: () => void;
 }
 
 /** Writing one comment: a bottom sheet on a phone, a small window by the part on a computer. */
@@ -293,21 +312,34 @@ export function CommentEditor(props: EditorProps) {
   return createPortal(
     <div onClick={stop} onKeyDown={stop} onPointerDown={stop} onTouchStart={stop}>
       {phone
-        ? <Modal title="Comment" onClose={props.onClose} guard={dirty}>{fields(<ModalCancel className="btn" />)}</Modal>
+        ? <>
+          <Modal title="Comment" onClose={props.onClose} guard={dirty} className="mc-sheet">{fields(<ModalCancel className="btn" />)}</Modal>
+          {props.leaving && <DiscardDraft onCancel={props.onStay!} onConfirm={props.onLeave!} />}
+        </>
         : <EditorWindow {...props} guard={dirty}>{(cancel) => fields(<button type="button" className="btn" onClick={cancel}>Cancel</button>)}</EditorWindow>}
     </div>,
     document.body,
   );
 }
 
+function DiscardDraft({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <ConfirmDialog title="Discard draft?" confirmLabel="Discard" onCancel={onCancel} onConfirm={onConfirm}>
+      <p>What you typed here will be lost.</p>
+    </ConfirmDialog>
+  );
+}
+
 /** `guard`: there are typed words to lose, so Escape and Cancel ask first, as `Modal` does on a phone. */
-function EditorWindow({ part, place, onClose, guard, children }: EditorProps & { guard: boolean; children: (cancel: () => void) => ReactNode }) {
+function EditorWindow({ part, place, onClose, leaving, onStay, onLeave, guard, children }: EditorProps & { guard: boolean; children: (cancel: () => void) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
   const tryClose = () => (guard ? setAsking(true) : onClose());
   useLayer(tryClose);
   useFocusTrap(box);
   useLayoutEffect(() => {
+    // Decided once, so the window doesn't jump over the part while its text grows.
+    let under: boolean | null = null;
     const put = () => {
       const el = box.current, at = place();
       if (!el || !at) return;
@@ -316,23 +348,27 @@ function EditorWindow({ part, place, onClose, guard, children }: EditorProps & {
       // Under the part, else above it, else over it; without a part in the frame's middle.
       const r = at.rect ?? { x: (at.box.width - w) / 2, y: at.box.height / 3, w: 0, h: 0 };
       const top = at.box.top + Math.max(0, r.y), bottom = at.box.top + Math.min(at.box.height, r.y + r.h);
-      const y = bottom + GAP + h <= innerHeight - GAP ? bottom + GAP : top - GAP - h;
+      under ??= bottom + GAP + h <= innerHeight - GAP;
+      const y = under ? bottom + GAP : top - GAP - h;
       el.style.left = `${clamp(at.box.left + r.x, innerWidth - w)}px`;
       el.style.top = `${clamp(y < GAP ? (innerHeight - h) / 2 : y, innerHeight - h)}px`;
     };
     put();
-    window.addEventListener("resize", put);
-    return () => window.removeEventListener("resize", put);
+    const again = () => { under = null; put(); };
+    window.addEventListener("resize", again);
+    const grows = new ResizeObserver(put);
+    grows.observe(box.current!);
+    return () => {
+      window.removeEventListener("resize", again);
+      grows.disconnect();
+    };
   }, []);
   return (
     <div ref={box} className="mc-editor" role="dialog" aria-label={`Comment on ${partLabel(part)}`} tabIndex={-1}>
       {children(tryClose)}
       {/* Inside the window: it stands above the layer the shared question has. */}
-      {asking && (
-        <ConfirmDialog title="Discard draft?" confirmLabel="Discard" onCancel={() => setAsking(false)} onConfirm={onClose}>
-          <p>What you typed here will be lost.</p>
-        </ConfirmDialog>
-      )}
+      {leaving ? <DiscardDraft onCancel={onStay!} onConfirm={onLeave!} />
+        : asking && <DiscardDraft onCancel={() => setAsking(false)} onConfirm={onClose} />}
     </div>
   );
 }

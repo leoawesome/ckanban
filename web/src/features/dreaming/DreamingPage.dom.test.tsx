@@ -83,9 +83,19 @@ test("the newest day by board, a filter, and the arrows go day by day", async ()
   expect([...document.querySelectorAll("section")].map((s) => s.hidden)).toEqual([false, false]);
   await p.click("Day before");
   expect(p.get("h1").textContent).toStartWith("Fri 25 Dec");
-  expect(p.text()).toContain("Nothing worth changing.");
+  expect(p.text()).toContain("Nothing to change. Read 131 messages");
   await p.click("Day after");
   expect(p.get("h1").textContent).toStartWith("Sat 26 Dec");
+});
+
+test("a failed night and a quiet one don't say what the boards had, and a day says a thing once", async () => {
+  const failed = { ...FULL, state: "failed", nights: [{ ...night, state: "failed", error: { code: "limit", text: "Claude was at its limit" } }] };
+  const p = await page(answers({ "/days/latest": failed, "/days/2026-12-26": failed, "/days/2026-12-25": { ...QUIET, state: "idle", quietBoards: 9 } }));
+  expect(p.text()).toContain("Stopped halfway. Claude was at its limit.");
+  expect(p.text()).toContain("The quick build works");
+  expect(p.text()).not.toContain("had nothing new");
+  await p.click("Day before");
+  expect(p.get(".drm-day").textContent).toBe("Nothing new. No AI was started.");
 });
 
 test("tickets open on their own board, also a change's source", async () => {
@@ -190,7 +200,7 @@ test("a day that can't be read says so, tries again, and the way back stays", as
   await p.click("Day before");
   broken = false;
   await p.click("Retry");
-  expect(p.text()).toContain("Nothing worth changing.");
+  expect(p.text()).toContain("Nothing to change. Read 131 messages");
 });
 
 test("a night that is due but not running says why, on the day being read and before the first one", async () => {

@@ -66,14 +66,13 @@ export function dayLine(d: DreamDay): string {
   return `${got || "Nothing to change"}. ${read.length ? `${did.join(", ")}.` : ""}`.trim();
 }
 
-/** The box a day without results has, or that stands over what a stopped night did before; null: none. */
+/** The box of a running or a stopped night, over what was done before it; null: none (`dayLine` already says that a day brought nothing). */
 export function dayNote(d: DreamDay, running: DreamingState["running"]): string | null {
   switch (d.state) {
     // The day may be a moment older than the running night's step.
     case "running": return `${STEP[running?.step ?? "reading"]}. What it changes shows here.`;
     case "failed": return `${made(d.boards).changes + made(d.boards).tickets ? "What was done before that is below." : "Nothing was changed."} The next night reads these messages again.`;
-    case "idle": return "Nothing was new on the boards that are switched on.";
-    default: return d.boards.length ? null : "Nothing worth changing.";
+    default: return null;
   }
 }
 
