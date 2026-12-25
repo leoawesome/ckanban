@@ -61,6 +61,8 @@ const PAGES: Record<string, string> = {
     r.innerHTML = '<input aria-label="In a shadow" type=password value="${SECRET}" style="${at(0, 0)}"><button style="${at(220, 0, 100)}">Show</button>';
     r.querySelector("button").onclick = () => { r.querySelector("input").type = "text"; };`),
   "/alerts": page("Alerts", "", `setTimeout(() => { for (;;) alert("again"); }, 300)`),
+  // Hangs once it is on its way to a slow page: Chrome passes nothing on to it from then on.
+  "/leaving": page("Leaving", "", `setTimeout(() => { location.href = "/slow"; setTimeout(() => { for (;;); }, 1000); }, 300)`),
   "/busy": page("Busy", "", `setTimeout(() => { document.title = "stuck"; setTimeout(() => { for (;;); }, 1500); }, 300)`),
   "/flood": page("Flood", "", `setInterval(() => { window.open("/second"); window.open(""); window.open("mailto:a@example.com"); window.open("file:///etc/passwd"); }, 100)`),
 };
@@ -71,6 +73,8 @@ let base = "";
 /** The pages asked for, in order. */
 const asked: string[] = [];
 const open: WebUser[] = [];
+/** A file with more switches for the next start of Chrome. */
+let chromeMore = "";
 
 const user = (method: string, path: string, body?: unknown) => asUser(d.url, method, path, body);
 const ticket = async (title: string) => {
@@ -102,10 +106,10 @@ function window_(id: string, opts: Parameters<typeof webUser>[2] = {}): WebUser 
 const titled = (title: string) => (m: Heard) => m.t === "page" && m.title === title;
 const error = (code: string) => (m: Heard) => m.t === "error" && m.code === code;
 /** Opens a page and waits until it is there and seen. */
-async function visit(id: string, url: string, title: string, view: any = VIEW): Promise<WebUser> {
+async function visit(id: string, url: string, title: string, view: any = VIEW, ms?: number): Promise<WebUser> {
   const w = window_(id);
   w.send({ t: "start", url: base + url, ...view });
-  await w.until("the page", titled(title));
+  await w.until("the page", titled(title), ms);
   await w.until("a picture", (m) => m.t === "picture");
   return w;
 }
@@ -134,7 +138,7 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
     base = `http://127.0.0.1:${site.port}`;
     // A script in Chrome's place: the board would otherwise make a copy of the whole app for this data folder.
     const bin = join(mkdtempSync(join(tmpdir(), "ck-web-chrome-")), "google-chrome");
-    writeFileSync(bin, `#!/bin/sh\nexec "${CHROME}" --disable-gpu --disable-extensions "$@"\n`);
+    writeFileSync(bin, `#!/bin/sh\nexec "${CHROME}" --disable-gpu --disable-extensions $(cat "${chromeMore = join(bin, "..", "more")}" 2>/dev/null) "$@"\n`);
     chmodSync(bin, 0o755);
     d = await startDaemon({
       env: { CKANBAN_CHROME_BIN: bin, CKANBAN_WEB_TAB_LOST_MS: String(LOST_MS), CKANBAN_WEB_TAB_IDLE_MS: String(IDLE_MS) },
@@ -279,6 +283,94 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
       await end(w);
     });
   }
+
+  // Chrome often gives the next page of a site to the process of the last one. A script without end keeps that process
+  // busy after its tab closed, and the next page never came. Here every page of the site shares one process, always.
+  describe("with one process for the whole site", () => {
+    const restart = async (more: string) => {
+      await user("POST", "/api/board-browsers/everyday/close", {});
+      const portFile = join(d.home, "browsers", "everyday", "DevToolsActivePort");
+      await until(async () => !existsSync(portFile) || !(await fetch(`http://127.0.0.1:${chromePort()}/json/version`).catch(() => null)), 15_000, "Chrome to quit");
+      writeFileSync(chromeMore, more);
+    };
+    beforeAll(async () => {
+      await restart("--process-per-site");
+      // Chrome starts here: on a busy Mac that alone takes up to 10 seconds, and it isn't what is tested.
+      await end(await visit(await ticket("Chrome starts"), "/", "Home", VIEW, 30_000));
+    });
+    afterAll(() => restart(""));
+
+    for (const [at, title] of [["/alerts", "Alerts"], ["/busy", "stuck"]] as const) {
+      test(`${at} is left, closed and opened again, and the agent's tab beside it goes on`, async () => {
+        const id = await ticket(`One process ${at}`);
+        await end(await visit(id, "/second", "Second"));
+        // The agent's tab, in the same process.
+        const agent = (await browserCall("Target.createTarget", { url: `${base}/notices` })).targetId;
+        const agentSees = async () => (await Promise.race([browserCall("Runtime.evaluate", { expression: "location.pathname", returnByValue: true }, agent), Bun.sleep(1_000)]))?.result?.value;
+        await until(async () => (await agentSees()) === "/notices", 10_000, "the agent's page");
+        const stuck = async () => {
+          const w = await visit(id, "/second", "Second");
+          w.send({ t: "go", url: base + at });
+          await w.until(at, at === "/alerts" ? (m) => m.t === "question" : titled(title));
+          await until(async () => (await agentSees()) === undefined, 5_000, "the shared process to be stuck");
+          w.mark();
+          return w;
+        };
+        const w = await stuck();
+        w.send({ t: "go", url: `${base}/second` });
+        await w.until(`the page after ${at}`, titled("Second"), 12_000);
+        await w.until("its picture", (m) => m.t === "picture");
+        // A script that just runs is stopped, and its tab knows the way back. One that asks without end needs a new tab.
+        if (at === "/busy") await w.until("a way back", (m) => m.t === "page" && m.back === true);
+        expect(await agentSees()).toBe("/notices");
+        await end(w);
+        const again = await stuck();
+        again.send({ t: "reload" });
+        await again.until("it loaded again", at === "/alerts" ? (m) => m.t === "page" && m.title === "" : titled("Busy"), 12_000);
+        await end(again);
+        const back = await stuck();
+        back.send({ t: "back" });
+        await back.until("the page before it", titled("Second"), 12_000);
+        await end(back);
+        await end(await stuck());
+        await end(await visit(id, "/second", "Second"));
+        expect(await agentSees()).toBe("/notices");
+        await browserCall("Target.closeTarget", { targetId: agent });
+      });
+    }
+
+    test("a page whose process can't be freed gets words that say so", async () => {
+      const id = await ticket("One process, leaving");
+      await end(await visit(id, "/second", "Second"));
+      const agent = (await browserCall("Target.createTarget", { url: `${base}/notices` })).targetId;
+      const from = asked.length;
+      const w = window_(id);
+      w.send({ t: "start", url: `${base}/leaving`, ...VIEW });
+      await until(async () => asked.slice(from).includes("/slow"), 10_000, "the slow page to be asked for");
+      await Bun.sleep(7_000);
+      w.mark();
+      w.send({ t: "go", url: `${base}/second` });
+      const m = await w.until("words", (m) => m.t === "error", 16_000);
+      expect(m).toMatchObject({ code: "failed", url: `${base}/second`, text: expect.stringContaining("still busy with the page before this one") });
+      await end(w);
+      // What the words say to do works.
+      await browserCall("Target.closeTarget", { targetId: agent });
+      await restart("--process-per-site");
+      await end(await visit(id, "/second", "Second"));
+    });
+  });
+
+  test("a page that hangs on its way to another one is left in a new tab", async () => {
+    const from = asked.length;
+    const w = window_(await ticket("Leaving"));
+    w.send({ t: "start", url: `${base}/leaving`, ...VIEW });
+    await until(async () => asked.slice(from).includes("/slow"), 10_000, "the slow page to be asked for");
+    await Bun.sleep(7_000);
+    w.mark();
+    w.send({ t: "go", url: `${base}/second` });
+    await w.until("the page after it", titled("Second"), 20_000);
+    await end(w);
+  });
 
   test("a slow server's page isn't taken for one that hangs", async () => {
     const w = await visit(await ticket("Slow"), "/second", "Second");

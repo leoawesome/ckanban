@@ -20,6 +20,10 @@ const WORLD: &str = "ckanban";
 pub const CALL_LIMIT: Duration = Duration::from_secs(5);
 /// How long a sharp picture waits for the page to take what the user did: a tap that brings up a question gets no answer.
 const TAKEN_LIMIT: Duration = Duration::from_secs(1);
+/// How long a page may take to say it is there, before its tab is closed.
+const ANSWERS: Duration = Duration::from_millis(500);
+/// How long a script may take to stop.
+const STOPS: Duration = Duration::from_millis(300);
 /// Frames inside frames, at most.
 const DEEP_MAX: usize = 5;
 
@@ -156,6 +160,36 @@ impl Page {
     pub async fn sharp_picture(&self, quality: u32, wait: Duration) -> Result<Value, CdpError> {
         let _still = self.still.write().await;
         self.send("Page.captureScreenshot", json!({ "format": "jpeg", "quality": quality }), wait).await
+    }
+
+    /// Stops the scripts of this tab that don't end within `wait`; false when one doesn't stop. Chrome gives several pages of
+    /// a site one process, also the page of a new tab: a script without end goes on there after its own tab closed, and
+    /// no page that comes into that process ever shows. Only for a page that is being left, and before it goes: on its
+    /// way to another one, Chrome passes nothing on to it. A script that asks something without end stops only when its
+    /// tab closes, and then only if it was told to before.
+    pub async fn free(&self, wait: Duration) -> bool {
+        let mut all: Vec<String> = self.frames.lock().values().cloned().collect();
+        all.push(self.session.clone());
+        let asked = all.into_iter().map(|s| async move {
+            let r = self.cdp.send("Runtime.evaluate", json!({ "expression": "0", "silent": true }), Some(&s), wait).await;
+            // Another error is an answer too: it says the page or frame is gone.
+            r.is_err_and(|e| e.0.ends_with("in time")).then_some(s)
+        });
+        let stuck: Vec<String> = join_all(asked).await.into_iter().flatten().collect();
+        if stuck.is_empty() {
+            return true;
+        }
+        // Answered once the script has ended.
+        let stopped = join_all(stuck.iter().map(|s| self.cdp.send("Runtime.terminateExecution", json!({}), Some(s), STOPS)));
+        stopped.await.iter().all(Result::is_ok)
+    }
+
+    /// Closes the tab, and leaves no script of it running.
+    pub async fn shut(&self) {
+        // Still on its way somewhere, it would seem stuck.
+        self.post("Page.stopLoading", json!({}));
+        self.free(ANSWERS).await;
+        let _ = self.cdp.send("Target.closeTarget", json!({ "targetId": self.target }), None, Duration::from_secs(3)).await;
     }
 
     pub fn resize(self: &Arc<Self>, v: &View) {

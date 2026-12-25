@@ -281,8 +281,12 @@ Text messages are JSON with `t`; a binary message is one JPEG, always right afte
   picture; then only `scroll`, `pick` and `find` act on the page, and `parts` follows each new sharp picture.
 - **Notes**: what a page keeps trying is told at most once a second, and the same line every 10 seconds; at once again after a
   `tap`, `key` or `go`.
-- **A page that hangs**, or asks something without end, is left with `go`: when it doesn't answer for 3 seconds the address
-  opens in a new tab in its place (without a way `back`). Its "leave" question is waited for.
+- **A page that hangs**, or asks something without end, is left with `go`, `reload` or `back`: when it doesn't answer for 3
+  seconds its script is stopped first (at `end` after half a second). Chrome gives pages of one site the same process, so a
+  script that went on there would hold up the next page too. One that asks without end stops only when its tab closes: the
+  address opens in a new tab in its place (without a way `back`). A page that hangs while it is already on its way to another
+  one can't be stopped: when the server answered and nothing shows for 5 seconds, the address `go` gave opens once in a new
+  tab, and when that doesn't show either, `error` `failed` says to close the browser. A "leave" question is waited for.
 - **Known limit**: a right click, picking from a list and setting a date reach the page as events a script made
   (`isTrusted` is false), so a site can tell them from a person's, and a few ignore them.
 - **Browser**: one the ticket's board allows, held like a task holds it. For one that takes one at a time it stands in the

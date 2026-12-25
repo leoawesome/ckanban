@@ -28,10 +28,10 @@ const QUESTIONS_MAX: usize = 5;
 /// How long a page may take to answer before the window is told: one on this Mac, and any other.
 const SILENT: Duration = Duration::from_secs(12);
 const SLOW: Duration = Duration::from_secs(30);
-/// How long a page may take to answer before the user leaves it for another address, and how long one that didn't may
-/// take to go: one that hangs never lets go of its tab.
-const ANSWERS: Duration = Duration::from_millis(500);
-const LETS_GO: Duration = Duration::from_millis(2500);
+/// How long the page that is there may take to answer before the user leaves it: then its script is stopped.
+const LETS_GO: Duration = Duration::from_secs(3);
+/// How long Chrome may take to show a page whose server answered. Longer: the process it should show in is stuck.
+const SHOWS: Duration = Duration::from_secs(5);
 const SHOT_LIMIT: Duration = Duration::from_secs(8);
 /// Live pictures begin with one of the page as it is. Now and then, asked for just as a page opens, they never begin:
 /// they are asked for again after this long.
@@ -54,10 +54,10 @@ pub enum Ev {
     /// Opening an address failed before anything loaded.
     Missed(String),
     History(String, Next, Vec<(i64, String)>, usize),
-    /// Before the user's `go` number so many leaves a page: whether that page answers.
-    Looked(u64, Url, bool),
-    /// It didn't, and a while later: it may hang, or ask something without end.
-    Stuck(u64, Url),
+    /// The page that is there was looked at, for the user's `go` number so many: whether nothing holds its tab.
+    Free(u64, Way, bool),
+    /// The server answered that `go` a while ago, in this tab.
+    Late(u64, String),
     /// A tab to go on in, in place of the one that is stuck.
     Fresh(u64, Result<Arc<Page>, NoPage>, Url),
     /// A window the user wanted to see, and its address.
@@ -71,6 +71,14 @@ pub enum Did {
     Tap,
     Scroll,
     Other,
+}
+
+/// Where the user goes.
+#[derive(Clone)]
+pub enum Way {
+    To(Url),
+    Reload,
+    Back,
 }
 
 /// Why the history was read.
@@ -99,6 +107,17 @@ struct Tab {
     asked: Option<Instant>,
     /// The window was told that this load failed.
     told: bool,
+    /// Its page stopped working: there is nothing to wait for.
+    crashed: bool,
+    /// The user leaves the page: what still loads in it ends, which says nothing about where they go.
+    leaving: bool,
+    /// On its way to an address the user gave. Only such a one may be asked for a second time: what a page sends itself
+    /// (an order, a form) must not go out twice.
+    given: bool,
+    /// Its script didn't stop: only a new tab gets away from it.
+    held: bool,
+    /// The server answered for it, and nothing shows yet.
+    answered: bool,
     /// When it was last sent back from a page it may not show.
     left: Option<Instant>,
 }
@@ -134,6 +153,8 @@ struct Session<'a> {
     asked: u64,
     /// Counts the times the user went to an address, reloaded or went back: only the last one counts.
     goes: u64,
+    /// The last address the user gave got a new tab. Only once: another one would land in the same stuck process.
+    swapped: bool,
     said_page: Value,
     said_field: Value,
     /// When each line was last said (there are only the few of this file).
@@ -225,6 +246,7 @@ pub async fn run(
         questions: Vec::new(),
         asked: 0,
         goes: 0,
+        swapped: false,
         said_page: Value::Null,
         said_field: Value::Null,
         said_notes: Vec::new(),
@@ -251,16 +273,14 @@ pub async fn run(
     let last = s.live(url, &mut events, &mut ev_rx, links, stop).await;
     worker.abort();
     // The tab is closed before the browser's turn goes to the next one (a page can't hold this up with a question).
-    for t in &s.tabs {
-        let _ = cdp.send("Target.closeTarget", json!({ "targetId": t.page.target }), None, Duration::from_secs(3)).await;
-    }
+    futures_util::future::join_all(s.tabs.iter().map(|t| t.page.shut())).await;
     *link = s.link.take();
     last
 }
 
 impl Tab {
     fn new(page: Arc<Page>) -> Tab {
-        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, left: None }
+        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, crashed: false, leaving: false, given: false, held: false, answered: false, left: None }
     }
 }
 
@@ -451,25 +471,72 @@ impl Session<'_> {
 
     /// Opens an address (checked by the caller) in the tab in front.
     fn go(&mut self, url: Url) {
-        self.settle();
+        self.swapped = false;
+        self.open(url);
+    }
+
+    fn open(&mut self, url: Url) {
         let t = self.tabs.last_mut().expect("a tab");
-        (t.asked, t.told, t.loading) = (Some(Instant::now()), false, true);
+        t.loading = true;
         if t.fresh {
             t.url = shown_url(&url);
         }
         t.to = Some(url.clone());
-        self.goes += 1;
-        let (page, fresh, go) = (t.page.clone(), t.fresh, self.goes);
+        self.leave(Way::To(url));
         self.say_page();
-        if fresh {
-            return self.navigate(&page, &url);
+    }
+
+    /// Leaves the page that is there, once none of its scripts holds it.
+    fn leave(&mut self, way: Way) {
+        self.settle();
+        self.goes += 1;
+        let go = self.goes;
+        let t = self.tabs.last_mut().expect("a tab");
+        let on_its_way = t.asked.is_some();
+        if !matches!(way, Way::Back) {
+            (t.asked, t.told) = (Some(Instant::now()), false);
         }
-        // Asked before it goes: once a page is on its way, Chrome answers nothing for the one that is there, and a slow
-        // server would look like a page that hangs.
+        (t.given, t.answered) = (matches!(way, Way::To(_)), false);
+        if t.fresh || t.crashed {
+            return self.free(go, way, true);
+        }
+        t.leaving = true;
+        let page = t.page.clone();
+        // On its way to another page, Chrome answers nothing for the one that is there: a slow server would look like a
+        // page that hangs.
+        if on_its_way {
+            page.post("Page.stopLoading", json!({}));
+        }
         self.beside(async move {
-            let r = page.send("Runtime.evaluate", json!({ "expression": "0", "silent": true }), ANSWERS).await;
-            Some(Ev::Looked(go, url, r.is_ok()))
+            let free = page.free(LETS_GO).await;
+            Some(Ev::Free(go, way, free))
         });
+    }
+
+    /// The page can be left (`free`), or its tab can: off, unless the user went elsewhere since.
+    fn free(&mut self, go: u64, way: Way, free: bool) {
+        if go != self.goes {
+            return;
+        }
+        let t = self.tabs.last_mut().expect("a tab");
+        (t.leaving, t.held) = (false, !free);
+        let page = t.page.clone();
+        match way {
+            Way::To(url) if !free => self.swap(url),
+            Way::Reload if !free => {
+                if let Ok(url) = Url::parse(&t.url) {
+                    self.swap(url);
+                }
+            }
+            Way::To(url) => self.navigate(&page, &url),
+            Way::Reload => page.post("Page.reload", json!({})),
+            Way::Back => {
+                // What loaded was stopped; it may stay where it is.
+                (t.asked, t.loading) = (None, false);
+                self.say_page();
+                self.history(&page.target, Next::Back);
+            }
+        }
     }
 
     fn navigate(&self, page: &Arc<Page>, url: &Url) {
@@ -484,21 +551,6 @@ impl Session<'_> {
         });
     }
 
-    /// The page that is there answered (or didn't): off to the address, unless the user went elsewhere since.
-    fn looked(&mut self, go: u64, url: Url, answers: bool) {
-        if go != self.goes {
-            return;
-        }
-        let page = self.top().page.clone();
-        self.navigate(&page, &url);
-        if !answers {
-            self.beside(async move {
-                tokio::time::sleep(LETS_GO).await;
-                Some(Ev::Stuck(go, url))
-            });
-        }
-    }
-
     /// The user leaves a page that has a question open: that ends the question.
     fn settle(&mut self) {
         let target = self.top().page.target.clone();
@@ -508,33 +560,46 @@ impl Session<'_> {
         self.drop_questions(|q| q.target == target);
     }
 
-    /// The tab in front is still on its way to this address, and nothing came of it yet.
-    fn still_going(&self, go: u64, url: &Url) -> bool {
-        let t = self.top();
-        go == self.goes && t.asked.is_some() && t.to.as_ref() == Some(url)
+    /// The tab in front is still on its way to the address the user gave, and nothing of it shows.
+    fn still_going(&self, go: u64) -> bool {
+        go == self.goes && self.top().asked.is_some()
     }
 
-    /// The page won't let go of its tab: the address opens in a new one, in its place.
-    fn stuck(&mut self, go: u64, url: Url) {
-        // A page that asks whether to leave isn't stuck: the user answers it.
-        let target = &self.top().page.target;
-        if !self.still_going(go, &url) || self.questions.iter().any(|q| q.target == *target && q.kind == "leave") {
+    /// The server answered, and the page doesn't show: the address opens in a new tab, in this one's place.
+    fn late(&mut self, go: u64, target: &str) {
+        let t = self.top();
+        if !self.still_going(go) || t.page.target != target || !t.answered {
             return;
         }
-        let (cdp, view) = (self.cdp.clone(), self.view);
+        // A page that asks whether to leave isn't stuck: the user answers it.
+        if self.questions.iter().any(|q| q.target == *target && q.kind == "leave") {
+            return;
+        }
+        // The second time it is told; it goes on trying, and shows if it still comes.
+        let Some(url) = t.to.clone().filter(|_| !self.swapped) else { return self.failed(target) };
+        self.swap(url);
+    }
+
+    /// Opens the address in a new tab, in the place of the one in front.
+    fn swap(&mut self, url: Url) {
+        self.swapped = true;
+        let t = self.tabs.last_mut().expect("a tab");
+        (t.to, t.asked, t.told, t.loading) = (Some(url.clone()), Some(Instant::now()), false, true);
+        self.say_page();
+        let (cdp, view, go) = (self.cdp.clone(), self.view, self.goes);
         self.beside(async move { Some(Ev::Fresh(go, Page::open(&cdp, &view).await, url)) });
     }
 
     fn fresh(&mut self, go: u64, page: Arc<Page>, url: Url) {
-        if !self.still_going(go, &url) {
+        if !self.still_going(go) {
             self.cdp.post("Target.closeTarget", json!({ "targetId": page.target }), None);
             return;
         }
         // In the list before the old one closes: a page without a tab is the end of it all.
         let old = std::mem::replace(self.tabs.last_mut().expect("a tab"), Tab::new(page));
-        self.cdp.post("Target.closeTarget", json!({ "targetId": old.page.target }), None);
         self.drop_questions(|q| q.target == old.page.target);
-        self.go(url);
+        tokio::spawn(async move { old.page.shut().await });
+        self.open(url);
         self.changed();
     }
 
@@ -555,8 +620,9 @@ impl Session<'_> {
         }
         self.goes += 1;
         let t = self.tabs.pop().expect("two tabs");
-        self.cdp.post("Target.closeTarget", json!({ "targetId": t.page.target }), None);
-        self.drop_questions(|q| q.target == t.page.target);
+        let target = t.page.target.clone();
+        tokio::spawn(async move { t.page.shut().await });
+        self.drop_questions(|q| q.target == target);
         self.said_page = Value::Null;
         self.changed();
         self.say_question();
@@ -709,23 +775,14 @@ impl Session<'_> {
                 None => self.say(&error("address", NOT_WEB)),
             },
             "reload" => {
-                self.goes += 1;
-                self.settle();
-                let t = self.tabs.last_mut().expect("a tab");
-                (t.asked, t.told) = (Some(Instant::now()), false);
-                let (page, never) = (t.page.clone(), t.fresh.then(|| Url::parse(&t.url).ok()).flatten());
-                match never {
+                let t = self.top();
+                match t.fresh.then(|| Url::parse(&t.url).ok()).flatten() {
                     // Nothing ever opened in it: a reload would only load the blank page again.
                     Some(u) => self.go(u),
-                    None => page.post("Page.reload", json!({})),
+                    None => self.leave(Way::Reload),
                 }
             }
-            "back" => {
-                self.goes += 1;
-                self.settle();
-                let target = self.top().page.target.clone();
-                self.history(&target, Next::Back);
-            }
+            "back" => self.leave(Way::Back),
             "answer" => self.answer(m),
             _ => self.act(m),
         }
@@ -806,7 +863,10 @@ impl Session<'_> {
             }
             "Page.frameStoppedLoading" if of_main("frameId") => {
                 let t = &mut self.tabs[i];
-                (t.loading, t.asked) = (false, None);
+                if t.leaving {
+                    return false;
+                }
+                (t.loading, t.asked, t.given) = (false, None, false);
                 self.history(&target, Next::Look);
                 if front {
                     self.say_page();
@@ -861,7 +921,7 @@ impl Session<'_> {
                 page.moved_on();
                 self.drop_questions(|q| q.target == target);
                 let t = &mut self.tabs[i];
-                (t.ok, t.loading, t.asked) = (false, false, None);
+                (t.ok, t.loading, t.asked, t.crashed) = (false, false, None, true);
                 if front {
                     self.say_page();
                     self.say(&error("failed", "This page stopped working. Reload it to try again."));
@@ -892,6 +952,14 @@ impl Session<'_> {
             if elsewhere { self.refuse() } else { self.note("Files can't be downloaded here.") }
         } else {
             self.cdp.post("Fetch.continueRequest", json!({ "requestId": id }), Some(session));
+            if main && status > 0 && !(300..400).contains(&status) && session == self.top().page.session && self.top().given {
+                self.tabs.last_mut().expect("a tab").answered = true;
+                let (go, target) = (self.goes, self.top().page.target.clone());
+                self.beside(async move {
+                    tokio::time::sleep(SHOWS).await;
+                    Some(Ev::Late(go, target))
+                });
+            }
         }
     }
 
@@ -907,7 +975,7 @@ impl Session<'_> {
             return;
         }
         let was = std::mem::replace(&mut t.fresh, false);
-        (t.asked, t.to) = (None, None);
+        (t.asked, t.to, t.crashed, t.given, t.answered) = (None, None, false, false, false);
         t.title.clear();
         match (missed, web_pages::web_url(&raw)) {
             (Some(u), _) => {
@@ -946,9 +1014,10 @@ impl Session<'_> {
         if std::mem::replace(&mut t.told, true) || !front {
             return;
         }
-        let going = t.going();
+        let (going, answered) = (t.going(), t.answered);
         self.say_page();
         let mut e = match going.as_ref().filter(|u| web_pages::is_local(u)) {
+            _ if answered => error("failed", "The browser is still busy with the page before this one. Close this page, choose Close window for the browser in the Browsers settings, then open the page again."),
             Some(u) => {
                 let at = u.port().map_or(String::new(), |p| format!(":{p}"));
                 error("silent", &format!("Nothing answers at {}{at} on this Mac. The page's server may not be running.", cut(u.host_str().unwrap_or(""), 100)))
@@ -1039,12 +1108,13 @@ impl Session<'_> {
             }
             Ev::Shot { target, sharp, jpeg } => self.shot(&target, sharp, jpeg),
             Ev::Missed(target) => self.failed(&target),
-            Ev::Looked(go, url, answers) => self.looked(go, url, answers),
-            Ev::Stuck(go, url) => self.stuck(go, url),
+            Ev::Free(go, way, free) => self.free(go, way, free),
+            Ev::Late(go, target) => self.late(go, &target),
             Ev::Fresh(go, Ok(page), url) => self.fresh(go, page, url),
             // The one that is there goes on trying, and its silence is told.
             Ev::Fresh(_, Err(_), _) => {}
             Ev::Opened(Ok(page), url) => {
+                self.tabs.last_mut().expect("a tab").leaving = false;
                 self.tabs.push(Tab::new(page));
                 self.said_page = Value::Null;
                 self.go(url);
@@ -1073,6 +1143,13 @@ impl Session<'_> {
             Next::Back if before.is_none() => {
                 if many && front {
                     self.close_top();
+                }
+                return;
+            }
+            Next::Back if t.held => {
+                let url = list.iter().take(at).rev().find(web).and_then(|e| web_pages::web_url(&e.1));
+                if let Some(url) = url {
+                    self.swap(url);
                 }
                 return;
             }
