@@ -528,6 +528,7 @@ found"}`, also for `/info`.
 - Refusal texts on the phone access listener (403 `text/plain`): `forbidden: phone access is off (run \`ckanban remote
   on\` on the Mac)`; `forbidden` for another Host or a mutation's foreign Origin; `forbidden: open this board signed in
   to Tailscale as its owner` for a missing or other login. `remote.json` is re-read when its mtime changes.
+  A connection opened while phone access is off carries one answer, with `connection: close`.
 - Phone access through Cloudflare goes through its own gate port ("Third listener" in Basics) and `cloudflare.json`
   (`data-files.md`); its setup routes are below.
 

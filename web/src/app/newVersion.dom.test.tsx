@@ -23,6 +23,8 @@ let version: string;
 /** So many requests for the version name get no answer. */
 let nameless = 0;
 let asked: number;
+/** So many reads of the page get no answer. */
+let away = 0;
 let loads: number;
 /** The days Dreaming asked for. */
 const days: string[] = [];
@@ -30,7 +32,7 @@ globalThis.fetch = (async (url: string) => {
   const path = new URL(url, location.href).pathname;
   if (path === "/") {
     asked++;
-    if (served === null) throw new TypeError("Failed to fetch");
+    if (served === null || away-- > 0) throw new TypeError("Failed to fetch");
     return new Response(served, { headers: { "content-type": "text/html" } });
   }
   if (path === "/api/version" && nameless > 0) { nameless--; throw new TypeError("Failed to fetch"); }
@@ -45,7 +47,7 @@ location.reload = () => { loads++; };
 let root: ReturnType<typeof createRoot> | undefined;
 
 const realNow = Date.now;
-beforeEach(() => { served = page("index-OLD"); version = "dev"; asked = loads = 0; askedUpdate(false); });
+beforeEach(() => { served = page("index-OLD"); version = "dev"; asked = loads = away = 0; askedUpdate(false); });
 afterEach(() => {
   root?.unmount();
   root = undefined;
@@ -97,19 +99,25 @@ test("a read that gets no answer is tried again, a few times over about a minute
   const real = RETRY_MS.splice(0, 99, 40, 40, 40);
   try {
     await open();
-    await restart(null);
-    expect(loads).toBe(0);
+    // Counted in reads, not in time: the look and its first two tries get no answer, the last try does.
     served = page("index-NEW");
-    await until(() => loads === 1, 3000);
+    away = RETRY_MS.length;
+    const first = asked;
+    back();
+    await until(() => loads === 1);
+    // The look, its three tries, and the read right before the load.
+    expect(asked - first).toBe(1 + RETRY_MS.length + 1);
     // Then it stops.
     const before = asked;
     await restart(null);
-    await Bun.sleep(400);
+    await until(() => asked - before >= 1 + RETRY_MS.length);
+    await Bun.sleep(200);
     expect(asked - before).toBe(1 + RETRY_MS.length);
     // A page it can't read is an answer: nothing to load, no more tries.
     served = "<title>Sign in</title>";
     const then = asked;
     back();
+    await until(() => asked > then);
     await Bun.sleep(200);
     expect(asked - then).toBe(1);
     expect(loads).toBe(1);

@@ -9,7 +9,13 @@ const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { settled, until } = await import("../../lib/pageWait");
 
-for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a list change before the delete receipt" : "a changed teammate cannot inherit Delete, default lookup or Runs on", async () => {
+const parts = {
+  undo: "Undo survives a list change before the delete receipt",
+  delete: "a changed teammate cannot inherit Delete, default lookup or Runs on",
+  save: "a late answer to an old Runs on save or Delete look changes nothing in the one open now",
+  wide: "a changed teammate cannot inherit Delete or Runs on beside the list either",
+};
+for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part], async () => {
   window.happyDOM.setInnerWidth(390);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -33,15 +39,17 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     }
     return Response.json(url.endsWith("/teammates") ? { teammates } : { lines:[], places:[], teammates:{}, templates:{}, saved:[], cleaned:[], watching:[], ais:["claude","codex"].map(id => ({ id, canRun:true, ready:true, efforts:["high"], models:[{ id, label:id, default:true, efforts:["high"] }] })) });
   }) as typeof fetch;
-  const settle = () => settled(30);
+  // Every answer here is at hand, so no fixed wait: the page is done once it stops changing.
+  const settle = () => settled();
   const render = async (slug = "sample") => {
     flushSync(() => root.render(<TeamPage slug={slug} boardName={slug} onStartHuddle={() => {}} onOpenMemory={() => {}} />));
     await settle();
   };
   const refresh = async (list: typeof rows) => { teammates = list; document.dispatchEvent(new Event("visibilitychange")); await settle(); };
   const click = async (selector:string, word="") => {
-    const button = await until(() => [...document.querySelectorAll<HTMLButtonElement>(selector)].find(b => b.textContent?.includes(word)));
-    button.click(); await settle();
+    const find = () => [...document.querySelectorAll<HTMLButtonElement>(selector)].find(b => b.textContent?.includes(word));
+    // Every step ends with the page at rest, so a button that is there can be pressed at once.
+    (find() ?? await until(find)).click(); await settle();
   };
   const pick = (name:string) => click(".tp-cards button",name);
   const back = () => click(".tp-back");
@@ -49,13 +57,69 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
   const h = (name:string) => Response.json({ name, scope:"board", reset:false, canDelete:true, default:name==="amber" ? { takers:["birch","cedar"], suggested:"birch", versions:{birch:["board",false,null], cedar:["board",false,null]}, effective:{}, boards:[{ board: "sample" }] } : null,
     jobs:[], desks:[], people:[], leaves:{meetings:[], visits:[]} });
   const resolve = async (r:Response) => { await until(() => pending.length); pending.shift()!(r); await settle(); };
+  const handover = (names: string[]) => names.map(n => "/api/profiles/sample/teammates/"+n+"/handover?scope=checked-board");
+  const lateSaves = async () => {
+    const openRuns = async () => { await pick("birch"); await click(".tp-side button","Claude"); await click(".ro-model","Codex"); };
+    const save = () => click(".ro-foot .primary");
+    await render(); await openRuns(); await save();
+    await render("other"); await render(); await openRuns();
+    await resolve(Response.json({ error:"late" }, { status:409 }));
+    expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(false);
+    await save();
+    await render("other"); await render(); await openRuns();
+    await resolve(Response.json({}));
+    expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
+    await save();
+    await resolve(Response.json({ error:"retry" }, { status:500 }));
+    await save(); await resolve(Response.json({}));
+    expect(document.querySelector(".ro-sheet")).toBeNull();
+    expect(requests).toEqual(Array(4).fill("/api/profiles/sample/huddle-presets/birch"));
+    expect(writes).toEqual(Array(4).fill(expect.objectContaining({scope:"checked-board", provider:"codex", expectedVersion:null})));
+    await click(".tp-tail .danger-text"); await close(); await back(); await pick("cedar"); await click(".tp-tail .danger-text");
+    await resolve(Response.json({error:"late"}, {status:409}));
+    expect(document.querySelector(".tp-foot .danger")).toBeNull();
+    await resolve(h("cedar"));
+    expect(document.querySelector(".tp-foot .danger")?.textContent).toContain("cedar");
+    expect(requests.slice(4)).toEqual(handover(["birch","cedar"]));
+    expect(writes).toHaveLength(4);
+  };
+  const besideTheList = async () => {
+    await render();
+    window.happyDOM.setInnerWidth(1280);
+    await settle();
+    await pick("birch");
+    await click(".tp-tail .danger-text");
+    await refresh(rows.filter(m => m.name !== "birch"));
+    await resolve(h("birch"));
+    expect(document.querySelector(".tp-foot .danger")).toBeNull();
+    expect(document.querySelector(".tp-sheet")?.textContent).toContain("Reopen");
+    await close();
+    await refresh(rows);
+    await pick("amber");
+    await click(".tp-tail .danger-text");
+    await resolve(h("amber"));
+    await refresh(rows.map(m => ({ ...m, isDefault: m.name === "cedar" })));
+    expect(document.querySelector(".tp-opts")).toBeNull();
+    await close();
+    await pick("birch");
+    await click(".tp-side button","Change");
+    await click(".ro-model","Codex");
+    await refresh(rows.filter(m => m.name !== "birch"));
+    expect(document.querySelector(".ro-sheet h3")?.textContent).toContain("@birch");
+    expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
+    expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
+    expect(requests).toEqual(handover(["birch","amber"]));
+    expect(writes).toHaveLength(0);
+  };
   try {
+    if (part === "save") return await lateSaves();
+    if (part === "wide") return await besideTheList();
     await render();
     await pick("birch");
     await click(".tp-tail .danger-text");
     await resolve(h("birch"));
     expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
-    if (refreshFirst) {
+    if (part === "undo") {
       await click(".tp-foot .danger");
       await refresh(rows.filter(m => m.name !== "birch"));
       await resolve(Response.json({ deleted:{ id:"birch-id" } }));
@@ -100,59 +164,11 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     await refresh(rows);
     expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
     expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
-    expect(requests).toEqual(["birch","amber","amber","amber","amber","amber"].map(n=>"/api/profiles/sample/teammates/"+n+"/handover?scope=checked-board")
+    expect(requests).toEqual(handover(["birch","amber","amber","amber","amber","amber"])
       .concat("/api/profiles/sample/teammates/amber/delete","/api/profiles/other/teammates/birch/handover?scope=checked-board"));
     expect(writes).toEqual([expect.objectContaining({scope:"checked-board", default:"cedar", takers:{}})]);
     await render("other");
     expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
     expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
-    const openRuns = async () => { await pick("birch"); await click(".tp-side button","Claude"); await click(".ro-model","Codex"); };
-    const save = () => click(".ro-foot .primary");
-    root.render(null); await settle(); await render(); await openRuns(); await save();
-    await render("other"); await render(); await openRuns();
-    await resolve(Response.json({ error:"late" }, { status:409 }));
-    expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(false);
-    await save();
-    await render("other"); await render(); await openRuns();
-    await resolve(Response.json({}));
-    expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
-    await save();
-    await resolve(Response.json({ error:"retry" }, { status:500 }));
-    await save(); await resolve(Response.json({}));
-    expect(document.querySelector(".ro-sheet")).toBeNull();
-    expect(requests.slice(8)).toEqual(Array(4).fill("/api/profiles/sample/huddle-presets/birch"));
-    expect(writes.slice(1)).toEqual(Array(4).fill(expect.objectContaining({scope:"checked-board", provider:"codex", expectedVersion:null})));
-    await click(".tp-tail .danger-text"); await close(); await back(); await pick("cedar"); await click(".tp-tail .danger-text");
-    await resolve(Response.json({error:"late"}, {status:409}));
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
-    await resolve(h("cedar"));
-    expect(document.querySelector(".tp-foot .danger")?.textContent).toContain("cedar");
-    expect(writes).toHaveLength(5);
-    await close();
-    window.happyDOM.setInnerWidth(1280);
-    await settle();
-    await pick("birch");
-    await click(".tp-tail .danger-text");
-    await refresh(rows.filter(m => m.name !== "birch"));
-    await resolve(h("birch"));
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
-    expect(document.querySelector(".tp-sheet")?.textContent).toContain("Reopen");
-    await close();
-    await refresh(rows);
-    await pick("amber");
-    await click(".tp-tail .danger-text");
-    await resolve(h("amber"));
-    await refresh(rows.map(m => ({ ...m, isDefault: m.name === "cedar" })));
-    expect(document.querySelector(".tp-opts")).toBeNull();
-    await close();
-    await pick("birch");
-    await click(".tp-side button","Change");
-    await click(".ro-model","Codex");
-    await refresh(rows.filter(m => m.name !== "birch"));
-    expect(document.querySelector(".ro-sheet h3")?.textContent).toContain("@birch");
-    expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
-    expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
-    expect(requests.slice(12)).toEqual(["birch","cedar","birch","amber"].map(n => "/api/profiles/sample/teammates/"+n+"/handover?scope=checked-board"));
-    expect(writes).toHaveLength(5);
   } finally { root.unmount(); host.remove(); globalThis.fetch=original; globalThis.EventSource=source; }
 });

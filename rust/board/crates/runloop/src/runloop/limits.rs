@@ -349,14 +349,19 @@ mod tests {
     /// The watcher wakes it (the stand-in run ends at once), and that run is then cut by a limit resetting at `reset`.
     async fn woken_and_cut(b: &super::super::test_board::Board, id: &str, reset: f64, during: Value) {
         assert_eq!(b.runs.due_follow_ups("b"), [id.to_string()]);
+        let from = at(b, id).status.clone();
         b.runs.follow_up_tick();
-        for _ in 0..500 {
-            if !b.runs.is_running("b", id) {
+        // The whole end, not just `is_running`: after that the stand-in run (it fails, no AI to start) still moves its
+        // card from Done to Review, which could come after the cut below and undo it.
+        for _ in 0..1500 {
+            if !b.runs.is_running("b", id) && b.runs.state.lock().ending.is_empty() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert!(!b.runs.is_running("b", id));
+        assert!(!b.runs.is_running("b", id) && b.runs.state.lock().ending.is_empty());
+        // The run the limit cuts is still in the column it was woken in.
+        b.runs.patch("b", id, super::obj(json!({ "status": from }))).unwrap();
         cut(b, id, reset, during);
     }
     /// What the end of a follow-up's run does at the limit.

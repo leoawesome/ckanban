@@ -128,10 +128,14 @@ const promptOf = (l: any) => (l.params?.prompt ?? []).map((c: any) => c.text ?? 
 /** A Claude ticket with a finished chat. */
 const claudeChat = async (title: string) => {
   const t = (await d.api("POST", `${P}/tickets`, { title, body: "x" })).data;
+  // The board looks for a related ticket in the background and writes its answer late: "Not related" ends that first.
+  expect((await d.api("PATCH", T(t.id), { parentSuggestion: null })).status).toBe(200);
   expect((await d.api("POST", `${T(t.id)}/chat`, { text: "hello" })).status).toBe(202);
   return until(async () => {
     const x = await ticket(t.id);
-    return x.sessionStarted === true && !x.running ? x : null;
+    // runStartedAt is cleared by the run's last write, a moment after `running` turns false: the ticket's version
+    // (`updatedAt`) read before it is already old.
+    return x.sessionStarted === true && !x.running && x.runStartedAt == null ? x : null;
   }, 30_000, "the chat run to end");
 };
 

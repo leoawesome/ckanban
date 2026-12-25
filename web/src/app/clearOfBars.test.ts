@@ -23,9 +23,9 @@ test("on short screens, bringing a search match into view keeps it above the pin
   expect(css).toMatch(/\.app-col:has\(> \.board\.bento\) \{[^}]*scroll-padding-bottom: /);
 });
 
-test("the board scrolls clear of the floating dock without a reserved strip", () => {
+test("the board scrolls clear of the floating dock and the faces without a reserved strip", () => {
   expect(rule(css, ".app:has(.dock) .app-row")).toHaveLength(0);
-  expect(rule(css, ".app:has(.dock) .board.bento").some(r => r.includes("padding-bottom: var(--dock-room)"))).toBe(true);
+  expect(rule(css, ".app:has(.dock) .board.bento").some(r => /(?<!-)padding-bottom: max\(var\(--dock-room\), var\(--faces-end\)\);/.test(r))).toBe(true);
 });
 
 test("the top bar is 56px on computers and phones, with full-size buttons inside", () => {

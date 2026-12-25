@@ -963,10 +963,12 @@ impl Tickets {
             }
             if settings {
                 // A run that starts meanwhile writes who works there (`teammate`, `conversationProvider`) into fields
-                // that were empty: the same desk, so no change.
+                // that were empty: the same desk, so no change. Never set and saved as null are the same choice: another
+                // save that only wrote the nulls changed nothing.
+                let set = |t: &Tk, k: &str| t.get(k).filter(|v| !v.is_null()).cloned();
                 let moved = |t: &Tk| {
-                    RUN_SETTINGS.iter().any(|k| t.get(k) != current.get(k))
-                        || ["teammate", "conversationProvider"].iter().any(|k| t.get(k) != current.get(k) && (current.is(k) || !self.runs.is_running(slug, id)))
+                    RUN_SETTINGS.iter().any(|k| set(t, k) != set(&current, k))
+                        || ["teammate", "conversationProvider"].iter().any(|k| set(t, k) != set(&current, k) && (current.is(k) || !self.runs.is_running(slug, id)))
                 };
                 let Some(now) = self.get(slug, id).filter(|t| !moved(t)) else {
                     return Err((409, "The ticket changed. Reload it before changing settings.".into()));

@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon } from "./daemon";
+import { type Daemon, until } from "./daemon";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { PHONE_HOST, PHONE_LOGIN, phone, writeRemoteJson } from "./phone";
 
@@ -64,6 +64,20 @@ test("saved but off: GET /api/remote shows the address and its QR code; the phon
   expect(r.data).toMatchObject({ enabled: false, url: `https://${PHONE_HOST}`, host: PHONE_HOST, allowedLogin: PHONE_LOGIN, lastVisit: null, local: true });
   expect(r.data.qrSvg).toStartWith("<svg");
   expect((await phone(d, "GET", "/api/profiles")).status).toBe(403);
+});
+
+test("off: a refused connection ends with its answer, so none from then is cut in the middle of a call once access goes on", async () => {
+  const get = `GET /api/profiles HTTP/1.1\r\nhost: ${PHONE_HOST}\r\ntailscale-user-login: ${PHONE_LOGIN}\r\n\r\n`;
+  let got = "", ended = false;
+  const socket = await Bun.connect({ hostname: "127.0.0.1", port: d.remotePort, socket: { data: (_, b) => { got += b.toString(); }, end: () => { ended = true; }, close: () => { ended = true; } } });
+  try {
+    socket.write(get);
+    await until(() => got.includes("phone access is off") && ended, 5_000, "the refusal and the end of its connection");
+    expect(got).toStartWith("HTTP/1.1 403");
+    expect(got.toLowerCase()).toContain("connection: close");
+  } finally {
+    socket.end();
+  }
 });
 
 test("on: the phone listener checks Host, the Tailscale login and the Origin of changes", async () => {

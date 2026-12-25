@@ -2,7 +2,7 @@
 // who visits), a message that waits for a resting teammate (`queued[].state: "held"`), try now, start again at a time,
 // carry on with someone else and undo, who can carry on, and a new ticket whose teammate rests.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -26,7 +26,7 @@ const meta = (id: string) => parseTicketFile(readFileSync(join(d.home, "profiles
 beforeAll(async () => {
   writeFileSync(AUTH, "ok");
   // A short tick: the limit watcher's pass (30 s on a real board) comes every 0.3 s.
-  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", CKANBAN_TICK_MS: "300", FAKE_HEARD_FILE: HEARD, FAKE_AUTH_STATE_FILE: AUTH, CKANBAN_SNAPSHOT_LIMIT_MS: "8000" } });
+  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", CKANBAN_TICK_MS: "300", FAKE_HEARD_FILE: HEARD, FAKE_AUTH_STATE_FILE: AUTH, CKANBAN_SNAPSHOT_LIMIT_MS: "30000" } });
   expect((await d.api("POST", "/api/profiles", { name: "Desk", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -428,10 +428,11 @@ describe("carry on", () => {
   }, 60_000);
 
   test("a message that starts the new one while the folder is saved is its only start", async () => {
-    // Saving the folder's copy before the new one starts takes 4 s here (a slow file filter, only its first time), so the
-    // message's whole run comes in between.
+    // Saving the folder's copy before the new one starts waits here (a file filter, only its first time) until the
+    // message's whole run is over, so that run comes in between however slow the Mac is.
     const git = join(d.project, "..", "gated-git");
     const copying = join(d.project, "..", "copying");
+    const copied = join(d.project, "..", "copied");
     mkdirSync(git);
     mkdirSync(copying);
     writeFileSync(join(git, "a.txt"), "a");
@@ -440,7 +441,7 @@ describe("carry on", () => {
     run("add", "-A");
     run("commit", "-q", "-m", "first");
     expect((await d.api("POST", "/api/profiles", { name: "Gated", path: git })).status).toBe(201);
-    run("config", "filter.slow.clean", `case "$GIT_INDEX_FILE" in */ck-rewind-*) if mkdir '${copying}' 2>/dev/null; then sleep 4; fi;; esac; cat`);
+    run("config", "filter.slow.clean", `case "$GIT_INDEX_FILE" in */ck-rewind-*) if mkdir '${copying}' 2>/dev/null; then n=0; while [ ! -e '${copied}' ] && [ $n -lt 500 ]; do sleep 0.05; n=$((n+1)); done; fi;; esac; cat`);
     const G = "/api/profiles/gated/tickets";
     expect((await d.api("POST", "/api/profiles/gated/huddle-presets", { name: "painter", prompt: "You are painter.", provider: "claude" })).status).toBe(201);
     for (const who of ["painter", "codex"]) {
@@ -451,10 +452,13 @@ describe("carry on", () => {
       writeFileSync(join(worktree, ".gitattributes"), "*.txt filter=slow\n");
       writeFileSync(join(worktree, "a.txt"), who);
       rmdirSync(copying);
+      rmSync(copied, { force: true });
       const c = d.api("POST", `${G}/${t.id}/desk/carry`, { who });
       await until(() => existsSync(copying) || null, 20_000, "the copy");
       const msg = `during-the-copy ${who}`;
       expect((await d.api("POST", `${G}/${t.id}/chat`, { text: msg })).status).toBe(202);
+      await settled(d, "gated", t.id, (x) => x.sessionStarted);
+      writeFileSync(copied, "");
       const r = await c;
       expect([r.status, r.data.error]).toEqual([202, undefined]);
       await Bun.sleep(700);

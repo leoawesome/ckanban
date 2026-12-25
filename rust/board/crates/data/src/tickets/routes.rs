@@ -2318,7 +2318,7 @@ mod connect_card_tests {
         assert!(!wanted("PUT", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
     }
 
-    use crate::api::SessionInfo;
+    use crate::api::{RunControl, SessionInfo};
     use crate::core::{Core, Services};
     use futures_util::future::BoxFuture;
     use parking_lot::Mutex;
@@ -2351,13 +2351,17 @@ mod connect_card_tests {
     }
 
     fn board() -> (tempfile::TempDir, Arc<Core>, Writes, Arc<Told>) {
+        board_with(Services::stand_ins())
+    }
+
+    fn board_with(services: Services) -> (tempfile::TempDir, Arc<Core>, Writes, Arc<Told>) {
         let d = tempfile::tempdir().unwrap();
         let project = d.path().join("project");
         std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
         std::fs::create_dir_all(&project).unwrap();
         let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
         std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
-        let core = Core::new(d.path(), Services::stand_ins());
+        let core = Core::new(d.path(), services);
         let told = Arc::new(Told::default());
         core.tickets.set_hooks(told.clone());
         let writes = Writes::new(core.tickets.clone(), core.reads.clone(), Arc::new(Convo), Arc::new(|_: &str, k: &[(String, Option<Value>, Value)]| Ok(k.iter().map(|x| x.0.clone()).collect())));
@@ -2376,16 +2380,51 @@ mod connect_card_tests {
 
     #[test]
     fn regression_concurrent_tag_additions() {
-        // Synchronize two requests after reading the ticket, before either writes.
-        struct SyncReads(std::sync::Barrier);
-        impl BoardHooks for SyncReads {
-            fn browsers(&self, _: &str, _: bool, _: Option<&Value>, _: Option<&Value>) -> Result<(Value, Value), Refusal> {
+        // Both requests have read the ticket before either writes, and the second one checks it after the first one's write.
+        struct SyncReads(std::sync::Barrier, parking_lot::ReentrantMutex<()>);
+        impl RunControl for SyncReads {
+            fn start_guard(&self) -> Option<parking_lot::ReentrantMutexGuard<'_, ()>> {
                 self.0.wait();
+                Some(self.1.lock())
+            }
+            fn is_running(&self, _: &str, _: &str) -> bool {
+                false
+            }
+            fn running_key(&self, _: &str, _: &str) -> Option<String> {
+                None
+            }
+            fn holds_slot(&self, _: &str, _: &str) -> bool {
+                false
+            }
+            fn start(&self, _: &str, _: &str) -> BoxFuture<'_, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn stop(&self, _: &str, _: &str) -> BoxFuture<'_, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn chat(&self, _: &str, _: &str, _: &str) -> BoxFuture<'_, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn active_work(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn busy_boards(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn running_tickets(&self) -> Vec<(String, String)> {
+                Vec::new()
+            }
+        }
+        let mut services = Services::stand_ins();
+        services.runs = Arc::new(SyncReads(std::sync::Barrier::new(2), parking_lot::ReentrantMutex::new(())));
+        struct AnyBrowser;
+        impl BoardHooks for AnyBrowser {
+            fn browsers(&self, _: &str, _: bool, _: Option<&Value>, _: Option<&Value>) -> Result<(Value, Value), Refusal> {
                 Ok((Value::Null, Value::Null))
             }
         }
-        let (_d, core, w, _) = board();
-        core.tickets.set_hooks(Arc::new(SyncReads(std::sync::Barrier::new(2))));
+        let (_d, core, w, _) = board_with(services);
+        core.tickets.set_hooks(Arc::new(AnyBrowser));
         let id = ticket(&core);
         core.tickets.patch("b", &id, json!({"tags":["enquiry"],"suggestedTags":["met","post","later"]}).as_object().unwrap().clone()).unwrap();
         std::thread::scope(|scope| {

@@ -53,13 +53,27 @@ test("each waiting call still gets its own answer, also after one that failed", 
 });
 
 test("calls that never answer lose their place, and answering late frees nothing twice", async () => {
-  const run = lane(1, 20);
-  let late = (_: string) => {};
-  const stuck = run(() => new Promise<string>((res) => { late = res; }));
-  expect(await run(async () => "next")).toBe("next");
-  late("late");
-  expect(await stuck).toBe("late");
-  let open = 0, most = 0;
-  await Promise.all([1, 2, 3].map(() => run(async () => { most = Math.max(most, ++open); await Bun.sleep(1); open--; })));
-  expect(most).toBe(1);
+  // The lane's own clock: a call gives up its place when the test says so, however slow the Mac is.
+  const { setTimeout: realSet, clearTimeout: realClear } = globalThis;
+  const timers: { ms?: number; fire: () => void }[] = [];
+  globalThis.setTimeout = ((fire: () => void, ms?: number) => timers.push({ ms, fire })) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((id: number) => { timers[id - 1]!.fire = () => {}; }) as unknown as typeof clearTimeout;
+  try {
+    const run = lane(1, 20);
+    let late = (_: string) => {};
+    const stuck = run(() => new Promise<string>((res) => { late = res; }));
+    let went = false;
+    const next = run(async () => { went = true; return "next"; });
+    await Bun.sleep(5);
+    expect([went, timers.map((t) => t.ms)]).toEqual([false, [20]]);
+    timers[0]!.fire();
+    expect(await next).toBe("next");
+    late("late");
+    expect(await stuck).toBe("late");
+    let open = 0, most = 0;
+    await Promise.all([1, 2, 3].map(() => run(async () => { most = Math.max(most, ++open); await Bun.sleep(1); open--; })));
+    expect(most).toBe(1);
+  } finally {
+    Object.assign(globalThis, { setTimeout: realSet, clearTimeout: realClear });
+  }
 });
