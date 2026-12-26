@@ -27,8 +27,8 @@ export interface PageChat {
   does: string;
   /** The page's own main teammate, else the default one. */
   main: boolean;
-  /** On the chats' home board. */
-  runsOn: RunsOn;
+  /** On the chats' home board. `modelDefault`: nobody chose this model for the teammate, it is the board's or its AI's now. */
+  runsOn: RunsOn & { modelDefault?: true };
   running: boolean;
   /** The newest thing said; `what` only with "board". Null: nothing yet. */
   last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder" } | null;
@@ -99,7 +99,7 @@ export interface PageTicket {
  *  be answered. `form`: the open form, `key` as the ticket saves its picks under; null: it asks in words. */
 export interface TicketAnswer { ticketId: string; id: string; form: { key: string; questions: Question[] } | null }
 
-export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page that ends with it. */ before: string }
+export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page with it and up to 6 newer entries. */ before: string }
 /** GET .../search. `next` (null: the whole chat was read) goes into `from` to look further back, also when this part had no hit. */
 export interface PageChatSearch { hits: ChatSearchHit[]; more: boolean; next: string | null }
 /** What the user told a teammate to keep for this page. `undo`: the `target` of an undo that takes the last change back, null when there is none. */

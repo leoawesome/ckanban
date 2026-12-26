@@ -1,13 +1,20 @@
 //! The chats: the list of teammates, one chat's entries (messages, replies and the board's lines, by time) and
 //! sending. The messages are the teammate's home chat on the chats' home board (`QuickChats::page_*`).
 
+use std::cell::LazyCell;
 use std::cmp::Ordering;
+use std::path::Path;
 
 use ckanban_core::time;
 use serde_json::{Map, Value, json};
 
 use super::{ChatPage, Fail, Place, lines, news::quote, tickets::Ais};
+use crate::provider::CLAUDE;
+use crate::provider::catalog::provider_setting_keys;
+use crate::provider::claude::effort::ClaudeDefaults;
+use crate::team::bots::Agent;
 use crate::team::people::runs_on_json;
+use crate::tickets::run_choice::model_name;
 
 const PAGE: usize = 30;
 const PAGE_MAX: usize = 60;
@@ -84,15 +91,33 @@ impl ChatPage {
             let (ais, seen) = (self.ais(), self.files.load("seen.json").unwrap_or_default());
             // Two folder listings say who has a chat: nothing is read for the others.
             let (written, told) = (self.d.chats.page_written(home), self.lines.chats(home));
+            let board = self.d.chats.profile(home).unwrap_or_default();
+            // Small settings files, read once and only when a teammate names no model.
+            let claude = LazyCell::new(|| ClaudeDefaults::read(&Default::default(), board.get("path").and_then(Value::as_str).map(Path::new)).usual_model());
+            // What a chat runs on, in the order its reply takes it: the teammate's model, the home board's, the AI's usual one.
+            let runs_on = |a: &Agent| {
+                let own = a.model.as_deref().filter(|m| !m.is_empty());
+                let of_board = || board.get(provider_setting_keys(&a.provider).0).and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string);
+                let usual = || if a.provider == CLAUDE { claude.clone() } else { ais.iter().find(|i| i.id == a.provider)?.default_model().map(|m| m.id.clone()) };
+                let model = own.map(str::to_string).or_else(of_board).or_else(usual);
+                let mut v = runs_on_json(&ais, &a.provider, model.as_deref(), a.effort.as_deref());
+                if let Some(m) = model.filter(|_| own.is_none()) {
+                    // Claude Code names its usual model by the full id: said as the ticket page says it, "Opus 5.6".
+                    if a.provider == CLAUDE {
+                        v["modelLabel"] = format!("Claude {}", model_name(CLAUDE, &m, &ais)).into();
+                    }
+                    v["modelDefault"] = true.into();
+                }
+                v
+            };
             for b in &bots {
                 let at = Place { home: home.clone(), bot: b.id.clone() };
                 let quiet = !written.contains(&b.id) && !told.contains(&b.id);
                 let (last, fresh) = if quiet { (Value::Null, 0) } else { (self.last(&at), self.fresh(&at, &seen)) };
-                let agent = &b.profile.agent;
                 chats.push(json!({
                     "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": main.as_ref() == Some(&b.id),
                     "running": self.d.chats.is_running(home, &crate::quickchat::service::page::home_id(&b.id)),
-                    "last": last, "fresh": fresh, "runsOn": runs_on_json(&ais, &agent.provider, agent.model.as_deref(), agent.effort.as_deref()),
+                    "last": last, "fresh": fresh, "runsOn": runs_on(&b.profile.agent),
                 }));
             }
             chats.sort_by(in_order);
@@ -190,11 +215,18 @@ impl ChatPage {
         let within = |s: &Spot| older(s, &end) == Ordering::Less;
         // (spot, row it came from, entry). One more than asked tells whether there is anything older.
         let mut found: Vec<(Spot, u64, Value)> = Vec::new();
-        let mut row = top;
-        while row > 0 && found.len() <= limit {
-            let r = self.d.chats.page_row(&at.home, &at.bot, row).map_err(|e| (500, e.to_string()))?;
+        let row_at = |n: u64| self.d.chats.page_row(&at.home, &at.bot, n).map_err(|e| (500, e.to_string()));
+        // When a row was finished, and when its question was asked.
+        let times = |r: &Value| {
             let done = time::value_ms(r.get("at")).unwrap_or(0.0);
-            let asked = r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done);
+            (done, r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done))
+        };
+        let mut row = top;
+        // When the row after this one was asked.
+        let mut next_asked: Option<f64> = None;
+        while row > 0 && found.len() <= limit {
+            let r = row_at(row)?;
+            let (done, asked) = times(&r);
             let uuid = |k: &str| format!("{}-{row}-{k}", at.bot);
             let answered = r["assistant"].is_string();
             if answered || !(running && row == rows) {
@@ -202,8 +234,14 @@ impl ChatPage {
                 if within(&spot) {
                     let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(spot.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
                     if answered {
-                        self.add_marks(at, asked, done, &mut e);
+                        self.add_marks(at, asked, |ms| ms <= done, &mut e);
                     } else {
+                        // Nothing says when it was cut off: what stands before the next question is its own.
+                        let end = match next_asked {
+                            None if row < rows => times(&row_at(row + 1)?).1,
+                            n => n.unwrap_or(f64::INFINITY),
+                        };
+                        self.add_marks(at, asked, |ms| ms < end, &mut e);
                         e["incomplete"] = true.into();
                         e["retry"] = if row == rows { r["token"].clone() } else { Value::Null };
                     }
@@ -214,6 +252,7 @@ impl ChatPage {
             if r["user"].is_string() && within(&spot) {
                 found.push((spot, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
             }
+            next_asked = Some(asked);
             row -= 1;
         }
         let spot = |l: &Value| (lines::ms(l), format!("b{}", l["uuid"].as_str().unwrap_or("")));
@@ -263,9 +302,9 @@ impl ChatPage {
         out.join("\n")
     }
 
-    /// What a reply handed out and saved: the lines written between its question and its end.
-    fn add_marks(&self, at: &Place, from: f64, to: f64, e: &mut Value) {
-        for l in self.lines.since(at, from).iter().take_while(|l| lines::ms(l) <= to) {
+    /// What a reply handed out and saved: the lines from its question on, while `its` says their time is in the reply.
+    fn add_marks(&self, at: &Place, from: f64, its: impl Fn(f64) -> bool, e: &mut Value) {
+        for l in self.lines.since(at, from).iter().take_while(|l| its(lines::ms(l))) {
             match l["what"].as_str() {
                 Some("handed") => {
                     let t = json!({ "board": l["board"], "ticketId": l["ticketId"], "title": l["title"] });

@@ -243,7 +243,9 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   const rows = useMemo(() => chatRows(entries.filter((e) => !(e.kind === "user" && e.queued))), [entries]);
   const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
   const lastRow = rows.at(-1);
-  const token = lastRow?.kind === "reply" && lastRow.e.incomplete ? lastRow.e.retry ?? null : null;
+  // The board's news and reminders after a reply that was cut off don't take its Retry away.
+  const lastSaid = rows.findLast((r) => r.kind === "user" || r.kind === "reply");
+  const token = lastSaid?.kind === "reply" && lastSaid.e.incomplete ? lastSaid.e.retry ?? null : null;
   const streaming = !!stream || waiting.length > 0;
   const busy = running || stopping || sending || streaming || shown.length > 0 || !!recovery.failure;
   const replies = lastRow?.kind === "reply" && lastRow.e.text ? quickReplies({ replies: splitReplies(lastRow.e.text).replies, later: [], old: false, busy }) : [];

@@ -539,11 +539,12 @@ impl Reads {
                 let (attention, _) = attention_of(self.index.root(), slug, list, t, &*self.live, session.as_ref());
                 // Work to check asks nothing: its state says enough.
                 let ask = (attention["kind"] != "review").then(|| ask_of(t, &attention, session.as_ref())).flatten();
+                let since = ask.as_ref().map(|_| attention["since"].clone());
                 let who = people.sits(list, t, profile);
                 let handle = bots.iter().find(|b| b.id == who).map_or(who.as_str(), |b| b.profile.name.as_str());
                 json!({
                     "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status,
-                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "who": who, "handle": handle,
+                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "since": since, "who": who, "handle": handle,
                     "parentId": t.parent_id,
                 })
             })

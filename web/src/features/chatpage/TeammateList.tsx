@@ -10,7 +10,7 @@ import { fullTime, plainPreview, sentTime } from "../../lib/time";
 import { BotEditor } from "../team/BotProfile";
 import { oneLine } from "./chatRows";
 import { makeMain } from "./makeMain";
-import { modelWords } from "./modelWords";
+import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import { countGroups, needsText } from "./ticketWords";
 import type { ChatPageData } from "./useChatPage";
@@ -52,7 +52,7 @@ function mateWords(c: PageChat, tickets: PageTicket[] | null) {
   const model = modelWords(c.runsOn);
   return {
     said: c.running ? "Writing…" : lastText(c),
-    model: model && <span className="chatp-model"><span className="sr-only">, on </span>{model}</span>,
+    model: model && <span className="chatp-model" title={defaultTitle(c.runsOn)}><span className="sr-only">, on </span>{model}</span>,
     time: c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{when(c.last.at)}</time>,
     state: n?.needs ? <i className="needs">{needsText(n.needs)}</i> : n?.working ? <i className="working">{n.working} working</i> : null,
     fresh: c.fresh > 0 && <><span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span><span className="sr-only">, {c.fresh} new</span></>,
@@ -201,7 +201,7 @@ export function TeammateButton(mates: Mates) {
         <MateFace who={chat.bot} size={40} />
         <span className="chatp-open-text">
           <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{news > 0 && <span className="chatp-fresh">{count(news)}</span>}</span>
-          {(chat.main || model) && <small>{chat.main && <span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>}{chat.main && model && " · "}{model}</small>}
+          {(chat.main || model) && <small>{chat.main && <span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>}{chat.main && model && " · "}{model && <span title={defaultTitle(chat.runsOn)}>{model}</span>}</small>}
         </span>
       </button>
       {shown === "list" && (

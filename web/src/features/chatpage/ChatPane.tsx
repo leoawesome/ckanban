@@ -12,7 +12,7 @@ import { LiveChat } from "./LiveChat";
 import { makeMain } from "./makeMain";
 import { PastChat } from "./PastChat";
 import type { ChatPlace } from "./place";
-import { modelWords } from "./modelWords";
+import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import type { ChatPageData } from "./useChatPage";
 import { usePageChat } from "./usePageChat";
@@ -79,7 +79,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         ) : (
           <header className="chatp-head chatp-who">
             <MateFace who={chat.bot} size={32} />
-            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{model && <><b>{model}</b> · </>}{chat.main ? "your main teammate, on all boards" : chat.does || "works on all your boards"}</small></div>
+            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{model && <><b title={defaultTitle(chat.runsOn)}>{model}</b> · </>}{chat.main ? "your main teammate, on all boards" : chat.does || "works on all your boards"}</small></div>
             {side}
             <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} /></button>
             <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />

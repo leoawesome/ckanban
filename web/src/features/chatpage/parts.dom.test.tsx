@@ -7,7 +7,7 @@ GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
-const { createElement, useState } = await import("react");
+const { createElement, useEffect, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketsSide } = await import("./TicketsSide");
 const { TicketsLine } = await import("./TicketsLine");
@@ -73,12 +73,16 @@ afterEach(() => {
 });
 const opened: string[] = [];
 let leaveSide = () => {};
+/** A ticket opened from the chat, without a row. */
+let openHere = (_: { board: string; id: string }) => {};
 /** The side, until the page is left. */
 function Side() {
   const [here, setHere] = useState(true);
   leaveSide = () => setHere(false);
   const tickets = useAllTickets();
   const [ticket, setTicket] = useState<{ board: string; id: string } | null>(null);
+  openHere = setTicket;
+  useEffect(() => { window.addEventListener("test:reload", tickets.reload); return () => window.removeEventListener("test:reload", tickets.reload); }, []);
   return createElement("div", null, here && createElement(TicketsSide, { all: tickets, ticket, onOpen: (x) => setTicket({ board: x.board, id: x.id }), onBack: () => setTicket(null) }), createElement(Toaster));
 }
 function Line() {
@@ -296,6 +300,94 @@ test("with unsaved edits the ticket is asked first, and stays until it says clos
   say({ do: "dirty", dirty: false, n: 1 });
   say({ do: "closed", n: 1 });
   await wait(() => !beside());
+});
+
+/** Reads the list again, as an event of the board does (a mark done elsewhere, an answer that went in). */
+const again = async (list: PageTicket[]) => { tickets = list; window.dispatchEvent(new Event("test:reload")); await settled(30); };
+/** What was scrolled into view. */
+const watchScrolls = () => {
+  const real = Element.prototype.scrollIntoView, seen: (string | undefined)[] = [];
+  Element.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.dataset?.ticket); };
+  return { seen, stop: () => { Element.prototype.scrollIntoView = real; } };
+};
+const three = () => [t("east", "t_one", "asks", "Opening hours", "Until when?"), t("west", "t_one", "asks", "Rose boxes", "Which red?"), t("east", "t_two", "asks", "Gift wrap", "Ribbon?"), t("east", "t_run", "working", "Pickup times")];
+const working = (key: string) => tickets.map((x) => (`${x.board}/${x.id}` === key ? { ...x, state: "working" as const, ask: null } : x));
+const toList = () => all(".chatp-bar button")[0].click();
+
+test("after an answer the list stays where it was, and the keyboard is on the next waiting row", async () => {
+  tickets = three();
+  start(Side);
+  (await wait(() => row("west/t_one"))).click();
+  await wait(beside);
+  say({ do: "shows", board: "west", id: "t_one", title: "Rose boxes", n: 0, first: true });
+  const scrolls = watchScrolls();
+  try {
+    await again(working("west/t_one"));
+    await wait(() => row("west/t_one")!.closest(".is-working"));
+    toList();
+    await wait(() => !beside());
+    expect([scrolls.seen, (document.activeElement as HTMLElement).dataset.ticket]).toEqual([[], "east/t_two"]);
+    // The last one that waited: the row at its place now, in the next tile.
+    row("east/t_two")!.click();
+    await wait(beside);
+    await again(working("east/t_two"));
+    toList();
+    await wait(() => !beside());
+    expect([scrolls.seen, (document.activeElement as HTMLElement).closest("section")!.className]).toEqual([[], "chatp-tile is-working"]);
+  } finally { scrolls.stop(); }
+});
+
+test("back before the list knows of the answer: once the row has moved, the keyboard is on the one in its place", async () => {
+  tickets = three();
+  start(Side);
+  (await wait(() => row("west/t_one"))).click();
+  await wait(beside);
+  toList();
+  await wait(() => !beside());
+  expect((document.activeElement as HTMLElement).dataset.ticket).toBe("west/t_one");
+  await again(working("west/t_one"));
+  await wait(() => row("west/t_one")!.closest(".is-working"));
+  expect((document.activeElement as HTMLElement).dataset?.ticket).toBe("east/t_two");
+  // The keyboard went elsewhere meanwhile: it stays there.
+  const other = document.body.appendChild(document.createElement("input"));
+  other.focus();
+  await again(working("east/t_two"));
+  expect(document.activeElement).toBe(other);
+});
+
+test("a ticket that didn't move gets the keyboard and is in sight, also when others above it left", async () => {
+  tickets = three();
+  start(Side);
+  (await wait(() => row("east/t_two"))).click();
+  await wait(beside);
+  const scrolls = watchScrolls();
+  try {
+    await again(working("east/t_one"));
+    toList();
+    await wait(() => !beside());
+    expect([scrolls.seen, (document.activeElement as HTMLElement).dataset.ticket]).toEqual([["east/t_two"], "east/t_two"]);
+  } finally { scrolls.stop(); }
+});
+
+test("a ticket opened from the chat that moved meanwhile doesn't scroll the list; one that left it neither", async () => {
+  tickets = three();
+  start(Side);
+  await wait(() => row("east/t_one"));
+  const scrolls = watchScrolls();
+  try {
+    openHere({ board: "east", id: "t_one" });
+    await wait(beside);
+    await again(working("east/t_one"));
+    toList();
+    await wait(() => !beside());
+    expect([scrolls.seen, (document.activeElement as HTMLElement).dataset.ticket]).toEqual([[], "west/t_one"]);
+    openHere({ board: "east", id: "t_run" });
+    await wait(beside);
+    await again(tickets.filter((x) => x.state === "asks"));
+    toList();
+    await wait(() => !beside());
+    expect([scrolls.seen, document.activeElement!.className]).toEqual([[], "chatp-all"]);
+  } finally { scrolls.stop(); }
 });
 
 test("a page the ticket leads to goes to the board around it", async () => {

@@ -1,6 +1,8 @@
 //! Looking for older messages in one chat, for the page and for the teammate (`search_chat` from its reply). Reads back
 //! from the newest, a page at a time, and stops when it has enough or has read `READ_MAX` entries: `next` goes on there.
 
+use std::collections::VecDeque;
+
 use serde_json::{Value, json};
 
 use super::{ChatPage, Fail, Place, chats::Spot};
@@ -11,6 +13,8 @@ const PAGE: usize = 60;
 const READ_MAX: usize = 1200;
 /// How much of a long message a hit shows, around the first word.
 const SHOWN: usize = 300;
+/// How many newer entries the page of a hit has below it: a question's answer and what followed.
+const NEWER: usize = 6;
 
 /// The part of `text` around the first of the words.
 fn around(text: &str, words: &[String]) -> String {
@@ -42,17 +46,23 @@ impl ChatPage {
         let mut hits: Vec<Value> = Vec::new();
         let mut next = from.map(str::to_string);
         let mut read = 0;
+        // The places after the last entries passed, the newest first. Known limit: a search that goes on from `from`
+        // starts without them, so its first hits have fewer entries below.
+        let mut passed: VecDeque<String> = VecDeque::new();
         loop {
             let found = self.back(at, next.as_deref(), PAGE, false)?;
             read += found.entries.len();
             for (i, (spot, _, e)) in found.entries.iter().enumerate() {
+                passed.push_back(after(spot, found.top));
+                if passed.len() > NEWER + 1 {
+                    passed.pop_front();
+                }
                 let text = [&e["title"], &e["text"]].iter().filter_map(|t| t.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ");
                 let low = text.to_lowercase();
                 if !words.iter().all(|w| low.contains(w.as_str())) {
                     continue;
                 }
-                let before = after(spot, found.top);
-                hits.push(json!({ "uuid": e["uuid"], "at": e["at"], "kind": e["kind"], "text": around(&text, &words), "before": before }));
+                hits.push(json!({ "uuid": e["uuid"], "at": e["at"], "kind": e["kind"], "text": around(&text, &words), "before": passed[0] }));
                 if hits.len() == HITS {
                     // Go on right below this hit.
                     let last = i + 1 == found.entries.len() && found.older.is_none();

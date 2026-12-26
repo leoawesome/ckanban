@@ -245,6 +245,10 @@ test("a task of a feature that hasn't started stays in Backlog, where its featur
   await until(async () => (await d.api("GET", `${T("one")}/${POND_TASK}`)).status === 200, 15_000, "the new tickets");
   await say("Tell the pump task to take the small one", [{ method: "POST", path: `${T("one")}/${POND_TASK}/chat`, body: { text: "Take the small one" } }]);
   expect((await view(d, "one", POND_TASK)).status).toBe("backlog");
+  // The user's own message leaves it there too: a feature takes its tasks from Backlog only. Work to build
+  // isn't answered before its feature starts: the message waits in the task.
+  await asUser(d.url, "POST", `${T("one")}/${POND_TASK}/chat`, { text: "The small one, please" });
+  expect((await view(d, "one", POND_TASK)).status).toBe("backlog");
   expect((await asUser(d.url, "POST", `${T("one")}/${POND}/plan`, { action: "start" })).status).toBe(200);
   await until(async () => (await view(d, "one", POND_TASK)).status === "ready", 15_000, "the feature takes up its task");
 }, 60_000);

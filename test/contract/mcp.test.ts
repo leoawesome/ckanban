@@ -4,9 +4,9 @@
 // "In a run" calls set CKANBAN_TICKET the way the board does for a run's MCP server, to reach the run-only tools and
 // the refusals a run gets. The command is MCP_CMD in mcp.ts (CKANBAN_CONTRACT_MCP overrides it).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fixtureBot } from "./huddle-bots";
+import { defaultId, fixtureBot } from "./huddle-bots";
 import { type Daemon, until } from "./daemon";
 import { notLive } from "./files";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
@@ -489,6 +489,36 @@ describe("forms group", () => {
     expect((await run.call("ask_questions", { questions: [] })).text).toBe("questions must be a non-empty list. Fix it and call ask_questions again.");
     const keys = await user.call("ask_keys", { keys: [{ name: "SENTRY_TOKEN" }], reason: "r" });
     expect(keys.text).toStartWith("ask_keys works only in a board ticket's chat");
+  });
+
+  test("a chat on the Chat page is told that no form or card was shown, and to ask in words", async () => {
+    const home = await startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000", CKANBAN_QUICK_CHAT: `${SLUG}/home${defaultId}` } });
+    try {
+      const NOT_SHOWN = "Not shown: this chat has no forms or cards. Ask in your reply, one question at a time, with the choices as suggested answers.";
+      const png = join(d.home, "unshown photo.png");
+      writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]));
+      const files = () => existsSync(join(d.home, "attachments")) ? readdirSync(join(d.home, "attachments")).length : 0;
+      const before = files();
+      const q = { questions: [{ question: "A or B?", options: [{ label: "A", recommended: true }, { label: "B" }], images: [png] }] };
+      const calls: [string, Record<string, unknown>][] = [
+        ["ask_questions", q],
+        ["propose_ticket", { title: "Better title", description: "Better words" }],
+        ["propose_branch", {}],
+        ["propose_delete", { ids: [host], reason: "duplicate" }],
+        ["propose_teammate", { name: "checker", prompt: "Check it.", why: "needed" }],
+        ["propose_squad", { name: "pair", roster: [{ preset: "reviewer" }], why: "w" }],
+        ["propose_huddle", { template: "auto-review" }],
+        ["propose_automation", { name: "Inbox", summary: "Checks the inbox", script: "echo" }],
+        ["propose_snippet", { name: "steps", text: "Do it" }],
+      ];
+      for (const [name, args] of calls) expect([name, (await home.call(name, args)).text]).toEqual([name, NOT_SHOWN]);
+      expect(files()).toBe(before);
+      // What does the work stays open to it.
+      const made = await home.call("create_ticket", { title: "Made from the chat", description: "Words." });
+      expect(made.isError, made.text).toBe(false);
+    } finally {
+      await home.close();
+    }
   });
 
   test("ask_questions copies a question's local photo into the attachments and checks board links", async () => {

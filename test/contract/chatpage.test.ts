@@ -201,4 +201,89 @@ describe("the Chat page", () => {
       was: expect.objectContaining({ ai: "codex", model: null }),
     });
   });
+
+  /** A teammate's own chat: its rows (`assistant` null: cut off; the last one, `open`, still has its token) and the board's lines. */
+  const seedChat = (handle: string, rows: { user: string; assistant: string | null; min: number }[], open: boolean, lines: object[]) => {
+    const bot = fixtureBot(d, handle, { provider: "claude" }), dir = join(d.home, "profiles/one/chats"), turns = join(dir, `home${bot}.turns`);
+    mkdirSync(turns, { recursive: true });
+    const row = (r: (typeof rows)[number]) => ({ at: at(r.min + 2), user: r.user, assistant: r.assistant, provider: "claude", sourceMs: ms(r.min) });
+    const done = open ? rows.slice(0, -1) : rows;
+    done.forEach((r, i) => writeFileSync(join(turns, `${i + 1}.json`), JSON.stringify(row(r))));
+    const last = open ? { homePending: { user: rows.at(-1)!.user, at: at(rows.at(-1)!.min), sourceMs: ms(rows.at(-1)!.min), token: "tok" } } : {};
+    writeFileSync(join(dir, `home${bot}.json`), JSON.stringify({ id: `home${bot}`, botId: bot, ai: "claude", titleState: "home", createdAt: at(0), updatedAt: at(50), homeTurns: done.length, ...last }));
+    mkdirSync(file(`one/${bot}`), { recursive: true });
+    writeFileSync(file(`one/${bot}/2026-12.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    return `/api/chat-page/chats/${bot}`;
+  };
+  const mark = (n: number, min: number, what: string, id: string | null, text = "") =>
+    ({ uuid: `m${n}`, ms: ms(min), at: at(min), what, board: id && "one", ticketId: id, title: id ?? "", text, key: null });
+  const read = async (path: string) => (await asUser(d.url, "GET", path)).data;
+
+  test("a reply that was cut off keeps the tickets it made and what it saved, and none of the next reply's", async () => {
+    const chat = seedChat("cut", [
+      { user: "Make the menu", assistant: null, min: 10 }, { user: "And the hours", assistant: "Started.", min: 20 }, { user: "And the roses", assistant: null, min: 30 },
+    ], true, [
+      mark(1, 11, "handed", "t_menu"), mark(2, 12, "saved", null, "Menus go to Mia"), mark(3, 20, "handed", "t_hours"), mark(4, 31, "handed", "t_roses"), mark(5, 40, "asks", "t_roses", "Which red?"),
+    ]);
+    const marks = (l: any[]) => l.filter((e) => e.kind === "reply").map((e) => [e.text, e.tickets.map((t: any) => t.ticketId), e.saved, e.retry ?? null]);
+    const all = [[null, ["t_menu"], "Menus go to Mia", null], ["Started.", ["t_hours"], null, null], [null, ["t_roses"], null, "tok"]];
+    const page = await read(chat);
+    expect(marks(page.entries)).toEqual(all);
+    expect(Object.keys(page.tickets).sort()).toEqual(["one/t_hours", "one/t_menu", "one/t_roses"]);
+    // Also when a page starts right between two replies.
+    for (const limit of [1, 2, 3]) {
+      const got: any[] = [];
+      for (let before = ""; before !== null;) {
+        const p = await read(`${chat}?limit=${limit}&before=${encodeURIComponent(before)}`);
+        got.unshift(...p.entries);
+        before = p.older;
+      }
+      expect(marks(got)).toEqual(all);
+    }
+  });
+
+  test("a message found by search opens with up to 6 newer entries: its answer and the ticket", async () => {
+    const rows = Array.from({ length: 45 }, (_, i) => ({ user: `Question ${i + 1}${i === 2 ? " about zinnias" : i === 14 ? " about tulips" : i === 43 ? " about dahlias" : ""}`, assistant: `Reply ${i + 1}`, min: i * 3 }));
+    const chat = seedChat("finder", rows, false, [mark(1, 7, "handed", "t_zinnia")]);
+    const open = async (q: string) => {
+      const [hit] = (await read(`${chat}/search?q=${q}`)).hits;
+      const { entries } = await read(`${chat}?before=${encodeURIComponent(hit.before)}`);
+      return { entries, below: entries.slice(entries.findIndex((e: any) => e.uuid === hit.uuid) + 1), found: entries.some((e: any) => e.uuid === hit.uuid) };
+    };
+    // Far back, over the search's own pages.
+    const old = await open("zinnias");
+    expect(old.found).toBe(true);
+    expect(old.below.map((e: any) => e.text)).toEqual(["Reply 3", "Question 4", "Reply 4", "Question 5", "Reply 5", "Question 6"]);
+    expect(old.below[0].tickets.map((t: any) => t.ticketId)).toEqual(["t_zinnia"]);
+    // Its answer is the first entry of the search's second page: what is newer stands on the first.
+    expect((await open("tulips")).below.map((e: any) => e.text)).toEqual(["Reply 15", "Question 16", "Reply 16", "Question 17", "Reply 17", "Question 18"]);
+    // Near the end: what there is.
+    const fresh = await open("dahlias");
+    expect(fresh.below.map((e: any) => e.text)).toEqual(["Reply 44", "Question 45", "Reply 45"]);
+    expect(fresh.entries).toHaveLength(30);
+  });
+
+  test("a teammate without a chosen model says the one it runs on now: the board's, else the AI's usual one", async () => {
+    const free = fixtureBot(d, "free", { provider: "claude" }), own = fixtureBot(d, "own", { provider: "claude", model: "sonnet" }), cody = fixtureBot(d, "cody", { provider: "codex" });
+    const f = join(d.home, "profiles/one/profile.json"), was = readFileSync(f, "utf8");
+    const settings = join(d.home, "../claude-config/settings.json"), had = existsSync(settings) ? readFileSync(settings, "utf8") : "{}";
+    const runs = async () => { const l = (await read("/api/chat-page")).chats; return [free, own, cody].map((b) => l.find((c: any) => c.bot === b).runsOn); };
+    const chosen = { ai: "claude", model: "sonnet", modelLabel: expect.stringContaining("Sonnet") };
+    const [none, mine] = await runs();
+    expect(none).toEqual({ ai: "claude", aiName: "Claude", model: null, effort: null, modelLabel: expect.anything() });
+    expect(mine).toMatchObject(chosen);
+    try {
+      writeFileSync(f, JSON.stringify({ ...JSON.parse(was), model: "opus", codexModel: "gpt-6.1-sol" }));
+      const got = await until(async () => { const r = await runs(); return r[0].model ? r : null; }, 5_000, "the board's model");
+      expect(got[0]).toMatchObject({ ai: "claude", model: "opus", modelLabel: expect.stringContaining("Opus"), modelDefault: true });
+      expect(got[1]).toMatchObject(chosen);
+      expect(got[1]).not.toHaveProperty("modelDefault");
+      expect(got[2]).toMatchObject({ ai: "codex", model: "gpt-6.1-sol", modelDefault: true });
+      // Without one: Claude Code's own, which it names by its full id.
+      writeFileSync(f, was);
+      writeFileSync(settings, JSON.stringify({ ...JSON.parse(had), model: "claude-opus-5-6" }));
+      const usual = await until(async () => { const r = await runs(); return r[0].model === "claude-opus-5-6" ? r[0] : null; }, 5_000, "Claude's usual model");
+      expect(usual).toMatchObject({ modelLabel: "Claude Opus 5.6", modelDefault: true });
+    } finally { writeFileSync(f, was); writeFileSync(settings, had); }
+  });
 });

@@ -361,6 +361,9 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
 }
 
 async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
+    if let Some(words) = not_shown(name, cx) {
+        return Ok(words.into());
+    }
     if let Some(r) = artifact::run(name, a, cx).await {
         return r;
     }
@@ -674,6 +677,26 @@ pub fn with_you_tool(t: Option<&Value>) -> bool {
 
 /// What a card tool answers (SHOWN). The chat draws every card after the turn's last reply (chatTimeline in web/src/features/chat).
 pub const SHOWN: &str = "Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.";
+
+/// The tools that only show the user a form or a card. The Chat page draws neither, so there they do nothing (no photo
+/// is copied either) and say so. `ask_keys` and `ask_connection` aren't here: their boxes also show on the Team page.
+const CARD_TOOLS: [&str; 9] = [
+    "ask_questions",
+    "propose_ticket",
+    "propose_branch",
+    "propose_delete",
+    "propose_teammate",
+    "propose_squad",
+    "propose_huddle",
+    "propose_automation",
+    "propose_snippet",
+];
+const NOT_SHOWN: &str = "Not shown: this chat has no forms or cards. Ask in your reply, one question at a time, with the choices as suggested answers.";
+
+/// What a card tool answers in a teammate's chat on the Chat page. None: another tool or another caller.
+fn not_shown(name: &str, cx: &Ctx) -> Option<&'static str> {
+    (CARD_TOOLS.contains(&name) && cx.home_chat().is_some()).then_some(NOT_SHOWN)
+}
 
 #[cfg(test)]
 mod tests {

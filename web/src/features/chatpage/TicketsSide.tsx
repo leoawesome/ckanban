@@ -23,6 +23,14 @@ function quietOutside(el: HTMLElement): () => void {
   return () => quiet.forEach((x) => x.removeAttribute("inert"));
 }
 
+/** The rows of the list. */
+const rowsIn = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLElement>(".chatp-go") ?? [])];
+/** Where a ticket's row stands: its tile, and its place among all rows (-1: it has none). */
+const placeOf = (list: HTMLElement | null, key: string) => {
+  const rows = rowsIn(list), at = rows.findIndex((el) => el.dataset.ticket === key);
+  return { at, tile: rows[at]?.closest(".chatp-tile")?.className };
+};
+
 /** A phone on its side: beside the chat a ticket would have no room between its head and its message box. */
 const isLow = () => window.matchMedia("(max-height: 480px)").matches;
 
@@ -49,6 +57,10 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
   const [framed, setFramed] = useState(false);
   if (ticket && !framed) setFramed(true);
   const last = useRef(ticket);
+  /** Where its row stood when it opened. After an answer the row is in another tile. */
+  const stood = useRef<ReturnType<typeof placeOf>>({ at: -1, tile: undefined });
+  /** The row that got the keyboard back. The list may hear of the answer only now, and then this row goes to another tile. */
+  const held = useRef<HTMLElement | null>(null);
   /** The keyboard was in the ticket when it closed: it goes to its row. */
   const keys = useRef(false);
   /** The ticket has the whole window: the same frame, only larger. */
@@ -77,7 +89,10 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
     keys.current ||= !!el && !!side.current?.contains(el) && !list.current?.contains(el);
   }
   useLayoutEffect(() => {
-    if (ticket) last.current = ticket;
+    if (ticket) {
+      if (!wasOpen.current || !last.current || keyOf(ticket) !== keyOf(last.current)) stood.current = placeOf(list.current, keyOf(ticket));
+      last.current = ticket;
+    }
     if (wasOpen.current === open) return;
     wasOpen.current = open;
     setWhole(open && isLow());
@@ -87,10 +102,20 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
     if (!keys.current || !last.current) return;
     keys.current = false;
     const key = keyOf(last.current);
-    const row = [...(list.current?.querySelectorAll<HTMLElement>(".chatp-go") ?? [])].find((el) => el.dataset.ticket === key);
+    const rows = rowsIn(list.current), now = placeOf(list.current, key), { at, tile } = stood.current;
+    // It moved to another tile: the list stays where it was, and the keyboard is on the row that took its place.
+    const moved = now.tile !== tile;
+    const row = rows[moved ? at : now.at];
     (row ?? list.current)?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "nearest" });
+    held.current = moved ? null : row ?? null;
+    if (!moved) row?.scrollIntoView({ block: "nearest" });
   }, [open, ticket]);
+  useLayoutEffect(() => {
+    const row = held.current;
+    if (!row || row === document.activeElement) return;
+    held.current = null;
+    if (!row.isConnected && document.activeElement === document.body) (rowsIn(list.current)[stood.current.at] ?? list.current)?.focus({ preventScroll: true });
+  }, [all.tickets]);
   // A click in the chat opens another ticket: that isn't Answer any more.
   useEffect(() => { if (ticket) setAnswer((a) => (a === keyOf(ticket) ? a : null)); }, [ticket?.board, ticket?.id]);
 

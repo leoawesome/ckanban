@@ -32,7 +32,7 @@ pub(super) fn offered(ai: &str, model: Option<&str>, ais: &[AiInfo], claude: &Cl
 }
 
 /// "Opus 5.6", "GPT-6.1 Sol": a model as people say it; the name itself when the board doesn't know it.
-fn model_name(ai: &str, model: &str, ais: &[AiInfo]) -> String {
+pub fn model_name(ai: &str, model: &str, ais: &[AiInfo]) -> String {
     let label = |m: &str| info(ais, ai).and_then(|i| i.model(m)).map(|x| x.label.clone());
     if ai != CLAUDE {
         return plain_model_name(&label(model).unwrap_or_else(|| model.to_string()));

@@ -523,7 +523,9 @@ export function App() {
   const [dreamDay, setDreamDay] = useState<string | null>(null);
   /** The Chat page (trial): its switch, chats and count. */
   const chatPage = useChatPage();
-  const chatShown = phoneTab === "chat" && !routine && !msgRoute && !openId;
+  /** The Chat page is in front, or a ticket opened over it. */
+  const onChat = phoneTab === "chat" && !routine && !msgRoute;
+  const chatShown = onChat && !openId;
   const chatNow = useRef({ shown: chatShown, place: chatPlace, main: "" });
   chatNow.current = { shown: chatShown, place: chatPlace, main: chatPage.state?.chats[0]?.bot ?? "" };
   // Its address, on the page's own entry: a reload, Back and Forward find the teammate and the ticket. ckUnder: the app's
@@ -1673,6 +1675,12 @@ export function App() {
   const openChatPage = (place?: ChatPlace) => {
     if (chatPage.state?.on !== false) openPage("chat", () => { if (place) setChatPlace(place); });
   };
+  /** A ticket found with ⌘K on the Chat page, on any board. The page stays: the ticket opens as from its own rows. */
+  const openOnChatPage = (id: string, board: string, inChat: boolean) => {
+    // Beside the chat the frame asks about unsaved edits. A jump into a chat doesn't reach the frame: over the page.
+    if (chatShown && !phone && !inChat) setChatPlace((p) => ({ ...p, ticket: { board, id } }));
+    else openTicket(id, board, true, true);
+  };
   useEffect(() => { if (chatAsked) openChatPage(chatAsked.place); }, [chatAsked]);
   /** A teammate's chat on the Chat page. One made a moment ago may not be in the list yet: read it again first. */
   const openMateChat = async (bot: string) => {
@@ -2132,15 +2140,15 @@ export function App() {
           initial={typeof commandBar === "string" ? commandBar : ""}
           onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
           onOpenTicket={(board, id, task) => {
-            if (board !== slug && !switchBoard(board)) return;
+            if (!onChat && board !== slug && !switchBoard(board)) return;
             if (task) requestChatJump({ board, ticket: task, openIn: id, uuid: null, query: "" });
-            openTicket(id, board);
+            onChat ? openOnChatPage(id, board, !!task) : openTicket(id, board);
           }}
           onOpenChat={(hit, query) => {
             const openIn = hit.openIn ?? hit.ticketId;
-            if (hit.board !== slug && !switchBoard(hit.board)) return;
+            if (!onChat && hit.board !== slug && !switchBoard(hit.board)) return;
             requestChatJump({ board: hit.board, ticket: hit.ticketId, openIn, uuid: hit.uuid, query });
-            openTicket(openIn, hit.board);
+            onChat ? openOnChatPage(openIn, hit.board, true) : openTicket(openIn, hit.board);
           }} />
       )}
       {sentOpen && (

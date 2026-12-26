@@ -1,7 +1,9 @@
 // The Chat page's address: a reload, a typed address, Back and Forward keep the teammate and the ticket beside the chat.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
-import { settled, until as wait } from "../lib/pageWait";
+import { settled, until } from "../lib/pageWait";
+
+const wait = <T,>(read: () => T | null | undefined | false, ms = 5000, what?: string) => until(read, ms, what);
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -12,10 +14,13 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 let known = location.hash;
 for (const name of ["pushState", "replaceState"] as const) {
   const real = history[name].bind(history);
-  history[name] = (state, unused, url) => { quiet = true; try { real(state, unused, url); } finally { quiet = false; known = location.hash; } };
+  history[name] = (state, unused, url) => { const was = location.hash; quiet = true; try { real(state, unused, url); } finally { quiet = false; if (location.hash !== was) known = location.hash; } };
 }
 let quiet = false;
-window.addEventListener("hashchange", (e) => { if (quiet || location.hash === known) e.stopImmediatePropagation(); known = location.hash; });
+/** The app says a push itself when it opens a ticket (`hashMoved`): that one counts. */
+class SaidByApp extends HashChangeEvent {}
+Object.assign(globalThis, { HashChangeEvent: SaidByApp });
+window.addEventListener("hashchange", (e) => { if (!(e instanceof SaidByApp) && (quiet || location.hash === known)) e.stopImmediatePropagation(); known = location.hash; });
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { resetBackEntries } = await import("./backEntry");
@@ -24,7 +29,6 @@ const { App } = await import("./App");
 const typed = (hash: string) => {
   const oldURL = location.href;
   history.pushState(null, "", hash);
-  known = "";
   window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
   window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: location.href }));
 };
@@ -33,6 +37,8 @@ const PIP = "a".repeat(32), MOSS = "b".repeat(32);
 const at = new Date().toISOString();
 const ticket = { id: "t_one", title: "Opal", status: "review", tags: [], createdAt: at, updatedAt: at, body: "" };
 const named = { board: "west", boardName: "west", id: "t_two", title: "Garnet", state: "asks", status: "review", label: "Needs your answer", ask: "Red or blue?", who: PIP, at, by: PIP };
+const garnet = { ...ticket, id: "t_two", title: "Garnet" };
+const rowOf = (profile: string, t: typeof ticket) => ({ profile, profileName: profile, id: t.id, title: t.title, status: t.status, running: false, updatedAt: at, body: "", summary: "", prUrl: null });
 const mate = (bot: string, label: string, main: boolean) => ({ bot, handle: label.toLowerCase(), label, does: "", main, running: false, last: { at, from: "teammate", text: "Hello" }, fresh: 0 });
 let on = true;
 /** How late the chats come (ms): the page has written its address by then, so the ticket's own entry gets the same one. */
@@ -60,8 +66,10 @@ beforeEach(() => {
     if (url.pathname === "/api/chat-page") return Response.json({ on, home: "east", homeName: "east", chats: on ? [mate(PIP, "Pip", true), mate(MOSS, "Moss", false)] : [], fresh: 0 });
     if (url.pathname.startsWith("/api/chat-page/chats/")) return Response.json({ bot: url.pathname.split("/")[4], home: "east", chat: null, older: null, tickets: { "west/t_two": named },
       entries: [{ uuid: "r1", at, kind: "reply", text: "On it.", tickets: [{ board: "west", ticketId: "t_two", title: "Garnet" }], saved: null }] });
+    if (url.pathname === "/api/tickets") return Response.json(url.searchParams.get("scope") === "open" ? [rowOf("east", ticket), rowOf("west", garnet), { ...rowOf("west", garnet), id: "t_tool", title: "Citrine", mainTicket: { id: "t_two", title: "Garnet" } }] : []);
+    if (url.pathname === "/api/chat-search") return Response.json({ hits: /velvet/.test(url.search) ? [{ board: "west", ticketId: "t_two", title: "Garnet", status: "review", uuid: "m1", at, who: "you", snippet: "the velvet ribbon" }] : [], total: 1, indexing: false });
     if (url.pathname === "/api/chat-page/tickets") return Response.json({ tickets: [named] });
-    if (url.pathname.endsWith("/tickets")) return Response.json({ tickets: [ticket], doneTotal: 0 });
+    if (url.pathname.endsWith("/tickets")) return Response.json({ tickets: [url.pathname.includes("/west/") ? garnet : ticket], doneTotal: 0 });
     return new Promise(() => {});
   }) as unknown as typeof fetch;
 });
@@ -136,4 +144,151 @@ for (const width of [1440, 390]) test(`${width}: a tapped reminder with the page
   await settled(100);
   await wait(() => !chatRouteNow());
   expect([!!get(".chatp, .chat-page"), !!get(".sortable-card, .card")]).toEqual([false, true]);
+});
+
+// ---- ⌘K on the page, and the phone's way back to the list ----
+
+const frameSrc = () => get(".chatp-ticket:not([data-off]) iframe")?.getAttribute("src") ?? null;
+const bar = () => get(".cmdbar");
+/** ⌘K, the words, and the row that has them. */
+const search = async (words: string, row: string) => {
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+  const field = (await wait(() => get(".cmdbar input"))) as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, words);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  (await wait(() => [...document.querySelectorAll<HTMLElement>(".cmdbar-item")].find((r) => r.textContent!.includes(row)), 3000, `a row with ${row}`)).click();
+  await wait(() => !bar());
+  await settled(30);
+};
+const panel = () => get("aside.panel");
+const sheet = () => get(".chatp-sheet");
+/** The page as a reload starts it: the address and its entry stay, the app is new. */
+const reload = async () => {
+  root.unmount();
+  document.body.innerHTML = "";
+  resetBackEntries();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root.render(createElement(App));
+};
+const openChat = async () => {
+  await start("#/east");
+  await wait(() => [...document.querySelectorAll(".dock button, .phone-nav button")].some((b) => b.textContent?.includes("Chat")));
+  if (window.innerWidth > 720) { press("g"); press("h"); }
+  else [...document.querySelectorAll<HTMLElement>(".phone-nav button")].find((b) => b.textContent?.includes("Chat"))!.click();
+  await shows("Pip");
+  await address("#/~chat");
+};
+
+for (const [board, id, title] of [["west", "t_two", "Garnet"], ["east", "t_one", "Opal"]]) {
+  test(`⌘K on the page: ${title} of ${board} opens beside the chat; closing it or a reload stays on the page`, async () => {
+    await openChat();
+    await search(title, title);
+    await address(`#/~chat/${PIP}/${board}/${id}`);
+    expect([frameSrc(), panel(), chatWith()]).toEqual([`/#/${board}/${id}`, null, "Chat with Pip"]);
+    get(".chatp-ticket")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await address("#/~chat");
+    expect(frameSrc()).toBeNull();
+    await reload();
+    await shows("Pip");
+    await address("#/~chat");
+    // The board under the page is still the one it was opened from.
+    history.back();
+    await shows(null);
+    await address("#/east");
+  });
+}
+
+test("⌘K on the page, then Back, Forward and a reload with the ticket open", async () => {
+  await openChat();
+  await search("Garnet", "Garnet");
+  await address(`#/~chat/${PIP}/west/t_two`);
+  history.back();
+  await address("#/~chat");
+  expect(frameSrc()).toBeNull();
+  history.forward();
+  await address(`#/~chat/${PIP}/west/t_two`);
+  await wait(() => frameSrc() !== null);
+  await reload();
+  await shows("Pip");
+  await address(`#/~chat/${PIP}/west/t_two`);
+  await wait(() => frameSrc() === "/#/west/t_two");
+});
+
+test("⌘K: a message in a ticket's chat and a task open over the page, and Back returns to it", async () => {
+  await openChat();
+  for (const [words, row] of [["velvet", "ribbon"], ["Citrine", "Citrine"]]) {
+    await search(words, row);
+    await wait(() => location.hash.startsWith("#/west/t_two") && panel());
+    // The task lies over its main ticket: a step of its own.
+    if (location.hash.includes("sheet=")) {
+      history.back();
+      await address("#/west/t_two");
+    }
+    history.back();
+    await address("#/~chat");
+    await wait(() => !panel());
+    expect(chatWith()).toBe("Chat with Pip");
+  }
+  history.back();
+  await address("#/east");
+});
+
+test("⌘K away from the page still opens the ticket on its board", async () => {
+  await start("#/east");
+  await search("Garnet", "Garnet");
+  await address("#/west/t_two");
+  await wait(panel);
+  expect(chatWith()).toBeNull();
+});
+
+test("phone: a ticket found from the page opens over it, and Back returns to the chat", async () => {
+  window.happyDOM.setInnerWidth(390);
+  await openChat();
+  await search("Garnet", "Garnet");
+  await address("#/west/t_two");
+  await wait(panel);
+  history.back();
+  await address("#/~chat");
+  await wait(() => !panel());
+  expect([chatWith(), sheet()]).toEqual(["Chat with Pip", null]);
+  history.back();
+  await address("#/east");
+});
+
+test("phone: Back from a ticket of the sheet is the sheet at its place, then the chat, then the board", async () => {
+  window.happyDOM.setInnerWidth(390);
+  await openChat();
+  (await wait(() => get(".chatp-line"))).click();
+  (await wait(sheet)).scrollTop = 120;
+  get(".chatp-sheet .chatp-go")!.click();
+  await address("#/west/t_two");
+  await wait(panel);
+  expect(sheet()).toBeNull();
+  history.back();
+  await wait(sheet, 3000, "the sheet again");
+  expect([location.hash, panel(), sheet()!.scrollTop]).toEqual(["#/~chat", null, 120]);
+  history.back();
+  await wait(() => !sheet());
+  expect([location.hash, chatWith()]).toEqual(["#/~chat", "Chat with Pip"]);
+  history.back();
+  await address("#/east");
+  expect(chatWith()).toBeNull();
+});
+
+test("phone: a ticket opened from the chat returns to the chat, also after one from the sheet", async () => {
+  window.happyDOM.setInnerWidth(390);
+  await openChat();
+  (await wait(() => get(".chatp-line"))).click();
+  (await wait(() => get(".chatp-sheet .chatp-go"))).click();
+  await wait(panel);
+  history.back();
+  await wait(sheet, 3000, "the sheet again");
+  history.back();
+  await wait(() => !sheet());
+  (await wait(() => get(".chat-log .tk-title"))).click();
+  await wait(panel);
+  history.back();
+  await wait(() => !panel());
+  await settled(50);
+  expect([location.hash, sheet()]).toEqual(["#/~chat", null]);
 });

@@ -32,7 +32,7 @@ export function countGroups(tickets: PageTicket[], by?: string): Record<GroupId,
 }
 
 /** The page's teammates, for the names and models beside a ticket. */
-export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { handle?: string; runsOn?: RunsOn | null };
+export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { handle?: string; runsOn?: PageChat["runsOn"] | null };
 export const MatesContext = createContext<readonly Mate[]>([]);
 
 /** Who is on a ticket, for its row: nothing for the main teammate, "Olive", or "Pip on Sonnet 5.6" when it has a model of its own. */
@@ -45,7 +45,8 @@ export function rowWho(t: PageTicket, mates: readonly Mate[]): string | null {
 /** Over the open ticket: its teammate, and the model that answers there. */
 export function openWho(t: PageTicket | undefined, mates: readonly Mate[]): { name: string; model: string | null } | null {
   const m = t && mates.find((x) => x.bot === t.who);
-  const on = t?.runsOn ?? m?.runsOn;
+  // The teammate's default is the one of the chats' home board; a ticket's own board can have another.
+  const on = t?.runsOn ?? (m?.runsOn?.modelDefault ? { ...m.runsOn, model: null, modelLabel: null } : m?.runsOn);
   return m ? { name: m.label, model: on ? modelWords(on) : null } : null;
 }
 

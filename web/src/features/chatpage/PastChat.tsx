@@ -4,7 +4,7 @@ import { ChatEntries } from "./ChatEntries";
 import { chatRows } from "./chatRows";
 import { usePageChat } from "./usePageChat";
 
-/** The chat where a search found something: that message at the end, older ones above it, and the way back to the newest. */
+/** The chat where a search found something: that message with up to 6 newer ones below it, older ones above it, and the way back to the newest. */
 export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChange, onNewest }: {
   chat: PageChat;
   home: string;

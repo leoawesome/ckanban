@@ -113,6 +113,14 @@ test("the model stands in the list and in the header; a quiet teammate says what
   expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["What Moss keeps in mind", "Open Moss in Team", "Make main"]);
 });
 
+test("a model nobody chose is named, with a title that says it is the default; a chosen one has none", async () => {
+  const runs = { ai: "claude", aiName: "Claude", model: "opus", effort: null, modelLabel: "Claude Opus 5.6", modelDefault: true };
+  chats = [mate(PIP, "Pip", { runsOn: runs }), mate(MOSS, "Moss")];
+  await open();
+  expect([...document.querySelectorAll<HTMLElement>(".chatp-model")].map((e) => [e.textContent, e.title])).toEqual([[", on Opus 5.6", "The default now"], [", on Opus 5.6", ""]]);
+  expect(document.querySelector<HTMLElement>(".chatp-who small b")!.title).toBe("The default now");
+});
+
 test("Make main puts that teammate on top, keeps its chat open, and isn't there on the main one", async () => {
   chats.push(mate(MOSS, "Moss"));
   answers["PATCH "] = () => { chats = [mate(MOSS, "Moss", { main: true }), mate(PIP, "Pip", { main: false })]; return Response.json({ on: true, home: "shop", homeName: "", chats, fresh: 0 }); };
@@ -520,6 +528,23 @@ test("a reply that was cut off sends its question again; suggested answers send 
   expect(page()).not.toContain("ckanban-replies");
 });
 
+test("Retry stays when the board's news and a reminder come after a reply that was cut off, with its ticket under it; a new message takes it away", async () => {
+  tickets = [ticket("Roses", "asks", { ask: "Which red?" }), ticket("Hours", "check")];
+  const cut = [said("u1", "Go"), reply("r1", null, { incomplete: true, retry: "tok", tickets: [named("Hours")] })];
+  entries = [...cut, { uuid: "n1", at, kind: "news", what: "asks", ...named("Roses"), text: "Which red?" }, { uuid: "m1", at, kind: "reminder", what: "reminder", text: "Call the printer" }];
+  await open();
+  await until(() => page().includes("Call the printer"));
+  expect(document.querySelector('[data-entry="r1"]')!.textContent).toContain("Hours");
+  expect(button("Retry")).toBeDefined();
+  button("Retry").click();
+  await until(() => sent("/messages").length);
+  expect(sent("/messages")).toEqual([{ retry: "tok" }]);
+  entries = [said("u1", "Go"), reply("r1", null, { incomplete: true, retry: null, tickets: [named("Hours")] }), said("u2", "Something else")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Something else"));
+  expect(button("Retry")).toBeUndefined();
+});
+
 test("a tapped answer that failed is still a tapped one at Retry", async () => {
   entries = [said("u1", "Go"), reply("r2", 'Shall I?\n<ckanban-replies>["Yes, go ahead"]</ckanban-replies>')];
   answers[`POST chats/${PIP}/messages`] = () => { throw new Error("offline"); };
@@ -594,6 +619,22 @@ test("search goes further back by itself while a part has no hit, then on reques
   expect(calls.at(-1)!.path).toContain("before=b-h2");
   button("Back to the newest").click();
   await until(() => box());
+});
+
+test("a found message is marked and stands above its answer, whose ticket has its row", async () => {
+  await open();
+  answers[`GET chats/${PIP}/search`] = () => Response.json({ hits: [{ uuid: "h1", at, kind: "user", text: "Rose boxes", before: "b-h1" }], more: false, next: null });
+  tickets = [ticket("Roses", "check")];
+  entries = [said("h1", "Rose boxes"), reply("h2", "Started it.", { tickets: [named("Roses")] }), said("h3", "Thanks"), { uuid: "h4", at, kind: "news", what: "ready", ...named("Roses"), text: "" }];
+  button("Search older messages").click();
+  await type(await until(() => document.querySelector<HTMLInputElement>("input[type=search]")), "rose");
+  (await until(() => document.querySelector<HTMLElement>(".qc-row"))).click();
+  await until(() => document.querySelector(".chatp-hit"));
+  expect([...document.querySelectorAll(".chatp-hit")].map((e) => e.getAttribute("data-entry"))).toEqual(["h1"]);
+  expect(document.activeElement!.getAttribute("data-entry")).toBe("h1");
+  expect(page()).toContain("Started it.");
+  // Named twice on this page: one row has its state and buttons, the other is a link.
+  expect([...document.querySelectorAll(".chatp-chat .tk")].filter((e) => e.textContent!.includes("Ready to check"))).toHaveLength(1);
 });
 
 test("Change opens what it keeps in mind; Save sends the revision it was read at, Undo takes the last change back", async () => {

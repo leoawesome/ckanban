@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { Modal } from "../../components/Modal";
 import type { PageTicket } from "../../lib/api";
@@ -6,9 +6,34 @@ import { TicketList } from "./TicketList";
 import { countGroups, needsText } from "./ticketWords";
 import type { AllTickets } from "./useAllTickets";
 
-/** Phones: what matters most of all tickets ("1 needs you") in the row on top; a tap opens them all as a sheet. */
-export function TicketsLine({ all, onOpen }: { all: AllTickets; onOpen: (t: Pick<PageTicket, "board" | "id">) => void }) {
+/**
+ * Phones: what matters most of all tickets ("1 needs you") in the row on top; a tap opens them all as a sheet. A ticket
+ * opened from the sheet returns to it, at the same place.
+ */
+export function TicketsLine({ all, covered, onOpen }: {
+  all: AllTickets;
+  /** A ticket is open over the page. */
+  covered: boolean;
+  onOpen: (t: Pick<PageTicket, "board" | "id">) => void;
+}) {
   const [open, setOpen] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  /** The window scrolls, not the list in it (`.modal` on a phone). */
+  const scroller = () => list.current?.closest<HTMLElement>(".modal");
+  /** Where the sheet stood when a ticket was opened from it; null: the ticket comes from the chat. */
+  const back = useRef<number | null>(null);
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    const closed = wasCovered.current && !covered;
+    wasCovered.current = covered;
+    if (closed && back.current !== null) afterBackSteps(() => setOpen(true));
+  }, [covered]);
+  useLayoutEffect(() => {
+    const el = scroller();
+    if (!open || !el) return;
+    if (back.current !== null) el.scrollTop = back.current;
+    back.current = null;
+  }, [open]);
   const n = countGroups(all.tickets ?? []);
   const parts = [
     { id: "needs", n: n.needs, text: needsText(n.needs) },
@@ -26,8 +51,8 @@ export function TicketsLine({ all, onOpen }: { all: AllTickets; onOpen: (t: Pick
       )}
       {open && (
         <Modal title="All tickets" subtitle="Every board" onClose={() => setOpen(false)} focusDialog className="chatp-sheet">
-          {/* The sheet's Back step goes first, so Back from the ticket returns to the chat. */}
-          <TicketList all={all} onOpen={(t) => { setOpen(false); afterBackSteps(() => onOpen(t)); }} />
+          {/* The sheet's Back step goes first, so the ticket opens over the chat. */}
+          <div ref={list}><TicketList all={all} onOpen={(t) => { back.current = scroller()?.scrollTop ?? 0; setOpen(false); afterBackSteps(() => onOpen(t)); }} /></div>
         </Modal>
       )}
     </>

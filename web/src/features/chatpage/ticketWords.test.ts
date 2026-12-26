@@ -26,3 +26,11 @@ test("a row names its teammate only when it isn't the main one, and a model only
   expect([by("p"), by("o"), by("p", on("sonnet", "Sonnet 5.6")), by("m"), by("gone"), undefined].map((x) => openWho(x, mates)))
     .toEqual([{ name: "Pip", model: "Opus 5.6" }, { name: "Olive", model: "Codex default" }, { name: "Pip", model: "Sonnet 5.6" }, { name: "Moss", model: null }, null, null]);
 });
+
+test("over an open ticket a teammate's default model isn't named: the ticket's own board can have another", () => {
+  const on = { ai: "claude" as const, aiName: "Claude", model: "opus", modelLabel: "Claude Opus 5.6", effort: null };
+  const mates = [{ bot: "p", label: "Pip", main: true, runsOn: { ...on, modelDefault: true as const } }];
+  const elsewhere = { ...t("asks"), board: "flowers", who: "p" };
+  expect(openWho(elsewhere, mates)).toEqual({ name: "Pip", model: "Claude default" });
+  expect(openWho({ ...elsewhere, runsOn: { ...on, model: "sonnet", modelLabel: "Claude Sonnet 5.6" } }, mates)).toEqual({ name: "Pip", model: "Sonnet 5.6" });
+});
