@@ -7,7 +7,7 @@ use ckanban_core::jsnum;
 use serde_json::Value;
 
 /// Flags that take no value.
-const BOOLEAN_FLAGS: [&str; 6] = ["json", "force", "claude", "codex", "no-logs", "include-tool"];
+const BOOLEAN_FLAGS: [&str; 9] = ["json", "force", "claude", "codex", "no-logs", "include-tool", "with-ticket", "with-log", "preview"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Flag {

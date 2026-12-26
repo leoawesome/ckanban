@@ -61,7 +61,7 @@ pub fn failed_line(error: &str) -> String {
             r"API Error:? ?\(?([0-9]{3})\b",
             r"(?i)prompt is too long",
             r"(?i)API Error.*overloaded",
-            r"Can't reach the API|ECONNRE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed",
+            r"Can't reach the API|ECONNRE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|Unable to connect to API($|[^:])|Connection lost before a response|went to sleep before a response",
             r"^[A-Za-z0-9_]+ exited with code -?[0-9]+$",
             r"^([\[{<]|[A-Za-z]+(Error|Exception):|Traceback |thread ')",
         ]

@@ -980,13 +980,13 @@ pub fn notes_section(notes: &[&Comment]) -> String {
 /// Ticket chats file ckanban bugs on the user's request (`bugReportRule`).
 pub fn bug_report_rule(t: &Ticket) -> String {
     cat!(
-        "If the user asks to report a bug in ckanban itself (this board app, not their project): draft a title and a markdown description (what happened, numbered steps to reproduce, expected vs actual), show it and wait for their yes, then file it with the ckanban `report_bug` tool (ticketId \"",
+        "If the user asks to report a bug in ckanban itself (this board app, not their project): draft a title and a markdown description (what happened, numbered steps to reproduce, expected vs actual). The report is public on GitHub: keep names, companies and work links out of it. Look at the exact text with the ckanban `report_bug` tool and `preview: true` (ticketId \"",
         t.id,
         "\") or `",
         deps::helper_command(),
         " ticket report-bug ",
         t.id,
-        " --title \"<title>\" --body-file -` (description on stdin), and reply with the issue URL or the fallback link it prints.",
+        " --title \"<title>\" --body-file - --preview` (description on stdin), show the user that text, say it will be public and wait for their yes. Then send it the same way without preview, and reply with the issue URL or the fallback link it prints. The ticket's own text and log stay out unless you attach them; do that only when it helps and the user saw them in the preview.",
     )
 }
 

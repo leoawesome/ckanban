@@ -336,6 +336,8 @@ pub struct RunLoop {
     pub(super) asks: Mutex<Vec<(Arc<RunHandle>, CutOff, Option<(String, String)>)>>,
     /// Runs as each attempt's activity log number (`runCount + 1` at the start of a work run).
     pub(super) versions: crate::runs::model_versions::ModelVersions,
+    /// The size at which chats really get summarised, for the Context panel.
+    pub(crate) compact_sizes: Arc<crate::runs::compact_size::CompactSizes>,
     pub(super) digests: Arc<crate::runs::activity_digest::ActivityDigests>,
     /// R6's view of the board, for the PR routes.
     pub(super) ops: std::sync::OnceLock<Arc<dyn crate::git::ops::BoardOps>>,
@@ -436,6 +438,7 @@ impl RunSt {
 impl RunLoop {
     pub fn new(d: RunLoopDeps) -> Arc<RunLoop> {
         let versions = crate::runs::model_versions::ModelVersions::new(Some(d.root.join("model-versions.json")));
+        let compact_sizes = Arc::new(crate::runs::compact_size::CompactSizes::new(Some(d.root.join("compact-sizes.json"))));
         let providers = crate::provider::Providers::new(d.opts.claude_bin.clone());
         let provider: Arc<dyn Provider> = providers.claude();
         Arc::new_cyclic(|me| RunLoop {
@@ -464,6 +467,7 @@ impl RunLoop {
             features_seen: Mutex::new(None),
             asks: Mutex::new(Vec::new()),
             versions,
+            compact_sizes,
             digests: crate::runs::activity_digest::ActivityDigests::new(),
             ops: std::sync::OnceLock::new(),
             recall: std::sync::OnceLock::new(),

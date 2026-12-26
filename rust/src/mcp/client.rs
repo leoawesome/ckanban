@@ -381,8 +381,9 @@ impl Client {
     pub async fn remove_always_ok(&self, rule: &str, run: Option<&str>) -> R<Value> {
         self.req("DELETE", &format!("/api/always-ok/{}", enc(rule)), None, Self::by(run)).await
     }
-    pub async fn report_bug(&self, input: &Value) -> R<Value> {
-        self.req("POST", "/api/bug-report", Some(input), vec![]).await
+    /// A preview has its own address: a board from before it answers 404 there instead of filing the report.
+    pub async fn report_bug(&self, input: &Value, preview: bool) -> R<Value> {
+        self.req("POST", if preview { "/api/bug-report/preview" } else { "/api/bug-report" }, Some(input), vec![]).await
     }
 
     // Connections.

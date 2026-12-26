@@ -601,7 +601,7 @@ fn setup(p: &Parsed, target: Option<&str>, c: &Client) -> R<()> {
 }
 
 fn report_bug(p: &Parsed, id: Option<&str>, c: &Client) -> R<()> {
-    let usage = "ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--no-logs]";
+    let usage = "ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--with-ticket] [--with-log] [--preview]";
     let title = need(p.str("title").map(str::trim), usage)?.to_string();
     // An empty id needs no board but is still sent, as Bun does.
     let slug = match id.filter(|i| !i.is_empty()) {
@@ -617,11 +617,24 @@ fn report_bug(p: &Parsed, id: Option<&str>, c: &Client) -> R<()> {
     if let Some(i) = id {
         input.insert("ticketId".into(), json!(i));
     }
-    let include: &[&str] = if p.on("no-logs") { &["env", "ticket"] } else { &["env", "ticket", "log"] };
-    input.insert("include".into(), json!(include));
+    // The report is public: the ticket's text and log go along only when named. (`--no-logs` is still taken and changes
+    // nothing: it is what happens anyway.)
+    let (with_ticket, with_log) = (p.on("with-ticket"), p.on("with-log"));
+    if with_ticket || with_log {
+        need(id.filter(|i| !i.is_empty()), usage)?;
+    }
+    let parts: Vec<&str> = [("ticket", with_ticket), ("log", with_log)].into_iter().filter(|p| p.1).map(|p| p.0).collect();
+    // `include` for a board from before `attach`: without it that one sends everything.
+    input.insert("include".into(), json!([&["env"], parts.as_slice()].concat()));
+    if !parts.is_empty() {
+        input.insert("attach".into(), json!(parts));
+    }
     input.insert("source".into(), json!(if run_profile().is_some() { "ai" } else { "cli" }));
-    let r = c.req("POST", "/api/bug-report", Some(&Value::Object(input)), &[], false)?;
-    out(&if p.on("json") { pretty(&r) } else { text::bug_report_text(&r) });
+    // Its own address: a board from before it answers 404 there instead of filing the report.
+    let path = if p.on("preview") { "/api/bug-report/preview" } else { "/api/bug-report" };
+    let r = c.req("POST", path, Some(&Value::Object(input)), &[], false)?;
+    let left_out = if id.is_some_and(|i| !i.is_empty()) && !with_ticket && !with_log { "\nThe ticket's details and run log were left out (--with-ticket and --with-log add them)." } else { "" };
+    out(&if p.on("json") { pretty(&r) } else { text::bug_report_text(&r) + left_out });
     Ok(())
 }
 

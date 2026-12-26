@@ -389,26 +389,46 @@ describe("ticket take-device and release-device", () => {
 });
 
 describe("ticket report-bug", () => {
+  const usage = "usage: ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--with-ticket] [--with-log] [--preview]\n";
+
   test("body sent, source cli or ai, and both texts", async () => {
     let answer: unknown = { url: "https://github.com/o/r/issues/1", fallbackUrl: "https://x", error: null, screenshots: [] };
     serve((r) => (r.path === "/api/bug-report" ? { json: answer } : undefined));
     expect(await run(["ticket", "report-bug", "--title", " Broken ", "--body", "It broke"])).toEqual({ code: 0, stdout: "Created https://github.com/o/r/issues/1\n", stderr: "" });
     // No id: no profile lookup.
     expect(fb.seen.map((s) => s.path)).toEqual(["/api/bug-report"]);
-    expect(fb.seen[0].body).toEqual({ title: "Broken", description: "It broke", include: ["env", "ticket", "log"], source: "cli" });
+    expect(fb.seen[0].body).toEqual({ title: "Broken", description: "It broke", include: ["env"], source: "cli" });
 
     answer = { url: null, fallbackUrl: "https://github.com/o/r/issues/new?title=x", error: "gh not found", screenshots: ["a.png", "b.png"] };
     fb.seen.length = 0;
+    // An id alone sends nothing of the ticket, and --no-logs (older scripts) changes nothing.
     const r = await run(["ticket", "report-bug", ID, "--title", "T", "--no-logs"], { env: { CKANBAN_TICKET: `beta/${ID}` } });
     expect(r.code).toBe(0);
     expect(r.stdout).toBe("Could not create the issue: gh not found\nOpen this link to file it in the browser instead (title and body are prefilled):\n" +
-      "https://github.com/o/r/issues/new?title=x\n2 screenshot(s) from the ticket were not uploaded; ask the user to drag them into a comment on the issue.\n");
+      "https://github.com/o/r/issues/new?title=x\n2 screenshot(s) from the ticket were not uploaded; ask the user to drag them into a comment on the issue.\n" +
+      "The ticket's details and run log were left out (--with-ticket and --with-log add them).\n");
     expect(fb.seen.map((s) => s.path)).toEqual(["/api/profiles", "/api/bug-report"]);
-    expect(fb.seen[1].body).toEqual({ title: "T", description: "", profile: "beta", ticketId: ID, include: ["env", "ticket"], source: "ai" });
+    expect(fb.seen[1].body).toEqual({ title: "T", description: "", profile: "beta", ticketId: ID, include: ["env"], source: "ai" });
 
-    expect(await run(["ticket", "report-bug", "--body", "x"])).toEqual({
-      code: 1, stdout: "", stderr: "usage: ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--no-logs]\n",
+    expect(await run(["ticket", "report-bug", "--body", "x"])).toEqual({ code: 1, stdout: "", stderr: usage });
+  });
+
+  test("the ticket and the log go along only when named, and --preview asks for the text", async () => {
+    const env = { CKANBAN_TICKET: `beta/${ID}` };
+    serve((r) => (r.path.startsWith("/api/bug-report") ? { json: { preview: true, title: "T", body: "It broke\n\n### Version and system", screenshots: [] } } : undefined));
+    const r = await run(["ticket", "report-bug", ID, "--title", "T", "--body", "It broke", "--with-ticket", "--with-log", "--preview"], { env });
+    expect(fb.seen[1].body).toEqual({
+      title: "T", description: "It broke", profile: "beta", ticketId: ID, include: ["env", "ticket", "log"], attach: ["ticket", "log"], source: "ai",
     });
+    // Its own address: a board from before the update answers 404 there instead of filing the report.
+    expect(fb.seen[1].path).toBe("/api/bug-report/preview");
+    expect(r).toEqual({ code: 0, stderr: "", stdout: "Nothing was sent. This would be public on GitHub:\n\nT\n\nIt broke\n\n### Version and system\n" });
+    fb.seen.length = 0;
+    await run(["ticket", "report-bug", ID, "--title", "T", "--with-ticket"], { env });
+    expect(fb.seen[1].path).toBe("/api/bug-report");
+    expect(fb.seen[1].body).toMatchObject({ include: ["env", "ticket"], attach: ["ticket"] });
+    // Neither without a ticket to take it from.
+    expect(await run(["ticket", "report-bug", "--title", "T", "--with-log"])).toEqual({ code: 1, stdout: "", stderr: usage });
   });
 });
 

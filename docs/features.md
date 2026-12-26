@@ -30,7 +30,6 @@ Everything the board does, in depth. Back to the [README](../README.md).
   - **Planning and Backlog chats can act outside the project on request.** When you ask in the chat, Claude can call an outside service, use the browser, run a command or install a tool outside the project folder. Project files stay unchanged; the work starts when the ticket moves to Ready.
   - **Planning chats can manage the board on request.** Ask a Planning chat to move, edit, create, comment on, chat with or stop other tickets on its board and it does, logged on each ticket. Deleting shows a *Delete* card you confirm; it never touches its own ticket or other boards.
 - **Changes tab: review the diff, comment on lines**: tickets with a worktree get a *Changes* tab (with the changed-file count) showing the branch's diff against its merge-base with the base branch, including uncommitted and untracked files. The file sidebar shows a *Tree* (default) or a flat *List* (remembered); the diff is unified with old/new line numbers, *Hide whitespace* and *↻ Refresh*. Binary files and files over 3000 diff lines are listed without content. Hover a line and click **+** to comment; comments show under their line (edit, delete) and survive tab switches and reloads. *Send N comments to Claude* posts them as one follow-up message (`path:line`, the code line, your comment) and switches to the chat; *Discard all* drops them. Sent comments stay on the ticket (every device shows them) and Claude answers each one with the `answer_review` tool: the comment shows *Fixed* or *Open* with Claude's note, you can mark it yourself (*Mark fixed*, *Reopen*), comments still waiting when the run ends count as open, and *Send N open again* sends the open ones back as one message.
-- **Terminal handoff**: *Resume in your terminal* in the ticket's ⋯ menu copies `cd <dir> && claude --resume <id>`, so you can continue the ticket's session yourself once Claude is done. *Continue a Claude Code chat…* links a chat you started in the terminal to the ticket instead.
 - **Live workflow view**: when Claude starts a workflow, the ticket chat shows it as one live block: progress, how many helper agents are done, time and cost, a row per helper (click it for its result), *Show script* and *Stop workflow*.
 - **Cold chat note**: above the chat box of a long chat (50k tokens or more), a green note counts down how long Claude keeps the chat ready (usually 1 hour). After that a yellow note says the next message makes Claude read the whole chat again, with its size and cost.
 - **Rewind**: hover one of your messages and click *⟲ Rewind* to go back to before it. It says what goes away; *Rewind chat and files* also puts the project files back (files you edited yourself since then are reset too), *Chat only* keeps them. Your message goes back into the chat box. Not while Claude is working or a message is waiting.
@@ -162,7 +161,7 @@ ckanban ticket chat <id> "also handle the empty state"
 ckanban ticket comment <id> "note for the next run"
 ckanban ticket stop <id>
 ckanban ticket delete <id>
-ckanban ticket report-bug [<id>] --title "Chat froze" --body "1. ..." [--no-logs]   # files a ckanban bug on GitHub
+ckanban ticket report-bug [<id>] --title "Chat froze" --body "1. ..." [--with-ticket] [--with-log] [--preview]   # files a ckanban bug on public GitHub
 ckanban ticket setup <id>          # install the ticket's dependencies in its copy of the folder
 ckanban ticket take-device <name>  # inside a run: take a shared device (release-device lets go)
 ```
@@ -171,7 +170,7 @@ Add `--profile <slug>` to pick a board explicitly and `--json` for machine-reada
 
 ## Reporting bugs
 
-Found a bug in ckanban? Use **⋯ → Report a bug** in the header. You see everything that will be sent (version and OS, ticket details, last run result and log tail) and can untick any of it; home and data paths and secret-looking values are hidden. It's filed as an issue on `leoawesome/ckanban` with `gh`. Without `gh` (or logged out) you get a prefilled GitHub link instead. `gh` can't upload images, so screenshots are listed for you to drag into the issue. In a ticket chat you can also ask Claude to "report this as a ckanban bug": it drafts the issue, asks you to confirm, then files it.
+Found a bug in ckanban? Use **⋯ → Report a bug** in the header. You see everything that will be sent (version and OS, ticket details, last run result and log tail) and can untick any of it; home and data paths and secret-looking values are hidden. It's filed as an issue on `leoawesome/ckanban` with `gh`. Without `gh` (or logged out) you get a prefilled GitHub link instead. `gh` can't upload images, so screenshots are listed for you to drag into the issue. In a ticket chat you can also ask Claude to "report this as a ckanban bug": it shows you the exact text, which will be public, and files it after your yes. The ticket's own text and log stay out unless you saw them there too.
 
 ## claude.ai artifacts from board runs
 

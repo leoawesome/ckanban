@@ -13,7 +13,7 @@ export function failedLine(error: string | null | undefined): string {
   if (code === "401" || code === "403") return "The AI's service didn't accept the sign-in. Sign in again first.";
   if (code === "429" || code?.startsWith("5") || /API Error.*overloaded/i.test(first)) return "The AI's service is busy or down. Try again in a few minutes.";
   if (code) return `The AI's service refused the request (error ${code}).`;
-  if (/Can't reach the API|ECONNRE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed/.test(first)) return "The AI's service couldn't be reached. Check the internet connection.";
+  if (/Can't reach the API|ECONNRE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|Unable to connect to API($|[^:])|Connection lost before a response|went to sleep before a response/.test(first)) return "The AI's service couldn't be reached. Check the internet connection.";
   if (first.startsWith("API Error")) return "The AI's service answered with an error.";
   if (/^\w+ exited with code -?\d+$/.test(first)) return "The AI stopped without saying why.";
   if (/^([[{<]|[A-Za-z]+(Error|Exception):|Traceback |thread ')/.test(first)) return "The AI stopped with a technical error.";

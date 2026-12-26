@@ -872,7 +872,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .badge.share { background: var(--warn-soft); color: var(--warn); white-space: normal; }
 .card-share-note { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 .card-share-note .link-btn { font-size: var(--fs-xs); }
-@media (pointer: coarse) { .card-share-note .link-btn { min-height: var(--tap); } }
+/* A 44px link inside the sentence would tear its lines apart: by touch it stands on its own line. */
+@media (pointer: coarse), (max-width: 720px) { .card-share-note .link-btn { display: flex; align-items: center; min-height: var(--tap); } }
 .card-share-note .field-error { margin-top: var(--sp-1); }
 /* The moment a run ends: the spinner becomes ✓, ✕ or ! and the chip flashes once. */
 .badge.finish { animation: finish-flash 400ms var(--ease-out); }
@@ -3747,6 +3748,9 @@ input[aria-invalid="true"] { border-color: var(--err); }
 .bug-block summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 500; }
 .bug-block.off summary { color: var(--muted); text-decoration: line-through; }
 .bug-block pre { margin: var(--sp-3) 0 var(--sp-1); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-xs); }
+.bug-failed { display: flex; flex-direction: column; gap: var(--sp-4); }
+/* Scrolled into view it stops above the pinned buttons, as high as New ticket counts them. */
+@media (max-width: 720px) { .bug-failed { scroll-margin-block: var(--sp-7) calc(var(--tap) + var(--sp-3h) + var(--sp-5) + var(--sp-3)); } }
 .banner.bug-fallback { border-radius: var(--r-sm); border: 0; justify-content: space-between; flex-wrap: wrap; }
 .banner.bug-fallback a.btn { text-decoration: none; display: inline-flex; align-items: center; gap: var(--sp-2); }
 .bug-link { display: inline-flex; align-items: center; gap: var(--sp-2); word-break: break-all; }
@@ -6062,7 +6066,7 @@ a.tk-link:hover { text-decoration-style: solid; }
 .file-viewer .output-back { padding: 0 var(--sp-3h); }
 @media (max-width: 720px) {
   .file-viewer .output-back { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
-  .file-viewer .output-binary a { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
+  .output-binary a { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
 }
 .file-viewer-where {
   flex: none; padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);

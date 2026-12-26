@@ -465,7 +465,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const rawUrl = open ? api.outputUrl(slug, ticketId, open) : "";
   const binaryNote = (
     <div className="output-binary muted">
-      Binary file, {kb(current?.size ?? 0)}, no preview. <a href={rawUrl} target="_blank" rel="noreferrer">Open raw</a>
+      Binary file, {kb(current?.size ?? 0)}, no preview. <a href={open ? api.outputDownloadUrl(slug, ticketId, open) : ""} download={baseName(open ?? "")}>Download</a>
     </div>
   );
 

@@ -277,9 +277,11 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
                        using them (all at once; waits up to 4 minutes, then call again).
   ckanban ticket release-device [<name>...]
                        Let go of them (all of this run's devices when no name is given).
-  ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--no-logs]
-                       File a ckanban bug as a GitHub issue (with <id>: attach that
-                       ticket's details and last run log). Needs gh, else prints a link.
+  ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--with-ticket] [--with-log] [--preview]
+                       File a ckanban bug as a public GitHub issue. Needs gh, else prints a
+                       link. Nothing of ticket <id> goes along unless named: --with-ticket
+                       (title, description, last result), --with-log (its last run's log).
+                       --preview sends nothing and prints the exact text.
                        Ticket commands act on the board whose folder contains the current
                        directory; --profile <slug> picks another. --json prints raw JSON.
                        --body - / --body-file - read the description from stdin.
@@ -293,7 +295,7 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
 ### Argument parsing (`parseArgs`)
 
 - `--name value` and `--name=value` set a flag. `--` ends flags (the rest is positional). A lone `--` or any arg not starting with `--` is positional. Single-dash args (`-x`) are positional.
-- Boolean flags (take no value): `json`, `claude`, `codex`, `no-logs`, `include-tool`.
+- Boolean flags (take no value): `json`, `claude`, `codex`, `no-logs`, `include-tool`, `with-ticket`, `with-log`, `preview`.
 - Any other `--name` as the last arg: error `--<name> needs a value` (exit 1).
 - The value after a non-boolean flag is taken even if it starts with `--`.
 - Unknown flags are accepted and ignored.
@@ -550,11 +552,13 @@ Prints the Team response as JSON. Use a botId from teammates as the value of --t
 - release: Route same path, body `{ action: "release", names: [] }` (empty means all of this run's devices). Answer `{ released: string[] }`. Text `Let go of <a, b>.` or `Nothing to let go of.`
 - Both always exit 0 on a daemon answer (a not-ok take is not an error).
 
-### `ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--no-logs]`
+### `ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--with-ticket] [--with-log] [--preview]`
 
-- Allowed inside runs. `--title` required (trimmed); else error `usage: ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--no-logs]`.
+- Allowed inside runs. `--title` required (trimmed); else error `usage: ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--with-ticket] [--with-log] [--preview]`.
 - With an id, the profile is resolved as usual; without, no profile call.
-- Route: `POST /api/bug-report` body `{ title, description (body or ""), profile?, ticketId?, include: ["env","ticket","log"] (or ["env","ticket"] with --no-logs), source: "ai" when CKANBAN_TICKET is set else "cli" }`. Answer `{ url|null, fallbackUrl, error|null, screenshots: string[] }`.
+- Route: `POST /api/bug-report` body `{ title, description (body or ""), profile?, ticketId?, include: ["env"] plus "ticket" with --with-ticket and "log" with --with-log, attach: those two again (left out when neither), source: "ai" when CKANBAN_TICKET is set else "cli" }`; with --preview to `POST /api/bug-report/preview`. Answer `{ url|null, fallbackUrl, error|null, screenshots: string[] }`, or for a preview `{ preview: true, title, body, screenshots }`.
+- The report is public, so nothing of the ticket goes along unless named; both flags need an id (else the usage error). `--no-logs` is still accepted and does nothing. With an id and neither flag, the text ends with "The ticket's details and run log were left out (--with-ticket and --with-log add them)."
+- `--preview` sends nothing and prints `Nothing was sent. This would be public on GitHub:`, the title and the exact text.
 - Text (`bugReportText`): `Created <url>` or
 
 ```
@@ -788,7 +792,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `offer_message` | in a ticket's run or chat POST `{t}/{own}/send-cards` | card: a message ready for someone else, with Send, Edit and Not now; the user's yes comes back as a message with the exact text; elsewhere refused with the reason |
 | `update_message` | in a ticket's run or chat POST `{t}/{own}/send-cards/{id}/report` | what became of that message: sent (with the text read back), failed or withdrawn |
 | `always_ok` | GET `/api/always-ok`, DELETE `/api/always-ok/{remove}` | list what goes out without asking, or take one away; only the user adds one |
-| `report_bug` | POST `/api/bug-report` | file a ckanban bug on GitHub (source `ai`) |
+| `report_bug` | POST `/api/bug-report` | file a ckanban bug on public GitHub (source `ai`); `include` is `env` plus what `attach` names (`ticket`, `log`; `includeLogs: true` is the same as `log`; both need `ticketId`); `preview` goes to `/api/bug-report/preview`, sends nothing and returns the exact text |
 | `list_schedules` | GET `{p}/schedules` | list schedules |
 | `create_schedule` | POST `{p}/schedules`, GET `/api/cron/preview?expr=` | create a cron schedule and show its next runs |
 | `update_schedule` | PATCH `{p}/schedules/{id}` | change, pause or resume a schedule |
@@ -895,7 +899,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `stop_ticket` | `profile` string, `id`* string |  |
 | `comment_ticket` | `profile` string, `id`* string, `text`* string |  |
 | `delete_ticket` | `profile` string, `id`* string, `force` boolean, `cancelJobs` boolean\|array |  |
-| `report_bug` | `title`* string, `description`* string, `ticketId` string, `includeLogs` boolean, `profile` string |  |
+| `report_bug` | `title`* string, `description`* string, `ticketId` string, `attach` string[], `preview` boolean, `includeLogs` boolean, `profile` string |  |
 | `ask_questions` | `questions`* object[], `urgent` boolean, `why` string, `about` string[] | yes |
 | `close_question` | `why`* string |  |
 | `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |

@@ -113,6 +113,29 @@ pub fn loop_task_needs_user(t: &Tk) -> bool {
     loop_task(t) && t.status != "backlog" && t.status != "planning" && result_wakes_main(t) && !waits_on_limit(t)
 }
 
+/// Any other task whose run went wrong after its main ticket went to Done: it asked, got blocked or failed, or a test
+/// found a problem. Nobody would hear of it, so the main ticket goes back to Review for it. Not a run the user stopped,
+/// a good result, or one from before the move to Done. Gives the note's words.
+pub fn late_problem(main: &Tk, t: &Tk) -> Option<&'static str> {
+    let (Some(ended), Some(done)) = (t.s("runEndedAt"), main.s("doneAt")) else { return None };
+    // Both are ISO times in UTC, which compare as text.
+    if main.status != "done" || ended <= done {
+        return None;
+    }
+    trouble(t)
+}
+
+/// An ordinary task whose last run went wrong, whenever that was; in the words of `late_problem`.
+pub fn trouble(t: &Tk) -> Option<&'static str> {
+    if !t.tool || loop_task(t) || t.status == "backlog" || t.status == "planning" {
+        return None;
+    }
+    if ["needs_input", "blocked", "failed"].iter().any(|o| t.outcome_is(o)) {
+        return Some("needs you");
+    }
+    (t.outcome_is("done") && t.kind.as_deref() == Some("test") && t.s("verdict") == Some("problem")).then_some("found a problem")
+}
+
 /// The end of a "finished" line: what the newest run noticed but left alone (`runloop::ideas`), "" when nothing. A task
 /// has no card that offers them, so its main ticket would not hear of them otherwise.
 fn left_alone(t: &Tk) -> String {

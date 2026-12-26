@@ -20,6 +20,8 @@ export interface Step {
   summary?: string;
   /** The reply above the result line, instead of "Work complete." ("" is an empty reply). */
   text?: string;
+  /** The result line's verdict (a test ticket's). */
+  verdict?: "passed" | "problem";
   /** The result line's tryIt. */
   tryIt?: string;
   /** The result line's ideas. */

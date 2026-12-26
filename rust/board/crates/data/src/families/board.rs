@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use super::plan::{children, family_sig, finished_line, kid_waits_on_user, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, resumed_line, seen_after_stuck, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
+use super::plan::{children, family_sig, finished_line, kid_waits_on_user, late_problem, trouble, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, resumed_line, seen_after_stuck, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
 use super::rules::{MAX_LEVEL, Moved, groups_of, is_feature, link_problem, next_round_title, subtree_ids, would_loop, without_plan_link};
 use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
@@ -132,6 +132,12 @@ fn one(k: &str, v: Value) -> Map<String, Value> {
 
 fn msg((_, e): Refusal) -> String {
     e
+}
+
+/// The plan of `t`'s parent already took in `t`'s newest result (`seen`): its AI was told, or knew when the card moved.
+fn told(parent: Option<&Tk>, t: &Tk) -> bool {
+    let seen = parent.and_then(|p| p.get("plan")).and_then(|p| p.get("seen")).and_then(|s| s.get(&t.id)).and_then(Value::as_str);
+    seen.is_some() && result_sig(t).as_deref() == seen
 }
 
 /// The plan in a ticket's front matter (`t.plan`, when set).
@@ -918,6 +924,18 @@ impl Families {
     /// and remembers it came from Done (`wokeFromDone`), so it goes back there once nothing waits on the user. Only a
     /// card still in Done moves. True when it moved.
     pub fn wake_from_done(&self, slug: &str, id: &str, why: &str) -> bool {
+        self.back_to_review(slug, id, why, false)
+    }
+
+    /// `wake_from_done` for an ordinary task's late problem (`late_problem`). Steps the user left undone when they moved
+    /// the main ticket to Done must not start because of it: then its running plan is paused in the same write.
+    fn wake_for_problem(&self, slug: &str, main: &Tk, t: &Tk, why: &str) -> bool {
+        let list = self.list(slug);
+        let undone = list.direct_tasks(&main.id).any(|k| k.status == "backlog" && !waits_to_start(k) && !loop_task(k));
+        self.back_to_review(slug, &main.id, &format!("the run \"{}\" {why}", t.title), undone)
+    }
+
+    fn back_to_review(&self, slug: &str, id: &str, why: &str, pause: bool) -> bool {
         let r = self.change(slug, id, |meta| {
             if meta.get("status").and_then(Value::as_str) != Some("done") || meta.get("main") != Some(&Value::Bool(true)) {
                 return Ok(None);
@@ -926,6 +944,12 @@ impl Families {
             p.insert("status".into(), "review".into());
             p.insert("reopenedFrom".into(), Value::Null);
             p.insert(WOKE_FROM_DONE.into(), now().into());
+            if pause
+                && let Some(mut plan) = plan_in(meta).filter(|p| p.get("state").and_then(Value::as_str) == Some("running"))
+            {
+                plan.insert("state".into(), "paused".into());
+                p.insert("plan".into(), Value::Object(plan));
+            }
             Ok(Some(p))
         });
         if !matches!(r, Ok(Some(_))) {
@@ -935,7 +959,8 @@ impl Families {
         true
     }
 
-    /// After a run ends: a schedule's or automation's task that needs the user wakes its main ticket parked in Done;
+    /// After a run ends: a schedule's or automation's task that needs the user wakes its main ticket parked in Done, and
+    /// so does any other task that went wrong after the main ticket went there (its AI is told too);
     /// a main ticket woken that way (or the main ticket of the task that ended) goes back to Done when nothing is left
     /// for the user. Works from the ticket at hand and its family only.
     pub fn after_run_end(&self, slug: &str, id: &str) {
@@ -951,6 +976,29 @@ impl Families {
         let Some(main) = main_of(&list, &t).map(|i| list.at(i).clone()) else { return };
         if main.status == "done" && loop_task_needs_user(&t) && !self.is_running(slug, &t.id) {
             self.wake_from_done(slug, &main.id, &format!("the run \"{}\" needs you", t.title));
+        } else if let Some(why) = late_problem(&main, &t).filter(|_| !self.is_running(slug, &t.id) && !told(t.parent_id.as_deref().and_then(|p| self.get(slug, p)).as_deref(), &t)) {
+            let direct = t.parent_id.as_deref() == Some(main.id.as_str());
+            if !direct {
+                // A group's task: the group's own AI may be long finished, so the main ticket's hears of it. Before the
+                // move, so nothing can send the card back in between (`settle_woken` sees the event).
+                let line = finished_line(&t, &self.last_summary(slug, &t), self.report_of(slug, &t.id).as_deref());
+                self.push_event(slug, &main.id, &line);
+                // The group's plan doesn't take it in when its card is in Done: noted there, so the same result (a later
+                // reply in the task's chat) doesn't come up again.
+                if let (Some(group), Some(sig)) = (t.parent_id.as_deref(), result_sig(&t)) {
+                    let _ = self.change(slug, group, |meta| {
+                        let Some(mut plan) = plan_in(meta) else { return Ok(None) };
+                        let mut seen = plan.get("seen").and_then(Value::as_object).cloned().unwrap_or_default();
+                        seen.insert(t.id.clone(), sig.clone().into());
+                        plan.insert("seen".into(), Value::Object(seen));
+                        Ok(Some(one("plan", Value::Object(plan))))
+                    });
+                }
+            }
+            if self.wake_for_problem(slug, &main, &t, why) {
+                // Out of Done now: a finished plan opens again and its AI is woken with the result.
+                self.advance_after_run(slug, &t.id, false);
+            }
         } else if main.is(WOKE_FROM_DONE) {
             self.settle_woken(slug, &main.id);
         }
@@ -986,9 +1034,17 @@ impl Families {
         }
         // Events waiting for its next wake (its own run is over, so a plan still `awaiting` it only has to note
         // the end: a stuck plan wakes it again from Done).
-        let wake_coming = crate::index::attention::plan_active(&t)
+        // A paused plan's are still unread.
+        let wake_coming = (crate::index::attention::plan_active(&t) || t.plan_state() == Some("paused"))
             && t.get("plan").and_then(|p| p.get("inbox")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
         if wake_coming {
+            return false;
+        }
+        // A task's problem its AI hasn't been told of yet (its plan still has to take the result in, or is paused). One
+        // from before the last move to Done was there for the user to see then.
+        let list = self.list(slug);
+        let late = |k: &Tk| t.s("doneAt").is_none_or(|done| k.s("runEndedAt").is_some_and(|ended| ended > done));
+        if list.direct_tasks(id).any(|k| late(k) && trouble(k).is_some() && !told(Some(&t), k)) {
             return false;
         }
         // Its own last run asked, stopped short or failed (the card's rule may miss it without a saved chat).
@@ -998,7 +1054,6 @@ impl Families {
         if own {
             return false;
         }
-        let list = self.list(slug);
         if self.waits_on_user(slug, &list, &t) || oldest_step(&list, id, &|x| self.is_running(slug, x)).is_some() {
             return false;
         }
@@ -1023,7 +1078,7 @@ impl Families {
         if !matches!(r, Ok(Some(_))) {
             return false;
         }
-        self.note(slug, id, "Back to Done: nothing from its scheduled and automatic runs waits on you any more.");
+        self.note(slug, id, "Back to Done: nothing from its runs waits on you any more.");
         true
     }
 
@@ -1614,6 +1669,15 @@ impl Families {
             && let Some(k) = step.events.iter().filter_map(|e| kids.iter().find(|k| k.id == e.child_id)).find(|k| loop_task_needs_user(k))
         {
             if self.wake_from_done(slug, &planner.id, &format!("the run \"{}\" needs you", k.title)) {
+                self.again.lock().insert(slug.to_string());
+            }
+            return false;
+        }
+        // So does any other task that went wrong after the main ticket went to Done.
+        if done_main
+            && let Some((k, why)) = step.events.iter().filter_map(|e| kids.iter().find(|k| k.id == e.child_id)).find_map(|k| Some((k, late_problem(planner, k)?)))
+        {
+            if self.wake_for_problem(slug, planner, k, why) {
                 self.again.lock().insert(slug.to_string());
             }
             return false;
@@ -2554,6 +2618,151 @@ mod done_main_tests {
         f.advance_plans("b");
         f.after_run_end("b", &b);
         assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+    }
+
+    /// A main ticket in Done since 01:00 on 5 Dec, its plan in `state`.
+    fn finished_main(core: &Core, state: &str) -> String {
+        let id = make(core, "Shop page", json!({ "main": true, "status": "done", "outcome": "done", "runEndedAt": "2026-12-05T00:50:00.000Z", "plan": { "state": state } }));
+        // The move itself writes the time now.
+        core.tickets.patch("b", &id, json!({ "doneAt": "2026-12-05T01:00:00.000Z" }).as_object().unwrap().clone()).unwrap();
+        id
+    }
+
+    fn late(fields: Value) -> Value {
+        let mut m = json!({ "kind": "test", "status": "done", "runEndedAt": "2026-12-05T01:02:00.000Z" });
+        m.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        m
+    }
+
+    fn inbox(core: &Core, id: &str) -> Vec<String> {
+        let t = core.tickets.get("b", id).unwrap();
+        t.get("plan").and_then(|p| p.get("inbox")).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+    }
+
+    /// What the end of a run does (`runloop/board.rs`): the plans move on, then the main ticket is looked at.
+    fn run_ended(f: &Families, id: &str) {
+        f.advance_after_run("b", id, true);
+        f.after_run_end("b", id);
+    }
+
+    #[test]
+    fn a_late_problem_brings_a_finished_main_back_and_tells_its_ai() {
+        for state in ["running", "done"] {
+            for (fields, why) in [
+                (json!({ "outcome": "done", "verdict": "problem" }), "found a problem"),
+                (json!({ "outcome": "needs_input", "status": "review" }), "needs you"),
+                (json!({ "outcome": "blocked", "status": "review" }), "needs you"),
+                (json!({ "outcome": "failed", "status": "review" }), "needs you"),
+            ] {
+                let (_d, core, f) = setup();
+                let main = finished_main(&core, state);
+                let k = task(&core, &main, "Check the live page", late(fields.clone()));
+                run_ended(&f, &k);
+                let t = core.tickets.get("b", &main).unwrap();
+                assert_eq!(t.status, "review", "{state} {fields}");
+                assert!(t.is(WOKE_FROM_DONE));
+                assert!(notes(&core, &main).contains(&format!("Back to Review: the run \"Check the live page\" {why}.")), "{:?}", notes(&core, &main));
+                assert_eq!(t.plan_state(), Some("running"), "{state} {fields}");
+                assert_eq!(inbox(&core, &main).iter().filter(|l| l.contains(&k)).count(), 1, "{state} {fields}: {:?}", inbox(&core, &main));
+                // Not back to Done before its AI has read it.
+                assert!(!f.settle_woken("b", &main), "{state} {fields}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_finished_main_brought_back_by_a_problem_rests_in_done_again_once_its_ai_dealt_with_it() {
+        let (_d, core, f) = setup();
+        let main = finished_main(&core, "done");
+        let k = task(&core, &main, "Check the live page", late(json!({ "outcome": "done", "verdict": "problem" })));
+        run_ended(&f, &k);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "review");
+        let mut plan = core.tickets.get("b", &main).unwrap().get("plan").cloned().unwrap();
+        plan["inbox"] = json!([]);
+        core.tickets.patch("b", &main, json!({ "plan": plan, "outcome": "done", "runEndedAt": "2026-12-05T01:10:00.000Z" }).as_object().unwrap().clone()).unwrap();
+        run_ended(&f, &main);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+        // The same result doesn't bring it back a second time, also after a reply in the task's own chat.
+        core.tickets.patch("b", &k, json!({ "runEndedAt": "2030-01-01T00:00:00.000Z" }).as_object().unwrap().clone()).unwrap();
+        run_ended(&f, &k);
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+    }
+
+    #[test]
+    fn a_finished_main_stays_done_after_a_good_an_old_or_a_stopped_result() {
+        for state in ["running", "done"] {
+            for fields in [
+                json!({ "outcome": "done", "verdict": "passed" }),
+                json!({ "outcome": "done" }),
+                json!({ "outcome": "stopped", "status": "review" }),
+                json!({ "outcome": "stopped", "status": "review", "verdict": "problem" }),
+                // Only a test gives a verdict.
+                json!({ "outcome": "done", "verdict": "problem", "kind": "build" }),
+                json!({ "outcome": "limit", "limit": { "auto": true }, "status": "review" }),
+                // Known when the user marked it done.
+                json!({ "outcome": "done", "verdict": "problem", "runEndedAt": "2026-12-05T00:58:00.000Z" }),
+                json!({ "outcome": "blocked", "status": "review", "runEndedAt": "2026-12-05T00:58:00.000Z" }),
+            ] {
+                let (_d, core, f) = setup();
+                let main = finished_main(&core, state);
+                let k = task(&core, &main, "Check the live page", late(fields.clone()));
+                run_ended(&f, &k);
+                f.advance_plans("b");
+                let t = core.tickets.get("b", &main).unwrap();
+                assert_eq!(t.status, "done", "{state} {fields}");
+                assert!(!t.is(WOKE_FROM_DONE));
+                assert!(notes(&core, &main).iter().all(|n| !n.starts_with("Back to")), "{state} {fields}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_problem_does_not_start_steps_the_user_left_undone() {
+        for state in ["running", "done"] {
+            let (_d, core, f) = setup();
+            let main = finished_main(&core, state);
+            let left = task(&core, &main, "Second page", json!({ "status": "backlog", "runCount": 0, "runEndedAt": null }));
+            let k = task(&core, &main, "Check the live page", late(json!({ "outcome": "done", "verdict": "problem" })));
+            run_ended(&f, &k);
+            f.advance_plans("b");
+            assert_eq!(core.tickets.get("b", &main).unwrap().status, "review", "{state}");
+            assert_eq!(core.tickets.get("b", &left).unwrap().status, "backlog", "{state}");
+            assert!(!f.settle_woken("b", &main), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_late_problem_in_a_group_reaches_the_main_ticket() {
+        let (_d, core, f) = setup();
+        let main = finished_main(&core, "done");
+        let group = task(&core, &main, "Texts", json!({ "status": "done", "outcome": "done", "plan": { "state": "done" } }));
+        let k = task(&core, &group, "Check the texts", late(json!({ "outcome": "done", "verdict": "problem" })));
+        run_ended(&f, &k);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "review");
+        assert!(inbox(&core, &main).iter().any(|l| l.contains(&k)), "{:?}", inbox(&core, &main));
+        assert!(!f.settle_woken("b", &main));
+        // Paused, it is still unread.
+        let mut plan = core.tickets.get("b", &main).unwrap().get("plan").cloned().unwrap();
+        plan["state"] = json!("paused");
+        core.tickets.patch("b", &main, json!({ "plan": plan }).as_object().unwrap().clone()).unwrap();
+        assert!(!f.settle_woken("b", &main));
+        // Read and marked done again: a later reply in the task's chat doesn't bring the same result back.
+        plan["state"] = json!("done");
+        plan["inbox"] = json!([]);
+        core.tickets.patch("b", &main, json!({ "plan": plan, "status": "done" }).as_object().unwrap().clone()).unwrap();
+        core.tickets.patch("b", &k, json!({ "runEndedAt": "2030-01-01T00:00:00.000Z" }).as_object().unwrap().clone()).unwrap();
+        run_ended(&f, &k);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+    }
+
+    #[test]
+    fn a_problem_from_before_done_does_not_hold_a_woken_main_in_review() {
+        let (_d, core, f) = setup();
+        let main = finished_main(&core, "done");
+        task(&core, &main, "Old check", late(json!({ "outcome": "done", "verdict": "problem", "runEndedAt": "2026-12-05T00:58:00.000Z" })));
+        core.tickets.patch("b", &main, json!({ "status": "review", "wokeFromDone": "2026-12-05T02:00:00.000Z" }).as_object().unwrap().clone()).unwrap();
+        assert!(f.settle_woken("b", &main));
     }
 
     #[test]

@@ -68,6 +68,7 @@ impl ChatExtras {
     /// The run loop: the ticket Context panel's spec. Also hooks the background
     /// Context checks after every run of a ticket and of a quick chat (`contextAfterRun`).
     pub fn set_runs(self: &Arc<Self>, runs: Arc<RunLoop>) {
+        let _ = self.contexts.sizes.set(runs.compact_sizes.clone());
         let me = self.clone();
         let r = runs.clone();
         runs.on_run_end(Arc::new(move |slug: &str, id: &str| {

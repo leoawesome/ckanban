@@ -4,8 +4,12 @@
 //!
 //! - `POST /api/bug-report/draft {profile?, ticketId?}`: the context blocks (version and system; with a ticket its
 //!   details and the tail of its last run's log) and the ticket's screenshots, all scrubbed;
-//! - `POST /api/bug-report {title, description, include?, source?, profile?, ticketId?}`: the issue, 201 with its
-//!   address, 200 with an error and the fallback address when gh failed.
+//! - `POST /api/bug-report {title, description, include?, attach?, source?, profile?, ticketId?, preview?}`: the issue, 201 with
+//!   its address, 200 with an error and the fallback address when gh failed. `preview: true` sends nothing and answers
+//!   the exact title and text (`build_issue_body`, as for the real one).
+//!
+//! The issue is public. The ticket's details and log go along only when `include` names them (an AI or the command that
+//! leaves `include` out sends neither), and as the last preview showed them: both change while a chat goes on.
 //!
 //! Scrubbing hides the data folder, the home folder, tokens and secret-looking values (`maskSecrets`); the router also
 //! masks the saved keys in the answer. The run log is read page by page from the end (at most 8 pages of 512 KB), off
@@ -28,6 +32,9 @@ pub const LOG_MAX_LINES: usize = 50;
 pub const LOG_MAX_BYTES: usize = 4096;
 /// GitHub rejects very long new-issue addresses (and browsers cut them); stay well under.
 pub const MAX_URL_LENGTH: usize = 8000;
+/// How long, and for how many tickets, a previewed ticket text and log stay the ones that are sent (`Shown`).
+const SHOWN_MS: f64 = 24.0 * 3600.0 * 1000.0;
+const SHOWN_MAX: usize = 50;
 /// Pages of the log (512 KB each) read at most for a report.
 const REPORT_LOG_PAGES: usize = 8;
 
@@ -414,7 +421,12 @@ pub async fn file_issue(title: &str, body: &str, labels: &[&str], gh: &GhRunner)
     (url.filter(|u| !u.is_empty()), None, fallback)
 }
 
+/// The ticket parts a preview showed: (board, ticket, block id) and when, with the block. In memory only: after a
+/// restart the parts are read again.
+type Shown = Vec<((String, String, String), f64, Value)>;
+
 pub struct BugReports {
+    shown: parking_lot::Mutex<Shown>,
     root: PathBuf,
     home: String,
     bun_version: Option<String>,
@@ -427,7 +439,7 @@ impl BugReports {
     }
 
     pub fn with(root: PathBuf, bun_version: Option<String>, home: String, gh: GhRunner) -> Arc<BugReports> {
-        Arc::new(BugReports { root, home, bun_version, gh })
+        Arc::new(BugReports { shown: Default::default(), root, home, bun_version, gh })
     }
 
     fn data_root(&self) -> String {
@@ -470,8 +482,32 @@ impl BugReports {
         Ok(json!({ "blocks": blocks, "screenshots": shots.iter().map(|n| format!("/api/attachments/{n}")).collect::<Vec<_>>() }))
     }
 
-    /// `submitReport`: checks the title, builds the body and files the issue.
-    pub async fn submit(&self, title: &str, description: &str, blocks: &[Value], include: Option<&[String]>, source: &str) -> Result<Value, Answer> {
+    /// Keeps the ticket parts a preview shows, so the report sends those and not newer ones nobody saw. A part the ticket
+    /// doesn't have (no log yet) is kept as null: the preview showed none.
+    fn keep_shown(&self, r#ref: &(String, String), blocks: &[Value], attach: &[String]) {
+        let now = ckanban_core::time::now_ms();
+        let mut g = self.shown.lock();
+        for id in attach {
+            let key = (r#ref.0.clone(), r#ref.1.clone(), id.to_string());
+            g.retain(|(k, _, _)| *k != key);
+            g.push((key, now, blocks.iter().find(|b| b["id"] == json!(id)).cloned().unwrap_or(Value::Null)));
+        }
+        // Two parts a ticket at most.
+        let over = g.len().saturating_sub(SHOWN_MAX * 2);
+        g.drain(..over);
+    }
+
+    /// The parts to attach as the last preview of this ticket showed them. None: one of them was never shown (or a day
+    /// ago, or before a restart).
+    fn as_shown(&self, r#ref: &(String, String), attach: &[String]) -> Option<Vec<Value>> {
+        let now = ckanban_core::time::now_ms();
+        let g = self.shown.lock();
+        let seen = |id: &String| g.iter().find(|(k, at, _)| k.0 == r#ref.0 && k.1 == r#ref.1 && k.2 == *id && now - at < SHOWN_MS).map(|(_, _, b)| b.clone());
+        attach.iter().map(seen).collect::<Option<Vec<_>>>().map(|l| l.into_iter().filter(|b| !b.is_null()).collect())
+    }
+
+    /// `submitReport`: checks the title, builds the body and files the issue (`preview`: only gives them back).
+    pub async fn submit(&self, title: &str, description: &str, blocks: &[Value], include: Option<&[String]>, source: &str, preview: bool) -> Result<Value, Answer> {
         let root = self.data_root();
         let squashed = Regex::new(r"\s+").unwrap().replace_all(crate::js::trim(title), " ").into_owned();
         let title = scrub(&squashed, Some(&root), &self.home);
@@ -482,17 +518,23 @@ impl BugReports {
             return Err(Answer::error(400, "title is too long (200 characters max)"));
         }
         let (body, shots) = build_issue_body(description, blocks, include, source, Some(&root), &self.home);
+        let screenshots = json!(shots.iter().map(|n| format!("/api/attachments/{n}")).collect::<Vec<_>>());
+        if preview {
+            return Ok(json!({ "preview": true, "title": title, "body": body, "screenshots": screenshots }));
+        }
         let labels: &[&str] = if source == "ai" { &["bug", "from-ai"] } else { &["bug"] };
         let (url, error, fallback) = file_issue(&title, &body, labels, &self.gh).await;
         let mut m = Map::new();
         m.insert("url".into(), url.map(Value::String).unwrap_or(Value::Null));
         m.insert("error".into(), error.map(Value::String).unwrap_or(Value::Null));
         m.insert("fallbackUrl".into(), Value::String(fallback));
-        m.insert("screenshots".into(), json!(shots.iter().map(|n| format!("/api/attachments/{n}")).collect::<Vec<_>>()));
+        m.insert("screenshots".into(), screenshots);
         Ok(Value::Object(m))
     }
 
-    /// `POST /api/bug-report` and `POST /api/bug-report/draft` (src/api/system.ts).
+    /// `POST /api/bug-report`, `POST /api/bug-report/draft` (src/api/system.ts) and `POST /api/bug-report/preview`: the
+    /// report's exact text, never sent. The tools ask for it at its own address, where a board from before it answers 404
+    /// (it would file the report for a `preview` field it doesn't know).
     pub async fn answer(self: &Arc<Self>, c: &Call<'_>) -> Option<Answer> {
         if c.parts.first().map(String::as_str) != Some("bug-report") || c.method != "POST" || c.parts.len() > 2 {
             return None;
@@ -518,17 +560,41 @@ impl BugReports {
         if c.parts.get(1).map(String::as_str) == Some("draft") {
             return Some(Answer::Json(200, draft));
         }
-        if c.parts.len() != 1 {
+        let preview_path = c.parts.get(1).map(String::as_str) == Some("preview");
+        if c.parts.len() != 1 && !preview_path {
             return Some(Answer::error(404, "not found"));
         }
         let source = b.get("source").and_then(Value::as_str).filter(|s| *s == "ai" || *s == "cli").unwrap_or("ui");
-        let include: Option<Vec<String>> = match b.get("include") {
-            Some(Value::Array(a)) => Some(a.iter().map(ckanban_board::runs::js::to_string).collect()),
-            _ => None,
-        };
-        let blocks = draft["blocks"].as_array().cloned().unwrap_or_default();
-        Some(match self.submit(&js(b.get("title")), &js(b.get("description")), &blocks, include.as_deref(), source).await {
-            Ok(v) => {
+        let names = |k: &str| b.get(k).and_then(Value::as_array).map(|a| a.iter().map(ckanban_board::runs::js::to_string).collect::<Vec<_>>());
+        // An AI or the command names the ticket's parts in `attach`. `include` alone doesn't count from them: a program
+        // from before `attach` puts everything in it without being asked.
+        let attach: Vec<String> = if source == "ui" { Vec::new() } else { ["ticket", "log"].map(String::from).into_iter().filter(|p| names("attach").is_some_and(|a| a.contains(p))).collect() };
+        let include = if source == "ui" { names("include") } else { Some(std::iter::once("env".to_string()).chain(attach.iter().cloned()).collect()) };
+        // What gets published can't be taken back: anything but a clear no is a preview.
+        let mut preview = preview_path || !matches!(b.get("preview"), None | Some(Value::Null | Value::Bool(false)));
+        let mut unseen = false;
+        let mut blocks = draft["blocks"].as_array().cloned().unwrap_or_default();
+        // The window shows its own draft, never a preview.
+        if let (Some(r), false) = (&r#ref, attach.is_empty()) {
+            if !preview {
+                match self.as_shown(r, &attach) {
+                    Some(parts) => {
+                        blocks.retain(|x| x["id"] == json!("env"));
+                        blocks.extend(parts);
+                    }
+                    // Nobody saw these parts yet: give the text back to show, the same call sent again publishes it.
+                    None => (preview, unseen) = (true, true),
+                }
+            }
+            if preview {
+                self.keep_shown(r, &blocks, &attach);
+            }
+        }
+        Some(match self.submit(&js(b.get("title")), &js(b.get("description")), &blocks, include.as_deref(), source, preview).await {
+            Ok(mut v) => {
+                if unseen {
+                    v["unseen"] = json!(true);
+                }
                 let status = if v["url"].is_string() { 201 } else { 200 };
                 Answer::Json(status, v)
             }
@@ -629,7 +695,10 @@ mod tests {
         let submit = parts(&["bug-report"]);
         let c = Call { method: "POST", parts: &submit, query: "", body: br#"{"title":"  "}"#, local: true, from_run: false, user: &user };
         assert_eq!(r.answer(&c).await, Some(Answer::error(400, "title is required")));
-        let c = Call { method: "POST", parts: &submit, query: "", body: br#"{"title":"It  broke","description":"x","profile":"b","ticketId":"t_1","source":"ai","include":["ticket"]}"#, local: true, from_run: false, user: &user };
+        let c = Call { method: "POST", parts: &submit, query: "", body: br#"{"title":"It  broke","description":"x","profile":"b","ticketId":"t_1","source":"ai","include":["env","ticket"],"attach":["ticket"]}"#, local: true, from_run: false, user: &user };
+        let Some(Answer::Json(200, v)) = r.answer(&c).await else { panic!() };
+        assert_eq!((&v["preview"], &v["unseen"]), (&json!(true), &json!(true)));
+        assert!(calls.lock().is_empty());
         let Some(Answer::Json(201, v)) = r.answer(&c).await else { panic!() };
         assert_eq!(v["url"], json!("https://github.com/leoawesome/ckanban/issues/12"));
         assert_eq!(v["error"], Value::Null);

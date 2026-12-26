@@ -47,9 +47,11 @@ pub const TICKET_USAGE: &str = "  ckanban profiles     List boards (profiles) an
                        using them (all at once; waits up to 4 minutes, then call again).
   ckanban ticket release-device [<name>...]
                        Let go of them (all of this run's devices when no name is given).
-  ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--no-logs]
-                       File a ckanban bug as a GitHub issue (with <id>: attach that
-                       ticket's details and last run log). Needs gh, else prints a link.
+  ckanban ticket report-bug [<id>] --title <t> [--body <md> | --body-file <f>] [--with-ticket] [--with-log] [--preview]
+                       File a ckanban bug as a public GitHub issue. Needs gh, else prints a
+                       link. Nothing of ticket <id> goes along unless named: --with-ticket
+                       (title, description, last result), --with-log (its last run's log).
+                       --preview sends nothing and prints the exact text.
                        Ticket commands act on the board whose folder contains the current
                        directory; --profile <slug> picks another. --json prints raw JSON.
                        --body - / --body-file - read the description from stdin.

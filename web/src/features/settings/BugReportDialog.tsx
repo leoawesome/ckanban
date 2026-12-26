@@ -35,6 +35,7 @@ export function BugReportDialog({ ticket, onClose }: {
   const [result, setResult] = useState<BugReportResult | null>(null);
   const images = useImagePaste(setDescription);
   const descRef = useRef<HTMLTextAreaElement>(null);
+  const failed = useRef<HTMLDivElement>(null);
 
   const editor = useImageField(description, descRef, images);
   useEffect(() => {
@@ -49,6 +50,9 @@ export function BugReportDialog({ ticket, onClose }: {
     else next.add(id);
     return next;
   });
+
+  // After a send that failed: on a phone its message would otherwise stand under the pinned buttons.
+  useEffect(() => { if (!busy) failed.current?.scrollIntoView({ block: "nearest" }); }, [busy]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,7 +89,7 @@ export function BugReportDialog({ ticket, onClose }: {
 
   return (
     <Modal title={ticket ? "Report a bug from this ticket" : "Report a bug"} onClose={onClose} wide
-      guard={!busy && (!!title.trim() || description.trim() !== TEMPLATE.trim())}>
+      guard={!!title.trim() || description.trim() !== TEMPLATE.trim()}>
       <form className="form bug-form" onSubmit={submit}>
         <p className="muted small">
           Something wrong with ckanban? This opens an issue on GitHub for the maintainer. Check the text below first: it is posted publicly.
@@ -125,14 +129,18 @@ export function BugReportDialog({ ticket, onClose }: {
             </div>
           )}
         </div>
-        {result && !result.url && (
-          <div className="banner warn bug-fallback" role="alert">
-            <span>{result.error}</span>
-            <a className="btn small" href={safeHref(result.fallbackUrl)} target="_blank" rel="noreferrer">Open on GitHub instead <ExternalIcon size={12} /></a>
+        {(result || err) && (
+          <div className="bug-failed" ref={failed}>
+            {result && (
+              <div className="banner warn bug-fallback" role="alert">
+                <span>{result.error}</span>
+                <a className="btn small" href={safeHref(result.fallbackUrl)} target="_blank" rel="noreferrer">Open on GitHub instead <ExternalIcon size={12} /></a>
+              </div>
+            )}
+            {result && result.screenshots.length > 0 && <Screenshots urls={result.screenshots} />}
+            <FormError>{err}</FormError>
           </div>
         )}
-        {result && !result.url && result.screenshots.length > 0 && <Screenshots urls={result.screenshots} />}
-        <FormError>{err}</FormError>
         <div className="form-actions">
           <ModalCancel />
           <button type="submit" className="btn primary" disabled={busy || !title.trim() || blocks === null || images.uploading}>

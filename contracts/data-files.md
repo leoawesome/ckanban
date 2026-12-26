@@ -146,7 +146,7 @@ it listed).
   messages.json  waits.json  helper-state.json  claude-signin.json  claude-accounts.json            STATE
   claude-accounts/<id>/  claude-accounts/usage-<id>.json                                          STATE (added Claude accounts), CACHE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json  chat-index/<sessionId>.json
-  claude-commands.json  model-versions.json  claude-models.json  automation-bin/ckanban           CACHE
+  claude-commands.json  model-versions.json  compact-sizes.json  claude-models.json  automation-bin/ckanban           CACHE
   ai-models-seen.json  ai-update-<id>.json                                                        STATE (which models are new)
   ai-update-<id>.log                                                                              scratch (the last update of an AI tool)
   last-update.json                                                                                STATE (last update)
@@ -296,6 +296,7 @@ mcp-seen.json
 claude-ai-connectors.json
 claude-commands.json
 model-versions.json
+compact-sizes.json
 claude-models.json
 ai-models-seen.json
 ai-update-<id>.json
@@ -528,8 +529,8 @@ removes the whole folder (`Store.deleteTicket`).
 - **A question in Done:** a ticket in Done whose run ends asking the user something (a main ticket's follow-up that ends
   `blocked` too) goes back to Review; a main ticket that asked gets the note "Moved back from Done: it asks you a
   question." A card the user moved or stopped during that run, a tracked main ticket and a run that ends well stay.
-- **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user
-  (or its stuck plan) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
+- **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user,
+  its stuck plan, or another task's late problem (see api.md) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own
   move) and the user writing in its chat set `wokeFromDone: null`, so it stays where it was put.
 - **Held in Review by the user:** `userHeldReview: true` when the user moved the card into Review by hand (`updateTicket`
@@ -1170,6 +1171,7 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | `claude-ai-connectors.json` | compact JSON array of connector names | `mcp.ts`, plain write | read once |
 | `claude-commands.json` | pretty JSON `{ "bundledSkills": string[] }` | `commands.ts`, atomic | read once |
 | `model-versions.json` | pretty JSON `{ "versions": { "<family>": "5.5" } }` | `model-versions.ts`, atomic | read once |
+| `compact-sizes.json` | pretty JSON `{ "sizes": { "<model>": { "tokens": 367154, "at": ISO } } }`: how full a Claude chat on that model was when one was last summarised by itself | `runs/compact_size.rs`, atomic, at each automatic summary | read once; an entry older than 14 days counts as none; safe to delete |
 | `claude-models.json` | pretty JSON +nl `{ "models": [{ "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6", "overflow": false }] }` | `provider/claude/models.rs`, atomic, when the list Claude Code gives changed | read once at daemon start; safe to delete (read from Claude Code again) |
 | `ai-models-seen.json` | pretty JSON +nl `{ "seen": { "<ai>": { "<model>": ISO or null } } }`: when each model was first seen, null for those there from the start | `provider/new_models.rs`, atomic, when a model is new | read once; decides `newModels` of `GET /api/providers` |
 | `ai-update-<id>.json` | one-line JSON `{ "pid", "from", "to", "startedMs" }` | `provider/tools.rs`, atomic, only while an updater of that AI runs | read once at daemon start: a board that restarted meanwhile holds that AI's runs until the updater ends |

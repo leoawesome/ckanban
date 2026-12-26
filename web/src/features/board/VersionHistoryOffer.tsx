@@ -62,7 +62,7 @@ export function VersionHistoryOffer({ path, onRepo }: { path: string; /** What t
   return (
     <div className="vh-offer" role="region" aria-label="Version history">
       <b>This folder has no version history.</b>
-      <div>Turn it on so every ticket works on its own copy and you can undo any change. It stays on this computer; nothing is uploaded.</div>
+      <div>Turn it on so new tickets can work on their own copy and you can undo any change. It stays on this computer; nothing is uploaded.</div>
       {err && <div className="field-error">{err}</div>}
       <div className="vh-actions">
         <button type="button" className="btn primary" onClick={turnOn} disabled={busy}>{busy ? "Turning on…" : "Turn on version history"}</button>

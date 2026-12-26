@@ -387,3 +387,19 @@ test("a mockup that can't load says so with Retry; its error isn't handed on as 
   expect(document.querySelector("iframe")!.getAttribute("srcdoc")).toContain("A2");
   expect([off(".mc-switch"), off(".output-bar .link-btn")]).toEqual([false, false]);
 });
+
+test("a file without a preview offers Download, never its raw signs", async () => {
+  await render();
+  await settle(lists[0], [{ name: "clips/oven tour.mp4", size: 2048, updatedAt: "2026-01-01T00:00:00Z" }]);
+  if (!document.querySelector(".output-binary")) await pick("clips/oven tour");
+  const link = document.querySelector<HTMLAnchorElement>(".output-binary a")!;
+  expect([link.textContent, link.getAttribute("href"), link.getAttribute("download"), link.target])
+    .toEqual(["Download", "/api/profiles/red/tickets/one/outputs/clips/oven%20tour.mp4?download=1", "oven tour.mp4", ""]);
+});
+
+test("the same for a text file that turns out to hold no text", async () => {
+  await render();
+  await settle(lists[0], files);
+  await settle(reads[0], "a\0b");
+  expect(document.querySelector(".output-binary a")?.textContent).toBe("Download");
+});

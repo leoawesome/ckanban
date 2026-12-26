@@ -370,6 +370,17 @@ if grep -q 'keep starting each other' '${log}.${n}'; then echo guard >> '${log}'
     q.release();
   }, 60_000);
 
+  test("a ticket made from a quick chat stays with its teammate, and the refusal says what to do", async () => {
+    const t = await create(PA, { title: "From a chat" });
+    const md = join(d.home, "profiles", A, "tickets", t.id, "ticket.md");
+    const session = "11111111-2222-4333-8444-555555555555";
+    writeFileSync(md, readFileSync(md, "utf8").replace(/^sessionId: .*\n/m, "").replace(/^title: /m, `workdir: ${d.project}\nsessionId: ${session}\ntitle: `));
+    await until(async () => (await view(d, A, t.id)).sessionId === session, 20_000, "the board to read the file");
+    const r = await d.api("POST", `${PA}/tickets/${t.id}/desk/carry`, { who: second });
+    expect(r.status).toBe(409);
+    expect(r.data.error).toBe("This ticket began as a quick chat and stays with its teammate. Make a new ticket to give the work to someone else.");
+  }, 60_000);
+
   test("deleting a whole board, also the caller's own: first what goes, then every title in a file that stays", async () => {
     const t = await create(PB, { title: "Panther ticket" });
     const w = await busy(PB, { title: "Panther work" });

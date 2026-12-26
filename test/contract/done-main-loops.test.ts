@@ -175,4 +175,39 @@ describe("a main ticket parked in Done", () => {
     expect(m.status).toBe("review");
     expect(m.wokeFromDone ?? null).toBeNull();
   }, 120_000);
+
+  test("an ordinary test task's late problem brings it back and wakes its AI; a late pass doesn't (e)", async () => {
+    const late = async (name: string, verdict: "problem" | "passed") => {
+      const main = (await d.api("POST", `${P}/tickets`, { title: `Page ${name}`, body: s.set(name, [{ status: "done", summary: "Read it." }]), main: true })).data;
+      writeFileSync(join(s.dir, `${SLUG}--${main.id}.name`), name);
+      expect((await d.api("PATCH", `${P}/tickets/${main.id}`, { status: "review" })).status).toBe(200);
+      const gate = s.gate(`${name}-check`);
+      const task = (await d.api("POST", `${P}/tickets`, { title: `Check ${name}`, body: s.set(`${name}-check`, [{ status: "done", summary: "Looked.", verdict, waitFile: gate.file }]) })).data;
+      const file = join(d.home, "profiles", SLUG, "tickets", task.id, "ticket.md");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/^main: true\n/m, "").replace(/^title: /m, `tool: true\nkind: test\nparentId: ${main.id}\ntitle: `));
+      await until(async () => (await view(d, SLUG, task.id)).parentId === main.id, 20_000, "the board to read the file");
+      // Its plan starts the check.
+      const started = await d.api("POST", `${P}/tickets/${main.id}/plan`, { action: "start" });
+      expect(started.status, started.text).toBeLessThan(300);
+      await until(async () => (await view(d, SLUG, task.id)).running, 20_000, "the check to start");
+      // The user is done with it while the check still runs.
+      expect((await d.api("PATCH", `${P}/tickets/${main.id}`, { status: "done" })).status).toBe(200);
+      gate.release();
+      await settled(d, SLUG, task.id, (t) => t.outcome === "done" && t.verdict === verdict);
+      return main.id as string;
+    };
+    const bad = await late("late-bad", "problem");
+    await until(() => notes(bad).includes('Back to Review: the run "Check late-bad" found a problem.'), 20_000, "the main ticket to come back");
+    // Its AI reads the result; with nothing left it rests in Done again, and only then.
+    await settled(d, SLUG, bad, (m) => m.outcome === "done" && m.runEndedAt);
+    expect(s.runs("late-bad")).toHaveLength(1);
+    expect(JSON.stringify(s.runs("late-bad")[0])).toContain("verdict problem");
+    await until(async () => (await view(d, SLUG, bad)).status === "done", 20_000, "the main ticket to go back to Done");
+
+    const good = await late("late-good", "passed");
+    await pause(1500);
+    expect((await view(d, SLUG, good)).status).toBe("done");
+    expect(s.runs("late-good")).toHaveLength(0);
+    expect(notes(good).filter((n) => n.startsWith("Back to"))).toEqual([]);
+  }, 120_000);
 });

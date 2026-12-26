@@ -330,6 +330,11 @@ pub fn device_take_text(r: &Value) -> String {
 
 /// `bugReportText`.
 pub fn bug_report_text(r: &Value) -> String {
+    if r.get("preview") == Some(&Value::Bool(true)) {
+        // `unseen`: asked to publish ticket parts no preview had shown.
+        let next = if r.get("unseen") == Some(&Value::Bool(true)) { "\n\nThe ticket's parts in it had not been previewed yet. Show the user this text, wait for a yes, then send the same again." } else { "" };
+        return format!("Nothing was sent. This would be public on GitHub:\n\n{}\n\n{}{next}", sh(r, "title"), sh(r, "body"));
+    }
     let n = len(r, "screenshots");
     let shots = if n > 0 {
         format!("\n{n} screenshot(s) from the ticket were not uploaded; ask the user to drag them into a comment on the issue.")

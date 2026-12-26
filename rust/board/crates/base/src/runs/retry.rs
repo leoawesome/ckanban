@@ -13,12 +13,21 @@ pub const RETRY_DELAY_MS: u64 = 30_000;
 /// What the resumed session is told.
 pub const RETRY_TEXT: &str = "Your previous run stopped on a temporary API error before it finished. Continue where you left off.";
 
+/// Claude Code's own words for a connection that went away. After a colon comes a lasting reason ("Unable to connect to
+/// API: SSL certificate has expired", a network that wants a sign-in): no retry helps there.
+macro_rules! no_connection {
+    () => {
+        r"|Unable to connect to API(?:$|[\s.(])|connection lost before a response|went to sleep before a response|still loading your organization's settings"
+    };
+}
+
 // JS's `\b` and `\w` (no u flag) are ASCII; Rust's are Unicode unless asked otherwise.
 static TRANSIENT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i-u)\boverloaded|\b(?:500|502|503|504|529)\b|internal server error|bad gateway|service unavailable|gateway time-?out",
         r"|\bapi_error\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|UND_ERR_\w+",
         r"|socket hang up|fetch failed|network error|connection error|connection (?:reset|closed|refused)|request timed out",
+        no_connection!(),
     ))
     .expect("transient regex")
 });
@@ -28,6 +37,7 @@ static STDERR_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i-u)\boverloaded|internal server error|bad gateway|service unavailable|gateway time-?out|ECONNRESET|ECONNREFUSED",
         r"|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|UND_ERR_\w+|socket hang up|fetch failed|network error|request timed out|API Error: (?:5\d\d|529)",
+        no_connection!(),
     ))
     .expect("stderr regex")
 });
@@ -142,5 +152,26 @@ mod tests {
         assert_eq!(transient_error(std::slice::from_ref(&lim), ""), None);
         assert!(limit_message(&[lim], "").is_some());
         assert!(!is_limit_text("rate limit reached"));
+    }
+
+    #[test]
+    fn claudes_words_for_no_connection_are_transient_a_certificate_fault_is_not() {
+        let result = |text: &str| json!({"type":"result","is_error":true,"result":text});
+        for text in [
+            "API Error: Unable to connect to API. Check your internet connection",
+            "API Error: Connection lost before a response was produced. Try again.",
+            "API Error: Your computer went to sleep before a response was produced. Try again.",
+            "Claude Code is still loading your organization's settings.",
+        ] {
+            assert_eq!(transient_error(&[result(text)], "").as_deref(), Some(text));
+            assert_eq!(transient_error(&[], &format!("starting\n{text}\n")).as_deref(), Some(text), "stderr: {text}");
+        }
+        for text in [
+            "API Error: Unable to connect to API: SSL certificate verification failed (CERT_SIGNATURE_FAILURE)",
+            "API Error: Unable to connect to API: SSL certificate has expired",
+        ] {
+            assert_eq!(transient_error(&[result(text)], ""), None, "{text}");
+            assert_eq!(transient_error(&[], text), None, "stderr: {text}");
+        }
     }
 }

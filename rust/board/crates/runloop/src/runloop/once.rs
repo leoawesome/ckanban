@@ -87,6 +87,8 @@ struct Live {
     proposals: std::collections::HashMap<String, Value>,
     /// The AI this run uses.
     provider: Arc<dyn Provider>,
+    /// The model its last `system/init` event names, "" before that.
+    model: String,
     /// A new conversation's id as the board saved it, until the first event that names the conversation: a provider
     /// that picks its own ids (Codex) gets the real one saved as the ticket's `sessionId` then.
     new_conversation: Option<String>,
@@ -899,6 +901,7 @@ impl RunLoop {
             shows_interrupted: t.is("interrupted"),
             proposals: Default::default(),
             provider: prep.provider.clone(),
+            model: String::new(),
             new_conversation,
             tools: Default::default(),
         }));
@@ -1105,6 +1108,14 @@ impl RunLoop {
         // Claude summarized the conversation: the chat rules it had may be gone, so the next message sends them again.
         if ty == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
             self.patch_quiet(slug, id, obj(json!({ "chatRules": null })));
+        }
+        // How full its chats get before that, for the Context panel. The summary doesn't name its model: the run's start does.
+        if provider.id() == crate::provider::CLAUDE && ty == Some("system") {
+            if ev.get("subtype").and_then(Value::as_str) == Some("init") && !js::truthy(ev.get("parent_tool_use_id")) {
+                live.lock().model = ev.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+            }
+            let model = live.lock().model.clone();
+            self.compact_sizes.learn(&model, ev);
         }
         if self.versions.learn(ev) {
             // Learned a newer model version: nothing else to do here (the file is saved).

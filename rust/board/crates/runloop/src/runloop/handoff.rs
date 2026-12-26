@@ -353,7 +353,7 @@ impl RunLoop {
     pub(super) fn reseat_checked(&self, slug: &str, t0: &Tk, seat: &Seat, start: bool, chosen: Option<(&Seat, Option<&Value>)>) -> Result<(Arc<Tk>, Value), RunError> {
         let id = t0.id.as_str();
         if t0.s("workdir").is_some() && t0.s("sessionId").is_some() {
-            return Err(RunError::conflict("Unlink this chat before changing teammates."));
+            return Err(RunError::conflict("This ticket began as a quick chat and stays with its teammate. Make a new ticket to give the work to someone else."));
         }
         let old = self.seat_of(slug, t0);
         let chat = conversation_provider(&t0.json).map(str::to_string);

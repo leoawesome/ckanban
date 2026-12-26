@@ -131,6 +131,8 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
   const guarded = guard || dirtyForms.size > 0;
   useImperativeHandle(dirtyRef, () => guarded, [guarded]);
   const kind = guard ? guardKind : "changes";
+  // Saved or sent while the question stood open: nothing is left to lose, so nothing is left to ask.
+  useEffect(() => { if (!guarded) setAsking(false); }, [guarded]);
   const tryClose = () => (guarded ? setAsking(true) : onClose());
   useLayer(tryClose);
   const phone = usePhone();

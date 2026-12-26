@@ -419,6 +419,66 @@ test("bug reports: draft, then `gh issue create`; 201 with the issue, 400 withou
   expect(gh[gh.indexOf("--body") + 1]).toContain("It froze.");
 });
 
+test("bug reports: a ticket's text goes along only when asked for, and a preview is the exact text without sending", async () => {
+  const body = (gh: string[]) => gh[gh.indexOf("--body") + 1]!;
+  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Private plan", body: "Call the customer first." })).data;
+  const before = readJsonl(ghLog).length;
+  const sent = () => readJsonl(ghLog).slice(before);
+  const input = { title: "Board froze", description: "It froze.", source: "ai", profile: SLUG, ticketId: t.id };
+
+  // `include` left out by an AI or the command: only the version, never the ticket.
+  for (const source of ["ai", "cli"]) {
+    const plain = await d.api("POST", "/api/bug-report", { ...input, source, preview: true });
+    expect(plain.status).toBe(200);
+    expect(plain.data).toMatchObject({ preview: true, title: "Board froze", screenshots: [] });
+    expect(plain.data.body).toContain("Version and system");
+    for (const v of ["Ticket details", "Private plan", "Call the customer"]) expect(plain.data.body).not.toContain(v);
+  }
+  const attach = { include: ["env", "ticket"], attach: ["ticket"] };
+  // Never shown yet: the first try sends nothing and gives back the text to show.
+  const unseen = await d.api("POST", "/api/bug-report", { ...input, ...attach, attach: ["ticket", "log"] });
+  expect(unseen.status).toBe(200);
+  expect(unseen.data).toMatchObject({ preview: true, unseen: true });
+  expect(unseen.data.body).toContain("Call the customer first.");
+  // Anything but false asks for a preview, and so does the preview's own address.
+  for (const preview of [true, "true", 1]) expect((await d.api("POST", "/api/bug-report", { ...input, preview })).data.preview).toBe(true);
+  const shown = await d.api("POST", "/api/bug-report/preview", { ...input, ...attach });
+  expect(shown.data).toMatchObject({ preview: true, title: "Board froze" });
+  expect(shown.data.body).toBe(unseen.data.body);
+  expect(sent()).toEqual([]);
+
+  // The ticket changed since the preview: what goes out is what was shown.
+  expect((await d.api("PATCH", `/api/profiles/${SLUG}/tickets/${t.id}`, { body: "Secret added later." })).status).toBe(200);
+  // A log written since then was not in the preview, so it stays out.
+  writeFileSync(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl"), `${JSON.stringify({ at: "2026-11-17T10:11:12.000Z", run: 1, event: { type: "result", subtype: "success", result: "Later log line" } })}\n`);
+  expect((await d.api("POST", "/api/bug-report", { ...input, ...attach, attach: ["ticket", "log"] })).status).toBe(201);
+  expect(sent()).toHaveLength(1);
+  expect(body(sent()[0])).toBe(shown.data.body);
+
+  // A program from before the update names the parts only in `include`, by itself: they stay out.
+  expect((await d.api("POST", "/api/bug-report", { ...input, include: ["env", "ticket", "log"] })).status).toBe(201);
+  for (const v of ["Ticket details", "Private plan", "Call the customer", "Later log line"]) expect(body(sent()[1])).not.toContain(v);
+}, 30_000);
+
+test("report_bug: a ticket id alone sends none of its text; attach and preview", async () => {
+  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Other plan", body: "Ring the bank." })).data;
+  const before = readJsonl(ghLog).length;
+  const input = { title: "Froze", description: "It froze.", ticketId: t.id, profile: SLUG };
+  const look = await mcpTool("report_bug", { ...input, attach: ["ticket"], preview: true });
+  expect(look.isError).toBe(false);
+  expect(look.text).toStartWith("Nothing was sent. This would be public on GitHub:\n\nFroze\n\nIt froze.");
+  expect(look.text).toContain("Ring the bank.");
+  expect(readJsonl(ghLog).length).toBe(before);
+  const r = await mcpTool("report_bug", input);
+  expect(r.text).toContain("The ticket's details and run log were left out");
+  const [gh] = readJsonl(ghLog).slice(before);
+  expect(gh[gh.indexOf("--body") + 1]).not.toContain("Ring the bank.");
+  expect(gh[gh.indexOf("--body") + 1]).not.toContain("Other plan");
+  const wrong = await mcpTool("report_bug", { ...input, attach: ["everything"] });
+  expect(wrong.isError).toBe(true);
+  expect(readJsonl(ghLog).length).toBe(before + 1);
+}, 30_000);
+
 test("bug reports: no saved value goes to GitHub, in the title, the description, the ticket's text or the fallback link", async () => {
   // A ticket.md written before the key was saved (or edited outside the board) still holds both values.
   const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Old ticket", body: "x" })).data;

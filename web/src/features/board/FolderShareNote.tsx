@@ -50,7 +50,7 @@ export function FolderShareNote({ path, offer, pending }: { path: string; offer:
   if (!offer) return null;
   return (
     <div className="card-share-note" onClick={stop} onKeyDown={stop}>
-      Both change files in the same folder with no way to undo a clash.{" "}
+      These tickets change files in the same folder, so one can write over another's work.{" "}
       <button type="button" className="link-btn" onClick={turnOn} disabled={busy}>{busy ? "Turning on…" : "Turn on version history"}</button>
       {err && <div className="field-error" role="alert">{err}</div>}
     </div>

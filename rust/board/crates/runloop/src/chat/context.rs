@@ -282,6 +282,29 @@ pub fn reported_from_log(log: &std::path::Path, session_id: &str) -> Option<Valu
     None
 }
 
+/// Claude's report counted against the size at which its chats really get summarised (`runs/compact_size.rs`) instead of
+/// the model's whole window: that size becomes the window, percents and free space follow, and the room Claude keeps for
+/// summarising goes (it is already taken off). None, not smaller than the window, or less than the chat holds now: as is.
+pub fn against_summary_size(report: &mut Value, size: Option<f64>) {
+    let n = |k: &str| report.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let (used, window) = (n("used"), n("window"));
+    let Some(size) = size.filter(|s| *s < window && *s >= used) else { return };
+    report["window"] = num(size);
+    report["percent"] = num(round(used / size * 100.0));
+    let Some(cats) = report.get_mut("categories").and_then(Value::as_array_mut) else { return };
+    let named = |c: &Value, want: &str| c.get("name").and_then(Value::as_str).is_some_and(|x| js::trim(x).eq_ignore_ascii_case(want));
+    cats.retain(|c| !named(c, "autocompact buffer"));
+    for c in cats {
+        if named(c, "free space") {
+            c["tokens"] = num(size - used);
+        }
+        if !c.get("percent").is_none_or(Value::is_null) {
+            let tokens = c.get("tokens").and_then(Value::as_f64).unwrap_or(0.0);
+            c["percent"] = num(round(tokens / size * 1000.0) / 10.0);
+        }
+    }
+}
+
 const DROP_WITH_VALUE: [&str; 7] = ["--input-format", "--output-format", "--resume", "--session-id", "--append-system-prompt", "--max-budget-usd", "--permission-prompt-tool"];
 const DROP: [&str; 5] = ["-p", "--print", "--verbose", "--replay-user-messages", "--include-partial-messages"];
 
@@ -357,17 +380,26 @@ struct State {
 pub struct ContextUsage {
     opts: ContextOptions,
     st: Mutex<State>,
+    /// Where the runs note at what size chats get summarised (set once the run loop is there).
+    pub sizes: std::sync::OnceLock<Arc<crate::runs::compact_size::CompactSizes>>,
 }
 
 impl ContextUsage {
     pub fn new(opts: ContextOptions) -> Arc<Self> {
-        Arc::new(ContextUsage { opts, st: Mutex::new(State::default()) })
+        Arc::new(ContextUsage { opts, st: Mutex::new(State::default()), sizes: Default::default() })
     }
 
     /// `view`: the cached view for the chat (no session: `none`). Never starts a check. Blocking (may read the saved file).
     pub fn view(&self, key: &str, session_id: Option<&str>) -> Value {
         let Some(sid) = session_id else { return json!({ "state": "none", "result": null, "error": null }) };
-        let e = self.entry(key);
+        let e = self.entry(key).map(|mut e| {
+            // Saved as Claude gave it, counted at each look: a size learned later counts for older checks too.
+            if let Some(report) = e.result.as_mut().and_then(|r| r.get_mut("report")).filter(|r| !js::truthy(r.get("provider"))) {
+                let size = report.get("model").and_then(Value::as_str).and_then(|m| self.sizes.get()?.size(m));
+                against_summary_size(report, size);
+            }
+            e
+        });
         let state = if self.st.lock().inflight.contains_key(sid) { "running" } else { "idle" };
         match e {
             None => json!({ "state": state, "result": null, "error": null }),
@@ -655,6 +687,58 @@ mod tests {
         assert_eq!(r["memoryFiles"][0]["tokens"], 1100);
         let keys: Vec<&String> = r.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["model", "used", "window", "percent", "categories", "mcpServers", "builtinTools", "memoryFiles", "skills"]);
+    }
+
+    #[test]
+    fn a_chat_counts_against_the_size_it_gets_summarised_at() {
+        let cat = |name: &str, tokens: u64, percent: Value| json!({ "name": name, "tokens": tokens, "percent": percent, "deferred": percent.is_null() });
+        let claude = json!({
+            "model": "claude-opus-5-6", "used": 350_000, "window": 1_000_000, "percent": 35,
+            "categories": [cat("Messages", 330_000, json!(33)), cat("System prompt", 20_000, json!(2)), cat("MCP tools (deferred)", 9_000, Value::Null),
+                cat("Free space", 617_000, json!(61.7)), cat("Autocompact buffer", 33_000, json!(3.3))],
+        });
+        let seen = |size: Option<f64>| {
+            let mut r = claude.clone();
+            against_summary_size(&mut r, size);
+            r
+        };
+        let r = seen(Some(367_000.0));
+        assert_eq!((&r["used"], &r["window"], &r["percent"]), (&json!(350_000), &json!(367_000), &json!(95)));
+        assert_eq!(r["categories"], json!([cat("Messages", 330_000, json!(89.9)), cat("System prompt", 20_000, json!(5.4)), cat("MCP tools (deferred)", 9_000, Value::Null), cat("Free space", 17_000, json!(4.6))]));
+        // Nothing learned, more in the chat than that, or no smaller than the window: the report as it is.
+        for size in [None, Some(340_000.0), Some(1_000_000.0), Some(1_200_000.0)] {
+            assert_eq!(seen(size), claude, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn the_panel_uses_the_learned_size_for_claude_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let save = |key: &str, model: &str, provider: Value| {
+            let mut report = json!({ "model": model, "used": 350_000, "window": 1_000_000, "percent": 35, "categories": [] });
+            if !provider.is_null() {
+                report["provider"] = provider;
+            }
+            std::fs::write(root.join(key), json!({ "sessionId": "s", "result": { "report": report, "checkedAt": "2026-12-26T00:00:00.000Z" } }).to_string()).unwrap();
+        };
+        save("a", "claude-opus-5-6[1m]", Value::Null);
+        save("b", "claude-opus-5-6", json!("codex"));
+        let files = root.clone();
+        let ctx = ContextUsage::new(ContextOptions {
+            claude_bin: "claude".into(),
+            timeout_ms: 1,
+            file: Arc::new(move |k| Some(files.join(k))),
+            changed: Arc::new(|_| {}),
+            max_background: 1,
+        });
+        let percent = |k: &str| ctx.view(k, Some("s"))["result"]["report"]["percent"].clone();
+        assert_eq!(percent("a"), 35);
+        let sizes = Arc::new(crate::runs::compact_size::CompactSizes::new(None));
+        let _ = ctx.sizes.set(sizes.clone());
+        assert_eq!(percent("a"), 35);
+        sizes.learn("claude-opus-5-6", &json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 367_000 } }));
+        assert_eq!((percent("a"), percent("b")), (json!(95), json!(35)));
     }
 
     #[test]

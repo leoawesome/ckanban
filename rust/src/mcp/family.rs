@@ -126,10 +126,18 @@ async fn report_bug(a: &Value, cx: &Ctx) -> R<String> {
         Some(_) => Some(cx.slug(a).await?),
         None => None,
     };
-    let mut include = vec!["env", "ticket"];
-    if get(a, "includeLogs") != Some(&Value::Bool(false)) {
-        include.push("log");
+    // The report is public: the ticket's text and log go along only when named.
+    let attach = super::js::arr(a, "attach");
+    if let Some(bad) = attach.iter().find(|x| !matches!(x.as_str(), Some("ticket" | "log"))) {
+        return err(format!("attach takes \"ticket\" and \"log\", not {bad}"));
     }
+    let named = |k: &str| attach.iter().any(|x| x.as_str() == Some(k));
+    let with_ticket = named("ticket");
+    let with_log = named("log") || super::js::is_true(a, "includeLogs");
+    if (with_ticket || with_log) && ticket_id.is_none() {
+        return err("attach and includeLogs need ticketId: the ticket whose details or log to add");
+    }
+    let parts: Vec<&str> = [("ticket", with_ticket), ("log", with_log)].into_iter().filter(|p| p.1).map(|p| p.0).collect();
     let mut input = Map::new();
     input.insert("title".into(), json!(trim(req_str(a, "title")?)));
     input.insert("description".into(), json!(req_str(a, "description")?));
@@ -139,7 +147,15 @@ async fn report_bug(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(t) = ticket_id {
         input.insert("ticketId".into(), json!(t));
     }
-    input.insert("include".into(), json!(include));
+    // `include` for a board from before `attach`: without it that one sends everything.
+    input.insert("include".into(), json!([&["env"], parts.as_slice()].concat()));
+    if !parts.is_empty() {
+        input.insert("attach".into(), json!(parts));
+    }
     input.insert("source".into(), json!("ai"));
-    Ok(bug_report_text(&cx.client.report_bug(&Value::Object(input)).await?))
+    // Published can't be taken back: anything but a clear no is a preview.
+    let preview = !matches!(a.get("preview"), None | Some(Value::Null | Value::Bool(false)));
+    let left_out = ticket_id.is_some() && !with_ticket && !with_log;
+    let text = bug_report_text(&cx.client.report_bug(&Value::Object(input), preview).await?);
+    Ok(if left_out { format!("{text}\nThe ticket's details and run log were left out (attach adds them).") } else { text })
 }

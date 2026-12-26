@@ -14,6 +14,7 @@
 //! | `connectors` | `connectors.ts` | unused tools, claude.ai connectors |
 //! | `connections` | (new) | the ckanban connection list for runs: claims and the per-run offer |
 //! | `model_versions` | `model-versions.ts` | versions learned from init events |
+//! | `compact_size` | (new) | the size at which chats get summarised, learned from runs |
 //! | `awake` | `awake.ts` | `caffeinate` while there is work |
 //! | `live_cut` | `live-cut.ts` | `LiveCut`, the event stream's `ActivityCut` |
 //! | `js` | (JavaScript itself) | UTF-16 lengths, `trim`, `Number`, `String`, `JSON.parse`/`stringify` as JS does them |
@@ -21,6 +22,7 @@
 pub mod activity;
 pub mod activity_digest;
 pub mod awake;
+pub mod compact_size;
 pub mod connections;
 pub mod connectors;
 pub mod js;
