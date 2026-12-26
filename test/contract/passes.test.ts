@@ -486,18 +486,28 @@ test("bug reports: no saved value goes to GitHub, in the title, the description,
   writeFileSync(md, readFileSync(md, "utf8").replace(/\nx$/, `\nold ${BOARD_KEY} and ${AUTOMATION_KEY_2}`));
   // The board's own listing notices the outside edit.
   await until(async () => (await d.api("GET", `/api/profiles/${SLUG}/tickets/${t.id}`)).data.body.startsWith("old "), 15_000, "the edited ticket");
-  const before = readJsonl(ghLog).length;
-  const r = await d.api("POST", "/api/bug-report", {
-    title: `Froze with ${BOARD_KEY}`, description: `I pasted ${AUTOMATION_KEY_2} and ${BOARD_KEY}`, profile: SLUG, ticketId: t.id,
-  });
-  expect(r.status).toBe(201);
-  const [gh] = readJsonl(ghLog).slice(before);
-  const sent = JSON.stringify(gh) + String(r.data.fallbackUrl);
-  for (const v of [BOARD_KEY, AUTOMATION_KEY_2, encodeURIComponent(BOARD_KEY), encodeURIComponent(AUTOMATION_KEY_2)]) expect(sent).not.toContain(v);
-  expect(gh[gh.indexOf("--title") + 1]).toBe("Froze with ***");
-  expect(gh[gh.indexOf("--body") + 1]).toContain("I pasted *** and ***");
-  expect(gh[gh.indexOf("--body") + 1]).toContain("old *** and ***");
-  expect(r.data.fallbackUrl).toStartWith("https://github.com/");
+  const input = { title: `Froze with ${BOARD_KEY}`, description: `I pasted ${AUTOMATION_KEY_2} and ${BOARD_KEY}`, profile: SLUG, ticketId: t.id };
+  const masked = (text: string) => {
+    for (const v of [BOARD_KEY, AUTOMATION_KEY_2, encodeURIComponent(BOARD_KEY), encodeURIComponent(AUTOMATION_KEY_2)]) expect(text).not.toContain(v);
+  };
+  // The ticket's text goes along only when it is asked for by name: the window does that with `include`, an AI with
+  // `attach`, after a preview.
+  const fromWindow = { ...input, include: ["env", "ticket"] };
+  const fromAi = { ...input, source: "ai", attach: ["ticket"] };
+  const look = await d.api("POST", "/api/bug-report/preview", fromAi);
+  expect(look.data.body).toContain("old *** and ***");
+  masked(JSON.stringify(look.data));
+  for (const report of [fromWindow, fromAi]) {
+    const before = readJsonl(ghLog).length;
+    const r = await d.api("POST", "/api/bug-report", report);
+    expect(r.status).toBe(201);
+    const [gh] = readJsonl(ghLog).slice(before);
+    masked(JSON.stringify(gh) + String(r.data.fallbackUrl));
+    expect(gh[gh.indexOf("--title") + 1]).toBe("Froze with ***");
+    expect(gh[gh.indexOf("--body") + 1]).toContain("I pasted *** and ***");
+    expect(gh[gh.indexOf("--body") + 1]).toContain("old *** and ***");
+    expect(r.data.fallbackUrl).toStartWith("https://github.com/");
+  }
 }, 30_000);
 
 test("every file the passes, keys, backups and scripts tests left in the data folder is one data-files.md lists", () => {
