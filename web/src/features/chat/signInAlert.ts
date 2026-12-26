@@ -4,8 +4,12 @@ import { helperApi } from "../helper/helper";
 import { heldFor } from "../helper/Needs";
 import { toast } from "../../components/toast";
 import { machine } from "../../lib/host";
+import { pauseOf, signInInApp } from "../webview/AppBrowser";
 import { signInWords, type SignInWords } from "../browsers/signInWords";
 import { carryOnFailure } from "./signInAlertText";
+
+/** No wait to be found: the board says so, as before. */
+const NO_PAUSE = { inApp: false, browser: "", url: null, site: null, siteName: "" };
 
 /** The waiting task's sign-in as it stands now (its window queued, open or closing), kept up to date by the board. */
 function useTaskPause(board: string | null, ticketId: string | null, browserId: string | null): SignInPause | null {
@@ -44,7 +48,7 @@ export function useSignInActions(signIn: SignInInfo | null, board: string | null
         await api.signInPauseDone(signIn.browserId, board, ticketId);
         toast("Carrying on: the task picks up where it stopped.", { tone: "ok" });
         onCarriedOn();
-      } else await api.signInPauseOpen(signIn.browserId, board, ticketId);
+      } else if (!signInInApp(pause ?? await pauseOf(board, ticketId, signIn.browserId) ?? NO_PAUSE)) await api.signInPauseOpen(signIn.browserId, board, ticketId);
     } catch (e) {
       const f = carryOnFailure(e);
       (f.gone ? setGone : setFailed)(f.text);

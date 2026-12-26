@@ -8,6 +8,7 @@ import { LoadState } from "../../components/formParts";
 import type { ChatPageState, PageTicket } from "../../lib/api";
 import { ChatCorner, type ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
+import { BrowserPane } from "./BrowserPane";
 import type { ChatPlace } from "./place";
 import { TeammateButton, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
@@ -36,11 +37,14 @@ function useWide() {
   return { ref, wide };
 }
 
-export function ChatPage({ page, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
+export function ChatPage({ page, phone, tools, web, onCloseWeb, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
   page: ChatPageData;
   phone: boolean;
   /** Inbox, plan use and ⋯: a computer has no top bar here. */
   tools?: ChatTools;
+  /** The browser stands beside the chat: the teammates and tickets step aside, as they are. Never on a phone (App.tsx). */
+  web: boolean;
+  onCloseWeb: () => void;
   /** A ticket is open over the page: the user isn't looking at the chat. */
   covered: boolean;
   place: ChatPlace;
@@ -51,13 +55,13 @@ export function ChatPage({ page, phone, tools, covered, place, onPlace, onOpenTi
   onOpenTeammate: (bot: string) => void;
 }) {
   const { state } = page;
-  return state ? <Page {...{ page, state, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>
+  return state ? <Page {...{ page, state, phone, tools, web, onCloseWeb, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>
     <LoadState error={null} rows={6} onRetry={page.reload} />
     {tools && <ChatCorner>{tools.corner}</ChatCorner>}
   </>;
 }
 
-function Page({ page, state, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
+function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
   const all = useAllTickets();
   useEffect(watchScrolling, []);
   const { ref, wide } = useWide();
@@ -85,9 +89,14 @@ function Page({ page, state, phone, tools, covered, place, onPlace, onOpenTicket
   /** A ticket from a line of the chat or the list: beside the chat, on a phone as today. */
   const open = (t: Pick<PageTicket, "board" | "id">) => {
     if (phone) return onOpenTicket(t.board, t.id);
+    if (web) onCloseWeb();
     setSide("tickets");
     onPlace({ ...place, ticket: { board: t.board, id: t.id } });
   };
+  /** The browser has the whole window. */
+  const [webFull, setWebFull] = useState(false);
+  /** In its place: no room for both, or the whole window. */
+  const hidden = web && (!wide || webFull);
   const mates = { page, chat, tickets: all.tickets, onPick: (bot: string) => onPlace({ ...place, bot }) };
   const list = <TeammateList {...mates}
     foot={wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
@@ -98,11 +107,12 @@ function Page({ page, state, phone, tools, covered, place, onPlace, onOpenTicket
     </button>
   );
   return (
-    <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}`}>
+    <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web ? " web" : ""}`}>
       {!phone && (wide || side === "mates") && list}
-      <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered}
+      <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
         onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
       {!phone && <TicketsSide all={all} ticket={place.ticket} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
+      {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} onClose={onCloseWeb} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
     </div></MatesContext.Provider>
   );

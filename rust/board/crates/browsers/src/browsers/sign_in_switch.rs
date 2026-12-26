@@ -93,6 +93,13 @@ pub fn catch_of(url: &str) -> Option<Caught> {
     is_sign_in_path(path).then_some(Caught::SignIn)
 }
 
+/// Whether `url` is a Google page that asks for a sign-in, or refuses one. Not the addresses that go on by themselves
+/// (`/ServiceLogin`, `/AccountChooser`): signed in, those lead back to the site, and signed out to a page named here.
+pub(in crate::browsers) fn shows_sign_in(url: &str) -> bool {
+    let on = |u: url::Url| ["/v3/signin/", "/signin/v2/", "/signin/identifier", "/signin/challenge", "/signin/rejected"].iter().any(|p| u.path().starts_with(p));
+    matches!(catch_of(url), Some(Caught::SignIn | Caught::Refused)) && url::Url::parse(url).is_ok_and(on)
+}
+
 /// A tab the switch knows (from `Target.*` events).
 #[derive(Debug, Clone)]
 pub struct Tab {

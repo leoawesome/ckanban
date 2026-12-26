@@ -282,11 +282,15 @@
     return el.isContentEditable ? "text" : null;
   };
 
+  /** A passkey was asked for since the last look (page.rs says so with this event). */
+  let passkey = false;
+  ck.hear = (name) => document.addEventListener(name, () => { passkey = true; });
   /** What has the cursor, and the page's title. The value of a password field never leaves the page. */
   ck.field = () => {
     findSecrets();
     const v = view();
-    const out = { field: null, title: line(document.title, 300), w: v.w, h: v.h };
+    const out = { field: null, title: line(document.title, 300), w: v.w, h: v.h, passkey };
+    passkey = false;
     const at = focused();
     ck.frame = at.frame ? at.el : null;
     if (at.frame) return { ...out, frame: true };

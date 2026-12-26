@@ -67,3 +67,9 @@ test("keys that do something go to the page; the browser's own shortcuts stay", 
   for (const k of ["a", "é", "F5"]) expect(key(k)).toBeNull();
   for (const k of ["r", "w", "t", "v", "l"]) expect(key(k, { metaKey: true })).toBeNull();
 });
+
+test("a page that needs the Chrome window, and where to go on after it", () => {
+  expect(readBoard(JSON.stringify({ t: "page", url: "https://a.example/", needs: "google" }))).toMatchObject({ page: { needs: "google" } });
+  expect(readBoard(JSON.stringify({ t: "chrome", state: "open", text: "x", back: "https://a.example/b" }))).toEqual({ t: "chrome", state: "open", text: "x", back: "https://a.example/b" });
+  expect(readBoard(JSON.stringify({ t: "chrome", state: "??", back: "javascript:alert(1)" }))).toEqual({ t: "chrome", state: "failed", text: "", back: "" });
+});

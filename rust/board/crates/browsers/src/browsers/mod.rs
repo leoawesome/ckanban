@@ -216,7 +216,10 @@ impl Browsers {
         });
         // Every grant and claim of a board browser stays inside the list of the run's board.
         let w = Arc::downgrade(&me);
-        me.board_browsers.set_board_check(Arc::new(move |slug: &str, id: &str| w.upgrade().map_or(Ok(()), |b| b.check_board_browser(slug, id))));
+        me.board_browsers.set_board_check(Arc::new(move |slug: &str, id: &str| {
+            // No board: the user's own browser on no ticket (`web_tab`), the only one held for none.
+            if slug.is_empty() { Ok(()) } else { w.upgrade().map_or(Ok(()), |b| b.check_board_browser(slug, id)) }
+        }));
         me
     }
 
@@ -426,7 +429,7 @@ impl Browsers {
             json!("a quick chat")
         } else if let Some(ticket) = web_tab::turn_ticket(&u.id) {
             m.insert("kind".into(), json!("web"));
-            self.lookup.ticket(&u.slug, ticket).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null)
+            if u.slug.is_empty() { json!("your own page inside the app") } else { self.lookup.ticket(&u.slug, ticket).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) }
         } else {
             self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null)
         };

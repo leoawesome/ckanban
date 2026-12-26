@@ -6,6 +6,10 @@ export const shellSocketUrl = (slug: string, cols: number, rows: number, ticket?
 export const webSocketUrl = (slug: string, ticket: string) =>
   `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket)}/web`;
 
+/** The same for the user's own browser on no ticket: a page beside the chat, Look around and Sign in inside the app. */
+export const ownWebSocketUrl = (browser: string) =>
+  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/board-browsers/${encodeURIComponent(browser)}/web`;
+
 /** A web page the ticket's agent has open (`live`) or had open in its last run. `browser`: the id of the board browser. */
 export interface WebPageRow { url: string; name: string; browser?: string; live: boolean }
 /** `setup`: a board browser has to be set up first. `none`: this ticket can't have one. `browser`: where another page opens. */
@@ -60,7 +64,9 @@ export interface BoardBrowserView {
   state: "stopped" | "starting" | "hidden" | "visible" | "closing";
   /** The sign-in window while it is open: since when, whether it is closing (the browser starts again), and the tasks
    * waiting for this browser meanwhile. "I'm signed in" ends it. Null for the Look around window. */
-  plainWindow: { since: string; closing?: boolean; waiting: BrowserHolder[] } | null;
+  plainWindow: { since: string; closing?: boolean; /** It is open inside the app, not as a Chrome window. */ app?: boolean; waiting: BrowserHolder[] } | null;
+  /** Sign in and Look around open inside the app; off: as Chrome windows on the board's computer. Missing: an older board. */
+  inApp?: boolean;
   /** What the last look at its pages said; "Not checked" when it hasn't been looked at yet. */
   signIn: "Signed in" | "Needs sign-in" | "Not checked";
   /** The login page's site when it needs sign-in. */

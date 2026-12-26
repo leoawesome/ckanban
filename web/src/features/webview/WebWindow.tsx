@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackEntry } from "../../app/backEntry";
-import { ChatIcon, ChevronLeftIcon, CloseIcon, RefreshIcon, WindowIcon } from "../../components/icons";
+import { ChatIcon, ChevronLeftIcon, CloseIcon, ExternalIcon, MaximizeIcon, RefreshIcon, RestoreIcon, WindowIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
-import { api, webSocketUrl, type WebPageRow } from "../../lib/api";
+import { api, ownWebSocketUrl, webSocketUrl, type WebPageRow } from "../../lib/api";
+import { machine } from "../../lib/host";
 import { useLayer } from "../../lib/layers";
 import { isTouch } from "../../lib/sheet";
 import { CommentCards } from "../files/MockComments";
@@ -14,6 +15,7 @@ import { useDeskName } from "../ticket/DeskName";
 import { isPicked, isTyped, PickBox, TypingBox } from "./FieldBox";
 import { PageView } from "./PageView";
 import { QuestionBox } from "./QuestionBox";
+import { ChromeCover, GoogleCover } from "./ChromeCover";
 import { useWebComments } from "./useWebComments";
 import { WebSession, type WebState } from "./webSession";
 import { shortUrl, type PictureHead, type ViewSize, type WebField } from "./webTalk";
@@ -28,22 +30,32 @@ const SAME_FIELD_MS = 400;
 const FIELD_ROOM = 60;
 
 export interface WebWindowProps {
-  slug: string;
-  ticketId: string;
+  /** The ticket it belongs to: its page can be commented on. Without one it is the user's own page in `browser`. */
+  ticket?: { slug: string; id: string };
+  /** The board browser: for a ticket, where a page the agent had open was; without one, the browser itself. */
+  browser?: string;
   /** The page to open first; null: the user types an address. */
   url: string | null;
-  /** Where to open it, for a page the agent had open in another browser. */
-  browser?: string;
+  /** The user signs in to this site (its name, "" when they choose one): tasks wait until it closes. */
+  sign?: string;
   /** Pages to offer while none is open. */
-  pages: WebPageRow[];
+  pages: Pick<WebPageRow, "url" | "name">[];
+  /** What stands under those pages, or in the page's place while there is no browser yet. */
+  note?: ReactNode;
+  /** Beside the chat (features/chatpage): a part of the page, with a button for the whole window. Else a window. */
+  pane?: { full: boolean; onFull: (on: boolean) => void };
   onClose: () => void;
   /** Something went to the chat: it closes and the chat shows. */
-  onChat: () => void;
+  onChat?: () => void;
+  /** A page stands in it. */
+  onPage?: (url: string, title: string) => void;
 }
 
-/** A web page the user uses and comments on, in one of the board's browsers. */
+/** A web page the user uses, and on a ticket comments on, in one of the board's browsers. */
 export function WebWindow(props: WebWindowProps) {
-  const { slug, ticketId, url: first, browser, pages, onClose, onChat } = props;
+  const { ticket, url: first, browser, sign, pages, note, pane, onClose, onPage } = props;
+  const { slug, id: ticketId } = ticket ?? { slug: "", id: "" };
+  const onChat = props.onChat ?? onClose;
   const phone = usePhone();
   const boxed = phone || isTouch();
   const view = useRef<HTMLDivElement>(null);
@@ -81,7 +93,7 @@ export function WebWindow(props: WebWindowProps) {
   const c$ = useRef<ReturnType<typeof useWebComments> | null>(null);
   const made = useRef<WebSession | null>(null);
   made.current ??= new WebSession({
-    socketUrl: webSocketUrl(slug, ticketId), size: () => (told.current = sizeNow.current()), draw,
+    socketUrl: ticket ? webSocketUrl(slug, ticketId) : ownWebSocketUrl(browser ?? ""), sign: sign !== undefined, size: () => (told.current = sizeNow.current()), draw,
     onSharp: (h, b, p) => c$.current?.onSharp(h, b, p), onPart: (m) => c$.current?.onPart(m), onParts: (m) => c$.current?.onParts(m),
     onNote: (text) => toast(text),
   });
@@ -110,6 +122,17 @@ export function WebWindow(props: WebWindowProps) {
       ending.current = setTimeout(() => session.end());
     };
   }, []);
+
+  const heard = useRef({ onPage, onClose });
+  heard.current = { onPage, onClose };
+  useEffect(() => { if (page?.url && !page.loading && !page.needs) heard.current.onPage?.(page.url, page.title); }, [page]);
+  // "I'm signed in" on the task, or its 30 minutes were over: nothing is left to do here.
+  const over = s.closed?.why === "done" ? s.closed : null;
+  useEffect(() => {
+    if (!over) return;
+    toast(over.text || "This sign-in is closed.");
+    heard.current.onClose();
+  }, [over]);
 
   const holding = c.on;
   useLayoutEffect(() => {
@@ -141,7 +164,7 @@ export function WebWindow(props: WebWindowProps) {
   };
   /** Typed words in the open editor are added or cancelled first. */
   const close = () => { if (!c.busy()) onClose(); };
-  const usable = s.link === "on" && !!s.drawn && !!page && !s.error && !s.questions.length;
+  const usable = s.link === "on" && !!s.drawn && !!page && !page.needs && !s.error && !s.questions.length;
   const setOn = (on: boolean) => { if (!c.busy() && (usable || !on)) c.setOn(on); };
   useLayer(() => setOn(false), { active: c.on && !c.editing });
   useBackEntry(phone && c.on, () => setOn(false));
@@ -183,7 +206,7 @@ export function WebWindow(props: WebWindowProps) {
     setTimeout(() => { if (latest.current.fieldAt === before) openBox(); }, SAME_FIELD_MS);
   };
   typingAt.current = box?.at ? box.at.y - (view.current?.getBoundingClientRect().top ?? 0) : null;
-  const boxShown = box && field && wants(field) && !c.on && !s.questions.length;
+  const boxShown = box && field && wants(field) && !c.on && !page?.needs && !s.questions.length;
   const boxProps = field && {
     field, onClose: closeBox, fill: (text: string) => { session.send({ t: "fill", text }); }, choose: (index: number) => { session.send({ t: "choose", index }); },
     enter: () => { session.send({ t: "key", key: "Enter" }); },
@@ -205,9 +228,13 @@ export function WebWindow(props: WebWindowProps) {
     }
   };
 
-  const idle = s.link === "off" && !s.closed;
+  const idle = s.link === "off" && !s.closed && !s.chrome;
+  const signing = sign !== undefined && !!page && !s.chrome && !s.error;
+  const toChrome = () => { if (!c.busy()) session.toChrome(); };
+  const chromeOff = s.link !== "on" || !page || page.needs === "google" || !!s.questions.length || c.locked;
   const line = s.link === "lost" ? { text: "The connection is gone. Connecting again…", tone: "" }
     : s.badAddress ? { text: s.badAddress, tone: "err" }
+    : signing ? { text: `Sign in${sign ? ` to ${sign}` : ""}, then press I'm signed in. Tasks wait until then.`, tone: "" }
     : page?.signedIn && !page.local && !s.error ? { text: phone ? "Signed in. What you tap really happens." : "You are signed in here. What you click or type really happens.", tone: "warn" }
     : null;
 
@@ -217,6 +244,12 @@ export function WebWindow(props: WebWindowProps) {
       <ChatIcon size={16} />{c.on ? "Commenting" : "Comment"}
     </button>
   );
+  const chromeButton = (
+    <button type="button" className="btn wv-com" disabled={chromeOff} title={`Open this page in a Chrome window on this ${machine()}`} onClick={toChrome}>
+      <ExternalIcon size={16} />{phone ? `Open on your ${machine()}` : "Chrome window"}
+    </button>
+  );
+  const signedButton = signing && !page.needs && <button type="button" className="btn primary wv-com" onClick={close}>I'm signed in</button>;
   const sendButton = (
     <button type="button" className="btn primary wv-send" disabled={!c.list.length || c.locked} onClick={() => { if (!c.busy()) void c.send(); }}>{c.locked ? "Sending…" : sendLabel(c.list.length)}</button>
   );
@@ -226,47 +259,62 @@ export function WebWindow(props: WebWindowProps) {
   const cards = c.list.length > 0 && <CommentCards c={c} round where={(x) => (pagesWritten > 1 ? ` · ${shortUrl(urls.get(x.id) ?? "")}` : "")} />;
   const tip = boxed ? "Tap a part of the page to comment on it." : "Click a part of the page to comment on it.";
 
+  const full = !!pane?.full;
+  const inside = (
+    <>
+      <header className="wv-top">
+        <button type="button" className="icon-btn" aria-label="Back" title="Back" disabled={!page?.back || s.link !== "on"} onClick={() => { if (!c.busy()) session.back(); }}><ChevronLeftIcon size={16} /></button>
+        <button type="button" className="icon-btn" aria-label="Reload" title="Reload" disabled={!page || !!page.needs || s.link !== "on"} onClick={() => { if (!c.busy()) session.reload(); }}>
+          {page?.loading ? <span className="spinner" aria-hidden /> : <RefreshIcon size={16} />}
+        </button>
+        <Address url={page?.url ?? (idle ? "" : session.asked)} autoFocus={!first} bad={s.badAddress ? "wv-line" : undefined} onGo={go} />
+        {!phone && ticket && commentButton}
+        {!phone && chromeButton}
+        {!phone && signedButton}
+        {pane && !phone && (
+          <button type="button" className="icon-btn" aria-label={full ? "Back beside the chat" : "Full screen"} title={full ? "Back beside the chat" : "Full screen"} onClick={() => pane.onFull(!full)}>
+            {full ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}
+          </button>
+        )}
+        <button type="button" className="icon-btn" aria-label="Close the browser" title="Close the browser" onClick={close}><CloseIcon size={16} /></button>
+      </header>
+      <div id="wv-line" className={`wv-line ${line?.tone ?? ""}`} role={line?.tone === "err" ? "alert" : "status"} hidden={!line}>{line?.text}</div>
+      <span className="sr-only" role="status">{page?.loading ? "Loading the page" : page?.title && !page.needs ? `${page.title} is open` : ""}</span>
+      <div className="wv-mid">
+        <div ref={view} className="wv-view">
+          <PageView session={session} state={s} canvas={canvas} c={c} boxed={boxed} onTap={onTap} leave={() => (comment.current?.disabled === false ? comment.current : view.current?.closest(".wv")?.querySelector<HTMLElement>(".wv-top input"))?.focus()} />
+          {s.chrome ? <ChromeCover chrome={s.chrome} browser={s.browser?.id ?? browser ?? ""} onBack={() => session.again()} />
+            : page?.needs && s.link === "on" ? <GoogleCover phone={phone} onOpen={toChrome} />
+            : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}
+          {s.questions[0] && <QuestionBox key={s.questions[0].id} q={s.questions[0]} onAnswer={(ok, text) => session.answer(s.questions[0], ok, text)} />}
+        </div>
+        {!phone && (c.on || c.list.length > 0) && (
+          <aside className="wv-rail" aria-label="Your comments">
+            <h4>Your comments</h4>
+            <p className="muted small">{c.on ? tip : "Press Comment to add more."}</p>
+            {cards || <span className="wv-fill" />}
+            {sendButton}
+          </aside>
+        )}
+      </div>
+      {boxShown && boxProps && (isPicked(field) ? <PickBox key={box.key} {...boxProps} phone={phone} at={box.at} /> : <TypingBox key={box.key} {...boxProps} />)}
+      {phone && !(boxShown && !(field.kind === "select")) && (ticket || (page && !page.needs)) && (
+        <footer className="wv-low">
+          {cards}
+          {c.on && !c.list.length && <p className="muted small">{tip}</p>}
+          <div>{!c.on && !c.list.length && chromeButton}{signedButton}{ticket && commentButton}{c.list.length > 0 && sendButton}</div>
+        </footer>
+      )}
+      {c.editor}
+    </>
+  );
+  // Beside the chat it is a part of the page. On a phone it always has the whole screen.
+  if (pane && !phone) return <aside className="wv chatp-web" aria-label="Browser" data-full={full || undefined}>{inside}</aside>;
   // Keys and taps here must not reach the ticket panel this was opened from.
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return createPortal(
     <div onClick={stop} onKeyDown={stop} onPointerDown={stop} onTouchStart={stop}>
-      <Modal title="Browser" bare focusDialog={!!first} onClose={close} className="auto-modal wv">
-        <header className="wv-top">
-          <button type="button" className="icon-btn" aria-label="Back" title="Back" disabled={!page?.back || s.link !== "on"} onClick={() => { if (!c.busy()) session.back(); }}><ChevronLeftIcon size={16} /></button>
-          <button type="button" className="icon-btn" aria-label="Reload" title="Reload" disabled={!page || s.link !== "on"} onClick={() => { if (!c.busy()) session.reload(); }}>
-            {page?.loading ? <span className="spinner" aria-hidden /> : <RefreshIcon size={16} />}
-          </button>
-          <Address url={page?.url ?? (idle ? "" : session.asked)} autoFocus={!first} bad={s.badAddress ? "wv-line" : undefined} onGo={go} />
-          {!phone && commentButton}
-          <button type="button" className="icon-btn" aria-label="Close the browser" title="Close the browser" onClick={close}><CloseIcon size={16} /></button>
-        </header>
-        <div id="wv-line" className={`wv-line ${line?.tone ?? ""}`} role={line?.tone === "err" ? "alert" : "status"} hidden={!line}>{line?.text}</div>
-        <span className="sr-only" role="status">{page?.loading ? "Loading the page" : page?.title ? `${page.title} is open` : ""}</span>
-        <div className="wv-mid">
-          <div ref={view} className="wv-view">
-            <PageView session={session} state={s} canvas={canvas} c={c} boxed={boxed} onTap={onTap} leave={() => (comment.current?.disabled === false ? comment.current : view.current?.closest(".wv")?.querySelector<HTMLElement>(".wv-top input"))?.focus()} />
-            <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} idle={idle} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />
-            {s.questions[0] && <QuestionBox key={s.questions[0].id} q={s.questions[0]} onAnswer={(ok, text) => session.answer(s.questions[0], ok, text)} />}
-          </div>
-          {!phone && (c.on || c.list.length > 0) && (
-            <aside className="wv-rail" aria-label="Your comments">
-              <h4>Your comments</h4>
-              <p className="muted small">{c.on ? tip : "Press Comment to add more."}</p>
-              {cards || <span className="wv-fill" />}
-              {sendButton}
-            </aside>
-          )}
-        </div>
-        {boxShown && boxProps && (isPicked(field) ? <PickBox key={box.key} {...boxProps} phone={phone} at={box.at} /> : <TypingBox key={box.key} {...boxProps} />)}
-        {phone && !(boxShown && !(field.kind === "select")) && (
-          <footer className="wv-low">
-            {cards}
-            {c.on && !c.list.length && <p className="muted small">{tip}</p>}
-            <div>{commentButton}{c.list.length > 0 && sendButton}</div>
-          </footer>
-        )}
-        {c.editor}
-      </Modal>
+      <Modal title="Browser" bare focusDialog={!!first} onClose={close} className="auto-modal wv">{inside}</Modal>
     </div>,
     document.body,
   );
@@ -296,8 +344,8 @@ function Address({ url, autoFocus, bad, onGo }: { url: string; autoFocus: boolea
 const GOES_BY_ITSELF = "It opens here by itself when it is free.";
 
 /** What stands in the page's place while there is none: pages to open, who has the browser, or what went wrong. */
-function Cover({ s, who, asking, idle, pages, onOpen, onAgain, onAsk }: {
-  s: WebState; who: string; asking: boolean; idle: boolean; pages: WebPageRow[]; onOpen: (url: string) => void; onAgain: () => void; onAsk: () => void;
+function Cover({ s, who, asking, idle, pages, note, sign, ticket, onOpen, onAgain, onAsk }: {
+  s: WebState; who: string; asking: boolean; idle: boolean; pages: WebWindowProps["pages"]; note?: ReactNode; sign?: string; ticket: boolean; onOpen: (url: string) => void; onAgain: () => void; onAsk: () => void;
 }) {
   if (idle) {
     return (
@@ -306,6 +354,7 @@ function Cover({ s, who, asking, idle, pages, onOpen, onAgain, onAsk }: {
         {pages.map((p) => (
           <button key={p.url} type="button" onClick={() => onOpen(p.url)}><WindowIcon size={16} /><span>{p.name || shortUrl(p.url)}</span></button>
         ))}
+        {note}
       </div>
     );
   }
@@ -313,22 +362,23 @@ function Cover({ s, who, asking, idle, pages, onOpen, onAgain, onAsk }: {
     <div className="wv-cover" role="status">{busy && <span className="spinner" aria-hidden />}<b>{title}</b>{text && <p className="muted">{text}</p>}{action}</div>
   );
   const again = (label: string) => <button type="button" className="btn primary" onClick={onAgain}>{label}</button>;
+  if (s.closed?.why === "done") return null;
   if (s.closed) return say("The page was closed", s.closed.text || { idle: "Nobody used it for 30 minutes.", browser: "The browser was closed.", ended: "" }[s.closed.why], again("Open it again"));
   if (s.wait) {
     const { by, place } = s.wait;
-    return say(by ? `Used now by "${by.title}"${by.board ? ` (${by.board})` : ""}` : "The browser is busy", `One task at a time can use this browser. ${place > 1 ? `You are number ${place} in line. ` : ""}${GOES_BY_ITSELF}`, undefined, true);
+    return say(by ? `Used now by "${by.title}"${by.board ? ` (${by.board})` : ""}` : "The browser is busy", sign !== undefined ? "Your sign-in opens here by itself when that task is done with the browser." : `One task at a time can use this browser. ${place > 1 ? `You are number ${place} in line. ` : ""}${GOES_BY_ITSELF}`, undefined, true);
   }
   if (s.error) {
     const { code: why, text } = s.error;
     if (why === "silent") {
       return say("This page doesn't answer", text || "It isn't running on this Mac right now.", (
         <div className="wv-acts">
-          <button type="button" className="btn primary" disabled={asking} onClick={onAsk}>{asking ? "Asking…" : `Ask ${who} to start it`}</button>
-          <button type="button" className="btn" disabled={asking} onClick={onAgain}>Try again</button>
+          {ticket && <button type="button" className="btn primary" disabled={asking} onClick={onAsk}>{asking ? "Asking…" : `Ask ${who} to start it`}</button>}
+          <button type="button" className={ticket ? "btn" : "btn primary"} disabled={asking} onClick={onAgain}>Try again</button>
         </div>
       ));
     }
-    return say({ failed: "This page didn't open", browser: "The browser didn't start", busy: "The browser is busy" }[why], text, again("Try again"));
+    return say({ failed: "This page didn't open", browser: "The browser can't open this now", busy: "The browser is busy" }[why], text, again("Try again"));
   }
   if (!s.drawn) return say("Opening the page…", "", undefined, true);
   return null;

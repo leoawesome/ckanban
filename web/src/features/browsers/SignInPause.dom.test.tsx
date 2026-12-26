@@ -60,3 +60,19 @@ test("a wait that ended without a window (stopped, or its time ran out) just goe
   expect(document.querySelector(".sign-in-pause")).toBeNull();
   act(() => root.unmount());
 });
+
+test("inside the app Sign in opens at the task's page without asking the board for a window", async () => {
+  const opened: object[] = [];
+  const hear = (e: Event) => opened.push((e as CustomEvent).detail);
+  window.addEventListener("ckanban:open-in-app", hear);
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const show = (p: object) => act(async () => root.render(createElement(SignInPauseBanner, { slug: "qa", ticket: ticket({ ...pause, inApp: true, ...p }), onError() {} })));
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".sign-in-pause button")];
+  await show({});
+  await act(async () => buttons()[0].click());
+  expect(opened).toEqual([{ browser: "work", url: "https://buildkite.com/login", sign: "buildkite.com" }]);
+  await show({ window: "open", windowInApp: true, windowSite: "buildkite.com" });
+  expect(buttons().map((b) => b.textContent)).toEqual(["I'm signed in", "Show the sign-in"]);
+  window.removeEventListener("ckanban:open-in-app", hear);
+  act(() => root.unmount());
+});

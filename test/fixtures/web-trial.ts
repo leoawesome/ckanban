@@ -8,7 +8,7 @@
  * It needs a server build and the packages of web/ (`cd web && bun install`). The web page is built from the source as it
  * is now, into a folder of its own: web/dist may be the live board's.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { until, type Daemon } from "../contract/daemon";
@@ -32,6 +32,7 @@ const sum = (go: string) => `<div class=sum>Cakes <b>$91</b><br>Delivery <b>$6</
 export const PAGES: Record<string, string> = {
   "/cart": page("Your cart", `<h1>Your cart</h1><p class=k>We keep your cart for 7 days.</p><div>${[...cakes, ...cakes, ...cakes].map(([n, s, p, c]) => `<div class=it><i style="background:${c}"></i><div><b>${n}</b><small>${s}</small></div><button aria-label="One more" onclick="this.textContent=Number(this.textContent)+1">1</button><span>$${p}</span></div>`).join("")}</div>${sum(`<a class=go id=checkout href="/checkout?token=${SECRET}">Go to checkout</a><a class=go id=terms target=_blank href=/terms>Terms</a>`)}`),
   "/checkout": page("Checkout", `<h1>Checkout</h1><div><label>Name<input id=name></label><label>Password<input type=password id=pw></label><label>Cake<select id=cake onchange="document.title='Cake: '+value">${cakes.map(([n]) => `<option>${n}`).join("")}</select></label><label>Pick-up day<input type=date id=day onchange="document.title='Day: '+value"></label><label>Note<textarea id=note></textarea></label></div>${sum(`<button class=go id=order onclick="document.title=confirm('Place the order for $97?')?'Ordered':'Not ordered'">Place order</button>`)}`),
+  "/login": page("Sign in", `<h1>Sign in</h1><form method=post action=/welcome><label>Password<input type=password id=pw name=p></label><button class=go id=in>Sign in</button></form>`),
   "/terms": page("Terms", `<h1>Terms</h1><p class=k>Cakes are eaten within two days.</p>`),
 };
 
@@ -41,7 +42,12 @@ function shop() {
   let s: ReturnType<typeof Bun.serve> | null = null;
   const open = () => {
     s = Bun.serve({ hostname: "127.0.0.1", port, fetch(req) {
-      const html = PAGES[new URL(req.url).pathname];
+      const path = new URL(req.url).pathname;
+      // A login without an end date, as many sites give.
+      if (path === "/welcome" && req.method === "POST") return new Response(null, { status: 303, headers: { location: "/account", "set-cookie": "session_id=made-up-login; Path=/; HttpOnly" } });
+      if (path === "/account") return new Response(page("Your account", `<h1>${req.headers.get("cookie")?.includes("session_id=") ? "You are signed in" : "You are signed out"}</h1><a href=/cart>Your cart</a>`), { headers: { "content-type": "text/html" } });
+      if (path === "/google") return Response.redirect("https://accounts.google.com/v3/signin/identifier?continue=x", 302);
+      const html = PAGES[path];
       return html ? new Response(html, { headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 });
     } });
     port = s.port!;
@@ -125,12 +131,18 @@ export interface Trial {
   id: string;
   /** The ticket's own address on the board, for a Chrome of a test. */
   ticket: string;
+  /** The Chat page's address. */
+  chat: string;
+  /** The addresses the user's Chrome windows opened at (stand-ins). */
+  windows(): string[];
   /** Ends the connections of the page, as a lost network does. */
   cut(): void;
   /** One call to the board browser, or to a tab in it. */
   call(method: string, params?: object, tab?: string): Promise<any>;
   /** The agent starts to work, with a tab of its own open on `path`; its tab's id. */
   work(path: string): Promise<string>;
+  /** The secret of the run that works. */
+  secret(): string;
   rest(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -138,16 +150,19 @@ export interface Trial {
 export async function startTrial(): Promise<Trial> {
   const built = await builtPage();
   const site = shop();
+  // The Chrome window of a sign-in (no debugging port) is a stand-in that only notes its address: none shows on this screen.
   // A script in Chrome's place: the board would otherwise make a copy of the whole app for this data folder.
   const bin = mkdtempSync(join(tmpdir(), "ck-web-trial-"));
-  writeFileSync(join(bin, "google-chrome"), `#!/bin/sh\nexec "${CHROME}" --disable-gpu --disable-extensions "$@"\n`);
+  writeFileSync(join(bin, "google-chrome"), `#!/bin/sh\ncase "$*" in *--remote-debugging-port*) exec "${CHROME}" --disable-gpu --disable-extensions "$@";; esac\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${join(bin, "windows")}"\nexec sleep 1800\n`);
   chmodSync(join(bin, "google-chrome"), 0o755);
+  // Only the Chat page has the browser beside the chat.
   const d = await startRoomDaemon({ fakeMode: "slow", env: { FAKE_SLOW_MS: "3600000", CKANBAN_CHROME_BIN: join(bin, "google-chrome") }, before({ home }) {
     // A board in use: no first-start notice.
     writeFileSync(join(home, "helper-state.json"), JSON.stringify({ noticeSeenAt: new Date().toISOString() }) + "\n");
   } });
   const ok = async (r: Promise<{ status: number; data: any; text: string }>) => { const a = await r; if (a.status >= 300) throw new Error(`${a.status} ${a.text}`); return a.data; };
   await ok(d.api("POST", "/api/profiles", { name: "Corner bakery", path: d.project }));
+  await ok(d.api("PATCH", "/api/chat-page", { on: true, home: SLUG }));
   await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the Everyday browser");
   const id = (await ok(d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Cart keeps its cakes after a reload", body: "The cart is empty after a reload." }))).id as string;
   const at = `/api/profiles/${SLUG}/tickets/${id}`;
@@ -168,19 +183,24 @@ export async function startTrial(): Promise<Trial> {
     return r;
   };
   const go = await front(d.url, built);
+  let secret = "";
   return {
     d, shop: site, id, call, cut: go.cut,
     ticket: `${go.url}/#/${SLUG}/${id}`,
+    chat: `${go.url}/#/~chat`,
+    windows: () => (existsSync(join(bin, "windows")) ? readFileSync(join(bin, "windows"), "utf8").split("\n").filter(Boolean) : []),
     async work(path) {
       await ok(d.api("POST", `${at}/chat`, { text: "Look at the cart in the browser." }));
       // The run's own browser tools, by hand: they hold the browser with the run's secret and say which tab is theirs.
-      const secret = await until(async () => {
+      const before = secret;
+      secret = await until(async () => {
         const f = Bun.file(d.env.FAKE_ARGS_FILE);
         if (!(await f.exists())) return null;
         for (const l of (await f.text()).split("\n").filter(Boolean)) {
           const { args } = JSON.parse(l), i = args.indexOf("--mcp-config");
           const a: string[] | undefined = i < 0 ? undefined : JSON.parse(args[i + 1]).mcpServers?.["browser-everyday"]?.args;
-          if (a?.includes("--claim")) return a[a.indexOf("--claim") + 1];
+          const got = a?.includes("--claim") ? a[a.indexOf("--claim") + 1]! : "";
+          if (got && got !== before) return got;
         }
       }, 15_000, "the run's Claude");
       await ok(d.api("POST", "/api/board-browsers/everyday/claim", { token: secret }));
@@ -188,6 +208,7 @@ export async function startTrial(): Promise<Trial> {
       await ok(d.api("POST", "/api/board-browsers/everyday/tab", { token: secret, target: targetId }));
       return targetId;
     },
+    secret: () => secret,
     async rest() {
       await ok(d.api("POST", `${at}/stop`, {}));
       await until(async () => !(await d.api("GET", at)).data.running, 15_000, "the run to end");
@@ -219,7 +240,7 @@ if (process.argv[2] === "--front") {
     process.exit(await p.exited);
   }
   const t = await startTrial();
-  console.log(`Trial board: ${t.ticket}\nThe shop: ${t.shop.url}/cart. Stop it with: kill ${process.pid}`);
+  console.log(`Trial board: ${t.ticket}\nIts Chat page: ${t.chat}\nThe shop: ${t.shop.url}/cart. Stop it with: kill ${process.pid}`);
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => void t.stop().then(() => process.exit(0)));
   await t.d.exited();
 }

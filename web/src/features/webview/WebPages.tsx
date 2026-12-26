@@ -75,7 +75,7 @@ export function WebPages({ slug, ticket, onChat }: { slug: string; ticket: Ticke
         </div>
       ))}
       <button type="button" className="wv-other" onClick={() => setOpen({ url: null, browser: state.browser?.id })}><PlusIcon size={14} />Open another web page</button>
-      {open && <WebWindow slug={slug} ticketId={ticket.id} url={open.url} browser={open.browser} pages={pages} onClose={() => { setOpen(null); load(); }} onChat={() => { setOpen(null); onChat(); }} />}
+      {open && <WebWindow ticket={{ slug, id: ticket.id }} url={open.url} browser={open.browser} pages={pages} onClose={() => { setOpen(null); load(); }} onChat={() => { setOpen(null); onChat(); }} />}
     </section>
   );
 }

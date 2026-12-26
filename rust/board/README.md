@@ -355,8 +355,8 @@ routes.
 - `own_chrome.rs`: the board's own copy of Chrome ("Board Chrome", `<data>/browser-chrome/<version>/`), a renamed
   clone board browsers run from, so the Dock's Chrome icon never wakes a hidden board browser instead of the user's
   Chrome. Logins use `--use-mock-keychain`, since the copy is signed for this Mac only.
-- `web_pages.rs` and `web_tab/`: the web pages of a ticket and the user's own browser on it (a WebSocket): a hidden tab
-  of its own, live pictures, taps and typing, comments on parts of the page. `web_tab/page.js` holds a copy of the
+- `web_pages.rs` and `web_tab/`: the web pages of a ticket and the user's own browser on it, or on no ticket (a
+  WebSocket): a hidden tab of its own, live pictures, taps and typing, comments on parts of the page. `web_tab/page.js` holds a copy of the
   mockup's picking code (`test/web-tab-parts.test.ts` compares them).
 - `plain_window.rs` (a child module of `board_browsers.rs`): every Sign in opens the browser's profile as a plain
   window (no debugging port: sites refuse a sign-in in a Chrome with one); tasks wait, and once the window is closed,
@@ -364,6 +364,9 @@ routes.
   a sign-in carry on. Look around (`open_window`) is the normal window, which tasks keep using. An ordinary restart
   waits for an open window (`restart_busy`). A marker in the folder (`ckanban-sign-in-window.json`) lets the next board go
   on with the window, or keep its logins, before anything else starts the browser (`hold_marked`, `recover_plain`).
+- `in_app.rs` (a child module too): Sign in inside the app, in a hidden tab (`web_tab/`) instead of that window, unless the browser's
+  `in_app` is off. The same entry holds the browser (`PlainWindow.app`), without a restart of its Chrome; the kept logins are
+  settled at its next start (`ckanban-keep-logins.json`). Google and the Chrome window button still use `plain_window.rs`.
 - `keep_logins.rs`: between those two Chromes, cookies without an end date get 30 days (Chrome drops them when it quits);
   called at the window's end, or before the next Chrome start when the marker is still there, once no process uses the
   profile. Never reads values.

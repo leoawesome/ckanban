@@ -198,8 +198,8 @@ late (`late`) and, once late, probably done (`guess`); a reply's shows only from
 adds one `boardNotes` line `{at, ticketId, text, late, guess}` to its chat (a task's to its feature's chat), once per run
 and without an alert; not while the run is `stalled` or in a sign-in pause.
 `signInPause` is null unless its run (or a huddle helper working on it) waits in a sign-in pause:
-`{browser, browserName, site, siteName, url, since, endsAt, again, window, windowSite, busyWith}` (see Browsers and
-devices). `again`: it asked before for this site and still sees the sign-in page. `window`: `null`, `"queued"` (behind
+`{browser, browserName, site, siteName, url, since, endsAt, again, window, windowSite, busyWith, inApp, windowInApp}` (see
+Browsers and devices). `inApp`: Sign in opens inside the app for this browser; `windowInApp`: the open window is there. `again`: it asked before for this site and still sees the sign-in page. `window`: `null`, `"queued"` (behind
 the tasks titled in `busyWith`), `"open"` (at `windowSite`) or `"closing"` (the task carries on in a moment).
 
 ### Event stream
@@ -263,7 +263,7 @@ in the path or query. A message of the window is at most 256 KB.
 
 Text messages are JSON with `t`; a binary message is one JPEG, always right after the `picture` that announces it.
 - Window to board: `start` (first: `url` or `resume` with a session's id, `browser?`, `w`, `h`, `dpr`, `phone`), `go` (`url`),
-  `back`, `reload`, `size` (`w`, `h`, `dpr`, `phone`), `show` (`on`), `seen` (`n`), `tap` (`x`, `y`, `count?`,
+  `back`, `reload`, `chrome` (the page goes on in a Chrome window on the board's computer), `size` (`w`, `h`, `dpr`, `phone`), `show` (`on`), `seen` (`n`), `tap` (`x`, `y`, `count?`,
   `button?` "right" or "middle"), `move` (`x`, `y`), `drag` (`from`, `to`: `{x, y}`), `scroll` (`x`, `y`, `dx`, `dy` in CSS
   pixels), `text` (`text`, at most 2,000 characters), `key` (`key`, `shift?`, `alt?`, `ctrl?`, `meta?`), `fill` (`text`: replaces
   what the field holds; a date, time or colour in the field's own format), `choose` (`index`), `answer` (`id`, `ok`, `text?`),
@@ -272,12 +272,18 @@ Text messages are JSON with `t`; a binary message is one JPEG, always right afte
 - Board to window: `wait` (`by: {title, board} | null`, `place`), `started` (`session`, `browser: {id, name}`), `page` (`url`,
   `share`: the address without a name, password, a query that may hold a secret or a fragment, except one that is an app's
   route (`#/...`, `#!/...`: cut after a sign-in or invite word, nothing after a `?`), `title`, `loading`, `back`,
-  `local`, `signedIn`), `picture` (`n`, `w`, `h`: the JPEG's own pixels, `sharp`), `field` (`field`: null or `{kind, label,
+  `local`, `signedIn`, `needs`: `"google"` when Google's sign-in was about to show, else null), `picture` (`n`, `w`, `h`: the JPEG's own pixels, `sharp`), `field` (`field`: null or `{kind, label,
   value, password, multiline, options?: [{label, disabled, selected}]}`; after every tap in a field and at each change; a
   password field's `value` is always "", and any field that shows dots, or did before, is one), `question` (`id`, `kind` "confirm", "alert", "prompt", "leave" or "window", `text`,
   `value?`), `gone` (`id`: that question ended by itself), `part` (`part: {kind, words, near, selector, key} | null`, `rect`),
   `parts` (`found: [{id, rect}]`, `missing: [id]`, `moved: [{id, selector}]`), `error` (`code` "address", "silent", "failed",
-  "browser" or "busy", `text`, and for "silent" and "failed" the page it is about: `url`, `share`), `note` (`text`), `closed` (`why` "idle", "browser" or "ended", `text`).
+  "browser" or "busy", `text`, and for "silent" and "failed" the page it is about: `url`, `share`), `note` (`text`), `closed` (`why` "idle", "browser", "ended" or,
+  for a sign-in that is over, "done", `text`), `chrome` (after the window's `chrome`; the page is over here: `state` "open", "queued"
+  behind a working task or "failed", `text`, `back`: the address to open here once that window closed).
+- **Google** refuses sign-ins outside a real browser: its sign-in page is never loaded here (its request is stopped), `page` says
+  `needs: "google"` and the page before it stays; `chrome` opens it in the Chrome window. A file to pick or load, a password box of the browser
+  and a second window end in a `note` that names that button, as does a passkey (refused with `NotAllowedError`).
+- **Phone**: with `phone` the page gets a phone browser's name (except web.whatsapp.com, which has no phone page).
 - **Address**: only http and https, judged on the parsed address: what is typed (no scheme: http for this Mac, else https),
   links, scripts, redirects and new windows. Anything else is refused with `error` `address` and the page stays.
 - **Pictures**: the next one goes out only after `seen` of the last; none while `show` is false. A page that moves is sent
@@ -300,6 +306,20 @@ Text messages are JSON with `t`; a binary message is one JPEG, always right afte
   the first). At most 8 are open at once, on all tickets (`error` `busy`). The tab also ends with the board's process. Through phone access
   the connection ends within about a second of switching it off or changing its host or login, like the terminal's.
   **Test hooks:** `CKANBAN_WEB_TAB_LOST_MS` and `CKANBAN_WEB_TAB_IDLE_MS` shorten the two times.
+
+### The user's own browser on no ticket
+
+`GET /api/board-browsers/:id/web` is the same WebSocket for a page of the user's own in that board browser: beside the Chat page,
+on a phone, and for Look around and Sign in inside the app. The same callers as on a ticket pass, everyone else gets 403; 404 for an
+unknown browser. No task sees it: `inUse` and `holders` leave it out, and the browser's Chrome window, Close and Remove close it first (Close and Remove leave a page on a ticket alone: 409).
+One page and one sign-in per browser; another window takes over. `start` has no `browser`; `hold`, `pick` and `find` have no use here.
+- `start` with `sign: true` (also with `resume`) is a **sign-in**: while a task works in the browser the window hears `wait`, then the
+  browser is the user's as with a sign-in window: `plainWindow.app` is true, tasks wait, an ordinary restart waits, and at its end
+  (`end`, "I'm signed in", 30 minutes, or the app gone for 2 minutes, also over a restart of the board) every task waiting for a
+  sign-in carries on. A page of Look around can't start meanwhile (`error` `browser`), nor a Chrome window (409).
+- A site whose login cookie changed after the user typed is in `signedInByHand`. Logins without an end date are kept at the next start of
+  that Chrome, as after a sign-in window (`ckanban-keep-logins.json` in the browser's folder: a time and names of sites).
+- What the user types is never saved or logged.
 
 ## System and misc
 
@@ -931,7 +951,8 @@ place in the device queue, whose device is named as the browser's id: `{usedBy: 
 waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
 its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
 `loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
-for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since, closing, waiting}` while the window without AI is open,
+for `google.com`, as `"out"`; `[]` when none), `inApp` (Sign in and Look around open inside the app), and `plainWindow` (`{since, closing, app, waiting}` while the window without AI is open,
+or with `app` true a sign-in inside the app,
 else `null`; `state` is then `"visible"`; `waiting` is the tasks holding the browser, which wait for that window to
 close: `holders`' entries with `title` and `board`; `closing`: it ends and the browser starts again), `signInPending`
 (the window of `windowPending` is a sign-in) and `signInWaits` (tasks waiting for a sign-in in it). A holder in a
@@ -946,7 +967,7 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   (mode 0700) and saves `board-browsers.json`; it never starts Chrome. `board-browsers.json` doesn't exist until the
   first change.
 - PATCH `startUrl`: a web address with or without `https://` (saved as the full URL), `null` or `""` clears it, any
-  other scheme 400; `keepRunning` not boolean 400; unknown id 404. `note`: text (trimmed, spaces squashed, cut at 120
+  other scheme 400; `keepRunning` or `inApp` not boolean 400; unknown id 404. `note`: text (trimmed, spaces squashed, cut at 120
   characters), `null` or `""` clears it, anything else 400. `sharing`: `"shared"` or `"single"`, else 400.
   `default: true` makes this browser the default and takes it off the old one in the same save; `default: false` 400
   (make another browser the default instead). Every field is checked before any is saved: one bad field changes
@@ -1127,7 +1148,7 @@ board's or a ticket's list, by `browsers` or by `chrome` (both 403 for anyone el
 | POST | `/api/board-browsers/:id/sign-in-pause/done` | `{slug, ticket}`; user only | 200 `{ok: true}`: the run's waiting call answers `done` | 400, 403, 404 no pause of that ticket on this browser (`error`: "This task isn't waiting for a sign-in any more."); the end settles the ticket's sign-in alert |
 | POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
 | PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
-| PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
+| PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?, inApp?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
 | DELETE | `/api/board-browsers/:id` | user only | 200 `BrowsersView` | 403, 409 the only browser, `BrowserError` |
 | POST | `/api/board-browsers/:id/open` | `{url?}`; user only | Look around, the normal window: 200 `BrowsersView` plus `opened` and `message` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/sign-in` | `{url?}`; user only | the window without AI: same as open | same |
@@ -1138,6 +1159,7 @@ board's or a ticket's list, by `browsers` or by `chrome` (both 403 for anyone el
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
 | POST | `/api/board-browsers/:id/copy-logins` | `{profile, sites}`: a Chrome profile folder from `/api/chrome-profiles` and site names; user only | 200 `{ok: true, copied, cookies, handSignIn, google, message}` | 400 bad body, 403 user only or the Mac's keychain refused, 404 unknown browser or profile, 408 keychain question unanswered, 409 a copy into it is going on, `BrowserError` when Chrome can't start |
 | DELETE | `/api/board-browsers/:id/sites/:site` | user only | 200 `BrowsersView`: the site is off `sites` (a login page its window only showed), its `check` is worked out again from the sites left (none left: `check` null, "Not checked"), and `lastSite` is cleared when it was that site; copied and hand sign-ins stay | 403, 404 unknown browser or a site it doesn't list |
+| GET | `/api/board-browsers/:id/web` | WebSocket, see "The user's own browser on no ticket" | 101 | 400, 403, 404 |
 | GET | `/api/board-browsers/:id/copied-logins` | user only (read) | 200 `{sites: [{site, from, at, profile}], health: {<site>: {state, endsAt, reason, markedAt}}}` | 403, 404 unknown browser |
 | GET | `/api/chrome-profiles` | user only (read) | 200 `{profiles: [{folder, name}]}` | 403 |
 | GET | `/api/chrome-profiles/:folder/sites` | user only (read) | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |

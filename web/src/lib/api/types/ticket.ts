@@ -739,5 +739,8 @@ export interface SignInPause {
   /** The sign-in window: queued behind the tasks in `busyWith` (titles), open at `windowSite`, or closing. */
   window?: "queued" | "open" | "closing" | null;
   windowSite?: string | null;
+  /** Sign in opens inside the app for this browser, and whether the open window is there. */
+  inApp?: boolean;
+  windowInApp?: boolean;
   busyWith?: string[];
 }

@@ -24,7 +24,7 @@ import { allTags, hasTags, parseSearch, typedTags, type TagCount } from "../feat
 import { KnownTags } from "../features/board/knownTags";
 import { BoardSearch } from "../features/board/BoardSearch";
 
-import { BoardIcon, MemoryIcon, MoonIcon, MoreIcon, AtIcon, BellIcon, BoltIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { BoardIcon, MemoryIcon, MoonIcon, MoreIcon, AtIcon, BellIcon, BoltIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon, WindowIcon } from "../components/icons";
 import { TOUCH_QUERY, type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import { useInboxRows } from "../features/helper/inboxRows";
@@ -139,6 +139,7 @@ import { useCardMoves } from "./useCardMoves";
 import { useSnooze } from "./useSnooze";
 import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
+import { ChatBrowser, InAppHost } from "../features/webview/AppBrowser";
 import { ChatCorner, type ChatTools } from "../features/chatpage/ChatTools";
 import { goKeys, type GoPage } from "./keynav";
 import { closeFramedTicket, enterTicketFrame, FRAME_GO, frameGo, useTicketFrame, type FrameGo } from "./ticketFrame";
@@ -567,6 +568,10 @@ export function App() {
   const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute, slug && openId ? { board: slug, id: openId } : null, !framed);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
+  /** The user's own browser: beside the chat on the Chat page, over the whole screen on a phone. */
+  const [webOpen, setWebOpen] = useState(false);
+  // It goes with the Chat page.
+  useEffect(() => { if (!phone && !barless) setWebOpen(false); }, [phone, barless]);
   // A tap on a "browser logged out" alert (#/<board>?browsers): open the Browsers window on that board.
   useEffect(() => {
     const take = () => {
@@ -1435,6 +1440,7 @@ export function App() {
         title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
       },
     ] : []),
+    ...(phone && !framed ? [{ label: "Browser", icon: <WindowIcon />, onSelect: () => setWebOpen(true), title: "Look at a web page" }] : []),
     { label: "Sent messages", icon: <SendIcon />, onSelect: () => setSentOpen(true), title: "What your teammates sent for you, and what goes out without asking" },
     {
       label: "Connections", keys: goKeys("connections"), icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
@@ -1800,16 +1806,21 @@ export function App() {
   const total = inboxRows.total, urgentRows = inboxRows.urgent.length;
   const usageTaken = useCallback(() => setUsageRequest(null), []);
   const chatMenu = useRef<HTMLDivElement>(null);
+  const browserButton = (
+    <button type="button" className="icon-btn web-btn" data-browser-button aria-label="Browser" title="Browser: look at a web page beside the chat" aria-pressed={webOpen} onClick={() => setWebOpen((on) => !on)}><WindowIcon /></button>
+  );
   /** What the Chat page keeps of the top bar: a row under its teammates, in a narrow window two icons in the corner. */
   const chatTools: ChatTools | undefined = barless ? {
     note: pill ? <RestartNote note={pill} /> : null,
     row: <>
       <InboxButton named total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
       <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} meters={windowWidth < 1440 ? 1 : 2} />
+      {browserButton}
       <HeaderMenu icon={<MoreIcon />} items={chatMore} footer={menuFooter} />
     </>,
     corner: <>
       <InboxButton total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
+      {browserButton}
       <div ref={chatMenu}>
         <HeaderMenu icon={<MoreIcon />} footer={menuFooter} items={[{
           label: "Plan usage", icon: <BoltIcon />, keys: goKeys("usage"), sub: usageAlert ?? undefined,
@@ -2013,7 +2024,7 @@ export function App() {
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
               ) : phoneTab === "chat" ? (
                 // One page for every board, so no key.
-                <ChatPage page={chatPage} phone={phone} tools={chatTools} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id) => openTicket(id, board, true, true)}
+                <ChatPage page={chatPage} phone={phone} tools={chatTools} web={webOpen} onCloseWeb={() => setWebOpen(false)} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id) => openTicket(id, board, true, true)}
                   onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
               ) : phoneTab === "dreaming" ? (
                 // One night covers every board, so no key: it stays while a ticket of another board is open over it.
@@ -2189,6 +2200,8 @@ export function App() {
         <BrowsersDialog onClose={() => setBrowsersOpen(false)}
           onOpenTicket={openFromDialog(() => setBrowsersOpen(false))} />
       )}
+      {phone && webOpen && <ChatBrowser onClose={() => setWebOpen(false)} />}
+      <InAppHost />
       {parkAsk && (() => {
         const t = tickets.find((x) => x.id === parkAsk.id);
         if (!t) return null;

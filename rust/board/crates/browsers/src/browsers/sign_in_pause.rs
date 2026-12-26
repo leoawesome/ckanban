@@ -334,15 +334,19 @@ impl BoardBrowsers {
     /// The ticket view's `signInPause`: `{browser, browserName, site, siteName, url, since, endsAt, again, window,
     /// windowSite, busyWith}`, None without one. `window`: null (none asked for), `queued` (it opens once the tasks in
     /// `busyWith`, by title, are done with the browser), `open` or `closing` (the browser starts again, then the run
-    /// goes on). `windowSite`: the site that window opened at.
+    /// goes on). `windowSite`: the site that window opened at. `inApp`: Sign in opens inside the app for this browser;
+    /// `windowInApp`: the open window is there, not a Chrome window.
     pub fn sign_in_pause_view(&self, slug: &str, ticket: &str) -> Option<Value> {
         let p = self.pause_for(slug, ticket, None)?;
-        let (window, at) = {
+        let (window, at, app, in_app) = {
             let s = self.state.lock();
-            match s.plain.get(&p.browser) {
+            let app = s.plain.get(&p.browser).is_some_and(|w| w.app.is_some());
+            let in_app = s.get(&p.browser).is_none_or(|b| b.in_app);
+            let (window, at) = match s.plain.get(&p.browser) {
                 Some(w) => (Some(if w.done { "closing" } else { "open" }), w.site.clone()),
                 None => (s.pending.get(&p.browser).filter(|w| w.plain).map(|_| "queued"), None),
-            }
+            };
+            (window, at, app, in_app)
         };
         // Titles are read from the few holders' tickets, outside the lock.
         let busy = if window == Some("queued") { self.holder_titles(&p.browser, true) } else { Vec::new() };
@@ -359,6 +363,8 @@ impl BoardBrowsers {
             "window": window,
             "windowSite": at.map(|s| sign_in::site_name(Some(&s))),
             "busyWith": busy,
+            "inApp": in_app,
+            "windowInApp": app,
         }))
     }
 

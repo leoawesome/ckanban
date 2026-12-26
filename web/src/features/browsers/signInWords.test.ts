@@ -22,3 +22,10 @@ test("a queued window names every task it waits for", () => {
   expect(queuedLine(["A", "B", "C"], "Mac")).toBe("The window opens on your Mac when “A”, “B” and “C” are done with this browser.");
   expect(queuedLine([], "Mac")).toBe("The window opens on your Mac when the task using it is done with this browser.");
 });
+
+test("inside the app no window is named", () => {
+  expect(words({ inApp: true }).text).toBe("The task needs your login in the Rocketbots browser. It carries on when you are signed in.");
+  expect(words({ inApp: true, windowInApp: true, window: "open", windowSite: "buildkite.com" })).toMatchObject({ stage: "open", title: "Sign in to buildkite.com", text: "The sign-in is open inside the app. Closing it sends the task on its way." });
+  // Its Chrome window, from the sign-in's own button.
+  expect(words({ inApp: true, window: "open", windowSite: "buildkite.com" }).text).toContain("is open on your Mac");
+});

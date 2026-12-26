@@ -15,10 +15,12 @@ use url::Url;
 
 use super::input::{self, Act, Job};
 use super::page::{NoPage, Page};
+use super::logins::Logins;
 use super::picture::{self, Frame, Looks};
-use super::{Hold, Link, NO_BROWSER, Out, Times, View, closed, cut, error};
+use super::{After, Hold, Link, NO_BROWSER, Out, Times, View, closed, cut, error};
 use crate::browsers::cdp::{Cdp, CdpError, CdpEvent};
-use crate::browsers::{last_pages, sign_in, web_pages};
+use crate::browsers::board_browsers::shows_sign_in;
+use crate::browsers::{last_pages, login_health, sign_in, web_pages};
 
 pub const NOT_WEB: &str = "Only web pages open here: addresses that start with http or https.";
 const GONE: &str = "The browser closed, and this page with it.";
@@ -39,6 +41,7 @@ const CAST_LIMIT: Duration = Duration::from_millis(400);
 const LIVE_QUALITY: u32 = 60;
 const CLEAR_QUALITY: u32 = 85;
 const URL_MAX: usize = 4000;
+const NO_FILES: (&str, &str) = ("Files can't be downloaded here. Use Chrome window for that.", "Files can't be downloaded here. Use Open on your Mac for that.");
 const TITLE_MAX: usize = 300;
 const WORDS_MAX: usize = 2000;
 
@@ -133,6 +136,14 @@ struct Question {
     said: bool,
 }
 
+/// A page that needs the real Chrome window: it isn't loaded here.
+struct Needs {
+    /// The address for the window.
+    url: String,
+    /// The one to open here once the window closed.
+    back: String,
+}
+
 /// A picture for the window.
 struct Pic {
     jpeg: Bytes,
@@ -161,6 +172,14 @@ struct Session<'a> {
     said_notes: Vec<(&'static str, Instant)>,
     /// Raised when queued input no longer fits: another page, a question.
     turn: Arc<AtomicU64>,
+    /// Google asks for a sign-in, which it refuses here: the window shows the way to Chrome in place of the page.
+    needs: Option<Needs>,
+    /// Sites the user typed a login on (`sign_in::site_of`).
+    typed: Vec<String>,
+    /// Something was typed since the field was last looked at: what kind of field it was may only show then.
+    wrote: bool,
+    /// Chrome window was pressed (`After::window`).
+    window: Option<(String, String)>,
     jobs: mpsc::Sender<Job>,
     ev: mpsc::Sender<Ev>,
     acted: Instant,
@@ -206,7 +225,7 @@ fn hash(b: &[u8]) -> u64 {
     h.finish()
 }
 
-/// Runs until the browser ends; what the window hears last.
+/// Runs until the browser ends.
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
     hold: &Hold,
@@ -217,15 +236,18 @@ pub async fn run(
     link: &mut Option<Link>,
     links: &mut mpsc::Receiver<(Value, Link)>,
     stop: &mut watch::Receiver<super::Stop>,
-) -> Option<Value> {
-    let Ok((cdp, mut events)) = Cdp::connect(port, path).await else { return Some(error("browser", "The browser didn't answer. Try again.")) };
+) -> After {
+    let Ok((cdp, mut events)) = Cdp::connect(port, path).await else { return failed("The browser didn't answer. Try again.") };
     let _shut = Shut(cdp.clone());
+    let before = Logins::read(&cdp).await;
     let first = match Page::open(&cdp, &view).await {
         Ok(p) => p,
-        Err(NoPage::Old) => return Some(error("browser", "This needs a newer Google Chrome. Update it, then try again.")),
-        Err(NoPage::Failed) => return Some(error("browser", "The browser couldn't open a page. Try again.")),
+        Err(NoPage::Old) => return failed("This needs a newer Google Chrome. Update it, then try again."),
+        Err(NoPage::Failed) => return failed("The browser couldn't open a page. Try again."),
     };
     let bb = hold.b.board_browsers.clone();
+    bb.own_tab(&hold.browser, &first.target);
+    let first_site = sign_in::site_of(url.as_str());
     let name = bb.get(&hold.browser).map(|b| b.name).unwrap_or_default();
     let browser = hold.browser.clone();
     let sites = tokio::task::spawn_blocking(move || bb.signed_in_sites(&browser)).await.unwrap_or_default();
@@ -251,6 +273,10 @@ pub async fn run(
         said_field: Value::Null,
         said_notes: Vec::new(),
         turn,
+        needs: None,
+        typed: Vec::new(),
+        wrote: false,
+        window: None,
         jobs,
         ev,
         acted: now,
@@ -272,10 +298,20 @@ pub async fn run(
     };
     let last = s.live(url, &mut events, &mut ev_rx, links, stop).await;
     worker.abort();
+    let stopped = *stop.borrow() == super::Stop::Board;
+    let signed = match &before {
+        Some(b) if !stopped => s.signed(b, first_site.filter(|_| hold.sign.is_some())).await,
+        _ => Vec::new(),
+    };
+    let (looked, window) = (if stopped { Vec::new() } else { std::mem::take(&mut s.typed) }, s.window.take());
     // The tab is closed before the browser's turn goes to the next one (a page can't hold this up with a question).
     futures_util::future::join_all(s.tabs.iter().map(|t| t.page.shut())).await;
     *link = s.link.take();
-    last
+    After { last, signed, looked, window }
+}
+
+fn failed(text: &str) -> After {
+    After { last: Some(error("browser", text)), ..After::default() }
 }
 
 impl Tab {
@@ -341,7 +377,10 @@ impl Session<'_> {
                     if self.acted.elapsed() >= times.idle {
                         return Some(closed("idle", "Nothing happened here for a while, so this page was closed."));
                     }
-                    if !self.hold.still() || self.cdp.closed() {
+                    if let Some(last) = self.hold.over() {
+                        return Some(last);
+                    }
+                    if self.cdp.closed() {
                         return Some(closed("browser", NO_BROWSER));
                     }
                     if seconds.is_multiple_of(5) {
@@ -351,6 +390,85 @@ impl Session<'_> {
                 }
             }
         }
+    }
+
+    // ---- Logins
+
+    /// The user typed into the page: a login, when the field is a secret one or the page is a sign-in page. Its site is
+    /// noted before the page may have saved it, so the browser keeps it (`keep_for`).
+    fn typing(&mut self) {
+        let t = self.top();
+        if !t.ok {
+            return;
+        }
+        let secret = self.said_field["field"]["password"] == json!(true);
+        let login = matches!(sign_in::classify_by_address(&t.url, ""), Some(sign_in::ByAddress::Known(sign_in::PageSignIn::Out)));
+        let Some(site) = sign_in::site_of(&t.url).filter(|_| secret || login) else { return };
+        if self.typed.contains(&site) || self.typed.len() >= 20 {
+            return;
+        }
+        self.typed.push(site.clone());
+        let (bb, id) = (self.hold.b.board_browsers.clone(), self.hold.browser.clone());
+        tokio::task::spawn_blocking(move || bb.keep_for(&id, &[site], false));
+    }
+
+    /// The sites with a new login: of those the user typed one on, and in a sign-in the site it is for and those tasks
+    /// wait for. A site whose sign-in page still shows isn't one.
+    async fn signed(&self, before: &Logins, at: Option<String>) -> Vec<String> {
+        let mut maybe: Vec<String> = Vec::new();
+        if self.hold.sign.is_some() {
+            maybe.extend(self.hold.b.board_browsers.paused_sites(&self.hold.browser));
+        }
+        maybe.extend(at);
+        maybe.extend(self.typed.iter().cloned());
+        if maybe.is_empty() {
+            return maybe;
+        }
+        let still = self.tabs.iter().filter(|t| matches!(sign_in::classify_by_address(&t.url, ""), Some(sign_in::ByAddress::Known(sign_in::PageSignIn::Out)))).filter_map(|t| sign_in::site_of(&t.url));
+        let still: Vec<String> = still.map(|s| login_health::site_key(&s)).collect();
+        let changed = before.changed(&self.cdp).await;
+        let mut keys: Vec<String> = Vec::new();
+        maybe.retain(|s| {
+            let k = login_health::site_key(s);
+            let new = changed.contains(&k) && !still.contains(&k) && !keys.contains(&k);
+            if new {
+                keys.push(k);
+            }
+            new
+        });
+        maybe
+    }
+
+    /// Chrome window: the page goes on there. False when there is none.
+    fn to_window(&mut self) -> bool {
+        self.window = match self.needs.take() {
+            Some(n) => Some((n.url, n.back)),
+            None => {
+                let t = self.top();
+                let url = if t.ok && t.to.is_none() { Url::parse(&t.url).ok() } else { t.going() };
+                url.filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| (u.to_string(), u.to_string()))
+            }
+        };
+        self.window.is_some()
+    }
+
+    /// Google's sign-in page was about to show. `held`: its request is stopped, so the page before it stays.
+    fn google(&mut self, target: &str, url: &str, held: bool) {
+        if !self.is_top(target) {
+            return;
+        }
+        let below = self.tabs.len().checked_sub(2).map(|i| self.tabs[i].url.clone());
+        let t = self.tabs.last_mut().expect("a tab");
+        // The address the user gave, else the page that led there: a sign-in's own address would only ask again.
+        let back = below.clone().or_else(|| t.to.as_ref().filter(|_| t.given || t.fresh).map(|u| u.to_string())).unwrap_or_else(|| t.url.clone());
+        let back = if shows_sign_in(&back) || web_pages::web_url(&back).is_none() { "https://myaccount.google.com/".to_string() } else { back };
+        // A window on top of a page gives its answer to that page, so all of it is done there.
+        let url = below.unwrap_or_else(|| url.to_string());
+        if held {
+            (t.asked, t.to, t.loading, t.given, t.told) = (None, None, false, false, true);
+        }
+        self.needs = Some(Needs { url, back });
+        self.changed();
     }
 
     // ---- To the window
@@ -378,6 +496,11 @@ impl Session<'_> {
         if self.may_note(text) {
             self.say(&json!({ "t": "note", "text": text }));
         }
+    }
+
+    /// `note` for what only the Chrome window can do: the way there has another name on a phone.
+    fn note_use(&mut self, computer: &'static str, phone: &'static str) {
+        self.note(if self.view.phone { phone } else { computer });
     }
 
     fn refuse(&mut self) {
@@ -419,8 +542,9 @@ impl Session<'_> {
         let url = Url::parse(&t.url).ok();
         let known = url.as_ref().and_then(|u| sign_in::site_of(u.as_str())).is_some_and(|s| self.sites.iter().any(|f| sign_in::same_login(&s, f)));
         let v = json!({
-            "t": "page", "url": t.url, "share": shared_url(&t.url), "title": t.title, "loading": t.loading, "back": t.back || self.tabs.len() > 1,
+            "t": "page", "url": t.url, "share": shared_url(&t.url), "title": t.title, "loading": t.loading, "back": t.back || self.tabs.len() > 1 || (self.needs.is_some() && !t.fresh),
             "local": url.as_ref().is_some_and(web_pages::is_local), "signedIn": known,
+            "needs": self.needs.as_ref().map(|_| "google"),
         });
         if v != self.said_page {
             self.say(&v);
@@ -489,6 +613,7 @@ impl Session<'_> {
     /// Leaves the page that is there, once none of its scripts holds it.
     fn leave(&mut self, way: Way) {
         self.settle();
+        self.needs = None;
         self.goes += 1;
         let go = self.goes;
         let t = self.tabs.last_mut().expect("a tab");
@@ -540,6 +665,7 @@ impl Session<'_> {
     }
 
     fn navigate(&self, page: &Arc<Page>, url: &Url) {
+        page.named_for(url);
         let (page, url) = (page.clone(), url.clone());
         self.beside(async move {
             let r = page.send("Page.navigate", json!({ "url": url.as_str() }), Duration::from_secs(120)).await;
@@ -595,6 +721,7 @@ impl Session<'_> {
             self.cdp.post("Target.closeTarget", json!({ "targetId": page.target }), None);
             return;
         }
+        self.hold.b.board_browsers.own_tab(&self.hold.browser, &page.target);
         // In the list before the old one closes: a page without a tab is the end of it all.
         let old = std::mem::replace(self.tabs.last_mut().expect("a tab"), Tab::new(page));
         self.drop_questions(|q| q.target == old.page.target);
@@ -619,6 +746,7 @@ impl Session<'_> {
             return;
         }
         self.goes += 1;
+        self.needs = None;
         let t = self.tabs.pop().expect("two tabs");
         let target = t.page.target.clone();
         tokio::spawn(async move { t.page.shut().await });
@@ -633,7 +761,7 @@ impl Session<'_> {
         let ev = self.ev.clone();
         tokio::task::spawn_blocking(move || {
             let (b, slug, ticket, browser) = h;
-            let ok = b.check_board_browser(&slug, &browser).is_ok() && b.lookup.ticket(&slug, &ticket).is_some();
+            let ok = Hold::allowed(&b, &slug, &ticket, &browser);
             let _ = ev.blocking_send(Ev::Allowed(ok));
         });
     }
@@ -729,6 +857,7 @@ impl Session<'_> {
         }
         match kind {
             "end" => return true,
+            "chrome" => return self.to_window(),
             "seen" => {
                 if m["n"].as_u64() == Some(self.n) {
                     self.drawing = false;
@@ -782,6 +911,11 @@ impl Session<'_> {
                     None => self.leave(Way::Reload),
                 }
             }
+            // Back from Google's sign-in: the page before it never left.
+            "back" if self.needs.is_some() && !self.top().fresh => {
+                self.needs = None;
+                if self.tabs.len() > 1 && !self.top().ok { self.close_top() } else { self.changed() }
+            }
             "back" => self.leave(Way::Back),
             "answer" => self.answer(m),
             _ => self.act(m),
@@ -791,12 +925,16 @@ impl Session<'_> {
 
     fn act(&mut self, m: &Value) {
         let Some(act) = Act::of(m) else { return };
+        if matches!(act, Act::Text(_) | Act::Fill(_)) {
+            self.wrote = true;
+            self.typing();
+        }
         if let Act::Find(list) = &act {
             self.parts = Some(list.clone());
         }
         let pick = matches!(act, Act::Pick { .. });
         // Only a page the user can see: not Chrome's own error page, and not one behind a question.
-        if !self.top().ok || self.open_question().is_some() || (self.view.held && !act.while_held()) {
+        if !self.top().ok || self.needs.is_some() || self.open_question().is_some() || (self.view.held && !act.while_held()) {
             if pick {
                 self.say(&json!({ "t": "part", "part": null, "rect": null }));
             }
@@ -847,6 +985,10 @@ impl Session<'_> {
                 if let Some(u) = p["url"].as_str().and_then(web_pages::web_url) {
                     self.tabs[i].url = shown_url(&u);
                     self.history(&target, Next::Look);
+                    // Google says no without a new page.
+                    if front && shows_sign_in(u.as_str()) {
+                        self.google(&target, u.as_str(), false);
+                    }
                     if front {
                         self.say_page();
                         self.read_soon();
@@ -900,12 +1042,12 @@ impl Session<'_> {
                 self.say_question();
                 self.look_again();
             }
-            "Page.fileChooserOpened" => self.note("This page can't pick a file here."),
+            "Page.fileChooserOpened" => self.note_use("This page can't pick a file here. Use Chrome window for that.", "This page can't pick a file here. Use Open on your Mac for that."),
             "Page.downloadWillBegin" => {
                 if let Some(g) = p["guid"].as_str() {
                     self.cdp.post("Browser.cancelDownload", json!({ "guid": g }), None);
                 }
-                self.note("Files can't be downloaded here.");
+                self.note_use(NO_FILES.0, NO_FILES.1);
             }
             "DeviceAccess.deviceRequestPrompted" => {
                 self.cdp.post("DeviceAccess.cancelPrompt", json!({ "id": p["id"] }), Some(&session));
@@ -914,7 +1056,7 @@ impl Session<'_> {
             "Fetch.authRequired" => {
                 let answer = json!({ "requestId": p["requestId"], "authChallengeResponse": { "response": "CancelAuth" } });
                 self.cdp.post("Fetch.continueWithAuth", answer, Some(&session));
-                self.note("This site asks for a password in a box this browser can't show.");
+                self.note_use("This site asks for a password in a box this browser can't show. Use Chrome window for that.", "This site asks for a password in a box this browser can't show. Use Open on your Mac for that.");
             }
             "Fetch.requestPaused" => self.answer_came(&p, &session, of_main("frameId")),
             "Inspector.targetCrashed" if session == page.session => {
@@ -945,11 +1087,17 @@ impl Session<'_> {
             // Chrome reads it from the page's address too; one it can't read goes nowhere.
             base.and_then(|b| b.join(to).ok()).is_some_and(|u| !matches!(u.scheme(), "http" | "https"))
         };
+        // Google refuses a sign-in here: its page never loads (`catch_of`, as in an open window).
+        let google = main && status == 0 && p["request"]["url"].as_str().filter(|u| shows_sign_in(u)).is_some();
         let file = header("content-disposition").trim_start().to_ascii_lowercase().starts_with("attachment");
-        if elsewhere || file {
+        if google {
+            self.cdp.post("Fetch.failRequest", json!({ "requestId": id, "errorReason": "Aborted" }), Some(session));
+            let (target, url) = (p["frameId"].as_str().unwrap_or("").to_string(), p["request"]["url"].as_str().unwrap_or("").to_string());
+            self.google(&target, &url, true);
+        } else if elsewhere || file {
             // "Aborted" leaves the page that was there.
             self.cdp.post("Fetch.failRequest", json!({ "requestId": id, "errorReason": "Aborted" }), Some(session));
-            if elsewhere { self.refuse() } else { self.note("Files can't be downloaded here.") }
+            if elsewhere { self.refuse() } else { self.note_use(NO_FILES.0, NO_FILES.1) }
         } else {
             self.cdp.post("Fetch.continueRequest", json!({ "requestId": id }), Some(session));
             if main && status > 0 && !(300..400).contains(&status) && session == self.top().page.session && self.top().given {
@@ -975,6 +1123,10 @@ impl Session<'_> {
             return;
         }
         let was = std::mem::replace(&mut t.fresh, false);
+        if front {
+            self.needs = None;
+        }
+        let t = &mut self.tabs[i];
         (t.asked, t.to, t.crashed, t.given, t.answered) = (None, None, false, false, false);
         t.title.clear();
         match (missed, web_pages::web_url(&raw)) {
@@ -1035,7 +1187,7 @@ impl Session<'_> {
         let raw = p["url"].as_str().unwrap_or("");
         let Some(url) = web_pages::web_url(raw) else {
             if raw.is_empty() || raw == "about:blank" {
-                self.note("This page tried to open an empty window.");
+                self.note_use("This page tried to open an empty window. Use Chrome window if you need it.", "This page tried to open an empty window. Use Open on your Mac if you need it.");
             } else if goes_to_app(raw) {
                 self.note("This link opens an app on your computer, so nothing happened here.");
             } else {
@@ -1099,11 +1251,17 @@ impl Session<'_> {
                         *self.top().page.shown.lock() = (w, h);
                     }
                     self.tabs.last_mut().expect("a tab").title = title;
+                    if first["passkey"] == json!(true) || last["passkey"] == json!(true) {
+                        self.note_use("Passkeys don't work here. Use Chrome window for that.", "Passkeys don't work here. Use Open on your Mac for that.");
+                    }
                     self.say_page();
                     if std::mem::take(&mut self.tapped) && last["field"].is_object() {
                         self.said_field = Value::Null;
                     }
                     self.say_field(last["field"].clone());
+                    if std::mem::take(&mut self.wrote) {
+                        self.typing();
+                    }
                 }
             }
             Ev::Shot { target, sharp, jpeg } => self.shot(&target, sharp, jpeg),
@@ -1115,6 +1273,7 @@ impl Session<'_> {
             Ev::Fresh(_, Err(_), _) => {}
             Ev::Opened(Ok(page), url) => {
                 self.tabs.last_mut().expect("a tab").leaving = false;
+                self.hold.b.board_browsers.own_tab(&self.hold.browser, &page.target);
                 self.tabs.push(Tab::new(page));
                 self.said_page = Value::Null;
                 self.go(url);
@@ -1245,7 +1404,7 @@ impl Session<'_> {
     }
 
     fn read(&mut self) {
-        if !self.top().ok || self.link.is_none() || self.open_question().is_some() {
+        if !self.top().ok || self.needs.is_some() || self.link.is_none() || self.open_question().is_some() {
             return;
         }
         self.reading = true;
@@ -1260,7 +1419,7 @@ impl Session<'_> {
 
     /// Somebody looks, at a page that may be seen.
     fn can_show(&self) -> bool {
-        self.link.is_some() && self.view.show && self.top().ok
+        self.link.is_some() && self.view.show && self.top().ok && self.needs.is_none()
     }
 
     /// Live pictures from the page in front, and from nowhere else; none while held or hidden.

@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::in_app::{self, Keep};
 use super::{BoardBrowsers, BrowserError, Mode, State, NO_SLOWDOWN, NO_SUCH, PORT_FILE, err, now_iso};
 use crate::browsers::{keep_logins, login_copy, login_health, sign_in};
 use ckanban_core::host::MACHINE;
@@ -58,6 +59,9 @@ pub struct PlainWindow {
     pub site: Option<String>,
     /// It is closing: the user pressed "I'm signed in", closed or quit it, or its time is up.
     pub done: bool,
+    /// No Chrome window: the sign-in is open inside the app (`in_app.rs`), in the window with this session; empty while
+    /// the app is away.
+    pub app: Option<String>,
 }
 
 /// `WINDOW_FILE`: when the window opened, the site it was for and how many windows the open window meant (once counted).
@@ -99,7 +103,9 @@ impl Marker {
 pub(super) fn hold_marked(s: &mut State, browsers: &Path, now: f64) {
     for id in s.browsers.iter().map(|b| b.id.clone()).collect::<Vec<_>>() {
         if let Some(m) = Marker::read(&browsers.join(&id)) {
-            s.plain.insert(id, PlainWindow { pid: None, since: m.opened(now), site: m.site, done: false });
+            s.plain.insert(id, PlainWindow { pid: None, since: m.opened(now), site: m.site, done: false, app: None });
+        } else {
+            in_app::hold_open(s, &id, &browsers.join(&id), now);
         }
     }
 }
@@ -199,9 +205,18 @@ impl BoardBrowsers {
     /// Before Chrome starts on a folder (under the browser's turn, no Chrome on it): keeps the logins of a sign-in
     /// window that ended without the board. Nothing without a marker; whatever goes wrong, the start goes on.
     pub(super) async fn settle_marked(&self, id: &str, dir: &Path) {
-        let Some(m) = Marker::read(dir) else { return };
-        self.note(id, "the user's window ended while the board wasn't watching it");
-        let sites = self.keep_logins(id, dir, m.opened((self.d.now)()), m.site).await;
+        // A sign-in inside the app since the last start (`in_app.rs`) is kept here too.
+        let (m, k) = (Marker::read(dir), Keep::read(dir));
+        if m.is_none() && k.is_none() {
+            return;
+        }
+        if m.is_some() {
+            self.note(id, "the user's window ended while the board wasn't watching it");
+        }
+        let (m, k) = (m.unwrap_or_default(), k.unwrap_or_default());
+        let now = (self.d.now)();
+        let since = [m.since, k.since].into_iter().flatten().filter(|s| *s >= 0.0).fold(now, f64::min);
+        let sites = self.keep_logins(id, dir, since, k.sites.into_iter().chain(m.site).collect()).await;
         for site in sites {
             self.signed_in_by_hand(id, &site).await;
         }
@@ -256,7 +271,7 @@ impl BoardBrowsers {
                 return Err(err(409, BUSY));
             }
             // Held from now: a task's claim waits instead of starting the board's Chrome again.
-            s.plain.insert(id.to_string(), PlainWindow { pid: None, since: (self.d.now)(), site: url.as_deref().and_then(sign_in::site_of), done: false });
+            s.plain.insert(id.to_string(), PlainWindow { pid: None, since: (self.d.now)(), site: url.as_deref().and_then(sign_in::site_of), done: false, app: None });
         }
         (self.on_change)();
         self.pauses_touched(id);
@@ -437,7 +452,7 @@ impl BoardBrowsers {
             .serial(id, async {
                 let w = self.state.lock().plain.get(id).cloned();
                 let sites = match w {
-                    Some(w) => self.keep_logins(id, &dir, w.since, w.site).await,
+                    Some(w) => self.keep_logins(id, &dir, w.since, w.site.into_iter().collect()).await,
                     None => Vec::new(),
                 };
                 (sites, self.launch(id, Mode::Hidden, start, "after the user's window").await)
@@ -476,14 +491,15 @@ impl BoardBrowsers {
     /// runs on the profile: the plain Chrome's pid is gone (`end_plain`), Chrome's own lock names no live process, and
     /// no helper (one of them writes the cookie file) still has the folder. If that takes too long, or the change
     /// fails, the file stays as it was and the browser starts as usual. Either way the window's marker then goes; it
-    /// stays only while Chrome's lock is held, as nothing can start then. `since`, `at`: when the window opened, its site.
-    async fn keep_logins(&self, id: &str, dir: &Path, since: f64, at: Option<String>) -> Vec<String> {
+    /// stays only while Chrome's lock is held, as nothing can start then. `since`, `at`: when the window opened, the sites it was for.
+    async fn keep_logins(&self, id: &str, dir: &Path, since: f64, at: Vec<String>) -> Vec<String> {
         let deadline = Instant::now() + Duration::from_millis(self.d.close_timeout_ms.min(FILES_FREE_MS));
         while self.lock_holder(dir).is_some() || (self.d.folder_used)(dir.to_path_buf()).await {
             if Instant::now() >= deadline {
                 self.note(id, "logins without an end date weren't kept: Chrome still has this browser's files open");
                 if self.lock_holder(dir).is_none() {
                     self.remove_marker(id, dir);
+                    self.keep_settled(id, dir);
                 }
                 return Vec::new();
             }
@@ -495,6 +511,7 @@ impl BoardBrowsers {
             Err(why) => self.note(id, &format!("logins without an end date weren't kept: {why}")),
         }
         self.remove_marker(id, dir);
+        self.keep_settled(id, dir);
         let wanted = {
             let s = self.state.lock();
             let mut v: Vec<String> = s.pauses.values().filter(|p| p.browser == id && p.state == super::PauseState::Waiting).filter_map(|p| p.site.clone()).chain(at).collect();
@@ -514,7 +531,7 @@ impl BoardBrowsers {
     /// The user signed in to `site` in the plain window: it shows as signed in by hand, its "out" looks turn "in", and
     /// a task's "signed out" mark and the logged-out alert on it go. Wrong (the page saved something but the sign-in failed)? The next task
     /// that sees its sign-in page marks it signed out again.
-    async fn signed_in_by_hand(&self, id: &str, site: &str) {
+    pub(super) async fn signed_in_by_hand(&self, id: &str, site: &str) {
         let fam = sign_in::login_family(site);
         let same = |k: &str| sign_in::same_login(k, &fam);
         let back: Vec<String> = {
@@ -540,7 +557,7 @@ impl BoardBrowsers {
         if let Some(f) = f {
             back.iter().for_each(|site| f(id, site));
         }
-        self.note(id, &format!("sign-in: signed in to {fam} in the user's window"));
+        self.note(id, &format!("sign-in: signed in to {fam} by the user"));
         self.save();
         if let Ok(folder) = self.folder(id) {
             let fam = fam.clone();
@@ -795,6 +812,54 @@ mod tests {
         until(|| bb.state.lock().plain.get("g").is_some_and(|p| p.pid.is_some())).await;
         assert!(bb.close("g", "test").await.unwrap());
         until(|| !bb.signing_in("g")).await;
+    }
+
+    /// The browser stands still when the user presses Sign in: its start drops the logins' file of before, not this
+    /// sign-in's, which a restart of the board needs.
+    #[tokio::test]
+    async fn a_sign_in_in_the_app_is_still_written_down_after_its_browser_started() {
+        let d = tempfile::tempdir().unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), started.clone(), Arc::new(AtomicU32::new(0)), false));
+        bb.init().await;
+        assert!(bb.close("g", "test").await.unwrap());
+        assert!(bb.begin_in_app("g", "w1", Some("notion.so".into())).unwrap());
+        bb.start_in_app("g").await.unwrap();
+        assert_eq!(started.lock().len(), 1, "it was started");
+        let k = Keep::read(&d.path().join("browsers/g")).expect("the file");
+        assert!(k.open);
+        assert_eq!(k.sites, ["notion.so"]);
+        bb.end_in_app("g", "w1").await;
+        assert!(!Keep::read(&d.path().join("browsers/g")).unwrap().open);
+    }
+
+    /// The board's look at an idle browser takes a moment: a sign-in that begins meanwhile isn't closed under the user.
+    #[tokio::test]
+    async fn an_idle_close_leaves_a_sign_in_that_just_began() {
+        let d = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Mutex::new(1_000_000.0));
+        let mut dd = deps(d.path(), clock.clone(), Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU32::new(0)), false);
+        let board: Arc<Mutex<Option<Arc<BoardBrowsers>>>> = Arc::new(Mutex::new(None));
+        let (b2, closed) = (board.clone(), Arc::new(AtomicU32::new(0)));
+        dd.pages = Arc::new(move |_| {
+            if let Some(bb) = b2.lock().take() {
+                assert!(bb.begin_in_app("g", "w1", None).unwrap());
+            }
+            Box::pin(async { Some(Vec::new()) })
+        });
+        let (c2, close) = (closed.clone(), dd.close.clone());
+        dd.close = Arc::new(move |p| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            close(p)
+        });
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), dd);
+        bb.init().await;
+        *clock.lock() += IDLE_MS * 2.0;
+        *board.lock() = Some(bb.clone());
+        bb.tick_now().await;
+        assert!(bb.signing_in("g"));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(closed.load(Ordering::SeqCst), 0, "Chrome stays for the sign-in");
     }
 
     // --- One sign-in for every site ---------------------------------------------------------------

@@ -16,6 +16,8 @@ export interface WebPage {
   local: boolean;
   /** Known to be signed in to this site here. */
   signedIn: boolean;
+  /** This page can't be used here: Google's sign-in works only in a real Chrome window. */
+  needs?: "google";
 }
 /** What has the cursor in the page. */
 export interface WebField { kind: string; label: string; value: string; password: boolean; multiline: boolean; options: { label: string; disabled: boolean; selected: boolean }[] }
@@ -36,15 +38,22 @@ export type FromBoard =
   | { t: "parts"; found: Map<string, PartRect>; missing: string[]; moved: { id: string; selector: string }[] }
   | { t: "error"; code: ErrorCode; text: string; url: string; share: string }
   | { t: "note"; text: string }
-  | { t: "closed"; why: "idle" | "browser" | "ended"; text: string };
+  | { t: "closed"; why: ClosedWhy; text: string }
+  /** Chrome window was pressed: the page is over here. `back`: the page to open here once that window closed. */
+  | ({ t: "chrome" } & InChrome);
+
+/** "done": the sign-in in it is over. */
+export type ClosedWhy = "idle" | "browser" | "ended" | "done";
+/** "queued": the window opens once the task that uses the browser is done. */
+export interface InChrome { state: "open" | "queued" | "failed"; text: string; back: string }
 
 export interface ViewSize { w: number; h: number; dpr: number; phone: boolean }
 export type Key = { key: string; shift?: boolean; alt?: boolean; ctrl?: boolean; meta?: boolean };
 type Point = { x: number; y: number };
 export type ToBoard =
-  | ({ t: "start"; url?: string; resume?: string; browser?: string } & ViewSize)
+  | ({ t: "start"; url?: string; resume?: string; browser?: string; /** A sign-in: tasks wait for it. */ sign?: true } & ViewSize)
   | { t: "go"; url: string }
-  | { t: "back" | "reload" | "end" }
+  | { t: "back" | "reload" | "end" | "chrome" }
   | ({ t: "size" } & ViewSize)
   | { t: "show" | "hold"; on: boolean }
   | { t: "seen"; n: number }
@@ -100,7 +109,7 @@ export function readBoard(data: string): FromBoard | null {
     case "started":
       return typeof m.session === "string" ? { t: "started", session: m.session, browser: { id: String(m.browser?.id ?? ""), name: line(m.browser?.name) } } : null;
     case "page":
-      return { t: "page", page: { url: cleanUrl(m.url) ?? "", share: cleanUrl(m.share) ?? "", title: line(m.title), loading: m.loading === true, back: m.back === true, local: m.local === true, signedIn: m.signedIn === true } };
+      return { t: "page", page: { url: cleanUrl(m.url) ?? "", share: cleanUrl(m.share) ?? "", title: line(m.title), loading: m.loading === true, back: m.back === true, local: m.local === true, signedIn: m.signedIn === true, ...(m.needs === "google" ? { needs: "google" as const } : {}) } };
     case "picture":
       return num(m.w) > 0 && num(m.h) > 0 ? { t: "picture", head: { n: num(m.n), w: m.w, h: m.h, sharp: m.sharp === true } } : null;
     case "field": {
@@ -143,7 +152,9 @@ export function readBoard(data: string): FromBoard | null {
     case "note":
       return line(m.text) ? { t: "note", text: line(m.text) } : null;
     case "closed":
-      return { t: "closed", why: oneOf(m.why, ["idle", "browser", "ended"]) ?? "ended", text: line(m.text) };
+      return { t: "closed", why: oneOf(m.why, ["idle", "browser", "ended", "done"]) ?? "ended", text: line(m.text) };
+    case "chrome":
+      return { t: "chrome", state: oneOf(m.state, ["open", "queued"]) ?? "failed", text: line(m.text), back: cleanUrl(m.back) ?? "" };
   }
   return null;
 }

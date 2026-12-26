@@ -5,6 +5,7 @@
 //!   included: a run is refused even on a board browsers path that doesn't exist; anything unmatched is 404).
 //! - `POST /api/profiles/:p/tickets/:id/devices`: take_devices / release_devices from the ticket's own run.
 //! - `GET /api/profiles/:p/tickets/:id/web-pages` and `/web`: the user's own browser on a ticket.
+//! - `GET /api/board-browsers/:id/web`: the same on no ticket (the Chat page, Look around, Sign in).
 //! - `GET /api/profiles/:p/shell[?ticket=<id>]`: the Terminal panel's WebSocket.
 //!
 //! Before each, the checks Bun's server makes first (`requestRefusal`: the Host, the Origin of a change; then a JSON
@@ -278,6 +279,9 @@ impl Browsers {
             let v = bb.ask_sign_in(&token, &id, s("site").as_deref(), s("url").as_deref(), wait).await.map_err(be)?;
             return ctx.ok(v);
         }
+        if p.len() == 3 && p[2] == "web" && m == Method::GET {
+            return self.browser_web_route(req, id, peer, ctx).await;
+        }
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
         ctx.user_only(m, req.headers(), peer, "Changing board browsers").await?;
         let view = || self.browsers_view();
@@ -295,6 +299,7 @@ impl Browsers {
                 note: field(&b, "note"),
                 sharing: field(&b, "sharing"),
                 default: field(&b, "default"),
+                in_app: field(&b, "inApp"),
             };
             bb.update(&id, &change).map_err(be)?;
             return ctx.ok(view());
@@ -312,6 +317,7 @@ impl Browsers {
             return ctx.ok(view());
         }
         if p.len() == 2 && m == Method::DELETE {
+            self.web_tabs.make_way_to_close(self, &id).await;
             bb.remove(&id).await.map_err(be)?;
             return ctx.ok(view());
         }
@@ -319,6 +325,7 @@ impl Browsers {
         // without AI, whatever the site; tasks wait until it closes).
         if p.len() == 3 && (p[2] == "open" || p[2] == "sign-in") && m == Method::POST {
             let b = body_or_empty(req).await?;
+            self.web_tabs.make_way(self, &id).await;
             let (opened, message) = bb.open_window_as(&id, field(&b, "url").unwrap_or(&Value::Null), p[2] == "sign-in").await.map_err(be)?;
             return ctx.ok(merge(view(), json!({ "opened": opened, "message": message })));
         }
@@ -344,6 +351,7 @@ impl Browsers {
                 bb.sign_in_done(&slug, &ticket, &id).map_err(be)?;
                 return ctx.ok(json!({ "ok": true }));
             }
+            self.web_tabs.make_way(self, &id).await;
             let (opened, message) = bb.sign_in_open(&slug, &ticket, &id).await.map_err(be)?;
             return ctx.ok(json!({ "ok": true, "opened": opened, "message": message }));
         }
@@ -384,6 +392,7 @@ impl Browsers {
         if p.len() == 3 && p[2] == "close" && m == Method::POST {
             // The user's own window closes even while a paused task waits for the sign-in in it.
             let plain = bb.signing_in(&id);
+            self.web_tabs.make_way_to_close(self, &id).await;
             if !plain && bb.in_use(&id) > 0 {
                 return Err(http(409, "A task is using this browser now. It closes by itself once the task is done."));
             }
@@ -481,19 +490,36 @@ impl Browsers {
         Ok(())
     }
 
-    /// `GET /api/profiles/:p/tickets/:id/web`: the WebSocket of the user's own browser on a ticket (`web_tab.rs`). It
-    /// acts in a signed-in browser, so it needs both checks of the caller: the one of a user-only change (the board's
-    /// own page, by its Origin, in the user's browser) and the one of a read (which also refuses named agents).
-    async fn web_route(self: &Arc<Self>, mut req: Request<Incoming>, p: &[String], peer: u16, ctx: &RouteCtx) -> Answer {
-        let what = "The browser on a task";
-        let h = req.headers();
+    /// `GET /api/profiles/:p/tickets/:id/web`: the WebSocket of the user's own browser on a ticket (`web_tab`).
+    async fn web_route(self: &Arc<Self>, req: Request<Incoming>, p: &[String], peer: u16, ctx: &RouteCtx) -> Answer {
+        Self::own_page_only(req.headers(), peer, ctx, "The browser on a task").await?;
+        let (slug, id) = (p[1].clone(), p[3].clone());
+        self.web_ticket(&slug, &id)?;
+        self.serve_web(req, slug, id)
+    }
+
+    /// `GET /api/board-browsers/:id/web`: the same on no ticket, in that browser: the Chat page's browser, Look around
+    /// and Sign in.
+    async fn browser_web_route(self: &Arc<Self>, req: Request<Incoming>, id: String, peer: u16, ctx: &RouteCtx) -> Answer {
+        Self::own_page_only(req.headers(), peer, ctx, "The browser inside the app").await?;
+        if self.board_browsers.get(&id).is_none() {
+            return Err(http(404, "There is no board browser with that name."));
+        }
+        self.serve_web(req, String::new(), id)
+    }
+
+    /// The user's own browser acts in a signed-in browser, so it needs both checks of the caller: the one of a user-only
+    /// change (the board's own page, by its Origin, in the user's browser) and the one of a read (which also refuses
+    /// named agents).
+    async fn own_page_only(h: &HeaderMap, peer: u16, ctx: &RouteCtx, what: &str) -> Result<(), Http> {
         if !header(h, "origin").is_some_and(|o| local_origin(&o, ctx.public_port)) {
             return Err(http(403, "forbidden"));
         }
         ctx.user_only(&Method::POST, h, peer, what).await?;
-        ctx.user_only(&Method::GET, h, peer, what).await?;
-        let (slug, id) = (p[1].clone(), p[3].clone());
-        self.web_ticket(&slug, &id)?;
+        ctx.user_only(&Method::GET, h, peer, what).await
+    }
+
+    fn serve_web(self: &Arc<Self>, mut req: Request<Incoming>, slug: String, id: String) -> Answer {
         let (on, answer) = upgrade(&mut req)?;
         let me = self.clone();
         tokio::spawn(async move {

@@ -166,7 +166,7 @@ export const api = {
   addBoardBrowser: (input: { name: string; note?: string; sharing?: "shared" | "single" }) => req<BrowsersState & { added: string }>("POST", "/api/board-browsers", input),
   /** The own-Chrome opt-in: lets a ticket pick the user's own Chrome (Claude only). */
   setOwnChrome: (on: boolean) => req<BrowsersState>("PATCH", "/api/board-browsers", { ownChrome: on }),
-  updateBoardBrowser: (id: string, patch: { name?: string; keepRunning?: boolean; startUrl?: string | null; note?: string | null; sharing?: "shared" | "single"; default?: true }) =>
+  updateBoardBrowser: (id: string, patch: { name?: string; keepRunning?: boolean; startUrl?: string | null; note?: string | null; sharing?: "shared" | "single"; default?: true; inApp?: boolean }) =>
     req<BrowsersState>("PATCH", `/api/board-browsers/${encodeURIComponent(id)}`, patch),
   /** Deletes its folder and logins; refused while a task uses it. */
   removeBoardBrowser: (id: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}`),

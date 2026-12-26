@@ -4,24 +4,12 @@ import { FULL_ATTR, type FrameOver } from "../../app/ticketFrame";
 import { ChevronLeftIcon, MaximizeIcon, RestoreIcon } from "../../components/icons";
 import type { PageTicket } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
+import { quietOutside } from "../../lib/quietOutside";
 import type { ChatPlace } from "./place";
 import { TicketFrame, type FrameHandle } from "./TicketFrame";
 import { TicketList } from "./TicketList";
 import { MatesContext, openWho } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
-
-/** The keyboard and a screen reader stay out of what the ticket covers. Messages (toasts) lie over it and stay in reach. */
-function quietOutside(el: HTMLElement): () => void {
-  const quiet: Element[] = [];
-  for (let at: Element = el; at.parentElement && at !== document.body; at = at.parentElement) {
-    for (const x of at.parentElement.children) {
-      if (x === at || x.hasAttribute("inert") || x.matches(".toaster, script, style") || x.querySelector(".toaster")) continue;
-      x.setAttribute("inert", "");
-      quiet.push(x);
-    }
-  }
-  return () => quiet.forEach((x) => x.removeAttribute("inert"));
-}
 
 /** The rows of the list. */
 const rowsIn = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLElement>(".chatp-go") ?? [])];

@@ -37,6 +37,8 @@ use super::js;
 use super::sign_in::{self, ByAddress, PageSignIn};
 use crate::prompts::js::{slice16, trim};
 
+#[path = "in_app.rs"]
+mod in_app;
 #[path = "sign_in_pause.rs"]
 mod pause;
 #[path = "plain_window.rs"]
@@ -44,6 +46,8 @@ mod plain;
 #[path = "sign_in_switch.rs"]
 mod switch;
 pub use plain::{PLAIN_LIMIT_MS, PlainWindow, SIGNING_IN, is_google, plain_args};
+pub(super) use in_app::Over;
+pub(super) use switch::shows_sign_in;
 pub use pause::{PAUSE_GRACE_MS, PAUSE_LIMIT_MS, PAUSE_NOTIFY_MS, PAUSE_WAIT_MS, Pause, PauseHooks, PauseState};
 
 pub const BROWSERS_DIR: &str = "browsers";
@@ -156,6 +160,8 @@ pub struct BoardBrowser {
     pub sharing: Sharing,
     /// The one browser "Any board browser" starts in (exactly one in a list that isn't empty).
     pub default: bool,
+    /// Sign in and Look around open inside the app (on unless the user turned it off), else in a Chrome window.
+    pub in_app: bool,
 }
 
 /// How many tasks may use a board browser at once.
@@ -214,6 +220,10 @@ impl BoardBrowser {
         m.insert("note".into(), json!(self.note));
         m.insert("sharing".into(), json!(self.sharing.word()));
         m.insert("default".into(), json!(self.default));
+        // Saved only when off, so an older board reads the file as before.
+        if !self.in_app {
+            m.insert("inApp".into(), json!(false));
+        }
         m
     }
 }
@@ -589,6 +599,7 @@ pub struct BrowserChange<'a> {
     pub note: Option<&'a Value>,
     pub sharing: Option<&'a Value>,
     pub default: Option<&'a Value>,
+    pub in_app: Option<&'a Value>,
 }
 
 /// Who holds a browser, for the card's "Used now by": a task's run or a huddle helper working on a task.
@@ -993,14 +1004,17 @@ impl BoardBrowsers {
                         if c.state == "out" { ("Needs sign-in", json!(c.site), json!(at)) } else { ("Signed in", Value::Null, json!(at)) }
                     }
                 };
+                m.insert("inApp".into(), json!(b.in_app));
                 m.remove("handSignIns");
                 let hand: Vec<Value> = b.hand.iter().rev().map(|(site, at)| json!({ "site": site, "at": at, "loggedOut": hand_logged_out(b, site) })).collect();
                 m.insert("signedInByHand".into(), Value::Array(hand));
                 m.insert("signIn".into(), json!(sign));
                 m.insert("signInSite".into(), site);
                 m.insert("checkedAt".into(), at);
-                m.insert("inUse".into(), json!(s.in_use(&b.id)));
-                let mut keys: Vec<&String> = s.leases.get(&b.id).map(|l| l.keys().collect()).unwrap_or_default();
+                // A page the user opened on no ticket is their own: no task's, and nothing to name.
+                let own = |k: &str| s.grants.get(k).is_some_and(|g| g.holder.kind == "web" && g.holder.slug.is_empty());
+                let mut keys: Vec<&String> = s.leases.get(&b.id).map(|l| l.keys().filter(|k| !own(k)).collect()).unwrap_or_default();
+                m.insert("inUse".into(), json!(keys.len()));
                 keys.sort();
                 let holders: Vec<Value> = keys.into_iter().filter_map(|k| Some((k, s.grants.get(k)?))).map(|(k, g)| {
                     let mut h = g.holder.to_json();
@@ -1012,7 +1026,7 @@ impl BoardBrowsers {
                 }).collect();
                 // The window without AI: since when, and the tasks waiting for it (they hold the browser; titles are
                 // added by `browsers_view`).
-                let plain = s.plain.get(&b.id).map_or(Value::Null, |p| json!({ "since": ckanban_core::time::iso(p.since.max(0.0)), "closing": p.done, "waiting": holders.clone() }));
+                let plain = s.plain.get(&b.id).map_or(Value::Null, |p| json!({ "since": ckanban_core::time::iso(p.since.max(0.0)), "closing": p.done, "app": p.app.is_some(), "waiting": holders.clone() }));
                 m.insert("plainWindow".into(), plain);
                 m.insert("holders".into(), Value::Array(holders));
                 m.insert("signInPending".into(), json!(s.pending.get(&b.id).is_some_and(|p| p.plain)));
@@ -1094,6 +1108,7 @@ impl BoardBrowsers {
                     note: String::new(),
                     sharing: default_sharing(name, &name_from_id(name)),
                     default: false,
+                    in_app: true,
                 });
                 changed = true;
             }
@@ -1120,9 +1135,10 @@ impl BoardBrowsers {
         }
         self.ready.send_replace(true);
         // Sign-in windows the last board left: in the background, each browser held until its own is settled.
-        for id in self.state.lock().plain.keys().cloned().collect::<Vec<_>>() {
+        let left: Vec<(String, bool)> = self.state.lock().plain.iter().map(|(id, p)| (id.clone(), p.app.is_some())).collect();
+        for (id, app) in left {
             let me = self.clone();
-            tokio::spawn(async move { me.recover_plain(&id).await });
+            tokio::spawn(async move { if app { me.recover_in_app(&id).await } else { me.recover_plain(&id).await } });
         }
         for id in self.ids() {
             if self.signing_in(&id) {
@@ -1215,6 +1231,7 @@ impl BoardBrowsers {
             note: String::new(),
             sharing: Sharing::Shared,
             default: true,
+            in_app: true,
         })
     }
 
@@ -1224,7 +1241,7 @@ impl BoardBrowsers {
     fn move_to_own_copy(self: &Arc<Self>) {
         let ids: Vec<String> = {
             let s = self.state.lock();
-            s.old_bin.iter().filter(|id| s.in_use(id) == 0 && s.rt(id).is_some_and(|r| r.mode == Mode::Hidden)).cloned().collect()
+            s.old_bin.iter().filter(|id| s.in_use(id) == 0 && !s.plain.contains_key(*id) && s.rt(id).is_some_and(|r| r.mode == Mode::Hidden)).cloned().collect()
         };
         if ids.is_empty() || (self.d.chrome_bin)().and_then(|b| super::own_chrome::app_of(Path::new(&b))).is_none() {
             return;
@@ -1234,7 +1251,7 @@ impl BoardBrowsers {
             tokio::spawn(async move {
                 let closed = me
                     .serial(&id, async {
-                        if me.in_use(&id) > 0 || !me.state.lock().old_bin.contains(&id) {
+                        if me.in_use(&id) > 0 || me.signing_in(&id) || !me.state.lock().old_bin.contains(&id) {
                             return false;
                         }
                         me.close_now(&id, "moving to the board's own copy of Chrome").await.unwrap_or(false)
@@ -1786,6 +1803,7 @@ impl BoardBrowsers {
                 note,
                 sharing,
                 default,
+                in_app: true,
             };
             s.browsers.push(b.clone());
             self.save_locked(&s);
@@ -1807,6 +1825,9 @@ impl BoardBrowsers {
             Some(Value::Bool(false)) => return Err(err(400, "There is always one default browser: make another browser the default instead.")),
             Some(_) => return Err(err(400, "Default must be true.")),
         };
+        if matches!(ch.in_app, Some(v) if !v.is_boolean()) {
+            return Err(err(400, "Show it inside the app must be on or off."));
+        }
         if matches!(ch.keep_running, Some(v) if !v.is_boolean()) {
             return Err(err(400, "Keep running must be on or off."));
         }
@@ -1831,6 +1852,9 @@ impl BoardBrowsers {
             }
             if let Some(sh) = sharing {
                 s.browsers[i].sharing = sh;
+            }
+            if let Some(on) = ch.in_app.and_then(Value::as_bool) {
+                s.browsers[i].in_app = on;
             }
             if make_default {
                 for (j, b) in s.browsers.iter_mut().enumerate() {
@@ -1988,6 +2012,9 @@ impl BoardBrowsers {
             return Err(err(409, format!("Google Chrome isn't installed on this {MACHINE}. Board browsers need it: install it from google.com/chrome.")));
         }
         if self.signing_in(id) {
+            if self.state.lock().plain.get(id).is_some_and(|p| p.app.is_some()) {
+                return Err(err(409, in_app::IN_APP_OPEN));
+            }
             return Ok((true, plain::plain_open_message()));
         }
         let wait = || {
@@ -2215,9 +2242,9 @@ impl BoardBrowsers {
                     tokio::spawn(async move {
                         let id2 = id.clone();
                         me.serial(&id, async {
-                            // A run may have started using it while this waited.
+                            // A run, or the user for a sign-in in the app, may have started using it while this waited.
                             let hidden = me.state.lock().rt(&id2).is_some_and(|r| r.mode == Mode::Hidden);
-                            if me.in_use(&id2) == 0 && hidden {
+                            if me.in_use(&id2) == 0 && !me.signing_in(&id2) && hidden {
                                 let _ = me.close_now(&id2, &format!("idle for {mins} min")).await;
                             }
                         })
@@ -2244,7 +2271,7 @@ impl BoardBrowsers {
                         let id2 = id.clone();
                         me.serial(&id, async {
                             let visible = me.state.lock().rt(&id2).is_some_and(|r| r.mode == Mode::Visible);
-                            if me.in_use(&id2) > 0 || !visible {
+                            if me.in_use(&id2) > 0 || me.signing_in(&id2) || !visible {
                                 return;
                             }
                             if !matches!(me.close_now(&id2, "its window was closed").await, Ok(true)) {
@@ -2320,7 +2347,7 @@ impl BoardBrowsers {
             me.serial(&id, async {
                 // A run or the user may have taken it while this waited.
                 let visible = me.state.lock().rt(&id2).is_some_and(|r| r.mode == Mode::Visible);
-                if me.in_use(&id2) > 0 || !visible {
+                if me.in_use(&id2) > 0 || me.signing_in(&id2) || !visible {
                     return;
                 }
                 me.note(&id2, &why);
@@ -2934,6 +2961,7 @@ fn load(file: &Path) -> State {
                 note: b.get("note").and_then(Value::as_str).map(|n| slice16(n, super::chromes::NOTE_MAX).to_string()).unwrap_or_default(),
                 sharing,
                 default: b.get("default") == Some(&Value::Bool(true)),
+                in_app: b.get("inApp") != Some(&Value::Bool(false)),
             });
         }
     }
@@ -3418,6 +3446,7 @@ pub(crate) mod tests {
             note: String::new(),
             sharing: Sharing::Shared,
             default: true,
+            in_app: true,
         };
         let copied = ["github.com".to_string(), "google.com".to_string(), "x.com".to_string()];
         // notion.so is left out: its sign-in check sees it logged out now. maps.apple.com was only visited (not a site

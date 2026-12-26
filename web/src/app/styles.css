@@ -314,6 +314,8 @@
      the dock's padding and edge, its gap to the window's bottom, and 12px of air above it. */
   --dock-tile: 46px;
   --dock-rim: 2px;
+  /* The chat while the browser stands beside it. */
+  --chat-beside: 560px;
   --dock-room: calc(var(--dock-tile) + 2 * (var(--sp-2h) + var(--dock-rim)) + var(--sp-5) + var(--sp-4));
   --ai-chat-w: 400px;
   --ai-chat-h: 620px;
@@ -1693,6 +1695,7 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .wv-address input:focus { border-color: var(--accent); background: var(--surface); text-align: left; }
 .wv-com { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-3); min-height: var(--tap-desk); border-color: var(--border-strong); border-radius: var(--r-pill); }
 .wv .btn:active:not(:disabled) { opacity: 0.75; }
+.wv-com[disabled] { opacity: 0.45; }
 .wv-send { min-height: var(--tap); border-radius: var(--r-pill); }
 .wv-line { flex: none; padding: var(--sp-3) var(--sp-5); background: var(--surface-2); font-size: var(--fs-sm); font-weight: 600; text-align: center; overflow-wrap: anywhere; }
 .wv-line.warn { background: var(--warn-soft); color: var(--warn); }
@@ -1739,6 +1742,9 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .wv-cover.start > button:hover { border-color: var(--border-strong); }
 .wv-cover.start > button:active { background: var(--surface-2); }
 .wv-cover.start svg { flex: none; color: var(--muted); }
+.wv-cover.start > p.small { margin: var(--sp-2) 0 0; text-align: left; }
+.wv-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2h); padding: var(--sp-6); text-align: center; text-wrap: balance; }
+.wv-none > p { max-width: 480px; margin: 0 0 var(--sp-4); }
 .wv-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-3); }
 .wv-cover .btn { min-height: var(--tap-desk); }
 .wv-type { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) max(var(--sp-4), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
@@ -1768,7 +1774,7 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
   .wv-top .icon-btn { width: var(--tap); height: var(--tap); }
   .wv-options .menu-item { min-height: 48px; font-size: var(--fs-lg); }
   .wv-options { max-height: 60dvh; padding: 0 var(--sp-3) var(--sp-5); }
-  .wv-ask .btn { min-height: var(--tap); }
+  :is(.wv-ask, .wv-cover, .wv-none, .wv-low) .btn { min-height: var(--tap); }
 }
 /* A mockup previewed from a questions form: flip through that question's mockups, and pick the shown one. */
 .output-pickbar {
@@ -10331,7 +10337,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-foot .btn { min-height: var(--tap-desk); gap: var(--sp-3); }
 .chatp-foot .topbar-count { position: static; }
 .chatp-foot .usage { min-width: 0; margin-left: auto; }
-:is(.chatp-foot, .chatp-corner) .more-btn { width: var(--tap-desk); height: var(--tap-desk); }
+:is(.chatp-foot, .chatp-corner) :is(.more-btn, .web-btn) { width: var(--tap-desk); height: var(--tap-desk); }
 .chatp-foot .usage-pill { min-height: 32px; }
 /* The meters are cut before they push ⋯ out. */
 .chatp-foot .plan-meters { min-width: 0; overflow-x: clip; }
@@ -10350,7 +10356,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-note { flex: none; padding: var(--sp-2h) var(--sp-4); }
 .chatp.narrow { grid-template-rows: minmax(0, 1fr); }
 .chatp.narrow > .chatp-note { grid-column: 1 / -1; }
-@media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot .more-btn { width: var(--tap); height: var(--tap); } }
+@media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot :is(.more-btn, .web-btn) { width: var(--tap); height: var(--tap); } }
 /* The dock makes room for the corner where both don't fit with it in the middle. */
 @media (720px < width < 800px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
 /* The teammates: the main one in a tile, the others as rows; who hasn't been talked to yet is a little smaller. The open
@@ -10624,6 +10630,19 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-side > .chatp-ticket[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); margin: 0; border: 0; border-radius: 0; }
 /* A preview or a photo has its own × and dims all of the window. */
 .chatp-ticket[data-over="window"] > .chatp-bar { display: none; }
+/* The browser beside the chat (BrowserPane.tsx): the teammates and the tickets step aside, kept as they are. A narrow window
+   has room for the browser only; what it covers keeps its place and scrolling. */
+.chatp-web-box { display: contents; }
+.chatp-web { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
+.chatp.wide.web { grid-template-columns: var(--chat-beside) minmax(0, 1fr); }
+.chatp.wide.web > :is(.chatp-mates, .chatp-side) { display: none; }
+.chatp.wide .chatp-web { border-left: 1px solid var(--border); }
+.chatp.narrow .chatp-web { grid-area: 1 / 1 / 2 / -1; }
+.chatp.narrow.web > :is(.chatp-mates, .chatp-side, .chatp-chat) { visibility: hidden; }
+.chatp.narrow.web > :is(.chatp-mates, .chatp-chat) { grid-area: 1 / 1; }
+.chatp.narrow.web > .chatp-side, .chatp.narrow.side-mates.web > .chatp-chat { grid-area: 1 / 2; }
+.chatp-web[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); border: 0; }
+.app:has(.chatp.wide.web) .dock { left: calc(var(--chat-beside) / 2); }
 .chatp-row-answer { padding: 0 0 var(--sp-3); }
 .chatp-row-answer > .tk-answer { padding-inline: var(--sp-3h); }
 .chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: calc(var(--shell-height) - var(--sp-3)); padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }

@@ -15,6 +15,22 @@ use super::View;
 use crate::browsers::cdp::{Cdp, CdpError};
 
 const SCRIPT: &str = include_str!("page.js");
+/// Runs in the page's own world before its scripts, in every frame: a passkey would ask on the Mac's screen, so the page
+/// hears at once that the user said no, and `page.js` that one was asked for.
+const NO_PASSKEYS: &str = r#"(() => {
+  const C = globalThis.CredentialsContainer?.prototype, say = document.dispatchEvent.bind(document), E = Event;
+  if (!C) return;
+  for (const k of ["get", "create"]) {
+    const real = C[k];
+    if (typeof real !== "function") continue;
+    C[k] = new Proxy(real, { apply(f, self, args) {
+      const o = args[0];
+      if (!o?.publicKey || o.mediation === "conditional") return Reflect.apply(f, self, args);
+      say(new E("MARK"));
+      return Promise.reject(new DOMException("The operation either timed out or was not allowed.", "NotAllowedError"));
+    } });
+  }
+})()"#;
 const WORLD: &str = "ckanban";
 /// How long a call into the page may take: one that is busy answers late, or never.
 pub const CALL_LIMIT: Duration = Duration::from_secs(5);
@@ -40,6 +56,12 @@ pub struct Page {
     pub shown: Mutex<(f64, f64)>,
     /// The size it should have.
     size: Mutex<View>,
+    /// The name of `NO_PASSKEYS`' event, which the page doesn't know.
+    mark: String,
+    /// Chrome's version, for the name a phone's browser gives itself.
+    major: String,
+    /// The site has no phone page: it hears the computer's name.
+    computer: Mutex<bool>,
     /// While Chrome takes a sharp picture, it counts places in the screen's pixels (a tap lands at half its way on a fine
     /// screen), and it puts the size from before back afterwards. So that waits for places and sizes, and they for it.
     still: Arc<RwLock<()>>,
@@ -70,6 +92,7 @@ impl Hand {
         let v = *self.page.size.lock();
         self.put("Emulation.setDeviceMetricsOverride", json!({ "width": v.w, "height": v.h, "deviceScaleFactor": v.dpr, "mobile": v.phone }));
         self.put("Emulation.setTouchEmulationEnabled", json!({ "enabled": v.phone }));
+        self.put("Emulation.setUserAgentOverride", self.page.name());
     }
 }
 
@@ -84,6 +107,17 @@ impl From<CdpError> for NoPage {
     fn from(_: CdpError) -> Self {
         NoPage::Failed
     }
+}
+
+/// The name of a browser on a phone, for a site to send its phone page.
+fn phone_name(major: &str) -> Value {
+    let brands = |v: &str| json!([{ "brand": "Chromium", "version": v }, { "brand": "Google Chrome", "version": v }]);
+    let full = format!("{major}.0.0.0");
+    json!({
+        "userAgent": format!("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{full} Mobile Safari/537.36"),
+        "platform": "Linux armv81",
+        "userAgentMetadata": { "brands": brands(major), "fullVersionList": brands(&full), "platform": "Android", "platformVersion": "10.0.0", "architecture": "", "model": "K", "mobile": true },
+    })
 }
 
 /// What every session of the tab needs (the page's and those of its frames): Chrome shows nothing of its own.
@@ -114,6 +148,9 @@ impl Page {
         }
         let s = cdp.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None, wait).await?;
         let session = s["sessionId"].as_str().ok_or(NoPage::Failed)?.to_string();
+        // Asked each time: it is one small call.
+        let version = cdp.send("Browser.getVersion", json!({}), None, wait).await?;
+        let major: String = version["product"].as_str().and_then(|p| p.split_once('/')).map(|(_, v)| v.chars().take_while(char::is_ascii_digit).collect()).unwrap_or_default();
         let page = Arc::new(Page {
             cdp: cdp.clone(),
             target: target.clone(),
@@ -122,6 +159,9 @@ impl Page {
             frames: Mutex::default(),
             shown: Mutex::new((view.w.into(), view.h.into())),
             size: Mutex::new(*view),
+            mark: crate::browsers::board_browsers::new_token(),
+            major,
+            computer: Mutex::new(false),
             still: Arc::default(),
         });
         // Without one of these Chrome could open a window on the Mac, so the tab isn't used then.
@@ -129,6 +169,7 @@ impl Page {
         // A hidden tab paints only when it thinks it has the cursor. Only this tab does.
         needed.push(("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })));
         needed.push(("Inspector.enable", json!({})));
+        needed.push(page.no_passkeys());
         let done = join_all(needed.into_iter().map(|(m, p)| page.send(m, p, wait))).await;
         if done.iter().any(Result::is_err) {
             close();
@@ -141,6 +182,23 @@ impl Page {
         page.post("Emulation.setScrollbarsHidden", json!({ "hidden": true }));
         page.resize(view);
         Ok(page)
+    }
+
+    fn no_passkeys(&self) -> (&'static str, Value) {
+        ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": NO_PASSKEYS.replace("MARK", &self.mark) }))
+    }
+
+    /// `Emulation.setUserAgentOverride`: a phone's name on a phone, else Chrome's own.
+    fn name(&self) -> Value {
+        if self.size.lock().phone && !*self.computer.lock() { phone_name(&self.major) } else { json!({ "userAgent": "" }) }
+    }
+
+    /// The page is about to go to `url`. WhatsApp's page for phones only sends people to its app.
+    pub fn named_for(&self, url: &url::Url) {
+        let computer = url.host_str() == Some("web.whatsapp.com");
+        if std::mem::replace(&mut *self.computer.lock(), computer) != computer {
+            self.post("Emulation.setUserAgentOverride", self.name());
+        }
     }
 
     pub async fn send(&self, method: &str, params: Value, wait: Duration) -> Result<Value, CdpError> {
@@ -207,7 +265,7 @@ impl Page {
 
     /// A frame of another site joined the page: it waits until it is guarded too.
     pub fn frame_in(&self, frame: &str, session: &str) {
-        for (m, p) in guards() {
+        for (m, p) in guards().into_iter().chain([self.no_passkeys(), ("Emulation.setUserAgentOverride", self.name())]) {
             self.cdp.post(m, p, Some(session));
         }
         self.cdp.post("Runtime.runIfWaitingForDebugger", json!({}), Some(session));
@@ -235,7 +293,7 @@ impl Page {
         }
         let w = self.cdp.send("Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": WORLD }), Some(session), CALL_LIMIT).await?;
         let id = w["executionContextId"].as_i64().ok_or_else(|| CdpError("no world".into()))?;
-        let expression = format!("globalThis.ck = {SCRIPT};0");
+        let expression = format!("globalThis.ck = {SCRIPT};ck.hear({});0", json!(self.mark));
         self.cdp.send("Runtime.evaluate", json!({ "expression": expression, "contextId": id, "silent": true }), Some(session), CALL_LIMIT).await?;
         let mut worlds = self.worlds.lock();
         // Frames come and go for as long as a page is open: forgetting them only means making a world again.

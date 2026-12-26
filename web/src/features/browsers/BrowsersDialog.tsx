@@ -13,6 +13,7 @@ import { PhoneBar } from "../schedules/AutomationsDialog";
 import { allowedText, BoardBrowsersDialog, boardAllowed, cleanPicks, goneName, goneText, isGone, ownPicks, realPicks } from "./BrowserChoice";
 import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
 import { handUrl, signedRows, type SiteRow } from "./signedSites";
+import { openBrowserInApp } from "../webview/AppBrowser";
 import { queuedLine } from "./signInWords";
 
 /** What the right side (on a phone: its own screen) shows: one board browser, your own Chrome, or each board's choice. */
@@ -269,11 +270,13 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
       setBusy(null);
     }
   };
+  /** Off, or a board from before it: Sign in and Look around are Chrome windows. */
+  const inApp = b.inApp ?? false;
   /** Sign in to a site: the sign-in window (tasks wait until it closes), at `url` when the site is known. The page's
    * own note says that it is open or queued. */
-  const signIn = (url?: string) => { setMessage(null); void run("signin", () => api.signInBoardBrowser(b.id, url)); };
+  const signIn = (url?: string) => { setMessage(null); if (inApp) openBrowserInApp(b, true, url); else void run("signin", () => api.signInBoardBrowser(b.id, url)); };
   /** Look around: the normal window, where tasks keep working. */
-  const look = () => { setMessage(null); void run("look", () => api.openBoardBrowser(b.id)); };
+  const look = () => { setMessage(null); if (inApp) openBrowserInApp(b, false); else void run("look", () => api.openBoardBrowser(b.id)); };
   const close = async () => {
     setMessage(null);
     const r = await run("close", () => api.closeBoardBrowser(b.id));
@@ -364,7 +367,7 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
         {stateText} · {used}
       </div>
       {signingIn ? (
-        <SignInNote waiting={b.plainWindow?.waiting ?? []} closing={busy === "close" || !!b.plainWindow?.closing} onDone={() => void close()} onOpenTicket={onOpenTicket} />
+        <SignInNote waiting={b.plainWindow?.waiting ?? []} closing={busy === "close" || !!b.plainWindow?.closing} app={!!b.plainWindow?.app} onShow={() => openBrowserInApp(b, true, signInAt)} onDone={() => void close()} onOpenTicket={onOpenTicket} />
       ) : (inUse || users.length > 0 || waiting > 0) && (
         <BrowserHolders holders={users} inUse={inUse} waiting={waiting} windowOpen={looking} pending={b.windowPending} onOpenTicket={onOpenTicket} />
       )}
@@ -388,13 +391,23 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
         <div className="bw-two">
           <div>
             <button className="btn primary" aria-describedby={`${ids}-signin-hint`} disabled={!chromeInstalled || !!busy} onClick={() => signIn(signInAt)}>{busy === "signin" ? "Opening…" : "Sign in to a site"}</button>
-            <span className="muted small" id={`${ids}-signin-hint`}>{phone && `Opens on your ${machine()}. `}Tasks wait until you close the window.</span>
+            <span className="muted small" id={`${ids}-signin-hint`}>{phone && !inApp && `Opens on your ${machine()}. `}Tasks wait until you close {inApp ? "it" : "the window"}.</span>
           </div>
           <div>
             <button className="btn" aria-describedby={`${ids}-look-hint`} disabled={!chromeInstalled || !!busy} onClick={look}>{busy === "look" ? "Opening…" : "Look around"}</button>
-            <span className="muted small" id={`${ids}-look-hint`}>{phone && `Opens on your ${machine()}. `}Tasks keep working while it's open.</span>
+            <span className="muted small" id={`${ids}-look-hint`}>{phone && !inApp && `Opens on your ${machine()}. `}Tasks keep working while it's open.</span>
           </div>
         </div>
+      )}
+      {b.inApp !== undefined && (
+        <label className="browser-keep bw-in-app">
+          <input type="checkbox" role="switch" className="switch" checked={inApp} disabled={!!busy}
+            onChange={async (e) => { if (await run("inapp", () => api.updateBoardBrowser(b.id, { inApp: e.target.checked }))) saved.flash(); }} />
+          <span>
+            Show it inside the app
+            <span className="muted small">Off: a Chrome window opens on your {machine()}, as before. Google always uses that window.</span>
+          </span>
+        </label>
       )}
       {message && <span className="browser-msg small" role="status">{message}</span>}
       {(error || b.error) && <span className="form-error small" role="alert">{error ?? b.error}</span>}
@@ -698,9 +711,12 @@ function BrowserHolders({ holders, inUse, waiting, pending, windowOpen, onOpenTi
  * The sign-in window is open (mockup b, Signing in): the tasks waiting for it, each a link to its card, and I'm signed
  * in, which closes it. Closing the window or 30 minutes does the same.
  */
-function SignInNote({ waiting, closing, onDone, onOpenTicket }: {
+function SignInNote({ waiting, closing, app, onShow, onDone, onOpenTicket }: {
   waiting: BrowserHolder[];
   closing: boolean;
+  /** It is open inside the app: `onShow` brings it here. */
+  app: boolean;
+  onShow: () => void;
   onDone: () => void;
   onOpenTicket?: (board: string, id: string) => void;
 }) {
@@ -713,7 +729,7 @@ function SignInNote({ waiting, closing, onDone, onOpenTicket }: {
   return (
     <div className="bw-note" role="status">
       <span>
-        <strong>Sign in, then close the window</strong> It is open on your {machine()}.
+        {app ? <><strong>A sign-in is open inside the app</strong> Tasks wait until it closes.</> : <><strong>Sign in, then close the window</strong> It is open on your {machine()}.</>}
         {waiting.length > 0 && <>
           {" "}{waiting.length === 1 ? "One task is" : `${waiting.length} tasks are`} waiting:{" "}
           {waiting.map((h, i) => (
@@ -722,6 +738,7 @@ function SignInNote({ waiting, closing, onDone, onOpenTicket }: {
         </>}
       </span>
       <button className="btn primary" disabled={closing} onClick={onDone}>{closing ? "Closing…" : "I'm signed in"}</button>
+      {app && !closing && <button className="btn" onClick={onShow}>Show the sign-in</button>}
       <span className="muted small">It closes by itself after 30 minutes.</span>
     </div>
   );

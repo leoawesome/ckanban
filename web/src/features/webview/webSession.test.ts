@@ -25,7 +25,7 @@ class Sock {
 const size = { w: 800, h: 600, dpr: 1, phone: false }, PAGE = "http://localhost:5173/cart";
 let drawn: number[], sharp: string[], s: WebSession;
 const last = () => Sock.all.at(-1)!;
-const make = () => new WebSession({ socketUrl: "ws://x", size: () => size, draw: async (h) => { if (h.n === 66) throw new Error("bad picture"); drawn.push(h.n); }, onSharp: (_, __, p) => { sharp.push(p.share); }, onPart() {}, onParts() {}, onNote() {}, socket: () => new Sock() as unknown as WebSocket });
+const make = (more: object = {}) => new WebSession({ ...more, socketUrl: "ws://x", size: () => size, draw: async (h) => { if (h.n === 66) throw new Error("bad picture"); drawn.push(h.n); }, onSharp: (_, __, p) => { sharp.push(p.share); }, onPart() {}, onParts() {}, onNote() {}, socket: () => new Sock() as unknown as WebSocket });
 const started = (session = "s1") => last().say({ t: "started", session, browser: { id: "main", name: "Kanban" } });
 const page = (url = PAGE, more: object = {}) => last().say({ t: "page", url, share: url, title: "Cart", loading: false, back: false, local: true, signedIn: false, ...more });
 beforeEach(() => { jest.useFakeTimers(); Sock.all = []; drawn = []; sharp = []; s = make(); });
@@ -142,4 +142,23 @@ test("waiting, errors and the end", () => {
   last().open();
   s.end();
   expect(last().sent.at(-1)).toEqual({ t: "end" });
+});
+
+test("a sign-in says so, also when it comes back; what opens after its Chrome window is an ordinary page", () => {
+  s = make({ sign: true });
+  open();
+  expect(last().sent[0]).toMatchObject({ t: "start", sign: true });
+  last().lose();
+  jest.advanceTimersByTime(600);
+  last().open();
+  expect(last().sent[0]).toMatchObject({ resume: "s1", sign: true });
+  started();
+  s.toChrome();
+  expect(last().sent.at(-1)).toEqual({ t: "chrome" });
+  last().say({ t: "chrome", state: "open", text: "", back: PAGE });
+  expect(s.get()).toMatchObject({ link: "off", page: null, chrome: { state: "open", back: PAGE } });
+  s.again();
+  last().open();
+  expect(last().sent[0]).toEqual({ t: "start", url: PAGE, browser: "main", ...size });
+  expect(s.get().chrome).toBeNull();
 });

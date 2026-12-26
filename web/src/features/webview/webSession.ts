@@ -2,7 +2,7 @@
  * One open browser: the WebSocket, what the page is like now, and getting back after a lost connection. No React, so it
  * can be tested with a stand-in socket. Nothing the user types is kept here or logged.
  */
-import { readBoard, type ErrorCode, type FromBoard, type PictureHead, type ToBoard, type ViewSize, type Wait, type WebField, type WebPage, type WebQuestion } from "./webTalk";
+import { readBoard, type ClosedWhy, type ErrorCode, type FromBoard, type InChrome, type PictureHead, type ToBoard, type ViewSize, type Wait, type WebField, type WebPage, type WebQuestion } from "./webTalk";
 
 /** A lost connection can go on with its page this long; the board closes the page then. */
 export const RESUME_MS = 120_000;
@@ -21,15 +21,19 @@ export interface WebState {
   error: { code: Exclude<ErrorCode, "address">; text: string; share: string } | null;
   /** The address typed can't be opened. */
   badAddress: string | null;
-  closed: { why: "idle" | "browser" | "ended"; text: string } | null;
+  closed: { why: ClosedWhy; text: string } | null;
+  /** The page went to the Chrome window; it opens here again after that window closed. */
+  chrome: InChrome | null;
   /** A picture of the page stands on the screen. */
   drawn: PictureHead | null;
 }
 
-const EMPTY: WebState = { link: "off", wait: null, browser: null, page: null, field: null, fieldAt: 0, questions: [], error: null, badAddress: null, closed: null, drawn: null };
+const EMPTY: WebState = { link: "off", wait: null, browser: null, page: null, field: null, fieldAt: 0, questions: [], error: null, badAddress: null, closed: null, chrome: null, drawn: null };
 
 export interface SessionDeps {
   socketUrl: string;
+  /** The user signs in: tasks wait until this ends. */
+  sign?: boolean;
   size: () => ViewSize;
   /** Puts a picture on the screen. */
   draw: (head: PictureHead, bytes: ArrayBuffer) => Promise<void>;
@@ -58,6 +62,8 @@ export class WebSession {
   private unseen: number | null = null;
   private lastDrawn = -1;
   private over = false;
+  /** A sign-in goes on in the Chrome window: what opens here after it is an ordinary page. */
+  private signed = false;
 
   constructor(private deps: SessionDeps) {}
 
@@ -72,7 +78,7 @@ export class WebSession {
   open(url: string, browser?: string) {
     if (browser) this.browser = browser;
     this.target = url;
-    this.set({ error: null, badAddress: null, closed: null });
+    this.set({ error: null, badAddress: null, closed: null, chrome: null });
     if (this.state.link === "on" && this.resume) this.send({ t: "go", url });
     else this.connect(true);
   }
@@ -103,6 +109,11 @@ export class WebSession {
   back() {
     this.set({ error: null, badAddress: null });
     this.send({ t: "back" });
+  }
+
+  /** The page opens in the Chrome window on the board's computer. */
+  toChrome() {
+    this.send({ t: "chrome" });
   }
 
   show(on: boolean) {
@@ -155,7 +166,7 @@ export class WebSession {
       if (this.sock !== s) return;
       const going = this.resume && Date.now() < this.resume.until ? this.resume.id : null;
       if (!going) this.resume = null;
-      this.send({ t: "start", ...(going ? { resume: going } : { url: this.target }), ...(this.browser ? { browser: this.browser } : {}), ...this.deps.size() });
+      this.send({ t: "start", ...(going ? { resume: going } : { url: this.target }), ...(this.browser ? { browser: this.browser } : {}), ...(this.deps.sign && !this.signed ? { sign: true as const } : {}), ...this.deps.size() });
     };
     s.onmessage = (e) => { if (this.sock === s) this.hear(e.data); };
     s.onclose = () => {
@@ -212,6 +223,12 @@ export class WebSession {
         // What "Try again" opens, also when the page before it still stands there.
         if (m.url) this.target = m.url;
         return this.set({ error: { code: m.code, text: m.text, share: m.share }, wait: null, field: null });
+      case "chrome":
+        this.resume = null;
+        this.drop();
+        this.signed = true;
+        if (m.back) this.target = m.back;
+        return this.set({ link: "off", chrome: { ...m, back: m.back || this.target }, page: null, drawn: null, questions: [], field: null, wait: null, error: null });
       case "closed": {
         // Away for so long that the board closed the page: it opens again by itself.
         const back = this.state.link === "lost" && m.why === "ended" && !!this.resume;

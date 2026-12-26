@@ -8,6 +8,7 @@ import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { machine } from "../../lib/host";
 import { heldFor } from "../helper/Needs";
+import { signInInApp } from "../webview/AppBrowser";
 import { signInWords } from "./signInWords";
 
 type Pause = NonNullable<Ticket["signInPause"]>;
@@ -43,7 +44,7 @@ function useShownPause(ticket: Ticket): { pause: Pause | null; done: boolean } {
 /**
  * The banner (`place` "banner", on top of the ticket) or the chat card (`place` "chat"). One button at a time: Sign in
  * (the sign-in window at the site's page), Cancel while that window waits for a working task, I'm signed in while it is
- * open (closing the window does the same).
+ * open (closing the window does the same). Inside the app, Show the sign-in brings it back from another window.
  */
 export function SignInPauseBanner({ slug, ticket, onError, place = "banner" }: {
   slug: string; ticket: Ticket; onError: (msg: string) => void; place?: "banner" | "chat";
@@ -76,8 +77,11 @@ export function SignInPauseBanner({ slug, ticket, onError, place = "banner" }: {
           {w.stage === "queued"
             ? <button className="btn" disabled={busy} onClick={() => void act(() => api.cancelBoardBrowserWindow(p.browser))}>Cancel</button>
             : w.stage === "open" || w.stage === "closing"
-              ? <button className="btn primary" disabled={busy || w.stage === "closing"} onClick={() => void act(() => api.signInPauseDone(p.browser, slug, ticket.id))}>{w.stage === "closing" ? "Carrying on…" : "I'm signed in"}</button>
-              : <button className="btn primary" disabled={busy} onClick={() => void act(() => api.signInPauseOpen(p.browser, slug, ticket.id))}>{busy ? "Opening…" : w.stage === "again" ? "Try again" : phone ? `Sign in on the ${machine()}` : "Sign in"}</button>}
+              ? <>
+                <button className="btn primary" disabled={busy || w.stage === "closing"} onClick={() => void act(() => api.signInPauseDone(p.browser, slug, ticket.id))}>{w.stage === "closing" ? "Carrying on…" : "I'm signed in"}</button>
+                {p.windowInApp && w.stage === "open" && <button className="btn" disabled={busy} onClick={() => signInInApp({ ...p, inApp: true })}>Show the sign-in</button>}
+              </>
+              : <button className="btn primary" disabled={busy} onClick={() => { if (!signInInApp(p)) void act(() => api.signInPauseOpen(p.browser, slug, ticket.id)); }}>{busy ? "Opening…" : w.stage === "again" ? "Try again" : phone && !p.inApp ? `Sign in on the ${machine()}` : "Sign in"}</button>}
         </div>
       )}
       {w.meta && <div className="sip-meta">{w.meta}</div>}

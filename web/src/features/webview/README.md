@@ -1,9 +1,11 @@
 # webview
 
-A web page the user uses and comments on, in one of the board's browsers: the rows in Outputs and the window they open. The page itself runs in Chrome on the board's Mac; the window shows pictures of it and sends clicks and keys over a WebSocket (`/api/profiles/:slug/tickets/:id/web`).
+A web page the user uses in one of the board's browsers: on a ticket, where it can be commented on (the rows in Outputs and the window they open), and on no ticket: beside the chat, on a phone, and for Sign in and Look around. The page itself runs in Chrome on the board's Mac; the window shows pictures of it and sends clicks and keys over a WebSocket (`/api/profiles/:slug/tickets/:id/web`, `/api/board-browsers/:id/web`).
 
 - `WebPages.tsx`: the rows in Outputs (pages the agent had open, pages with unsent comments, "Open another web page", or setting up a browser first).
-- `WebWindow.tsx`: the window: address, buttons, one line of news, what stands in the page's place while there is none (`Cover`), the comments' list. `PageView.tsx`: the picture and every click, touch, key and scroll on it. `FieldBox.tsx`: the typing box on a phone and the board's own lists, dates and colours. `QuestionBox.tsx`: a question of the page.
+- `AppBrowser.tsx`: the browser on no ticket. `openInApp` (and `signInInApp`, `openBrowserInApp`) opens Sign in or Look around from anywhere, `InAppHost` in `app/App.tsx` shows it; `ChatBrowser` is the one beside the chat and in the phone's Menu, with the pages of before (in memory) and the browser's known sites. Nothing opens until the user picks a page.
+- `ChromeCover.tsx`: Google's sign-in, which needs the real Chrome window, and what stands here while the page is in that window: it opens here again once the window closed.
+- `WebWindow.tsx`: the window (a dialog, or with `pane` a part of the Chat page): address, buttons, one line of news, what stands in the page's place while there is none (`Cover`), the comments' list. `PageView.tsx`: the picture and every click, touch, key and scroll on it. `FieldBox.tsx`: the typing box on a phone and the board's own lists, dates and colours. `QuestionBox.tsx`: a question of the page.
 - `webSession.ts`: the connection (no React): what the page is like now, `seen` for each picture drawn, and getting back to the same page after a lost connection. `webTalk.ts`: the messages of both sides and the checks on what comes in.
 - `useWebComments.tsx`: the held picture, picking parts, the comments and sending them. `webMessage.ts`: the one chat message. `pictures.ts`: the held pictures, kept in this browser (IndexedDB) until their comments are sent or gone, and the numbers drawn on them.
 

@@ -8,6 +8,9 @@ interface Pause {
   window?: "queued" | "open" | "closing" | null;
   windowSite?: string | null;
   busyWith?: string[];
+  /** Sign in opens inside the app; `windowInApp`: the open sign-in is there. */
+  inApp?: boolean;
+  windowInApp?: boolean;
 }
 
 export type SignInStage = "need" | "again" | "queued" | "open" | "closing" | "done";
@@ -41,17 +44,24 @@ export function signInWords(p: Pause, mac: string, waited: string, done = false)
     case "open":
     case "closing": {
       const other = p.windowSite && p.windowSite !== site;
+      const meta = "Other tasks using this browser wait until then, 30 minutes at most.";
+      if (p.windowInApp) {
+        return {
+          stage, tone: "info", title: `Sign in to ${site}`, meta,
+          text: `The sign-in is open inside the app${other ? ` at ${p.windowSite}. Sign in to ${site} there too` : ""}. Closing it sends the task on its way.`,
+        };
+      }
       return {
         stage, tone: "info", title: "Sign in, then close the window",
         text: other
           ? `The window is open on your ${mac} at ${p.windowSite}. Sign in to ${site} there too. Closing the window sends the task on its way.`
           : `${p.windowSite ? site : "The window"} is open on your ${mac}. Closing ${p.windowSite ? "its window" : "it"} sends the task on its way.`,
-        meta: "Other tasks using this browser wait until then, 30 minutes at most.",
+        meta,
       };
     }
     case "again":
-      return { stage, tone: "warn", title: `${site} is still signed out`, text: "The window closed, but the task still sees the sign-in page.", meta: waiting };
+      return { stage, tone: "warn", title: `${site} is still signed out`, text: `The ${p.inApp ? "sign-in" : "window"} closed, but the task still sees the sign-in page.`, meta: waiting };
     default:
-      return { stage, tone: "warn", title: `Sign in to ${site}`, text: `The task needs your login in the ${p.browserName} browser. It carries on when you close the window.`, meta: waiting };
+      return { stage, tone: "warn", title: `Sign in to ${site}`, text: `The task needs your login in the ${p.browserName} browser. It carries on when you ${p.inApp ? "are signed in" : "close the window"}.`, meta: waiting };
   }
 }
