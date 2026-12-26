@@ -91,12 +91,12 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   });
 }
 
-/** A message that waits for the reply before it. `goesOn`: at a usage limit, when it goes out. */
-export function Queued({ text, entry, goesOn }: { text: string; entry?: string; goesOn?: string }) {
+/** A message that waits for the reply before it. `waitsFor`: when it goes out, if a limit or a sign-out stopped that one. */
+export function Queued({ text, entry, waitsFor = "goes after this reply" }: { text: string; entry?: string; waitsFor?: string }) {
   return (
     <div className="me-wrap" data-entry={entry}>
       <div className="conv-msg user pending"><Markdown text={text} /></div>
-      <div className="me-meta"><ClockIcon size={12} aria-hidden />{goesOn ? `Waiting · goes on at ${goesOn}` : "Waiting · goes after this reply"}</div>
+      <div className="me-meta"><ClockIcon size={12} aria-hidden />Waiting · {waitsFor}</div>
     </div>
   );
 }

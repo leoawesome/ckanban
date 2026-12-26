@@ -225,6 +225,8 @@ export interface TicketRow {
   tracking?: true;
   /** Finished, and waits for the board's restart (columns.ts waitsForRestart). */
   waitsForRestart?: true;
+  /** Stopped by a usage limit, and it goes on by itself (columns.ts restsAtLimit). */
+  restsAtLimit?: true;
   /** A main ticket whose tasks work (columns.ts familyBusy), so its card can sit in In Progress. */
   familyWorks?: true;
   /** A hidden tool ticket: its main ticket, over which the bar opens it. */

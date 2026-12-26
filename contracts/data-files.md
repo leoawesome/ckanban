@@ -1280,10 +1280,10 @@ profiles/<slug>/chats/home<id>.json keeps the active session, homeBot (settings 
 in home<id>.turns/<n>.json (1-based user, assistant, at, sourceMs, provider). Read only through homeTurns.
 The same id on another board has a different session and different turn files.
 On the Chat page the file also has homeQueue (`[{id, text, at, ms, by?, typed?}]`, the messages waiting their turn, oldest
-first; one leaves it in the same write that makes it homePending, whose typedMs is then the time it was written; homePending has the message's by and typed too), homeSize (`{tokens, at, turns}` of the session after its
+first; one leaves it in the same write that makes it homePending, whose typedMs is then the time it was written; homePending has the message's by and typed too, and acted: true once a try at it had used a tool: after a usage limit or a sign-out only the user's Try again then sends it; it lasts over later tries until the reply is there), homeSize (`{tokens, at, turns}` of the session after its
 last reply, `tokens` null when its AI doesn't say) and homePageTurns (how many of homeTurns were given there: they don't
 switch Look around on). homeWoke: up to when (ms, a `told.at` in handed.json) the board's news were woken for, written before that reply starts
-and put back when the wake was cut off; homeWakeAfter: no wake before then (ms, after a usage limit); homeRetryNext: Retry was pressed while a wake worked, so homePending goes next. homeStamp has a fourth part, "chat page", there.
+and put back when the wake was cut off; homeWakeAfter: no wake before then (ms, after a usage limit); homeRetryNext: Retry was pressed while a wake worked, so homePending goes next; whatever is asked takes it away. homeStamp has a fourth part, "chat page", there.
 
 ### Assignment after personal bot activation
 

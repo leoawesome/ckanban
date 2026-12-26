@@ -8,7 +8,8 @@ use std::path::Path;
 use ckanban_core::time;
 use serde_json::{Map, Value, json};
 
-use super::{ChatPage, Fail, Place, lines, news::quote, tickets::Ais};
+use super::lines::{self, Reading};
+use super::{ChatPage, Fail, Place, news::quote, tickets::Ais};
 use crate::provider::CLAUDE;
 use crate::provider::catalog::provider_setting_keys;
 use crate::provider::claude::effort::ClaudeDefaults;
@@ -57,6 +58,92 @@ fn in_order(a: &Value, b: &Value) -> Ordering {
     };
     let when = |c: &Value| c["last"]["at"].as_str().unwrap_or("").to_string();
     group(a).cmp(&group(b)).then_with(|| when(b).cmp(&when(a)))
+}
+
+/// `ChatPage::back` on `rows` rows, each read by `row_at`.
+fn back(lines: &Reading, bot: &str, rows: u64, row_at: impl Fn(u64) -> Result<Value, Fail>, before: Option<&str>, limit: usize, running: bool) -> Result<Found, Fail> {
+    let (end, top) = match before.filter(|b| !b.is_empty()) {
+        None => ((f64::INFINITY, String::new()), rows),
+        Some(b) => cursor(b).map(|(s, r)| (s, r.min(rows))).ok_or((400, "before isn't a place in this chat".to_string()))?,
+    };
+    let within = |s: &Spot| older(s, &end) == Ordering::Less;
+    // (spot, row it came from, entry). One more than asked tells whether there is anything older.
+    let mut found: Vec<(Spot, u64, Value)> = Vec::new();
+    // When a row was finished, and when its question was asked.
+    let times = |r: &Value| {
+        let done = time::value_ms(r.get("at")).unwrap_or(0.0);
+        (done, r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done))
+    };
+    let mut row = top;
+    // When the row after this one was asked.
+    let mut next_asked: Option<f64> = None;
+    while row > 0 && found.len() <= limit {
+        let r = row_at(row)?;
+        let (done, asked) = times(&r);
+        let uuid = |k: &str| format!("{bot}-{row}-{k}");
+        let answered = r["assistant"].is_string();
+        if answered || !(running && row == rows) {
+            let spot = (if answered { done } else { asked }, format!("a{row:012}1"));
+            if within(&spot) {
+                let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(spot.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
+                if answered {
+                    add_marks(lines, asked, done, |ms| ms <= done, &mut e);
+                } else {
+                    // Nothing says when it was cut off: what stands before the next question is its own.
+                    let end = match next_asked {
+                        None if row < rows => times(&row_at(row + 1)?).1,
+                        n => n.unwrap_or(f64::INFINITY),
+                    };
+                    add_marks(lines, asked, end, |ms| ms < end, &mut e);
+                    e["incomplete"] = true.into();
+                    e["retry"] = if row == rows { r["token"].clone() } else { Value::Null };
+                }
+                found.push((spot, row, e));
+            }
+        }
+        let spot = (asked, format!("a{row:012}0"));
+        if r["user"].is_string() && within(&spot) {
+            found.push((spot, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
+        }
+        next_asked = Some(asked);
+        row -= 1;
+    }
+    let spot = |l: &Value| (lines::ms(l), format!("b{}", l["uuid"].as_str().unwrap_or("")));
+    // With enough rows, a line older than all of them isn't on this page: no month before theirs is opened.
+    let from = if found.len() > limit { found.iter().map(|f| f.0.0).fold(f64::INFINITY, f64::min) } else { f64::NEG_INFINITY };
+    for l in lines.newest(from, end.0, limit + 1, |l| lines::is_news(l) && within(&spot(l))) {
+        let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
+            "what": l["what"], "board": l["board"], "ticketId": l["ticketId"], "title": l["title"], "text": l["text"] });
+        found.push((spot(l), 0, e));
+    }
+    found.sort_by(|a, b| older(&b.0, &a.0));
+    let more = found.len() > limit;
+    found.truncate(limit);
+    // The rows still to read: the oldest one sent (its question may not be), or the one below what was read.
+    let next = found.iter().filter(|f| f.1 > 0).map(|f| f.1).min().unwrap_or(top);
+    let cut = found.last().filter(|_| more).map(|f| format!("{}~{next}~{}", f.0.0, f.0.1));
+    Ok(Found { entries: found, top, older: cut })
+}
+
+/// What a reply handed out and saved: the lines from its question on, while `its` says their time is in the reply;
+/// `to` is its end.
+fn add_marks(lines: &Reading, from: f64, to: f64, its: impl Fn(f64) -> bool, e: &mut Value) {
+    for l in lines.between(from, to).take_while(|l| its(lines::ms(l))) {
+        match l["what"].as_str() {
+            Some("handed") => {
+                let t = json!({ "board": l["board"], "ticketId": l["ticketId"], "title": l["title"] });
+                let list = e["tickets"].as_array_mut().expect("made above");
+                if !list.contains(&t) {
+                    list.push(t);
+                }
+            }
+            Some("saved") => {
+                let text = l["text"].as_str().unwrap_or("");
+                e["saved"] = e["saved"].as_str().map_or(text.to_string(), |s| format!("{s}\n{text}")).into();
+            }
+            _ => {}
+        }
+    }
 }
 
 impl ChatPage {
@@ -199,7 +286,7 @@ impl ChatPage {
         let chat = self.d.chats.page_view(&at.home, &at.bot);
         // A wake answers no question: one that was cut off before it keeps its row and its Retry.
         let running = chat.as_ref().is_some_and(|c| c["running"] == true) && self.d.chats.page_waking(&at.home, &at.bot).is_none();
-        let found = self.back(at, before, limit.unwrap_or(PAGE).clamp(1, PAGE_MAX), running)?;
+        let found = self.back(&self.lines.reading(at), at, before, limit.unwrap_or(PAGE).clamp(1, PAGE_MAX), running)?;
         let mut entries: Vec<Value> = found.entries.into_iter().rev().map(|f| f.2).collect();
         // What waits its turn comes after everything else, also after a line written since: it is answered last.
         if before.is_none_or(str::is_empty) {
@@ -212,69 +299,11 @@ impl ChatPage {
     }
 
     /// Reads back from `before` (none: the newest) until it has `limit` entries. `running`: the last question has a
-    /// reply on its way.
-    pub(super) fn back(&self, at: &Place, before: Option<&str>, limit: usize, running: bool) -> Result<Found, Fail> {
+    /// reply on its way. `lines`: this request's reader, the same one for all its pages.
+    pub(super) fn back(&self, lines: &Reading, at: &Place, before: Option<&str>, limit: usize, running: bool) -> Result<Found, Fail> {
         let rows = self.d.chats.page_rows(&at.home, &at.bot);
-        let (end, top) = match before.filter(|b| !b.is_empty()) {
-            None => ((f64::INFINITY, String::new()), rows),
-            Some(b) => cursor(b).map(|(s, r)| (s, r.min(rows))).ok_or((400, "before isn't a place in this chat".to_string()))?,
-        };
-        let within = |s: &Spot| older(s, &end) == Ordering::Less;
-        // (spot, row it came from, entry). One more than asked tells whether there is anything older.
-        let mut found: Vec<(Spot, u64, Value)> = Vec::new();
         let row_at = |n: u64| self.d.chats.page_row(&at.home, &at.bot, n).map_err(|e| (500, e.to_string()));
-        // When a row was finished, and when its question was asked.
-        let times = |r: &Value| {
-            let done = time::value_ms(r.get("at")).unwrap_or(0.0);
-            (done, r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done))
-        };
-        let mut row = top;
-        // When the row after this one was asked.
-        let mut next_asked: Option<f64> = None;
-        while row > 0 && found.len() <= limit {
-            let r = row_at(row)?;
-            let (done, asked) = times(&r);
-            let uuid = |k: &str| format!("{}-{row}-{k}", at.bot);
-            let answered = r["assistant"].is_string();
-            if answered || !(running && row == rows) {
-                let spot = (if answered { done } else { asked }, format!("a{row:012}1"));
-                if within(&spot) {
-                    let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(spot.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
-                    if answered {
-                        self.add_marks(at, asked, |ms| ms <= done, &mut e);
-                    } else {
-                        // Nothing says when it was cut off: what stands before the next question is its own.
-                        let end = match next_asked {
-                            None if row < rows => times(&row_at(row + 1)?).1,
-                            n => n.unwrap_or(f64::INFINITY),
-                        };
-                        self.add_marks(at, asked, |ms| ms < end, &mut e);
-                        e["incomplete"] = true.into();
-                        e["retry"] = if row == rows { r["token"].clone() } else { Value::Null };
-                    }
-                    found.push((spot, row, e));
-                }
-            }
-            let spot = (asked, format!("a{row:012}0"));
-            if r["user"].is_string() && within(&spot) {
-                found.push((spot, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
-            }
-            next_asked = Some(asked);
-            row -= 1;
-        }
-        let spot = |l: &Value| (lines::ms(l), format!("b{}", l["uuid"].as_str().unwrap_or("")));
-        for l in self.lines.newest(at, limit + 1, |l| lines::is_news(l) && within(&spot(l))) {
-            let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
-                "what": l["what"], "board": l["board"], "ticketId": l["ticketId"], "title": l["title"], "text": l["text"] });
-            found.push((spot(&l), 0, e));
-        }
-        found.sort_by(|a, b| older(&b.0, &a.0));
-        let more = found.len() > limit;
-        found.truncate(limit);
-        // The rows still to read: the oldest one sent (its question may not be), or the one below what was read.
-        let next = found.iter().filter(|f| f.1 > 0).map(|f| f.1).min().unwrap_or(top);
-        let cut = found.last().filter(|_| more).map(|f| format!("{}~{next}~{}", f.0.0, f.0.1));
-        Ok(Found { entries: found, top, older: cut })
+        back(lines, &at.bot, rows, row_at, before, limit, running)
     }
 
     /// The open tickets this chat handed out, for a session that starts anew, last changed first; "" for none.
@@ -309,26 +338,6 @@ impl ChatPage {
         out.join("\n")
     }
 
-    /// What a reply handed out and saved: the lines from its question on, while `its` says their time is in the reply.
-    fn add_marks(&self, at: &Place, from: f64, its: impl Fn(f64) -> bool, e: &mut Value) {
-        for l in self.lines.since(at, from).iter().take_while(|l| its(lines::ms(l))) {
-            match l["what"].as_str() {
-                Some("handed") => {
-                    let t = json!({ "board": l["board"], "ticketId": l["ticketId"], "title": l["title"] });
-                    let list = e["tickets"].as_array_mut().expect("made above");
-                    if !list.contains(&t) {
-                        list.push(t);
-                    }
-                }
-                Some("saved") => {
-                    let text = l["text"].as_str().unwrap_or("");
-                    e["saved"] = e["saved"].as_str().map_or(text.to_string(), |s| format!("{s}\n{text}")).into();
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// The tickets these entries name, each as it is now: `{"<board>/<id>": ticket}`.
     fn named_in(&self, entries: &[Value]) -> Value {
         let (mut out, ais) = (Map::new(), Ais::new());
@@ -355,6 +364,50 @@ impl ChatPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chatpage::lines::{Lines, READS};
+
+    /// 12 replies a month from October to December, each with its ticket, a kept line and a line of news.
+    fn months_of_replies(dir: &Path) -> (Lines, Place, Vec<Value>) {
+        let at = Place { home: "one".into(), bot: "pip".into() };
+        let folder = dir.join("chat-page/one/pip");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut rows = Vec::new();
+        for m in 10..=12 {
+            let mut text = String::new();
+            for i in 0..12 {
+                let ms = time::parse_date(&format!("2026-{m}-{:02}T08:00:00.000Z", i * 2 + 1)).unwrap();
+                rows.push(json!({ "at": time::iso(ms + 9000.0), "sourceMs": ms, "user": "Bake", "assistant": "Started." }));
+                for (after, what) in [(7000.0, "handed"), (8000.0, "saved"), (3_600_000.0, "done")] {
+                    text += &format!("{}\n", json!({ "uuid": format!("{m}-{i}-{what}"), "ms": ms + after, "at": time::iso(ms + after), "what": what, "board": "one", "ticketId": format!("t_{m}_{i}"), "title": "Cake", "text": format!("{m}/{i}") }));
+                }
+            }
+            std::fs::write(folder.join(format!("2026-{m}.jsonl")), text).unwrap();
+        }
+        (Lines::new(dir), at, rows)
+    }
+
+    #[test]
+    fn a_request_reads_a_month_of_lines_once_and_only_the_months_of_its_page() {
+        let d = tempfile::tempdir().unwrap();
+        let (lines, at, rows) = months_of_replies(d.path());
+        let row_at = |n: u64| Ok(rows[n as usize - 1].clone());
+        // 30 replies with their questions and news: all three months.
+        READS.take();
+        let page = back(&lines.reading(&at), &at.bot, 36, row_at, None, 90, false).unwrap();
+        let replies: Vec<&Value> = page.entries.iter().map(|f| &f.2).filter(|e| e["kind"] == "reply").collect();
+        assert_eq!(replies.len(), 30);
+        assert!(replies.iter().all(|e| e["tickets"].as_array().unwrap().len() == 1 && e["saved"].is_string()));
+        assert_eq!(READS.take(), ["2026-12", "2026-11", "2026-10"]);
+        // Page after page of one request, as the search reads: still once a month, and a page opens no other month.
+        let (reader, mut next, mut news) = (lines.reading(&at), None, 0);
+        for months in [&["2026-12"][..], &["2026-11"], &[], &["2026-10"], &[], &[]] {
+            let page = back(&reader, &at.bot, 36, row_at, next.as_deref(), 20, false).unwrap();
+            news += page.entries.iter().filter(|f| f.2["kind"] == "news").count();
+            assert_eq!(READS.take(), months);
+            next = page.older;
+        }
+        assert_eq!((next, news), (None, 36));
+    }
 
     #[test]
     fn the_main_one_then_news_and_replies_then_chats_then_the_quiet_ones_as_they_came() {

@@ -13,8 +13,9 @@ const PAGE: usize = 60;
 const READ_MAX: usize = 1200;
 /// How much of a long message a hit shows, around the first word.
 const SHOWN: usize = 300;
-/// How many newer entries the page of a hit has below it: a question's answer and what followed.
-const NEWER: usize = 6;
+/// How many newer entries the page of a hit has below it: a question's answer and what followed. The page has 30
+/// (`PAGE` in `chats.rs`), so some older ones stay above the hit.
+const NEWER: usize = 20;
 
 /// The part of `text` around the first of the words.
 fn around(text: &str, words: &[String]) -> String {
@@ -43,17 +44,19 @@ impl ChatPage {
         if words.is_empty() {
             return Ok(json!({ "hits": [], "more": false, "next": null }));
         }
+        let lines = self.lines.reading(at);
         let mut hits: Vec<Value> = Vec::new();
         let mut next = from.map(str::to_string);
         let mut read = 0;
         // The places after the last entries passed, the newest first. Known limit: a search that goes on from `from`
         // starts without them, so its first hits have fewer entries below.
-        let mut passed: VecDeque<String> = VecDeque::new();
+        // Each with whether it is a question.
+        let mut passed: VecDeque<(String, bool)> = VecDeque::new();
         loop {
-            let found = self.back(at, next.as_deref(), PAGE, false)?;
+            let found = self.back(&lines, at, next.as_deref(), PAGE, false)?;
             read += found.entries.len();
             for (i, (spot, _, e)) in found.entries.iter().enumerate() {
-                passed.push_back(after(spot, found.top));
+                passed.push_back((after(spot, found.top), e["kind"] == "user"));
                 if passed.len() > NEWER + 1 {
                     passed.pop_front();
                 }
@@ -62,7 +65,9 @@ impl ChatPage {
                 if !words.iter().all(|w| low.contains(w.as_str())) {
                     continue;
                 }
-                hits.push(json!({ "uuid": e["uuid"], "at": e["at"], "kind": e["kind"], "text": around(&text, &words), "before": passed[0] }));
+                // A page that ended on a question would look as if nobody had replied: it ends one entry earlier then.
+                let end = usize::from(passed.len() > 1 && passed[0].1);
+                hits.push(json!({ "uuid": e["uuid"], "at": e["at"], "kind": e["kind"], "text": around(&text, &words), "before": passed[end].0 }));
                 if hits.len() == HITS {
                     // Go on right below this hit.
                     let last = i + 1 == found.entries.len() && found.older.is_none();

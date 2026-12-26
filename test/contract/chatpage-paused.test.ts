@@ -53,6 +53,13 @@ test("one that goes on by itself is in the list once, as waiting with its time, 
   expect(inbox.map((r: any) => r.id)).toEqual([id("pick")]);
 });
 
+test("the command bar's rows say which one goes on by itself, and only of a ticket stopped by the limit itself", async () => {
+  const rows = (await d.api("GET", "/api/tickets?scope=open")).data;
+  // Spring shop itself isn't stopped: only its task is, and the board places each card by its own limit. Autumn shop's task too.
+  expect(rows.filter((r: any) => r.restsAtLimit).map((r: any) => r.title).sort()).toEqual(["Door", "Rose boxes", "Window"]);
+  expect(rows.filter((r: any) => "restsAtLimit" in r && r.restsAtLimit !== true)).toEqual([]);
+});
+
 test("a teammate's last line about a ticket names it, so the page can say how it is now", async () => {
   expect((await asUser(d.url, "GET", "/api/chat-page")).data.chats[0].last).toMatchObject({ from: "board", what: "stuck", text: "Rose boxes", board: "one", ticketId: id("auto") });
 });

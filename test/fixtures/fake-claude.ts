@@ -460,6 +460,9 @@ if (mode === "limit") {
 // The real CLI when it is signed out (2.1.346): a synthetic message, an is_error result and exit 1, but only once its
 // input closes: a run kept open (--input-format stream-json) sits there until then.
 if (mode === "signedout") {
+  // FAKE_LIMIT_TOOL here too: the reply had used this tool when the sign-in went.
+  const used = process.env.FAKE_LIMIT_TOOL;
+  if (used) emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu_out", name: used, input: {} }] } });
   const text = "Not logged in · Please run /login";
   emit({ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, error: "authentication_failed", is_api_error_message: true });
   emit({ type: "result", subtype: "success", is_error: true, result: text, total_cost_usd: 0, session_id: sessionId });

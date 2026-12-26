@@ -37,6 +37,8 @@ pub struct CmdRow {
     pub tracking: bool,
     pub family_works: bool,
     pub waits_for_restart: bool,
+    /// Its own usage limit stopped it and it goes on by itself (`routes.rs`, which has its session at hand).
+    pub rests_at_limit: bool,
     /// Set for a hidden tool ticket: its main ticket (None inside: it has none).
     pub main_ticket: Option<Option<(String, String)>>,
 }
@@ -57,6 +59,7 @@ impl CmdRow {
             tracking: false,
             family_works: false,
             waits_for_restart: false,
+            rests_at_limit: false,
             main_ticket: None,
         }
     }
@@ -73,7 +76,7 @@ impl CmdRow {
         m.insert("body".into(), self.body.clone().into());
         m.insert("summary".into(), self.summary.clone().into());
         m.insert("prUrl".into(), self.pr_url.clone());
-        for (key, on) in [("tracking", self.tracking), ("familyWorks", self.family_works), ("waitsForRestart", self.waits_for_restart)] {
+        for (key, on) in [("tracking", self.tracking), ("familyWorks", self.family_works), ("waitsForRestart", self.waits_for_restart), ("restsAtLimit", self.rests_at_limit)] {
             if on {
                 m.insert(key.into(), true.into());
             }

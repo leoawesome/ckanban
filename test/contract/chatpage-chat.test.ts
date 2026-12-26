@@ -63,6 +63,23 @@ async function start(on = true, seed?: (home: string) => void, env: Record<strin
   return p;
 }
 const asked = (p: Page) => p.prompts().map((x) => x.prompt.split("\n")[0]);
+/** What a message gets that is sent again after a try that had used a tool. */
+const CHECK = "First check what it already did";
+const toldToCheck = (p: Page) => p.prompts().map((x) => x.prompt.includes(CHECK));
+const blockOf = async (p: Page) => (await asUser(p.d.url, "GET", chat)).data.chat.accountBlock;
+/** The user presses Try again on the reply that was cut off. */
+const tryAgain = async (p: Page) => {
+  const { entries } = (await asUser(p.d.url, "GET", chat)).data;
+  const r = await asUser(p.d.url, "POST", `${chat}/messages`, { retry: entries.findLast((e: any) => e.retry).retry });
+  expect(r.status, r.text).toBe(202);
+};
+/** The stand-in's Claude is at its limit until `over` (epoch seconds). */
+const limitTill = (p: Page, over: number) => writeFileSync(join(p.d.env.CLAUDE_CONFIG_DIR!, ".fake-limit"), String(over));
+const restart = async (p: Page) => {
+  p.d.kill();
+  await p.d.exited();
+  await p.d.respawn();
+};
 
 describe("the Chat page's chat", () => {
   test("messages wait their turn, in order, across a stop and a restart, each once", async () => {
@@ -149,8 +166,8 @@ describe("the Chat page's chat", () => {
       await Bun.sleep(1500);
       expect(asked(p)).toEqual(["Alone at the limit", "Alone at the limit"]);
       expect(await p.says()).toEqual(["user: Alone at the limit", "reply"]);
-      const log = readJsonl(join(p.d.home, `profiles/one/chats/home${defaultId}.jsonl`)).filter((l: any) => l.type === "user" && l.by);
-      expect(log.map((l: any) => l.by)).toEqual(log.map(() => "user"));
+      const log = readJsonl(join(p.d.home, `profiles/one/chats/home${defaultId}.activity.jsonl`));
+      expect(log.filter((l: any) => l.by).map((l: any) => l.by)).toEqual(["user", "user"]);
     } finally {
       await p.stop();
     }
@@ -170,6 +187,112 @@ describe("the Chat page's chat", () => {
       await Bun.sleep(over * 1000 - Date.now() + 4000);
       expect(asked(p)).toEqual(["Make one ticket"]);
       expect(p.file().accountBlock.code).toBe("account-out");
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("a reply that had done something isn't done again by itself with a message behind it either; after Try again both go", async () => {
+    const p = await start(true, undefined, { FAKE_LIMIT_TOOL: "mcp__ckanban__create_ticket" });
+    try {
+      const over = Math.floor(Date.now() / 1000) + 8;
+      limitTill(p, over);
+      await p.send("Make one ticket");
+      await until(() => p.file().accountBlock, 15_000, "the limit");
+      await p.send("And the time?");
+      expect(await blockOf(p)).not.toHaveProperty("goesOn");
+      await Bun.sleep(over * 1000 - Date.now() + 4000);
+      expect(asked(p)).toEqual(["Make one ticket"]);
+      // Nothing is dropped, and the order stays.
+      expect(await p.says()).toEqual(["user: Make one ticket", "reply cut", "user waits: And the time?"]);
+      await tryAgain(p);
+      await p.idle(2);
+      expect(asked(p)).toEqual(["Make one ticket", "Make one ticket", "And the time?"]);
+      expect(toldToCheck(p)).toEqual([false, true, false]);
+      expect(await p.says()).toEqual(["user: Make one ticket", "reply", "user: And the time?", "reply"]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("Try again before the limit is over doesn't forget that the first try had done something, also after a restart", async () => {
+    const p = await start(true, undefined, { FAKE_LIMIT_TOOL: "mcp__ckanban__create_ticket" });
+    try {
+      const over = Math.floor(Date.now() / 1000) + 16;
+      limitTill(p, over);
+      await p.send("Make one ticket");
+      await until(() => p.file().accountBlock, 15_000, "the limit");
+      // The next try stops before any tool.
+      delete p.d.env.FAKE_LIMIT_TOOL;
+      await restart(p);
+      const token = p.file().homePending.token;
+      await tryAgain(p);
+      await until(() => p.file().accountBlock && p.file().homePending.token !== token, 15_000, "the limit again");
+      expect(Date.now()).toBeLessThan(over * 1000);
+      expect(await blockOf(p)).not.toHaveProperty("goesOn");
+      await restart(p);
+      await Bun.sleep(Math.max(0, over * 1000 - Date.now()) + 4000);
+      expect(asked(p)).toEqual(["Make one ticket", "Make one ticket"]);
+      expect(toldToCheck(p)).toEqual([false, true]);
+      await tryAgain(p);
+      await p.idle(1);
+      expect(toldToCheck(p)).toEqual([false, true, true]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("a restart in the middle of a reply that had done something: it goes on, told to check first, and a limit then doesn't send it once more", async () => {
+    const gate = join(mkdtempSync(join(tmpdir(), "ck-contract-page-")), "limit-gate");
+    const p = await start(true, undefined, { FAKE_LIMIT_TOOL: "mcp__ckanban__create_ticket", FAKE_LIMIT_WAIT_FILE: gate });
+    try {
+      const over = Math.floor(Date.now() / 1000) + 14;
+      limitTill(p, over);
+      await p.send("Make one ticket");
+      // It has used its tool, and waits before it stops.
+      const log = join(p.d.home, `profiles/one/chats/home${defaultId}.activity.jsonl`);
+      await until(() => existsSync(log) && readFileSync(log, "utf8").includes('"tool_use"'), 15_000, "the tool");
+      await p.send("And the time?");
+      delete p.d.env.FAKE_LIMIT_TOOL;
+      delete p.d.env.FAKE_LIMIT_WAIT_FILE;
+      await restart(p);
+      await until(() => p.file().accountBlock, 15_000, "the limit after the restart");
+      expect(Date.now()).toBeLessThan(over * 1000);
+      expect(toldToCheck(p)).toEqual([false, true]);
+      expect(await blockOf(p)).not.toHaveProperty("goesOn");
+      await Bun.sleep(Math.max(0, over * 1000 - Date.now()) + 4000);
+      expect(asked(p)).toEqual(["Make one ticket", "Make one ticket"]);
+      expect(await p.says()).toEqual(["user: Make one ticket", "reply cut", "user waits: And the time?"]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("a sign-out in the middle of a reply that had done something, with a message behind it: never sent again by itself", async () => {
+    const p = await start(true, undefined, { FAKE_LIMIT_TOOL: "mcp__ckanban__create_ticket" });
+    try {
+      const out = join(p.d.env.CLAUDE_CONFIG_DIR!, ".fake-signed-out");
+      writeFileSync(out, "");
+      await p.send("Make one ticket");
+      await p.send("And the time?");
+      await until(async () => asked(p).length === 2 && p.file().error && !(await asUser(p.d.url, "GET", chat)).data.chat.running, 15_000, "both cut off");
+      // Claude's own words for it are no limit: each message is tried once, and the newest one waits for Try again.
+      expect(await p.says()).toEqual(["user: Make one ticket", "reply cut", "user: And the time?", "reply cut"]);
+      unlinkSync(out);
+      // One the board itself holds at a sign-out, with a message behind it, stays too once Claude is signed in.
+      p.d.kill();
+      await p.d.exited();
+      const c = p.file();
+      expect(c.homePending).toMatchObject({ user: "And the time?", acted: true });
+      const block = { code: "account-signed-out", error: "Claude is signed out.", until: null, unsent: "And the time?", by: "user" };
+      writeFileSync(join(p.d.home, `profiles/one/chats/home${defaultId}.json`), JSON.stringify({ ...c, accountBlock: block, homeQueue: [{ id: "q", text: "Later", at: at(1), ms: 1, by: "user" }] }));
+      await p.d.respawn();
+      await Bun.sleep(3000);
+      expect(asked(p)).toEqual(["Make one ticket", "And the time?"]);
+      await tryAgain(p);
+      await p.idle(2);
+      expect(asked(p)).toEqual(["Make one ticket", "And the time?", "And the time?", "Later"]);
+      expect(toldToCheck(p)).toEqual([false, false, true, false]);
     } finally {
       await p.stop();
     }

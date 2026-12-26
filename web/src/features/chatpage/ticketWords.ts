@@ -62,7 +62,11 @@ function restWords(t: PageTicket): string | null {
   return t.state === "stuck" && t.label && !isNaN(until) ? `${t.label}, over ${ahead ? `at ${clockTime(t.rests.until!)}` : "now"}` : null;
 }
 
-/** What it asks. One with only a button to press says why it stopped, and one at a usage limit when that is over. */
-export const askWords = (t: PageTicket): string | null => t.ask ?? restWords(t) ?? (t.answer?.words === false ? t.label : null);
+/** Asks for something to have ready instead of an answer: the row names it (labels from the server's `attention.rs`). */
+const HAVE_READY = new Set(["Add keys", "Connect a service"]);
+const readyWords = (t: PageTicket): string | null => (t.state === "asks" && t.label && HAVE_READY.has(t.label) ? t.label : null);
+
+/** What it asks: its question, or the key or sign-in it waits for. One with only a button to press says why it stopped, and one at a usage limit when that is over. */
+export const askWords = (t: PageTicket): string | null => t.ask ?? readyWords(t) ?? restWords(t) ?? (t.answer?.words === false ? t.label : null);
 
 export const needsText = (n: number) => `${n} ${n === 1 ? "needs" : "need"} you`;

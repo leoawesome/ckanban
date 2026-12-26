@@ -286,6 +286,17 @@ test("another board's tickets say it too, from the Inbox list and the row", asyn
   });
 });
 
+test("a ticket at a usage limit that goes on by itself is In Progress on every board, one that needs the user is Need me", async () => {
+  const t = (id: string, more: object) => ({ id, title: `Onyx ${id}`, status: "review", order: 1, updatedAt: "2026-12-20", body: "", prUrl: null, outcome: "limit", ...more });
+  const r = (id: string, more: object = {}) => ({ profile: "west", profileName: "West", id, title: `Onyx ${id}`, status: "review", running: false, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, ...more });
+  const limit = { kind: "limit", label: "Limit hit", since: "2026-12-20" };
+  expect(await places("onyx", {
+    tickets: [t("here rests", { limit: { auto: true } }), t("here asks", { limit: { auto: false }, attention: limit })],
+    inbox: [{ profile: "west", profileName: "", id: "there asks", title: "", attention: limit }],
+    rows: [r("there rests", { restsAtLimit: true }), r("there asks"), r("there check")],
+  })).toEqual({ "Onyx here rests": "In Progress", "Onyx here asks": "Need me", "Onyx there rests": "In Progress", "Onyx there asks": "Need me", "Onyx there check": "Need me" });
+});
+
 /** The bar on the west board's rows and a chat search that answers per limit; what was opened is noted. */
 async function searched(o: { rows?: object[]; initial?: string; chats?: (limit: number) => object | null },
   run: (b: { host: HTMLElement; root: ReturnType<typeof createRoot>; opened: unknown[][]; asked: number[]; input: HTMLInputElement; options: () => HTMLElement[]; key: (k: string) => void; type: (v: string) => void }) => Promise<void>) {

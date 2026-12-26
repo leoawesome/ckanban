@@ -242,24 +242,30 @@ describe("the Chat page", () => {
     }
   });
 
-  test("a message found by search opens with up to 6 newer entries: its answer and the ticket", async () => {
-    const rows = Array.from({ length: 45 }, (_, i) => ({ user: `Question ${i + 1}${i === 2 ? " about zinnias" : i === 14 ? " about tulips" : i === 43 ? " about dahlias" : ""}`, assistant: `Reply ${i + 1}`, min: i * 3 }));
+  test("a message found by search opens with up to 20 newer entries, and never ends on a question that has a reply", async () => {
+    const words: Record<number, string> = { 2: " about zinnias", 14: " about tulips", 43: " about dahlias" };
+    const rows = Array.from({ length: 45 }, (_, i) => ({ user: `Question ${i + 1}${words[i] ?? ""}`, assistant: `Reply ${i + 1}${i === 4 ? " with violets" : ""}`, min: i * 3 }));
     const chat = seedChat("finder", rows, false, [mark(1, 7, "handed", "t_zinnia")]);
     const open = async (q: string) => {
       const [hit] = (await read(`${chat}/search?q=${q}`)).hits;
       const { entries } = await read(`${chat}?before=${encodeURIComponent(hit.before)}`);
       return { entries, below: entries.slice(entries.findIndex((e: any) => e.uuid === hit.uuid) + 1), found: entries.some((e: any) => e.uuid === hit.uuid) };
     };
-    // Far back, over the search's own pages.
+    const texts = (l: any[]) => l.map((e) => e.text);
+    /** A question's reply and `more` questions with theirs. */
+    const reads = (from: number, more: number) => [`Reply ${from}`, ...rows.slice(from, from + more).flatMap((r) => [r.user, r.assistant])];
+    // Far back, over the search's own pages. The 20th entry below is a question: the page ends before it.
     const old = await open("zinnias");
     expect(old.found).toBe(true);
-    expect(old.below.map((e: any) => e.text)).toEqual(["Reply 3", "Question 4", "Reply 4", "Question 5", "Reply 5", "Question 6"]);
+    expect(texts(old.below)).toEqual(reads(3, 9));
     expect(old.below[0].tickets.map((t: any) => t.ticketId)).toEqual(["t_zinnia"]);
+    // Below a reply the 20th is a reply.
+    expect(texts((await open("violets")).below)).toEqual(reads(5, 10).slice(1));
     // Its answer is the first entry of the search's second page: what is newer stands on the first.
-    expect((await open("tulips")).below.map((e: any) => e.text)).toEqual(["Reply 15", "Question 16", "Reply 16", "Question 17", "Reply 17", "Question 18"]);
+    expect(texts((await open("tulips")).below)).toEqual(reads(15, 9));
     // Near the end: what there is.
     const fresh = await open("dahlias");
-    expect(fresh.below.map((e: any) => e.text)).toEqual(["Reply 44", "Question 45", "Reply 45"]);
+    expect(texts(fresh.below)).toEqual(["Reply 44", "Question 45", "Reply 45"]);
     expect(fresh.entries).toHaveLength(30);
   });
 

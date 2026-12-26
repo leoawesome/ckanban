@@ -4,6 +4,7 @@
 //!
 //! A line says what happened at its time. How the ticket is now isn't in it: the page gets that beside the lines.
 
+use std::cell::OnceCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -72,6 +73,8 @@ impl Lines {
 
     /// A month's lines, oldest first. A line cut off by a power cut is left out, also one cut in the middle of a letter.
     fn read(f: &Path) -> Vec<Value> {
+        #[cfg(test)]
+        READS.with_borrow_mut(|r| r.push(f.file_stem().unwrap_or_default().to_string_lossy().into_owned()));
         String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
@@ -100,28 +103,73 @@ impl Lines {
         Ok(v)
     }
 
+    /// A reader for one request.
+    pub fn reading<'a>(&'a self, at: &'a Place) -> Reading<'a> {
+        Reading { lines: self, at, months: OnceCell::new() }
+    }
+
     /// The newest `limit` lines `keep` lets through, newest first.
     pub fn newest(&self, at: &Place, limit: usize, keep: impl Fn(&Value) -> bool) -> Vec<Value> {
-        let mut out = Vec::new();
-        for f in self.months(at) {
-            for l in Self::read(&f).into_iter().rev() {
-                if out.len() == limit {
-                    return out;
-                }
-                if keep(&l) {
-                    out.push(l);
-                }
-            }
-        }
-        out
+        self.reading(at).newest(f64::NEG_INFINITY, f64::INFINITY, limit, keep).into_iter().cloned().collect()
     }
 
     /// The lines from `from` on, oldest first (opens only the months it needs).
     pub fn since(&self, at: &Place, from: f64) -> Vec<Value> {
-        let month = time::iso(from)[..7].to_string();
-        let mut files = self.months(at);
-        files.retain(|f| f.file_stem().and_then(|n| n.to_str()).is_some_and(|n| n >= month.as_str()));
-        files.reverse();
-        files.iter().flat_map(|f| Self::read(f)).filter(|l| ms(l) >= from).collect()
+        self.reading(at).between(from, f64::INFINITY).cloned().collect()
     }
+}
+
+struct Month {
+    /// `YYYY-MM`.
+    name: String,
+    file: PathBuf,
+    lines: OnceCell<Vec<Value>>,
+}
+
+/// One request's look at a chat's lines: a month's file is opened when it is first needed, and at most once. Make a new
+/// one for every request and don't keep it, so nothing in it can go stale.
+pub struct Reading<'a> {
+    lines: &'a Lines,
+    at: &'a Place,
+    /// Newest first.
+    months: OnceCell<Vec<Month>>,
+}
+
+/// The month a time is in, as the files are named. None for a time no file can have (no limit on that side).
+fn month(ms: f64) -> Option<String> {
+    time::iso(ms).get(..7).filter(|m| m.starts_with(|c: char| c.is_ascii_digit())).map(str::to_string)
+}
+
+impl Reading<'_> {
+    /// The months from the one of `from` to the one of `to`, newest first.
+    fn months(&self, from: f64, to: f64) -> impl DoubleEndedIterator<Item = &Month> {
+        let (from, to) = (month(from), month(to));
+        let all = self.months.get_or_init(|| {
+            let name = |f: &Path| f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            self.lines.months(self.at).into_iter().map(|file| Month { name: name(&file), file, lines: OnceCell::new() }).collect()
+        });
+        all.iter().filter(move |m| from.as_ref().is_none_or(|f| m.name >= *f) && to.as_ref().is_none_or(|t| m.name <= *t))
+    }
+
+    /// The newest `limit` lines `keep` lets through, newest first, from the months of `from` to `to`.
+    pub fn newest(&self, from: f64, to: f64, limit: usize, keep: impl Fn(&Value) -> bool) -> Vec<&Value> {
+        self.months(from, to).flat_map(|m| m.lines().iter().rev()).filter(|l| keep(l)).take(limit).collect()
+    }
+
+    /// The lines from `from` on, oldest first, up to the end of the month of `to`.
+    pub fn between(&self, from: f64, to: f64) -> impl Iterator<Item = &Value> {
+        self.months(from, to).rev().flat_map(|m| m.lines()).filter(move |l| ms(l) >= from)
+    }
+}
+
+impl Month {
+    fn lines(&self) -> &[Value] {
+        self.lines.get_or_init(|| Lines::read(&self.file))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The months this test read from disk, in order.
+    pub(super) static READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }

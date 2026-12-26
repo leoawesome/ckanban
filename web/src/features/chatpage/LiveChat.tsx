@@ -30,6 +30,7 @@ import { accountBlock, type Unsent } from "../quickchat/accountBlock";
 import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
 import { chatRows, splitReplies } from "./chatRows";
+import { useHeldWords } from "./heldWords";
 import { MateFace } from "./TicketRows";
 import type { PageChatData } from "./usePageChat";
 import type { TicketToOpen } from "./place";
@@ -249,8 +250,10 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
 
   const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
   // At a usage limit the board goes on by itself: then nothing was cut off for the user, it only waits.
-  const goesOn = !!kept?.info.goesOn && !!kept.info.until;
-  const goesOnAt = goesOn ? clockTime(kept!.info.until!) : undefined;
+  const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
+  const held = useHeldWords(kept, chat.runsOn?.ai === "claude", queued.length);
+  const goesOn = held.goesOn;
+  const waitsFor = goesOn ? `goes on at ${clockTime(kept!.info.until!)}` : kept ? "goes after Try again" : undefined;
   // What waits for this reply stands under it, also after the server has it.
   const rows = useMemo(() => {
     const shownNow = entries.filter((e) => !(e.kind === "user" && e.queued));
@@ -259,7 +262,6 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved ? end : null;
     return chatRows(shownNow.filter((e) => e !== empty));
   }, [entries, goesOn]);
-  const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
   const lastRow = rows.at(-1);
   // The board's news and reminders after a reply that was cut off don't take its Retry away.
   const lastSaid = rows.findLast((r) => r.kind === "user" || r.kind === "reply");
@@ -328,8 +330,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
         {stream && <Turn start={afterUser && !waiting.length} className="live"><div aria-busy="true">{liveView(stream).text && <Words text={liveView(stream).text} writing />}</div></Turn>}
         <ReplyAnnouncer live={!!stream} />
         {running && !stream && <WorkingRow start={afterUser && !waiting.length} startedAt={startedAt} activity={stopping ? "Stopping…" : activity} />}
-        {queued.map((e) => <Queued key={e.uuid} text={e.text} entry={e.uuid} goesOn={goesOnAt} />)}
-        {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} goesOn={goesOnAt} />)}
+        {queued.map((e) => <Queued key={e.uuid} text={e.text} entry={e.uuid} waitsFor={waitsFor} />)}
+        {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} waitsFor={waitsFor} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>
       <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
@@ -341,7 +343,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
       )}
       {notice && (
         <div className="banner inline qc-block send-recovery" role="alert">
-          <span>{notice.info.error}{again && goesOn && (queued.length ? " Your messages go on by themselves then." : " Your message goes on by itself then.")}</span>
+          <span>{again ? held.text : notice.info.error}</span>
           {again && (token || kept!.text) && (
             <button type="button" className="btn small" disabled={sending} title="Goes on where the chat stopped"
               onClick={() => void send(token ? { token } : { given: kept!.text })}>{sending ? "Trying…" : "Try again"}</button>

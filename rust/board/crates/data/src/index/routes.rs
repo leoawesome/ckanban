@@ -490,6 +490,17 @@ impl Reads {
         CmdRow::new(slug, name, t, self.live.running(slug, &t.id), summary)
     }
 
+    /// The page's `restsAtLimit` (`columns.ts`): stopped by its own usage limit, and it goes on by itself. A main ticket whose
+    /// tasks rest doesn't count: its card stays where it is. The session is read only for a ticket at a limit.
+    fn rests_by_itself(&self, slug: &str, list: &BoardList, t: &Tk) -> bool {
+        if !super::desk::waits_for_limit(t) {
+            return false;
+        }
+        let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
+        let (attention, _) = attention_of(self.index.root(), slug, list, t, &*self.live, session.as_ref());
+        super::desk::rests_json(list, t, &attention, &|id| self.live.running(slug, id))["auto"] == true
+    }
+
     /// `GET /api/tickets?scope=find`: tickets of every board together, newest first, a page at a time, from the index in
     /// memory. `q`: every word must be in the title, description or id (any order and case); finished tickets count too
     /// then. `after`: `next` of the page before (`<id>/<board>`: two boards can have the same id).
@@ -564,7 +575,8 @@ impl Reads {
                     let running = |id: &str| self.live.running(slug, id);
                     for &i in list.open() {
                         let t = list.at(i);
-                        let row = with_place(self.cmd_row(slug, name, t), t, &list, &running);
+                        let mut row = with_place(self.cmd_row(slug, name, t), t, &list, &running);
+                        row.rests_at_limit = self.rests_by_itself(slug, &list, t);
                         out.push(with_main(row, t, &list).to_json());
                     }
                 }

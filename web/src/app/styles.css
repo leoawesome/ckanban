@@ -10540,6 +10540,8 @@ button.tk-go:active { opacity: 0.75; }
   /* Copy shows on hover, the time under a day's line not at all: neither leaves an empty line. */
   .chatp .qc-thread .turn .reply-actions:not(.newest), .chatp .time-divider + .user-msg > .me-actions { margin-bottom: calc(-1 * var(--sp-5)); }
   .chatp .qc-thread > .chat-composer { margin-inline: var(--chatp-side); }
+  /* Here the box ends at the page's cut edge (a phone on its side, a tablet): room for its focus line. */
+  .chatp.narrow .chat > .chat-composer { margin-bottom: var(--sp-1); }
   .chatp .qc-thread > .chat-jump { margin-inline: calc(var(--chatp-side) - var(--sp-4)); }
   .chatp .chat > .chat-composer > textarea { min-height: var(--tap-desk); padding-block: var(--sp-3); }
   .chatp .chat > .chat-composer :is(.go-btn, .image-pick-group .btn.image-pick.add-pick) { width: var(--tap-desk); min-width: var(--tap-desk); height: var(--tap-desk); min-height: var(--tap-desk); }
@@ -10576,6 +10578,7 @@ button.tk-go:active { opacity: 0.75; }
 @media (max-height: 299px) and (min-width: 721px) {
   .app:has(.chat-page) :is(.dock, .chatp-corner) { display: none; }
   .app:has(.dock) .chatp.narrow, .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: 0; }
+  .chatp.wide .chat > .chat-composer { margin-bottom: var(--sp-1); }
   .app-col > .team-page.chat-page { min-height: 160px; }
 }
 

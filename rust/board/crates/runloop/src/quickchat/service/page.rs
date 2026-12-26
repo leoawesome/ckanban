@@ -115,6 +115,7 @@ pub(super) fn asked_by(c: &Map<String, Value>) -> Writer {
 pub const PAGE_RULE: &str = "This chat is the user's one place for work on all boards. You hand the work to tickets and keep the chat free. Where this differs from what you were told above about tickets, this counts.
 - Something to do: search every board once (list_tickets with allBoards and a word or two). When a ticket is about it, also a finished one, send it there with chat_ticket. Else make one with create_ticket on the board it belongs to; what fits no board goes on this chat's own board.
 - An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the longest-waiting first: the search says since when each one waits), above all for a yes to sending, paying, deleting or publishing. The board passes an answer to a ticket this chat didn't start only when the message has its whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\". When they ask what needs them, name it in that order too.
+- When they ask what you still need from them or what waits for them, that is more than the tickets: also look for your own questions in this chat that they never answered (search_chat with \"?\", the newest two pages are enough) and name those too, unless they no longer matter.
 - When you asked which one and the reply only points at it (\"the first one\", \"both\"), those words tell the ticket nothing. For a yes to sending, paying, deleting or publishing, ask once more with a full sentence they can tap, such as \"Old photos: yes, delete the 14 photos\", and pass that on. For anything else use answer_ticket, then tell the ticket with chat_ticket what you asked and what they meant.
 - Don't research it and don't read a project's code first: the ticket does that.
 - The ticket gets the user's own words exactly as typed, with the links of their photos and files. Add only what it can't know from them.
@@ -162,12 +163,41 @@ pub(super) fn own_question(c: &Map<String, Value>, writer: &Writer, prompt: &str
     turn_of(writer, prompt, p).and_then(|_| p.get("token")).filter(|t| t.is_string()).cloned()
 }
 
+/// The token of the home chat's open question when `prompt` is a try at it, whoever wrote it.
+pub(super) fn question_of(c: &Map<String, Value>, prompt: &str) -> Option<Value> {
+    let p = c.get("homePending")?;
+    p["user"].as_str().filter(|t| prompt.starts_with(t)).and(p.get("token")).filter(|t| t.is_string()).cloned()
+}
+
+/// Whether an earlier try at the open question had used a tool. The mark belongs to the question and lasts over every
+/// later try (each gives it a new token) and a restart, until it is answered. Such a question may have been done already,
+/// so after a limit or a sign-out only the user's own Try again sends it.
+pub(super) fn acted(c: &Map<String, Value>) -> bool {
+    c.get("homePending").is_some_and(|p| p["acted"] == true)
+}
+
+/// Marks the open question while it is still `question`. Whether that changed anything.
+pub(super) fn set_acted(c: &mut Map<String, Value>, question: Option<&Value>) -> bool {
+    if acted(c) {
+        return false;
+    }
+    let Some(p) = c.get_mut("homePending").filter(|p| question.is_some() && p.get("token") == question) else { return false };
+    p["acted"] = true.into();
+    true
+}
+
+/// What a try gets when an earlier one had used a tool (`acted`).
+pub(super) fn sent_again() -> String {
+    let text = "An earlier try at this message was cut off after it had used tools. First check what it already did (list_tickets, the chat's open tickets), and do only what is missing.";
+    crate::prompts::js::context("This message was sent again", text, &[])
+}
+
 /// A question that goes on by itself when its usage limit is over, also with nothing waiting behind it. `hold` marked the
 /// block with the question's token, only for the user's own and only when the end is known. Every send gives the question
 /// a new token and takes the block away in one write, so one limit sends it once.
 fn goes_on(c: &Map<String, Value>) -> bool {
     let (Some(b), Some(p)) = (c.get("accountBlock"), c.get("homePending")) else { return false };
-    b["code"] == "account-out" && b["until"].is_string() && b["question"].is_string() && b["question"] == p["token"]
+    !acted(c) && b["code"] == "account-out" && b["until"].is_string() && b["question"].is_string() && b["question"] == p["token"]
 }
 
 /// How long after the end the page still says that the message goes on: a look every 30 seconds sends it. Later something
@@ -204,10 +234,20 @@ impl QuickChats {
     /// Whether the question a usage limit stopped is sent when it is over, without the user (`page_tick`): alone, or
     /// because messages wait behind it.
     pub(super) fn goes_on_by_itself(&self, slug: &str, c: &Map<String, Value>) -> bool {
-        let lined = !queue(c).is_empty() && is_held(c) && c["accountBlock"]["code"] == "account-out";
+        let lined = !queue(c).is_empty() && is_held(c) && !acted(c) && c["accountBlock"]["code"] == "account-out";
         (lined || goes_on(c))
             && c["accountBlock"]["until"].as_str().and_then(ckanban_core::time::parse_date).is_some_and(|t| t > now_ms() - GOES_ON_MS)
             && self.on_page(slug)
+    }
+
+    /// This run used a tool: its question is marked in the chat's file (`acted`). Blocking.
+    pub(super) fn mark_acted(&self, run: &ActiveChat) {
+        let _w = self.writes.lock();
+        let Some(c) = self.get(&run.slug, &run.id) else { return };
+        let mut c = (*c).clone();
+        if set_acted(&mut c, run.question.as_ref()) {
+            self.save(&run.slug, c);
+        }
     }
 
     /// Whether this board's home chats are the Chat page's now. Reads its small settings file.
@@ -300,8 +340,8 @@ impl QuickChats {
 
     /// Sends the next message in line as a turn of its own, when nothing runs. Leaving the line and becoming the
     /// chat's question is one write, so a stop in between neither loses it nor sends it twice. A question that a usage
-    /// limit stopped goes first (`resume`: ask whether the limit is over), and also alone when `goes_on` says so. The
-    /// caller holds `writes`.
+    /// limit stopped goes first (`resume`: ask whether the limit is over), and also alone when `goes_on` says so. One whose
+    /// try had `acted` stays until the user's Try again, and so does what waits behind it. The caller holds `writes`.
     pub(super) fn page_next_locked(&self, slug: &str, cid: &str, resume: bool) {
         let waits = self.shutting_down.load(Ordering::SeqCst) || self.is_running(slug, cid) || (self.gate.lock().pending)();
         let Some(c) = (!waits).then(|| self.get(slug, cid)).flatten() else { return };
@@ -316,6 +356,9 @@ impl QuickChats {
         let (Ok(b), Some(profile)) = (roster.select(bot), self.profile(slug)) else { return };
         let mut next = (*c).clone();
         let held = is_held(&c);
+        if held && acted(&c) && !again {
+            return;
+        }
         if held {
             let until = c["accountBlock"]["until"].as_str().and_then(ckanban_core::time::parse_date);
             if !resume || until.is_some_and(|t| t > now_ms()) || self.ready(&home::talk(b)).is_err() {
@@ -468,6 +511,21 @@ mod tests {
         assert!(!held(json!({ "code": "account-out", "until": null, "question": "t1" })));
         assert!(!held(json!({ "code": "account-signed-out", "until": until, "question": "t1" })));
         assert!(!goes_on(&asked(json!({}))));
+        let mut c = asked(json!({ "by": "user", "acted": true }));
+        c.insert("accountBlock".into(), json!({ "code": "account-out", "until": until, "question": "t1" }));
+        assert!(!goes_on(&c), "a try had used a tool");
+    }
+
+    #[test]
+    fn the_mark_that_a_try_acted_is_the_questions_own() {
+        let ask = json!({ "homePending": { "user": "Make one", "token": "t1" } });
+        let mut c = obj(ask.clone());
+        assert_eq!(question_of(&c, "Make one\n\nThe board restarted."), Some(json!("t1")));
+        assert_eq!(question_of(&c, "A ticket finished"), None);
+        assert!(!set_acted(&mut c, None) && !set_acted(&mut c, Some(&json!("t0"))) && !acted(&c), "another question by now");
+        assert!(set_acted(&mut c, Some(&json!("t1"))) && acted(&c));
+        assert!(!set_acted(&mut c, Some(&json!("t1"))), "saved once");
+        assert!(!set_acted(&mut Map::new(), Some(&json!("t1"))) && !set_acted(&mut obj(json!({ "homePending": null })), None));
     }
 
     #[tokio::test]
@@ -488,6 +546,9 @@ mod tests {
         assert!(view(-9e5, json!({})).get("goesOn").is_none(), "something else holds it");
         assert_eq!(view(0.0, lined("account-out"))["goesOn"], true);
         assert!(view(0.0, lined("account-signed-out")).get("goesOn").is_none());
+        let mut did = lined("account-out");
+        did["homePending"] = json!({ "user": "Hi", "token": "t1", "sourceMs": 5, "acted": true });
+        assert!(view(0.0, did).get("goesOn").is_none(), "a try had used a tool");
         let off = chats(d.path());
         off.set_page(hooks(false, ""));
         let chat = obj(json!({ "id": home_id(&id), "homePending": { "user": "Hi", "token": "t1" }, "accountBlock": { "code": "account-out", "until": ckanban_core::time::iso(now_ms() + 9e5), "question": "t1" } }));

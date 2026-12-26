@@ -736,6 +736,67 @@ test("at a limit without the board's word the page promises nothing, and has one
 const ASKS = 'Which one first?\n<ckanban-replies>["Roses: red", "Hours: Friday", "Later"]</ckanban-replies>';
 const taps = () => [...document.querySelectorAll(".quick-reply")].map((b) => b.textContent);
 const news = (uuid: string, id: string, what: string) => ({ uuid, at: new Date(Date.now() + 1000).toISOString(), kind: "news", what, ...named(id), text: "News" });
+test("a stopped question says to press Try again, before and after the limit ends, and so does what waits behind it", async () => {
+  entries = [...cutOff(), said("u2", "And this", { queued: true })];
+  live.error = LIMIT.error;
+  live.accountBlock = { ...LIMIT, until: new Date(Date.now() + 1500).toISOString() };
+  await open();
+  await until(() => page().includes(`${LIMIT.error} Then press Try again.`));
+  expect(page()).toContain("Waiting · goes after Try again");
+  await until(() => page().includes("The limit should be over. Press Try again."), 5000);
+  expect(page()).not.toContain("is resting");
+  // Only the words changed: nothing was sent.
+  expect(sent("/messages")).toEqual([]);
+  button("Try again").click();
+  await until(() => sent("/messages").length);
+  expect(sent("/messages")).toEqual([{ retry: "tok" }]);
+});
+
+test("a promise the server didn't keep two minutes after the end isn't repeated", async () => {
+  entries = [...cutOff(), said("u2", "And this", { queued: true })];
+  live.error = LIMIT.error;
+  live.accountBlock = { ...LIMIT, until: new Date(Date.now() - 100_000).toISOString(), goesOn: true };
+  await open();
+  await until(() => page().includes("Your messages go on by themselves then."));
+  live = { ...live, accountBlock: { ...live.accountBlock, until: new Date(Date.now() - 121_000).toISOString() } };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("The limit should be over. Press Try again."));
+  expect(page()).not.toMatch(/by themselves|goes on at/);
+  expect(page()).toContain("Waiting · goes after Try again");
+});
+
+const signIn = (loggedIn: boolean) => ({ status: { checked: true, checkedAt: at, loggedIn, expiresAt: null, daysLeft: null, warning: loggedIn ? null : "signed-out" }, login: null });
+test("once Claude is signed in again the strip says so, and keeps its button", async () => {
+  entries = cutOff();
+  live.error = "Claude is signed out.";
+  live.accountBlock = { ...LIMIT, error: live.error, code: "account-signed-out", until: null };
+  let now = signIn(false);
+  const plain = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => (String(path).endsWith("/api/claude-signin") ? Response.json(now) : plain(path, init))) as unknown as typeof fetch;
+  await open();
+  await until(() => page().includes("Claude is signed out."));
+  expect(page()).not.toContain("signed in again");
+  now = signIn(true);
+  await event({ type: "claude-signin.updated", state: now });
+  await until(() => page().includes("Claude is signed in again. Press Try again."));
+  expect(page()).not.toContain("Claude is signed out.");
+  button("Try again").click();
+  await until(() => sent("/messages").length);
+  expect(sent("/messages")).toEqual([{ retry: "tok" }]);
+});
+
+test("another AI's sign-out isn't over because Claude is signed in", async () => {
+  chats = [mate(PIP, "Pip", { runsOn: { ai: "codex", aiName: "Codex", model: null, effort: null, modelLabel: null } })];
+  entries = cutOff();
+  live.error = "Codex is signed out.";
+  live.accountBlock = { ...LIMIT, error: live.error, code: "account-signed-out", until: null };
+  await open();
+  await until(() => page().includes("Codex is signed out."));
+  await event({ type: "claude-signin.updated", state: signIn(true) });
+  expect(page()).toContain("Codex is signed out.");
+  expect(page()).not.toContain("signed in again");
+});
+
 test("the answers to tap stay under their question when news comes, until he writes", async () => {
   tickets = [ticket("Roses", "asks"), ticket("Hours", "asks"), ticket("Boxes", "check")];
   entries = [said("u1", "What needs me?"), reply("r1", ASKS)];

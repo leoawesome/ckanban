@@ -247,6 +247,9 @@ impl QuickChats {
         msg: &str,
         retry: Option<&str>,
     ) -> io::Result<()> {
+        // A Try again kept for after a wake is used up by whatever is asked now: left behind, it would send a later
+        // question without a press.
+        c.shift_remove("homeRetryNext");
         let pending = c.get("homePending").filter(|v| v.is_object());
         if let Some(token) = retry {
             if pending.and_then(|t| t["token"].as_str()) != Some(token) {

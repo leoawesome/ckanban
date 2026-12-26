@@ -129,6 +129,8 @@ struct RunState {
     wake_again: bool,
     /// A wake got to its end.
     wake_done: bool,
+    /// The reply used a tool: what was asked may be done, whole or in part (`page::mark_acted`).
+    acted: bool,
 }
 
 struct ActiveChat {
@@ -142,6 +144,8 @@ struct ActiveChat {
     writer: Writer,
     /// The board started this reply by itself on the Chat page.
     wake: Option<wake::Wake>,
+    /// The token of the home chat's question this run answers, None for anything else.
+    question: Option<Value>,
     state: Mutex<RunState>,
     done: watch::Sender<bool>,
 }
@@ -1015,8 +1019,9 @@ impl QuickChats {
             home_cursor: c.contains_key("botId").then(|| home::count(&c)),
             slug: slug.to_string(),
             id: id.clone(),
-            prompt,
             writer,
+            question: page::question_of(&c, &prompt).filter(|_| wake.is_none()),
+            prompt,
             wake,
             state: Mutex::new(RunState {
                 sent: Sent::default(),
@@ -1032,6 +1037,7 @@ impl QuickChats {
                 last_activity: 0.0,
                 wake_again: false,
                 wake_done: false,
+                acted: false,
             }),
             done,
         });
@@ -1122,7 +1128,7 @@ impl QuickChats {
                 let (saved,memory,note)=tokio::task::spawn_blocking(move || me.prepare_home(&sl,&cid,&bot,&c0)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
                 c=saved;
                 home_memory=Some(memory);
-                page_note=note;
+                page_note=note.map(|n| if run.question.is_some() && page::acted(&c) { format!("{n}\n\n{}", page::sent_again()) } else { n });
             }
             // A chat whose conversation is on another AI, or with another teammate, than it is with now carries on in a
             // new conversation and keeps the old one listed in `earlierSessions`, so it still shows above a "Fresh chat
@@ -1369,6 +1375,10 @@ impl QuickChats {
                         patch.insert("earlierSessions".into(), list);
                     }
                 }
+                // Before anything below says how the question stands. A finished reply takes the mark away with it.
+                if run2.state.lock().acted {
+                    me.mark_acted(&run2);
+                }
                 let limit = if out2.code != 0 && !handle2.stopped() { pv.limit(&out2.events, &out2.stderr) } else { None };
                 if let Some(hit) = limit {
                     let said = hit.resets_at_ms.or_else(|| crate::runloop::limit::said_reset(&hit.message, now_ms()));
@@ -1384,9 +1394,7 @@ impl QuickChats {
                     let (text, writer) = if started && !unread { (limit_resume(), By::Board.into()) } else { (prompt_in.clone(), run2.writer.clone()) };
                     me.patch(&run2.slug, &run2.id, patch)?;
                     let block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
-                    // A reply that had already used a tool may have done what was asked: sent again by itself it could do
-                    // it twice, so that one waits for Try again.
-                    me.hold_till(&run2, block, &text, &writer, said.is_some_and(|t| t > now_ms()) && !used_tool(&out2.events));
+                    me.hold_till(&run2, block, &text, &writer, said.is_some_and(|t| t > now_ms()));
                     return None;
                 }
                 if out2.code != 0 && !handle2.stopped() {
@@ -1530,6 +1538,12 @@ impl QuickChats {
         }
         if (ty == "system" && ev.get("subtype").and_then(Value::as_str) == Some("init")) || ty == "assistant" {
             st.started = true;
+        }
+        // Saved at once, so that it also holds after a crash.
+        if run.question.is_some() && !st.acted && used_tool(std::slice::from_ref(ev)) {
+            st.acted = true;
+            let (me, r) = (self.arc(), run.clone());
+            self.rt.spawn_blocking(move || me.mark_acted(&r));
         }
         // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
         // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
@@ -1810,6 +1824,9 @@ impl QuickChats {
                         interrupted["face"] = json!(face);
                     }
                     c.insert("interrupted".into(), interrupted);
+                    if st.acted {
+                        page::set_acted(&mut c, run.question.as_ref());
+                    }
                     if !pending.is_empty() {
                         c.insert("pending".into(), Value::Array(pending));
                     }

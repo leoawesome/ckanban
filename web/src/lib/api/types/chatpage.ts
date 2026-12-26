@@ -105,7 +105,7 @@ export interface TicketAnswer { ticketId: string; id: string; form: { key: strin
  *  `open`: a card has to be read first, so the ticket opens at it. */
 export type QuickButton = { do: "start"; oneSession?: true } | { do: "say"; text: string } | { do: "retry" | "check" | "tryNow" | "open" };
 
-export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page with it and up to 6 newer entries. */ before: string }
+export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page with it and up to 20 newer entries. */ before: string }
 /** GET .../search. `next` (null: the whole chat was read) goes into `from` to look further back, also when this part had no hit. */
 export interface PageChatSearch { hits: ChatSearchHit[]; more: boolean; next: string | null }
 /** What the user told a teammate to keep for this page. `undo`: the `target` of an undo that takes the last change back, null when there is none. */

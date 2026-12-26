@@ -28,6 +28,15 @@ test("a rest whose time has passed names no time any more", () => {
   expect(askWords({ ...t("waiting"), ask: null })).toBeNull();
 });
 
+test("a ticket that waits for a key or a sign-in says so, and any other one without a question keeps its state only", () => {
+  const asks = (label: string, ask: string | null = null) => askWords({ ...t("asks"), ask, label, answer: null });
+  expect([asks("Add keys"), asks("Connect a service")]).toEqual(["Add keys", "Connect a service"]);
+  // Its own words come first; other labels only repeat "Needs you".
+  expect([asks("Add keys", "Which shop is it for?"), asks("Needs your answer"), asks("Answer 1 question")]).toEqual(["Which shop is it for?", null, null]);
+  // Answered or gone on: the old label says nothing.
+  expect(askWords({ ...t("working"), ask: null, label: "Add keys" })).toBeNull();
+});
+
 test("a row names its teammate only when it isn't the main one, and a model only when the ticket has its own", () => {
   const on = (model: string | null, modelLabel: string | null, aiName = "Claude") => ({ ai: "claude" as const, aiName, model, modelLabel, effort: "high" });
   const mates = [{ bot: "p", label: "Pip", main: true, runsOn: on("opus", "Opus 5.6") }, { bot: "o", label: "Olive", main: false, runsOn: on(null, null, "Codex") }, { bot: "m", label: "Moss", main: false }];

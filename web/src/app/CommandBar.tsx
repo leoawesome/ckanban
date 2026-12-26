@@ -62,6 +62,7 @@ const rowOf = (p: Profile, t: Ticket, summary: string, mainTicket?: { id: string
 const rowPlace = (r: TicketRow, waits: InboxItem | undefined, rests: InboxItem | undefined): Place => placeOf({
   id: r.id, status: r.status, order: 0, running: r.running, attention: waits?.attention, snoozed: rests?.snoozedUntil ? { attention: rests.attention, until: rests.snoozedUntil } : null, tracking: r.tracking ? { on: true } : null,
   ...(r.waitsForRestart ? { outcome: "done", followUp: { dueAt: "", wait: { kind: "restart" } } } : {}),
+  ...(r.restsAtLimit ? { outcome: "limit", limit: { auto: true } } : {}),
   // The server already said that the family's work counts for this ticket.
   ...(r.familyWorks ? { main: true, familyWorking: 1, stepsRunning: 1 } : {}),
 });
