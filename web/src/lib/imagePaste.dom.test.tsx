@@ -44,9 +44,10 @@ class LineRequest {
 (globalThis as any).XMLHttpRequest = LineRequest;
 (globalThis as any).EventSource = class { close() {} };
 
-const { act, createElement, useState } = await import("react");
+const { act, createElement, useRef, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useImagePaste } = await import("./imagePaste");
+const { useImageField } = await import("./imageLabels");
 const { AttachmentChips } = await import("../components/AttachmentChips");
 const { boardDown } = await import("./boardDown");
 const { usePersistentState } = await import("../hooks/usePersistentState");
@@ -194,3 +195,22 @@ for (const [where, el] of [["New ticket", Form], ["a chat", () => Chat({ id: "t_
     expect(document.querySelector(".draft-photo-note")).toBeNull();
   });
 }
+
+test("a PDF added at the caret shows its name while it goes up and after, and the caret stays behind it", async () => {
+  function Labelled() {
+    const [draft, set] = usePersistentState<string>("t_label", () => "Before after", () => false);
+    const target = useRef<HTMLTextAreaElement>(null);
+    text = draft;
+    images = useImagePaste(set, "inline", { key: "t_label", text: draft, target });
+    const field = useImageField(draft, target, images, true);
+    return createElement("textarea", { ref: target, value: field.text, onChange: (e: { target: HTMLTextAreaElement }) => set(field.read(e.target.value)), onFocus: images.handlers.onFocus });
+  }
+  await show(createElement(Labelled));
+  act(() => { box().focus(); box().setSelectionRange(6, 6); });
+  await pick(new File(["x"], "cake-prices.pdf", { type: "application/pdf" }));
+  expect(box().value).toBe("Before\n[Uploading cake-prices.pdf…]\n after");
+  await tries.shift()!.answer(201, { url: url(7, "pdf"), path: "/x" });
+  expect(box().value).toBe("Before\n[cake-prices.pdf]\n after");
+  expect(box().selectionStart).toBe("Before\n[cake-prices.pdf]\n".length);
+  expect(text).toBe(`Before\n[cake-prices.pdf](${url(7, "pdf")})\n after`);
+});

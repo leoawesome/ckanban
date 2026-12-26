@@ -788,6 +788,9 @@ writes it anew, and only a repeat from before could make a second one.
   conversation is with. Archived sessions keep their own `conversationWith` when known. `accountSwaps` are the lines `{at, text}` about Claude carrying on with another account (the last 50).
   `provider`: the AI its current conversation is on (missing for Claude).
   `accountBlock.question` (home chats): the token of the user's question that goes on by itself when the limit is over.
+  On the Chat page `accountBlock` also has `provider`, the AI that stopped the message (missing: from an older version; when
+  the teammate runs on another AI by now, `until` holds nothing), and `press: true` when the reply found its AI signed out or not
+  installed: then only the user's Try again sends the message and what waits behind it, as for every block with the code `account-signed-out`; `at` is when that was. Older versions ignore all three.
   `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
   shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`; `state` is `connected`, `skipped` or `carried`, a
   box closed by a message the user sent while it was open), never on a chat with `frontDesk`. ckanban no longer has
@@ -1283,7 +1286,7 @@ On the Chat page the file also has homeQueue (`[{id, text, at, ms, by?, typed?}]
 first; one leaves it in the same write that makes it homePending, whose typedMs is then the time it was written; homePending has the message's by and typed too, and acted: true once a try at it had used a tool: after a usage limit or a sign-out only the user's Try again then sends it; it lasts over later tries until the reply is there), homeSize (`{tokens, at, turns}` of the session after its
 last reply, `tokens` null when its AI doesn't say) and homePageTurns (how many of homeTurns were given there: they don't
 switch Look around on). homeWoke: up to when (ms, a `told.at` in handed.json) the board's news were woken for, written before that reply starts
-and put back when the wake was cut off; homeWakeAfter: no wake before then (ms, after a usage limit); homeRetryNext: Retry was pressed while a wake worked, so homePending goes next; whatever is asked takes it away. homeStamp has a fourth part, "chat page", there.
+and put back when the wake was cut off; homeWakeAfter: no wake before then (ms, after a usage limit, or 15 minutes after a wake that found the AI signed out); homeRetryNext: Retry was pressed while a wake worked, so homePending goes next; whatever is asked takes it away, and so does the user's Stop on the page. homeStamp has a fourth part, "chat page", there.
 
 ### Assignment after personal bot activation
 

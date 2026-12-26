@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { photosAt } from "./attachText";
+import { filesAt, photosAt, uploadTokens } from "./attachText";
 
-type Photo = { at: number; label: string; token: string };
+/** A photo or another file (`name`) in the box: the label it shows, and the Markdown it stands for. */
+type Photo = { at: number; label: string; token: string; name?: string };
 type Note = { text: string; photos: Photo[]; caret?: number };
 
 // Track only labels inserted by the picker. Typing or pasting identical text can't attach a photo.
@@ -25,7 +26,8 @@ export function editNote(before: Note, text: string): Note {
   const inserted = text.slice(start, end + delta);
   const labels = new Map(before.photos.filter(p => p.at >= start && p.at < end).map(p => [p.label, p]));
   const kept: Photo[] = [];
-  for (const m of inserted.matchAll(/\[Image \d+\]/g)) {
+  const any = [...labels.keys()].map(l => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  for (const m of any ? inserted.matchAll(new RegExp(any, "g")) : []) {
     const p = labels.get(m[0]);
     if (p) {
       kept.push({ ...p, at: start + m.index });
@@ -50,15 +52,24 @@ function replaceRange(prev: Note, start: number, end: number, inserted: string):
   return { text: prev.text.slice(0, start) + inserted + prev.text.slice(end), photos, caret: start + inserted.length };
 }
 
-// Keep Markdown in saved drafts and messages. Only the textarea sees labels.
+// Keep Markdown in saved drafts and messages. Only the textarea sees labels: "[Image 1]", "[prices.pdf]", and
+// "[prices.pdf 2]" for a second file of that name. No two are the same, as editNote finds them by their words.
 export function imageNote(markdown: string): Note {
   let offset = 0, text = "";
-  const photos = photosAt(markdown).map(({ at, p }, i) => {
-    text += markdown.slice(offset, at);
-    const label = `[Image ${i + 1}]`;
-    const photo = { label, token: p.token, at: text.length };
-    text += label;
-    offset = at + p.token.length;
+  const images = photosAt(markdown).map(({ at, p }, i) => ({ at, token: p.token, label: `[Image ${i + 1}]` }));
+  const taken = new Set(images.map(p => p.label));
+  const files = filesAt(markdown).map(({ at, f }) => {
+    const label = (n: number) => `[${f.name}${n > 1 ? ` ${n}` : ""}]`;
+    let n = 1;
+    while (taken.has(label(n))) n++;
+    taken.add(label(n));
+    return { at, token: f.token, name: f.name, label: f.state === "uploading" ? `[Uploading ${label(n).slice(1, -1)}…]` : label(n) };
+  });
+  const photos = [...images, ...files].sort((a, b) => a.at - b.at).map((p): Photo => {
+    text += markdown.slice(offset, p.at);
+    offset = p.at + p.token.length;
+    const photo = { ...p, at: text.length };
+    text += p.label;
     return photo;
   });
   return { text: text + markdown.slice(offset), photos };
@@ -87,7 +98,8 @@ export function imageIndex(note: Note, index: number, toMarkdown: boolean, range
   return index + delta;
 }
 
-export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaElement>, uploads?: { remove: (token: string) => void }, chat = false) {
+/** `onDrop` (chats): the finished photos and files that typing or deleting just took out of the text. */
+export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaElement>, uploads?: { remove: (token: string) => void }, chat = false, onDrop?: (gone: Photo[]) => void) {
   const note = uploads ? imageNote(markdown) : { text: markdown, photos: [] };
   const caret = useRef<number>();
   useLayoutEffect(() => {
@@ -97,15 +109,17 @@ export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaEleme
   function read(text: string) {
     if (!note.photos.length) return text;
     const changed = editNote(note, text);
-    if (!chat && changed.photos.length < note.photos.length) {
-      const remaining = new Set(changed.photos.map(p => p.token));
-      for (const p of note.photos) {
-        if (p.token.startsWith("![uploading") && !remaining.has(p.token)) uploads?.remove(p.token);
-      }
-    }
+    const left = new Set(changed.photos.map(p => p.label));
+    const gone = note.photos.filter(p => !left.has(p.label));
+    const pending = new Set(uploadTokens(markdown));
+    if (!chat) for (const p of gone) if (pending.has(p.token)) uploads?.remove(p.token);
+    const finished = gone.filter(p => !pending.has(p.token));
+    if (finished.length) onDrop?.(finished);
     // Removing an image can renumber the remaining labels and reset a controlled textarea.
-    caret.current = changed.caret ?? ref.current?.selectionStart;
-    return markdownOf(changed);
+    const next = markdownOf(changed);
+    const at = changed.caret ?? ref.current?.selectionStart;
+    caret.current = at === undefined ? at : imageIndex(imageNote(next), imageIndex(changed, at, true), false);
+    return next;
   }
   return { text: note.text, read };
 }

@@ -97,7 +97,8 @@ export type DraftFile =
   | { state: "done"; name: string; stored: string; token: string }
   | { state: "uploading"; name: string; token: string };
 
-const DONE_RE = new RegExp(`\\[([^\\]\\n]*)\\]\\(/api/attachments/(${NAME})\\)`, "g");
+// No "[" in the name (cleanFileName takes it out): one typed before a file stays the user's.
+const DONE_RE = new RegExp(`\\[([^[\\]\\n]*)\\]\\(/api/attachments/(${NAME})\\)`, "g");
 const UPLOADING_RE = /\[Uploading ([^\]\n]*)…\]\(#upload-\d+\)/g;
 
 /** The non-image files in a draft, in order: uploaded links and ones still uploading. `token` is their markdown. */
@@ -105,7 +106,7 @@ export function draftFiles(text: string): DraftFile[] {
   return filesAt(text).map((x) => x.f);
 }
 
-function filesAt(text: string): { at: number; f: DraftFile }[] {
+export function filesAt(text: string): { at: number; f: DraftFile }[] {
   const out: { at: number; f: DraftFile }[] = [];
   for (const m of text.matchAll(DONE_RE)) {
     if (m.index! > 0 && text[m.index! - 1] === "!") continue; // an image

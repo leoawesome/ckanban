@@ -17,9 +17,9 @@ interface SessionEntry {
   questions?: Question[];
   /** The message's words: a typed reply (not a form's "My answers:" message) closes a form as "replied". */
   text?: string;
-  /** Sent while the run still worked: it never closes that run's form, unless it is the form's answers. */
+  /** Sent while the run still worked: it never closes a form that run asked, unless it is the form's answers. */
   steer?: boolean;
-  /** Another ticket's message that leaves the open form open. */
+  /** Another ticket's message, or one passed on from the Chat page, that leaves the open form open. */
   keepsForm?: boolean;
 }
 
@@ -143,8 +143,11 @@ const answers = (e: SessionEntry) => e.role === "user" && e.kind === "text" && !
  * so the form the page shows open is the one Claude is told about. A message sent while the run still worked
  * (steer) closes it only when it is the form's answers: a note mid-reply isn't an answer. Another ticket's message
  * doesn't when the server marked it (keepsForm); one without the mark is from an old chat or its own main ticket.
+ * older: the form is from before the run that works now (a marked message started it), so words the user types mid-run
+ * close it as they would at rest; another AI's words mid-run still don't.
  */
-const closesForm = (e: SessionEntry) => answers(e) && !e.keepsForm && (!e.steer || (typeof e.text === "string" && ANSWERS_HEAD.test(e.text)));
+const closesForm = (e: SessionEntry, older: boolean) => answers(e) && !e.keepsForm
+  && (!e.steer || (typeof e.text === "string" && (ANSWERS_HEAD.test(e.text) || (older && !e.peer && !e.text.trimStart().startsWith("Message from ")))));
 
 /**
  * The state of every questions form in the chat, by entry index. A form followed by another one before the user
@@ -159,9 +162,11 @@ export function formStates(entries: SessionEntry[], replying: boolean | "typed" 
   const out = new Map<number, FormState>();
   let chain = null as { key: string; last: number; from?: { key: string; at: number } } | null;
   let typedOver: { key: string; at: number } | undefined;
+  let older = false;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (closesForm(e)) {
+    if (closesForm(e, older)) {
+      older = false;
       // A typed message isn't the form's answers: say so instead of "Answered" (an entry without its words, from an
       // older caller, still reads as answered).
       const typed = typeof e.text === "string" && !ANSWERS_HEAD.test(e.text);
@@ -172,7 +177,9 @@ export function formStates(entries: SessionEntry[], replying: boolean | "typed" 
       chain = null;
       continue;
     }
+    if (e.keepsForm && !e.steer) older = true;
     if (!e.questions) continue;
+    older = false;
     if (chain) out.set(chain.last, { state: "replaced", same: signature(entries[chain.last].questions!) === signature(e.questions) });
     const key: string = chain?.key ?? e.uuid;
     const from = chain ? chain.from : typedOver;

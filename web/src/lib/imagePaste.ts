@@ -183,6 +183,9 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     update(v => swapHolder(v, token, "", 0, 0).value);
   };
 
+  /** Undo of files that typing took out: back at the end of what is in the box now, with the caret behind them. */
+  const restore = (el: HTMLTextAreaElement, tokens: string[]) => edit(el, (v) => insertBlock(v, v.length, v.length, tokens), true);
+
   const handlers = {
     onFocus: (e: React.FocusEvent<HTMLTextAreaElement>) => { touched.current.add(e.currentTarget); },
     onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -233,7 +236,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   };
 
   return {
-    handlers, pick, shoot, remove, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
+    key, handlers, pick, shoot, remove, restore, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
     uploading: chat ? !!requests?.size || tokens.length > 0 : uploading,
     interrupted: !!warning,
     /** The files `error` names as left out, for `pick`'s `left` in a form that takes this one's place. */

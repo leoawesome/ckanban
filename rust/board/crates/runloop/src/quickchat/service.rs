@@ -642,7 +642,9 @@ impl QuickChats {
         }
         if let Some(b) = out.get_mut("accountBlock").and_then(Value::as_object_mut) {
             b.shift_remove("question");
-            if self.goes_on_by_itself(slug, c) {
+            b.shift_remove("press");
+            let ai = s(c, "botId").and_then(|id| who?.choice(id)).and_then(|r| s(r, "provider"));
+            if self.goes_on_by_itself(slug, c, ai) {
                 b.insert("goesOn".into(), true.into());
             }
         }
@@ -1097,7 +1099,7 @@ impl QuickChats {
                 let talk = me.talk(&sl, &c0);
                 if recipient.is_some_and(|(face, _)| face != talk.face) {
                     if run.wake.is_none() {
-                        me.hold(&sl, &cid, ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent, &run.writer);
+                        me.hold(&sl, &cid, Map::new(), ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent, &run.writer);
                     }
                     return None;
                 }
@@ -1108,10 +1110,11 @@ impl QuickChats {
                         run.state.lock().wake_again = true;
                         None
                     }
-                    Err(block) => {
+                    Err(mut block) => {
                         // `ready` names an end only when the AI's own numbers do.
                         let ends = block["until"].is_string();
-                        me.hold_till(&run, block, &unsent, &run.writer, ends);
+                        block["provider"] = json!(talk.ai);
+                        me.hold_till(&run, Map::new(), block, &unsent, &run.writer, ends);
                         None
                     }
                 }
@@ -1392,9 +1395,9 @@ impl QuickChats {
                     // Known to be full before it started: Claude never got the message, so it waits whole.
                     let unread = crate::provider::claude::accounts::never_started(&out2.events);
                     let (text, writer) = if started && !unread { (limit_resume(), By::Board.into()) } else { (prompt_in.clone(), run2.writer.clone()) };
-                    me.patch(&run2.slug, &run2.id, patch)?;
-                    let block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
-                    me.hold_till(&run2, block, &text, &writer, said.is_some_and(|t| t > now_ms()));
+                    let mut block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
+                    block["provider"] = json!(talk.ai);
+                    me.hold_till(&run2, patch, block, &text, &writer, said.is_some_and(|t| t > now_ms()));
                     return None;
                 }
                 if out2.code != 0 && !handle2.stopped() {
@@ -1404,7 +1407,7 @@ impl QuickChats {
                     let error = if !stderr.is_empty() {
                         stderr
                     } else if !from_result.is_empty() {
-                        from_result
+                        from_result.clone()
                     } else {
                         format!("claude exited with code {}", out2.code)
                     };
@@ -1416,6 +1419,22 @@ impl QuickChats {
                         if let Some(f) = fresh {
                             run2.state.lock().started = false;
                             return Some((f, Again { healed: true,  }));
+                        }
+                    }
+                    // Signed out or not installed: no message is used up on it (`page::press_block`). Only the reason counts,
+                    // which stands last: the AI's log above it can hold a tool server's own sign-in fault.
+                    let hint = Some(pv.as_ref()).filter(|_| on_page).and_then(|p| p.setup_hint(&from_result).or_else(|| p.setup_hint(&text::error_line(&error))));
+                    if let Some(hint) = hint {
+                        // The page says "signed in again" only after a check newer than this failure.
+                        if talk.ai == crate::provider::CLAUDE && let Some(login) = me.claude_login.get() {
+                            login.check_soon();
+                        }
+                        if run2.wake.is_some() {
+                            run2.state.lock().wake_again = true;
+                            patch.insert("homeWakeAfter".into(), json!(now_ms() + wake::SIGNED_OUT_REST_MS));
+                        } else if me.get(&run2.slug, &run2.id).is_some_and(|c| page::own_question(&c, &run2.writer, &prompt_in).is_some()) {
+                            me.hold_till(&run2, patch, page::press_block(&talk, hint), &prompt_in, &run2.writer, false);
+                            return None;
                         }
                     }
                     if run2.wake.is_some() {
@@ -1468,23 +1487,31 @@ impl QuickChats {
     }
 
     /// The reply can't start, or stopped at a limit: the chat says why and until when
-    /// (`error`), and keeps the whole answer with the message that would go on (`accountBlock`). Blocking.
-    fn hold(&self, slug: &str, id: &str, mut block: Value, unsent: &str, writer: &Writer) {
+    /// (`error`), and keeps the whole answer with the message that would go on (`accountBlock`). `patch`: what else the
+    /// run changed, in the same write: a stop in between would leave the question without its block, and the next
+    /// message would go out past it. Blocking.
+    fn hold(&self, slug: &str, id: &str, mut patch: Map<String, Value>, mut block: Value, unsent: &str, writer: &Writer) {
         let error = block.get("error").cloned().unwrap_or(Value::Null);
         block["unsent"] = json!(unsent);
         if let Some(m) = block.as_object_mut() {
             writer.mark(m);
         }
-        self.patch(slug, id, obj(json!({ "error": error, "accountBlock": block })));
+        patch.insert("error".into(), error);
+        patch.insert("accountBlock".into(), block);
+        self.patch(slug, id, patch);
     }
 
     /// `hold` for what this run answers. `ends`: the limit's end is known and not a guess, so a question of the user goes
     /// on by itself then (`page::goes_on`). Blocking.
-    fn hold_till(&self, run: &ActiveChat, mut block: Value, unsent: &str, writer: &Writer, ends: bool) {
+    fn hold_till(&self, run: &ActiveChat, patch: Map<String, Value>, mut block: Value, unsent: &str, writer: &Writer, ends: bool) {
         if ends && let Some(token) = self.get(&run.slug, &run.id).and_then(|c| page::own_question(&c, &run.writer, &run.prompt)) {
             block["question"] = token;
         }
-        self.hold(&run.slug, &run.id, block, unsent, writer);
+        // Which AI stopped it, for when the teammate runs on another one later (`page::moved`): the Chat page's alone.
+        if !run.id.starts_with("home") || !self.on_page(&run.slug) {
+            block.as_object_mut().map(|b| b.shift_remove("provider"));
+        }
+        self.hold(&run.slug, &run.id, patch, block, unsent, writer);
     }
 
     /// The line a chat shows when its reply went on with another Claude account (`accountSwaps`), off the run's task.

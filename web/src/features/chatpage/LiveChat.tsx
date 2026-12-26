@@ -23,7 +23,6 @@ import { UserMessage } from "../chat/MessageActions";
 import { QuickReplies } from "../chat/QuickReplies";
 import { quickReplies } from "../chat/quickReplyRules";
 import { signInError } from "../board/cardState";
-import { clockTime } from "../usage/limitText";
 import { checkAnswer, SendRecovery, useSendRecovery, type Failure } from "../chat/SendRecovery";
 import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
@@ -38,6 +37,9 @@ import type { TicketToOpen } from "./place";
 /** Why a reply was cut off, from the chat's `error`. The sign-in words are Claude's own; the strip on top has the button. */
 const cutWords = (error: string, claude: boolean) =>
   claude && signInError(error) ? "Claude is signed out. Sign in, then press Retry." : `This reply was cut off: ${error.trim().split("\n")[0].slice(0, 240)}`;
+
+/** The board's sentence with its `commands` set as code. */
+const withCode = (text: string) => text.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t));
 
 const HANDOFF_RETRY_MS = 500;
 /** This close to the top, the messages above come by themselves. */
@@ -251,16 +253,16 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
   // At a usage limit the board goes on by itself: then nothing was cut off for the user, it only waits.
   const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
-  const held = useHeldWords(kept, chat.runsOn?.ai === "claude", queued.length);
+  const held = useHeldWords(kept, chat.runsOn, queued.length);
   const goesOn = held.goesOn;
-  const waitsFor = goesOn ? `goes on at ${clockTime(kept!.info.until!)}` : kept ? "goes after Try again" : undefined;
+  const waitsFor = kept ? held.when : undefined;
   // What waits for this reply stands under it, also after the server has it.
-  const rows = useMemo(() => {
+  const { rows, dropped } = useMemo(() => {
     const shownNow = entries.filter((e) => !(e.kind === "user" && e.queued));
     const end = shownNow.findLast((e) => e.kind === "user" || e.kind === "reply");
     // A reply that only waits and did nothing yet has no row.
     const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved ? end : null;
-    return chatRows(shownNow.filter((e) => e !== empty));
+    return { rows: chatRows(shownNow.filter((e) => e !== empty)), dropped: !!empty };
   }, [entries, goesOn]);
   const lastRow = rows.at(-1);
   // The board's news and reminders after a reply that was cut off don't take its Retry away.
@@ -317,7 +319,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
           </div>
         )}
         <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} onOpenTicket={onOpenTicket} onChange={onChange}
-          cut={goesOn ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
+          cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
@@ -343,7 +345,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
       )}
       {notice && (
         <div className="banner inline qc-block send-recovery" role="alert">
-          <span>{again ? held.text : notice.info.error}</span>
+          <span>{withCode(again ? held.text : notice.info.error)}</span>
           {again && (token || kept!.text) && (
             <button type="button" className="btn small" disabled={sending} title="Goes on where the chat stopped"
               onClick={() => void send(token ? { token } : { given: kept!.text })}>{sending ? "Trying…" : "Try again"}</button>

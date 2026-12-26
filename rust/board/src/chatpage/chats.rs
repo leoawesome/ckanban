@@ -356,7 +356,7 @@ impl ChatPage {
     }
 
     pub fn stop(&self, at: &Place) -> Value {
-        self.d.chats.stop(&at.home, &crate::quickchat::service::page::home_id(&at.bot));
+        self.d.chats.page_stop(&at.home, &at.bot);
         json!({ "ok": true })
     }
 }

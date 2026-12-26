@@ -14,6 +14,10 @@ use crate::team::bots::Store;
 /// What the reply says when the user needn't know anything.
 pub const NO_MESSAGE: &str = "NO_MESSAGE";
 
+/// No wake for this long after one that found its AI signed out or not installed: the news stay, and aren't tried every
+/// few seconds.
+pub(super) const SIGNED_OUT_REST_MS: f64 = 15.0 * 60_000.0;
+
 /// The wake a reply belongs to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wake {
@@ -260,6 +264,26 @@ mod tests {
         assert_eq!(c.page_turn(SLUG, &id).map(|t| t.text), Some("Why?".into()));
         let saved = c.get(SLUG, &page::home_id(&id)).unwrap();
         assert!(!saved.contains_key("homeRetryNext") && c.page_rows(SLUG, &id) == 1);
+    }
+
+    #[tokio::test]
+    async fn stop_takes_a_retry_back_that_waits_for_the_wake_to_end() {
+        for lined in [false, true] {
+            let (_d, c, id) = with(true, json!({ "homePending": { "user": "Why?", "sourceMs": 5, "by": "user", "token": "t", "acted": lined } }));
+            assert!(c.page_wake(SLUG, &id, "x", 100.0, 1));
+            let run = c.runs.lock()[&key(SLUG, &page::home_id(&id))].clone();
+            c.page_send(SLUG, &id, json!({ "retry": "t" })).unwrap();
+            if lined {
+                c.page_send(SLUG, &id, json!({ "text": "Bake a cake", "typed": true })).unwrap();
+            }
+            c.page_stop(SLUG, &id);
+            c.finished(&run);
+            // Only a message in line goes out, as after any Stop.
+            assert_eq!(c.page_turn(SLUG, &id).map(|t| t.text), lined.then(|| "Bake a cake".into()));
+            let saved = c.get(SLUG, &page::home_id(&id)).unwrap();
+            assert!(!saved.contains_key("homeRetryNext"));
+            assert!(lined || saved["homePending"]["token"] == "t", "its Try again stays");
+        }
     }
 
     #[tokio::test]

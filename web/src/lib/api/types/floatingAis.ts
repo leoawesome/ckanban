@@ -32,4 +32,8 @@ export interface AccountBlock {
   until?: string | null;
   /** Chat page: the board sends the message (and what waits behind it) by itself at `until`. Missing: nobody promises that. */
   goesOn?: true;
+  /** Chat page: the AI that stopped the message. The teammate may run on another one by now. */
+  provider?: string;
+  /** Chat page: when a reply found its AI signed out. An older sign-in check says nothing about it. */
+  at?: string;
 }

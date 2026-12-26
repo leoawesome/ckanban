@@ -785,16 +785,83 @@ test("once Claude is signed in again the strip says so, and keeps its button", a
   expect(sent("/messages")).toEqual([{ retry: "tok" }]);
 });
 
+test("a check from before the reply failed doesn't say that Claude is signed in again; a later one does", async () => {
+  entries = cutOff();
+  live.error = "Claude Code isn't signed in. Tap Sign in on the board, then press Try again.";
+  const held = Date.now() - 5000;
+  live.accountBlock = { ...LIMIT, error: live.error, code: "account-signed-out", until: null, provider: "claude", at: new Date(held).toISOString() };
+  const checked = (ms: number) => ({ ...signIn(true), status: { ...signIn(true).status, checkedAt: new Date(ms).toISOString() } });
+  const plain = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => (String(path).endsWith("/api/claude-signin") ? Response.json(checked(held - 180_000)) : plain(path, init))) as unknown as typeof fetch;
+  await open();
+  await until(() => page().includes(live.error));
+  await Bun.sleep(50);
+  expect(page()).toContain(live.error);
+  await event({ type: "claude-signin.updated", state: checked(held + 4000) });
+  await until(() => page().includes("Claude is signed in again. Press Try again."));
+});
+
 test("another AI's sign-out isn't over because Claude is signed in", async () => {
   chats = [mate(PIP, "Pip", { runsOn: { ai: "codex", aiName: "Codex", model: null, effort: null, modelLabel: null } })];
   entries = cutOff();
-  live.error = "Codex is signed out.";
-  live.accountBlock = { ...LIMIT, error: live.error, code: "account-signed-out", until: null };
+  live.error = "Codex isn't signed in. Run `codex login` in a terminal, then press Try again.";
+  live.accountBlock = { ...LIMIT, error: live.error, code: "account-signed-out", until: null, provider: "codex" };
   await open();
-  await until(() => page().includes("Codex is signed out."));
+  const words = "Codex isn't signed in. Run codex login in a terminal, then press Try again.";
+  await until(() => page().includes(words));
+  expect(document.querySelector(".qc-block code")?.textContent).toBe("codex login");
   await event({ type: "claude-signin.updated", state: signIn(true) });
-  expect(page()).toContain("Codex is signed out.");
+  expect(page()).toContain(words);
   expect(page()).not.toContain("signed in again");
+});
+
+test("a teammate moved to another AI: the strip says what happens now, not what the old one said", async () => {
+  chats = [mate(PIP, "Pip", { runsOn: { ai: "claude", aiName: "Claude", model: null, effort: null, modelLabel: null } })];
+  entries = [...cutOff(), said("u2", "And this", { queued: true })];
+  live.error = "Pip is resting: Codex is out of usage until 1:44.";
+  // Its end is over long ago, or far off: on the new AI neither counts.
+  live.accountBlock = { ...LIMIT, error: live.error, provider: "codex", until: new Date(Date.now() - 900_000).toISOString(), goesOn: true };
+  await open();
+  await until(() => page().includes("Now on Claude. Your messages go on in a moment."));
+  expect(page()).toContain("Waiting · goes on in a moment");
+  expect(page()).not.toMatch(/Codex|cut off|by themselves/);
+  const { goesOn: _, ...waits } = live.accountBlock;
+  live = { ...live, accountBlock: waits };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Now on Claude. Press Try again."));
+  expect(page()).toContain("Waiting · goes after Try again");
+  // A sign-out of the old AI: Claude being signed in says nothing about it.
+  live = { ...live, accountBlock: { ...waits, code: "account-signed-out", until: null } };
+  await event({ type: "chat.updated", chat: live });
+  await event({ type: "claude-signin.updated", state: signIn(true) });
+  expect(page()).toContain("Now on Claude. Press Try again.");
+  expect(page()).not.toContain("signed in again");
+  // The same AI again (another model of it): its own words.
+  live = { ...live, accountBlock: { ...waits, provider: "claude", until: new Date(Date.now() + 3_600_000).toISOString() } };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Then press Try again."));
+});
+
+test("an older reply that failed keeps its red line while a later message waits for a limit", async () => {
+  entries = [...cutOff(), said("u2", "And this"), { ...cutOff().at(-1), uuid: "r2", retry: "tok2" }];
+  entries[1] = { ...entries[1], retry: null };
+  live.error = LIMIT.error;
+  live.accountBlock = { ...LIMIT, until: new Date(Date.now() + 3_600_000).toISOString(), goesOn: true };
+  await open();
+  await until(() => page().includes("Your message goes on by itself then."));
+  // One for the older reply; the one that waits has no row.
+  expect(document.querySelectorAll(".error-line")).toHaveLength(1);
+  expect(page()).toContain("This reply was cut off.");
+  expect(button("Retry")).toBeUndefined();
+});
+
+test("a waiting reply that had handed out a ticket keeps its row without a red line", async () => {
+  entries = [...cutOff().slice(0, -1), { ...cutOff().at(-1), tickets: [named("t_1")] }];
+  live.error = LIMIT.error;
+  live.accountBlock = { ...LIMIT, until: new Date(Date.now() + 3_600_000).toISOString(), goesOn: true };
+  await open();
+  await until(() => page().includes("Your message goes on by itself then."));
+  expect(document.querySelectorAll(".error-line")).toHaveLength(0);
 });
 
 test("the answers to tap stay under their question when news comes, until he writes", async () => {

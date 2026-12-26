@@ -250,9 +250,9 @@ impl SessionParser {
         }
         if let Some((id, title, _)) = &from {
             e.insert("peer".into(), json!({"dir": "in", "ticketId": id, "title": title}));
-            if u.form_open {
-                e.insert("keepsForm".into(), Value::Bool(true));
-            }
+        }
+        if u.form_open && (from.is_some() || (u.kind == "text" && u.huddle.is_none() && markers::from_chat_page(&u.text))) {
+            e.insert("keepsForm".into(), Value::Bool(true));
         }
         if let Some((name, _)) = &auto {
             e.insert("peer".into(), json!({"dir": "in", "ticketId": null, "automation": name}));
@@ -687,9 +687,29 @@ fn answers(e: &Value) -> bool {
 
 /// Whether a message closes the questions form above it (the page's `formStates` in `questionForms.ts` decides the
 /// same): one sent while the run still worked (`steer`) only when it is the form's answers ("My answers:"), and another
-/// ticket's message not when the board marked it so (`keepsForm`, `markers::FORM_OPEN_NOTE`).
-pub fn closes_form(e: &Value) -> bool {
-    answers(e) && !truthy(e.get("keepsForm")) && (!truthy(e.get("steer")) || str_at(e, "text").is_some_and(|t| t.trim_start().starts_with("My answers:\n")))
+/// ticket's message, or what a teammate passes on from the Chat page, not when the board marked it so (`keepsForm`,
+/// `markers::FORM_OPEN_NOTE`). `older`: the form is from before the run that works now (such a marked message started it), so
+/// words the user types mid-run answer it as they would at rest; another AI's words mid-run still don't.
+fn closes_form(e: &Value, older: bool) -> bool {
+    let text = str_at(e, "text").unwrap_or("").trim_start();
+    answers(e)
+        && !truthy(e.get("keepsForm"))
+        && (!truthy(e.get("steer")) || text.starts_with("My answers:\n") || older && !truthy(e.get("peer")) && !text.starts_with("Message from "))
+}
+
+/// The index after the last message that closed the form above it (0: none).
+fn after_closed_form(entries: &[Value]) -> usize {
+    let (mut end, mut older) = (0, false);
+    for (i, e) in entries.iter().enumerate() {
+        if closes_form(e, older) {
+            (end, older) = (i + 1, false);
+        } else if truthy(e.get("questions")) {
+            older = false;
+        } else if truthy(e.get("keepsForm")) && !truthy(e.get("steer")) {
+            older = true;
+        }
+    }
+    end
 }
 
 /// The suggested replies under the newest reply, while only the AI's own steps come after it (the page's `quickReplies` in
@@ -705,7 +725,8 @@ pub fn pending_since(entries: &[Value]) -> Obj {
     let last = |f: fn(&Value) -> bool| entries.iter().rposition(f).map_or(0, |i| i + 1);
     let after: Vec<&Value> = entries[last(answers)..].iter().collect();
     let all: Vec<&Value> = entries.iter().collect();
-    let form = entries[last(closes_form)..].iter().rev().find(|e| truthy(e.get("questions")));
+    let since = &entries[after_closed_form(entries)..];
+    let form = since.iter().rev().find(|e| truthy(e.get("questions")));
     let open_form = form.and_then(|f| f.get("questions")).cloned().unwrap_or_else(|| json!([]));
     let mut o = Obj::new();
     let count = open_form.as_array().map(Vec::len).unwrap_or(0);
@@ -718,7 +739,7 @@ pub fn pending_since(entries: &[Value]) -> Obj {
         o.insert("openFormId".into(), f.get("uuid").cloned().unwrap_or(Value::Null));
         o.insert("openFormAt".into(), f.get("at").cloned().unwrap_or(Value::Null));
         // Asked again without an answer in between: all of them, oldest first (the page keeps the picks under the first).
-        let row: Vec<&Value> = entries[last(closes_form)..].iter().filter(|e| truthy(e.get("questions"))).collect();
+        let row: Vec<&Value> = since.iter().filter(|e| truthy(e.get("questions"))).collect();
         if row.len() > 1 {
             o.insert("openFormRow".into(), uuids(&row, "questions"));
         }
@@ -894,6 +915,25 @@ mod tests {
         assert_eq!(p.pending["pendingProposal"], Value::Null);
         // Without the note (written before this rule, or by its own main ticket): closed, so an old chat reads as it did.
         assert_eq!(open(&[from("m1", "")]), json!(0));
+        // What a teammate passes on from the Chat page: open with the note; without it (an old chat, or the user typing
+        // the same words) closed.
+        for who in ["@pip", "a teammate"] {
+            let passed = |more: &str| user("m1", &format!("Message from {who} on the Chat page: News.\n\n{rules}{more}"));
+            assert_eq!(open(&[passed(&format!("\n\n{note}"))]), json!(1), "{who}");
+            assert_eq!(open(&[passed("")]), json!(0), "{who}");
+            assert_eq!(open(&[passed(&format!("\n\n{note}")), user("u1", "Never mind, take A")]), json!(0));
+        }
+        // The message left the form open and started a run: what the user types during that run answers the older form,
+        // what another AI says then doesn't. A form the run itself asked stays open, as ever.
+        let mid = |text: &str| json!({ "type": "attachment", "uuid": "s1", "timestamp": "2026-12-24T10:01:00Z", "attachment": { "type": "queued_command", "commandMode": "prompt", "prompt": [{ "type": "text", "text": text }] } });
+        let mut again = form.clone();
+        again["uuid"] = json!("a2");
+        for m in [from("m1", &format!("\n\n{note}")), user("m1", &format!("Message from @pip on the Chat page: News.\n\n{rules}\n\n{note}"))] {
+            assert_eq!(open(&[m.clone(), mid("Take A")]), json!(0));
+            assert_eq!(open(&[m.clone(), mid("Message from ticket t_20261224_abcd (\"Other\"): More.")]), json!(1));
+            assert_eq!(open(&[m.clone(), mid(&format!("Message from @pip on the Chat page: More.\n\n{note}"))]), json!(1));
+            assert_eq!(open(&[m, again.clone(), mid("Take A")]), json!(1));
+        }
         // An automation's item never closed it; the user's own words do, whatever they quote, and so do the answers.
         assert_eq!(open(&[user("i1", &format!("Message from automation (\"Mail\"): New.\n\n{rules}"))]), json!(1));
         assert_eq!(open(&[from("m1", &format!("\n\n{note}")), user("u1", "Never mind, take A")]), json!(0));

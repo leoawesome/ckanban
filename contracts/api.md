@@ -2399,7 +2399,7 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
   last (for others see below). A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A ticket is
   handed out when a reply in the chat makes, starts, moves on or writes to it (a task counts for its main ticket).
   What a reply writes to a ticket (ticket `POST .../chat`) reaches it as `Message from @pip on the Chat page: <text>`, with the history line
-  `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. It moves a Backlog ticket to Planning, as the user's own
+  `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. A questions form that waits there stays open (`keepsForm`) for the user's own answer, and the ticket's AI is told so; words the user types in the ticket while it works on such a message close it too. It moves a Backlog ticket to Planning, as the user's own
   does, but not a main ticket whose work had started. Neither moves a task: its feature starts it from Backlog. A floating chat's message is named by its chat and moves nothing.
 - A ticket no chat handed out has only `asks` and `stuck` lines, in the main teammate's chat: for what the Inbox lists as waiting on the user
   (a question, a card or key, a message to send, a huddle's ask, a colleague's message, a failed or blocked run, a limit, a stalled run, a
@@ -2418,7 +2418,10 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
 
 `chat` is the chat as `GET /api/profiles/:slug/chats/:id` gives it (null before the first message). Its `accountBlock` has `goesOn: true`
 when the board sends the stopped message by itself at `until`, once, also after a restart: a message the user wrote or tapped that stopped at a usage limit whose
-end the AI said, or any with messages waiting behind it, unless a try at it had already used a tool: then it and what waits behind it stay until Try again. Without `goesOn` nothing is promised: a limit without a known end (`until` is then a guess), a sign-out, or
+end the AI said, or any with messages waiting behind it, unless a try at it had already used a tool: then it and what waits behind it stay until Try again.
+`provider` is the AI that stopped it: when the teammate runs on another one by now (`runsOn.ai` in the list), it goes at the next look instead of at `until`. A reply
+that finds its AI signed out or not installed holds its message too (`code: "account-signed-out"`, `until` null, `error` says what to do): it and what waits behind it
+go out only after Try again. Without `goesOn` nothing is promised: a limit without a known end (`until` is then a guess), a sign-out, or
 more than 2 minutes after `until`. `error` says why the last reply was cut off, in the AI's words; null after the user's own Stop. `tickets` has every ticket the entries
 name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists the same shape:
 

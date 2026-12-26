@@ -179,13 +179,22 @@ export function undoLatest(): boolean {
  */
 function fitStack(stack: HTMLElement) {
   const items = [...stack.querySelectorAll<HTMLElement>(":scope > .toast")];
+  stack.style.top = stack.style.bottom = "";
   const more = stack.querySelector<HTMLElement>(":scope > .toast-more");
   for (const el of items) el.classList.remove("toast-hidden");
   stack.classList.remove("compact");
   if (more) more.hidden = false;
   const moreHeight = more?.offsetHeight ?? 0;
   if (more) more.hidden = true;
-  if (items.length < 2) return holdHidden([]);
+  if (!items.length) return holdHidden([]);
+  // Phones put the stack under the top bar, except over a dialog or sheet, where it sits at the bottom (styles.css).
+  // (Computed top and bottom are both resolved to pixels for a fixed box, so they can't tell which edge is set.)
+  const fromTop = window.matchMedia(PHONE_QUERY).matches && !document.querySelector(".overlay");
+  if (!fromTop) liftOff(stack, false);
+  if (items.length < 2) {
+    if (fromTop) liftOff(stack, true);
+    return holdHidden([]);
+  }
   const box = stack.getBoundingClientRect();
   const style = getComputedStyle(stack);
   const gap = parseFloat(style.rowGap) || 0;
@@ -194,9 +203,6 @@ function fitStack(stack: HTMLElement) {
     return el && el.getClientRects().length ? el.getBoundingClientRect() : null;
   };
   let room: number;
-  // Phones put the stack under the top bar, except over a dialog or sheet, where it sits at the bottom (styles.css).
-  // (Computed top and bottom are both resolved to pixels for a fixed box, so they can't tell which edge is set.)
-  const fromTop = window.matchMedia(PHONE_QUERY).matches && !document.querySelector(".overlay");
   if (!fromTop) {
     // Anchored at the bottom (computers): it grows upward, up to the top bar.
     const bar = edge(".app > .topbar");
@@ -217,6 +223,28 @@ function fitStack(stack: HTMLElement) {
     more.textContent = hide ? `+${hide} more · ${hide === 1 ? "shows" : "show"} when one closes` : "";
   }
   holdHidden(items.slice(0, hide).map((el) => Number(el.dataset.id)));
+  if (fromTop) liftOff(stack, true);
+}
+
+const messageBoxes = () => document.querySelectorAll<HTMLElement>(".chat-composer");
+
+/** Not behind a dialog or an open ticket: the topmost thing at its middle, but for the messages themselves, is the box. */
+function inSight(el: HTMLElement, box: DOMRect, stack: HTMLElement) {
+  const top = document.elementsFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2).find((x) => !stack.contains(x));
+  return !!top && el.contains(top);
+}
+
+/** A stack that would lie on a message box goes just above it, so it never covers what is being typed or Send. */
+function liftOff(stack: HTMLElement, fromTop: boolean) {
+  const gap = parseFloat(getComputedStyle(stack).rowGap) || 0;
+  for (const el of messageBoxes()) {
+    if (!el.getClientRects().length) continue;
+    const box = el.getBoundingClientRect();
+    const at = stack.getBoundingClientRect();
+    if (at.right <= box.left || at.left >= box.right || at.bottom <= box.top || at.top >= box.bottom || !inSight(el, box, stack)) continue;
+    if (fromTop) stack.style.top = `${Math.max(gap, box.top - gap - at.height)}px`;
+    else stack.style.bottom = `${window.innerHeight - box.top + gap}px`;
+  }
 }
 
 export function Toaster() {
@@ -230,6 +258,14 @@ export function Toaster() {
     window.addEventListener("resize", refit);
     return () => window.removeEventListener("resize", refit);
   }, []);
+  // A message box grows and shrinks while someone types: a message above it follows.
+  const some = list.length > 0;
+  useLayoutEffect(() => {
+    if (!some || typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(() => { if (stack.current) fitStack(stack.current); });
+    for (const el of messageBoxes()) watch.observe(el);
+    return () => watch.disconnect();
+  }, [some]);
   const keyed = newestWithAction(list);
   const errors = list.filter((t) => t.tone === "error" && !t.leaving);
   return (

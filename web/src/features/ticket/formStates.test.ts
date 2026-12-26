@@ -69,3 +69,14 @@ test("a message from another ticket leaves the form open when the server says so
   expect(formStates([form("f"), peer(true), user("Take 4ft")]).get(0)).toEqual({ state: "replied", by: 2 });
   expect(formStates([form("f"), peer()]).get(0)).toEqual({ state: "replied", by: 1 });
 });
+
+// The message that left the form open started a run: words the user typed during it answer the older form.
+test("words the user types while the ticket works on another's message close the form from before", () => {
+  const passed = { ...user("Message from @pip on the Chat page: News."), uuid: "p", keepsForm: true };
+  const steer = (text: string, more = {}) => ({ ...user(text), uuid: "s", steer: true, ...more });
+  expect(formStates([form("f"), passed, steer("Take 4ft")]).get(0)).toEqual({ state: "replied", by: 2 });
+  expect(formStates([form("f"), passed, steer("More.", { peer: { dir: "in", ticketId: "t_1" } })]).get(0)).toEqual({ state: "open", key: "f" });
+  expect(formStates([form("f"), passed, steer("Message from @pip on the Chat page: More.", { keepsForm: true })]).get(0)).toEqual({ state: "open", key: "f" });
+  // A form that run asked itself stays open.
+  expect(formStates([form("f"), passed, form("g"), steer("Take 4ft")]).get(2)).toEqual({ state: "open", key: "f" });
+});

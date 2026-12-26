@@ -95,3 +95,21 @@ test("a new message in place of the second press: a later one the user stops sta
     expect(p.seen("Send the list")).toBe(1);
   } finally { await p.d.stop(); }
 }, 150_000);
+
+test("Stop after Try again takes that press back: the question isn't asked, and keeps its Try again", async () => {
+  const p = await stage();
+  try {
+    // The news wake it again after the restart, and it has nothing to say.
+    p.plans({ match: WOKEN, text: "NO_MESSAGE" });
+    expect(p.file().homeRetryNext).toBe(true);
+    await asUser(p.d.url, "POST", `${chat}/stop`, {});
+    p.busy.release();
+    await p.d.exited();
+    await p.d.respawn();
+    await Bun.sleep(8000);
+    expect(p.seen("Order one box")).toBe(1);
+    expect(p.file().homePending.user).toBe("Order one box");
+    await p.again();
+    await until(() => p.seen("Order one box") === 2, 15_000, "the next press");
+  } finally { await p.d.stop(); }
+}, 150_000);

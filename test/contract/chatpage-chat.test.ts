@@ -3,10 +3,11 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, until } from "./daemon";
+import { type Daemon, FAKE_CODEX, until } from "./daemon";
 import { readJsonl } from "./files";
-import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
 import { type Mcp, startMcp } from "./mcp";
+import { events } from "./runs";
 import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 const RULE = "This chat is the user's one place for work on all boards";
@@ -18,7 +19,7 @@ const at = (min: number) => new Date(Date.UTC(2026, 11, 1, 8, min)).toISOString(
 interface Page { d: Daemon; hold(): void; go(): void; send(text: string): Promise<any>; says(): Promise<string[]>; prompts(): any[]; file(): any; idle(replies: number): Promise<any>; stop(): Promise<void> }
 
 /** Two boards and a stand-in AI whose replies wait while `hold` is on. */
-async function start(on = true, seed?: (home: string) => void, env: Record<string, string> = {}): Promise<Page> {
+async function start(on = true, seed?: (home: string) => void, env: Record<string, string> = {}, stubs: Record<string, string> = {}): Promise<Page> {
   const dir = mkdtempSync(join(tmpdir(), "ck-contract-page-"));
   const gate = join(dir, "gate");
   const calls = join(dir, "calls.json");
@@ -26,6 +27,7 @@ async function start(on = true, seed?: (home: string) => void, env: Record<strin
   writeFileSync(calls, JSON.stringify([{ method: "GET", path: "/api/profiles", waitFile: gate }]));
   const d = await startRoomDaemon({
     fakeMode: "call",
+    stubs,
     env: { CKANBAN_TICK_MS: "200", FAKE_ENV_KEYS: "CKANBAN_TEAM_TOKEN,CKANBAN_QUICK_CHAT", FAKE_CALLS_FILE: calls, FAKE_CALL_OUT: join(dir, "out.jsonl"), ...env },
     before(dirs) {
       for (const [i, slug] of ["one", "two"].entries()) {
@@ -80,6 +82,17 @@ const restart = async (p: Page) => {
   await p.d.exited();
   await p.d.respawn();
 };
+
+/** The teammate runs on this AI from now on. */
+const moveTo = (p: Page, provider: "claude" | "codex") => fixtureBot(p.d, "pip", { provider });
+const codexState = (p: Page, state: object) => writeFileSync(p.d.env.FAKE_CODEX_STATE!, JSON.stringify(state));
+/** What the stand-in Codex was sent, each message's first line. */
+const codexTexts = (p: Page): string[] => (existsSync(p.d.env.FAKE_CODEX_LOG!) ? readJsonl(p.d.env.FAKE_CODEX_LOG!) : [])
+  .filter((x: any) => x.method === "turn/start").map((x: any) => x.params.input.map((i: any) => i.text).join(""));
+const askedCodex = (p: Page) => codexTexts(p).map((t) => t.split("\n")[0]);
+const isHeld = (p: Page, what = "the question is held") => until(async () => p.file().accountBlock && !(await asUser(p.d.url, "GET", chat)).data.chat.running && p.file(), 15_000, what);
+/** Several looks of the board at what waits (one every CKANBAN_TICK_MS). */
+const looks = () => Bun.sleep(3000);
 
 describe("the Chat page's chat", () => {
   test("messages wait their turn, in order, across a stop and a restart, each once", async () => {
@@ -268,31 +281,253 @@ describe("the Chat page's chat", () => {
     }
   }, MANY_USER_REQUESTS_MS);
 
-  test("a sign-out in the middle of a reply that had done something, with a message behind it: never sent again by itself", async () => {
+  test("Codex signed out from the start: the first message is held, the second waits, and only Try again sends them", async () => {
+    const p = await start();
+    try {
+      moveTo(p, "codex");
+      codexState(p, { signedOut: true });
+      await p.send("Bake one cake");
+      await p.send("And the time?");
+      await looks();
+      const held = await isHeld(p);
+      expect(await p.says()).toEqual(["user: Bake one cake", "reply cut", "user waits: And the time?"]);
+      expect(held.accountBlock).toMatchObject({ code: "account-signed-out", until: null, press: true, provider: "codex", unsent: "Bake one cake", by: "user" });
+      expect(held.accountBlock.error).toBe("Codex isn't signed in. Run `codex login` in a terminal, then press Try again.");
+      expect(held.error).toBe(held.accountBlock.error);
+      expect(await blockOf(p)).not.toHaveProperty("goesOn");
+      // Tried again too early: held again, and still nothing by itself, also after a restart and with Codex signed in.
+      await tryAgain(p);
+      await until(() => p.file().homePending.token !== held.homePending.token, 15_000, "the next try");
+      await isHeld(p, "held again");
+      await restart(p);
+      codexState(p, {});
+      await p.send("One more");
+      await looks();
+      expect(askedCodex(p)).toEqual([]);
+      expect(await p.says()).toEqual(["user: Bake one cake", "reply cut", "user waits: And the time?", "user waits: One more"]);
+      await tryAgain(p);
+      await p.idle(3);
+      expect(askedCodex(p)).toEqual(["Bake one cake", "And the time?", "One more"]);
+      expect(codexTexts(p).some((t) => t.includes(CHECK))).toBe(false);
+      expect(p.file().accountBlock).toBeUndefined();
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  for (const ai of ["claude", "codex"] as const) test(`${ai} signed out in the middle of a reply that had used a tool, with a message behind it: only Try again sends them, in order`, async () => {
     const p = await start(true, undefined, { FAKE_LIMIT_TOOL: "mcp__ckanban__create_ticket" });
     try {
+      moveTo(p, ai);
       const out = join(p.d.env.CLAUDE_CONFIG_DIR!, ".fake-signed-out");
-      writeFileSync(out, "");
+      if (ai === "claude") writeFileSync(out, "");
+      else codexState(p, { signsOut: true });
+      const texts = () => (ai === "claude" ? p.prompts().map((x) => x.prompt) : codexTexts(p));
       await p.send("Make one ticket");
       await p.send("And the time?");
-      await until(async () => asked(p).length === 2 && p.file().error && !(await asUser(p.d.url, "GET", chat)).data.chat.running, 15_000, "both cut off");
-      // Claude's own words for it are no limit: each message is tried once, and the newest one waits for Try again.
-      expect(await p.says()).toEqual(["user: Make one ticket", "reply cut", "user: And the time?", "reply cut"]);
-      unlinkSync(out);
-      // One the board itself holds at a sign-out, with a message behind it, stays too once Claude is signed in.
-      p.d.kill();
-      await p.d.exited();
-      const c = p.file();
-      expect(c.homePending).toMatchObject({ user: "And the time?", acted: true });
-      const block = { code: "account-signed-out", error: "Claude is signed out.", until: null, unsent: "And the time?", by: "user" };
-      writeFileSync(join(p.d.home, `profiles/one/chats/home${defaultId}.json`), JSON.stringify({ ...c, accountBlock: block, homeQueue: [{ id: "q", text: "Later", at: at(1), ms: 1, by: "user" }] }));
-      await p.d.respawn();
-      await Bun.sleep(3000);
-      expect(asked(p)).toEqual(["Make one ticket", "And the time?"]);
+      await looks();
+      const held = await isHeld(p);
+      expect(await p.says()).toEqual(["user: Make one ticket", "reply cut", "user waits: And the time?"]);
+      expect(held.homePending).toMatchObject({ user: "Make one ticket", acted: true, by: "user" });
+      expect(held.accountBlock).toMatchObject({ code: "account-signed-out", press: true, provider: ai, unsent: "Make one ticket", by: "user" });
+      expect(held.accountBlock.error).toContain("press Try again.");
+      // The page says "signed in again" only after a check that is newer than this, so one is made now.
+      if (ai === "claude") await until(async () => (await asUser(p.d.url, "GET", "/api/claude-signin")).data.status.checkedAt > held.accountBlock.at, 10_000, "a new sign-in check");
+      // Too early: held again, and it is still known that the first try had done something.
+      await tryAgain(p);
+      await until(() => texts().length === 2, 15_000, "the second try");
+      expect((await isHeld(p, "held again")).homePending.acted).toBe(true);
+      if (ai === "claude") unlinkSync(out);
+      else codexState(p, {});
+      await restart(p);
+      await looks();
+      expect(texts().map((t) => t.split("\n")[0])).toEqual(["Make one ticket", "Make one ticket"]);
       await tryAgain(p);
       await p.idle(2);
-      expect(asked(p)).toEqual(["Make one ticket", "And the time?", "And the time?", "Later"]);
-      expect(toldToCheck(p)).toEqual([false, false, true, false]);
+      expect(texts().map((t) => t.split("\n")[0])).toEqual(["Make one ticket", "Make one ticket", "Make one ticket", "And the time?"]);
+      expect(texts().map((t) => t.includes(CHECK))).toEqual([false, true, true, false]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("signed out while a restart cuts the reply off: it goes on, is held with its writer and words, and waits for Try again", async () => {
+    const p = await start();
+    try {
+      p.hold();
+      // A suggested answer he tapped, not typed.
+      expect((await asUser(p.d.url, "POST", `${chat}/messages`, { text: "Blue, please" })).status).toBe(202);
+      await until(() => p.prompts().length === 1, 15_000, "the turn");
+      await p.send("And the time?");
+      const out = join(p.d.env.CLAUDE_CONFIG_DIR!, ".fake-signed-out");
+      writeFileSync(out, "");
+      p.go();
+      await restart(p);
+      const held = await isHeld(p);
+      expect(held.accountBlock).toMatchObject({ press: true, provider: "claude", unsent: "Blue, please", by: "button" });
+      expect(held.homePending).toMatchObject({ user: "Blue, please", by: "button" });
+      unlinkSync(out);
+      await looks();
+      expect(asked(p)).toEqual(["Blue, please", "Blue, please"]);
+      await tryAgain(p);
+      await p.idle(2);
+      expect(asked(p)).toEqual(["Blue, please", "Blue, please", "Blue, please", "And the time?"]);
+      const log = readJsonl(join(p.d.home, `profiles/one/chats/home${defaultId}.activity.jsonl`));
+      expect(new Set(log.filter((l: any) => l.by).map((l: any) => l.by))).toEqual(new Set(["button", "user"]));
+      expect(log.filter((l: any) => l.by).at(-1).by).toBe("user");
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("any other failure uses its message up as before, and the next one goes out", async () => {
+    const p = await start();
+    try {
+      moveTo(p, "codex");
+      await p.send("FAIL-MODEL first");
+      await p.send("Second");
+      await until(() => askedCodex(p).length === 2, 15_000, "both sent");
+      expect(askedCodex(p)).toEqual(["FAIL-MODEL first", "Second"]);
+      expect(p.file().accountBlock).toBeUndefined();
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("a sign-in fault in Codex's own log isn't why the reply failed: the next message goes out", async () => {
+    const p = await start(true, undefined, {}, { codex: `#!/bin/sh\necho "ERROR rmcp: AuthRequired: HTTP 401 Unauthorized" >&2\nexec "${process.execPath}" "${FAKE_CODEX}" "$@"\n` });
+    try {
+      moveTo(p, "codex");
+      await p.send("FAIL-MODEL first");
+      await p.send("Second");
+      await until(() => askedCodex(p).length === 2, 15_000, "both sent");
+      expect(askedCodex(p)).toEqual(["FAIL-MODEL first", "Second"]);
+      expect(p.file().accountBlock).toBeUndefined();
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("Claude found signed out before a waiting message starts: it and the next wait for Try again, as the page says", async () => {
+    const p = await start();
+    try {
+      const auth = join(p.d.env.CLAUDE_CONFIG_DIR!, ".fake-auth");
+      // Settings' "Check again".
+      const recheck = async (want: boolean) => {
+        await asUser(p.d.url, "POST", "/api/providers/refresh");
+        expect((await asUser(p.d.url, "GET", "/api/claude-signin")).data.status.loggedIn).toBe(want);
+      };
+      p.hold();
+      await p.send("One");
+      await until(() => p.prompts().length === 1, 15_000, "the first turn");
+      await p.send("Two");
+      await p.send("Three");
+      writeFileSync(auth, "out");
+      await recheck(false);
+      p.go();
+      expect((await isHeld(p)).accountBlock).toMatchObject({ code: "account-signed-out", unsent: "Two" });
+      writeFileSync(auth, "ok");
+      await recheck(true);
+      await looks();
+      expect(asked(p)).toEqual(["One"]);
+      expect((await blockOf(p)).goesOn).toBeUndefined();
+      await tryAgain(p);
+      await p.idle(3);
+      expect(asked(p)).toEqual(["One", "Two", "Three"]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("a teammate moved to another AI isn't stopped by the old one's limit: the question and what waits go on, each once", async () => {
+    const p = await start();
+    try {
+      moveTo(p, "codex");
+      await p.send("LIMIT cakes");
+      await isHeld(p);
+      await p.send("And the time?");
+      await looks();
+      expect(askedCodex(p)).toEqual(["LIMIT cakes"]);
+      moveTo(p, "claude");
+      await p.idle(2);
+      await looks();
+      expect(asked(p)).toEqual(["LIMIT cakes", "And the time?"]);
+      expect(askedCodex(p)).toEqual(["LIMIT cakes"]);
+      expect(await p.says()).toEqual(["user: LIMIT cakes", "reply", "user: And the time?", "reply"]);
+      // A message alone goes on too, since its limit's end was known; nobody has to write or press anything.
+      moveTo(p, "codex");
+      await p.send("LIMIT alone");
+      await isHeld(p);
+      await looks();
+      moveTo(p, "claude");
+      await p.idle(3);
+      await looks();
+      expect(asked(p)).toEqual(["LIMIT cakes", "And the time?", "LIMIT alone"]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("another AI chosen in the teammate's profile: open pages hear of it, so the strip stops naming the old one", async () => {
+    const p = await start();
+    const heard = await events(p.d);
+    try {
+      const home = `/api/profiles/one/bot-homes/${defaultId}`;
+      const { revision, profile } = (await asUser(p.d.url, "POST", home, {})).data;
+      const next = { ...profile, agent: { provider: "codex", model: null, effort: null } };
+      const confirm = (await asUser(p.d.url, "POST", `${home}/preview`, { revision, profile: next })).data;
+      const saved = await asUser(p.d.url, "POST", `${home}/save`, { revision, profile: next, confirm });
+      expect(saved.status, saved.text).toBe(200);
+      await until(() => heard.all.some((e) => e.type === "core-agent.updated"), 5000, "the news");
+      expect((await asUser(p.d.url, "GET", "/api/chat-page")).data.chats.find((c: any) => c.bot === defaultId).runsOn.ai).toBe("codex");
+    } finally {
+      heard.close();
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  for (const [what, text, state] of [["a limit after a tool", "LIMIT CALL-TOOL cakes", {}], ["a sign-out", "Bake one cake", { signedOut: true }]] as const) test(`moved to another AI after ${what}: only Try again sends it`, async () => {
+    const p = await start();
+    try {
+      moveTo(p, "codex");
+      codexState(p, state);
+      await p.send(text);
+      await isHeld(p);
+      await p.send("And the time?");
+      moveTo(p, "claude");
+      await looks();
+      await p.send("One more");
+      await restart(p);
+      await looks();
+      expect(asked(p)).toEqual([]);
+      expect(await blockOf(p)).toMatchObject({ provider: "codex" });
+      expect(await blockOf(p)).not.toHaveProperty("goesOn");
+      await tryAgain(p);
+      await p.idle(3);
+      expect(asked(p)).toEqual([text, "And the time?", "One more"]);
+      expect(toldToCheck(p)).toEqual([text.includes("CALL-TOOL"), false, false]);
+    } finally {
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
+  test("moved to an AI that is at its own limit: the page names that one's end, and both go once it is over", async () => {
+    const p = await start();
+    try {
+      moveTo(p, "codex");
+      await p.send("LIMIT cakes");
+      await isHeld(p);
+      await p.send("And the time?");
+      const over = Math.floor(Date.now() / 1000) + 8;
+      limitTill(p, over);
+      moveTo(p, "claude");
+      await until(() => p.file().accountBlock?.provider === "claude", 15_000, "Claude's own limit");
+      expect(await blockOf(p)).toMatchObject({ code: "account-out", until: new Date(over * 1000).toISOString(), goesOn: true });
+      await p.idle(2);
+      await looks();
+      expect(asked(p).filter((t) => t === "And the time?")).toHaveLength(1);
+      expect(asked(p).at(-1)).toBe("And the time?");
+      expect(Date.now()).toBeGreaterThan(over * 1000);
     } finally {
       await p.stop();
     }

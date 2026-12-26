@@ -116,7 +116,7 @@ for (const ticket of [true, false]) for (const photo of [true, false]) {
     const file = photo ? new File(["a"], "note.png", { type: "image/png" }) : new File(["a"], "note.txt", { type: "text/plain" });
     act(() => images.pick(box(), [file]));
     expect(box().value).toStartWith("Note [ok](#upload-1)\n[Image 1]\n");
-    expect(box().value.endsWith(photo ? "[Image 2]" : ")")).toBe(true);
+    expect(box().value.endsWith(photo ? "[Image 2]" : "[Uploading note.txt…]")).toBe(true);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), box().value.slice(0, -1));
       box().dispatchEvent(new Event("input", { bubbles: true }));
@@ -137,3 +137,87 @@ for (const ticket of [true, false]) for (const photo of [true, false]) {
     expect(sent).toEqual([initial]);
   });
 }
+
+const { Toaster } = await import("../../components/toast");
+const PHOTO = (n: number) => `![image](/api/attachments/${String(n).repeat(32)}.png)`;
+const CAKE = "[cake-prices.pdf](/api/attachments/dddddddddddddddddddddddddddddddd.pdf)";
+
+/** A chat's box with the page's messages beside it; `sent` is what Send gives. */
+function undoBox(sent: string[]) {
+  return function Box({ id, start }: { id: string; start: string }) {
+    const [draft, setDraft] = usePersistentState<string>(id, () => start, (v) => !v.trim());
+    const target = useRef<HTMLTextAreaElement>(null);
+    const images = useImagePaste(setDraft, "inline", { key: id, text: draft, target });
+    return createElement("div", null, createElement(ChatComposer, {
+      images, target, phone: false, field: {}, draft, setDraft, running: false, stopping: false, onStop: () => {},
+      onSend: () => { sent.push(draft); setDraft(""); }, hint: null, context: null,
+    }), createElement(Toaster));
+  };
+}
+const area = () => document.querySelector("textarea")!;
+const typeOver = (value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area(), value);
+  area().setSelectionRange(value.length, value.length);
+  area().dispatchEvent(new Event("input", { bubbles: true }));
+});
+const lines = () => [...document.querySelectorAll(".toast:not(.leaving) .toast-text")].map((e) => e.textContent);
+const undo = () => act(async () => document.querySelector<HTMLButtonElement>(".toast:not(.leaving) .toast-action")!.click());
+const sendIt = () => act(async () => document.querySelector<HTMLButtonElement>(".go-btn")!.click());
+
+test("typing over a photo says so, and Undo puts it back so it is sent", async () => {
+  const sent: string[] = [];
+  const Box = undoBox(sent);
+  await act(async () => root.render(createElement(Box, { key: "u1", id: "u1", start: PHOTO(1) })));
+  await typeOver("H");
+  expect(area().value).toBe("H");
+  expect(lines()).toEqual(["Photo 1 removed"]);
+  await typeOver("Hello");
+  await undo();
+  expect(area().value).toBe("Hello\n[Image 1]");
+  expect(area().selectionStart).toBe(area().value.length);
+  expect(document.activeElement).toBe(area());
+  expect(lines()).toEqual([]);
+  await sendIt();
+  expect(sent).toEqual([`Hello\n${PHOTO(1)}`]);
+  expect(lines()).toEqual([]);
+});
+
+test("files dropped at once or one after another share one line, and Undo brings all of them back", async () => {
+  const Box = undoBox([]);
+  await act(async () => root.render(createElement(Box, { key: "u2", id: "u2", start: `${PHOTO(1)}\n${PHOTO(2)}\n${CAKE}` })));
+  expect(area().value).toBe("[Image 1]\n[Image 2]\n[cake-prices.pdf]");
+  await typeOver("[Image 2]\n[cake-prices.pdf]");
+  expect(lines()).toEqual(["Photo 1 removed"]);
+  expect(area().value).toBe("[Image 1]\n[cake-prices.pdf]");
+  await typeOver("[Image 1]");
+  expect(lines()).toEqual(["2 files removed"]);
+  await undo();
+  expect(area().value).toBe("[Image 1]\n[Image 2]\n[cake-prices.pdf]");
+  expect(loadSaved<string>(localStorage, "u2")).toBe(`${PHOTO(2)}\n${PHOTO(1)}\n${CAKE}`);
+  await typeOver("[Image 1]\n[Image 2]");
+  expect(lines()).toEqual(["Removed cake-prices.pdf"]);
+  await undo();
+});
+
+test("the ✕ and Send say nothing, and another chat's Undo goes away with its box", async () => {
+  const Box = undoBox([]);
+  await act(async () => root.render(createElement(Box, { key: "u3", id: "u3", start: `${PHOTO(1)}\n${CAKE}` })));
+  await act(async () => document.querySelector<HTMLButtonElement>(".draft-photo-x")!.click());
+  expect([area().value, lines()]).toEqual(["[cake-prices.pdf]", []]);
+  await sendIt();
+  expect([area().value, lines()]).toEqual(["", []]);
+  await act(async () => root.render(createElement(Box, { key: "u4", id: "u4", start: CAKE })));
+  await typeOver("Hi");
+  expect(lines()).toEqual(["Removed cake-prices.pdf"]);
+  await act(async () => root.render(createElement(Box, { key: "u5", id: "u5", start: "" })));
+  expect(lines()).toEqual([]);
+});
+
+test("a saved draft with files shows labels after a reload and is sent as it was", async () => {
+  const sent: string[] = [];
+  save(localStorage, "u6", `Look\n${CAKE}\n${PHOTO(1)}`);
+  await act(async () => root.render(createElement(undoBox(sent), { key: "u6", id: "u6", start: "" })));
+  expect(area().value).toBe("Look\n[cake-prices.pdf]\n[Image 1]");
+  await sendIt();
+  expect(sent).toEqual([`Look\n${CAKE}\n${PHOTO(1)}`]);
+});

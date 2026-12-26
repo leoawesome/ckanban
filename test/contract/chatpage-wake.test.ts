@@ -151,6 +151,35 @@ test("the user's message ends a wake and is answered at once; the news wake it l
   expect((await said()).at(-2)).toBe("user: How late is it?");
 }, 90_000);
 
+test("a wake that finds the AI signed out isn't tried every few seconds, and its news aren't lost", async () => {
+  const n = wakes().length;
+  const gate = s.gate("scones");
+  const chatFile = join(d.home, `profiles/one/chats/home${defaultId}.json`);
+  const file = () => JSON.parse(readFileSync(chatFile, "utf8"));
+  await say("Now the scones", [make("Scones", [{ ...done, waitFile: gate.file }])]);
+  await until(async () => !(await read()).chat.running && s.runs("scones").length === 1, 15_000, "the reply");
+  const woke = file().homeWoke;
+  const out = join(d.env.CLAUDE_CONFIG_DIR!, ".fake-signed-out");
+  writeFileSync(out, "");
+  gate.release();
+  await until(() => file().homeWakeAfter, 30_000, "the rest");
+  await quiet();
+  expect(wakes()).toHaveLength(n + 1);
+  const c = file();
+  expect(c.homeWoke).toBe(woke);
+  expect(c.homeWakeAfter - Date.now()).toBeGreaterThan(14 * 60_000);
+  // Nothing of the user's failed.
+  expect(c.error ?? null).toBeNull();
+  expect(c.accountBlock).toBeUndefined();
+  rmSync(out);
+  d.kill();
+  await d.exited();
+  writeFileSync(chatFile, JSON.stringify({ ...file(), homeWakeAfter: Date.now() }));
+  await d.respawn();
+  await idle(n + 2);
+  expect(wakes().at(-1)).toContain(ids.Scones!);
+}, 90_000);
+
 test("a hidden teammate's news share the main teammate's wake, and don't wake it again once it is shown", async () => {
   const n = wakes().length;
   const moss = fixtureBot(d, "moss", { provider: "claude" });

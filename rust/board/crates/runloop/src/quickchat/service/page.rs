@@ -115,7 +115,8 @@ pub(super) fn asked_by(c: &Map<String, Value>) -> Writer {
 pub const PAGE_RULE: &str = "This chat is the user's one place for work on all boards. You hand the work to tickets and keep the chat free. Where this differs from what you were told above about tickets, this counts.
 - Something to do: search every board once (list_tickets with allBoards and a word or two). When a ticket is about it, also a finished one, send it there with chat_ticket. Else make one with create_ticket on the board it belongs to; what fits no board goes on this chat's own board.
 - An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the longest-waiting first: the search says since when each one waits), above all for a yes to sending, paying, deleting or publishing. The board passes an answer to a ticket this chat didn't start only when the message has its whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\". When they ask what needs them, name it in that order too.
-- When they ask what you still need from them or what waits for them, that is more than the tickets: also look for your own questions in this chat that they never answered (search_chat with \"?\", the newest two pages are enough) and name those too, unless they no longer matter.
+- When a ticket waits with a form of more than one question, suggest no answers for it: its form stands in this chat and takes them all at once. Name the ticket and say it waits.
+- When they ask what you still need from them or what waits for them, that is more than the tickets: also look for your own questions in this chat that they never answered (search_chat with \"?\", the newest two pages are enough) and name those too, unless they no longer matter. For the tickets, the search's line already says what each one asks: don't open them one by one. Open one only when its line doesn't say what it needs.
 - When you asked which one and the reply only points at it (\"the first one\", \"both\"), those words tell the ticket nothing. For a yes to sending, paying, deleting or publishing, ask once more with a full sentence they can tap, such as \"Old photos: yes, delete the 14 photos\", and pass that on. For anything else use answer_ticket, then tell the ticket with chat_ticket what you asked and what they meant.
 - Don't research it and don't read a project's code first: the ticket does that.
 - The ticket gets the user's own words exactly as typed, with the links of their photos and files. Add only what it can't know from them.
@@ -200,6 +201,32 @@ fn goes_on(c: &Map<String, Value>) -> bool {
     !acted(c) && b["code"] == "account-out" && b["until"].is_string() && b["question"].is_string() && b["question"] == p["token"]
 }
 
+/// The held question's AI isn't the teammate's (`ai`) any more: its limit says nothing about the new one. False for a
+/// block from an older version, which doesn't name its AI.
+fn moved(c: &Map<String, Value>, ai: &str) -> bool {
+    c.get("accountBlock").and_then(|b| b["provider"].as_str()).is_some_and(|p| p != ai)
+}
+
+/// The held question goes out only with the user's own Try again: the board can't see for every AI that it is signed in
+/// again (`press`), or a try at it had used a tool. The same when Claude was known to be signed out before the question
+/// went: the page says to press Try again.
+fn needs_press(c: &Map<String, Value>) -> bool {
+    acted(c) || c.get("accountBlock").is_some_and(|b| b["press"] == true || b["code"] == "account-signed-out")
+}
+
+/// What the AI's own words for a missing sign-in or program end with: what to do elsewhere. Here it is Try again.
+const HINT_ENDS: [&str; 2] = ["press Check again in Settings", "start the ticket again"];
+
+/// The block of a question whose reply found its AI signed out or not installed (`hint`: `Provider::setup_hint`).
+pub(super) fn press_block(talk: &Talk, hint: &str) -> Value {
+    let words = HINT_ENDS.iter().fold(hint.to_string(), |t, end| t.replace(end, "press Try again"));
+    let mut b = ai::block(&talk.face, "account-signed-out", words, None);
+    b["press"] = true.into();
+    b["provider"] = json!(talk.ai);
+    b["at"] = json!(now());
+    b
+}
+
 /// How long after the end the page still says that the message goes on: a look every 30 seconds sends it. Later something
 /// else holds it (Claude is signed out by now), and nothing is promised.
 const GOES_ON_MS: f64 = 120_000.0;
@@ -232,11 +259,12 @@ fn inside(text: &str) -> String {
 
 impl QuickChats {
     /// Whether the question a usage limit stopped is sent when it is over, without the user (`page_tick`): alone, or
-    /// because messages wait behind it.
-    pub(super) fn goes_on_by_itself(&self, slug: &str, c: &Map<String, Value>) -> bool {
-        let lined = !queue(c).is_empty() && is_held(c) && !acted(c) && c["accountBlock"]["code"] == "account-out";
+    /// because messages wait behind it. `ai`: the teammate's now; on another one than the limit's it goes at the next look.
+    pub(super) fn goes_on_by_itself(&self, slug: &str, c: &Map<String, Value>, ai: Option<&str>) -> bool {
+        let lined = !queue(c).is_empty() && is_held(c) && !needs_press(c) && c["accountBlock"]["code"] == "account-out";
         (lined || goes_on(c))
-            && c["accountBlock"]["until"].as_str().and_then(ckanban_core::time::parse_date).is_some_and(|t| t > now_ms() - GOES_ON_MS)
+            && (ai.is_some_and(|ai| moved(c, ai))
+                || c["accountBlock"]["until"].as_str().and_then(ckanban_core::time::parse_date).is_some_and(|t| t > now_ms() - GOES_ON_MS))
             && self.on_page(slug)
     }
 
@@ -341,7 +369,8 @@ impl QuickChats {
     /// Sends the next message in line as a turn of its own, when nothing runs. Leaving the line and becoming the
     /// chat's question is one write, so a stop in between neither loses it nor sends it twice. A question that a usage
     /// limit stopped goes first (`resume`: ask whether the limit is over), and also alone when `goes_on` says so. One whose
-    /// try had `acted` stays until the user's Try again, and so does what waits behind it. The caller holds `writes`.
+    /// try had `acted`, or that found its AI signed out, stays until the user's Try again, and so does what waits behind
+    /// it (`needs_press`). A limit of an AI the teammate has left holds nothing. The caller holds `writes`.
     pub(super) fn page_next_locked(&self, slug: &str, cid: &str, resume: bool) {
         let waits = self.shutting_down.load(Ordering::SeqCst) || self.is_running(slug, cid) || (self.gate.lock().pending)();
         let Some(c) = (!waits).then(|| self.get(slug, cid)).flatten() else { return };
@@ -356,12 +385,19 @@ impl QuickChats {
         let (Ok(b), Some(profile)) = (roster.select(bot), self.profile(slug)) else { return };
         let mut next = (*c).clone();
         let held = is_held(&c);
-        if held && acted(&c) && !again {
+        if held && needs_press(&c) && !again {
             return;
         }
         if held {
             let until = c["accountBlock"]["until"].as_str().and_then(ckanban_core::time::parse_date);
-            if !resume || until.is_some_and(|t| t > now_ms()) || self.ready(&home::talk(b)).is_err() {
+            let moved = moved(&c, &b.profile.agent.provider);
+            if !resume || !moved && until.is_some_and(|t| t > now_ms()) {
+                return;
+            }
+            if let Err(now) = self.ready(&home::talk(b)) {
+                if moved {
+                    self.held_by_now(slug, next, now, &b.profile.agent.provider);
+                }
                 return;
             }
         }
@@ -406,6 +442,32 @@ impl QuickChats {
         }
         self.start(slug, profile, next.clone(), msg, recipient, writer);
         self.emit(slug, &next);
+    }
+
+    /// The teammate moved from an AI at its limit to one that can't work now either (`block`, from `ready`): the held
+    /// question, its writer and its text stay, and it waits for this AI from now on. The caller holds `writes`.
+    fn held_by_now(&self, slug: &str, mut c: Map<String, Value>, block: Value, ai: &str) {
+        let Some(b) = c.get_mut("accountBlock").and_then(Value::as_object_mut) else { return };
+        for k in ["code", "error", "until"] {
+            b.insert(k.into(), block[k].clone());
+        }
+        b.insert("provider".into(), json!(ai));
+        c.insert("error".into(), block["error"].clone());
+        let c = self.save(slug, c);
+        self.emit(slug, &c);
+    }
+
+    /// The user's Stop on the page. It is their last word: a Try again that waited for a wake to end is taken back in the
+    /// same moment. Messages in line still go out. (`stop` itself also ends a wake for that press.) Blocking.
+    pub fn page_stop(&self, slug: &str, bot: &str) {
+        let cid = home_id(bot);
+        let _w = self.writes.lock();
+        if let Some(c) = self.get(slug, &cid).filter(|c| c.contains_key("homeRetryNext")) {
+            let mut c = (*c).clone();
+            c.shift_remove("homeRetryNext");
+            self.save(slug, c);
+        }
+        self.stop(slug, &cid);
     }
 }
 
@@ -517,6 +579,21 @@ mod tests {
     }
 
     #[test]
+    fn every_ai_s_words_for_a_missing_sign_in_or_program_end_with_try_again() {
+        let talk = Talk { face: "teammate:x".into(), ai: "codex", row: None, name: "Pip".into(), gone: None };
+        for hint in [
+            crate::provider::claude::hints::claude_setup_hint("Not logged in \u{b7} Please run /login").unwrap(),
+            crate::provider::claude::hints::claude_setup_hint("failed to start /x/claude: No such file").unwrap(),
+            "Codex isn't signed in. Run `codex login` in a terminal, then press Check again in Settings.",
+        ] {
+            let b = press_block(&talk, hint);
+            let words = b["error"].as_str().unwrap();
+            assert!(words.contains("then press Try again.") && !words.contains("Settings") && !words.contains("ticket"), "{words}");
+            assert!(b["press"] == true && b["until"].is_null() && b["provider"] == "codex");
+        }
+    }
+
+    #[test]
     fn the_mark_that_a_try_acted_is_the_questions_own() {
         let ask = json!({ "homePending": { "user": "Make one", "token": "t1" } });
         let mut c = obj(ask.clone());
@@ -549,6 +626,16 @@ mod tests {
         let mut did = lined("account-out");
         did["homePending"] = json!({ "user": "Hi", "token": "t1", "sourceMs": 5, "acted": true });
         assert!(view(0.0, did).get("goesOn").is_none(), "a try had used a tool");
+        // Its AI's end is far off, or long over: on another AI it goes at the next look, unless it needs a press.
+        let on = |ai: &str, more: Value| {
+            let mut chat = obj(json!({ "id": home_id(&id), "homePending": { "user": "Hi", "token": "t1", "sourceMs": 5 },
+                "accountBlock": { "code": "account-out", "until": ckanban_core::time::iso(now_ms() - 9e5), "question": "t1", "provider": "codex" } }));
+            chat.extend(obj(more));
+            c.goes_on_by_itself(SLUG, &chat, Some(ai))
+        };
+        assert!(on("claude", json!({})) && !on("codex", json!({})));
+        assert!(!on("claude", json!({ "homePending": { "user": "Hi", "token": "t1", "sourceMs": 5, "acted": true } })));
+        assert!(!on("claude", json!({ "homeQueue": [{ "id": "q", "text": "Later" }], "accountBlock": { "code": "account-signed-out", "until": null, "press": true, "provider": "codex" } })));
         let off = chats(d.path());
         off.set_page(hooks(false, ""));
         let chat = obj(json!({ "id": home_id(&id), "homePending": { "user": "Hi", "token": "t1" }, "accountBlock": { "code": "account-out", "until": ckanban_core::time::iso(now_ms() + 9e5), "question": "t1" } }));

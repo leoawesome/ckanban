@@ -11,7 +11,8 @@
 // configEffort} → the model and effort config/read says Codex's config.toml sets (default none); {forkNoFile: true} →
 // thread/fork writes no rollout for the copy (as when Codex writes it only later); {heldUntil: <epoch ms>} →
 // thread/resume answers "thread … already has an active writer" until then (a terminal's Codex still holds it), with
-// a coloured log line on stderr as Codex writes; {lost: [threadId]} → thread/resume finds no rollout for those (as for
+// a coloured log line on stderr as Codex writes; {signsOut: true} → the sign-in goes in the middle of a turn: it uses a
+// tool, then fails with Codex's 401; {lost: [threadId]} → thread/resume finds no rollout for those (as for
 // ids starting 00000000).
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
@@ -110,6 +111,18 @@ async function runTurn(text: string) {
   note("item/agentMessage/delta", { itemId: msg.id, delta: "Working " });
   note("item/agentMessage/delta", { itemId: msg.id, delta: "on it" });
   note("item/completed", { item: msg });
+  if (text.includes("CALL-TOOL") || state.signsOut) {
+    const call = item("mcpToolCall", { server: "ckanban", tool: "update_status", arguments: { sections: { Done: "fake" } }, status: "inProgress" });
+    note("item/started", { item: call });
+    note("item/completed", { item: { ...call, status: "completed", result: { content: [{ type: "text", text: "Status updated" }] } } });
+  }
+  if (state.signsOut) {
+    const error = { message: "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header", codexErrorInfo: "unauthorized" };
+    note("error", { error, willRetry: false, threadId, turnId: t.id });
+    note("turn/completed", { threadId, turn: { id: t.id, status: "failed", error, items: [] } });
+    turn = null;
+    return;
+  }
   if (text.includes("FAIL-MODEL") || text.includes("LIMIT")) {
     const limit = text.includes("LIMIT");
     if (limit && !text.includes("LIMIT-QUIET")) note("account/rateLimits/updated", { rateLimits: windows(100, inTwoHours()) });
@@ -120,11 +133,6 @@ async function runTurn(text: string) {
     note("turn/completed", { threadId, turn: { id: t.id, status: "failed", error, items: [] } });
     turn = null;
     return;
-  }
-  if (text.includes("CALL-TOOL")) {
-    const call = item("mcpToolCall", { server: "ckanban", tool: "update_status", arguments: { sections: { Done: "fake" } }, status: "inProgress" });
-    note("item/started", { item: call });
-    note("item/completed", { item: { ...call, status: "completed", result: { content: [{ type: "text", text: "Status updated" }] } } });
   }
   if (text.includes("SHELL")) {
     const cmd = item("commandExecution", { command: "/bin/zsh -lc 'echo hi'", cwd: process.cwd(), status: "inProgress" });

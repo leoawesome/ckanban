@@ -35,3 +35,34 @@ test("a hidden message's clock stops, and it gets its time back when it shows ag
 test("the stack has a place to say how many messages wait hidden", () => {
   expect(document.querySelector(".toaster > .toast-more")).not.toBeNull();
 });
+
+test("a message moves out of the way of a message box it would lie on", () => {
+  const box = document.body.appendChild(document.createElement("div"));
+  box.className = "chat-composer";
+  const rect = (el: Element, r: { top: number; bottom: number; left: number; right: number }) => {
+    el.getBoundingClientRect = () => ({ ...r, height: r.bottom - r.top, width: r.right - r.left, x: r.left, y: r.top, toJSON() {} });
+    el.getClientRects = () => [el.getBoundingClientRect()] as unknown as DOMRectList;
+  };
+  const stack = document.querySelector<HTMLElement>(".toaster")!;
+  let onTop: Element[] = [stack, box];
+  document.elementsFromPoint = () => onTop;
+  const say = (text: string) => act(() => void toast(text));
+  // Bottom centre, as on a computer (this window is 390 high): the box's top edge is at 300.
+  rect(stack, { top: 330, bottom: 370, left: 300, right: 540 });
+  rect(box, { top: 300, bottom: 380, left: 200, right: 700 });
+  say("One");
+  expect(parseFloat(stack.style.bottom)).toBeGreaterThanOrEqual(90);
+  // A box at the side, and one lower down: nothing moves.
+  rect(box, { top: 300, bottom: 380, left: 560, right: 800 });
+  say("Two");
+  expect(stack.style.bottom).toBe("");
+  rect(box, { top: 380, bottom: 390, left: 200, right: 700 });
+  say("Three");
+  expect(stack.style.bottom).toBe("");
+  // One behind an open ticket: only what is in sight counts.
+  rect(box, { top: 300, bottom: 380, left: 200, right: 700 });
+  onTop = [stack, document.body, box];
+  say("Four");
+  expect(stack.style.bottom).toBe("");
+  box.remove();
+});

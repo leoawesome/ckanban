@@ -347,5 +347,8 @@ fn another_tickets_message_leaves_a_codex_form_open() {
     let from = "Message from ticket t_20261224_abcd (\"Other\"): News.";
     assert_eq!(open(&format!("{from}\n\n<ckanban-context note=\"Questions form still open\">\nIt is open.\n</ckanban-context>")), json!(1));
     assert_eq!(open(from), json!(0), "written before the rule");
+    let passed = "Message from @pip on the Chat page: News.";
+    assert_eq!(open(&format!("{passed}\n\n<ckanban-context note=\"Questions form still open\">\nIt is open.\n</ckanban-context>")), json!(1));
+    assert_eq!(open(passed), json!(0));
     assert_eq!(open("Take red"), json!(0));
 }

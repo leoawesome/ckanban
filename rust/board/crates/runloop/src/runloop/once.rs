@@ -1828,11 +1828,12 @@ impl RunLoop {
         if self.own_main(slug, t, from) { self.open_form_id(t) } else { None }
     }
 
-    /// What another ticket's message (`text`, as the chat route writes it) adds while the user's form is open; "" for
-    /// any other message.
+    /// What another ticket's message, or one a teammate passes on from the Chat page (`text`, as the chat route writes
+    /// it), adds while the user's form is open; "" for any other message.
     pub(super) fn form_open_note(&self, slug: &str, t: &Tk, text: &str) -> String {
         match crate::sessions::markers::from_ticket(text) {
-            Some((from, ..)) if !self.own_main(slug, t, &from) => crate::prompts::chat::form_still_open_note(self.open_form(t).len()),
+            Some((from, ..)) if !self.own_main(slug, t, &from) => crate::prompts::chat::form_still_open_note(self.open_form(t).len(), false),
+            None if crate::sessions::markers::from_chat_page(text) => crate::prompts::chat::form_still_open_note(self.open_form(t).len(), true),
             _ => String::new(),
         }
     }

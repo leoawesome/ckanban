@@ -146,6 +146,8 @@ impl QuickChats {
                     ));
                 }
                 store.put(global.revision, Some(id), next, &ais())?;
+                // Open pages name what each teammate runs on.
+                self.bus.emit_json(json!({ "type": "core-agent.updated" }));
                 Ok(json!({"id":id,"revision":global.revision+1}))
             }
             "message" => {
@@ -449,7 +451,7 @@ async fn home_profile_limit_finishing_during_read() -> io::Result<()> {
     let writer = c.clone();
     AFTER_PROFILE_READ.with(|hook| {
         hook.set(Some(Box::new(move || {
-            writer.hold(SLUG, &cid, json!({"error":"limit"}), &limit_resume(), &Default::default());
+            writer.hold(SLUG, &cid, Map::new(), json!({"error":"limit"}), &limit_resume(), &Default::default());
             writer.finished(&run);
         })));
     });

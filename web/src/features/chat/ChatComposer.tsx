@@ -1,8 +1,10 @@
 import { useImageField } from "../../lib/imageLabels";
-import { useId, type ComponentProps, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { useEffect, useId, useRef, type ComponentProps, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { AttachmentChips } from "../../components/AttachmentChips";
 import { ImagePickButton } from "../../components/ImagePickButton";
 import { KeyHint } from "../../components/KeyHint";
+import { dismissToast, toast } from "../../components/toast";
+import { isTouch } from "../../lib/enterSends";
 import { SendOrStop } from "./ConvTurn";
 
 type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | "extra"> &
@@ -20,10 +22,39 @@ type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | 
     aside?: ReactNode;
   };
 
+/** How long the removed line stays, as every message with an Undo. */
+const UNDO_MS = 8000;
+
+/** Typing or deleting took a photo or file out of the box: one line says so, with Undo. Files dropped while it stands join it. */
+function useRemovedLine(images: Props["images"], target: Props["target"]) {
+  const box = useId();
+  const line = useRef<{ id: number; until: number; tokens: string[] } | null>(null);
+  // The box went away or shows another chat: its Undo would put the file in the wrong place.
+  useEffect(() => () => {
+    if (line.current) dismissToast(line.current.id);
+    line.current = null;
+  }, [images.key]);
+  const latest = useRef(images);
+  latest.current = images;
+  return (gone: { label: string; token: string; name?: string }[]) => {
+    const before = line.current && Date.now() < line.current.until ? line.current.tokens : [];
+    const tokens = [...before, ...gone.map((p) => p.token)];
+    const text = tokens.length > 1 ? `${tokens.length} files removed`
+      : gone[0].name === undefined ? `Photo ${gone[0].label.match(/\d+/)![0]} removed` : `Removed ${gone[0].name}`;
+    const undo = () => {
+      line.current = null;
+      if (!target.current) return;
+      latest.current.restore(target.current, tokens);
+      if (!isTouch()) target.current.focus();
+    };
+    line.current = { tokens, until: Date.now() + UNDO_MS, id: toast(text, { ms: UNDO_MS, same: `removed ${box}`, action: { label: "Undo", run: undo } }) };
+  };
+}
+
 /** Each chat owns its draft, uploads, keyboard shortcuts and send rules. */
 export function ChatComposer({ images, target, extra, running, stopping, onStop, onSend, sendOff,
   phone, draft, setDraft, field, hint, context, meta, pickers, warning, aside }: Props) {
-  const editor = useImageField(draft, target, images, true);
+  const editor = useImageField(draft, target, images, true, useRemovedLine(images, target));
   const errorId = useId();
   return (
     <div className={`composer chat-composer${aside ? " with-aside" : ""}`}>

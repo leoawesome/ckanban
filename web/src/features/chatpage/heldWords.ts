@@ -1,19 +1,20 @@
 // What the strip over the message box says about a question that a usage limit or a sign-out stopped: what to do, now.
 import { useEffect, useState } from "react";
-import { api, onReconnect, subscribe } from "../../lib/api";
+import { api, onReconnect, subscribe, type ClaudeSignInState, type RunsOn } from "../../lib/api";
 import type { Unsent } from "../quickchat/accountBlock";
+import { clockTime } from "../usage/limitText";
 
 /** So long after the end the server still sends the message by itself (`GOES_ON_MS` in quickchat/service/page.rs). */
 const GOES_ON_MS = 120_000;
 /** The longest a browser's timer can wait. */
 const MAX_WAIT = 2 ** 31 - 1;
 
-/** Whether Claude's sign-in is back while a chat that runs on it shows that it was signed out. */
-function useSignedIn(watch: boolean): boolean {
+/** Whether Claude's sign-in is back while a chat that runs on it shows that it was signed out, at `since` when known: a check from before says nothing. */
+function useSignedIn(watch: boolean, since?: string): boolean {
   const [back, setBack] = useState(false);
   useEffect(() => {
     if (!watch) return;
-    const take = (s: { status: { checked: boolean; loggedIn: boolean | null } }) => setBack(s.status.checked && s.status.loggedIn === true);
+    const take = ({ status: s }: Pick<ClaudeSignInState, "status">) => setBack(s.checked && s.loggedIn === true && (!since || Date.parse(s.checkedAt ?? "") > Date.parse(since)));
     const load = () => { api.claudeSignIn().then(take).catch(() => {}); };
     load();
     const offReconnect = onReconnect(load);
@@ -23,12 +24,17 @@ function useSignedIn(watch: boolean): boolean {
       off();
       offReconnect();
     };
-  }, [watch]);
+  }, [watch, since]);
   return back;
 }
 
-/** The server's sentence, while it still holds, with what the user has to do. `goesOn`: the message is sent by itself, so there is nothing to do. */
-export function useHeldWords(kept: Unsent | null, claude: boolean, waiting: number): { text: string; goesOn: boolean } {
+/** The strip's sentence. `goesOn`: the message is sent by itself, so there is nothing to do; `when`: what the messages behind it wait for. */
+export interface HeldWords { text: string; goesOn: boolean; when: string }
+
+const PRESS = "goes after Try again";
+
+/** The server's sentence, while it still holds, with what the user has to do. `on`: what the teammate runs on now. */
+export function useHeldWords(kept: Unsent | null, on: Pick<RunsOn, "ai" | "aiName"> | undefined, waiting: number): HeldWords {
   const { code, until, error = "" } = kept?.info ?? {};
   const promised = !!kept?.info.goesOn && !!until;
   const ends = code === "account-out" && until ? Date.parse(until) + (promised ? GOES_ON_MS : 0) : NaN;
@@ -39,10 +45,15 @@ export function useHeldWords(kept: Unsent | null, claude: boolean, waiting: numb
     const timer = setTimeout(() => look((n) => n + 1), Math.min(left + 50, MAX_WAIT));
     return () => clearTimeout(timer);
   }, [ends]);
-  const signedIn = useSignedIn(claude && code === "account-signed-out");
-  if (signedIn) return { text: "Claude is signed in again. Press Try again.", goesOn: false };
-  if (Number.isNaN(ends)) return { text: error, goesOn: promised };
-  if (Date.now() >= ends) return { text: "The limit should be over. Press Try again.", goesOn: false };
-  if (!promised) return { text: `${error} Then press Try again.`, goesOn: false };
-  return { text: `${error} ${waiting ? "Your messages go on by themselves then." : "Your message goes on by itself then."}`, goesOn: true };
+  // What stopped the message was another AI's.
+  const moved = !!kept?.info.provider && !!on && kept.info.provider !== on.ai;
+  const signedIn = useSignedIn(!moved && on?.ai === "claude" && code === "account-signed-out", kept?.info.at);
+  const press = (text: string): HeldWords => ({ text, goesOn: false, when: PRESS });
+  if (moved && promised) return { text: `Now on ${on.aiName}. ${waiting ? "Your messages go" : "Your message goes"} on in a moment.`, goesOn: true, when: "goes on in a moment" };
+  if (moved) return press(`Now on ${on.aiName}. Press Try again.`);
+  if (signedIn) return press("Claude is signed in again. Press Try again.");
+  if (Number.isNaN(ends)) return press(error);
+  if (Date.now() >= ends) return press("The limit should be over. Press Try again.");
+  if (!promised) return press(`${error} Then press Try again.`);
+  return { text: `${error} ${waiting ? "Your messages go on by themselves then." : "Your message goes on by itself then."}`, goesOn: true, when: `goes on at ${clockTime(until)}` };
 }

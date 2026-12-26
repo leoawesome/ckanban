@@ -428,6 +428,14 @@ pub fn from_ticket(text: &str) -> Option<(String, String, String)> {
     Some((m[1].to_string(), m[2].to_string(), js::trim(&m[3]).to_string()))
 }
 
+static FROM_CHAT_PAGE: LazyLock<Regex> = LazyLock::new(|| js_re(r"^Message from (?:@[^\s:]+|a teammate) on the Chat page: "));
+
+/// Whether it starts as what a teammate's reply on the Chat page writes to a ticket (`Message from @pip on the Chat page:
+/// text`). The user can type these words too: only with the board's `FORM_OPEN_NOTE` do they leave a form open.
+pub fn from_chat_page(text: &str) -> bool {
+    FROM_CHAT_PAGE.is_match(text)
+}
+
 static FROM_AUTOMATION: LazyLock<Regex> =
     LazyLock::new(|| js_re(r#"^Message from automation \("([^"\r\n]*)"\): ((?s:.)*)$"#));
 
@@ -437,7 +445,7 @@ pub fn from_automation(text: &str) -> Option<(String, String)> {
     Some((m[1].to_string(), js::trim(&m[2]).to_string()))
 }
 
-/// The title of the board's note in another ticket's message that leaves the open questions form open
+/// The title of the board's note in a message of another ticket, or of a teammate on the Chat page, that leaves the open questions form open
 /// (`prompts::chat::form_still_open_note`). The note is the mark: a message without it closes the form above it, so chats
 /// from before the note read as they did and an old form never opens again.
 pub const FORM_OPEN_NOTE: &str = "Questions form still open";
