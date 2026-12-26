@@ -91,6 +91,9 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     // Nothing opens by itself: the board's browser wasn't even started.
     expect((await view()).state).toBe("stopped");
     expect<unknown>(await p.eval(`[...document.querySelectorAll(".chatp-mates, .chatp-side")].every((e) => !e.checkVisibility())`)).toBe(true);
+    // The dock moved under the resting mouse: its tip stays away while the user types the address.
+    await Bun.sleep(600);
+    expect<unknown>(await p.eval(`[...document.querySelectorAll(".dock-tip")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => e.textContent)`)).toEqual([]);
     await shot("desk-start");
     await go("/cart");
     await stands("/cart");
@@ -104,6 +107,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await press(named("Full screen"));
     await shown(`${pane}.hasAttribute("data-full")`);
     expect<unknown>(await p.eval(`${pane}.getBoundingClientRect().width`)).toBe(1280);
+    expect<unknown>(await p.eval(`getComputedStyle(${pane}).borderLeftWidth`)).toBe("0px");
     await stands("/checkout?token=tr1al-s3cret");
     await shot("desk-full");
     await p.eval("history.back()");
