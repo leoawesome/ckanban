@@ -12,11 +12,11 @@ pub const SAW: &str = "sawStatus";
 /// What a repeated start leaves out of its request.
 pub const START_FIELDS: [&str; 3] = ["status", "freshChat", "oneSession"];
 
-/// A start from a page that still showed Backlog or Planning, for a ticket that has moved on (sent twice on a slow line):
-/// the move was done already, and doing it again would stop the run or send finished work back.
+/// A start, or a move to Planning, from a page that still showed Backlog or Planning, for a ticket that has moved on (sent
+/// twice on a slow line, or an old page): doing it would stop the run or send finished work back.
 pub fn repeated(saw: Option<&Value>, wanted: Option<&Value>, now: &str) -> bool {
     let shaping = |s: &str| matches!(s, "backlog" | "planning");
-    saw.and_then(Value::as_str).is_some_and(shaping) && matches!(wanted.and_then(Value::as_str), Some("ready" | "in_progress")) && !shaping(now)
+    saw.and_then(Value::as_str).is_some_and(shaping) && matches!(wanted.and_then(Value::as_str), Some("planning" | "ready" | "in_progress")) && !shaping(now)
 }
 
 /// Done from a page that showed Need me with nobody at work. A run that goes now started after that, and the user

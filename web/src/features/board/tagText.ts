@@ -80,9 +80,3 @@ export function allTags(unseen: TagCount[], held: Tagged[]): TagCount[] {
   for (const { name, count } of unseen) counts.set(name, (counts.get(name) ?? 0) + count);
   return mostUsed(counts);
 }
-
-/** After a page of a search by tags alone: how many more finished cards it has that aren't loaded. */
-export function unseenTagged<T extends Tagged & { id: string }>(page: { tickets: T[]; matched?: number }, held: T[], tags: string[]): number {
-  const cards = new Set([...held, ...page.tickets].filter((t) => t.status === "done" && onBoard(t) && hasTags(t, tags)).map((t) => t.id));
-  return Math.max(0, (page.matched ?? 0) - cards.size);
-}

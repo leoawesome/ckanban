@@ -5,7 +5,8 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use super::family::parent_in;
+use super::cmdbar::{query_words, words_match};
+use super::family::{main_of, parent_in};
 use super::store::BoardList;
 use super::ticket::Tk;
 
@@ -231,38 +232,85 @@ pub fn done_page(list: &BoardList, offset: f64, limit: f64, after: Option<&str>)
     Picked { tickets, done_total: column.len(), done_head: None }
 }
 
-/// The Done search (`doneSearch`): text in the title or description, or in the id; with any of the tags. The newest
-/// `SEARCH_LIMIT` text matches, then matches on part of the id in the room they leave; a ticket whose id is exactly the
-/// text always comes along, however old. The page puts that one first (`toolTickets.ts`).
-pub fn done_search(list: &BoardList, text: &str, tags: &[String]) -> Picked {
+/// How a ticket matches the Done search, best first; the page's `textMatch` finds the same ones.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Hit {
+    ExactId,
+    /// The typed text, in the title or description.
+    Text,
+    /// Every typed word starts a word of the title, in any order.
+    Words,
+    /// The typed text, in the id.
+    PartOfId,
+}
+const HITS: [Hit; 4] = [Hit::ExactId, Hit::Text, Hit::Words, Hit::PartOfId];
+
+/// The Done search (`doneSearch`), with any of the tags: `SEARCH_LIMIT` cards at a time after the first `skip`, and how
+/// many cards match in all. A task without a card counts as its main ticket's card (tags too), and comes along with the
+/// way up to it. Better matches first, each kind in the column's order, so looser ones never push out better ones. The
+/// ticket whose id is exactly the text is always on the first page. The page puts that one first (`toolTickets.ts`).
+pub fn done_search(list: &BoardList, text: &str, tags: &[String], skip: f64) -> (Picked, usize) {
     let q = crate::index::text::js_trim(text).to_lowercase();
     let column = &list.scope().column;
+    let picked = |tickets| Picked { tickets, done_total: column.len(), done_head: None };
     if q.is_empty() {
-        return Picked { tickets: vec![], done_total: column.len(), done_head: None };
+        return (picked(vec![]), 0);
     }
-    let (mut found, mut by_id, mut exact) = (Vec::new(), Vec::new(), None);
+    let words = query_words(&q);
+    // Each card with its best match, and the task without a card it comes from.
+    let mut cards = HashMap::<usize, (Hit, Option<usize>)>::new();
+    let (mut elsewhere, mut exact) = (Vec::new(), None);
     for i in 0..list.tickets.len() {
         let t = list.at(i);
-        if t.status != "done" || !t.has_tags(tags) {
+        let own = t.on_board();
+        // An open task counts too: its finished main ticket's card shows for it.
+        if t.status != "done" && own {
             continue;
         }
         let id = t.id.to_lowercase();
-        if id == q {
-            exact = Some(i);
+        let hit = if id == q {
+            Hit::ExactId
         } else if format!("{}\n{}", t.title, t.body).to_lowercase().contains(&q) {
-            found.push(i);
+            Hit::Text
+        } else if words_match(&t.title, &words).is_some() {
+            Hit::Words
         } else if id.contains(&q) {
-            by_id.push(i);
+            Hit::PartOfId
+        } else {
+            continue;
+        };
+        let card = if own { Some(i) } else { main_of(list, t).filter(|&m| list.at(m).on_board()) };
+        if !list.at(card.unwrap_or(i)).has_tags(tags) {
+            continue;
+        }
+        if hit == Hit::ExactId {
+            exact = Some(i);
+        }
+        // An unfinished main ticket's card is in another column: not counted here, but its finished task comes along.
+        if !own && t.status == "done" && card.is_none_or(|c| list.at(c).status != "done") {
+            elsewhere.push(i);
+        } else if let Some(c) = card {
+            let via = (!own).then_some(i);
+            // Its own match needs no task to explain it.
+            cards.entry(c).and_modify(|x| *x = (x.0.min(hit), if own { None } else { x.1 })).or_insert((hit, via));
         }
     }
-    let newest = |v: &[usize], n: usize| v[v.len().saturating_sub(n)..].to_vec();
-    let mut found = newest(&found, SEARCH_LIMIT);
-    found.extend(newest(&by_id, SEARCH_LIMIT - found.len()));
-    found.extend(exact);
-    let hidden: Vec<usize> = found.iter().copied().filter(|&i| !list.at(i).on_board()).collect();
-    let shown: HashSet<usize> = found.iter().copied().filter(|&i| list.at(i).on_board()).collect();
-    let families: HashSet<usize> = if hidden.is_empty() { HashSet::new() } else { with_families(list, hidden.into_iter()).into_iter().collect() };
-    Picked { tickets: (0..list.tickets.len()).filter(|i| shown.contains(i) || families.contains(i)).collect(), done_total: column.len(), done_head: None }
+    let found: Vec<usize> = HITS.iter().flat_map(|h| column.iter().copied().filter(|i| cards.get(i).is_some_and(|c| c.0 == *h))).collect();
+    let skip = skip.max(0.0) as usize;
+    let page: Vec<usize> = found.iter().skip(skip).take(SEARCH_LIMIT).copied().collect();
+    let mut tickets = page.clone();
+    let mut sent: HashSet<usize> = page.iter().copied().collect();
+    let first = if skip == 0 { &elsewhere[elsewhere.len().saturating_sub(SEARCH_LIMIT)..] } else { &[] };
+    let tasks = page.iter().filter_map(|c| cards[c].1).chain(exact.filter(|_| skip == 0)).chain(first.iter().copied());
+    for task in tasks {
+        // Up to its card: the page finds the main ticket by walking up.
+        let mut at = Some(task);
+        while let Some(i) = at.filter(|&i| sent.insert(i)) {
+            tickets.push(i);
+            at = if list.at(i).on_board() { None } else { parent_in(list, list.at(i)).map(|(p, _)| p) };
+        }
+    }
+    (picked(tickets), found.len())
 }
 
 /// The Done cards with any of these tags, in the column's order: `SEARCH_LIMIT` at a time after the first `skip`, and how
@@ -391,7 +439,7 @@ mod tests {
         let p = done_page(&l, 0.0, 20.0, Some("t_d00"));
         assert_eq!(l.at(p.tickets[0]).id, "t_d01");
         assert_eq!(p.tickets.len(), 20);
-        assert_eq!(ids(&done_search(&l, "pinned", &[]).tickets), ["t_p"]);
+        assert_eq!(ids(&done_search(&l, "pinned", &[], 0.0).0.tickets), ["t_p"]);
         assert_eq!(ids(&ids_scope(&l, &["t_2".into()]).tickets), ["t_1", "t_2"]);
         let page = list_scope(&l, &ListQuery { status: None, tool: false, q: None, tags: &[], limit: 0.0, after: None });
         assert_eq!(ids(&page.tickets), ["t_1"]);
@@ -478,14 +526,16 @@ mod tests {
             v.push(json!({"id": format!("t_20260601_{i:04}"), "title": "Later", "body": "see t_20260101_oldd and t_20260103_task", "status": "done", "order": 10 + i, "createdAt": "4"}));
         }
         let l = board(v);
-        let find = |q: &str| done_search(&l, q, &[]).tickets.iter().map(|&i| l.at(i).id.clone()).collect::<Vec<_>>();
+        let page = |q: &str, skip: f64| done_search(&l, q, &[], skip).0.tickets.iter().map(|&i| l.at(i).id.clone()).collect::<Vec<_>>();
+        let find = |q: &str| page(q, 0.0);
         let old = find("  T_20260101_OLDD ");
         assert_eq!(old[0], "t_20260101_oldd");
-        // The mentions found before are all still there.
-        assert_eq!(old.len(), SEARCH_LIMIT + 1);
-        assert_eq!(old[1], "t_20260601_0020");
+        assert_eq!(old[1], "t_20260601_0000");
+        assert_eq!(old.len(), SEARCH_LIMIT);
+        assert_eq!(page("t_20260101_oldd", 100.0).len(), 21);
         // A task without a card brings its main ticket.
-        assert_eq!(&find("t_20260103_task")[..2], ["t_20260102_main", "t_20260103_task"]);
+        let task = find("t_20260103_task");
+        assert_eq!((task[0].as_str(), task[SEARCH_LIMIT].as_str(), task.len()), ("t_20260102_main", "t_20260103_task", SEARCH_LIMIT + 1));
         // Part of an ID, and one that isn't there.
         assert_eq!(find("0101_ol"), find("t_20260101_ol"));
         assert!(find("0102_main").contains(&"t_20260102_main".to_string()));
@@ -493,5 +543,66 @@ mod tests {
         // Matches on part of an ID never push out matches in the text.
         assert_eq!(find("t_2026").len(), SEARCH_LIMIT);
         assert_eq!(find("later").len(), SEARCH_LIMIT);
+    }
+
+    #[test]
+    fn done_search_finds_title_words_in_any_order() {
+        let l = board(vec![
+            json!({"id": "t_1", "title": "Build the wedding page", "body": "a plan for guests", "status": "done", "order": 1, "createdAt": "1"}),
+            json!({"id": "t_2", "title": "Homepage for a wedding", "status": "done", "order": 2, "createdAt": "2"}),
+            json!({"id": "t_3", "title": "Page", "body": "for the wedding", "status": "done", "order": 3, "createdAt": "3"}),
+            json!({"id": "t_4", "title": "报价表 for stone", "status": "done", "order": 4, "createdAt": "4"}),
+        ]);
+        let find = |q: &str| done_search(&l, q, &[], 0.0).0.tickets.iter().map(|&i| l.at(i).id.clone()).collect::<Vec<_>>();
+        assert_eq!(find("page wedding"), ["t_1"]);
+        assert_eq!(find("Pag  WED"), ["t_1"]);
+        assert_eq!(find("wedding page"), ["t_1"]);
+        // Not a word's start, not the description, no scattered letters.
+        assert!(find("edding build").is_empty());
+        assert!(find("guests wedding").is_empty());
+        assert!(find("wdg pge").is_empty());
+        assert_eq!(find("stone 价表"), ["t_4"]);
+    }
+
+    #[test]
+    fn done_search_counts_every_match_and_pages() {
+        let mut v = vec![
+            json!({"id": "m_done", "title": "Feature", "status": "done", "order": 500, "createdAt": "1", "main": true, "tags": ["ui"]}),
+            json!({"id": "t_group", "title": "Group", "status": "done", "createdAt": "1", "parentId": "m_done", "tool": true}),
+            json!({"id": "t_task", "title": "Fix the blue lamp", "status": "done", "createdAt": "9", "parentId": "t_group", "tool": true}),
+            json!({"id": "m_open", "title": "Feature two", "status": "done", "order": 501, "createdAt": "1", "main": true}),
+            json!({"id": "t_open", "title": "a blue lamp to check", "status": "backlog", "createdAt": "1", "parentId": "m_open", "tool": true}),
+            json!({"id": "t_task2", "title": "blue lamp again", "status": "done", "createdAt": "1", "parentId": "m_done", "tool": true}),
+        ];
+        for i in 0..120 {
+            // Every second one only has the words the other way round.
+            let title = if i % 2 == 0 { "The lamp is blue" } else { "A blue lamp" };
+            v.push(json!({"id": format!("t_{i:03}"), "title": title, "status": "done", "order": i, "createdAt": "2", "tags": if i < 30 { json!(["ui"]) } else { json!([]) }}));
+        }
+        let l = board(v);
+        let ui = ["ui".to_string()];
+        let find = |tags: &[String], skip: f64| {
+            let (p, n) = done_search(&l, "blue lamp", tags, skip);
+            (p.tickets.iter().map(|&i| l.at(i).id.clone()).collect::<Vec<_>>(), n)
+        };
+        let ((first, all), (rest, again)) = (find(&[], 0.0), find(&[], 100.0));
+        assert_eq!((all, again), (122, 122));
+        // The text as typed comes before the words in another order.
+        assert_eq!((first[0].as_str(), first[59].as_str(), first[60].as_str(), first[61].as_str(), first[62].as_str()), ("t_001", "t_119", "m_done", "m_open", "t_000"));
+        // 100 cards, and the tasks two main tickets show for (one still open), with the way up to them.
+        assert_eq!(first[100..], ["t_task", "t_group", "t_open"]);
+        assert_eq!(rest.len(), 22);
+        assert!(rest.iter().all(|id| !first.contains(id)));
+        // A finished task of an unfinished main ticket comes with it, uncounted.
+        let l2 = board(vec![
+            json!({"id": "m", "title": "Open", "status": "review", "createdAt": "1", "main": true}),
+            json!({"id": "t", "title": "blue lamp", "status": "done", "createdAt": "2", "parentId": "m", "tool": true}),
+        ]);
+        let (p, n) = done_search(&l2, "blue lamp", &[], 0.0);
+        assert_eq!((p.tickets.iter().map(|&i| l2.at(i).id.as_str()).collect::<Vec<_>>(), n), (vec!["t", "m"], 0));
+        // Tags count on the card that shows.
+        let (tagged, n) = find(&ui, 0.0);
+        assert_eq!((n, tagged.len()), (31, 33));
+        assert_eq!(find(&ui, 100.0), (vec![], 31));
     }
 }

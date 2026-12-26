@@ -96,6 +96,8 @@ pub struct RunSt {
     /// run's own move put it there (`apply_self_move`).
     pub ended_in_done: bool,
     pub stop_requested: bool,
+    /// Its ticket is being deleted: its end doesn't wait for room on a full disk (`room.rs`).
+    pub deleting: bool,
     /// Its task runs (`execute`): the task's end unregisters it.
     pub started: bool,
     pub chat: Option<Chat>,
@@ -221,6 +223,8 @@ pub struct RunLoopOptions {
     pub claude_bin: String,
     /// Pause before the one automatic retry after a passing API error.
     pub retry_delay_ms: u64,
+    /// How often a run that ends on a full disk looks for room again (`room.rs`).
+    pub room_wait_ms: u64,
     /// How often a schedule's ticket tries again while the online copy can't be reached (`online_wait.rs`).
     pub online_retry_ms: f64,
     /// Stall watchdog time, overriding the board's stallMinutes (tests).
@@ -251,6 +255,7 @@ impl RunLoopOptions {
         RunLoopOptions {
             claude_bin: claude_bin.into(),
             retry_delay_ms: crate::runs::retry::RETRY_DELAY_MS,
+            room_wait_ms: super::room::ROOM_WAIT_MS,
             online_retry_ms: super::online_wait::RETRY_MS,
             stall_ms: None,
             ask_timeout_ms: 5 * 60_000,
@@ -751,7 +756,24 @@ impl RunLoop {
         Ok(saved)
     }
 
-    pub(super) fn chat_now(&self, slug: &str, id: &str, text_in: &str, opts: ChatOptions) -> Result<Arc<Tk>, RunError> {
+    /// `chat` under the board's choice. A form answer it refuses isn't remembered as sent (`repeated_answer`), so the same
+    /// one can be sent again at once.
+    pub(super) fn chat_now(&self, slug: &str, id: &str, text: &str, opts: ChatOptions) -> Result<Arc<Tk>, RunError> {
+        let _g = self.decide.lock();
+        let key = Self::key(slug, id);
+        let before = self.state.lock().recent_answers.get(&key).cloned();
+        let sent = self.chat_step(slug, id, text, opts);
+        if sent.is_err() {
+            let mut st = self.state.lock();
+            match before {
+                Some(b) => st.recent_answers.insert(key, b),
+                None => st.recent_answers.remove(&key),
+            };
+        }
+        sent
+    }
+
+    fn chat_step(&self, slug: &str, id: &str, text_in: &str, opts: ChatOptions) -> Result<Arc<Tk>, RunError> {
         if self.state.lock().rewinding.contains(&Self::key(slug, id)) {
             return Err(RunError::conflict(rules::REWINDING));
         }
@@ -1019,9 +1041,10 @@ impl RunLoop {
                 eprintln!("[board] run {}/{} crashed: {e}", r.slug, r.id);
                 let (m, r2) = (me.clone(), r.clone());
                 let _ = tokio::task::spawn_blocking(move || {
+                    let stopped = m.wait_for_room(&r2);
                     let mut p = m.end_status(&r2);
-                    p.extend(obj(json!({ "outcome": "failed", "error": e.to_string() })));
-                    m.patch_quiet(&r2.slug, &r2.id, p);
+                    p.extend(if stopped { obj(json!({ "outcome": "stopped", "error": null })) } else { obj(json!({ "outcome": "failed", "error": e.to_string() })) });
+                    m.end_patch(&r2.slug, &r2.id, p);
                 })
                 .await;
             }

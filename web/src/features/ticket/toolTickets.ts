@@ -1,12 +1,18 @@
 // Tasks (a main ticket's helpers) have no card unless shown on the board: the board shows one card per feature. Search
 // still finds a hidden task and shows its main ticket's card with "via <task title>"; a task shown on the board is a
 // card like any other (onBoard). No imports from api.ts, so tests load it.
+import { hasWords } from "../../lib/fuzzy";
+import { hasTags } from "../board/tagText";
 import { mainTicketOf, onBoard, type FamilyTicket } from "../family/family";
 
 type Searchable = FamilyTicket & { body: string; main?: boolean; tool?: boolean; kind?: string | null; showOnBoard?: boolean | null };
 
-/** The board search's text match: q (lowercase) in the ticket's id, title or description. */
-export const textMatch = (t: Searchable, q: string): boolean => `${t.id}\n${t.title}\n${t.body}`.toLowerCase().includes(q);
+/**
+ * The board search's text match: q (lowercase) in the ticket's id, title or description, or its words in the title in
+ * any order. The server searches Done by the same rule (done_search in data/src/index/scope.rs): change both.
+ */
+export const textMatch = (t: Searchable, q: string): boolean =>
+  `${t.id}\n${t.title}\n${t.body}`.toLowerCase().includes(q) || hasWords(t.title, q);
 
 /**
  * The cards a board search shows. hit: the text match (empty query: every ticket); keep: tags and filter chips.
@@ -32,6 +38,20 @@ export function searchBoard<T extends Searchable>(tickets: T[], hit: (t: T) => b
   }
   const shown = tickets.filter((t) => onBoard(t) && (hit(t) || via.has(t.id)) && keep(t));
   return { shown, via, lead: lead && shown.includes(lead) ? lead.id : null };
+}
+
+/** How many matching Done cards one answer of a Done search holds at most, beside its extras (server: SEARCH_LIMIT in scope.rs). */
+export const FOUND_PAGE = 100;
+
+/**
+ * After a page of a Done search (words, tags or both): how many more finished cards it has that aren't loaded. Counted by
+ * card, so one held already, or sent out of its turn (an exact id, a hidden task's main ticket), counts once.
+ */
+export function unseenFound<T extends Searchable & { tags?: string[] }>(page: { tickets: T[]; matched?: number }, held: T[], q: string, tags: string[]): number {
+  if (!page.matched) return 0;
+  const all = [...new Map([...held, ...page.tickets].map((t) => [t.id, t])).values()];
+  const { shown } = searchBoard(all, (t) => !q || textMatch(t, q), (t) => t.status === "done" && hasTags(t, tags), !!q, q);
+  return Math.max(0, page.matched - shown.length);
 }
 
 type Step = FamilyTicket & { tool?: boolean; status: string; outcome?: string | null; runEndedAt?: string | null };

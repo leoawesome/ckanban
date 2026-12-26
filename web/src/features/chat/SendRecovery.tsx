@@ -202,7 +202,9 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
           return true;
         }
         const uncertain = sent.uncertain || !rejected;
-        const reason = uncertain ? (sent.blind ? BLIND : SAFE) + (rejected ? " " + error.message : "") : error.message;
+        // Whatever the board itself said, also with a 500 ("No space left on the disk"). A gateway's page says nothing.
+        const said = typeof (error.body as { error?: unknown } | undefined)?.error === "string";
+        const reason = uncertain ? (sent.blind ? BLIND : SAFE) + (said ? " " + error.message : "") : error.message;
         put(key, { ...sent, sending: false, busy: false, uncertain, reason, at: Date.now() });
         return false;
       },

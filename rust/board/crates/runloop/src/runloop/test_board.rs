@@ -7,7 +7,7 @@ use crate::api::StandIn;
 use crate::core::{Core, Services};
 use crate::families::Families;
 use crate::git::landing::Git;
-use crate::git::ops::mem::MemBoard;
+use crate::git::ops::{BoardOps, mem::MemBoard};
 
 pub(in crate::runloop) struct Board {
     _d: tempfile::TempDir,
@@ -27,13 +27,22 @@ pub(in crate::runloop) fn board() -> Board {
 
 /// The board's core and run loop, read from its folder (a restart reads the same files).
 pub(in crate::runloop) fn open(root: &std::path::Path, profile: Value) -> (Arc<Core>, Arc<RunLoop>) {
-    open_at(root, profile, RunLoopOptions::new("/nonexistent/claude-for-tests").now)
+    open_with(root, mem(profile), RunLoopOptions::new("/nonexistent/claude-for-tests"))
 }
 
 /// `open` with a clock the test moves.
 pub(in crate::runloop) fn open_at(root: &std::path::Path, profile: Value, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> (Arc<Core>, Arc<RunLoop>) {
+    open_with(root, mem(profile), RunLoopOptions { now, ..RunLoopOptions::new("/nonexistent/claude-for-tests") })
+}
+
+fn mem(profile: Value) -> Arc<MemBoard> {
     let mem = MemBoard::default();
     mem.profiles.lock().push(profile);
+    Arc::new(mem)
+}
+
+/// `open` with the test's own options (a stand-in for Claude, shorter waits).
+pub(in crate::runloop) fn open_with(root: &std::path::Path, ops: Arc<dyn BoardOps>, opts: RunLoopOptions) -> (Arc<Core>, Arc<RunLoop>) {
     let late = super::wiring::LateRuns::new();
     let mut services = Services::stand_ins();
     services.runs = late.clone();
@@ -43,13 +52,13 @@ pub(in crate::runloop) fn open_at(root: &std::path::Path, profile: Value, now: A
         tickets: core.tickets.clone(),
         bus: core.bus.clone(),
         families: Families::new(core.tickets.clone(), core.reads.clone()),
-        git: Git::new(root, Arc::new(mem)),
+        git: Git::new(root, ops),
         sessions: Arc::new(StandIn),
         huddles: Arc::new(StandIn),
         browsers: None,
         devices: Arc::new(StandIn),
         satellite: Arc::new(StandIn),
-        opts: RunLoopOptions { now, ..RunLoopOptions::new("/nonexistent/claude-for-tests") },
+        opts,
     });
     late.set(runs.clone());
     (core, runs)

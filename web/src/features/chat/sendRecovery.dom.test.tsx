@@ -161,6 +161,18 @@ test("an answer that isn't the board's own is no refusal", async () => {
   expect([a.text, a.chat.failure?.reason]).toEqual(["", SAFE]);
 });
 
+test("the board's own words stand beside the promise, also after a 500", async () => {
+  const a = await page();
+  a.submit("No room");
+  await calls[0].answer(refused(500, "No space left on the disk"));
+  expect([a.text, a.chat.failure?.reason]).toEqual(["", SAFE + " No space left on the disk"]);
+  a.retry();
+  expect(calls[1].requestId).toBe(calls[0].requestId);
+  // An answer without words of the board's says nothing more.
+  await calls[1].answer(Response.json({}, { status: 500 }));
+  expect(a.chat.failure?.reason).toBe(SAFE);
+});
+
 test("two tabs: one's send is no failure in the other, and what one settles is gone in both", async () => {
   const a = await page(), b = await page();
   a.submit("Shared");

@@ -2544,9 +2544,13 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
   above and under it, the whole families of `ids`, and the first `done` Done cards. The finished brothers of an open task
   in a finished feature stay out: ask for them with `scope=ids`.
 - `scope=done`: query `offset`, `limit` (default `DONE_PAGE`), `after`.
-- `scope=search`: query `q`, `tags`; searches Done tickets only, in the title, description and id. The ticket whose id is exactly `q` always comes along, also past the newest 100 matches.
-  Without `q`: the Done cards with any of the `tags`, in the column's order, 100 at a time after the first `skip`, with
-  `matched` (how many there are in all). Tags match whole; the page turns a half-typed `#po` into the tags that start with it.
+- `scope=search`: query `q`, `tags`, `skip`; the matching Done cards, 100 at a time after the first `skip`, with `matched`
+  (how many there are in all). A card matches when its title, description or id has the text, or when every typed word
+  (two or more) starts a word of its title, in any order (a word that begins with a Chinese character may stand anywhere,
+  as in the command bar). A task without a card counts as its finished main ticket's card, also while the task is open; one
+  such task comes along with the way up to it, past the 100. `tags` are checked on the card. Order: the exact id, the text in
+  title or description, the words, part of an id, each in the column's order.
+  Without `q`: the Done cards with any of the `tags`, in the column's order, paged the same way. Tags match whole; the page turns a half-typed `#po` into the tags that start with it.
 - `scope=ids`: query `ids`.
 - `scope=routine`: query `kind` (`schedule` or `loop`), `id`, `offset`; the tickets a schedule or an automation made,
   newest first, 20 a page: `{total, tickets: [{id, title, status, createdAt, outcome, running, result}]}`. `outcome` is
@@ -2761,9 +2765,9 @@ shows `stepsNote` in its session view instead of steps, and the model it runs on
 `browsers` (user or live run), `confirmParallel`, `closeHuddle` (user or live run; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400),
 `sawStatus` (a status or null, else 400).
 Notes:
-- `sawStatus` is the status the page showed when the user pressed. With `backlog` or `planning`, and `status` `ready` or
-  `in_progress`, on a ticket that has left Backlog and Planning meanwhile (a start sent again on a slow line, a second
-  press), `status`, `freshChat` and `oneSession` are left out: the run goes on, no huddle question is asked, the rest is
+- `sawStatus` is the status the page showed when the user pressed. With `backlog` or `planning`, and `status` `planning`,
+  `ready` or `in_progress`, on a ticket that has left Backlog and Planning meanwhile (a start sent again on a slow line, a second
+  press, Move to Planning from an old page), `status`, `freshChat` and `oneSession` are left out: the run goes on, no huddle question is asked, the rest is
   saved and the answer is 200 with the ticket as it is. With `review` and `status` `done`, while the ticket's own run is
   going: 409 `@pip started working again. Stop it first, or wait until it's finished.` (the AI's name on a board without
   teammates), the run goes on and nothing changes. The page sends it only when the ticket it showed was in Need me with

@@ -181,9 +181,7 @@ impl RunLoop {
                         if fetch && me.wait_for_online(&r, &msg) {
                             return;
                         }
-                        me.note(&r.slug, &r.id, &format!("Could not start: {msg}"));
-                        let mut p = me.end_status(&r);
-                        p.extend(obj(json!({ "outcome": if fetch { "blocked" } else { "failed" }, "error": msg, "lastActivity": null })));
+                        let mut p = obj(json!({ "outcome": if fetch { "blocked" } else { "failed" }, "error": msg, "lastActivity": null }));
                         if r.chat().is_some_and(|c| c.refine()) {
                             p.insert("refineStarted".into(), Value::Bool(false));
                             // No conversation began: the AI saved when Planning started isn't fixed yet (after a
@@ -192,7 +190,7 @@ impl RunLoop {
                                 p.insert("conversationProvider".into(), Value::Null);
                             }
                         }
-                        me.patch_quiet(&r.slug, &r.id, p);
+                        me.end_early(&r, &format!("Could not start: {msg}"), p);
                     })
                     .await;
                     return;
@@ -366,11 +364,9 @@ impl RunLoop {
                         let me = self.clone();
                         let r = run.clone();
                         let _ = tokio::task::spawn_blocking(move || {
-                            me.note(&r.slug, &r.id, "Run stopped by user.");
-                            let mut p = me.end_status(&r);
-                            p.extend(obj(json!({ "stalled": null, "outcome": "stopped", "error": null, "lastActivity": null })));
+                            let mut p = obj(json!({ "stalled": null, "outcome": "stopped", "error": null, "lastActivity": null }));
                             p.extend(me.drop_auto_wait(&r.slug, &r.id));
-                            me.patch_quiet(&r.slug, &r.id, p);
+                            me.end_early(&r, "Run stopped by user.", p);
                         })
                         .await;
                         return;
@@ -451,6 +447,10 @@ impl RunLoop {
     /// What the card does once the done check ended (blocking).
     fn after_check(&self, run: &Arc<ActiveRun>, end: CheckEnd, res: Option<crate::git::setup::ShellResult>, try_no: usize, started: &str) -> Option<String> {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
+        self.wait_for_room(run);
+        if self.shutting_down() {
+            return None;
+        }
         let list = self.get(slug, id).map(|t| done_check::entries(&t.json)).unwrap_or_default();
         let cmd = end.command.clone();
         let stopped = run.st.lock().stop_requested;
@@ -469,7 +469,7 @@ impl RunLoop {
             let mut p = end.base.clone();
             p.extend(obj(json!({ "outcome": "stopped", "error": null, "lastActivity": null, "doneChecks": done_check::with_entry(list, entry("stopped", None)) })));
             p.extend(self.drop_auto_wait(slug, id));
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return None;
         };
         if res.ok {
@@ -506,8 +506,9 @@ impl RunLoop {
             p.extend(crate::git::pr::add_prs(&Value::Object(cur.json.clone()), &end.urls));
         }
         says_close(&mut p, end.result.as_ref());
-        self.patch_quiet(slug, id, p);
-        self.families.report_to_main(slug, id, &text);
+        if self.end_patch(slug, id, p) {
+            self.families.report_to_main(slug, id, &text);
+        }
         None
     }
 
@@ -515,13 +516,7 @@ impl RunLoop {
     async fn blocking_end(self: &Arc<Self>, run: &Arc<ActiveRun>, comment: String, extra: Map<String, Value>) {
         let me = self.clone();
         let r = run.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            me.note(&r.slug, &r.id, &comment);
-            let mut p = me.end_status(&r);
-            p.extend(extra);
-            me.patch_quiet(&r.slug, &r.id, p);
-        })
-        .await;
+        let _ = tokio::task::spawn_blocking(move || me.end_early(&r, &comment, extra)).await;
     }
 
     /// `dropAutoWait`: a stopped ticket no longer waits for an auto-huddle slot.
@@ -986,10 +981,7 @@ impl RunLoop {
             });
             if guard.is_none() {
                 let msg = "The teammate changed. Check the ticket desk before trying again.";
-                self.note(&slug, &id, msg);
-                let mut end = self.end_status(run);
-                end.extend(obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null })));
-                self.patch_quiet(&slug, &id, end);
+                self.end_early(run, msg, obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null })));
                 return None;
             }
             guard
@@ -1329,6 +1321,12 @@ impl RunLoop {
             self.bus.emit_json(json!({ "type": "draft", "profile": slug, "id": id, "text": "", "final": (self.opts.mask)(&draft) }));
         }
         run.st.lock().draft.clear();
+        // Taken, so a step's write set for the end of its throttle window (non-Claude runs) finds nothing left. Read
+        // before the wait, which shows a line of its own.
+        let pending = live.lock().pending_activity.take();
+        let last = pending.map(Value::String).unwrap_or_else(|| self.get(slug, id).and_then(|t| t.get("lastActivity").cloned()).unwrap_or(Value::Null));
+        // Before anything is read or written: a Stop or a move during the wait counts below.
+        self.wait_for_room(run);
         if self.shutting_down() {
             return Next::Done;
         }
@@ -1345,8 +1343,6 @@ impl RunLoop {
         let started = session.existed || crate::provider::transcript(provider.id(), &session.session_id).is_some() || provider.conversation_started(&out.events);
         let refine = prep.refine;
         let quiet = prep.quiet;
-        // Taken, so a step's write set for the end of its throttle window (non-Claude runs) finds nothing left.
-        let pending = live.lock().pending_activity.take();
         let mut base = self.end_status(run);
         base.insert("stalled".into(), Value::Null);
         base.insert("sessionStarted".into(), Value::Bool(started));
@@ -1394,7 +1390,6 @@ impl RunLoop {
         if chat.is_none() && (unread || prep.ticket.is(super::resting::WHOLE)) {
             base.insert(super::resting::WHOLE.into(), if unread { Value::Bool(true) } else { Value::Null });
         }
-        let last = pending.map(Value::String).unwrap_or_else(|| self.get(slug, id).and_then(|t| t.get("lastActivity").cloned()).unwrap_or(Value::Null));
         base.insert("lastActivity".into(), last);
         let with = |extra: Value| -> Map<String, Value> {
             let mut p = base.clone();
@@ -1412,7 +1407,7 @@ impl RunLoop {
             self.note(slug, id, "Run stopped by user.");
             let mut p = with(json!({ "outcome": "stopped", "error": null, "lastActivity": null }));
             p.extend(self.drop_auto_wait(slug, id));
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return Next::Done;
         }
         // The account hit its usage limit: not a failure of the work. Quiet turns too (a reply to another ticket, a
@@ -1472,7 +1467,7 @@ impl RunLoop {
             let lines: Vec<&str> = shown.split('\n').collect();
             let tail = lines[lines.len().saturating_sub(3)..].join("\n");
             self.note(slug, id, &format!("Run failed (exit {}): {tail}", out.code));
-            self.patch_quiet(slug, id, with(json!({ "outcome": "failed", "error": shown })));
+            self.end_patch(slug, id, with(json!({ "outcome": "failed", "error": shown })));
             return Next::Done;
         }
         let body = js::trim(&super::text::result_body(&final_text)).to_string();
@@ -1522,7 +1517,7 @@ impl RunLoop {
             if current.kind.as_deref() == Some("test") && !current.is("autoHuddle") && r.status == "done" {
                 p.insert("verdict".into(), r.verdict.clone().map(Value::String).unwrap_or(Value::Null));
             }
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return Next::Done;
         }
         if refine || quiet {
@@ -1534,7 +1529,7 @@ impl RunLoop {
             } else if current.outcome_is("needs_input") && took_back(&current, started_at) {
                 p.insert("outcome".into(), Value::Null);
             }
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return Next::Done;
         }
         let blocked = result.as_ref().is_some_and(|r| r.status == "blocked");
@@ -1552,7 +1547,7 @@ impl RunLoop {
             {
                 p.insert("reopenedFrom".into(), json!({ "status": st, "outcome": oc }));
             }
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return Next::Done;
         }
         if let Some(c) = &chat
@@ -1568,7 +1563,7 @@ impl RunLoop {
             let oc = if oc.as_str() == Some("needs_input") && took_back(&current, started_at) { &Value::Null } else { oc };
             let mut p = with(json!({ "status": st, "outcome": outcome_after_reply(oc), "badEndAt": current.get("badEndAt"), "error": null, "lastActivity": null }));
             says_close(&mut p, result.as_ref());
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return Next::Done;
         }
         // A quiet schedule's run that found nothing: Done without a word to the user.
@@ -1580,7 +1575,10 @@ impl RunLoop {
             let summary = if !r.summary.is_empty() { r.summary.clone() } else if !body.is_empty() { body.clone() } else { "Nothing new.".into() };
             run.st.lock().quiet_end = Some((summary.clone(), spent_with(&spend)));
             self.note(slug, id, &summary);
-            self.patch_quiet(slug, id, with(json!({ "status": "done", "outcome": "done", "error": null, "lastActivity": null })));
+            if !self.end_patch(slug, id, with(json!({ "status": "done", "outcome": "done", "error": null, "lastActivity": null }))) {
+                run.st.lock().quiet_end = None;
+                return Next::Done;
+            }
             self.note(slug, id, "Moved it to done: the scheduled run found nothing for you.");
             return Next::Done;
         }
@@ -1614,7 +1612,7 @@ impl RunLoop {
         {
             let mut p = with(json!({ "status": "in_progress", "outcome": null, "error": null, "lastActivity": rules::auto_huddle_activity(auto) }));
             p.extend(prs(&current, &urls));
-            self.patch_quiet(slug, id, p);
+            self.end_patch(slug, id, p);
             return Next::Done;
         }
         // The board's done check: a run that changed files and says it's done is checked before it can end that way.
@@ -1688,7 +1686,9 @@ impl RunLoop {
         }
         p.insert("error".into(), Value::Null);
         let to_done = p.get("status").and_then(Value::as_str) == Some("done") && current.status != "done" && target.is_none();
-        self.patch_quiet(slug, id, p);
+        if !self.end_patch(slug, id, p) {
+            return Next::Done;
+        }
         if to_done {
             self.note(slug, id, if tool_done { "Moved it to done: its run finished the task." } else { "Back to Done: its run has ended and it was there before." });
         }

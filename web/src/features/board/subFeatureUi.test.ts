@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { familyLineText, partChip } from "./cardState";
 import { linkHints } from "../../lib/linkHints";
 import { groupByColumn } from "./columns";
-import { searchBoard, textMatch } from "../ticket/toolTickets";
+import { searchBoard, textMatch, unseenFound } from "../ticket/toolTickets";
 
 const tk = (id: string, x: Record<string, unknown> = {}) => ({ id, title: id, body: "", status: "review", createdAt: `2026-11-10T10:0${id.length}:00Z`, updatedAt: "2026-11-10T10:00:00Z", ...x });
 
@@ -82,4 +82,36 @@ test("Part of hover texts say what will happen, in plain words", () => {
   for (const h of [linkHints({ main: true }, "linked", 2), linkHints({ tool: true }, "chat", 0), linkHints({}, null, 0)]) {
     for (const s of Object.values(h)) expect(s).not.toMatch(/tool ticket|main ticket|\btree\b|worktree/i);
   }
+});
+
+// The same rule as the server's Done search (done_search in data/src/index/scope.rs): change both.
+test("search: a title with every typed word at a word's start matches in any order, a description only as typed", () => {
+  const t = (title: string, body = "") => ({ id: "t_1", title, body }) as any;
+  const hit = (title: string, q: string, body = "") => textMatch(t(title, body), q);
+  expect(hit("Wedding page for Mia", "page wedding")).toBe(true);
+  expect(hit("Wedding page for Mia", "mia  wed")).toBe(true);
+  expect(hit("新家厨房和衣柜报价", "衣柜 厨房")).toBe(true);
+  // As typed: anywhere, also in the middle of a word and in the description.
+  expect(hit("Wedding page", "edding pa")).toBe(true);
+  expect(hit("Mia", "wedding page", "The wedding page")).toBe(true);
+  expect(hit("Mia", "page wedding", "The wedding page")).toBe(false);
+  expect(hit("Wedding", "page wedding", "The page")).toBe(false);
+  // A word's middle, scattered letters, and words that only run together don't count.
+  expect(hit("Backoffice mockup", "mockup office")).toBe(false);
+  expect(hit("Print the menu", "in menu")).toBe(false);
+  expect(hit("Mockup", "mock up")).toBe(false);
+});
+
+test("search: what is left to load leaves out every card already held, whichever way it came", () => {
+  const card = (n: number, x: object = {}) => ({ id: `t_${n}`, title: `Cake ${n}`, body: "", status: "done", order: n, tags: ["shop"], ...x }) as any;
+  const page = Array.from({ length: 100 }, (_, i) => card(i));
+  const main = card(200, { title: "Party", main: true });
+  const task = card(201, { title: "Cake for the party", tool: true, partOf: "t_200", tags: [] });
+  // Its own page, a held card further down, a main ticket shown for its hidden task; not an open card or another tag's.
+  const held = [card(5), card(110), card(300, { status: "review" }), card(301, { title: "Tea" }), card(302, { tags: ["home"] })];
+  expect(unseenFound({ tickets: [...page, main, task], matched: 120 }, held, "cake", ["shop"])).toBe(18);
+  expect(unseenFound({ tickets: page, matched: 100 }, [], "cake", [])).toBe(0);
+  expect(unseenFound({ tickets: page }, [], "cake", [])).toBe(0);
+  // Tags alone: every card that has one.
+  expect(unseenFound({ tickets: page, matched: 120 }, held, "", ["shop"])).toBe(18);
 });

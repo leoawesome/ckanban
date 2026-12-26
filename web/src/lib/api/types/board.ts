@@ -223,7 +223,7 @@ export interface TicketPage {
   tickets: Ticket[]; doneTotal: number;
   /** All of the board's tags, most used first, with how many cards have each (older servers: missing). */
   tags?: { name: string; count: number }[];
-  /** A search by tags alone: how many Done cards have one of them; `tickets` is one page of those. */
+  /** A Done search: how many Done cards it finds; `tickets` is one page of those, with what belongs to them (older servers: only for tags alone). */
   matched?: number;
   /** Asked with after: Done's fingerprint down to it (null: not in Done). */ doneHead?: string | null;
 }

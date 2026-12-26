@@ -127,8 +127,13 @@ pub enum Reply {
     File(PathBuf, Vec<(String, String)>),
 }
 
+/// The system's words for a full disk, in the board's own.
+fn plain_words(msg: &str) -> String {
+    msg.replace(&std::io::Error::from_raw_os_error(libc::ENOSPC).to_string(), "No space left on the disk")
+}
+
 fn err((status, msg): Refusal) -> Reply {
-    Reply::Json(status, json!({ "error": msg }))
+    Reply::Json(status, json!({ "error": plain_words(&msg) }))
 }
 
 /// Saves a board's keys from a key box (`passes.saveBoardKeys`, the server's pass store): the names saved.
@@ -2647,6 +2652,20 @@ mod connect_card_tests {
         assert_eq!(post(&w, &id2, "connect-cards/tu_connect", json!({ "state": "skipped" })).0, 202);
         w.carry_on_connect("b", &id2);
         assert_eq!(core.tickets.get("b", &id2).unwrap().get("connectCards").unwrap()["tu_connect"]["state"], "skipped");
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_disk_is_said_in_plain_words() {
+        let e = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
+        for (raw, plain) in [(e.clone(), "No space left on the disk"), (format!("Not saved: {e}"), "Not saved: No space left on the disk"), ("ticket not found".into(), "ticket not found")] {
+            let Reply::Json(500, v) = err((500, raw)) else { panic!("a JSON answer") };
+            assert_eq!(v["error"], plain);
+        }
     }
 }
 

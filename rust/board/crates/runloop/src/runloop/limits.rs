@@ -132,7 +132,9 @@ impl RunLoop {
         if let Some((f, _, log)) = again {
             p.extend(obj(json!({ "followUp": f, "followUpLog": log })));
         }
-        self.patch_quiet(slug, id, p);
+        if !self.end_patch(slug, id, p) {
+            return;
+        }
         // Messages this run never read wait for the teammate (after the write above, so one sent meanwhile counts too).
         let _ = self.tickets.update_with(slug, id, |meta| {
             let mut p = Map::new();

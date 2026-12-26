@@ -282,14 +282,19 @@ impl RunHooks {
         Ok(())
     }
 
-    /// The user moved a running ticket: its run stops and ends in `target`; waits for its end.
+    /// The user moved a running ticket: its run stops and ends in `target`; waits for its end. None: the ticket is being
+    /// deleted.
     pub fn stop_run(&self, slug: &str, id: &str, target: Option<&str>) -> BoxFuture<'static, ()> {
         let r = self.runs.run_of(slug, id);
         let runs = self.runs.clone();
         let target = target.map(str::to_string);
         Box::pin(async move {
             let Some(r) = r else { return };
-            r.st.lock().target_status = target;
+            {
+                let mut st = r.st.lock();
+                st.deleting = target.is_none();
+                st.target_status = target;
+            }
             let (rl, r2) = (runs.clone(), r.clone());
             let _ = tokio::task::spawn_blocking(move || rl.stop_run(&r2)).await;
             r.finished().await;

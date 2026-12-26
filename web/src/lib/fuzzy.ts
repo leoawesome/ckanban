@@ -29,6 +29,29 @@ export function fuzzyMatch(text: string, query: string): FuzzyMatch | null {
 }
 
 /**
+ * Each typed word (lowercase) at the start of a word in the text (lowercase), or anywhere for one that begins with a
+ * Chinese character, as Chinese has no spaces; in any order. Where they stand, or null when one is missing.
+ */
+function wordsAt(t: string, words: string[]): Set<number> | null {
+  const at = new Set<number>();
+  for (const w of words) {
+    const chinese = /^\p{Script=Han}/u.test(w);
+    let i = t.indexOf(w);
+    while (i > 0 && !chinese && !/\W/.test(t[i - 1])) i = t.indexOf(w, i + 1);
+    if (i < 0) return null;
+    for (let k = 0; k < w.length; k++) at.add(i + k);
+  }
+  return at;
+}
+
+/** Whether two or more typed words are all in the text by bestMatch's word rule, never by scattered letters. */
+export function hasWords(text: string, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const t = text.toLowerCase();
+  return words.length > 1 && t.length === text.length && !!wordsAt(t, words);
+}
+
+/**
  * fuzzyMatch, but typed words with spaces between them count as found when the text has them as a phrase, or each one
  * at the start of a word (a word that begins with a Chinese character: anywhere, as Chinese has no spaces), in any
  * order. fuzzyMatch alone drops the spaces, so "holiday hours" would only be scattered
@@ -45,14 +68,8 @@ export function bestMatch(text: string, query: string): FuzzyMatch | null {
   const phrase = words.join(" ");
   const direct = t.indexOf(phrase);
   if (direct >= 0) return { score: Math.min((wordStart(direct) ? -1000 : -500) + direct, -1), at: span(direct, phrase.length) };
-  const at = new Set<number>();
-  for (const w of words) {
-    const chinese = /^\p{Script=Han}/u.test(w);
-    let i = t.indexOf(w);
-    while (i >= 0 && !chinese && !wordStart(i)) i = t.indexOf(w, i + 1);
-    if (i < 0) return fuzzyMatch(text, query);
-    for (const k of span(i, w.length)) at.add(k);
-  }
+  const at = wordsAt(t, words);
+  if (!at) return fuzzyMatch(text, query);
   return { score: -1, at: [...at].sort((a, b) => a - b) };
 }
 

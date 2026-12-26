@@ -171,21 +171,25 @@ pub fn fuzzy_match(text: &str, query: &str) -> Option<(f64, Vec<usize>)> {
 }
 
 /// The typed words, lower case, as `best_match` takes them (split once per search, not per title).
-fn query_words(query: &str) -> Vec<Vec<u16>> {
+pub(super) fn query_words(query: &str) -> Vec<Vec<u16>> {
     query.split(is_space).filter(|w| !w.is_empty()).map(lower16).collect()
 }
 
 /// `bestMatch`'s score: typed words with spaces between them count as found when the title has them as a phrase, or
 /// each one at the start of a word (a word that begins with a Chinese character: anywhere), in any order; otherwise `fuzzy_match`.
 fn best_match(text: &str, query: &str, words: &[Vec<u16>]) -> Option<f64> {
-    let loose = || fuzzy_match(text, query).map(|(s, _)| s);
+    words_match(text, words).or_else(|| fuzzy_match(text, query).map(|(s, _)| s))
+}
+
+/// `best_match` without `fuzzy_match`: None for a single word too. The board search's rule for titles (`done_search`).
+pub(super) fn words_match(text: &str, words: &[Vec<u16>]) -> Option<f64> {
     if words.len() < 2 {
-        return loose();
+        return None;
     }
     let t = lower16(text);
     // As on the page, where the marked letters would be the wrong ones.
     if t.len() != len16(text) {
-        return loose();
+        return None;
     }
     let word_start = |i: usize| i == 0 || non_word(t[i - 1]);
     if let Some(d) = index_of(&t, &words.join(&(b' ' as u16)), 0) {
@@ -202,7 +206,7 @@ fn best_match(text: &str, query: &str, words: &[Vec<u16>]) -> Option<f64> {
         }
         false
     };
-    if words.iter().all(starts_a_word) { Some(-1.0) } else { loose() }
+    words.iter().all(starts_a_word).then_some(-1.0)
 }
 
 fn match_tier(score: f64) -> u8 {

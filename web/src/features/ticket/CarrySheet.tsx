@@ -65,10 +65,10 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
   const same = able.length > 0 && able.every((x) => x.loses.join() === able[0].loses.join() && x.loses.length > 0);
   const lost = same ? losesLine(able[0], botName)?.replace(`@${botName(able[0].who)} can't`, able.length === 1 ? `@${botName(able[0].who)} can't` : "They can't") : null;
   const row = (x: DeskOption) => (
-    <OptionRow key={x.who} mate={{ ...deskMate(x.who, { ai: x.ai, saved }), handle: botName(x.who) }} off={x.canWork && !busy ? undefined : x.canWork ? (busy === x.who ? "Sits down…" : line(x)) : optionLine(x, now, who)}
+    <OptionRow key={x.who} mate={{ ...deskMate(x.who, { ai: x.ai, saved }), handle: botName(x.who) }} off={x.canWork && !busy ? undefined : x.canWork ? (busy === x.who ? "Sits down…" : line(x)) : optionLine(x, now, botName(who))}
       state={x.canWork ? "plain" : undefined} sub={line(x)} onPick={() => void act(x.who, () => carryOn(slug, ticket, x.who, botName(x.who)))} />
   );
-  const line = (x: DeskOption) => `${optionLine(x, now, who)}${!same && x.loses.length ? `. Can't use ${x.loses.map((l) => (l === "chrome" ? "your Chrome" : "your Connections")).join(" or ")}` : ""}`;
+  const line = (x: DeskOption) => `${optionLine(x, now, botName(who))}${!same && x.loses.length ? `. Can't use ${x.loses.map((l) => (l === "chrome" ? "your Chrome" : "your Connections")).join(" or ")}` : ""}`;
   const first = allRest(o) ? backFirst(o, who, now, botName) : null;
   if (deskLocked(ticket) || o?.running) return overPage(<Modal title="Who carries on?" onClose={onClose}><p>Pause before switching teammates.</p></Modal>);
   return overPage(

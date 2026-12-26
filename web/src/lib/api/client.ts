@@ -277,7 +277,7 @@ export const api = {
     req<TicketPage>("GET", `${t(slug)}?scope=done&offset=${offset}${after ? `&after=${encodeURIComponent(after)}` : ""}`),
   /** These tickets with their families. */
   ticketsByIds: (slug: string, ids: string[]) => req<TicketPage>("GET", `${t(slug)}?scope=ids&ids=${ids.map(encodeURIComponent).join(",")}`),
-  /** Finished tickets matching the board search (text and/or tags). Tags alone come a page at a time: the next after `skip`. */
+  /** Finished tickets matching the board search (text and/or tags), a page at a time: the next after `skip` cards. */
   searchDone: (slug: string, q: string, tags: string[], skip = 0) => req<TicketPage>("GET",
     `${t(slug)}?scope=search&q=${encodeURIComponent(q)}${tags.length ? `&tags=${tags.map(encodeURIComponent).join(",")}` : ""}${skip ? `&skip=${skip}` : ""}`),
   huddleRoles: (slug: string) => req<import("./types/huddle").HuddleRoles>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-roles`),

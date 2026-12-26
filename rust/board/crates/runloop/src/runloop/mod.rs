@@ -41,6 +41,7 @@ mod slots;
 mod history;
 pub mod undo;
 mod review_size;
+mod room;
 pub mod tool_time;
 pub mod text;
 pub mod wiring;

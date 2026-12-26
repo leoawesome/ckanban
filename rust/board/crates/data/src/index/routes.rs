@@ -294,13 +294,9 @@ impl Reads {
                     }
                     "search" => {
                         let (q, tags) = (param(query, "q").unwrap_or_default(), list_param(query, "tags"));
-                        if js_trim(&q).is_empty() {
-                            let (picked, all) = done_tagged(&list, &tags, num("skip"));
-                            matched = Some(all);
-                            picked
-                        } else {
-                            done_search(&list, &q, &tags)
-                        }
+                        let (picked, all) = if js_trim(&q).is_empty() { done_tagged(&list, &tags, num("skip")) } else { done_search(&list, &q, &tags, num("skip")) };
+                        matched = Some(all);
+                        picked
                     }
                     _ => ids_scope(&list, &list_param(query, "ids")),
                 };

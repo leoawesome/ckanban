@@ -19,7 +19,7 @@ import { automationInHash } from "../features/schedules/automations";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
 import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
-import { allTags, hasTags, parseSearch, typedTags, unseenTagged, type TagCount } from "../features/board/tagText";
+import { allTags, hasTags, parseSearch, typedTags, type TagCount } from "../features/board/tagText";
 import { KnownTags } from "../features/board/knownTags";
 import { BoardSearch } from "../features/board/BoardSearch";
 
@@ -78,7 +78,7 @@ import { ColumnPicker } from "../components/ColumnPicker";
 import { setThemeChoice, type ThemeChoice } from "./theme";
 import { afterBar, ticketActions } from "../features/board/ticketActions";
 import { onBoard } from "../features/family/family";
-import { searchBoard, textMatch } from "../features/ticket/toolTickets";
+import { FOUND_PAGE, searchBoard, textMatch, unseenFound } from "../features/ticket/toolTickets";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DeleteTicketDialog } from "../features/ticket/DeleteTicketDialog";
 import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/familyActions";
@@ -1177,7 +1177,7 @@ export function App() {
   // A new request is pending even during debounce, including when retyping a cleared query.
   const lookup = useMemo(() => slug && (q || tagKey) ? { board: slug, q, tagKey } : null,
     [slug, q, tagKey, attempt, ticketsLoaded]);
-  // got: how many finished cards a search by tags alone brought so far; more: how many it still has.
+  // got: how many of the finished cards it finds were asked for so far; more: how many of them aren't loaded.
   const [result, setResult] = useState<{ request: NonNullable<typeof lookup>; failed: boolean; got: number; more: number }>();
   const doneStatus = !lookup ? "" : result?.request !== lookup ? "Searching Done…"
     : result.failed ? "Couldn’t search Done" : "";
@@ -1189,29 +1189,29 @@ export function App() {
     const timer = setTimeout(() => {
       api.searchDone(board, q, tags).then((page) => {
         if (!current) return;
-        const more = unseenTagged(page, ticketsRef.current, tags);
+        const more = unseenFound(page, ticketsRef.current, q, tags);
         takeExtra(board, page);
-        setResult({ request: lookup, failed: false, got: page.tickets.length, more });
+        setResult({ request: lookup, failed: false, got: FOUND_PAGE, more });
       }).catch(() => {
         if (current) setResult({ request: lookup, failed: true, got: 0, more: 0 });
       });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
   }, [lookup, ticketsLoaded, takeExtra]);
-  // Tags alone can match more finished cards than one answer holds: Done counts the rest and loads them as it does its own.
-  const taggedMore = lookup && result?.request === lookup && !q && !activeFilters.length ? result.more : 0;
-  const [taggedLoading, setTaggedLoading] = useState(false);
-  const loadMoreTagged = useCallback(() => {
-    if (!result || taggedLoading) return;
+  // A search can find more finished cards than one answer holds: Done counts the rest and loads them as it does its own.
+  const foundMore = lookup && result?.request === lookup && !activeFilters.length ? result.more : 0;
+  const [foundLoading, setFoundLoading] = useState(false);
+  const loadMoreFound = useCallback(() => {
+    if (!result || foundLoading) return;
     const { request, got } = result;
-    const tags = request.tagKey.split(",");
-    setTaggedLoading(true);
-    api.searchDone(request.board, "", tags, got).then((page) => {
-      const more = page.tickets.length ? unseenTagged(page, ticketsRef.current, tags) : 0;
+    const tags = request.tagKey ? request.tagKey.split(",") : [];
+    setFoundLoading(true);
+    api.searchDone(request.board, request.q, tags, got).then((page) => {
+      const more = page.tickets.length ? unseenFound(page, ticketsRef.current, request.q, tags) : 0;
       takeExtra(request.board, page);
-      setResult((r) => (r?.request === request ? { ...r, got: got + page.tickets.length, more } : r));
-    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error", quiet: true })).finally(() => setTaggedLoading(false));
-  }, [result, taggedLoading, takeExtra]);
+      setResult((r) => (r?.request === request ? { ...r, got: got + FOUND_PAGE, more } : r));
+    }).catch((e) => toast(`Couldn't load more of Done: ${(e as Error).message}`, { tone: "error", quiet: true })).finally(() => setFoundLoading(false));
+  }, [result, foundLoading, takeExtra]);
   // A click on a card's tag: only that tag, with the words typed beside it kept.
   const showTag = (tag: string) => { setTagFilter([tag]); setQuery(typedWords); };
   // Prev/next walk the visible tickets of the column the drawer opened in, in its order at that time, so
@@ -1822,7 +1822,7 @@ export function App() {
           {phone && <ChatLine text={typedWords} className="board-search-status" onOpen={() => setCommandBar(typedWords)} />}
           {/* Keep feedback available when phone search is folded. */}
           <div className={doneStatus ? "board-search-status" : "sr-only"}>
-            <span role="status">{doneStatus || (filtering ? matchLine(shownTickets.length + taggedMore) : "")}</span>
+            <span role="status">{doneStatus || (filtering ? matchLine(shownTickets.length + foundMore) : "")}</span>
             {lookup && result?.request === lookup && result.failed && (
               <button className="btn" aria-label="Retry Done search" onClick={() => {
                 if (phone && !phoneSearch) phoneSearchButton.current?.focus();
@@ -1831,7 +1831,7 @@ export function App() {
               }}>Retry</button>
             )}
           </div>
-          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={filtering ? { more: taggedMore, loading: taggedLoading, loadMore: loadMoreTagged } : { more: doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onAnswer={answerCard} onMove={move} onPin={pin} onTag={showTag} onAdd={() => setNewTicket(true)}
+          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={filtering ? { more: foundMore, loading: foundLoading, loadMore: loadMoreFound } : { more: doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onAnswer={answerCard} onMove={move} onPin={pin} onTag={showTag} onAdd={() => setNewTicket(true)}
             onTrack={(id, on) => {
               // Bring back pressed with the keyboard: the card keeps the focus in its new place.
               const keys = focusedCardId() === id && !!document.activeElement?.matches(":focus-visible");

@@ -521,3 +521,50 @@ test("All boards with only a tag typed opens an empty command bar, not one that 
     expect(document.querySelector(".cmdbar")!.textContent).not.toContain("Nothing matches");
   });
 });
+
+for (const [width, words, tags] of [[1280, "page wedding", ""], [390, "page wedding", ""], [1280, "page wedding #shop", "shop"]] as const)
+  test(`words${tags && " and a tag"}: Done counts all 120 matches and loads the rest, no card twice (${width}px)`, async () => {
+    const original = globalThis.fetch;
+    window.happyDOM.setInnerWidth(width);
+    location.hash = "#/east";
+    const card = (i: number, x: object = {}) => ticket(`t_w${i}`, { title: `Wedding page ${i}`, status: "done", tags: ["shop"], order: i, ...x });
+    const done = Array.from({ length: 120 }, (_, i) => card(i));
+    // On the board already: an open match, a finished one far down the list and one that doesn't match.
+    const open = [ticket("t_open", { title: "Wedding page", tags: ["shop"] }), done[115], card(900, { title: "Tea" })];
+    const asked: URLSearchParams[] = [];
+    globalThis.fetch = (async (path: string) => {
+      const url = new URL(path, location.href), p = url.searchParams;
+      if (url.pathname === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/east" }]);
+      if (url.pathname === "/api/tickets") return Response.json([]);
+      if (!url.pathname.endsWith("/tickets")) return new Promise(() => {});
+      if (p.get("scope") !== "search") return Response.json({ tickets: open, doneTotal: 121 });
+      asked.push(p);
+      const from = Number(p.get("skip") ?? 0);
+      // The first page brings a card out of its turn, as it does for a hidden task.
+      return Response.json({ tickets: [...done.slice(from, from + 100), ...(from ? [] : [done[110]])], doneTotal: 121, matched: 120 });
+    }) as unknown as typeof fetch;
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    try {
+      root.render(createElement(App));
+      await find(".sortable-card");
+      if (width < 720) (await find(".board-search-btn")).click();
+      const box = await find(".search input") as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, words);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      await until(() => asked.length === 1 && document.body.textContent!.includes("121 tickets match"), 3000);
+      const tile = () => document.querySelector(".col-done .tile-count, .col-done.tile-count")!.textContent;
+      expect(tile()).toBe("120");
+      (width < 720 ? await find(".bento-mini.col-done") : await find(".tile-more")).click();
+      (await find(".done-more .show-all")).click();
+      await until(() => !document.querySelector(".done-more"));
+      expect(asked.map((p) => [p.get("q"), p.get("tags") ?? "", p.get("skip")])).toEqual([["page wedding", tags, null], ["page wedding", tags, "100"]]);
+      expect(tile()).toBe("120");
+      expect(document.body.textContent).toContain("121 tickets match");
+      const ids = cardsIn("done");
+      expect(new Set(ids).size).toBe(ids.length);
+    } finally {
+      root.unmount();
+      window.happyDOM.setInnerWidth(1280);
+      globalThis.fetch = original;
+    }
+  });

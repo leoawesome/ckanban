@@ -89,7 +89,15 @@ pub struct Tickets {
     written: RwLock<Vec<Written>>,
     /// The board's teammates (`set_team`): the settings routes keep them in step, and `at_desk` asks them.
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
+    /// Tests: asked before each write to a ticket's folder, with the file; its error is the write's (a full disk).
+    disk: std::sync::OnceLock<DiskCheck>,
 }
+
+/// A stand-in for a disk that refuses writes (`Tickets::stand_in_disk`).
+pub type DiskCheck = Arc<dyn Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync>;
+
+/// What `Tickets::room` writes to see whether there is room: well over a run's end (its comment, the ticket's file).
+const ROOM_BYTES: usize = 1 << 20;
 
 pub fn now() -> String {
     iso(now_ms())
@@ -126,7 +134,38 @@ impl Tickets {
             starting: Default::default(),
             written: RwLock::new(Vec::new()),
             team: Default::default(),
+            disk: Default::default(),
         })
+    }
+
+    #[doc(hidden)]
+    pub fn stand_in_disk(&self, f: DiskCheck) {
+        let _ = self.disk.set(f);
+    }
+
+    fn disk(&self, file: &std::path::Path) -> std::io::Result<()> {
+        self.disk.get().map_or(Ok(()), |f| f(file))
+    }
+
+    /// Whether the disk takes a ticket's next writes: a small file is written to its folder and removed.
+    pub fn room(&self, slug: &str, id: &str) -> std::io::Result<()> {
+        let file = self.ticket_dir(slug, id).join(format!(".room-{}", new_id()));
+        let r = self.disk(&file).and_then(|()| std::fs::write(&file, vec![b' '; ROOM_BYTES]));
+        let _ = std::fs::remove_file(&file);
+        r
+    }
+
+    /// Shows `patch` on the ticket without writing it: for a disk with no room. The next write, or a start, takes the
+    /// file's own values again.
+    pub fn show(&self, slug: &str, id: &str, patch: Map<String, Value>) {
+        let lock = self.lock(slug);
+        let _g = lock.lock();
+        let Some(t) = self.get(slug, id) else { return };
+        let mut json = t.json.clone();
+        json.extend(patch);
+        let t = Arc::new(Tk { json, ..(*t).clone() });
+        self.index.saved(slug, id, Some(t.clone()));
+        self.emit(slug, &t);
     }
 
     /// `maskSaved` for comments (the server's pass store; no masking until set).
@@ -346,7 +385,7 @@ impl Tickets {
             patch.insert("startRequested".into(), Value::Null);
         }
         let next = tfile::apply_patch(&current, &patch, &now(), keep_updated_at, |st| self.entry_order(slug, st));
-        tfile::write(&file, &next).map_err(|e| (500, e.to_string()))?;
+        self.disk(&file).and_then(|()| tfile::write(&file, &next)).map_err(|e| (500, e.to_string()))?;
         let last = current.meta.keys().next_back().cloned();
         Ok(self.installed(slug, id, &next, Some(last.as_deref().unwrap_or("updatedAt"))))
     }
@@ -378,6 +417,7 @@ impl Tickets {
         let file = self.ticket_dir(slug, id).join("comments.jsonl");
         let line = format!("{}\n", serde_json::to_string(&c).unwrap_or_default());
         use std::io::Write;
+        self.disk(&file).map_err(|e| (500, e.to_string()))?;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&file).map_err(|e| (500, e.to_string()))?;
         f.write_all(line.as_bytes()).map_err(|e| (500, e.to_string()))?;
         Ok(c)

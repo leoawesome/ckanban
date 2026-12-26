@@ -52,6 +52,10 @@ describe("a start sent again", () => {
     await until(() => s.runs("again").length === 1, 30_000, "the fake to start");
     const mid = await d.api("PATCH", `${T}/${t.id}`, start);
     expect([mid.status, mid.data.status]).toEqual([200, "in_progress"]);
+    // So does Move to Planning from that page.
+    const plan = await d.api("PATCH", `${T}/${t.id}`, { status: "planning", sawStatus: "backlog" });
+    expect([plan.status, plan.data.status]).toEqual([200, "in_progress"]);
+    expect((await view(d, SLUG, t.id)).running).toBe(true);
     gate.release();
     await settled(d, SLUG, t.id, (x) => x.status === "review" && x.outcome === "done");
     const late = await d.api("PATCH", `${T}/${t.id}`, start);
@@ -63,6 +67,16 @@ describe("a start sent again", () => {
     await until(() => s.runs("again").length === 2, 30_000, "the second run");
     await settled(d, SLUG, t.id, (x) => x.status === "review" && x.runCount === 2);
     expect("sawStatus" in meta(t.id)).toBe(false);
+  }, 60_000);
+
+  test("Planning chosen on a ticket the page showed as working stops it and moves it", async () => {
+    const gate = s.gate("back");
+    const t = await create("Back", `x ${s.set("back", [{ waitFile: gate.file }])}`);
+    await until(() => s.runs("back").length === 1, 30_000, "the fake to start");
+    const moved = await d.api("PATCH", `${T}/${t.id}`, { status: "planning", sawStatus: "in_progress" });
+    expect([moved.status, moved.data.status]).toEqual([200, "planning"]);
+    gate.release();
+    expect((await view(d, SLUG, t.id)).status).toBe("planning");
   }, 60_000);
 
   test("the same description saved twice is saved; another text on a stale one is refused", async () => {
