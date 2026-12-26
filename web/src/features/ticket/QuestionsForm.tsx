@@ -1,5 +1,5 @@
 import { useDeskName } from "./DeskName";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Question } from "../../lib/api";
 import { autoGrow } from "../../lib/autoGrow";
 import { browserStore, forget, loadSaved } from "../../lib/drafts";
@@ -15,7 +15,7 @@ import { QuestionText } from "./QuestionText";
 import { plainMarkdown } from "./miniMarkdown";
 import { usePhone } from "../../hooks/usePhone";
 import { reducedMotion } from "../../lib/motion";
-import { AUTO_NEXT_MS, autoNext, backStep, keyHint, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
+import { AUTO_GUARD_MS, AUTO_NEXT_MS, autoNext, backStep, keyHint, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
 import { QuestionPhotos } from "./QuestionPhotos";
 import { questionPhotos } from "./formPhotos";
 
@@ -87,6 +87,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   earlier?: { key: string; questions: Question[] };
 }) {
   const { who, Who } = useDeskName();
+  const ids = useId();
   const key = answered || replaced || closed || replied ? null : storageKey ?? null;
   // Progress saved for this form, or for the earlier form it asks again (same key), carried over question by question.
   const [progress, setProgress] = usePersistentState<Progress>(
@@ -102,8 +103,13 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   // A pick-one tap on the phone moves on after a moment; any other step change cancels that.
   const autoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(autoTimer.current), []);
+  // When it last moved on by itself. A tap on Next, Skip or Send answers right after was meant for the step before: it
+  // does nothing. The button doesn't look off meanwhile, which would flicker. The user's own step ends the wait.
+  const jumpedAt = useRef(-Infinity);
+  const unlessJumped = (act: () => void) => () => { if (performance.now() - jumpedAt.current >= AUTO_GUARD_MS) act(); };
   const setStep = (n: number) => {
     clearTimeout(autoTimer.current);
+    jumpedAt.current = -Infinity;
     setProgress((p) => ({ ...p, step: n }));
   };
   const setNote = (v: string) => setProgress((p) => ({ ...p, note: v }));
@@ -165,7 +171,10 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     const to = autoNext(step, total, q.multiSelect, pickAnswer(a, label, q.multiSelect), label);
     if (to === null) return;
     clearTimeout(autoTimer.current);
-    autoTimer.current = setTimeout(() => setProgress((p) => ({ ...p, step: to })), reducedMotion() ? 0 : AUTO_NEXT_MS);
+    autoTimer.current = setTimeout(() => {
+      jumpedAt.current = performance.now();
+      setProgress((p) => ({ ...p, step: to }));
+    }, reducedMotion() ? 0 : AUTO_NEXT_MS);
   };
 
   // "Or type your own": the words are part of the answer while they stand there (typeAnswer, pickAnswer). Typing also
@@ -282,9 +291,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   };
 
   return (
-    <div className={`qcard${steps ? " stepped" : ""}`} ref={root} tabIndex={-1} onKeyDown={onKey}>
+    <div className={`qcard${steps ? " stepped" : ""}`} ref={root} tabIndex={-1} role="group" aria-labelledby={`${ids}-title`} onKeyDown={onKey}>
       <div className="qcard-head">
-        <span className="qcard-title">{Who} has {total} question{total > 1 ? "s" : ""}</span>
+        <span id={`${ids}-title`} className="qcard-title">{Who} has {total} question{total > 1 ? "s" : ""}</span>
         {steps && <span className="muted small qprog-text">{progressText(step, total)}</span>}
         {total > 1 && !steps && <span className="qsteps" aria-label={`Step ${Math.min(step + 1, total)} of ${total}`}>
           {questions.map((_, i) => (
@@ -304,13 +313,13 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
       {!summary ? (
         <div className="qbody">
           <div className="qhead">
-            <div className="qquestion"><QuestionText as="span" text={q.question} />{q.multiSelect && <span className="muted small"> · pick any</span>}</div>
+            <div className="qquestion"><span id={`${ids}-question`}><QuestionText as="span" text={q.question} /></span>{q.multiSelect && <span className="muted small"> · pick any</span>}</div>
             <QuestionPhotos key={`photos-${step}`} photos={questionPhotos(q.images)} />
             {q.context?.trim() && (
               <details key={`ctx-${step}`} className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
             )}
           </div>
-          <div className="qopts" role={q.multiSelect ? "group" : "radiogroup"}>
+          <div className="qopts" role={q.multiSelect ? "group" : "radiogroup"} aria-labelledby={`${ids}-question`}>
             {q.options.map((o, i) => {
               const on = a.picked.includes(o.label);
               const option = (
@@ -392,9 +401,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
         )}
         <span className="muted small qhint">{keyHint(total, q.multiSelect, a.other, summary)}</span>
         {summary || total === 1 ? (
-          <button className="btn primary small qmain" disabled={disabled} onClick={() => send()}>{sending ? "Sending…" : total === 1 ? "Send answer" : "Send answers"}</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(send)}>{sending ? "Sending…" : total === 1 ? "Send answer" : "Send answers"}</button>
         ) : steps ? (
-          <button className="btn primary small qmain" disabled={disabled} onClick={() => setStep(nextStep(step, total))}>{nextLabel(a)}</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(() => setStep(nextStep(step, total)))}>{nextLabel(a)}</button>
         ) : (
           <button className="btn primary small qmain" disabled={disabled} onClick={next}>{step === total - 1 ? "Review →" : "Next →"}</button>
         )}

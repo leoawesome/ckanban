@@ -2,7 +2,15 @@
 import type { SendCard } from "../../lib/api";
 import { CHECK, attentionGoal, runFailed } from "./attentionGoal";
 
-interface Waiting { status: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null; }
+interface Waiting { status: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null;
+  cardWrite?: { uuid?: string; before?: unknown } | null; session?: { pendingProposalId?: string } | null; }
+
+/**
+ * Its newest plan is written into the ticket and only waits for a word: Start work, or a change. An answer in words
+ * after it, an Undo or a message from the user, and it is an ordinary reply again.
+ */
+const planReady = (t: Waiting): boolean =>
+  t.attention?.kind === "reply" && !!t.cardWrite?.before && !!t.cardWrite.uuid && t.session?.pendingProposalId === t.cardWrite.uuid;
 
 /**
  * A card in Planning or In Progress that waits for the user while it works or queues (a message to send): it shows the
@@ -25,6 +33,7 @@ export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "
   const tone = t.status === "planning" ? "plan" : "ask";
   if (kind === "huddle") return { text: "Huddle", tone };
   if (kind === "proposal") return { text: "Proposal", tone };
+  if (planReady(t)) return { text: "Plan ready", tone };
   const button = kind === "questions" ? attentionGoal(t.attention)?.button : undefined;
   if (button === CHECK) return { text: t.attention!.label.startsWith("Send") ? "Send?" : t.attention!.label.startsWith("Check") ? "Sent?" : "Not sent", tone };
   // Something else than a form asks (keys, a sign-in, a question in words): the button or the line above says what.
@@ -56,7 +65,8 @@ const SHORT: Record<string, string> = { "Answer questions": "Answer", "See what 
 
 /**
  * The card's one button: Mark done for work that is ready to check (a row click opens it), else what attentionGoal()
- * says the ticket needs ("Answer", "See why"), else Open. A failed run's card says why itself: Open.
+ * says the ticket needs ("Answer", "See why"), See plan for a plan that is ready (it opens the ticket, nothing starts
+ * from the board), else Open. A failed run's card says why itself: Open.
  */
 export function needAction(t: Waiting): { label: string; done: boolean } {
   if (t.attention?.kind === "share") return { label: "Open", done: false };
@@ -64,5 +74,6 @@ export function needAction(t: Waiting): { label: string; done: boolean } {
   if (runFailed(t)) return { label: "Open", done: false };
   const goal = attentionGoal(t.attention);
   if (goal) return { label: SHORT[goal.button] ?? goal.button, done: false };
+  if (planReady(t)) return { label: "See plan", done: false };
   return { label: t.attention?.kind === "reply" ? "Reply" : "Open", done: false };
 }

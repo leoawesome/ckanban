@@ -1,7 +1,7 @@
 // Question forms: small safe markdown (web/src/features/ticket/miniMarkdown.ts), the optional context, and replies that only repeat a form.
 import { expect, test } from "bun:test";
 import { inlineMarkdown, miniMarkdown, plainMarkdown } from "./miniMarkdown";
-import { answersMessage, isAnswersMessage, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
+import { answersMessage, isAnswersMessage, shownAnswers, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
 
 test("markdown: raw HTML is escaped, never passed through", () => {
   expect(miniMarkdown(`<img src=x onerror="alert(1)"> & <script>x</script>`))
@@ -138,4 +138,11 @@ test("asked again after a typed message: only the user's own picks and words com
   const other = [{ ...parts, multiSelect: false }, { ...skip, question: "Skip?" }, { ...layout, options: layout.options.slice(0, 1) }, layout] as typeof layoutQs;
   expect(carry(other, saved(tapped, words, pick("UI"))).answers).toEqual([pick("API"), pick("Yes"), pick("a: compact"), tapped]);
   expect(carry(turned, null).answers[0]).toEqual(pick("b: cards"));
+});
+
+test("the user's own answers show without the note that is there for the AI; nothing else changes", () => {
+  const sent = "My answers:\n- Which layout? → b: cards (not your pick: a: compact (small))\n- Which parts? → UI\nThanks (not your turn)";
+  expect(shownAnswers(sent)).toBe("My answers:\n- Which layout? → b: cards\n- Which parts? → UI\nThanks (not your turn)");
+  const typed = "I said b (not your pick: a)";
+  expect(shownAnswers(typed)).toBe(typed);
 });

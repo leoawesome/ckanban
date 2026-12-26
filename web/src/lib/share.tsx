@@ -1,9 +1,10 @@
 import DOMPurify from "dompurify";
-import { marked } from "marked";
+import { Marked } from "marked";
 import { useEffect, useRef } from "react";
 import { api, copy, type Ticket } from "./api";
 import { dismissToast, toast } from "../components/toast";
 import { fileApp } from "./host";
+import { tickBoxes } from "./tickBox";
 
 /** Raster images the server serves with their real type (SVG stays text there, so it is not previewed). */
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -58,10 +59,12 @@ export function revealFile(slug: string, ticketId: string, name: string) {
 // Same sanitising as the chat's Markdown, so pasted HTML carries no scripts or forms.
 const PURIFY = { FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option", "style", "iframe", "object", "embed", "script"], FORBID_ATTR: ["style"] };
 
+const markdown = new Marked({ renderer: tickBoxes });
+
 /** HTML for "Copy formatted": rendered Markdown, or an HTML file's own source. */
 export function formattedHtml(name: string, text: string): string {
   if (HTML.test(name)) return text;
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, PURIFY);
+  return DOMPurify.sanitize(markdown.parse(text, { async: false }) as string, PURIFY);
 }
 
 /** Puts the same words on the clipboard twice, formatted and plain. Throws where the browser can't (a phone over plain http). */

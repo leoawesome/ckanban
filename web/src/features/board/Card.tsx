@@ -109,6 +109,7 @@ function workingBadge(label: string, since?: string | null, title = label, mood?
 const seenWorking = new Map<string, boolean>();
 const finished = new Map<string, { mark: FinishMark; until: number }>();
 const FINISH_MS = 2400;
+const ASKS = new Set(["questions", "proposal", "reply"]);
 
 /** Forget the tickets no longer on the board (deleted, another board shown), so these maps don't only grow. */
 export function pruneCardMemory(count: number, idsNow: () => { has: (id: string) => boolean }) {
@@ -122,7 +123,8 @@ export function pruneCardMemory(count: number, idsNow: () => { has: (id: string)
 /**
  * For a moment after a run ends (working turns false), the mark it leaves: Claude's done, failed or waiting face (✓, ✕ or !
  * in its corner from 24px up), shown in place of the working face.
- * Null the rest of the time, and on first load (nothing was seen running).
+ * Null the rest of the time, on first load (nothing was seen running), and in place of "Finished" while the ticket asks
+ * for something: its own status says that. Looked at on every draw, as the question can arrive after the end of the run.
  */
 export function useFinishMark(working: boolean, t: Ticket): FinishMark | null {
   const [, rerender] = useState(0);
@@ -140,6 +142,7 @@ export function useFinishMark(working: boolean, t: Ticket): FinishMark | null {
     const timer = setTimeout(() => rerender((n) => n + 1), f.until - Date.now() + 20);
     return () => clearTimeout(timer);
   }, [f]);
+  if (f?.mark.tone === "ok" && ASKS.has(t.attention?.kind ?? "")) return null;
   return f?.mark ?? null;
 }
 

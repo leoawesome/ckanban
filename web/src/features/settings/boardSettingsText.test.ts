@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiSummary, boardFields, changes, generalSummary, problemText, SECTIONS, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
+import { aiSummary, boardFields, changes, deleteHelp, deleteQuestion, generalSummary, problemText, SECTIONS, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
@@ -80,4 +80,17 @@ describe("unsaved count", () => {
     expect(count({ copyFiles: [".env.local", ".env"] }).count).toBe(0);
     expect(count({ artifacts: false })).toEqual({ count: 1, sections: ["general"] });
   });
+});
+
+test("deleting a board names what goes, for any number of tickets", () => {
+  const rest = "this board's schedules, meetings and memory. This can't be undone.";
+  expect(deleteQuestion(3)).toBe(`Deletes 3 tickets with their chats and the files made in them, and ${rest}`);
+  expect(deleteQuestion(1)).toBe(`Deletes 1 ticket with its chat and the files made in it, and ${rest}`);
+  expect(deleteQuestion(0)).toBe(`Deletes ${rest}`);
+  expect(deleteQuestion(null)).toBe(`Deletes all tickets with their chats and the files made in them, and ${rest}`);
+  const folder = "Your folder and its version history stay as they are.";
+  expect(deleteHelp(3)).toBe(`Deletes its 3 tickets with their chats and files. ${folder}`);
+  expect(deleteHelp(1)).toBe(`Deletes its 1 ticket with its chat and files. ${folder}`);
+  expect(deleteHelp(0)).toBe(`It has no tickets. ${folder}`);
+  expect(deleteHelp(null)).toBe(`Deletes all its tickets with their chats and files. ${folder}`);
 });

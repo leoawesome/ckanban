@@ -73,3 +73,26 @@ test("a person who waits on a shared ticket: their name, and Open", () => {
   expect(needKind(t)).toEqual({ text: "Maya waits", tone: "ask" });
   expect(needAction(t)).toEqual({ label: "Open", done: false });
 });
+
+test("a written plan that waits for a word says Plan ready and leads to it; any other reply stays Your turn", () => {
+  const reply = { kind: "reply", label: "Reply" };
+  const plan = { status: "planning", attention: reply, cardWrite: { uuid: "p2", before: { title: "Bags", body: "" } }, session: { pendingProposalId: "p2" } };
+  expect(needKind(plan)).toEqual({ text: "Plan ready", tone: "plan" });
+  expect(needAction(plan)).toEqual({ label: "See plan", done: false });
+  const others = [
+    { ...plan, cardWrite: null },
+    { ...plan, session: null },
+    // His message after the plan: no plan waits any more.
+    { ...plan, session: { pendingProposalId: undefined } },
+    // Undone, or a newer plan that isn't written.
+    { ...plan, cardWrite: { undone: "p2" } },
+    { ...plan, session: { pendingProposalId: "p3" } },
+    { ...plan, cardWrite: { uuid: "p2" } },
+  ];
+  for (const t of others) {
+    expect(needKind(t)).toEqual({ text: "Your turn", tone: "plan" });
+    expect(needAction(t).label).toBe("Reply");
+  }
+  expect(needKind({ ...plan, attention: { kind: "questions", label: "3 questions" } }).text).toBe("Questions");
+  expect(needAction({ ...plan, status: "review", attention: { kind: "review", label: "Ready" } }).label).toBe("Mark done");
+});

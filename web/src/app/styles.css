@@ -536,12 +536,12 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 /* Working keeps the button's place, so the line doesn't change height. */
 .btn.disk-banner-busy { display: inline-flex; align-items: center; gap: var(--sp-2); }
 @media (max-width: 720px) {
-  /* Text on its own line, Free up space and × under it (the mockup's phone layout); both big enough to tap. */
-  .banner.disk-banner { flex-wrap: wrap; row-gap: var(--sp-2); }
+  /* Text on its own line, the buttons and × under it (the mockup's phone layout); all big enough to tap. */
+  .banner:is(.disk-banner, .has-action) { flex-wrap: wrap; row-gap: var(--sp-2); }
   /* The result has no button: its words share the line with ×. */
-  .banner.disk-banner.has-action > span:first-child { flex-basis: 100%; }
-  .disk-banner > .btn { min-height: var(--tap); }
-  .banner.disk-banner .icon-btn { width: var(--tap); height: var(--tap); }
+  .banner.has-action > span:first-child { flex-basis: 100%; }
+  .banner:is(.disk-banner, .has-action) > .btn { min-height: var(--tap); }
+  .banner:is(.disk-banner, .has-action) .icon-btn { width: var(--tap); height: var(--tap); }
 }
 /* Full Disk Access (features/diskaccess): the offer after macOS's popup, the steps under it, then a green line. */
 .banner.access-banner { background: var(--surface-2); color: var(--text); }
@@ -575,7 +575,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   /* Text on its own line, the button and × under it; both big enough to tap. A new AI version is short and has no
      has-action, so it shares one row with them. */
   .banner.update-banner { flex-wrap: wrap; row-gap: var(--sp-2); font-size: var(--fs-md); }
-  .banner.update-banner.has-action > span:first-child { flex-basis: 100%; }
   .update-banner > .btn { min-height: var(--tap); }
   /* What's new: a finger's height around the words, without moving the line. */
   .update-banner a { padding-block: var(--sp-4); }
@@ -593,7 +592,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .app-row.board-down > :not(.app-col):not(.overlay, .sheet-wrap, .side-panels, :has(.overlay, .sheet-wrap, .task-sheet)) { opacity: 0.55; transition: opacity var(--dur-fast); }
 @media (max-width: 720px) {
   .banner.down-strip { flex-wrap: wrap; row-gap: var(--sp-2); font-size: var(--fs-lg); }
-  .banner.down-strip.has-action > span:first-child { flex-basis: 100%; }
   .down-strip > .btn { min-height: var(--tap); }
 }
 /* Claude's sign-in (features/claudeSignin): a rounded strip under the header, yellow before it runs out, red once
@@ -1154,6 +1152,19 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .md code { background: var(--surface-2); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); }
 .md pre code { background: none; padding: 0; }
 .md p { margin: 0.5em 0; }
+/* "- [x] Paint" (lib/tickBox.ts): the sign is there for copying; drawn over it, as fonts give the two signs different
+   sizes. It stands where the bullet would; a numbered line keeps its number and has it beside the words. */
+.md .task-item { position: relative; }
+.md ul > .task-item { list-style: none; }
+.md .tick-box {
+  display: inline-block; position: relative; box-sizing: border-box; width: 1em; height: 1em; margin-right: 0.35em; overflow: hidden; vertical-align: -0.125em;
+  border: 1.5px solid currentColor; border-radius: var(--r-sm); line-height: 1; -webkit-text-fill-color: transparent;
+}
+.md .tick-box[aria-label="done"]::after {
+  content: ""; position: absolute; left: 0.25em; top: 0.04em; width: 0.2em; height: 0.44em;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.md ul > .task-item > .tick-box, .md ul > .task-item > p:first-child > .tick-box { position: absolute; margin: 0.28em 0 0 -1.4em; }
 
 .comments { display: flex; flex-direction: column; gap: var(--sp-3h); margin-bottom: var(--sp-4); }
 .comment { padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); }
@@ -3085,6 +3096,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
    apps, the likely one softly filled; a tap sends. Labels wrap; a press and hold edits, so no text selection or iOS
    callout on a long press. */
 .quick-row { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
+/* A card of the same reply (a plan, say) follows: the same space below as above. */
+.turn:has(+ .turn) > .turn-body > .quick-row { margin-bottom: var(--sp-3h); }
 .quick-reply {
   min-height: calc(var(--sp-7) + var(--sp-3)); max-width: 100%; padding: var(--sp-2) var(--sp-4);
   border: 1px solid var(--accent); border-radius: var(--r-pill); background: transparent; color: var(--accent-text);

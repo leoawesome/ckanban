@@ -164,3 +164,30 @@ test("a Draft without formatting, or a browser that can't take it, copies the pl
     .toEqual({ plain: "Hi, the desk is ready.\nCan you come at 4?\n\nThanks!", plainOnly: true, says: "Copied ✓" });
   expect((await copyDraftOf(DRAFT, false)).plain).toBe("Hi Sam,\nwe keep the date fully as agreed, see ABC-1.\n\n- the date\n- the price\n\nBest");
 });
+
+const boxes = (host: Element) => [...host.querySelectorAll(".tick-box")].map((b) => b.getAttribute("aria-label"));
+test("tick boxes show in front of their line: tight, nested, loose, numbered, and before bold words", () => {
+  const tight = render("- [x] Paint\n- [ ] Oil\n  - [x] Hinges\n- Plain");
+  expect(boxes(tight)).toEqual(["done", "not done", "done"]);
+  expect([...tight.querySelectorAll("li")].map((l) => l.classList.contains("task-item"))).toEqual([true, true, true, false]);
+  unmount!();
+  const loose = render("- [x] **Paint** the door\n\n- [ ] Oil\n\n- [x] `hinges`");
+  expect(boxes(loose)).toEqual(["done", "not done", "done"]);
+  expect([...loose.querySelectorAll("li")].every((l) => l.querySelector("p")!.firstElementChild!.classList.contains("tick-box"))).toBe(true);
+  unmount!();
+  expect(boxes(render("1. [x] Paint\n2. [ ] Oil"))).toEqual(["done", "not done"]);
+});
+
+test("instructions with tags as typed, and Copy formatted, keep the boxes too", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  act(() => root.render(createElement(Markdown, { text: "- [x] Paint <time>\n- [ ] Oil", tagsAsTyped: true })));
+  unmount = () => act(() => root.unmount());
+  expect(boxes(host)).toEqual(["done", "not done"]);
+  expect(host.textContent).toContain("Paint <time>");
+  const { formattedHtml } = await import("../../lib/share");
+  const html = formattedHtml("list.md", "- [x] Paint\n- [ ] Oil");
+  expect(html).toContain("\u2611");
+  expect(html).toContain("\u2610");
+  expect(html).not.toContain("<input");
+});

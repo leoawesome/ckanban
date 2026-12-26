@@ -17,6 +17,22 @@ export const SECTIONS: { id: SectionId; name: string; intro: string }[] = [
 
 export const sectionName = (id: SectionId): string => SECTIONS.find((s) => s.id === id)?.name ?? id;
 
+const FOLDER_STAYS = "Your folder and its version history stay as they are.";
+
+/** The Delete row's help. tickets null: not counted (yet). */
+export function deleteHelp(tickets: number | null): string {
+  if (tickets === 0) return `It has no tickets. ${FOLDER_STAYS}`;
+  const what = tickets === 1 ? "its 1 ticket with its chat and files" : `${tickets === null ? "all its" : `its ${tickets}`} tickets with their chats and files`;
+  return `Deletes ${what}. ${FOLDER_STAYS}`;
+}
+
+/** What "Delete board" says goes with the board: the server removes the board's whole folder. */
+export function deleteQuestion(tickets: number | null): string {
+  const what = tickets === 0 ? "" : tickets === 1 ? "1 ticket with its chat and the files made in it, and "
+    : `${tickets ?? "all"} tickets with their chats and the files made in them, and `;
+  return `Deletes ${what}this board's schedules, meetings and memory. This can't be undone.`;
+}
+
 /** One setting as the window compares it: its section and its value (anything JSON can hold). */
 export type FieldMap = Record<string, { section: SectionId; value: unknown }>;
 

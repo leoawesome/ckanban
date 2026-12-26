@@ -1713,7 +1713,7 @@ export function App() {
         </div>
       )}
       {profile && profile.pathExists === false && !dismissed.has(folderKey) && (
-        <div className="banner warn" role="status">
+        <div className={`banner warn${phoneTab === "settings" && !routine && !msgRoute ? "" : " has-action"}`} role="status">
           <span>Board folder <code>{profile.path}</code> does not exist. Tickets will not be picked up.</span>
           {!(phoneTab === "settings" && !routine && !msgRoute) && <button className="btn small" onClick={() => showPhoneTab("settings")}>Choose the folder</button>}
           <button className="icon-btn" aria-label="Dismiss" title="Hide until next time" onClick={() => dismiss(folderKey)}><CloseIcon size={12} /></button>
@@ -1721,7 +1721,7 @@ export function App() {
       )}
 
       {profile && checkinOffer(profile, mcp, schedules) && (
-        <div className="banner info" role="status">
+        <div className="banner info has-action" role="status">
           <span>
             Want a teammate to check {checkinOffer(profile, mcp, schedules)} every work hour and tell you what needs you? Hours with nothing new leave no ticket.
           </span>

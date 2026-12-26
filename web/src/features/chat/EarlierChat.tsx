@@ -8,6 +8,7 @@ import { fullTime, timeAgo } from "../../lib/time";
 import { earlierText } from "../usage/handoffText";
 import { Markdown } from "./Transcript";
 import { FileLinksProvider } from "../files/FileViewer";
+import { shownAnswers } from "../ticket/questionForms";
 
 /** The old chat, read-only, newest page first with "Show earlier messages" (GET /conversation?earlier=n). */
 export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, author, tries, onClose }: {
@@ -71,7 +72,7 @@ function EarlierEntry({ e, author }: { e: SessionEntry; author?: string | null }
     return (
       <div className="earlier-msg me">
         <div className="earlier-who">You {when}</div>
-        <div className="earlier-bubble"><Markdown text={e.text.split("<ckanban-context")[0].trim()} /></div>
+        <div className="earlier-bubble"><Markdown text={shownAnswers(e.text.split("<ckanban-context")[0].trim())} /></div>
       </div>
     );
   }

@@ -235,6 +235,10 @@ export function parseAnswers(text: string, questions: Pick<Question, "question">
 /** The note answersMessage adds after a single pick that differs from Claude's recommended option. */
 const NOT_YOUR_PICK = / \(not your pick: [^\n]*\)$/;
 
+/** The user's own answers as the chat shows them: without that note, which is there for the AI. Anything else stays as it is. */
+export const shownAnswers = (text: string) =>
+  (isAnswersMessage(text) ? text.replace(new RegExp(NOT_YOUR_PICK.source, "gm"), "") : text);
+
 /** One answer as the sent message shows it: the picked options, then the typed text, joined with "; ". */
 export function answerText(a: Answer): string {
   const parts = [...a.picked, ...(a.otherOn && a.other.trim() ? [a.other.trim()] : [])];

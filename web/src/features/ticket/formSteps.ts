@@ -4,6 +4,9 @@ import type { Answer } from "./questionForms";
 /** Wait after a pick-one tap before moving on, so the user sees their pick land. */
 export const AUTO_NEXT_MS = 250;
 
+/** After the form moved on by itself: how long its main button ignores a tap, which was meant for the step before. */
+export const AUTO_GUARD_MS = 700;
+
 /** Whether a form shows one question per step with a progress bar (phone, two or more questions). */
 export const stepped = (phone: boolean, total: number) => phone && total > 1;
 

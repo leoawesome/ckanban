@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { Marked, marked } from "marked";
+import { Marked } from "marked";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
@@ -15,6 +15,7 @@ import { DiagramZoom } from "./DiagramZoom";
 import { PhotoViewer } from "../../components/PhotoViewer";
 import { draftHtml, draftText } from "./draftText";
 import { copyRich } from "../../lib/share";
+import { tickBoxes } from "../../lib/tickBox";
 import { codePath, fileSpots, inCommand } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
 import { ClaudeFace } from "./ConvTurn";
@@ -38,11 +39,14 @@ function toolLabel(block: any): string {
 // disguised same-origin form could otherwise drive the local API, which runs Claude unattended.
 /** Markdown whose tags stay as typed ("scheduled <time>"): instructions hold placeholders, which HTML would swallow. */
 const asTyped = new Marked({ breaks: true, renderer: {
+  ...tickBoxes,
   html({ text, block }) {
     const words = text.trimEnd().replace(/&/g, "&amp;").replace(/</g, "&lt;");
     return block ? `<p>${words.replace(/\n/g, "<br>")}</p>` : words;
   },
 } });
+
+const markdown = new Marked({ breaks: true, renderer: tickBoxes });
 
 const PURIFY = {
   FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option", "style", "iframe", "object", "embed"],
@@ -458,7 +462,7 @@ const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, Tick
 export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped, names, wholeLinks }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean; names?: ReadonlyMap<string, string>; wholeLinks?: boolean }) {
   const links = useContext(FileLinkContext);
   const look = useLookOnly();
-  const clean = useMemo(() => DOMPurify.sanitize((tagsAsTyped ? asTyped.parse(text, { async: false }) : marked.parse(text, { async: false, breaks: true })) as string, PURIFY), [text, tagsAsTyped]);
+  const clean = useMemo(() => DOMPurify.sanitize((tagsAsTyped ? asTyped : markdown).parse(text, { async: false }) as string, PURIFY), [text, tagsAsTyped]);
   // Inside a ticket, paths of files that exist become chips; they show once the board says which exist.
   const wanted = useMemo(() => (links ? pathsIn(clean, names) : []), [clean, links, names]);
   const [files, setFiles] = useState<Set<string> | undefined>();

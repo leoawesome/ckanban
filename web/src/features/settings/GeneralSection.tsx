@@ -6,6 +6,7 @@ import { DiskAccessRow } from "../diskaccess/DiskAccessRow";
 import { VersionHistoryOffer } from "../board/VersionHistoryOffer";
 import { Group, Row, SwitchRow } from "./settingsParts";
 import { PICK_FOLDER_ERROR, type BoardForm } from "./useBoardForm";
+import { deleteHelp } from "./boardSettingsText";
 
 export function GeneralSection({ f }: { f: BoardForm }) {
   const id = useId();
@@ -52,10 +53,9 @@ export function GeneralSection({ f }: { f: BoardForm }) {
 
 /** The page's last group. */
 export function DeleteGroup({ ticketCount, onDelete }: { ticketCount: number | null; onDelete: () => void }) {
-  const tickets = ticketCount === null ? "all its tickets" : `its ${ticketCount} ticket${ticketCount === 1 ? "" : "s"}`;
   return (
     <Group title="Delete">
-      <Row label="Delete this board" help={`Removes ${tickets} with their chats. Your folder and its version history stay as they are.`}>
+      <Row label="Delete this board" help={deleteHelp(ticketCount)}>
         <button type="button" className="btn danger outline bset-delete" onClick={onDelete}>Delete board…</button>
       </Row>
     </Group>

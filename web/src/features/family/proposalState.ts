@@ -76,7 +76,7 @@ function isText(v: unknown): v is { title?: string; body?: string } {
 
 /** The started card's badge, by where the work is now. */
 export function startedTag(stage: StartedStage): string {
-  return stage === "review" ? "Moved to Review" : stage === "done" ? "Done" : "Moved to In Progress";
+  return stage === "review" ? "Moved to Need me" : stage === "done" ? "Done" : "Moved to In Progress";
 }
 
 /** The muted line next to the buttons, in plain words. */

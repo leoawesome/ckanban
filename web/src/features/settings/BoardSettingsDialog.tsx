@@ -20,7 +20,7 @@ import { useBoardForm } from "./useBoardForm";
 import { Fold, Group } from "./settingsParts";
 import { TeamRow } from "./WhoRows";
 import { botNames } from "../../hooks/botNames";
-import { FOLDER_NOTE, folderRefusal, foldsHold, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText } from "./boardSettingsText";
+import { deleteQuestion, FOLDER_NOTE, folderRefusal, foldsHold, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText } from "./boardSettingsText";
 
 type Defaults = Awaited<ReturnType<typeof api.teamDefaults>>;
 type BoardProps = {
@@ -256,10 +256,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
           onConfirm={async () => { await api.deleteProfile(profile.slug); page.onDeleted(); }}
           confirmDisabled={deleteName.trim() !== profile.name.trim()}
         >
-          <p>
-            Removes {ticketCount === null ? "all" : ticketCount} ticket{ticketCount === 1 ? "" : "s"} with their comments and transcripts
-            from <code>~/.claude-kanban</code>. This cannot be undone.
-          </p>
+          <p>{deleteQuestion(ticketCount)}</p>
           <p className="muted">Your folder <code>{profile.path}</code>, its version history and your Claude Code chats are not touched.</p>
           <label className="confirm-type">
             <span>Type <b>{profile.name}</b> to delete it</span>

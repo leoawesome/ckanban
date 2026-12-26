@@ -585,3 +585,42 @@ test("a form that closed another way has no button and forgets the picks, as bef
   expect(find(".qcard").querySelector("button")).toBeNull();
   expect(localStorage.getItem(storageKey)).toBeNull();
 });
+
+// The form moves on by itself after a pick on the phone: the main button then sits under a finger that meant the question before.
+test("on the phone a tap right after the form moved on by itself skips nothing", async () => {
+  await mount(390);
+  click(".qopt");
+  await settle(300);
+  expect(find(".qquestion").textContent).toBe("Where?");
+  click(".qmain");
+  expect(find(".qquestion").textContent).toBe("Where?");
+  await settle(750);
+  click(".qmain");
+  expect(find(".qquestion").textContent).toBe("Check your answers");
+});
+
+test("on the phone the same tap after the last question doesn't send; one after the wait does", async () => {
+  const { onSubmit } = await mount(390);
+  click(".qopt");
+  await settle(300);
+  click(".qopt");
+  await settle(300);
+  expect(find(".qquestion").textContent).toBe("Check your answers");
+  click(".qmain");
+  await settle();
+  expect(onSubmit).not.toHaveBeenCalled();
+  await settle(750);
+  click(".qmain");
+  await settle();
+  expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Blue\n- Where? → Office"]]);
+});
+
+test("after the user's own Next or Back there is no wait", async () => {
+  await mount(390);
+  click(".qopt");
+  await settle(300);
+  click(".qback");
+  click(".qmain");
+  click(".qmain");
+  expect(find(".qquestion").textContent).toBe("Check your answers");
+});
