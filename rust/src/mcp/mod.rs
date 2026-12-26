@@ -465,6 +465,11 @@ impl Ctx {
     pub fn home_chat(&self) -> Option<&str> {
         self.quick_chat()?.1.strip_prefix("home").filter(|b| !b.is_empty())
     }
+    /// Whether this process answers in a teammate's own chat while the Chat page is on: that page draws no key or connect
+    /// box. When the board can't say, it counts as on: a box nobody sees is worse than none.
+    pub async fn on_chat_page(&self) -> bool {
+        self.home_chat().is_some() && self.client.chat_page().await.map_or(true, |p| p.get("on") != Some(&Value::Bool(false)))
+    }
     /// An ask_ticket answer this process serves (`CKANBAN_ASK` = "<board>/<ticket>/<secret>"): the board and the one
     /// ticket it may read.
     pub fn ask(&self) -> Option<(&str, &str)> {
@@ -679,7 +684,8 @@ pub fn with_you_tool(t: Option<&Value>) -> bool {
 pub const SHOWN: &str = "Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.";
 
 /// The tools that only show the user a form or a card. The Chat page draws neither, so there they do nothing (no photo
-/// is copied either) and say so. `ask_keys` and `ask_connection` aren't here: their boxes also show on the Team page.
+/// is copied either) and say so. `ask_keys` and `ask_connection` aren't here: they have answers that need no box ("already
+/// saved"), and while the page is off the Team page shows their boxes. While it is on they say `NO_BOX_HERE`.
 const CARD_TOOLS: [&str; 9] = [
     "ask_questions",
     "propose_ticket",
@@ -692,6 +698,19 @@ const CARD_TOOLS: [&str; 9] = [
     "propose_snippet",
 ];
 const NOT_SHOWN: &str = "Not shown: this chat has no forms or cards. Ask in your reply, one question at a time, with the choices as suggested answers.";
+
+/// What `ask_keys` and `ask_connection` answer in place of a box on the Chat page (`Ctx::on_chat_page`). An error result,
+/// so no box counts as waiting.
+pub const NO_BOX_HERE: &str = "No box shown: this chat has none. Never ask for a key here, and never say it can be pasted here. Make a ticket on the board the key is for (this chat's own board when you need it yourself) whose job is to ask for it with ask_keys (a sign-in: ask_connection). Its box opens with Answer; tell the user that. If they paste a key here anyway, don't use or repeat it: say it should be replaced with a new one.";
+
+/// Where Connections is, as the tools say it, and the same for someone on the Chat page, which has no ⋯ menu on a phone.
+const CONNECTIONS_MENU: &str = "Connections (the ⋯ menu)";
+const CONNECTIONS_HERE: &str = "Connections (Menu on a phone, the ⋯ at the bottom left on a computer)";
+
+/// A tool's text with the way to Connections that is right where the user reads it.
+pub fn way_to_connections(text: &str, on_chat_page: bool) -> String {
+    if on_chat_page { text.replace(CONNECTIONS_MENU, CONNECTIONS_HERE) } else { text.to_string() }
+}
 
 /// What a card tool answers in a teammate's chat on the Chat page. None: another tool or another caller.
 fn not_shown(name: &str, cx: &Ctx) -> Option<&'static str> {

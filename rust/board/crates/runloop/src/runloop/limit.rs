@@ -284,11 +284,16 @@ fn today(now: f64, tz: Option<&str>) -> (i64, i64, i64) {
 /// 12:30am", "resets 16:00", "resets Oct 14, 9am", or "|<epoch seconds>". The time is in the zone the message names,
 /// else local time, and the next such time after now. Without a time: the next full hour.
 pub fn parse_reset(text: &str, now: f64) -> f64 {
+    said_reset(text, now).unwrap_or_else(|| next_full_hour(now))
+}
+
+/// The same, only when the message says it: None without a time.
+pub fn said_reset(text: &str, now: f64) -> Option<f64> {
     static EPOCH: OnceLock<Regex> = OnceLock::new();
     static RESET: OnceLock<Regex> = OnceLock::new();
     let epoch = EPOCH.get_or_init(|| Regex::new(r"\|\s*([0-9]{10})(?-u:\b)").expect("epoch regex"));
     if let Some(c) = epoch.captures(text) {
-        return c[1].parse::<f64>().unwrap_or(0.0) * 1000.0;
+        return Some(c[1].parse::<f64>().unwrap_or(0.0) * 1000.0);
     }
     let reset = RESET.get_or_init(|| {
         Regex::new(concat!(
@@ -298,13 +303,13 @@ pub fn parse_reset(text: &str, now: f64) -> f64 {
         ))
         .expect("reset regex")
     });
-    let Some(m) = reset.captures(text) else { return next_full_hour(now) };
+    let m = reset.captures(text)?;
     let mut h: i64 = m[3].parse().unwrap_or(0);
     let mi: i64 = m.get(4).map(|x| x.as_str().parse().unwrap_or(0)).unwrap_or(0);
     let ampm = m.get(5).map(|x| x.as_str().to_ascii_lowercase());
     if ampm.is_none() && m.get(4).is_none() {
         // A bare number ("resets 5") isn't a time.
-        return next_full_hour(now);
+        return None;
     }
     if ampm.as_deref() == Some("pm") && h < 12 {
         h += 12;
@@ -313,7 +318,7 @@ pub fn parse_reset(text: &str, now: f64) -> f64 {
         h = 0;
     }
     if h > 23 || mi > 59 {
-        return next_full_hour(now);
+        return None;
     }
     let mut tz: Option<String> = m.get(6).map(|x| crate::runs::js::trim(x.as_str()).to_string());
     if tz.as_deref().is_some_and(|z| zone_offset(z, now).is_none()) {
@@ -329,13 +334,13 @@ pub fn parse_reset(text: &str, now: f64) -> f64 {
         if at < now - 24.0 * HOUR_MS {
             at = wall_time(by + 1, month as i64, day, h, mi, tz);
         }
-        return at;
+        return Some(at);
     }
     let mut at = wall_time(by, bmo, bd, h, mi, tz);
     if at <= now {
         at = wall_time(by, bmo, bd + 1, h, mi, tz);
     }
-    at
+    Some(at)
 }
 
 /// Local calendar day (YYYY-MM-DD) for the per-day cap on automatic continues (`dayKey`).
@@ -364,6 +369,15 @@ mod tests {
         for days in [-800_000i64, -1, 0, 1, 19_000, 20_000, 60_000] {
             let (y, m, d) = civil_from_days(days);
             assert_eq!(days_from_civil(y, m, d), days);
+        }
+    }
+
+    #[test]
+    fn a_message_without_a_time_says_no_end() {
+        let now = 1_790_000_000_000.0;
+        assert_eq!(said_reset("You've hit your session limit · resets |1790003600", now), Some(1_790_003_600_000.0));
+        for t in ["You've hit your session limit", "resets 5", "resets at 99:99"] {
+            assert_eq!((said_reset(t, now), parse_reset(t, now)), (None, next_full_hour(now)), "{t}");
         }
     }
 

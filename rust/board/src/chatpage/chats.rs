@@ -126,7 +126,8 @@ impl ChatPage {
         Ok(json!({ "on": on, "home": home.as_ref().map(|h| &h.0), "homeName": home.as_ref().map(|h| &h.1), "chats": chats, "fresh": fresh }))
     }
 
-    /// The newest thing in a chat, for the list: `{at, from: "you"|"teammate"|"board", text}`.
+    /// The newest thing in a chat, for the list: `{at, from: "you"|"teammate"|"board", text}`; a line about a ticket also
+    /// has its `board` and `ticketId`, so the page can say how that ticket is now.
     fn last(&self, at: &Place) -> Value {
         let n = self.d.chats.page_rows(&at.home, &at.bot);
         if let Some(q) = self.d.chats.page_queue(&at.home, &at.bot).pop() {
@@ -143,7 +144,12 @@ impl ChatPage {
         match (said, line) {
             (s, Some(l)) if s.as_ref().is_none_or(|s| l["at"].as_str() > s["at"].as_str()) => {
                 let words = if l["what"] == "reminder" { &l["text"] } else { &l["title"] };
-                json!({ "at": l["at"], "from": "board", "what": l["what"], "text": short(words) })
+                let mut v = json!({ "at": l["at"], "from": "board", "what": l["what"], "text": short(words) });
+                if l["ticketId"].is_string() {
+                    v["board"] = l["board"].clone();
+                    v["ticketId"] = l["ticketId"].clone();
+                }
+                v
             }
             (s, _) => s.unwrap_or(Value::Null),
         }

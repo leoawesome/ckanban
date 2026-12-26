@@ -7,7 +7,7 @@ import { ALERT_OPENS } from "./alertOpens";
  * layer, so a confirm on top of a dialog on top of the ticket panel closes one at a time.
  */
 /** `order`: when it opened (the page draws an outer panel before what is inside it). */
-type Layer = { order: number; close: () => void; skipInInputs: boolean; base: boolean; escapeOnly: boolean };
+type Layer = { order: number; close: () => void; skipInInputs: boolean; base: boolean; escapeOnly: boolean; underSearch: boolean };
 const stack: Layer[] = [];
 let bound = false;
 let opened = 0;
@@ -29,10 +29,11 @@ function onKey(e: KeyboardEvent) {
  * Returns isTop(): true while this layer is the topmost one (nothing opened above it).
  * `base`: the ticket panel, which the board's own keys (⌘K, ⌘B, N, ?, B) may open things over.
  * `escapeOnly`: inline confirmation. Leave other shortcuts with the surrounding panel.
+ * `underSearch`: a page of its own look (a ticket over the whole window) that ⌘K may open the search over, but no other key.
  * A layer drawn together with one inside it lies under that one: a page opened at a ticket with a task's panel in it.
  * `under`: joins at the bottom of the stack, so whatever opens later or earlier closes first.
  */
-export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInInputs?: boolean; base?: boolean; under?: boolean; escapeOnly?: boolean } = {}) {
+export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInInputs?: boolean; base?: boolean; under?: boolean; escapeOnly?: boolean; underSearch?: boolean } = {}) {
   const fn = useRef(onEscape);
   fn.current = onEscape;
   const mine = useRef<Layer | null>(null);
@@ -47,7 +48,7 @@ export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInI
       window.addEventListener("keydown", onKey, true);
       bound = true;
     }
-    const layer: Layer = { order: opts.under ? 0 : order.current, close: () => fn.current(), skipInInputs: !!opts.skipInInputs, base: !!opts.base, escapeOnly: !!opts.escapeOnly };
+    const layer: Layer = { order: opts.under ? 0 : order.current, close: () => fn.current(), skipInInputs: !!opts.skipInInputs, base: !!opts.base, escapeOnly: !!opts.escapeOnly, underSearch: !!opts.underSearch };
     if (opts.under) stack.unshift(layer);
     else {
       const above = stack.findIndex((l) => l.order > layer.order);
@@ -59,7 +60,7 @@ export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInI
       if (i >= 0) stack.splice(i, 1);
       mine.current = null;
     };
-  }, [active, opts.skipInInputs, opts.base, opts.under, opts.escapeOnly]);
+  }, [active, opts.skipInInputs, opts.base, opts.under, opts.escapeOnly, opts.underSearch]);
   return () => !!mine.current && stack.findLast(l => !l.escapeOnly || l === mine.current) === mine.current;
 }
 
@@ -86,6 +87,11 @@ export function anyLayerOpen(): boolean {
 /** Nothing is open but the ticket panel (or nothing at all): ⌘K, ⌘B, N, ? and B may open their dialog on top. */
 export function onlyBaseLayers(): boolean {
   return stack.every((l) => l.base || l.escapeOnly);
+}
+
+/** ⌘K may open the search: `onlyBaseLayers`, or a ticket over the whole window. */
+export function searchMayOpen(): boolean {
+  return stack.every((l) => l.base || l.escapeOnly || l.underSearch);
 }
 
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])";

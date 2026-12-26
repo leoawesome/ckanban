@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageTicket } from "../../lib/api";
-import { countGroups, groupOf, needsText, openWho, rowWho } from "./ticketWords";
+import { askWords, countGroups, groupOf, needsText, openWho, rowWho } from "./ticketWords";
 
 const t = (state: PageTicket["state"], by: string | null = null) => ({ state, by }) as PageTicket;
 
@@ -12,10 +12,20 @@ test("a stuck ticket needs the user, and a paused or deleted one stands in no gr
 });
 
 test("the numbers beside a teammate count only what its chat handed out", () => {
-  const all = [t("asks", "a"), t("stuck"), t("check", "a"), t("working", "b"), t("done", "a"), t("waiting", "a")];
+  // One that rests and goes on by itself is neither working nor waiting for the user.
+  const rests = { ...t("waiting", "a"), rests: { until: null, auto: true } };
+  const all = [t("asks", "a"), t("stuck"), t("check", "a"), t("working", "b"), t("done", "a"), t("waiting", "a"), rests];
   expect(countGroups(all)).toEqual({ needs: 2, check: 1, working: 1, done: 1 });
   expect(countGroups(all, "a")).toEqual({ needs: 1, check: 1, working: 0, done: 1 });
   expect([needsText(1), needsText(2)]).toEqual(["1 needs you", "2 need you"]);
+});
+
+test("a rest whose time has passed names no time any more", () => {
+  const ago = new Date(Date.now() - 60_000).toISOString();
+  expect(askWords({ ...t("waiting"), rests: { until: ago, auto: true } })).toBe("Paused at a usage limit, goes on by itself");
+  const mine = (until: string | null) => askWords({ ...t("stuck"), ask: null, label: "Limit hit", answer: { ticketId: "x", id: "1", form: null, words: false }, rests: { until, auto: false } });
+  expect([mine(ago), mine(null)]).toEqual(["Limit hit, over now", "Limit hit"]);
+  expect(askWords({ ...t("waiting"), ask: null })).toBeNull();
 });
 
 test("a row names its teammate only when it isn't the main one, and a model only when the ticket has its own", () => {

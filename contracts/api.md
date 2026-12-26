@@ -363,7 +363,7 @@ One page and one sign-in per browser; another window takes over. `start` has no 
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (`index/cmdbar.rs`): the light row below, plus `tracking: true` for one on Tracking only and `familyWorks: true` for a main ticket whose tasks work (its card can then sit in In Progress) and `waitsForRestart: true` for finished work that waits for the restart (each left out otherwise). Whether a ticket waits on the user isn't in the row: the page takes it from `/api/inbox` | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows; the words of `q` match a title in any order, each at the start of a word | |
-| GET | `/api/tickets` | query `scope=find`, `q?`, `status?`, `tool=1?`, `limit?` (50, at most 200), `after?` (a `next`) | 200 `{tickets: [{board, boardName, id, title, status, running, needs, ask, since, who, handle, parentId}], total, next}`: tickets of every board together, newest first (by id: the ids of one day have no order), from memory. With `q` every word must be in the title, description or id (any order and case) and finished tickets count too; without it open work. `needs`: the attention label or null; `ask`: what a ticket that asks or is stuck says (at most 200 characters, "…" when cut), else null; `since`: since when it waits with that (ISO), null without `ask`; `who`: who sits at its desk (an id), `handle`: its name; `next`: `<id>/<board>` or null | 400 wrong status |
+| GET | `/api/tickets` | query `scope=find`, `q?`, `status?`, `tool=1?`, `limit?` (50, at most 200), `after?` (a `next`) | 200 `{tickets: [{board, boardName, id, title, status, running, needs, ask, since, who, handle, parentId, rests}], total, next}`: tickets of every board together, newest first (by id: the ids of one day have no order), from memory. With `q` every word must be in the title, description or id (any order and case) and finished tickets count too; without it open work. `needs`: the attention label or null; `ask`: what a ticket that asks or is stuck says (at most 200 characters, "…" when cut), else null; `since`: since when it waits with that (ISO), null without `ask`; `rests`: the usage limit it stands at, as in "Chat page", else null; `who`: who sits at its desk (an id), `handle`: its name; `next`: `<id>/<board>` or null | 400 wrong status |
 | GET | `/api/tickets` | query `scope=since`, `since` (ISO time), `limit?` (finished rows, default 30, at most 100) | 200 `{tickets, total, counts: {needs, finished, working}, boards}`: the "Since you left" window. Every board's cards whose own `updatedAt` or a hidden task's is after `since`, or one of whose tickets runs now; a task without its own card counts for its main ticket's card, hidden sub-cards are left out. Each card is in one group: `needs` (waits on the user: `attention` as in the Inbox), else `working` (one of its tickets runs), else `finished` (a run ended (`runEndedAt`) or it moved to Done (`doneAt`) after `since`); other changes aren't listed. Sorted needs, working, finished, newest `at` first; `total`, `counts` and `boards` (how many boards have rows) count every card, `tickets` has all of needs and working and only the first `limit` finished ones. Row: `{profile, profileName, id, title, status, group, line, at, changedAt, attention?, via?}`: `line` is what the ticket asks, to try or is blocked by ("Blocked: …", "Run failed: …"), as the Inbox's `ask`, else the attention label (needs), the latest step `lastActivity` (working), or Claude's last message, else its last result comment, else `lastActivity` (finished, without a `CKANBAN_RESULT:` line, capped at 4000); `at` is `attention.since`, `runStartedAt` or the end time; `via` `{id, title}` is the task that decided the group when it isn't the card. Fast on big boards: only the in-memory index is walked, and only sent finished rows read a file | 400 `since is required (an ISO time)` |
 | GET | `/api/tickets` | no scope | 200 one light row per ticket on every board: `{profile, profileName, id, title, status, running, updatedAt, body, summary, prUrl, mainTicket?}` (texts capped at 4000 chars) | |
 | POST | `/api/tickets/lookup` | `{ids: string[], board?: string}` | 200 `{tickets: {"<id>": {board, boardName, title, status}}}`: each id's ticket, for the page's ticket links. Only ids matching `^t_\d{8}_[a-z0-9]+$` are looked up (others dropped, so no path tricks), repeats once, at most 100 (the rest ignored). An id on several boards: the `board` given, else the first board in list order (oldest first). Ids not found are left out. `boardName` is the board's name (its slug when it has none), `status` its column. Each id is looked up by name on each board (the index's listing, else one stat of that ticket's file); never a scan of every ticket | 400 not JSON, or no `ids` array |
@@ -2347,10 +2347,10 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 |---|---|---|---|---|
 | GET | `/api/chat-page` | | 200 `{on, home, homeName, chats, fresh}` (below) | |
 | PATCH | `/api/chat-page` | any of `{on, home, main}`: a boolean, a board's slug, a teammate's id | 200 the new `GET` answer | 403, 400 wrong type, 404 no such board or teammate, also a hidden one (nothing changed) |
-| GET | `/api/chat-page/tickets` | query `since` (ISO time; the page sends its own midnight) | 200 `{tickets}`: every board's tickets that need the user, are ready to check or work now, and the ones done after `since` (at most 60) | 400 |
+| GET | `/api/chat-page/tickets` | query `since` (ISO time; the page sends its own midnight) | 200 `{tickets}`: every board's tickets that need the user, are ready to check or work now, the ones done after `since` (at most 60), and last those that rest at a usage limit and go on by themselves (`waiting` with `rests`) | 400 |
 | GET | `/api/chat-page/chats/:bot` | query `before?` (an `older`), `limit?` (30, at most 60) | 200 `{bot, home, chat, entries, older, tickets}` (below) | 403, 404 no such teammate, 409 the page is off, 400 not a place in this chat |
 | PUT, DELETE | `/api/chat-page/chats/:bot` | `{}` / | 200 the `GET /api/chat-page` answer. For a page from before every teammate was in the list: it is saved (`added`), and the list stays the same | same |
-| POST | `/api/chat-page/chats/:bot/messages` | `{text, typed?}` (`typed: true`: the user typed the words; without it they count as a suggested answer the user tapped, and the logs say `by: "button"`; photos and files as links to `/api/attachments/...`, as in every chat), or `{retry}` with a reply's token | 202 the chat, or `{accountBlock}` when its AI can't answer now (nothing was sent). While it answers, the message waits its turn: it is saved, and goes out by itself as its own turn, also after a stop, a restart or a usage limit (then the question the limit stopped goes first) | same |
+| POST | `/api/chat-page/chats/:bot/messages` | `{text, typed?}` (`typed: true`: the user typed the words; without it they count as a suggested answer the user tapped, and the logs say `by: "button"`; photos and files as links to `/api/attachments/...`, as in every chat), or `{retry}` with a reply's token | 202 the chat, or `{accountBlock}` when its AI can't answer now (nothing was sent). While it answers, the message waits its turn: it is saved, and goes out by itself as its own turn, also after a stop, a restart or a usage limit (then the question the limit stopped goes first; alone it goes too, see `goesOn` below) | same |
 | POST | `/api/chat-page/chats/:bot/stop` | `{}` | 200 `{ok}`: the reply stops | same |
 | POST | `/api/chat-page/chats/:bot/seen` | `{}` | 200 `{ok}`: the lines up to now count no more | same |
 | GET | `/api/chat-page/chats/:bot/search` | query `q` (every word, any order and case), `from?` (a `next`) | 200 `{hits: [{uuid, at, kind, text, before}], more, next}`, newest first, at most 20; `before` opens a page with the hit and up to 6 newer entries; `next` (null: the whole chat was read) goes on further back, also when this part had no hit | same |
@@ -2373,7 +2373,8 @@ after the message was written (a form by its own time, also while the run still 
 {"on": true, "home": "personal", "homeName": "Personal", "fresh": 2,
  "chats": [{"bot": "3f…", "handle": "pip", "label": "Pip", "does": "", "main": true, "running": false, "fresh": 2,
             "runsOn": {"ai": "claude", "aiName": "Claude", "model": "opus", "effort": "high", "modelLabel": "Claude Opus 5.6"},
-            "last": {"at": "2026-12-26T08:16:55.576Z", "from": "board", "what": "ready", "text": "Valentine page with the rose boxes"}}]}
+            "last": {"at": "2026-12-26T08:16:55.576Z", "from": "board", "what": "ready", "text": "Valentine page with the rose boxes",
+                     "board": "flowers", "ticketId": "t_20260901_rose"}}]}
 ```
 
 - `home`: the board the chats live on, and where work that fits no board becomes a ticket. Switching the page on
@@ -2384,7 +2385,7 @@ after the message was written (a form by its own time, also while the run still 
   `fresh` lines or a reply on its way (`running`), then the other chats, both with whoever wrote last on top; then those without a
   word yet (`last` null), by handle as on the Team page. A hidden teammate's chat is kept and comes back with it; meanwhile
   its reminders and its tickets' news stand in the main teammate's chat.
-  `last.from`: `you`, `teammate` or `board`. `runsOn`: as in "One list of teammates", on the chats' home board; for a
+  `last.from`: `you`, `teammate` or `board`; a line of the board about a ticket has its `board` and `ticketId`. `runsOn`: as in "One list of teammates", on the chats' home board; for a
   teammate without a chosen model, `model` and `modelLabel` are the home board's, else the AI's usual one, with `modelDefault: true`. Not known: `model` null.
 - `fresh`: the board's lines after the last `seen`. Replies don't count.
 
@@ -2415,7 +2416,10 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
 - `reminder`: `text`; a late one ends with "(was due Tue 20 Oct 17:00)". Set as a one-time job, see "Jobs". When its teammate was hidden
   or deleted since, it stands in the main teammate's chat, and its alert opens that one.
 
-`chat` is the chat as `GET /api/profiles/:slug/chats/:id` gives it (null before the first message). `tickets` has every ticket the entries
+`chat` is the chat as `GET /api/profiles/:slug/chats/:id` gives it (null before the first message). Its `accountBlock` has `goesOn: true`
+when the board sends the stopped message by itself at `until`, once, also after a restart: a message the user wrote or tapped that stopped at a usage limit whose
+end the AI said, or any with messages waiting behind it. Without `goesOn` nothing is promised: a limit without a known end (`until` is then a guess), a sign-out, or
+more than 2 minutes after `until`. `error` says why the last reply was cut off, in the AI's words; null after the user's own Stop. `tickets` has every ticket the entries
 name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists the same shape:
 
 ```json
@@ -2425,6 +2429,9 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
 
 - `state`: `asks`, `check`, `stuck` (blocked, failed, at a limit, stalled), `working`, `done`, `waiting` (nothing runs and it needs nobody) or `gone`
   (deleted: the other fields are null). `label` and `ask` are the Inbox's words; snoozed tickets aren't in the list. `who` sits at its desk.
+- `rests`: `{until, auto}` at a usage limit, else null. `until`: when it is over (ISO), null when not known. `auto: true` (state `waiting`): it goes on by
+  itself and needs nobody; it has no Inbox row and no alert. `auto: false` (state `stuck`): the user picks. A main ticket also rests with its tasks (the first
+  one back), not while one of them works or its plan is paused. Waiting for an AI that isn't signed in or installed is no usage limit.
 - `by` (only in the list): the teammate whose chat handed it out, else null.
 - `runsOn`: what the ticket runs on, in the same shape, only when that isn't its teammate's AI and model: a `model` picked for this
   ticket, or a conversation that goes on where the teammate ran before. Else null (also when only the effort differs).

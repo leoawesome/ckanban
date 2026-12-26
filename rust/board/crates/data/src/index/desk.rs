@@ -115,6 +115,30 @@ pub fn rest(t: &Tk) -> Option<(Option<&str>, bool)> {
     waits_for_limit(t).then(|| (at("limit"), truthy(t.get("limit").and_then(|l| l.get("auto")))))
 }
 
+/// `rest` at a usage limit only: a ticket can also wait for an AI that isn't signed in or installed, which no time ends.
+fn rest_at_limit(t: &Tk) -> Option<(Option<&str>, bool)> {
+    rest(t).filter(|_| !waits_to_start(t) || t.get("waitsForAi").and_then(|w| w.get("limit")) != Some(&Value::Bool(false)))
+}
+
+/// The usage limit a ticket stands at, for its row: `{until, auto}` (`until` null: not known), or null. `auto`: it goes on by
+/// itself and needs nobody; else `attention` is about that limit. A main ticket also rests with its tasks: the first one back
+/// says when. Null while it or one of its tasks works, and while its plan is paused (only the user resumes that).
+pub fn rests_json(list: &BoardList, t: &Tk, attention: &Value, running: &dyn Fn(&str) -> bool) -> Value {
+    let auto = match attention.get("kind").and_then(Value::as_str) {
+        None => true,
+        Some("limit") => false,
+        Some(_) => return Value::Null,
+    };
+    let tasks = || list.direct_tasks(&t.id).filter(|_| t.main);
+    if t.status == "done" || (auto && (t.plan_state() == Some("paused") || running(&t.id) || tasks().any(|k| running(&k.id)))) {
+        return Value::Null;
+    }
+    let at = |t: &Tk| rest_at_limit(t).filter(|r| r.1 == auto).map(|r| r.0.map(str::to_string));
+    // Its own first; ISO times sort as text, one without a time comes last.
+    let own = at(t).or_else(|| tasks().filter_map(|k| at(k)).min_by_key(|u| (u.is_none(), u.clone())));
+    own.map_or(Value::Null, |until| json!({ "until": until, "auto": auto }))
+}
+
 /// When the ticket's limit wait is over (ms): its reset and a minute, or exactly the time the user picked ("start again
 /// at 16:00"). None: not known.
 pub fn due_at(t: &Tk) -> Option<f64> {

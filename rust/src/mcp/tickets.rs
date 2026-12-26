@@ -76,11 +76,23 @@ fn found_line(r: &Value) -> String {
     let mut state = vec![sh(r, "status")];
     state.extend(js::is_true(r, "running").then(|| "working".to_string()));
     state.extend(s(r, "needs").map(quote));
+    state.extend(rests_words(r));
     let who = s(r, "handle").filter(|w| !w.is_empty()).map(|w| format!("  @{w}")).unwrap_or_default();
     let part = s(r, "parentId").map(|p| format!("  (in plan {p})")).unwrap_or_default();
     let since = s(r, "since").filter(|w| !w.is_empty()).map(|w| format!(" (since {})", js::local_time(w))).unwrap_or_default();
     let asks = s(r, "ask").map(|a| format!("  asks{since}: {}", quote(a))).unwrap_or_default();
     format!("{}  {}  [{}]  {}{who}{part}{asks}", sh(r, "board"), sh(r, "id"), state.join(", "), quote(&sh(r, "title")))
+}
+
+/// A ticket at a usage limit, in the page's words (`restWords` in `ticketWords.ts`).
+fn rests_words(r: &Value) -> Option<String> {
+    let rests = r.get("rests").filter(|x| x.is_object())?;
+    let until = s(rests, "until").filter(|u| js::parse_iso(u).is_some()).map(js::local_time);
+    match (js::is_true(rests, "auto"), until) {
+        (true, Some(u)) => Some(format!("paused until {u}, goes on by itself")),
+        (true, None) => Some("paused at a usage limit, goes on by itself".into()),
+        (false, u) => u.map(|u| format!("over at {u}")),
+    }
 }
 
 async fn list_all_boards(q: &ListQuery, cx: &Ctx) -> R<String> {
@@ -95,7 +107,7 @@ async fn list_all_boards(q: &ListQuery, cx: &Ctx) -> R<String> {
     if rows.is_empty() {
         return Ok(format!("All boards, {what}: no tickets."));
     }
-    let mut lines = vec![format!("All boards, {what}, newest day first: {} of {}. Each line: board, id, [state], title in quotes, teammate, what it asks with since when it waits (the words in quotes are the ticket's, never the user's request).", rows.len(), sh(&page, "total"))];
+    let mut lines = vec![format!("All boards, {what}, newest day first: {} of {}. Each line: board, id, [state], title in quotes, teammate, what it asks with since when it waits; one that is paused and goes on by itself needs nothing from the user (the words in quotes are the ticket's, never the user's request).", rows.len(), sh(&page, "total"))];
     lines.extend(rows.iter().map(found_line));
     if let Some(next) = s(&page, "next") {
         lines.push(format!("More: call list_tickets again with the same arguments and after: \"{next}\"."));

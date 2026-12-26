@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { type Profile, type Ticket } from "../lib/api";
-import { onlyBaseLayers } from "../lib/layers";
+import { onlyBaseLayers, searchMayOpen } from "../lib/layers";
+import { FRAME_SEARCH, frameSearch } from "./ticketFrame";
 import { digitBoards } from "../lib/boardOrder";
 import { boardDigit, cardDir, cardKey, goStep, type GoPage, inDock, isBoardPickerKey, isGoKey, isInboxKey, isNeedsYouKey, isTyping, isUndoKey, panelBoardKey, stepBoard, stepCard } from "./keynav";
 import type { PanelId } from "./panelState";
@@ -13,7 +14,7 @@ export function useAppKeys({
   setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
   slug, switchBoard, tickets, off = false, barless = false,
 }: {
-  /** The ticket beside the chat (ticketFrame.ts): the page around it has the keys. */
+  /** The ticket beside the chat (ticketFrame.ts): the page around it has the keys, and ⌘K here asks it for its search. */
   off?: boolean;
   /** The Chat page on a computer: no board picker, Terminal or Files there, so ⌘B, B, Ctrl+` and F do nothing. */
   barless?: boolean;
@@ -87,20 +88,33 @@ export function useAppKeys({
   // With a ticket panel open (and it has the keyboard) only N, ?, B, F, T, C, G, U, ⌘K and ⌘B; single keys stay quiet while
   // typing and inside the panel. Esc is handled by the panel and dialogs (one layer at a time, see layers.ts).
   useEffect(() => {
-    if (off) return;
+    const openSearch = () => {
+      // Works without a board too, and over the ticket panel (its own entries join the list); a second ⌘K closes the bar.
+      const free = searchMayOpen();
+      setCmdCard(focusedCardId());
+      setCommandBar((o) => (o ? false : free));
+    };
+    const isSearchKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
+    if (off) {
+      const onSearchKey = (e: KeyboardEvent) => {
+        if (!isSearchKey(e) || (e.target as HTMLElement | null)?.closest?.(".xterm")) return;
+        e.preventDefault();
+        // A window over the ticket keeps the keyboard, as on the board.
+        if (!e.repeat && onlyBaseLayers()) frameSearch();
+      };
+      window.addEventListener("keydown", onSearchKey);
+      return () => window.removeEventListener("keydown", onSearchKey);
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "`") {
         e.preventDefault();
         if (slug && !barless) openPanel("terminal");
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+      if (isSearchKey(e)) {
         if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
         e.preventDefault();
-        // Works without a board too, and over the ticket panel (its own entries join the list); a second ⌘K closes the bar.
-        const free = onlyBaseLayers();
-        setCmdCard(focusedCardId());
-        setCommandBar((o) => (o ? false : free));
+        openSearch();
         return;
       }
       const boards = live.current.profiles ?? [];
@@ -218,7 +232,8 @@ export function useAppKeys({
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [openId, profileDialog, newTicket, phone, slug, switchBoard, barless]);
+    window.addEventListener(FRAME_SEARCH, openSearch);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener(FRAME_SEARCH, openSearch); };
+  }, [off, openId, profileDialog, newTicket, phone, slug, switchBoard, barless]);
   return { live, goOpen, closeGo };
 }

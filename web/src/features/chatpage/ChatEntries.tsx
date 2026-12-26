@@ -18,7 +18,7 @@ export const Words = memo(function Words({ text, writing }: { text: string; writ
 });
 export const shownReply = (text: string) => replyText(splitReplies(text).text);
 
-export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, under }: {
+export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, cut, under }: {
   rows: ChatRow[];
   tickets: Record<string, PageTicket>;
   current: string | null;
@@ -35,7 +35,9 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   onChange: () => void;
   /** Send the question of a reply that was cut off again. */
   retry?: { run: (token: string) => void; off: boolean };
-  /** Under the newest row, when it is a reply (suggested answers). */
+  /** Why the newest reply was cut off, when that is known; null: it goes on by itself, so nothing is said here. */
+  cut?: string | null;
+  /** Under the newest reply (suggested answers). */
   under?: ReactNode;
 }) {
   /** The question the user is in: it keeps its row while the chat goes on below it. */
@@ -64,9 +66,9 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
         ) : r.kind === "reply" ? turn(
           <>
             {r.e.text !== null && shownReply(r.e.text) && <Words text={shownReply(r.e.text)} />}
-            {r.e.incomplete && (
+            {r.e.incomplete && !(cut === null && r.uuid === lastReply) && (
               <div className="error-line" role="note">
-                <span className="error-why">This reply was cut off.</span>
+                <span className="error-why">{(r.uuid === lastReply && cut) || "This reply was cut off."}</span>
                 {r.e.retry && retry && <span className="error-actions">
                   <button type="button" className="act-btn" disabled={retry.off} onClick={() => retry.run((r.e as { retry: string }).retry)}>Retry</button>
                 </span>}
@@ -83,18 +85,18 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
           </>,
         ) : r.kind === "news" ? turn(list(r, i))
           : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span><NewsTime at={r.at} /></div>)}
-        {i === rows.length - 1 && under}
+        {r.uuid === lastReply && under}
       </Fragment>
     );
   });
 }
 
-/** A message that waits for the reply before it. */
-export function Queued({ text, entry }: { text: string; entry?: string }) {
+/** A message that waits for the reply before it. `goesOn`: at a usage limit, when it goes out. */
+export function Queued({ text, entry, goesOn }: { text: string; entry?: string; goesOn?: string }) {
   return (
     <div className="me-wrap" data-entry={entry}>
       <div className="conv-msg user pending"><Markdown text={text} /></div>
-      <div className="me-meta"><ClockIcon size={12} aria-hidden />Waiting · goes after this reply</div>
+      <div className="me-meta"><ClockIcon size={12} aria-hidden />{goesOn ? `Waiting · goes on at ${goesOn}` : "Waiting · goes after this reply"}</div>
     </div>
   );
 }

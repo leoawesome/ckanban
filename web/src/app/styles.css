@@ -315,7 +315,7 @@
   --dock-tile: 46px;
   --dock-rim: 2px;
   /* The chat while the browser stands beside it. */
-  --chat-beside: 560px;
+  --chat-beside: 584px;
   --dock-room: calc(var(--dock-tile) + 2 * (var(--sp-2h) + var(--dock-rim)) + var(--sp-5) + var(--sp-4));
   --ai-chat-w: 400px;
   --ai-chat-h: 620px;
@@ -10360,7 +10360,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp.narrow > .chatp-note { grid-column: 1 / -1; }
 @media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot :is(.more-btn, .web-btn) { width: var(--tap); height: var(--tap); } }
 /* The dock makes room for the corner where both don't fit with it in the middle. */
-@media (720px < width < 800px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
+@media (720px < width <= 930px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
 /* The teammates: the main one in a tile, the others as rows; who hasn't been talked to yet is a little smaller. The open
    one, tile or row, has the strong line. */
 .chatp-mate { flex: none; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; padding: var(--sp-2) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -10607,6 +10607,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-group b { color: var(--text); font-weight: 600; }
 :is(.chatp-group, .chatp-line) i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 :is(.chatp-group, .chatp-line > span).is-working i { background: var(--info); }
+.chatp-line > .is-paused i { background: var(--muted); }
 .chatp-group.is-done i { background: var(--ok); }
 /* A row that is marked done shrinks away, as in the Inbox. */
 .chatp-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out); }

@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import type { PageChat, PageTicket, PageTicketState } from "../../lib/api";
 import type { RunsOn } from "../../lib/api/types/chatpage";
+import { clockTime } from "../usage/limitText";
 import { modelWords } from "./modelWords";
 
 /** The list's groups, in order. A ticket that got stuck needs the user as much as one that asks. */
@@ -20,6 +21,9 @@ export const STATE_WORDS: Record<PageTicketState, string> = {
 export function groupOf(state: PageTicketState): GroupId | null {
   return GROUPS.find((g) => (g.states as readonly PageTicketState[]).includes(state))?.id ?? null;
 }
+
+/** It rests at a usage limit and goes on by itself: at the end of Working in the list, but it counts nowhere. */
+export const pausedItself = (t: Pick<PageTicket, "state" | "rests">): boolean => t.state === "waiting" && !!t.rests?.auto;
 
 /** How many tickets stand in each group; `by`: only those handed out by this teammate's chat. */
 export function countGroups(tickets: PageTicket[], by?: string): Record<GroupId, number> {
@@ -50,7 +54,15 @@ export function openWho(t: PageTicket | undefined, mates: readonly Mate[]): { na
   return m ? { name: m.label, model: on ? modelWords(on) : null } : null;
 }
 
-/** What it asks. One with only a button to press says why it stopped. */
-export const askWords = (t: PageTicket): string | null => t.ask ?? (t.answer?.words === false ? t.label : null);
+/** What a usage limit means for it: "Paused until 5:05, goes on by itself", "Limit hit, over at 5:05". Null: no limit, or no time to add. */
+function restWords(t: PageTicket): string | null {
+  if (!t.rests) return null;
+  const until = t.rests.until ? Date.parse(t.rests.until) : NaN, ahead = until > Date.now();
+  if (pausedItself(t)) return ahead ? `Paused until ${clockTime(t.rests.until!)}, goes on by itself` : "Paused at a usage limit, goes on by itself";
+  return t.state === "stuck" && t.label && !isNaN(until) ? `${t.label}, over ${ahead ? `at ${clockTime(t.rests.until!)}` : "now"}` : null;
+}
+
+/** What it asks. One with only a button to press says why it stopped, and one at a usage limit when that is over. */
+export const askWords = (t: PageTicket): string | null => t.ask ?? restWords(t) ?? (t.answer?.words === false ? t.label : null);
 
 export const needsText = (n: number) => `${n} ${n === 1 ? "needs" : "need"} you`;

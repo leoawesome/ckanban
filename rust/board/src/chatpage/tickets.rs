@@ -4,7 +4,8 @@
 use serde_json::{Map, Value, json};
 
 use super::ChatPage;
-use crate::index::desk::People;
+use crate::index::desk::{People, rest, rests_json};
+use crate::index::recap::card_of;
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::index::view::attention_of;
@@ -66,7 +67,7 @@ impl ChatPage {
         let profile = self.data().profile(board).map(|p| p.record.0).unwrap_or_default();
         let name = profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(board).to_string();
         let Some(t) = list.get(id) else {
-            return json!({ "board": board, "boardName": name, "id": id, "title": null, "state": "gone", "status": null, "label": null, "ask": null, "who": null, "at": null, "runsOn": null, "answer": null });
+            return json!({ "board": board, "boardName": name, "id": id, "title": null, "state": "gone", "status": null, "label": null, "ask": null, "who": null, "at": null, "runsOn": null, "answer": null, "rests": null });
         };
         let live = &*self.d.core.reads.live;
         let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
@@ -84,11 +85,13 @@ impl ChatPage {
             "label": attention["label"], "ask": crate::index::routes::ask_of(t, &attention, session.as_ref()),
             "who": people.sits(&list, t, &profile), "at": at, "runsOn": self.runs_on(&list, t, &profile, &people, ais),
             "answer": self.answer_here(board, &list, t, &attention),
+            "rests": rests_json(&list, t, &attention, &|id| live.running(board, id)),
         })
     }
 
-    /// `GET /api/chat-page/tickets`: every board's tickets that need the user, are ready to check or work now, and
-    /// what was done since `since` (the page sends its own midnight).
+    /// `GET /api/chat-page/tickets`: every board's tickets that need the user, are ready to check or work now, the
+    /// ones that rest at a usage limit and go on by themselves (`waiting` with `rests`), and what was done since `since`
+    /// (the page sends its own midnight).
     pub fn all_tickets(&self, since: &str) -> Value {
         let reads = &self.d.core.reads;
         let handed = self.handed();
@@ -109,6 +112,7 @@ impl ChatPage {
                 "label": attention["label"], "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),
                 "runsOn": self.runs_on(&list, t, profile, people, &ais),
                 "answer": self.answer_here(slug, &list, t, attention),
+                "rests": rests_json(&list, t, attention, &|id| reads.live.running(slug, id)),
             }));
         };
         if let (_, Value::Array(rows)) = reads.inbox() {
@@ -125,6 +129,23 @@ impl ChatPage {
                     Some("finished") if r["status"] == "done" => row(r, "done", &Value::Null, Value::Null, r["at"].clone()),
                     _ => {}
                 }
+            }
+        }
+        // Last, so a ticket that stands in a group stays there.
+        for p in self.data().list_profiles().unwrap_or_default() {
+            let Some(slug) = p.slug() else { continue };
+            let list = self.d.core.index.list(slug);
+            // The desks in use, kept with the listing. A task rests on its main ticket's card.
+            let cards: std::collections::BTreeSet<usize> = list.seated().iter().filter(|&&i| rest(list.at(i)).is_some_and(|r| r.1)).filter_map(|&i| card_of(&list, i)).collect();
+            for t in cards.into_iter().map(|c| list.at(c)) {
+                let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| reads.live.session(s));
+                let (attention, snoozed) = attention_of(self.d.core.index.root(), slug, &list, t, &*reads.live, session.as_ref());
+                // What it asks was put off: it isn't in the list, as in the Inbox.
+                if !attention.is_null() || !snoozed.is_null() || rests_json(&list, t, &attention, &|id| reads.live.running(slug, id)).is_null() {
+                    continue;
+                }
+                let r = json!({ "profile": slug, "profileName": p.name(), "id": t.id });
+                row(&r, "waiting", &Value::Null, Value::Null, t.get("updatedAt").cloned().unwrap_or(Value::Null));
             }
         }
         json!({ "tickets": out })

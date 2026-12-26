@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FRAME_ATTR, FRAME_GO, heardFromFrame, sayToFrame, type FrameOver, type ToFrame } from "../../app/ticketFrame";
+import { FRAME_ATTR, FRAME_GO, FRAME_SEARCH, heardFromFrame, sayToFrame, type FrameOver, type ToFrame } from "../../app/ticketFrame";
 import { hashFor } from "../../app/hash";
 import { LoadState } from "../../components/formParts";
 import { frameToasts, type ToastHost } from "../../components/toast";
@@ -72,6 +72,7 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
       if (!say) return;
       if (say.do === "small") return now.current.onSmall();
       if (say.do === "over") return now.current.onOver(say.what);
+      if (say.do === "search") return void window.dispatchEvent(new Event(FRAME_SEARCH));
       if (say.do === "go") now.current.onSmall(true);
       if (say.do === "go") return void window.dispatchEvent(new CustomEvent(FRAME_GO, { detail: say.go }));
       if (say.do === "dirty") { dirty.current = say.dirty; return; }

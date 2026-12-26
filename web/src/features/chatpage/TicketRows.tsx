@@ -8,7 +8,7 @@ import { AnswerHere } from "./AnswerHere";
 import { useListed, useRowAnswer } from "./answers";
 import { unknownTicket, type NamedTicket, type TicketPlace } from "./chatRows";
 import { markDone } from "./markDone";
-import { askWords, MatesContext, rowWho, STATE_WORDS } from "./ticketWords";
+import { askWords, MatesContext, pausedItself, rowWho, STATE_WORDS } from "./ticketWords";
 import type { TicketToOpen } from "./place";
 
 export function MateFace({ who, size }: { who: string; size: number }) {
@@ -92,7 +92,7 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   // Answered, or gone another way: nothing is left to hold.
   useEffect(() => (here ? () => onHold?.(n.key, false) : undefined), [!here]);
   // A form says its question itself.
-  const ask = !said && (state === "asks" || state === "stuck" || state === "check") && !here?.form ? askWords(t) : null;
+  const ask = !said && (state === "asks" || state === "stuck" || state === "check" || pausedItself(t)) && !here?.form ? askWords(t) : null;
   const act = gone || here ? null
     : (state === "asks" || there) && !current && !listed ? <button type="button" className="btn primary" aria-label={`Answer: ${title}`} onClick={answerThere}>Answer</button>
     : state === "check" ? <button type="button" className="btn" disabled={busy} aria-label={`Mark done: ${title}`}

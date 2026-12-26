@@ -545,7 +545,7 @@ impl Reads {
                 json!({
                     "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status,
                     "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "since": since, "who": who, "handle": handle,
-                    "parentId": t.parent_id,
+                    "parentId": t.parent_id, "rests": super::desk::rests_json(list, t, &attention, &|id| self.live.running(slug, id)),
                 })
             })
             .collect();

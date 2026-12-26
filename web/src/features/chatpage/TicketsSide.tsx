@@ -120,7 +120,7 @@ export function TicketsSide({ all, ticket, asked, away, onOpen, onBack }: {
   // Esc and Back: first what lies over the ticket, then the whole window, and only then the ticket itself.
   const big = open && (full || whole);
   const shrink = () => (over ? frame.current?.esc() : whole ? leave() : small());
-  useLayer(shrink, { active: big });
+  useLayer(shrink, { active: big, underSearch: true });
   // Without `full` the page's own step back closes the ticket (ChatPage.tsx).
   useBackEntry(full && open, shrink, { keep: true });
   const box = useRef<HTMLDivElement>(null);

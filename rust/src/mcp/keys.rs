@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::client::{HUDDLE_AGENT_ENV, R, err};
 use super::js::{self, arr, s, t};
-use super::{Ctx, hidden_tool, req_str};
+use super::{Ctx, NO_BOX_HERE, hidden_tool, req_str};
 
 /// TOOL_NO_KEYS: ask_keys inside a tool ticket's run.
 const TOOL_NO_KEYS: &str = "This is a tool ticket: the user doesn't see its chat, so it can't show a key box. End your run with status \"questions\" and name each key you need in your summary (its variable name like SENTRY_AUTH_TOKEN, what it is for and where to create it): your parent asks the user for it with ask_keys, and your next run has it as that variable.";
@@ -138,6 +138,9 @@ async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
         };
         // An error result: the chat draws no box for this call (session.ts drops cards whose call failed).
         return err(format!("No box shown. {status}{tail}"));
+    }
+    if cx.on_chat_page().await {
+        return err(NO_BOX_HERE);
     }
     Ok(format!(
         "Shown to the user as a key box{}. End your turn now and wait: the board resumes you with a message naming the keys saved (they are then in your environment under those names) or saying the user will do it themselves.",

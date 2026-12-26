@@ -419,21 +419,33 @@ impl ClaudeSignIn {
                 if let Some(p) = &me.pool {
                     p.refresh(false).await;
                 }
-                let out = me.readiness.lock().signed_in == Some(false);
-                let every = if me.waits.load(Ordering::SeqCst) { UNKNOWN_EVERY } else if out { SIGNED_OUT_EVERY } else { me.o.every };
-                tokio::time::sleep(every.min(me.o.every)).await;
+                me.rest(SIGNED_OUT_EVERY).await;
             }
         });
     }
 
-    /// A board event: a run whose last message is Claude Code's sign-in error asks for a check (at most once a
-    /// minute). Only looks at the one event; never at other tickets.
-    pub fn on_event(self: &Arc<Self>, ty: &str, body: &Value) {
-        if ty != "session.updated" {
-            return;
+    /// Waits until the next check: `signed_out` at most while Claude is signed out, also when a check asked for in
+    /// between (`check_soon`) found that.
+    async fn rest(&self, signed_out: Duration) {
+        let every = if self.waits.load(Ordering::SeqCst) { UNKNOWN_EVERY.min(self.o.every) } else { self.o.every };
+        let end = tokio::time::Instant::now() + every;
+        while let left = end.saturating_duration_since(tokio::time::Instant::now()) && !left.is_zero() {
+            tokio::time::sleep(left.min(signed_out)).await;
+            if self.readiness.lock().signed_in == Some(false) {
+                return;
+            }
         }
-        let last = &body["session"]["lastMessage"];
-        if last["role"].as_str() == Some("user") || !last["text"].as_str().is_some_and(|t| SIGN_IN_ERROR.is_match(t)) {
+    }
+
+    /// A board event: a run whose last message is Claude Code's sign-in error, or a chat whose reply ended with it, asks
+    /// for a check (at most once a minute). Only looks at the one event; never at other tickets.
+    pub fn on_event(self: &Arc<Self>, ty: &str, body: &Value) {
+        let text = match ty {
+            "session.updated" => &body["session"]["lastMessage"]["text"],
+            "chat.updated" if body["chat"]["running"] != true => &body["chat"]["error"],
+            _ => return,
+        };
+        if body["session"]["lastMessage"]["role"].as_str() == Some("user") || !text.as_str().is_some_and(|t| SIGN_IN_ERROR.is_match(t)) {
             return;
         }
         self.check_soon();
@@ -1555,6 +1567,39 @@ exit 1
         assert!(!stop_left_behind(&file));
         assert_eq!(etime_secs("01:02"), Some(62.0));
         assert_eq!(etime_secs("1-02:03:04"), Some(93_784.0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A reply that failed asked for a check in between: a sign-in from Terminal mustn't stay unseen for the long wait,
+    /// since the chat refuses Retry until then.
+    #[tokio::test]
+    async fn a_sign_out_found_in_between_is_looked_at_again_soon() {
+        let d = tmp("rest");
+        let (s, _) = sign(&d, SCRIPT);
+        let step = Duration::from_millis(50);
+        let (me, waits) = (s.clone(), Duration::from_secs(5));
+        let rest = tokio::spawn(async move { tokio::time::timeout(waits, me.rest(step)).await });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        s.readiness.lock().signed_in = Some(false);
+        assert!(rest.await.unwrap().is_ok(), "it slept on");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_ends_on_a_sign_in_error_asks_for_a_check() {
+        let d = tmp("chat-error");
+        let asked = |body: Value| {
+            let (s, _) = sign(&d, SCRIPT);
+            s.on_event("chat.updated", &body);
+            let at = *s.asked_at.lock();
+            at > 0.0
+        };
+        let out = "Not logged in · Please run /login";
+        assert!(asked(json!({ "chat": { "running": false, "error": out } })));
+        assert!(!asked(json!({ "chat": { "running": true, "error": out } })), "it works again");
+        assert!(!asked(json!({ "chat": { "running": false, "error": null } })));
+        assert!(!asked(json!({ "chat": { "running": false, "error": "claude exited with code 1" } })));
+        assert!(!asked(json!({ "chat": { "running": false, "error": null, "title": out } })), "the user's own words");
         let _ = std::fs::remove_dir_all(&d);
     }
 

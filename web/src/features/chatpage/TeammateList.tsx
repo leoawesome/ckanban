@@ -12,16 +12,21 @@ import { oneLine } from "./chatRows";
 import { makeMain } from "./makeMain";
 import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
-import { countGroups, needsText } from "./ticketWords";
+import { countGroups, needsText, pausedItself, STATE_WORDS } from "./ticketWords";
 import type { ChatPageData } from "./useChatPage";
 import { useSteady } from "./useSteady";
 
-/** The last thing said, in one line; nothing yet: what the teammate does. The board's own line names its ticket, so it says what happened with it. */
-export function lastText({ last, does }: PageChat): string {
+/** The last thing said, in one line; nothing yet: what the teammate does. The board's own line names its ticket, so it says what happened with it.
+ *  When that ticket needed the user and is another way by now (`tickets`: the page's list), it says how it is now. */
+export function lastText({ last, does }: PageChat, tickets: PageTicket[] | null): string {
   if (!last) return does || "No messages yet";
   if (last.from === "you") return `You: ${plainPreview(last.text)}`;
   if (last.from === "teammate") return oneLine(last.text);
   const t = last.text;
+  if (last.what === "asks" || last.what === "stuck") {
+    const now = tickets?.find((x) => x.board === last.board && x.id === last.ticketId);
+    if (now) return `${pausedItself(now) ? "Paused" : STATE_WORDS[now.state]}: ${t}`;
+  }
   switch (last.what) {
     case "asks": return `Needs you: ${t}`;
     case "ready": return `Ready to check: ${t}`;
@@ -39,7 +44,7 @@ interface Mates {
   page: ChatPageData;
   /** The chat showing. */
   chat: PageChat | null;
-  /** For "1 needs you" and "2 working": the tickets this chat handed out (`by`). */
+  /** For "1 needs you" and "2 working", the tickets this chat handed out (`by`), and for how the last line's ticket is now. */
   tickets: PageTicket[] | null;
   onPick: (bot: string) => void;
 }
@@ -51,7 +56,7 @@ function mateWords(c: PageChat, tickets: PageTicket[] | null) {
   const n = tickets ? countGroups(tickets, c.bot) : null;
   const model = modelWords(c.runsOn);
   return {
-    said: c.running ? "Writing…" : lastText(c),
+    said: c.running ? "Writing…" : lastText(c, tickets),
     model: model && <span className="chatp-model" title={defaultTitle(c.runsOn)}><span className="sr-only">, on </span>{model}</span>,
     time: c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{when(c.last.at)}</time>,
     state: n?.needs ? <i className="needs">{needsText(n.needs)}</i> : n?.working ? <i className="working">{n.working} working</i> : null,

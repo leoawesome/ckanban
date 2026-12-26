@@ -3,7 +3,7 @@ import { afterBackSteps } from "../../app/backEntry";
 import { Modal } from "../../components/Modal";
 import type { PageTicket } from "../../lib/api";
 import { TicketList } from "./TicketList";
-import { countGroups, needsText } from "./ticketWords";
+import { countGroups, needsText, pausedItself } from "./ticketWords";
 import type { AllTickets } from "./useAllTickets";
 import type { TicketToOpen } from "./place";
 
@@ -41,6 +41,8 @@ export function TicketsLine({ all, covered, onOpen }: {
     { id: "check", n: n.check, text: `${n.check} to check` },
     { id: "working", n: n.working, text: `${n.working} working` },
   ].filter((p) => p.n);
+  // Nothing else is open: without this the paused ones couldn't be reached. They have no count.
+  if (!parts.length && all.tickets?.some(pausedItself)) parts.push({ id: "paused", n: 0, text: "Paused" });
   return (
     <>
       {parts.length > 0 && (

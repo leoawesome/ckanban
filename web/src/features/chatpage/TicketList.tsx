@@ -10,7 +10,7 @@ import { useSafeClear } from "../../hooks/useSafeClear";
 import type { PageTicket } from "../../lib/api";
 import { AnswerHere } from "./AnswerHere";
 import { setListed, useListed, useRowAnswer } from "./answers";
-import { askWords, GROUPS, groupOf, MatesContext, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
+import { askWords, GROUPS, groupOf, MatesContext, pausedItself, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
 /** The server sends at most this many done ones (DONE_MAX in tickets.rs). */
@@ -54,7 +54,7 @@ function Row({ t, leaving, onOpen, onDone }: { t: PageTicket; leaving: boolean; 
 
 /**
  * Every board's tickets in the board's tiles, one for each group: the right side on a computer, the sheet on a phone. Done
- * today is folded until a click. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done as in the Inbox. Answer opens its question in the row.
+ * today is folded until a click. What rests at a usage limit and goes on by itself stands at the end of Working. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done as in the Inbox. Answer opens its question in the row.
  */
 export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }) {
   const { page, more } = usePaged();
@@ -101,10 +101,13 @@ export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }
 
   if (!all.tickets) return <LoadState error={all.error} rows={6} onRetry={all.reload} />;
   const groups = new Map<GroupId, PageTicket[]>();
+  const paused = all.tickets.filter(pausedItself);
   for (const t of all.tickets) {
     const g = groupOf(t.state);
     if (g) groups.set(g, [...(groups.get(g) ?? []), t]);
   }
+  const working = groups.get("working")?.length ?? 0;
+  if (paused.length) groups.set("working", [...(groups.get("working") ?? []), ...paused]);
   return (
     <div className="chatp-list" ref={box} onKeyDown={onKey}>
       {all.error && <LoadNotice retrying={false} onRetry={all.reload}>Couldn’t refresh tickets. Showing the last results.</LoadNotice>}
@@ -114,7 +117,9 @@ export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }
         if (!list) return null;
         const shown = page(id, list);
         const folds = id === "done";
-        const name = <><i aria-hidden />{title} <b>{folds && list.length >= DONE_MAX ? `${DONE_MAX}+` : list.length}</b></>;
+        // The paused ones at its end aren't at work: they don't count.
+        const n = id === "working" ? working : list.length;
+        const name = <><i aria-hidden />{title}{n > 0 && <> <b>{folds && n >= DONE_MAX ? `${DONE_MAX}+` : n}</b></>}</>;
         const head = <h3 className={`chatp-group is-${id}`} id={`chatp-g-${id}`}>
           {folds ? <button type="button" className="chatp-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen((o) => !o)}>{name}<ChevronRightIcon size={14} aria-hidden /></button> : name}
         </h3>;

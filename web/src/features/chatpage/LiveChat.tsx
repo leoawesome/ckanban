@@ -22,14 +22,21 @@ import { JumpLatest } from "../chat/JumpLatest";
 import { UserMessage } from "../chat/MessageActions";
 import { QuickReplies } from "../chat/QuickReplies";
 import { quickReplies } from "../chat/quickReplyRules";
+import { signInError } from "../board/cardState";
+import { clockTime } from "../usage/limitText";
 import { checkAnswer, SendRecovery, useSendRecovery, type Failure } from "../chat/SendRecovery";
 import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
+import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
 import { chatRows, splitReplies } from "./chatRows";
 import { MateFace } from "./TicketRows";
 import type { PageChatData } from "./usePageChat";
 import type { TicketToOpen } from "./place";
+
+/** Why a reply was cut off, from the chat's `error`. The sign-in words are Claude's own; the strip on top has the button. */
+const cutWords = (error: string, claude: boolean) =>
+  claude && signInError(error) ? "Claude is signed out. Sign in, then press Retry." : `This reply was cut off: ${error.trim().split("\n")[0].slice(0, 240)}`;
 
 const HANDOFF_RETRY_MS = 500;
 /** This close to the top, the messages above come by themselves. */
@@ -240,23 +247,39 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     api.stopPageChat(bot).catch((e) => { setStopping(false); toast(e.message, { tone: "error" }); });
   };
 
+  const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
+  // At a usage limit the board goes on by itself: then nothing was cut off for the user, it only waits.
+  const goesOn = !!kept?.info.goesOn && !!kept.info.until;
+  const goesOnAt = goesOn ? clockTime(kept!.info.until!) : undefined;
   // What waits for this reply stands under it, also after the server has it.
-  const rows = useMemo(() => chatRows(entries.filter((e) => !(e.kind === "user" && e.queued))), [entries]);
+  const rows = useMemo(() => {
+    const shownNow = entries.filter((e) => !(e.kind === "user" && e.queued));
+    const end = shownNow.findLast((e) => e.kind === "user" || e.kind === "reply");
+    // A reply that only waits and did nothing yet has no row.
+    const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved ? end : null;
+    return chatRows(shownNow.filter((e) => e !== empty));
+  }, [entries, goesOn]);
   const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
   const lastRow = rows.at(-1);
   // The board's news and reminders after a reply that was cut off don't take its Retry away.
   const lastSaid = rows.findLast((r) => r.kind === "user" || r.kind === "reply");
-  const token = lastSaid?.kind === "reply" && lastSaid.e.incomplete ? lastSaid.e.retry ?? null : null;
+  const cutOff = entries.findLast((e) => (e.kind === "user" && !e.queued) || e.kind === "reply");
+  const token = cutOff?.kind === "reply" && cutOff.incomplete ? cutOff.retry ?? null : null;
   const streaming = !!stream || waiting.length > 0;
   const busy = running || stopping || sending || streaming || shown.length > 0 || !!recovery.failure;
-  const replies = lastRow?.kind === "reply" && lastRow.e.text ? quickReplies({ replies: splitReplies(lastRow.e.text).replies, later: [], old: false, busy }) : [];
+  // They belong to the teammate's newest reply: news and reminders below it don't take them away, his message does.
+  const asked = lastSaid?.kind === "reply" && lastSaid.e.text ? lastSaid : null;
+  const open = useOpenReplies(asked?.e.text ? splitReplies(asked.e.text).replies : [], asked?.at ?? "", rows.flatMap((r) => r.tickets),
+    new Set(asked ? rows.slice(rows.indexOf(asked) + 1).flatMap((r) => r.tickets.map((t) => t.key)) : []), view?.tickets ?? {});
+  const replies = quickReplies({ replies: open, later: [], old: false, busy });
   const edit = (words: string) => {
     suggested.current = words.trim();
     setDraft(words);
     requestAnimationFrame(() => { composer.current?.focus(); composer.current?.setSelectionRange(words.length, words.length); });
   };
-  const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
   const notice = block ?? kept;
+  // One button for one thing: with the notice's "Try again" on screen the reply has none.
+  const again = !!kept && notice === kept;
   const activity = live?.activity && live.activity !== "Starting…" && !repeats(live.activity, [...waiting.map((h) => h.text), said.at(-1)?.text ?? ""]) ? live.activity : null;
   // A reply after the board's news gets its name line too, as it has once it is saved.
   const afterUser = lastRow?.kind !== "reply" || shown.some((p) => !p.queued);
@@ -292,7 +315,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
           </div>
         )}
         <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} onOpenTicket={onOpenTicket} onChange={onChange}
-          retry={token ? { run: (t) => void send({ token: t }), off: busy } : undefined}
+          cut={goesOn ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
+          retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
             <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true })} onEdit={edit} />
@@ -304,8 +328,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
         {stream && <Turn start={afterUser && !waiting.length} className="live"><div aria-busy="true">{liveView(stream).text && <Words text={liveView(stream).text} writing />}</div></Turn>}
         <ReplyAnnouncer live={!!stream} />
         {running && !stream && <WorkingRow start={afterUser && !waiting.length} startedAt={startedAt} activity={stopping ? "Stopping…" : activity} />}
-        {queued.map((e) => <Queued key={e.uuid} text={e.text} entry={e.uuid} />)}
-        {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} />)}
+        {queued.map((e) => <Queued key={e.uuid} text={e.text} entry={e.uuid} goesOn={goesOnAt} />)}
+        {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} goesOn={goesOnAt} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>
       <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
@@ -317,8 +341,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
       )}
       {notice && (
         <div className="banner inline qc-block send-recovery" role="alert">
-          <span>{notice.info.error}</span>
-          {notice === kept && (token || kept!.text) && (
+          <span>{notice.info.error}{again && goesOn && (queued.length ? " Your messages go on by themselves then." : " Your message goes on by itself then.")}</span>
+          {again && (token || kept!.text) && (
             <button type="button" className="btn small" disabled={sending} title="Goes on where the chat stopped"
               onClick={() => void send(token ? { token } : { given: kept!.text })}>{sending ? "Trying…" : "Try again"}</button>
           )}

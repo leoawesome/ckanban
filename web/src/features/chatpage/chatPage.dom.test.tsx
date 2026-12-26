@@ -14,6 +14,7 @@ const { ChatPage } = await import("./ChatPage");
 const { useChatPage } = await import("./useChatPage");
 const { Toaster } = await import("../../components/toast");
 const { NO_PLACE } = await import("./place");
+const { noteAnswer } = await import("./answers");
 const { RETRY } = await import("../chat/ChatParts");
 const { TicketLinkContext, ticketFinder } = await import("../../lib/ticketLinkContext");
 
@@ -98,6 +99,29 @@ test("the teammates: who is main, the last line, and what needs the user", async
   rows()[1].click();
   await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss");
   expect(place.bot).toBe(MOSS);
+});
+
+test("a teammate's line about a ticket that needed the user says how that ticket is now", async () => {
+  const last = (what: string, ticketId: string) => ({ last: { at, from: "board", what, text: ticketId, board: "shop", ticketId } });
+  chats = [mate(PIP, "Pip", last("stuck", "Hours"))];
+  const tile = async (state: string | null, more: object = {}) => {
+    all = state ? [ticket("Other", "working"), ticket("Hours", state, more)] : [ticket("Other", "working")];
+    await open();
+    await until(() => document.querySelector(".chatp-row"));
+    const text = document.querySelector(".chatp-said")!.textContent;
+    root.unmount(); document.body.innerHTML = "";
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    return text;
+  };
+  expect(await tile("working")).toBe(", Working: Hours");
+  expect(await tile("check")).toBe(", Ready to check: Hours");
+  expect(await tile("asks")).toBe(", Needs you: Hours");
+  expect(await tile("waiting", { rests: { until: null, auto: true } })).toBe(", Paused: Hours");
+  // The same state, or not in the list: as the board said it.
+  expect(await tile("stuck")).toBe(", Stuck: Hours");
+  expect(await tile(null)).toBe(", Stuck: Hours");
+  chats = [mate(PIP, "Pip", last("ready", "Hours"))];
+  expect(await tile("working")).toBe(", Ready to check: Hours");
 });
 
 test("the model stands in the list and in the header; a quiet teammate says what it does, and nobody is taken off", async () => {
@@ -383,6 +407,26 @@ test("a question in words has a text box, with the ticket's own unsent message i
   expect(sent("/tickets/Task/chat")[0]).toMatchObject({ text: "The login is in the safe", typed: true, answers: "words:1" });
 });
 
+test("an answer in words from the list leaves no unsent message in the ticket; one that didn't go in stays", async () => {
+  all = [ticket("Log", "stuck", { ask: "Needs a login.", answer: { ticketId: "Log", id: "words:1", form: null } })];
+  let fails = true;
+  answers["POST shop/tickets/Log/chat"] = () => (fails ? Response.json({ error: "no" }, { status: 500 }) : Response.json({ id: "Log" }));
+  await open();
+  (await until(() => button("Answer: Log"))).click();
+  const words = await until(() => document.querySelector<HTMLTextAreaElement>(".chatp-row .tk-reply textarea"));
+  const send = () => words.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await type(words, "It is in the safe");
+  send();
+  await until(() => document.querySelector(".chatp-row .tk-answer-error"));
+  expect([words.value, localStorage.getItem("ckanban.draft.shop.Log")]).toEqual(["It is in the safe", expect.stringContaining("It is in the safe")]);
+  fails = false;
+  send();
+  // The box closes with the answer.
+  await until(() => !document.querySelector(".chatp-row .tk-reply"));
+  await settled();
+  expect(localStorage.getItem("ckanban.draft.shop.Log")).toBeNull();
+});
+
 const plan = (buttons: object[], more: object = {}) => ticket("Plan", "asks", { status: "planning", label: "New reply", ask: "Press Start work and I'll build it.", answer: { ticketId: "Plan", id: "words:1", form: null, buttons, ...more } });
 const START = [{ do: "start", oneSession: true }, { do: "say", text: "Change something first" }];
 const quick = () => [...document.querySelectorAll(".chat-log .quick-row button")].map((b) => b.textContent);
@@ -635,6 +679,105 @@ test("Retry stays when the board's news and a reminder come after a reply that w
   await event({ type: "chat.updated", chat: live });
   await until(() => page().includes("Something else"));
   expect(button("Retry")).toBeUndefined();
+});
+
+const cutOff = () => [said("u1", "Go"), reply("r1", null, { incomplete: true, retry: "tok" })];
+test("a cut-off reply says why; his own Stop has no reason to name", async () => {
+  entries = cutOff();
+  live.error = "The model is overloaded\nsecond line";
+  await open();
+  await until(() => page().includes("This reply was cut off: The model is overloaded"));
+  expect(page()).not.toContain("second line");
+  expect(button("Retry")).toBeDefined();
+  live = { ...live, error: "Not logged in · Please run /login" };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Claude is signed out. Sign in, then press Retry."));
+  expect(page()).not.toContain("/login");
+  expect(document.querySelectorAll(".error-line")).toHaveLength(1);
+  live = { ...live, error: null };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("This reply was cut off."));
+  expect(button("Retry")).toBeDefined();
+});
+
+const LIMIT = { error: "Pip is resting: Claude is out of usage until 1:44.", code: "account-out", ai: `teammate:${PIP}`, unsent: "Go" };
+test("at a usage limit whose end the board knows, one line says the message goes on by itself, and when", async () => {
+  const until144 = new Date(); until144.setHours(1, 44, 0, 0);
+  if (until144.getTime() < Date.now()) until144.setDate(until144.getDate() + 1);
+  entries = [...cutOff(), said("u2", "And this", { queued: true })];
+  live.error = LIMIT.error;
+  live.accountBlock = { ...LIMIT, until: until144.toISOString(), goesOn: true };
+  await open();
+  await until(() => page().includes("Pip is resting: Claude is out of usage until 1:44. Your messages go on by themselves then."));
+  expect(page()).not.toContain("cut off");
+  expect(button("Retry")).toBeUndefined();
+  expect(button("Try again")).toBeDefined();
+  expect(page()).toMatch(/Waiting · goes on at (\w+ \d+, )?1:44/);
+  entries = cutOff();
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Your message goes on by itself then."));
+  button("Try again").click();
+  await until(() => sent("/messages").length);
+  expect(sent("/messages")).toEqual([{ retry: "tok" }]);
+});
+
+test("at a limit without the board's word the page promises nothing, and has one button to try again", async () => {
+  entries = [...cutOff(), said("u2", "And this", { queued: true })];
+  live.error = LIMIT.error;
+  live.accountBlock = { ...LIMIT, until: new Date(Date.now() + 3_600_000).toISOString() };
+  await open();
+  await until(() => page().includes(LIMIT.error));
+  expect(page()).not.toMatch(/by itself|goes on at/);
+  expect(page()).toContain("This reply was cut off.");
+  expect(button("Try again")).toBeDefined();
+  expect(button("Retry")).toBeUndefined();
+});
+
+const ASKS = 'Which one first?\n<ckanban-replies>["Roses: red", "Hours: Friday", "Later"]</ckanban-replies>';
+const taps = () => [...document.querySelectorAll(".quick-reply")].map((b) => b.textContent);
+const news = (uuid: string, id: string, what: string) => ({ uuid, at: new Date(Date.now() + 1000).toISOString(), kind: "news", what, ...named(id), text: "News" });
+test("the answers to tap stay under their question when news comes, until he writes", async () => {
+  tickets = [ticket("Roses", "asks"), ticket("Hours", "asks"), ticket("Boxes", "check")];
+  entries = [said("u1", "What needs me?"), reply("r1", ASKS)];
+  await open();
+  await until(() => taps().length === 3);
+  entries = [...entries, news("n1", "Boxes", "ready"), { uuid: "m1", at, kind: "reminder", what: "reminder", text: "Call the printer" }];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Call the printer"));
+  expect(taps()).toEqual(["Roses: red", "Hours: Friday", "Later"]);
+  const log = document.querySelector(".chat-log")!.textContent!;
+  expect(log.indexOf("Later")).toBeLessThan(log.indexOf("Boxes"));
+  entries = [...entries, said("u2", "Something else")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Something else"));
+  expect(taps()).toEqual([]);
+});
+
+test("an answer for a ticket that has moved on, asks something new, or that he answered here isn't offered again", async () => {
+  tickets = [ticket("Roses", "asks", { answer: { ticketId: "Roses", id: "q1", form: null } }), ticket("Hours", "asks")];
+  // The tickets stand in the view because the chat named them.
+  entries = [reply("r0", "Two wait.", { tickets: [named("Roses"), named("Hours")] }), said("u1", "What needs me?"), reply("r1", ASKS)];
+  await open();
+  await until(() => taps().length === 3);
+  noteAnswer("shop/Roses", { id: "q1", text: "Pink" });
+  await until(() => taps().length === 2);
+  expect(taps()).toEqual(["Hours: Friday", "Later"]);
+  tickets = [tickets[0], ticket("Hours", "working", { at: new Date(Date.now() + 1000).toISOString() })];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => taps().length === 1);
+  // It asks again, something else: the news of that stands below.
+  tickets = [tickets[0], ticket("Hours", "asks")];
+  entries = [...entries, news("n1", "Hours", "asks")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => document.querySelector("[data-entry=n1]"));
+  expect(taps()).toEqual(["Later"]);
+});
+
+test("an answer about a ticket that waited for a check when it was offered stays", async () => {
+  tickets = [ticket("Roses", "check", { at: new Date(Date.now() - 60_000).toISOString() })];
+  entries = [reply("r1", 'Fine?\n<ckanban-replies>["Roses: yes, mark it done"]</ckanban-replies>', { tickets: [named("Roses")] })];
+  await open();
+  await until(() => taps().length === 1);
 });
 
 test("a tapped answer that failed is still a tapped one at Retry", async () => {

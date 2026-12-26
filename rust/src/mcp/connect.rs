@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::client::{R, err};
 use super::js::{self, arr, s};
-use super::{Ctx, hidden_tool};
+use super::{Ctx, NO_BOX_HERE, hidden_tool, way_to_connections};
 
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
@@ -170,16 +170,20 @@ async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
             return err(tool_no_box(&service));
         }
     }
+    let here = cx.on_chat_page().await;
     // A ckanban connection (the board's own list, every AI): its sign-in and switches are in Connections.
     if let Ok(list) = cx.client.list_connections().await
         && let Some(m) = connection_reply(arr(&list, "connections"), &service, &board)
     {
-        return err(m);
+        return err(way_to_connections(&m, here));
     }
     let state = cx.client.claude_servers().await?;
     if let Err(m) = answer(arr(&state, "servers"), &service) {
         // An error result: the chat draws no box for this call.
-        return err(m);
+        return err(way_to_connections(&m, here));
+    }
+    if here {
+        return err(NO_BOX_HERE);
     }
     Ok(format!(
         "Shown to the user as a connect box for {service}. End your turn now and wait: the board resumes you in a new run with a message saying {service} is connected (its tools are then in your tool list), or that the user skipped it and you carry on without it."

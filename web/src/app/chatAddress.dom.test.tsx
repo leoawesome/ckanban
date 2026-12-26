@@ -82,6 +82,27 @@ const start = async (hash: string) => {
 };
 afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch = original; });
 
+test("the ticket beside the chat asks for the search: it opens as with ⌘K, a second time closes it, and typed words and the ticket stay", async () => {
+  await start(`#/~chat/${PIP}/west/t_two`);
+  await wait(() => beside() === "Garnet");
+  const box = get(".chatp-chat .composer textarea") as HTMLTextAreaElement;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")!.set!.call(box, "Half a thought");
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  const ask = async () => { window.dispatchEvent(new Event("ckanban:frame-search")); await settled(50); };
+  await ask();
+  expect(!!get(".cmdbar input")).toBe(true);
+  await ask();
+  expect([get(".cmdbar"), beside(), (get(".chatp-chat .composer textarea") as HTMLTextAreaElement).value]).toEqual([null, "Garnet", "Half a thought"]);
+  // Over the whole window too, where no other key of the board works.
+  get("[aria-label='Full screen']")!.click();
+  await wait(() => get("[data-full]"));
+  press("n");
+  await settled(50);
+  expect(get(".modal")).toBeNull();
+  await ask();
+  expect([!!get(".cmdbar input"), !!get("[data-full]")]).toEqual([true, true]);
+});
+
 test("opened on its address, the page shows that teammate and ticket; Back closes the ticket, then the page", async () => {
   await start(`#/~chat/${MOSS}/west/t_two`);
   await shows("Moss");

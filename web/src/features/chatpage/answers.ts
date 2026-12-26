@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { PageTicket, PageTicketState, TicketAnswer } from "../../lib/api";
 import { ANSWERED_PREFIX, browserStore, forget, loadSaved, save } from "../../lib/drafts";
+import type { NamedTicket } from "./chatRows";
 import { keyOf } from "./useAllTickets";
 
 /** `text` null: skipped. `pressed`: `text` is the button he pressed. */
@@ -55,6 +56,34 @@ export function useRowAnswer(t: PageTicket): RowAnswer {
     changed();
   }, [old, key]);
   return row;
+}
+
+/**
+ * Which of a reply's suggested answers are still to tap. "<title>: ..." is about that ticket: it goes once the user answered
+ * it on this page, once the ticket needs nothing any more, and once the board told news of it below the reply (what it asks
+ * now is another question). One that needed nothing when the answer was offered keeps it until it changes.
+ * Known limit: a ticket the chat never named isn't known here, so an answer about it stays.
+ */
+export function openReplies(replies: string[], at: string, named: NamedTicket[], newsOf: ReadonlySet<string>, tickets: Record<string, PageTicket>): string[] {
+  const about = (reply: string) => {
+    const found = named.flatMap((n) => [n.title, tickets[n.key]?.title ?? ""].map((t) => ({ key: n.key, title: t.replace(/\s+/g, " ").trim() })))
+      .filter((n) => n.title && reply.toLowerCase().startsWith(`${n.title.toLowerCase()}:`));
+    // "Cakes: small" is a title too: the longest one that fits is meant.
+    const longest = Math.max(...found.map((n) => n.title.length));
+    return found.filter((n) => n.title.length === longest).map((n) => n.key);
+  };
+  const open = (key: string) => {
+    const t = tickets[key];
+    if (newsOf.has(key)) return false;
+    if (!t) return true;
+    const row = rowAnswer(t, sentFor(key));
+    return !row.said && (row.state === "asks" || row.state === "stuck" || (row.state !== "gone" && !!t.at && Date.parse(t.at) <= Date.parse(at)));
+  };
+  return replies.filter((r) => { const keys = about(r); return !keys.length || keys.some(open); });
+}
+/** `openReplies`, kept up to date with what he answers. */
+export function useOpenReplies(...of: Parameters<typeof openReplies>): string[] {
+  return JSON.parse(useSyncExternalStore(listen, () => JSON.stringify(openReplies(...of)))) as string[];
 }
 
 let listed: string | null = null;

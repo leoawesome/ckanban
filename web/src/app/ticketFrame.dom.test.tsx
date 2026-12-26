@@ -99,6 +99,37 @@ test("only the ticket shows, and nothing of the board around it", async () => {
   expect([get(".modal"), get(".goto"), shown()]).toEqual([null, null, "Opening hours"]);
 });
 
+test("⌘K asks the page around it for its search, also while typing; a terminal keeps it", async () => {
+  frame(true);
+  await start();
+  await wait(() => shown() === "Opening hours");
+  await settled(100);
+  const press = (el: Element, over: object = { metaKey: true }) => {
+    const e = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true, ...over });
+    el.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const asked = () => said.filter((s) => s.do === "search").length;
+  const field = get(".drawer-wrap .panel")!.appendChild(document.createElement("textarea"));
+  expect([press(field), press(document.body, { ctrlKey: true }), asked()]).toEqual([true, true, 2]);
+  // The search took the keyboard, and Esc gives it to the frame, which browsers then leave on nothing.
+  field.focus();
+  press(field);
+  field.blur();
+  window.dispatchEvent(new Event("focus"));
+  expect(document.activeElement).toBe(field);
+  field.blur();
+  window.dispatchEvent(new Event("focus"));
+  expect(document.activeElement).toBe(document.body);
+  said.length = 0;
+  press(field);
+  press(field);
+  const term = document.body.appendChild(document.createElement("div"));
+  term.className = "xterm";
+  expect([press(term), press(field, {}), press(field, { metaKey: true, shiftKey: true }), asked()]).toEqual([false, false, false, 2]);
+  expect(get(".cmdbar")).toBeNull();
+});
+
 test("the page around it opens another board's ticket with the same id, with no entry in the window's history", async () => {
   frame(true);
   const depth = history.length;

@@ -43,6 +43,8 @@ export type FromFrame = { n: number; first?: boolean } & (
   | { do: "small" }
   /** What lies over the ticket now: a file, or a window (a preview, a photo). Beside the chat both get the whole window. */
   | { do: "over"; what: FrameOver | null }
+  /** ⌘K in the ticket: the outer page opens its search over everything, and full screen stays. */
+  | { do: "search" }
   | { do: "go"; go: FrameGo });
 
 export type FrameOver = "file" | "window";
@@ -62,6 +64,9 @@ export const heardFromFrame = (e: MessageEvent, frame: HTMLIFrameElement | null)
 /** On the outer page's window: the frame asks for a page (App.tsx opens it). */
 export const FRAME_GO = "ckanban:frame-go";
 
+/** On the outer page's window: the frame asks for the search (useAppKeys.ts opens it). */
+export const FRAME_SEARCH = "ckanban:frame-search";
+
 let heardN = 0;
 /** Its scroll bars look like the Chat page's (styles.css). */
 let unwatch = () => {};
@@ -69,6 +74,19 @@ const sayOut = (say: { [K in FromFrame["do"]]: Omit<Extract<FromFrame, { do: K }
   window.parent.postMessage(wrap({ ...say, n: heardN }), location.origin);
 /** In the frame: the outer page opens this. */
 export const frameGo = (go: FrameGo) => sayOut({ do: "go", go });
+/** In the frame: ⌘K. A browser forgets what had the keyboard in here once the search has it, so the next time this page gets
+ *  the keyboard (Esc in the search) it goes back there. */
+export function frameSearch() {
+  const was = document.activeElement;
+  giveBack();
+  if (was instanceof HTMLElement && was !== document.body) {
+    const back = () => { giveBack(); if (was.isConnected && document.activeElement === document.body) was.focus({ preventScroll: true }); };
+    giveBack = () => { window.removeEventListener("focus", back); giveBack = () => {}; };
+    window.addEventListener("focus", back);
+  }
+  sayOut({ do: "search" });
+}
+let giveBack = () => {};
 
 // ---- over the whole window ----
 

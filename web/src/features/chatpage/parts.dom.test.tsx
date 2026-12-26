@@ -12,7 +12,7 @@ const { createRoot } = await import("react-dom/client");
 const { TicketsSide } = await import("./TicketsSide");
 const { TicketsLine } = await import("./TicketsLine");
 const { useAllTickets } = await import("./useAllTickets");
-const { FRAME_ATTR, FRAME_GO } = await import("../../app/ticketFrame");
+const { FRAME_ATTR, FRAME_GO, FRAME_SEARCH } = await import("../../app/ticketFrame");
 /** The page in the frame: what it is told, and what it says. */
 type Told = { do: string; n: number; board?: string; id?: string; answer?: boolean };
 const told: Told[] = [];
@@ -101,6 +101,31 @@ test("the groups come in order, without a paused ticket or an empty group, and o
   // The tile says the state; the row only where it is.
   expect(row("west/t_one")!.querySelector(".chatp-meta")!.textContent).toBe("Flower shop");
   expect(all(".chatp-act").map((b) => b.getAttribute("aria-label"))).toEqual(["Answer: Opening hours", "Mark done: Rose boxes", "Mark done: Gift wrap"]);
+});
+
+/** 5:05 tomorrow or the day after, so always ahead. */
+const soon = () => { const d = new Date(Date.now() + 3600_000); d.setMinutes(5, 0, 0); if (d.getTime() < Date.now()) d.setHours(d.getHours() + 1); return d; };
+
+test("a ticket that rests at a usage limit and goes on by itself stands at the end of Working, without a button or a count", async () => {
+  const at = soon(), clock = `${at.getHours()}:05`;
+  tickets = [{ ...t("east", "t_rest", "waiting", "Rose page"), rests: { until: at.toISOString(), auto: true } }, { ...t("west", "t_rest", "waiting", "Tulips"), rests: { until: null, auto: true } }, t("east", "t_run", "working", "Pickup times"),
+    { ...t("east", "t_pick", "stuck", "Gift wrap"), label: "Limit hit", rests: { until: at.toISOString(), auto: false }, answer: { ticketId: "t_pick", id: "words:1", form: null, buttons: [{ do: "tryNow" }], words: false } }];
+  start(Side);
+  await wait(() => row("east/t_rest"));
+  expect(words()).toEqual(["Needs you 1", "Gift wrap", "Working 1", "Pickup times", "Rose page", "Tulips"]);
+  const ask = (key: string) => row(key)!.querySelector(".chatp-ask")!.textContent;
+  expect([ask("east/t_rest"), ask("west/t_rest"), ask("east/t_pick")]).toEqual([`Paused until ${clock}, goes on by itself`, "Paused at a usage limit, goes on by itself", `Limit hit, over at ${clock}`]);
+  expect(row("east/t_rest")!.closest(".chatp-row")!.querySelector(".chatp-act, .tk-answer")).toBeNull();
+});
+
+test("with nothing but paused tickets the phone's line still opens the list, and counts none", async () => {
+  tickets = [{ ...t("east", "t_rest", "waiting", "Rose page"), rests: { until: null, auto: true } }];
+  start(Line);
+  const line = await wait(() => get(".chatp-line"));
+  expect(line.textContent).toBe("All tickets: Paused");
+  line.click();
+  await wait(() => row("east/t_rest"));
+  expect(words()).toEqual(["Working", "Rose page"]);
 });
 
 test("a stuck ticket says so in the tile of those that need the user", async () => {
@@ -401,6 +426,23 @@ test("a page the ticket leads to goes to the board around it", async () => {
   say({ do: "go", go: { page: "team" }, n: 0 }, window);
   window.removeEventListener(FRAME_GO, on);
   expect(went).toEqual([{ page: "memory" }]);
+});
+
+test("the ticket asks for the search: the page is told, and full screen stays", async () => {
+  let asked = 0;
+  const on = () => { asked++; };
+  window.addEventListener(FRAME_SEARCH, on);
+  start(Side);
+  (await wait(() => row("east/t_one"))).click();
+  await wait(() => get("iframe"));
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+  get("[aria-label='Full screen']")!.click();
+  await wait(() => get("[data-full]"));
+  say({ do: "search", n: 0 });
+  say({ do: "search", n: 0 }, window);
+  await settled();
+  window.removeEventListener(FRAME_SEARCH, on);
+  expect([asked, !!get("[data-full]")]).toEqual([1, true]);
 });
 
 test("a message of the ticket shows on this page, also behind the list, and goes with the frame", async () => {

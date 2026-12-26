@@ -229,6 +229,10 @@ impl Client {
         p.extend(given.into_iter().filter_map(|(k, v)| Some((k, v?))));
         self.get(&format!("/api/tickets?{}", query(&p)), vec![]).await
     }
+    /// The Chat page's settings (`on`), without what was said in its chats.
+    pub async fn chat_page(&self) -> R<Value> {
+        self.get("/api/chat-page", vec![]).await
+    }
     /// The Chat page's chat this reply is in (`bot`: its teammate): older messages, and a line to keep.
     pub async fn search_page_chat(&self, bot: &str, q: &str, from: Option<&str>) -> R<Value> {
         let mut p = vec![("q", q.to_string())];

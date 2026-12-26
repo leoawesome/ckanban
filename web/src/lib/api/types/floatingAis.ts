@@ -30,4 +30,6 @@ export interface AccountBlock {
   /** The face it is with. */
   ai: string;
   until?: string | null;
+  /** Chat page: the board sends the message (and what waits behind it) by itself at `until`. Missing: nobody promises that. */
+  goesOn?: true;
 }

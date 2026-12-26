@@ -457,10 +457,11 @@ async fn connection_tools(a: &Value, cx: &Ctx) -> R<String> {
         ));
     };
     if !for_automations_here(c, slug.as_deref()) {
-        return err(format!(
+        let m = format!(
             "{} is off for automations on this board. Ask the user to turn it on in Connections (the ⋯ menu), then call connection_tools again.",
             sh(c, "name")
-        ));
+        );
+        return err(super::way_to_connections(&m, cx.on_chat_page().await));
     }
     let tools = cx.client.pass_tools(&sh(c, "id")).await?;
     let lines: Vec<String> = tools

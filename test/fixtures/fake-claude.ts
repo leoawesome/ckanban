@@ -441,6 +441,9 @@ if (step) {
 if (mode === "limit") {
   const partial = process.env.FAKE_LIMIT_PARTIAL;
   if (partial) emit({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: partial }] } });
+  // FAKE_LIMIT_TOOL=<name>: the reply had already used this tool when the limit hit.
+  const used = process.env.FAKE_LIMIT_TOOL;
+  if (used) emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu_limit", name: used, input: {} }] } });
   // FAKE_LIMIT_RESET_IN_S=<n> (or a step's limitResetInS): the limit resets n seconds from now ("resets |<epoch seconds>").
   if (accountLimit && process.env.FAKE_LIMIT_WAIT_FILE) while (!existsSync(process.env.FAKE_LIMIT_WAIT_FILE)) await Bun.sleep(25);
   const resetIn = accountLimit ? accountLimit - Math.floor(Date.now() / 1000) : step?.limitResetInS ?? limitToken ?? process.env.FAKE_LIMIT_RESET_IN_S;

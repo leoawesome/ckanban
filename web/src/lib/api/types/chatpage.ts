@@ -30,8 +30,8 @@ export interface PageChat {
   /** On the chats' home board. `modelDefault`: nobody chose this model for the teammate, it is the board's or its AI's now. */
   runsOn: RunsOn & { modelDefault?: true };
   running: boolean;
-  /** The newest thing said; `what` only with "board". Null: nothing yet. */
-  last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder" } | null;
+  /** The newest thing said; `what` only with "board", `board` and `ticketId` only of a line about a ticket. Null: nothing yet. */
+  last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder"; board?: string; ticketId?: string } | null;
   fresh: number;
 }
 
@@ -91,6 +91,8 @@ export interface PageTicket {
   runsOn?: RunsOn | null;
   /** What the user can answer without opening the ticket. Null: nothing, or it needs the ticket itself (a message to send, a key). */
   answer?: TicketAnswer | null;
+  /** It stands at a usage limit, over at `until` (null: not known). `auto`: it goes on by itself and needs nobody (`waiting`); else it needs the user (`stuck`). */
+  rests?: { until: string | null; auto: boolean } | null;
   /** The teammate (id) whose chat handed it out. Only in the list of all tickets; null: no chat did. */
   by?: string | null;
 }

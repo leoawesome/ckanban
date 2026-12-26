@@ -27,10 +27,11 @@ export function AnswerHere({ t, answer, asked = false, onDone }: { t: PageTicket
   const mate = useContext(MatesContext).find((m) => m.bot === t.who);
   /** The last try: the same words again are the same message, which the board takes once. */
   const last = useRef<{ text: string; requestId: string } | null>(null);
-  const run = async (act: () => Promise<{ id?: string }>, said: string | null, pressed?: true) => {
+  const run: Run = async (act, said, pressed, sent) => {
     setError(null);
     try {
       checkAnswer(await act());
+      sent?.();
       noteAnswer(keyOf(t), { id: answer.id, text: said, pressed });
       onDone?.();
       return true;
@@ -43,10 +44,10 @@ export function AnswerHere({ t, answer, asked = false, onDone }: { t: PageTicket
       return false;
     }
   };
-  const send: Send = (text, said, how, pressed) => {
+  const send: Send = (text, said, how, pressed, sent) => {
     if (last.current?.text !== text) last.current = { text, requestId: crypto.randomUUID() };
     const { requestId } = last.current;
-    return run(() => api.chat(t.board, answer.ticketId, text, { ...how, answers: answer.id, requestId, signal: AbortSignal.timeout(SEND_LIMIT_MS) }), said, pressed);
+    return run(() => api.chat(t.board, answer.ticketId, text, { ...how, answers: answer.id, requestId, signal: AbortSignal.timeout(SEND_LIMIT_MS) }), said, pressed, sent);
   };
   return (
     <DeskName.Provider value={mate?.handle ?? null}>
@@ -59,8 +60,9 @@ export function AnswerHere({ t, answer, asked = false, onDone }: { t: PageTicket
   );
 }
 
-type Run = (act: () => Promise<{ id?: string }>, said: string | null, pressed?: true) => Promise<boolean>;
-type Send = (text: string, said: string, how: { typed: boolean; own?: string }, pressed?: true) => Promise<boolean>;
+/** `sent`: it went in; called before `onDone` may close the box. */
+type Run = (act: () => Promise<{ id?: string }>, said: string | null, pressed?: true, sent?: () => void) => Promise<boolean>;
+type Send = (text: string, said: string, how: { typed: boolean; own?: string }, pressed?: true, sent?: () => void) => Promise<boolean>;
 
 function Form({ t, answer, form, asked, send, run }: {
   t: PageTicket; answer: TicketAnswer; form: NonNullable<TicketAnswer["form"]>; asked: boolean; send: Send; run: Run;
@@ -83,7 +85,8 @@ const MAIN = { start: "Start work", retry: "Try again", check: "Try again", tryN
 /** It asked in plain words, or stopped and goes on after a reply: the quick buttons of its own chat, each through the ticket's own
  *  way to do it, and a box. What is typed is the ticket's own unsent message. */
 function WordsBox({ t, answer, asked, send, run }: { t: PageTicket; answer: TicketAnswer; asked: boolean; send: Send; run: Run }) {
-  const [draft, setDraft] = usePersistentState<ChatDraft>(draftKey(t.board, answer.ticketId), () => "", (v) => !draftText(v).trim(),
+  const kept = draftKey(t.board, answer.ticketId);
+  const [draft, setDraft] = usePersistentState<ChatDraft>(kept, () => "", (v) => !draftText(v).trim(),
     (v) => typeof v === "string" || isTypedDraft(v) || typeof (v as { suggestion?: unknown })?.suggestion === "string");
   const [sending, setSending] = useState(false);
   /** The main button is on its way. */
@@ -100,7 +103,8 @@ function WordsBox({ t, answer, asked, send, run }: { t: PageTicket; answer: Tick
     if (off || busy.current) return;
     busy.current = true;
     setSending(true);
-    const sent = await send(words, words, whose(draft, words));
+    // In the list the box is gone by the time `setDraft` runs, and its saved words would stay behind as an unsent message.
+    const sent = await send(words, words, whose(draft, words), undefined, () => forget(browserStore(), kept));
     busy.current = false;
     setSending(false);
     if (sent) setDraft("");

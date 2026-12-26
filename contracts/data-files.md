@@ -787,6 +787,7 @@ writes it anew, and only a repeat from before could make a second one.
   so a rename is followed) and `teammateLabel` (its plain name then); `conversationWith`: the teammate the current
   conversation is with. Archived sessions keep their own `conversationWith` when known. `accountSwaps` are the lines `{at, text}` about Claude carrying on with another account (the last 50).
   `provider`: the AI its current conversation is on (missing for Claude).
+  `accountBlock.question` (home chats): the token of the user's question that goes on by itself when the limit is over.
   `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
   shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`; `state` is `connected`, `skipped` or `carried`, a
   box closed by a message the user sent while it was open), never on a chat with `frontDesk`. ckanban no longer has

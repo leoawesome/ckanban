@@ -204,6 +204,14 @@ fn limit_resume() -> String {
     )
 }
 
+/// The reply had used a tool by the time it ended (every AI's tool calls come in this shape).
+fn used_tool(events: &[Value]) -> bool {
+    events.iter().filter(|e| e.get("type").and_then(Value::as_str) == Some("assistant")).any(|e| {
+        let content = e.get("message").and_then(|m| m.get("content")).and_then(Value::as_array);
+        content.is_some_and(|c| c.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")))
+    })
+}
+
 fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, on: Option<&RunOn>) {
     if ai != crate::provider::CLAUDE {
         (setup.model, setup.effort) = crate::provider::board_model(Some(profile), ai);
@@ -627,6 +635,12 @@ impl QuickChats {
             let mut block = ai::block(item["face"].as_str().unwrap_or(""), "owner-missing", "The recipient changed. Review this message before sending.".into(), None);
             block["unsent"] = item["prompt"].clone();
             out.insert("accountBlock".into(), block);
+        }
+        if let Some(b) = out.get_mut("accountBlock").and_then(Value::as_object_mut) {
+            b.shift_remove("question");
+            if self.goes_on_by_itself(slug, c) {
+                b.insert("goesOn".into(), true.into());
+            }
         }
         if let Some(gone) = ai::gone_of(c, who) {
             out.insert("goneTeammate".into(), Value::String(gone));
@@ -1089,7 +1103,9 @@ impl QuickChats {
                         None
                     }
                     Err(block) => {
-                        me.hold(&sl, &cid, block, &unsent, &run.writer);
+                        // `ready` names an end only when the AI's own numbers do.
+                        let ends = block["until"].is_string();
+                        me.hold_till(&run, block, &unsent, &run.writer, ends);
                         None
                     }
                 }
@@ -1355,7 +1371,8 @@ impl QuickChats {
                 }
                 let limit = if out2.code != 0 && !handle2.stopped() { pv.limit(&out2.events, &out2.stderr) } else { None };
                 if let Some(hit) = limit {
-                    let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
+                    let said = hit.resets_at_ms.or_else(|| crate::runloop::limit::said_reset(&hit.message, now_ms()));
+                    let reset = said.unwrap_or_else(|| crate::runloop::limit::next_full_hour(now_ms()));
                     if run2.wake.is_some() {
                         run2.state.lock().wake_again = true;
                         patch.insert("homeWakeAfter".into(), json!(reset.max(now_ms() + 60_000.0)));
@@ -1367,7 +1384,9 @@ impl QuickChats {
                     let (text, writer) = if started && !unread { (limit_resume(), By::Board.into()) } else { (prompt_in.clone(), run2.writer.clone()) };
                     me.patch(&run2.slug, &run2.id, patch)?;
                     let block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
-                    me.hold(&run2.slug, &run2.id, block, &text, &writer);
+                    // A reply that had already used a tool may have done what was asked: sent again by itself it could do
+                    // it twice, so that one waits for Try again.
+                    me.hold_till(&run2, block, &text, &writer, said.is_some_and(|t| t > now_ms()) && !used_tool(&out2.events));
                     return None;
                 }
                 if out2.code != 0 && !handle2.stopped() {
@@ -1449,6 +1468,15 @@ impl QuickChats {
             writer.mark(m);
         }
         self.patch(slug, id, obj(json!({ "error": error, "accountBlock": block })));
+    }
+
+    /// `hold` for what this run answers. `ends`: the limit's end is known and not a guess, so a question of the user goes
+    /// on by itself then (`page::goes_on`). Blocking.
+    fn hold_till(&self, run: &ActiveChat, mut block: Value, unsent: &str, writer: &Writer, ends: bool) {
+        if ends && let Some(token) = self.get(&run.slug, &run.id).and_then(|c| page::own_question(&c, &run.writer, &run.prompt)) {
+            block["question"] = token;
+        }
+        self.hold(&run.slug, &run.id, block, unsent, writer);
     }
 
     /// The line a chat shows when its reply went on with another Claude account (`accountSwaps`), off the run's task.

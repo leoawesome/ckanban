@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { defaultId, fixtureBot } from "./huddle-bots";
-import { type Daemon, until } from "./daemon";
+import { type Daemon, FAKE_CLAUDE, until } from "./daemon";
 import { notLive } from "./files";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { type Mcp, startMcp } from "./mcp";
@@ -32,7 +32,9 @@ const newTicket = async (title: string, extra: Record<string, unknown> = {}): Pr
 const ticket = async (id: string) => (await d.api("GET", `${P}/tickets/${id}`)).data;
 
 beforeAll(async () => {
-  d = await startDaemon();
+  // `claude mcp list` has one online tool that nobody signed in to, for ask_connection.
+  const list = `if [ "$1 $2" = "mcp list" ]; then echo "rose-notes: https://notes.example.com/mcp (HTTP) - ! Needs authentication"; exit 0; fi`;
+  d = await startDaemon({ stubs: { claude: `#!/bin/sh\n${list}\nexec "${process.execPath}" "${FAKE_CLAUDE}" "$@"\n` } });
   expect((await d.api("POST", "/api/profiles", { name: "Mcp", path: d.project })).status).toBe(201);
   host = await newTicket("Host ticket");
   outDir = join(d.home, "..", "artifact-out");
@@ -518,6 +520,44 @@ describe("forms group", () => {
       expect(made.isError, made.text).toBe(false);
     } finally {
       await home.close();
+    }
+  });
+
+  test("a key or sign-in asked for on the Chat page: no box counts as shown, and a ticket is to ask for it", async () => {
+    const start = (env: Record<string, string>) => startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000", ...env } });
+    const home = await start({ CKANBAN_QUICK_CHAT: `${SLUG}/home${defaultId}` });
+    const quick = await start({ CKANBAN_QUICK_CHAT: `${SLUG}/abc123` });
+    const page = async (on: boolean) => expect((await d.api("PATCH", "/api/chat-page", on ? { on, home: SLUG } : { on })).status).toBe(200);
+    const key = { keys: [{ envName: "ROSE_TRANSLATE_KEY", label: "Rose Translate key" }], reason: "to translate the page" };
+    const signIn = { service: "rose-notes", reason: "to read the notes" };
+    const boxes = async (m: Mcp) => {
+      const k = await m.call("ask_keys", key), c = await m.call("ask_connection", signIn);
+      expect([k.isError, k.text.slice(0, 32), c.isError, c.text.slice(0, 50)]).toEqual([false, "Shown to the user as a key box. ", false, "Shown to the user as a connect box for rose-notes."]);
+    };
+    try {
+      await until(async () => (await d.api("GET", "/api/mcp")).data.servers.length, 15_000, "Claude's tools to be listed");
+      // Off: Team shows the boxes, as before.
+      await boxes(home);
+      await page(true);
+      for (const [name, args] of [["ask_keys", key], ["ask_connection", signIn]] as const) {
+        const r = await home.call(name, args);
+        expect([name, r.isError]).toEqual([name, true]);
+        expect(r.text).toStartWith("No box shown: this chat has none. Never ask for a key here");
+        expect(r.text).toContain("Make a ticket");
+        expect(r.text).toContain("don't use or repeat it");
+      }
+      // What is wrong with the call is still said first, and the way to Connections is right on a phone too.
+      expect((await home.call("ask_keys", { keys: [], reason: "r" })).text).toEndWith("Fix it and call ask_keys again.");
+      const none = { service: "Tulip Mail", reason: "r" };
+      expect((await home.call("ask_connection", none)).text).toContain("Connections (Menu on a phone, the ⋯ at the bottom left on a computer)");
+      // Every other chat keeps its boxes and words.
+      await boxes(quick);
+      await boxes(run);
+      expect((await quick.call("ask_connection", none)).text).toContain("Connections (the ⋯ menu)");
+    } finally {
+      await page(false);
+      await home.close();
+      await quick.close();
     }
   });
 
