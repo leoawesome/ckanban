@@ -15,13 +15,17 @@ const FACE = 22;
 function useMate(who: string | null, ai: string) {
   const name = useOwnerName();
   const saved = useSavedAvatars();
-  return useMemo(() => who ? { ...deskMate(who, { ai, saved }), handle: name(who) } : null, [who, ai, saved, name]);
+  return useMemo(() => {
+    if (!who) return null;
+    const unnamed = !!name.waiting?.(who);
+    return { ...deskMate(who, { ai, saved }), handle: name(who), unnamed, label: unnamed ? "Teammate" : `@${name(who)}` };
+  }, [who, ai, saved, name]);
 }
 
 /** A row's face alone (Backlog, when its teammate isn't the board's usual one). */
 export function RowFace({ who, ai }: { who: string; ai: string }) {
   const mate = useMate(who, ai)!;
-  return <span className="card-face" role="img" title={`@${mate.handle}`} aria-label={`@${mate.handle}`}><DeskFace size={FACE} mate={mate} still /></span>;
+  return <span className="card-face" role="img" title={mate.label} aria-label={mate.label}><DeskFace size={FACE} mate={mate} still /></span>;
 }
 
 interface Props {
@@ -52,10 +56,11 @@ export function CardFoot({ desk: d, ai, id, title, status, bar, action, quiet, o
     ))}
     <div className={`card-foot${action ? " has-act" : ""}`}>
       <div className="card-foot-info">
-        {/* The working face keeps its mark; the others leave the state to the one status beside them. */}
-        {mate ? <span className="card-who"><span className="card-face" role="img" title={`@${mate.handle}`} aria-label={`@${mate.handle}`}>
+        {/* The working face keeps its mark; the others leave the state to the one status beside them. No name until the
+            list of teammates is here. */}
+        {mate ? <span className="card-who"><span className="card-face" role="img" title={mate.label} aria-label={mate.label}>
           <DeskFace size={FACE} mate={mate} state={d.state} still={!working} showMark={working} />
-        </span><span aria-hidden className="card-handle">@{mate.handle}</span></span> : <EmptySeat size={FACE} />}
+        </span>{!mate.unnamed && <span aria-hidden className="card-handle">{mate.label}</span>}</span> : <EmptySeat size={FACE} />}
         {working && onDelivered && (
           <svg aria-hidden="true" width="16" height="16" viewBox="144 86 50 50" className="card-delivery" onAnimationEnd={onDelivered}><Letter /></svg>
         )}

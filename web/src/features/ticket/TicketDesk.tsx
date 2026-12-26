@@ -180,7 +180,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const strip = told || (hideFormPrompt && v.act === "answer") || (repeats && !renderDetails) || sheetRepeats ? null : (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
-      title={acknowledge ? `@${v.who} has the review` : v.title}
+      title={acknowledge ? `${v.unnamed ? "The teammate" : `@${v.who}`} has the review` : v.title}
       sub={acknowledge ? conclusion : v.sub}
       visitors={visits.map(x => x.mate)} meeting={meeting} reviewing={reviewing}
       actions={actions} more={more} warn={v.warn} />

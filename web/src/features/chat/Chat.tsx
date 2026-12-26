@@ -198,7 +198,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Who the chat's words name: whoever sits at the desk.
   const botName = useOwnerName();
   const ownerId = deskWho(ticket, ai.id);
-  const claude = ownerId ? "@" + botName(ownerId) : "The teammate";
+  const nameOf = (id: string) => id && !botName.waiting?.(id) ? "@" + botName(id) : "The teammate";
+  const claude = nameOf(ownerId);
   /** The AI's own name, for what that AI can't do. */
   const aiName = useBotName(ai.id);
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(null);
@@ -1559,7 +1560,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             )}
             {editable(q) && (
               <div className="queued-actions">
-                {q.state === "held" && <button className="btn small" disabled={stopping} title={`@${sits} starts now and reads it; it rests again when its credit is still used up`}
+                {q.state === "held" && <button className="btn small" disabled={stopping} title={`${claude} starts now and reads it; it rests again when its credit is still used up`}
                   onClick={() => api.deskTryNow(slug, ticket.id).catch((e) => onError(e.message))}>Try now</button>}
                 <button className="btn small" onClick={() => setEditing({ id: q.id, text: q.text })}>Edit</button>
                 {q.state === "unsent" && (
@@ -1575,7 +1576,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <div className="me-meta">{q.state === "unsent" ? `Not sent · ${claude} was stopped before reading it` : (
         <>
           <ClockIcon size={12} aria-hidden />
-          {q.state === "held" ? `Waits · @${sits} reads this ${ticket.desk?.restsTill ? `at ${clockAt(ticket.desk.restsTill)}` : "when it is back"}`
+          {q.state === "held" ? `Waits · ${claude} reads this ${ticket.desk?.restsTill ? `at ${clockAt(ticket.desk.restsTill)}` : "when it is back"}`
             : running ? (q.slash || !caps.steer ? `Queued · runs after ${claude}'s current turn` : `Queued · ${claude} reads it at its next step`)
             : ticket.slotWait ? "Queued · starts when the other ticket is done with the folder" : "Queued · the board restarts soon; your message is sent right after (at most 2 minutes)"}
         </>
@@ -1597,7 +1598,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The box's own words for the desk's state, unless it shapes a plan, steers a run or stands beside an open form.
   const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks, handle: botName });
   // Who the box talks to, by its handle (a teammate, or the AI itself).
-  const sitter = nowView.who ? `@${nowView.who}` : claude;
+  const sitter = nowView.who && !nowView.unnamed ? `@${nowView.who}` : claude;
   const boxSays = refine || (running && caps.steer) || (formWaiting && !running && !restsHere) ? null : boxWords(nowView, ticket.desk, phone, Date.now());
   const toolNoteMore = withYouTool(ticket)
     ? "This step talks to you in its feature's chat too; what you say here or there goes straight to it."
@@ -1635,7 +1636,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {i === dividerAt && divider}
         {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
         {/* Drawn again only when its deps change (see blockDeps). */}
-        {!merged.has(first) && <ChatTeammate.Provider value={author ? { handle: author, name: "@" + botName(author) } : null}><MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} /></ChatTeammate.Provider>}
+        {!merged.has(first) && <ChatTeammate.Provider value={author ? { handle: author, name: nameOf(author) } : null}><MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} /></ChatTeammate.Provider>}
         {i === newestReply && quickShown.length > 0 && (
           <Turn start={false} avatar={null} className="no-av">
             <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
@@ -1828,7 +1829,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </Turn>
           );
         })}
-        {!running && ticket.outcome === "limit" && restsHere && <DeskEvent time={ticket.desk?.since}>@{sits} ran out of credit{ticket.desk?.since ? ` at ${clockAt(ticket.desk.since)}` : ""}</DeskEvent>}
+        {!running && ticket.outcome === "limit" && restsHere && <DeskEvent time={ticket.desk?.since}>{claude} ran out of credit{ticket.desk?.since ? ` at ${clockAt(ticket.desk.since)}` : ""}</DeskEvent>}
         {/* Held for Claude: sent while it works, or waiting for a slot or a restart. */}
         {userQueued.filter((q) => q.state === "queued" || q.state === "held").map(userBubble)}
         {/* Under the messages Claude is answering (the reply's own, steering ones, ones sent again after Stop). */}

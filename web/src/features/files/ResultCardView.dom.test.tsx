@@ -82,7 +82,7 @@ test("saved results follow board handles on success, problems and questions with
     legacyOwners: [{ name: "old", label: "Former tester", hidden: true }],
   } : null) }, cards);
   mount(view());
-  expect(document.querySelector(".result-by b")?.textContent).toBe("@unknown teammate");
+  expect(document.querySelector(".result-by b")?.textContent).toBe("@teammate");
   for (const handle of ["codex", "quality-assurance-lead"]) {
     act(() => root.render(view(handle)));
     expect(Array.from(document.querySelectorAll(".result-by b"), b => b.textContent))

@@ -57,7 +57,7 @@ import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { MoveBoardDialog, type MoveTo } from "./MoveBoardDialog";
 import { phoneStatus, phoneStatusRow, restText, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
-import { DeskName } from "./DeskName";
+import { DeskName, UNNAMED } from "./DeskName";
 import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { deskView, deskWho } from "./deskView";
@@ -155,7 +155,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const ai = useProvider(ticket, profile);
   const aiName = useBotName(ai.id);
   /** Who the panel's words name: whoever sits at the desk. */
-  const sits = useOwnerName()(deskWho(ticket, ai.id)), claude = sits ? "@" + sits : "The teammate";
+  const names = useOwnerName(), ownerId = deskWho(ticket, ai.id), unnamed = !!names.waiting?.(ownerId);
+  const sits = names(ownerId), claude = sits && !unnamed ? "@" + sits : "The teammate";
   const otherAi = ai.id === "claude" ? null : aiName;
   const settings = useTicketSettings(profile, ticket);
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
@@ -1077,7 +1078,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     )}</>,
   };
   return (
-    <ChatTeammate.Provider value={settings.who ? { handle: settings.who, name: claude } : null}><DeskName.Provider value={sits}>
+    <ChatTeammate.Provider value={settings.who ? { handle: settings.who, name: claude } : null}><DeskName.Provider value={unnamed ? UNNAMED : sits}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} ticket={ticket} back={tab === "chat" && !sheet ? "Chat" : undefined}
       ticketWidth={phone ? undefined : width} view={tab} panel={panelRef}>
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}

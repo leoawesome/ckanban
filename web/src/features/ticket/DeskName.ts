@@ -5,11 +5,15 @@ import { createContext, useContext } from "react";
 /** The handle of whoever sits at the desk of the ticket shown (no @); null outside a ticket. */
 export const DeskName = createContext<string | null>(null);
 
+/** In place of the handle while the list of teammates isn't here yet. No handle has a space. */
+export const UNNAMED = "the teammate";
+
 /** Outside a ticket, inside a sentence and at its start. */
 export const SOMEONE = { who: "your teammate", Who: "Your teammate" };
 
 /** The name in a sentence (`who`) and at its start (`Who`): "@rex", or "your teammate" / "Your teammate". */
 export function useDeskName(): { who: string; Who: string } {
   const at = useContext(DeskName);
+  if (at === UNNAMED) return { who: UNNAMED, Who: "The teammate" };
   return at ? { who: `@${at}`, Who: `@${at}` } : SOMEONE;
 }

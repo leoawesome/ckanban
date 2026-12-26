@@ -1,6 +1,7 @@
 // What a ticket's desk says, on the strip, the card, the message box and the sheets: the words, the face's state and the
 // progress edge, from the server's `desk` block (contracts/api.md "The desk"), the run's plan and what only the open
 // chat knows. Pure (no React, no fetching), so every state is tested (deskView.test.ts).
+import type { OwnerNames } from "../../hooks/botNames";
 import type { Desk, DeskOption, DeskOptions } from "../../lib/api/types/desk";
 import { ASKED_IN_WORDS } from "../board/attentionGoal";
 import type { DeskState, EdgeKind } from "../desk/desk";
@@ -55,6 +56,8 @@ export type DeskAct = "call" | "carry" | "add" | "pick" | "answer" | "look" | "s
 export interface DeskView {
   /** The handle; null: an empty seat. */
   who: string | null;
+  /** Its name isn't known yet: the words say "the teammate". */
+  unnamed?: true;
   state: DeskState;
   title: string;
   sub: string | null;
@@ -72,7 +75,7 @@ export interface DeskView {
 
 /** What only the open ticket knows. */
 export interface DeskSeen {
-  handle?: (id: string) => string;
+  handle?: OwnerNames;
   phone: boolean;
   now: number;
   /** Null while loading (and where nobody asked). */
@@ -117,17 +120,17 @@ export function losesLine(o: DeskOption | null | undefined, handle = (id: string
 }
 
 /** Amber states other than a plain question: what happened, then what it waits for. */
-function needWords(who: string, t: DeskTicket, need: DeskSeen["need"]): { title: string; sub: string; echo?: boolean } {
+function needWords(at: string, t: DeskTicket, need: DeskSeen["need"]): { title: string; sub: string; echo?: boolean } {
   const a = t.attention;
   // A colleague's message on a shared ticket: its buttons are in the chat.
-  if (a?.kind === "share") return { title: a.label, sub: `A message for @${who}`, echo: true };
-  if (need) return { title: `@${who} needs your answer`, sub: need.detail, echo: true };
-  if (a?.kind === "failed" || t.outcome === "failed") return { title: `@${who} got stuck`, sub: cut(failedLine(t.error), 80) || "The last try stopped with a problem" };
+  if (a?.kind === "share") return { title: a.label, sub: `A message for ${at === "The teammate" ? "the teammate" : at}`, echo: true };
+  if (need) return { title: `${at} needs your answer`, sub: need.detail, echo: true };
+  if (a?.kind === "failed" || t.outcome === "failed") return { title: `${at} got stuck`, sub: cut(failedLine(t.error), 80) || "The last try stopped with a problem" };
   // The header line shows the attention's own label: a sub that is that label only repeats it.
-  if (a?.kind === "proposal") return { title: `@${who} has a proposal for you`, sub: a.label, echo: true };
-  if (a?.kind === "reply") return { title: `@${who} answered`, sub: "Read it and say what's next", echo: true };
-  if (a?.kind === "blocked" && a.label !== "Blocked") return { title: `@${who} can't go on`, sub: a.label, echo: true };
-  return { title: `@${who} needs your answer`, sub: a && !ASKED_IN_WORDS.has(a.label) && a.label !== "Blocked" ? a.label : "It asked you something", echo: true };
+  if (a?.kind === "proposal") return { title: `${at} has a proposal for you`, sub: a.label, echo: true };
+  if (a?.kind === "reply") return { title: `${at} answered`, sub: "Read it and say what's next", echo: true };
+  if (a?.kind === "blocked" && a.label !== "Blocked") return { title: `${at} can't go on`, sub: a.label, echo: true };
+  return { title: `${at} needs your answer`, sub: a && !ASKED_IN_WORDS.has(a.label) && a.label !== "Blocked" ? a.label : "It asked you something", echo: true };
 }
 
 /** The strip on top of the open ticket. `ai`: the ticket's AI, for an old server without a desk block. */
@@ -136,10 +139,12 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   const d: Desk = t.desk ?? { who: t.teammate ?? "", state: t.running ? "working" : "idle" };
   const owner = deskWho(t, ai);
   const who = seen.handle?.(owner) ?? owner;
+  const unnamed = !!seen.handle?.waiting?.(owner);
+  const name = unnamed ? "The teammate" : `@${who}`;
   const working = d.state === "working";
   const s = deskSteps(t, working);
   const edge = (kind: EdgeKind) => ({ steps: s.steps, done: s.done, kind });
-  const view = (state: DeskState, title: string, sub: string | null, kind: EdgeKind, act: DeskAct): DeskView => ({ who, state, title, sub, edge: edge(kind), act });
+  const view = (state: DeskState, title: string, sub: string | null, kind: EdgeKind, act: DeskAct): DeskView => ({ who, ...(unnamed && { unnamed }), state, title, sub, edge: edge(kind), act });
   const back = at(d.restsTill, now);
 
   if (d.state === "empty") return { who: null, state: "plain", title: "Nobody sits here yet", sub: "Sign in to use this agent", edge: edge("idle"), act: "signin" };
@@ -149,49 +154,49 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
     const quiet = t.stalled?.minutes ? `Nothing new for ${t.stalled.minutes} min` : "";
     const step = s.steps ? `Step ${s.now} of ${s.steps}${!phone && s.text ? `, ${midSentence(cut(s.text))}` : ""}` : "";
     const sub = quiet || (step ? `${step}${time ? `${phone || !s.text ? "," : "."} ${time}` : ""}` : time ? `Working for ${time}` : "Reading the ticket");
-    return view("working", `@${who} is working`, sub, "working", m ? "look" : "call");
+    return view("working", `${name} is working`, sub, "working", m ? "look" : "call");
   }
-  if (seen.need && d.state !== "rest" && d.state !== "pick") return { ...view("needs", `@${who} needs your answer`, seen.need.detail, "needs", "answer"), echo: true };
+  if (seen.need && d.state !== "rest" && d.state !== "pick") return { ...view("needs", `${name} needs your answer`, seen.need.detail, "needs", "answer"), echo: true };
   // A meeting the ticket waits for; the one who sits here may rest meanwhile.
   if (m && (d.state === "meeting" || d.state === "idle" || d.state === "done" || d.state === "rest")) {
     const resting = d.state === "rest" || d.byItself != null;
     const far = m.waitUntil ? (at(m.waitUntil, now) ? `starts at ${at(m.waitUntil, now)}` : "waits for credit") : `${m.done} of ${m.total} done`;
-    return view(resting ? "resting" : "meeting", resting ? `@${who} is resting` : phone ? `@${who} waits` : `@${who} waits for the meeting`,
+    return view(resting ? "resting" : "meeting", resting ? `${name} is resting` : phone ? `${name} waits` : `${name} waits for the meeting`,
       resting ? `Meeting: ${far}${back ? ` · Credit at ${back}` : ""}` : m.waitUntil ? `The meeting ${far}` : far, resting ? "resting" : "waiting", "look");
   }
   if (d.state === "meeting" && !seen.found) {
     const progress = d.meeting?.total ? `${d.meeting.done} of ${d.meeting.total} done` : null;
-    if (d.byItself != null) return view("resting", `@${who} is resting`, [back && `Credit at ${back}`, progress].filter(Boolean).join(" · "), "resting", null);
-    return view("meeting", `@${who} waits for the meeting`, progress, "waiting", null);
+    if (d.byItself != null) return view("resting", `${name} is resting`, [back && `Credit at ${back}`, progress].filter(Boolean).join(" · "), "resting", null);
+    return view("meeting", `${name} waits for the meeting`, progress, "waiting", null);
   }
   if (d.state === "rest" || d.state === "pick") {
     const picks = d.state === "pick";
     if (allRest(o)) {
       const first = backFirst(o, owner, now, seen.handle);
-      const own = !back ? `@${who} waits for credit` : picks ? `@${who} rests${till(d.restsTill, now)}` : phone ? `@${who} carries on${back && ` at ${back}`}` : `@${who} carries on by itself${back && ` at ${back}`}`;
+      const own = !back ? `${name} waits for credit` : picks ? `${name} rests${till(d.restsTill, now)}` : phone ? `${name} carries on${back && ` at ${back}`}` : `${name} carries on by itself${back && ` at ${back}`}`;
       return { ...view(picks ? "choose" : "resting", "Everyone is resting", phone ? own : `${own}.${first ? ` ${first}` : ""}`, picks ? "needs" : "resting", null) };
     }
     if (!picks) {
       const act: DeskAct = !o ? null : onlyOne(o) ? "add" : "carry";
-      return view("resting", `@${who} is resting`, back ? `Carries on by itself at ${back}` : "Carries on by itself when its credit is back", "resting", act);
+      return view("resting", `${name} is resting`, back ? `Carries on by itself at ${back}` : "Carries on by itself when its credit is back", "resting", act);
     }
     const why = t.limit?.capped ? " and already came back 3 times today" : "";
     const likely = o?.options.find((x) => x.who === o.likely) ?? null;
-    return { ...view("choose", onlyOne(o) ? `@${who} is resting` : "Who carries on?", `@${who} rests${till(d.restsTill, now)}${phone ? "" : why}`, "needs", onlyOne(o) ? "add" : "pick"), likely, warn: losesLine(likely, seen.handle) };
+    return { ...view("choose", onlyOne(o) ? `${name} is resting` : "Who carries on?", `${name} rests${till(d.restsTill, now)}${phone ? "" : why}`, "needs", onlyOne(o) ? "add" : "pick"), likely, warn: losesLine(likely, seen.handle) };
   }
-  if (seen.found && d.state !== "need") return view("needs", `@${who} needs your answer`, `The meeting found ${seen.found} ${seen.found === 1 ? "thing" : "things"}`, "needs", "answer");
-  if (d.state === "back") return view("needs", `@${who} needs your answer`, "The meeting asks you something", "needs", "answer");
+  if (seen.found && d.state !== "need") return view("needs", `${name} needs your answer`, `The meeting found ${seen.found} ${seen.found === 1 ? "thing" : "things"}`, "needs", "answer");
+  if (d.state === "back") return view("needs", `${name} needs your answer`, "The meeting asks you something", "needs", "answer");
   if (d.state === "need") {
-    const w = needWords(who, t, null);
+    const w = needWords(name, t, null);
     return { ...view("needs", w.title, w.sub, "needs", "answer"), ...(w.echo && { echo: true }), ...(t.attention?.kind === "share" && { person: true }) };
   }
   if (canResume(t)) return view("plain", "Paused", "Waiting for you to resume.", "idle", "call");
   if (d.state === "done") {
     const time = spent(t.runStartedAt, t.runEndedAt ? Date.parse(t.runEndedAt) : NaN);
     const steps = s.steps ? `${s.done} of ${s.steps} steps` : "";
-    return view("done", `@${who} finished`, steps ? `${steps}${time ? ` in ${time}` : ""}` : time ? `In ${time}` : t.status === "done" ? "This ticket is done" : "Ready for you to check", "idle", t.status === "done" ? null : "call");
+    return view("done", `${name} finished`, steps ? `${steps}${time ? ` in ${time}` : ""}` : time ? `In ${time}` : t.status === "done" ? "This ticket is done" : "Ready for you to check", "idle", t.status === "done" ? null : "call");
   }
-  return view("plain", t.status === "backlog" ? `@${who} starts here` : `@${who} sits here`, idleWords(t, s), "idle", t.status === "backlog" ? null : "call");
+  return view("plain", t.status === "backlog" ? `${name} starts here` : `${name} sits here`, idleWords(t, s), "idle", t.status === "backlog" ? null : "call");
 }
 
 function idleWords(t: DeskTicket, s: { steps: number; done: number }): string {
@@ -263,13 +268,14 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
 export function boxWords(v: DeskView, d: Desk | undefined, phone: boolean, now: number): string | null {
   if (v.act === "signin") return phone ? "Saved for your teammate" : "Saved here until someone sits down";
   if (!v.who) return "Choose a teammate";
+  const name = v.unnamed ? "the teammate" : `@${v.who}`, start = v.unnamed ? "The teammate" : name;
   if (v.state === "choose") return phone ? "Pick someone, or @ them" : "Pick who carries on, or @ someone";
   if (v.state === "resting") {
     const back = at(d?.restsTill, now);
-    return back ? (phone ? `@${v.who} reads this at ${back}` : `Message @${v.who}, it reads this at ${back}`) : `@${v.who} reads this when it is back`;
+    return back ? (phone ? `${start} reads this at ${back}` : `Message ${name}, it reads this at ${back}`) : `${start} reads this when it is back`;
   }
   if (v.state === "needs" && !v.person) return "Or answer in your words";
-  return phone ? `Message @${v.who}` : `Message @${v.who}, or @ someone`;
+  return phone ? `Message ${name}` : `Message ${name}, or @ someone`;
 }
 
 /** An option row's line in "Who carries on?": how it knows the ticket, else how busy it is. */
