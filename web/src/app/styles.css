@@ -5617,8 +5617,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
     flex-wrap: wrap;
   }
   .col-filter-bar .link-btn { min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-md); }
-  .col-empty { display: flex; flex-direction: column; align-items: center; margin-top: calc(var(--sp-7) + var(--sp-6)); padding: 0 var(--sp-7); text-align: center; color: var(--muted); }
-  .col-filter-bar + .col-empty { margin-top: calc(var(--sp-7) + var(--sp-5)); }
+  .col-empty { display: flex; flex-direction: column; align-items: center; margin-block: var(--sp-5); padding: 0 var(--sp-7); text-align: center; color: var(--muted); }
   .col-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: var(--sp-4); border-radius: 50%; background: var(--surface-2); }
   .col-empty-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
   .col-empty-text { margin-top: var(--sp-2); font-size: var(--fs-md); }
