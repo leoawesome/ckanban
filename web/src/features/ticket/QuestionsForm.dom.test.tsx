@@ -624,3 +624,11 @@ test("after the user's own Next or Back there is no wait", async () => {
   click(".qmain");
   expect(find(".qquestion").textContent).toBe("Check your answers");
 });
+
+for (const width of [1280, 390]) test(`closing a form of several questions reads "Skip all" at ${width}px, so it isn't the Skip of one question`, async () => {
+  await mount(width, 2);
+  expect(find(".qclose").textContent).toBe("Skip all");
+  await act(async () => root.unmount());
+  await mount(width, 1);
+  expect(find(".qclose").textContent).toBe("Skip");
+});

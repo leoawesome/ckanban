@@ -3505,6 +3505,10 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .sched-at { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sched-ticket { min-height: var(--sp-6); min-width: var(--sp-6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
 .sched-presets { flex-wrap: wrap; }
+.mcp-add .segmented.sched-presets button { white-space: nowrap; }
+/* The time, and the day for Weekly, in one row under the choices. */
+.sched-time { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.sched-time :is(input, .select-trigger) { width: auto; min-height: var(--tap-desk); }
 .sched-browsers { display: flex; flex-direction: column; gap: var(--sp-3h); }
 /* The ticket's browser rows inside a schedule form: a radio or checkbox beside its words, not a form field's stack. */
 .mcp-add .sched-browsers label.bw-opt { flex-direction: row; align-items: flex-start; gap: var(--sp-3h); font-weight: 400; }
@@ -3517,9 +3521,11 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .job-does { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-does code { font-size: var(--fs-xs); }
 .job-source { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+/* Its words stay whole beside a long ticket name, which is cut. */
+.job-by { flex: none; white-space: nowrap; }
 .job-result { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-1); }
 .job-output pre { color: var(--text); }
-.job-time { display: flex; align-items: center; gap: var(--sp-2h); flex-wrap: wrap; margin: 0 0 var(--sp-3h); }
+.job-time { display: flex; align-items: flex-end; gap: var(--sp-2h); flex-wrap: wrap; margin: 0 0 var(--sp-3h); }
 .job-time label { display: grid; gap: var(--sp-2); min-width: 0; overflow-wrap: anywhere; }
 .job-time input { width: auto; min-width: 0; max-width: 100%; }
 .job-time .form-error { flex-basis: 100%; }
@@ -10078,7 +10084,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    each a full --tap. Later than every section above, so these win. */
 @media (max-width: 720px) {
   .notify-kinds label.board-switch { min-height: var(--tap); align-items: center; }
-  .segmented button, .tm-scope .segmented button, .sched-presets button { min-height: var(--tap); }
+  .segmented button, .tm-scope .segmented button, .sched-presets button, .sched-time :is(input, .select-trigger) { min-height: var(--tap); }
   .notify-kinds { row-gap: 0; }
   .done-more .show-all { min-height: var(--tap); }
   .conn-details > summary { min-height: var(--tap); padding: 0; line-height: var(--tap); }

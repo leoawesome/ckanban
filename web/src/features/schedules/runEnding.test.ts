@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { runEnding, runTime } from "./runEnding";
 
 const cases = [
-  ["review", "done", false, "Done"], ["done", "done", false, "Done"], ["done", null, false, "Done"],
+  ["review", "done", false, "Ready for review"], ["done", "done", false, "Done"], ["done", null, false, "Done"],
   ["review", "blocked", false, "Blocked"], ["done", "blocked", false, "Blocked, now Done"],
   ["review", "failed", false, "Failed"], ["done", "failed", false, "Failed, now Done"],
   ["review", "stopped", false, "Stopped"], ["done", "stopped", false, "Stopped, now Done"],

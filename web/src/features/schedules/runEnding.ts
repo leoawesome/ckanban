@@ -13,6 +13,8 @@ export function runEnding(run: Pick<RoutineRun, "status" | "outcome" | "running"
   const bad = { blocked: "Blocked", failed: "Failed", stopped: "Stopped" }[run.outcome as string];
   if (bad) return now ? { text: `${bad}, now Done`, tone: "calm" } : { text: bad, tone: "bad" };
   if (run.outcome === "needs_input") return now ? { text: "Needed you, now Done", tone: "calm" } : { text: "Needs you", tone: "ask" };
+  // The card still waits for the user: the same words as in History (ticketBadge).
+  if (run.outcome === "done" && run.status === "review") return { text: "Ready for review", tone: "ok" };
   if (now || run.outcome === "done") return { text: "Done", tone: "ok" };
   // It waits for a place to run or for a usage limit to reset.
   if (run.outcome === "limit" || run.status === "in_progress") return { text: "Waiting", tone: "calm" };

@@ -32,7 +32,7 @@ export interface Sentence { who: string; rest: string }
 
 /**
  * What will happen when the ticket is created, for the line under the faces. `clock` writes a time as the board does.
- * `asks`: the ticket starts with questions ("Interview me first"); "link" / "picture": it reads the pasted link or looks at the picture first.
+ * `asks`: the ticket starts with questions ("Ask first"); "link" / "picture": it reads the pasted link or looks at the picture first.
  * `words`: the description beside the link or picture says what to do, so it doesn't wait for a pick.
  */
 export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: string) => string, asks: Asks = false, words = false): Sentence {

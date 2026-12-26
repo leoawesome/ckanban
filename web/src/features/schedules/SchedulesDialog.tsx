@@ -14,6 +14,8 @@ import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, 
 import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
 import { useSaveSend } from "./saveSend";
+import { hasTime, pickTiming, readCron, TIMING_KINDS, WEEK, writeCron, type Timing } from "./cronTime";
+import { toast } from "../../components/toast";
 import { EmptyState, FormError, SaveButton, LoadState } from "../../components/formParts";
 import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
@@ -47,15 +49,8 @@ import type { RunsOnAi } from "../team/runsOn";
 /** A change by Dreaming, the nightly run (contracts/data-files.md, a schedule's history): it has no ticket. */
 const isDreaming = (by: Schedule["pausedBy"] | { ticketId: string }) => !!by && by !== "user" && by.ticketId === "dreaming";
 
-export const CRON_PRESETS: { label: string; cron: string }[] = [
-  { label: "Hourly", cron: "0 * * * *" },
-  { label: "Daily 09:00", cron: "0 9 * * *" },
-  { label: "Weekdays 09:00", cron: "0 9 * * 1-5" },
-  { label: "Weekly Mon 09:00", cron: "0 9 * * 1" },
-];
-
 const FIELD_LABEL: Record<string, string> = {
-  name: "name", title: "ticket title", body: "prompt", mode: "mode", cron: "timing", enabled: "on/off", skipIfRunning: "skip setting", tags: "tags",
+  name: "name", title: "ticket title", body: "what to do", mode: "mode", cron: "timing", enabled: "on/off", skipIfRunning: "skip setting", tags: "tags",
   quiet: "quiet setting", model: "model", partOf: "where runs go", browsers: "browsers",
   teammate: "teammate", provider: "AI", effort: "effort",
 };
@@ -164,7 +159,6 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   const [confirm, setConfirm] = useState<OnBoard | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   /** The finished schedules "Delete all N" asks about. */
   const [confirmAll, setConfirmAll] = useState<{ board: string; count: number; batch: string } | null>(null);
   const phone = usePhone();
@@ -223,7 +217,6 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   const act = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
     setErr(null);
-    setNote(null);
     try {
       await fn();
     } catch (e: any) {
@@ -240,9 +233,9 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
 
   const runNow = (s: OnBoard) => act(`run:${itemKey(s)}`, async () => {
     const { entry } = await api.runSchedule(s.board, s.id);
-    if (entry.kind === "skipped") setNote(`${s.name}: skipped, the previous one isn't finished.`);
+    if (entry.kind === "skipped") toast(`${s.name}: skipped, the previous one isn't finished.`);
     else if (entry.kind === "error") setErr(`${s.name}: ${entry.message}`);
-    else setNote(`${s.name}: ticket created and started.`);
+    else toast(`${s.name}: ticket created and started.`, { tone: "ok" });
   });
 
   const toggle = (s: OnBoard) => act(`toggle:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { enabled: !s.enabled }));
@@ -270,7 +263,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   const metaLine = (s: Schedule, g: ScheduleGroup) => {
     const parts: string[] = [s.summary];
     if (g !== "finished") {
-      parts.push(s.mode === "auto" ? "Just do it" : "Interview first");
+      parts.push(s.mode === "auto" ? "Just do it" : "Ask first");
       if (s.partOf) parts.push(s.partOfTitle ? `in ${s.partOfTitle}` : "feature gone, so each run gets its own card");
       const picked = browserState && picksText(realPicks(s.browsers), browserState);
       if (picked) parts.push(`uses ${picked}`);
@@ -415,9 +408,8 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
       {(!phone || pick) && <>
         {phone && selected && scheduleRead.failed && <ListFeedback name="Recurring" read={scheduleRead} loaded />}
         <FormError>{err}</FormError>
-        {note && <div role="status">{note}</div>}
         {active === "jobs" ? <section className="sched-group">
-          <h2 id="schedule-Upcoming" tabIndex={-1}>One-time jobs</h2>
+          <h2 id="schedule-Upcoming" tabIndex={-1} className={phone ? "sr-only" : undefined}>One-time jobs</h2>
           <UpcomingJobs key={jobFilter} slug={home} scope={scope} boards={boards} onDirty={setJobDirty} tick={jobTick} tickets={tickets} filter={jobFilter} onFilter={onJobFilter}
             onOpenTicket={(id, board) => afterPendingBack(() => openOn(id, board))} />
         </section> : active === "routines" ? whoData.bots.length ?
@@ -570,8 +562,15 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [body, setBody] = useState(initial?.body ?? "");
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [mode, setMode] = useState<TicketMode>(initial?.mode ?? "auto");
-  const [cron, setCron] = useState(initial?.cron ?? CRON_PRESETS[1].cron);
-  const [custom, setCustom] = useState(() => !!initial && !CRON_PRESETS.some((p) => p.cron === initial.cron));
+  const [cron, setCron] = useState(initial?.cron ?? "0 9 * * *");
+  /** The choice, time and day shown. `cron` is what is saved: only touching these writes it anew. */
+  const [timing, setTiming] = useState(() => readCron(cron));
+  const setWhen = (next: Timing) => {
+    setTiming(next);
+    setCron(writeCron(next) ?? cron);
+  };
+  const custom = timing.kind === "custom";
+  const noTime = hasTime(timing.kind) && !timing.time;
   const [skipIfRunning, setSkipIfRunning] = useState(initial?.skipIfRunning ?? true);
   const [tags, setTags] = useState<string[]>(initial?.tags ?? []);
   const [quiet, setQuiet] = useState(initial?.quiet ?? false);
@@ -586,6 +585,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   /** Its own browser pick (copied onto every ticket it creates, only from the board's browsers), or the board's (or feature's) choice. */
   const [browsers, setBrowsers] = useState(() => choiceDraft(initial?.browsers, true));
   const timingRef = useRef<HTMLInputElement>(null);
+  const choicesRef = useRef<HTMLDivElement>(null);
   const send = useSaveSend();
   const expr = cron.trim();
   const [attempt, setAttempt] = useState(0);
@@ -602,7 +602,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [busy, setBusy] = useState(false);
   /** The timing field was left once: only then does its error show (not while typing). */
   const [cronTouched, setCronTouched] = useState(false);
-  const formNow = JSON.stringify([name, title, body, mode, cron, skipIfRunning, tags, quiet, picked, modelEdit, partOf, browsers]);
+  const formNow = JSON.stringify([name, title, body, mode, cron, noTime, skipIfRunning, tags, quiet, picked, modelEdit, partOf, browsers]);
   const [formOpened] = useState(formNow);
   // Once sent, leaving the form cannot discard the request. Restore the guard on failure.
   useEffect(() => { onDirty(!busy && formNow !== formOpened); }, [busy, formNow]);
@@ -622,11 +622,11 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     };
   }, [request]);
 
-  const preset = custom ? null : CRON_PRESETS.find((p) => p.cron === cron.trim()) ?? null;
   const cronBad = !expr || preview?.valid === false;
-  const showCronError = cronBad && (cronTouched || !!preset);
+  const showCronError = (cronBad || noTime) && (cronTouched || (!custom && !noTime));
   const browserProblem = browserState ? choiceProblem(browsers, boardAllowed(browserState, boardPicks), browserState) : null;
   const blocker = !name.trim() ? "Give it a name to save." : !title.trim() ? "Add the ticket title to save."
+    : noTime ? "Choose a time to save."
     : cronBad ? "Fix the timing to save."
     : failed ? "Retry the timing check to save."
     : !preview?.valid ? "Checking timing…"
@@ -656,35 +656,40 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
       <div className="row two">
         <label>
           <span>Name<span className="req" aria-hidden>*</span></span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nightly dependency audit" autoFocus aria-required="true" />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Monday order list" autoFocus aria-required="true" />
         </label>
         <label>
           <span>Ticket title<span className="req" aria-hidden>*</span></span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Dependency audit {date}" aria-required="true" aria-describedby={`${ids}-title-help`} />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Order list {date}" aria-required="true" aria-describedby={`${ids}-title-help`} />
         </label>
       </div>
       <span id={`${ids}-title-help`} className="muted small field-help-tight"><code>{"{date}"}</code> and <code>{"{time}"}</code> in the title become the run's date and time.</span>
       <label>
-        Prompt
+        What to do
         <DescriptionEditor slug={slug} value={body} setValue={setBody} inputRef={bodyRef} rows={5}
           placeholder="What your teammate should do each time: context, steps, what done looks like." />
       </label>
       <div className="field">
         <div className="field-label">When</div>
-        <div className="segmented sched-presets" role="radiogroup" aria-label="Schedule preset">
-          {CRON_PRESETS.map((p) => (
-            <button key={p.cron} disabled={busy} type="button" role="radio" aria-checked={preset?.cron === p.cron} className={preset?.cron === p.cron ? "on" : ""}
-              onClick={() => { setCron(p.cron); setCustom(false); }}>
-              {p.label}
+        <div ref={choicesRef} className="segmented sched-presets" role="radiogroup" aria-label="How often">
+          {TIMING_KINDS.map(({ kind, label }) => (
+            <button key={kind} disabled={busy} type="button" role="radio" aria-checked={timing.kind === kind} className={timing.kind === kind ? "on" : ""}
+              onClick={() => { if (kind !== timing.kind) { setCronTouched(false); setWhen(pickTiming(timing, kind, cron)); } }}>
+              {label}
             </button>
           ))}
-          <button type="button" role="radio" aria-checked={!preset} className={!preset ? "on" : ""} onClick={() => setCustom(true)}>Custom</button>
         </div>
-        <input ref={timingRef} className="mono" value={cron} onChange={(e) => { setCron(e.target.value); setCustom(false); }} onBlur={() => setCronTouched(true)}
+        {hasTime(timing.kind) && <div className="sched-time">
+          <input type="time" value={timing.time} onChange={(e) => setWhen({ ...timing, time: e.target.value })} onBlur={() => setCronTouched(true)}
+            aria-label="Time" aria-invalid={(showCronError && noTime) || undefined} aria-describedby={`${ids}-cron-help`} />
+          {timing.kind === "weekly" && <Select ariaLabel="Day" value={timing.day} options={WEEK} onChange={(day) => setWhen({ ...timing, day })} />}
+        </div>}
+        {custom && <input ref={timingRef} className="mono" value={cron} onChange={(e) => setCron(e.target.value)} onBlur={() => setCronTouched(true)}
           placeholder="min hour day-of-month month day-of-week" aria-label="Timing line" spellCheck={false} autoCapitalize="off" autoCorrect="off"
-          aria-invalid={showCronError || undefined} aria-describedby={`${ids}-cron-help`} />
+          aria-invalid={showCronError || undefined} aria-describedby={`${ids}-cron-help`} />}
         <span id={`${ids}-cron-help`} role="status" className={failed || showCronError ? "field-error" : "muted small"}>
-          {failed ? "Couldn’t check this timing."
+          {noTime ? "Choose a time."
+            : failed ? "Couldn’t check this timing."
             : showCronError ? expr
               ? `This timing line doesn't work: ${preview?.error}. Pick a time above, or type a line like 0 9 * * 1.`
               : "Pick a time above, or type a line like 0 9 * * 1 (Mondays at 09:00)."
@@ -692,8 +697,9 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
             : preview?.valid ? <>{preview.summary}. Next: {preview.next.map(when).join(" · ")}</>
             : "Checking timing…"}
         </span>
-        {failed && <button type="button" className="btn" onClick={() => {
-          timingRef.current?.focus();
+        {failed && !noTime && <button type="button" className="btn" onClick={() => {
+          // The button goes while it checks: the focus stays in "When" (the time field itself could open a phone's picker).
+          (timingRef.current ?? choicesRef.current?.querySelector<HTMLElement>("[aria-checked=true]"))?.focus();
           checkAgain();
         }}>Retry</button>}
       </div>

@@ -3,7 +3,7 @@ import { ChatIcon, BoltIcon } from "./icons";
 import { KeyHint } from "./KeyHint";
 
 const OPTIONS: { value: TicketMode; label: string; hint: string }[] = [
-  { value: "interview", label: "Interview me first", hint: "Your teammate asks questions first, then does the work." },
+  { value: "interview", label: "Ask first", hint: "Your teammate asks questions first, then does the work." },
   { value: "auto", label: "Just do it", hint: "Your teammate works on its own and reports back." },
 ];
 
@@ -17,7 +17,7 @@ export function ModeToggle({ value, onChange, disabled, keyHint, ai, compact }: 
       {OPTIONS.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} title={modeHint(o.value, ai)} disabled={disabled}
           className={value === o.value ? "on" : ""} onClick={() => onChange(o.value)}>
-          {compact ? (o.value === "interview" ? <><ChatIcon size={16} />Ask first</> : <><BoltIcon size={16} />{o.label}</>) : o.label}
+          {compact ? (o.value === "interview" ? <><ChatIcon size={16} />{o.label}</> : <><BoltIcon size={16} />{o.label}</>) : o.label}
         </button>
       ))}
       {keyHint && <KeyHint keys={keyHint} />}

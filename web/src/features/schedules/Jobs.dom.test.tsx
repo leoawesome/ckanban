@@ -7,7 +7,7 @@ Object.assign(globalThis, { EventSource: class { close() {} } });
 afterAll(() => GlobalRegistrator.unregister());
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { JobRow } = await import("./Jobs");
+const { JobRow, UpcomingJobs } = await import("./Jobs");
 
 const kl = "Asia/Kuala_Lumpur";
 const ny = "America/New_York";
@@ -38,7 +38,7 @@ for (const [name, tz, originalAt, edit, offset, expected] of [
     const render = async (at: string) => {
       const job = { id: "demo", name: "Morning", at, state: "scheduled",
         action: { kind: "ticket", title: "Demo" } } as import("../../lib/api").Job;
-      await act(async () => root.render(createElement(JobRow, { slug: "qa", job, tickets: [], onOpenTicket() {} })));
+      await act(async () => root.render(createElement(JobRow, { slug: "qa", job, tickets: [], onOpenTicket() {}, onCancel() {} })));
     };
     const click = (label: string) => act(async () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === label)!.click());
     const submit = () => act(async () => {
@@ -79,3 +79,48 @@ for (const [name, tz, originalAt, edit, offset, expected] of [
     }
   });
 }
+
+test("Cancel job asks first; an answer from the board stays in the window", async () => {
+  const original = globalThis.fetch;
+  const sent: string[] = [];
+  let late = true;
+  let rows: unknown[] = [{ id: "demo", name: "Morning post", at: future, state: "scheduled", action: { kind: "ticket", title: "Demo" }, board: "qa" }];
+  globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    if (init.method && init.method !== "GET") {
+      sent.push(init.method);
+      return late ? Response.json({ error: "It already started." }, { status: 409 }) : Response.json({});
+    }
+    return Response.json({ rows, total: rows.length, finished: 0, offset: 0 });
+  }) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = (tick: number) => act(async () => root.render(createElement(UpcomingJobs, { slug: "qa", boards: [{ slug: "qa", name: "QA" }], tick, tickets: [], filter: null,
+    onFilter() {}, onOpenTicket() {} })));
+  const button = (label: string) => [...document.querySelectorAll("button")].filter((b) => b.textContent!.replace(/Esc$/, "") === label).at(-1)!;
+  const click = (label: string) => act(async () => button(label).click());
+  const box = () => document.querySelector('[role="alertdialog"]');
+  try {
+    await render(0);
+    await click("Cancel job");
+    expect(sent).toEqual([]);
+    expect(box()!.textContent).toContain("Cancel Morning post?");
+    expect(box()!.textContent).toContain("It won't run. You can't bring it back.");
+    await click("Keep it");
+    expect(box()).toBeNull();
+    expect(sent).toEqual([]);
+    await click("Cancel job");
+    // It started meanwhile, and left the list while the window was open.
+    rows = [];
+    await render(1);
+    await click("Cancel job");
+    expect(box()!.textContent).toContain("It already started.");
+    late = false;
+    await click("Cancel job");
+    expect(box()).toBeNull();
+    expect(sent).toHaveLength(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+});

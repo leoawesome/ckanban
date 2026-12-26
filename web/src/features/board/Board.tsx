@@ -79,7 +79,7 @@ interface Props {
   filtered?: boolean;
   /** The board's slug: cards waiting on the usage limit get "Continue now" and the auto-continue toggle. */
   slug?: string;
-  /** The board's one-time scheduled jobs: "⏰ N scheduled" on the cards that scheduled them. */
+  /** The board's one-time scheduled jobs: "N scheduled" on the cards that scheduled them. */
   jobs?: BadgeReader;
   /** That chip was clicked: open Schedules → Upcoming for the ticket. */
   onOpenJobs?: (ticketId: string) => void;

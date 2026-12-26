@@ -73,6 +73,7 @@
 .routine-item { flex-direction: column; align-items: flex-start; border-radius: var(--r-md); }
 .routine-item:hover, .routine-link:hover { background: var(--bg); }
 .routine-item[aria-current=true] { background: var(--surface-2); }
+.routine-go { display: none; }
 .routine-pill {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-pill);
@@ -150,6 +151,13 @@
 .routine-page .auto-tag { white-space: normal; }
 @media (max-width: 720px) {
   .routine-list { flex-basis: 100%; border: none; }
+  /* Rows that open: an arrow, and a line to the next row (also where Paused starts after the active ones). */
+  .routine-item { position: relative; padding-right: var(--sp-7); border-radius: 0; }
+  /* The list stands alone here, so no row is the open one. */
+  .routine-item[aria-current=true] { background: transparent; }
+  .routine-list .routine-item + .routine-item, .routine-list section + section > .routine-item:first-child { margin-top: 0; border-top: 1px solid var(--border); }
+  .routine-list section + section { margin-top: 0; }
+  .routine-go { display: block; position: absolute; right: var(--sp-3); top: 50%; transform: translateY(-50%); color: var(--muted); }
   .routine-inner, .routine-page > header { padding: var(--sp-4); }
   .routine-link { min-height: var(--tap); }
   .routine-stats > div, .routine-link { padding: var(--sp-3); }

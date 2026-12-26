@@ -71,8 +71,8 @@ for (const edit of [false, true]) {
     const openFilledForm = async () => {
       await click(edit ? "Edit" : "New schedule");
       if (!edit) {
-        await type('[placeholder="Nightly dependency audit"]', "Check");
-        await type('[placeholder="Dependency audit {date}"]', "Digest");
+        await type('[placeholder="Monday order list"]', "Check");
+        await type('[placeholder="Order list {date}"]', "Digest");
       }
     };
     try {
@@ -82,16 +82,16 @@ for (const edit of [false, true]) {
       await reply(0, daily, "Daily at nine");
       expect(save().disabled).toBe(false);
       if (delayed) {
-        const timing = () => document.querySelector<HTMLInputElement>('input.mono')!;
+        const timing = () => document.querySelector<HTMLElement>('.sched-presets [aria-checked="true"]')!;
         await submit(true);
         await click("Hourly");
         await debounce();
         if (previews.length > 1) await reply(1, hourly, "Every hour");
-        const displayed = timing().value;
+        const displayed = timing().textContent;
         await act(async () => finish(Response.json({})));
         expect(document.querySelector("form.mcp-add")).toBeNull();
         expect(writes.map(w => w[2].cron)).toEqual([daily]);
-        expect(displayed).toBe(daily);
+        expect(displayed).toBe("Every day");
 
         await openFilledForm();
         await debounce();
@@ -102,7 +102,7 @@ for (const edit of [false, true]) {
         await submit();
         await act(async () => finish(Response.json({ error: "Save failed" }, { status: 500 })));
         expect(timing().closest("fieldset[disabled]")).toBeNull();
-        expect(timing().value).toBe(daily);
+        expect(timing().textContent).toBe("Every day");
         expect(document.body.textContent).toContain("Save failed");
         await click("Hourly");
         await submit();
@@ -113,7 +113,7 @@ for (const edit of [false, true]) {
         await click("Close");
         await click(edit ? "New schedule" : "Edit");
         await act(async () => finish(Response.json({})));
-        expect(timing().value).toBe(daily);
+        expect(timing().textContent).toBe("Every day");
         expect(writes.map(w => w[2].cron)).toEqual([daily, daily, hourly]);
         expect(writes[2]).toEqual([writes[0][0], writes[0][1], { ...writes[0][2], cron: hourly }]);
         return;
@@ -128,8 +128,9 @@ for (const edit of [false, true]) {
       expect(writes).toHaveLength(0);
       await click("Retry");
       await debounce();
-      await click("Daily 09:00");
+      await click("Every day");
       await click("Hourly");
+      await click("Custom");
       const timing = '[aria-label="Timing line"]';
       await type(timing, " ");
       await submit();
@@ -459,3 +460,93 @@ test("a schedule paused by the nightly run says Dreaming, in its line and its hi
     globalThis.fetch = original;
   }
 });
+
+/** The form over one saved schedule (none: New), with what it sends. */
+async function openForm(cron: string | null, run: (t: {
+  sent: () => any; click: (label: string) => Promise<void>; type: (selector: string, value: string) => Promise<void>; save: () => Promise<void>;
+  shown: () => { choice?: string | null; time?: string; day?: string | null; code?: string }; saveButton: () => HTMLButtonElement; text: () => string;
+}) => Promise<void>) {
+  const original = globalThis.fetch;
+  const row = cron && { ...existing, cron };
+  let body: any;
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    const url = new URL(path, location.href);
+    if (init?.method && init.method !== "GET") { body = JSON.parse(String(init.body)); return Response.json({}); }
+    if (url.pathname.endsWith("/schedules")) return Response.json({ total: row ? 1 : 0, offset: 0, rows: row ? [row] : [], detail: row, finished: 0 });
+    if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [{ name: "a".repeat(32), handle: "pip", runsOn: { ai: "claude" }, isDefault: true }] });
+    if (url.pathname === "/api/cron/preview") return Response.json({ valid: true, summary: `Read ${url.searchParams.get("expr")}`, next: [], error: null });
+    throw new Error("Offline");
+  }) as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const one = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+  const checked = () => act(async () => { await Bun.sleep(240); });
+  const click = (label: string) => act(async () => {
+    [...document.querySelectorAll<HTMLElement>("button, [role=option]")].find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label)!.click();
+  });
+  try {
+    await act(async () => root.render(createElement(SchedulesDialog, { profile: { slug: "fern", name: "fern" } as any, tickets: [], scheduleTick: 0, jobTick: 0,
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {} })));
+    await click(cron ? "Edit" : "New schedule");
+    await checked();
+    await run({
+      sent: () => body, click, text: () => document.body.textContent!, saveButton: () => one<HTMLButtonElement>('button[type="submit"]')!,
+      type: (selector, value) => act(async () => {
+        const input = one<HTMLInputElement>(selector)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }),
+      save: async () => { await checked(); await act(async () => one("form.mcp-add")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); },
+      shown: () => ({ choice: one('.sched-presets [aria-checked="true"]')?.textContent, time: one<HTMLInputElement>('input[type="time"]')?.value,
+        day: one('[aria-label="Day"]')?.textContent, code: one<HTMLInputElement>('[aria-label="Timing line"]')?.value }),
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+}
+
+test("a new schedule opens on Every day at 09:00, and Weekdays at 08:00 needs no code", () => openForm(null, async (t) => {
+  expect(t.shown()).toEqual({ choice: "Every day", time: "09:00", day: undefined, code: undefined });
+  await t.type('[placeholder="Monday order list"]', "Orders");
+  await t.type('[placeholder="Order list {date}"]', "Orders");
+  await t.click("Weekdays");
+  await t.type('input[type="time"]', "08:00");
+  await t.save();
+  expect(t.sent().cron).toBe("0 8 * * 1-5");
+}));
+
+test("a saved time opens in its field; another choice keeps it, and Custom shows its code", () => openForm("30 7 * * 1-5", async (t) => {
+  expect(t.shown()).toEqual({ choice: "Weekdays", time: "07:30", day: undefined, code: undefined });
+  await t.click("Weekly");
+  expect(t.shown()).toMatchObject({ choice: "Weekly", time: "07:30" });
+  expect(t.shown().day).toContain("Monday");
+  await t.click("Custom");
+  expect(t.shown()).toEqual({ choice: "Custom", time: undefined, day: undefined, code: "30 7 * * 1" });
+  // Typing a code a choice stands for leaves the field where it is.
+  await t.type('[aria-label="Timing line"]', "20 6 * * *");
+  expect(t.shown().choice).toBe("Custom");
+  await t.click("Every day");
+  expect(t.shown()).toMatchObject({ choice: "Every day", time: "06:20" });
+}));
+
+for (const cron of ["0 10,14,18 * * *", "05 08 * * 7", "0 9 * * 1-5"]) test(`saving without touching the time sends ${cron} as it was`, () => openForm(cron, async (t) => {
+  if (cron.includes(",")) expect(t.shown()).toMatchObject({ choice: "Custom", code: cron });
+  await t.type('[placeholder="Monday order list"]', "Another name");
+  await t.save();
+  expect(t.sent()).toMatchObject({ name: "Another name", cron });
+}));
+
+test("an emptied time can't be saved, and says so", () => openForm("0 9 * * *", async (t) => {
+  await t.type('input[type="time"]', "");
+  expect(t.saveButton().disabled).toBe(true);
+  expect(t.text()).toContain("Choose a time to save.");
+  // The line under it doesn't go on naming the old time.
+  expect(t.text()).not.toContain("Read 0 9 * * *");
+  await t.save();
+  expect(t.sent()).toBeUndefined();
+  await t.type('input[type="time"]', "10:15");
+  await t.save();
+  expect(t.sent().cron).toBe("15 10 * * *");
+}));

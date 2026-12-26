@@ -397,7 +397,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
         {total > 1 && <button className="btn ghost small qback" disabled={step === 0} onClick={() => setStep(backStep(step))}>Back</button>}
         {onClose && (
           <button className="btn ghost small qclose" disabled={disabled} onClick={() => once(onClose)}
-            title={`Skip without answering: ${who} stops waiting on you, and is told you skipped it the next time it works`}>Skip</button>
+            title={`Skip without answering: ${who} stops waiting on you, and is told you skipped it the next time it works`}>{total > 1 ? "Skip all" : "Skip"}</button>
         )}
         <span className="muted small qhint">{keyHint(total, q.multiSelect, a.other, summary)}</span>
         {summary || total === 1 ? (

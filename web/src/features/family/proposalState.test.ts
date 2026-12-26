@@ -90,7 +90,7 @@ describe("proposal card state", () => {
   test("the started card's words follow the work", () => {
     expect(proposalNote({ kind: "started", stage: "queued" }, false)).toBe("Your teammate starts when a slot is free.");
     expect(proposalNote({ kind: "started", stage: "working" }, false)).toBe("Your teammate is working on it.");
-    expect(proposalNote({ kind: "started", stage: "review" }, false)).toBe("Your teammate finished. Check the result, then mark it done.");
+    expect(proposalNote({ kind: "started", stage: "review" }, false)).toBe("Your teammate is back. Read its last message.");
     expect(startedTag("working")).toBe("Moved to In Progress");
     expect(startedTag("review")).toBe("Moved to Need me");
   });

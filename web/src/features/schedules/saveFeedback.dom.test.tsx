@@ -32,7 +32,7 @@ async function open(kind: Kind, run: (t: {
   globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
     const url = new URL(path, location.href);
     const method = init.method ?? "GET";
-    if (method !== "GET") return new Promise<Response>((resolve, reject) => writes.push({ method, path: url.pathname, body: JSON.parse(String(init.body)),
+    if (method !== "GET") return new Promise<Response>((resolve, reject) => writes.push({ method, path: url.pathname, body: init.body ? JSON.parse(String(init.body)) : null,
       reply: r => { resolve(r); return settle(); }, drop: () => { reject(new TypeError("Failed to fetch")); return settle(); } }));
     if (url.pathname.endsWith("/" + kind)) return slow ? new Promise(() => {}) : Response.json({ rows: [row], detail: row, total: 1, finished: 0, offset: 0, batch: null });
     if (url.pathname === "/api/passes") return Response.json({ passes: [] });
@@ -74,7 +74,7 @@ async function open(kind: Kind, run: (t: {
   }
 }
 
-const NAME: Record<Kind, string> = { loops: '[aria-label="Automation name"]', schedules: '[placeholder="Nightly dependency audit"]' };
+const NAME: Record<Kind, string> = { loops: '[aria-label="Automation name"]', schedules: '[placeholder="Monday order list"]' };
 const HEAD: Record<Kind, string> = { loops: "automation", schedules: "schedule" };
 const answer = (kind: Kind, over = {}) => Response.json(kind === "loops" ? loop(over) : { ...schedule, ...over });
 const failed = () => Response.json({ error: "Disk is full" }, { status: 500 });
@@ -86,7 +86,7 @@ for (const kind of ["loops", "schedules"] as const) for (const make of [false, t
     else if (kind === "schedules") await t.click("New schedule");
     else { await t.click("New automation"); await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(b => b.textContent?.includes("Write it yourself"))!.click(); await Bun.sleep(5); }); }
     await t.type(NAME[kind], "Morning round");
-    if (make && kind === "schedules") await t.type('[placeholder="Dependency audit {date}"]', "Round");
+    if (make && kind === "schedules") await t.type('[placeholder="Order list {date}"]', "Round");
     await act(async () => { await Bun.sleep(240); }); // the timing check
   };
 
@@ -196,3 +196,12 @@ for (const kind of ["schedules", "loops"] as const) {
     expect(select().selectedOptions[0].text).toBe(`${put}: a ticket that no longer exists`);
   }, { partOf: "t_old", partOfTitle: null }));
 }
+
+test("Run now says what happened as the usual short message, not as a line that stays in the page", () => open("schedules", async (t) => {
+  for (const [kind, says] of [["fired", "Digest: ticket created and started."], ["skipped", "Digest: skipped, the previous one isn't finished."]] as const) {
+    await t.click("Run now");
+    await t.writes.at(-1)!.reply(Response.json({ entry: { kind }, schedule }));
+    expect(t.toasts()).toContain(says);
+    expect(document.querySelector(".routine-content")!.textContent).not.toContain(says);
+  }
+}));

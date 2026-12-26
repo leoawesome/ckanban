@@ -5,6 +5,8 @@ import { Pager, ListFeedback, useRoutinePage } from "./RoutinePage";
 import { useBadge, type BadgeReader } from "./jobBadges";
 import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, ownBoard, type BoardName } from "./boards";
 import { useNow } from "../../hooks/useNow";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ClockIcon } from "../../components/icons";
 import { TicketText } from "../../components/TicketText";
 
 const STATE_TONE: Record<Job["state"], string> = {
@@ -45,7 +47,7 @@ function Source({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]; o
   if (!t) return <span className="muted small">Scheduled by a ticket that's gone</span>;
   return (
     <span className="muted small job-source">
-      Scheduled by <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={t.title}>{t.title}</button>
+      <span className="job-by">Scheduled by</span> <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={t.title}>{t.title}</button>
     </span>
   );
 }
@@ -59,9 +61,9 @@ function ChangedBy({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]
   const t = named(job, tickets, c.ticketId);
   return (
     <span className="muted small job-source">
-      {CHANGED_WORD[c.action] ?? "Changed"} by {t
+      <span className="job-by">{CHANGED_WORD[c.action] ?? "Changed"} by</span> {t
         ? <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={t.title}>{t.title}</button>
-        : "a ticket that's gone"} · {jobDate(c.at)}
+        : "a ticket that's gone"} <span className="job-by">· {jobDate(c.at)}</span>
     </span>
   );
 }
@@ -133,8 +135,10 @@ function ChangeTime({ slug, job, onDone, onDirty }: { slug: string; job: Job; on
 }
 
 /** One job: name, when it runs, what it does, who scheduled it, its state, and Run now / Change time / Cancel. */
-export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true, onDirty }: {
+export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true, onDirty, onCancel }: {
   slug: string; job: Job; tickets: Ticket[]; onOpenTicket: (id: string) => void; showSource?: boolean; onDirty?: (dirty: boolean) => void;
+  /** Cancel job was pressed: the list asks first. */
+  onCancel: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const { busy, err, act } = useJobAct();
@@ -165,7 +169,7 @@ export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true, on
               {busy === "run" ? "Starting…" : "Run now"}
             </button>
             <button className="btn small ghost" disabled={!!busy} onClick={() => setEditing(true)}>Change time</button>
-            <button className="btn small ghost danger" disabled={!!busy} onClick={() => act("cancel", () => api.cancelJob(slug, job.id))}>{busy === "cancel" ? "Cancelling…" : "Cancel job"}</button>
+            <button className="btn small ghost danger" disabled={!!busy} onClick={onCancel}>Cancel job</button>
           </div>
         )}
       </div>
@@ -201,6 +205,8 @@ export function UpcomingJobs({ slug, scope = slug, boards, tick, tickets, filter
   const finished = useRoutinePage(scope, refresh, offset => page(offset, true), showOver && count > 0);
   const open = upcoming.page?.rows;
   const filterTicket = filter ? tickets.find((t) => t.id === filter) : undefined;
+  /** The job "Cancel job" asks about. Kept here: its row goes when the job starts meanwhile, the window and its answer stay. */
+  const [cancel, setCancel] = useState<(Job & { board: string }) | null>(null);
   const drafts = useRef(new Set<string>());
   const draft = (key: string, dirty: boolean) => {
     if (dirty) drafts.current.add(key);
@@ -210,7 +216,7 @@ export function UpcomingJobs({ slug, scope = slug, boards, tick, tickets, filter
   const list = (rows: (Job & { board: string })[]) => byBoard(rows).map(({ board, rows }) => <section key={board} className="mcp-section">
     <h4 className="routine-group"><BoardMark board={boardOf(boards, board)} /></h4>
     {rows.map(j => <JobRow key={itemKey(j)} slug={board} job={j} tickets={board === slug ? tickets : NONE}
-      onOpenTicket={id => onOpenTicket(id, board)} showSource={!filter} onDirty={d => draft(itemKey(j), d)} />)}
+      onOpenTicket={id => onOpenTicket(id, board)} showSource={!filter} onDirty={d => draft(itemKey(j), d)} onCancel={() => setCancel(j)} />)}
   </section>);
   return (
     <div className="jobs">
@@ -241,11 +247,17 @@ export function UpcomingJobs({ slug, scope = slug, boards, tick, tickets, filter
           </div>}
         </>
       )}
+      {cancel && (
+        <ConfirmDialog title={`Cancel ${cancel.name}?`} cancelLabel="Keep it" confirmLabel="Cancel job" busyLabel="Cancelling…" onCancel={() => setCancel(null)}
+          onConfirm={async () => { await api.cancelJob(cancel.board, cancel.id); setCancel(null); }}>
+          <p>It won't run. You can't bring it back.</p>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
 
-/** "⏰ 5 scheduled" on the ticket that scheduled them (card and drawer); the next one is in the tooltip. */
+/** "5 scheduled" with a clock on the ticket that scheduled them (card and drawer); the next one is in the tooltip. */
 type ChipProps = { ticketId: string; onOpen?: (ticketId: string) => void };
 export function TicketJobChip({ jobs, ...props }: ChipProps & { jobs?: BadgeReader }) {
   const badge = useBadge(jobs, props.ticketId);
@@ -257,8 +269,8 @@ export function JobChip({ badge, ticketId, onOpen }: ChipProps & { badge: NonNul
   return (
     <button type="button" className="badge job-chip" title={`${chip.title}. Click to see them.`} aria-label={`${chip.label}. ${chip.title}`}
       onClick={(e) => { e.stopPropagation(); onOpen?.(ticketId); }} onKeyDown={(e) => e.stopPropagation()}>
-      {/* On a phone's ticket header only the clock and the count show ("⏰ 1"). */}
-      <span aria-hidden>⏰</span> {chip.label.replace(/ .*/, "")}<span className="job-chip-word">{chip.label.replace(/^\S+/, "")}</span>
+      {/* On a phone's ticket header only the clock and the count show. */}
+      <ClockIcon size={12} aria-hidden /> {chip.label.replace(/ .*/, "")}<span className="job-chip-word">{chip.label.replace(/^\S+/, "")}</span>
     </button>
   );
 }

@@ -235,7 +235,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   a11yId?: string;
   ticket: Ticket; onClick?: () => void; dragging?: boolean; queued?: number; held?: boolean;
   limit?: { slug: string; onError: (msg: string) => void };
-  /** The board's one-time jobs: "⏰ N scheduled" when this ticket scheduled some; onOpenJobs opens them. */
+  /** The board's one-time jobs: "N scheduled" when this ticket scheduled some; onOpenJobs opens them. */
   jobs?: BadgeReader;
   onOpenJobs?: (ticketId: string) => void;
   /** Opens another ticket (the "Same files" popover's "Open that ticket"). */

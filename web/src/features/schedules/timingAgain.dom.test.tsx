@@ -71,6 +71,8 @@ test("a check that keeps failing is asked once more, not for ever; Retry and ano
   await until(() => asked.length >= 3 && lost());
   await settled(900);
   expect(asked).toHaveLength(4);
+  button("Custom")!.click();
+  await until(field);
   type("5 5 * * *");
   await until(() => asked.length >= 5 && lost());
   await settled(900);

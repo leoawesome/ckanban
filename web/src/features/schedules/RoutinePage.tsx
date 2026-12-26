@@ -2,7 +2,7 @@ import { hashFor, parseHash } from "../../app/hash";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import { LoadState } from "../../components/formParts";
-import { ChevronLeftIcon } from "../../components/icons";
+import { ChevronLeftIcon, ChevronRightIcon } from "../../components/icons";
 import { BoardMark, type BoardName } from "./boards";
 import { runEnding, runTime } from "./runEnding";
 import { usePhone } from "../../hooks/usePhone";
@@ -61,6 +61,8 @@ export function RoutineItem({ title, subtitle, status, on, bad, selected, onClic
   return <button className="routine-item" aria-current={selected} onClick={onClick}>
     <strong>{title}</strong><span className="muted small">{subtitle}</span>
     {status && <Status on={on} bad={bad}>{status}</Status>}
+    {/* On a phone only: the row opens a page of its own. */}
+    <ChevronRightIcon size={16} className="routine-go" aria-hidden />
   </button>;
 }
 

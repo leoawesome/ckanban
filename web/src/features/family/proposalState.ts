@@ -84,7 +84,7 @@ export function proposalNote(s: ProposalState, canStart: boolean): string {
   switch (s.kind) {
     case "started":
       return s.stage === "working" ? "Your teammate is working on it."
-        : s.stage === "review" ? "Your teammate finished. Check the result, then mark it done."
+        : s.stage === "review" ? "Your teammate is back. Read its last message."
         : s.stage === "done" ? "The work is done."
         : "Your teammate starts when a slot is free.";
     case "written": {

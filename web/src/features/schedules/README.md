@@ -6,6 +6,8 @@ Schedules, one-time jobs and automations: their dialogs, cards in the chat and t
 
 `RoutinePage.tsx` also holds an item's detail with its list of runs; `runEnding.ts` has the words for how a run ended.
 
+`cronTime.ts` turns the schedule form's choice, time and day into the cron code that is saved, and back; a code the choices can't say stays under Custom, as it was.
+
 Saving an automation or a schedule goes through `saveSend.ts`: one save at a time, then the window closes and a toast says it saved (or, when the window was already closed, that it failed).
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
