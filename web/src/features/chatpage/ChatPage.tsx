@@ -45,8 +45,8 @@ export function ChatPage({ page, phone, tools, covered, place, onPlace, onOpenTi
   onPlace: (p: ChatPlace) => void;
   /** Opens a ticket as everywhere else: always on a phone, "Open full size" on a computer. */
   onOpenTicket: (board: string, id: string) => void;
-  /** The teammate's own page under Team, by its handle; "": Team itself. */
-  onOpenTeammate: (handle: string) => void;
+  /** The teammate's own page under Team, by its permanent id (`bot`), as Team knows it; "": Team itself. */
+  onOpenTeammate: (bot: string) => void;
 }) {
   const { state } = page;
   return state ? <Page {...{ page, state, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>

@@ -195,3 +195,16 @@ test("a message's page and one without a board have the bar, and a phone has nei
   await start(".chatp-chat", 390);
   expect([get(".chatp-foot"), get(".chatp-corner"), !!get(".app.chat-route > .topbar")]).toEqual([null, null, true]);
 });
+
+test("⋯, Open in Team shows that teammate's own page: Team knows teammates by their permanent id", async () => {
+  answers["/api/profiles/east/teammates"] = () => Response.json({ default: PIP, teammates: [
+    { name: PIP, handle: "pip", label: "Pip", does: "Bakes", isDefault: true, canWork: true, runsOn: { ai: "claude", aiName: "Claude" } },
+  ] });
+  await start(".chatp-who .more-btn");
+  get(".chatp-who .more-btn")!.click();
+  await wait(() => get(".chatp-who [role=menu]"));
+  [...document.querySelectorAll<HTMLElement>(".chatp-who [role=menuitem]")].find((b) => b.textContent === "Open Pip in Team")!.click();
+  await wait(() => get(".tp-title") ?? [...document.querySelectorAll("main p")].find((p) => p.textContent!.includes("isn’t on this board")));
+  await settled(30);
+  expect(get(".tp-title")?.textContent).toStartWith("@pip");
+});

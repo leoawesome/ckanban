@@ -29,7 +29,8 @@ export interface ChatPaneProps {
   /** Something stands over the page: the user isn't looking at the chat. */
   covered: boolean;
   onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
-  onOpenTeammate: (handle: string) => void;
+  /** By its permanent id (`bot`), as Team knows it; "": the Team page. */
+  onOpenTeammate: (bot: string) => void;
 }
 
 export function ChatPane(props: ChatPaneProps) {
@@ -58,7 +59,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const items: MenuItem[] = [
     ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
     { label: `What ${chat.label} keeps in mind`, icon: <MemoryIcon size={16} />, onSelect: change },
-    { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.handle) },
+    { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.bot) },
     // A chat with messages stays in the list, and so does the main one.
     ...(!chat.main && !chat.last && data.view && !data.view.entries.length ? [{ label: "Take off the list", icon: <TrashIcon size={16} />, onSelect: () => void takeOff() }] : []),
   ];
