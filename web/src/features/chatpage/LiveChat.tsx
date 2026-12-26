@@ -8,7 +8,7 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { uploadTokens } from "../../lib/attachText";
 import { api, subscribe, type ChatSaid, type PageChat, type PageTicket, type QuickChat } from "../../lib/api";
-import { autoGrow, growRoom } from "../../lib/autoGrow";
+import { autoGrowWide, growRoom } from "../../lib/autoGrow";
 import { draftKey } from "../../lib/drafts";
 import { enterSends, isTouch } from "../../lib/enterSends";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -182,7 +182,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   };
   /** Counts the tickets that lay over the chat: its questions then read again what was picked there. */
   const round = useRounds(covered);
-  useLayoutEffect(() => autoGrow(composer.current, 8, growRoom(composer.current)), [draft, phone]);
+  useLayoutEffect(() => autoGrowWide(composer.current, phone, 8, growRoom(composer.current)), [draft, phone]);
 
   // The user has the chat in front of them, at its end: its lines count no more.
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");

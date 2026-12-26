@@ -13,6 +13,22 @@ export function autoGrow(el: HTMLTextAreaElement | null, lines = 8, viewportHeig
   el.style.overflowY = el.scrollHeight > max + 1 ? "auto" : "hidden";
 }
 
+/** `autoGrow` for a box between two buttons: text of more than one line gets the whole width (`data-wide`, for the styles),
+ *  with the buttons under it. Always measured between the buttons, so the box can't jump back and forth. */
+export function autoGrowWide(el: HTMLTextAreaElement | null, wide: boolean, lines?: number, viewportHeight?: number) {
+  if (!el) return;
+  const top = el.scrollTop;
+  delete el.dataset.wide;
+  autoGrow(el, lines, viewportHeight);
+  const cs = getComputedStyle(el);
+  const line = parseFloat(cs.lineHeight) || 22;
+  if (wide && el.value && el.scrollHeight > parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + line * 1.5) {
+    el.dataset.wide = "";
+    autoGrow(el, lines, viewportHeight);
+  }
+  el.scrollTop = top;
+}
+
 /** The height a draft may take 30% of: the floating chat window's when the box sits in one (a short window on a
  *  phone on its side would otherwise grow the draft past it and push Send out), else the screen's. */
 export function growRoom(el: HTMLElement | null): number {

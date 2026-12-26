@@ -40,3 +40,22 @@ test("a draft in the floating chat window grows by the window's height, not the 
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("a box between two buttons: several lines get the whole width, one line never does, and it goes back when they are gone", async () => {
+  const { autoGrowWide } = await import("./autoGrow");
+  const saved = ["window", "getComputedStyle"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  try {
+    Object.assign(globalThis, { window: { innerHeight: 844 }, getComputedStyle: () => ({ lineHeight: "22px", paddingTop: "10px", paddingBottom: "10px", borderTopWidth: "1px", borderBottomWidth: "1px" }) });
+    // 20 letters fit on a line between the buttons, 40 over the whole width.
+    const el = { style: {}, dataset: {} as Record<string, string>, value: "", scrollTop: 0, get scrollHeight() { return 20 + 22 * Math.max(1, Math.ceil(this.value.length / ("wide" in this.dataset ? 40 : 20))); } };
+    const grow = (letters: number, wide = true) => { el.value = "a".repeat(letters); autoGrowWide(el as unknown as HTMLTextAreaElement, wide, 8); return ["wide" in el.dataset, el.style.height]; };
+    expect(grow(20)).toEqual([false, "44px"]);
+    // One line over the whole width, two between the buttons: it stays wide while he types on.
+    expect([grow(21), grow(22)]).toEqual([[true, "44px"], [true, "44px"]]);
+    expect(grow(80)).toEqual([true, "66px"]);
+    expect(grow(0)).toEqual([false, "44px"]);
+    expect(grow(80, false)).toEqual([false, "110px"]);
+  } finally {
+    for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
+  }
+});
