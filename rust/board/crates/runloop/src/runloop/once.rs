@@ -2486,6 +2486,44 @@ mod one_session_prompt_tests {
         assert!(one.contains("What you remember") && one.contains("Speak quietly"), "{one}");
     }
 
+    /// Its one-line job is all a teammate has until somebody writes it instructions, so a ticket run is told it, once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ticket_run_is_told_its_teammates_job() {
+        use crate::team::bots::{Agent, Page, Profile, Store};
+        let (d, core, runs) = board();
+        let store = Store::new(d.path());
+        store.initialize().unwrap();
+        let profile = |name: &str, does: &str| Profile {
+            name: name.into(), label: name.into(), does: does.into(),
+            agent: Agent { provider: "claude".into(), model: None, effort: None },
+        };
+        let put = |p: Profile| store.put(store.list(None).unwrap().revision, None, p, &[]).unwrap();
+        let mia = put(profile("mia", "Counts every apple twice"));
+        let bare = put(profile("ben", ""));
+        let plain = put(profile("ada", crate::team::ai_rows::AI_DOES));
+        let ticket = make(&core, json!({ "status": "review", "teammate": mia, "runCount": 1 }));
+        let old = make(&core, json!({ "status": "review", "teammate": mia, "teammatePrompt": "First words", "runCount": 1 }));
+        let quiet = [&bare, &plain].map(|who| make(&core, json!({ "status": "review", "teammate": who, "runCount": 1 })));
+        let team = Arc::new(crate::team::Team::new(d.path()));
+        core.tickets.set_team(team.clone());
+        runs.set_team(team);
+        let told = |id: &str| runs.desk_instructions("b", &core.tickets.get("b", id).unwrap()).unwrap();
+        let words = told(&ticket);
+        assert!(words.starts_with("# You are @mia\n") && words.matches("Counts every apple twice").count() == 1, "{words}");
+        // With instructions it is still told once: they come in the message, the job doesn't.
+        store.update(&mia, Page::Soul, 0, "Speak quietly".into()).unwrap();
+        let (prompt, _) = prompt_of(&runs, &ticket, Some(act("Hi")), false).await;
+        assert!(prompt.contains("Speak quietly") && !prompt.contains("Counts every apple"), "{prompt}");
+        // Words an older version saved on the ticket stay, beside the job.
+        let own = told(&old);
+        assert!(own.contains("Counts every apple twice") && own.ends_with("First words"), "{own}");
+        // Nothing written, or only what every AI's own teammate says: no line.
+        for id in &quiet {
+            let words = told(id);
+            assert!(!words.contains("Your job"), "{words}");
+        }
+    }
+
     /// An older version saved a teammate's instructions on each of its tickets. The upgrade gave it a permanent ID: such
     /// a ticket keeps its own words, once, and one without any gets the teammate's.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

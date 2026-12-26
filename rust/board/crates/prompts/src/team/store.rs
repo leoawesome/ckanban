@@ -269,9 +269,14 @@ impl Team {
     /// Chat creation never edits, promotes or shadows a saved teammate. Keep the
     /// original rows (including fields from other versions) when appending.
     pub fn create_teammate(&self, slug: &str, input: &Value) -> Result<(bool, Obj), Fail> {
+        self.create_teammate_by(slug, input, None)
+    }
+
+    /// `by`: which AI makes it, for the history of its first instructions. None: the user, or the board itself.
+    pub fn create_teammate_by(&self, slug: &str, input: &Value, by: Option<&str>) -> Result<(bool, Obj), Fail> {
         self.need_board(slug)?;
         if self.personal_enabled() {
-            return self.save_bot(slug, None, input, false).map(|row| (true, row));
+            return self.save_bot(slug, None, input, false, by).map(|row| (true, row));
         }
         let fields = ["name", "prompt", "provider", "model", "effort", "mode", "lead", "canEdit", "workspace", "does", "label", "gallery"];
         let given = input.as_object().ok_or_else(|| Fail::new(400, "Expected a teammate."))?;
@@ -510,7 +515,7 @@ impl Team {
                 does: gallery::line(e),
                 agent: serde_json::from_value(input.clone()).map_err(|e| Fail::new(400, e.to_string()))?,
             };
-            let id = store.put_profile(roster.revision, None, profile, &ais, None, input["prompt"].as_str()).map_err(conflict)?;
+            let id = store.put_profile(roster.revision, None, profile, &ais, None, input["prompt"].as_str(), None).map_err(conflict)?;
             self.kept_who.lock().clear();
             return Ok(json!({"teammate":self.who(slug).choice(&id),"scope":"global","where":"all boards"}));
         }

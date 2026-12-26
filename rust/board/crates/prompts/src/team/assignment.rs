@@ -85,15 +85,21 @@ impl Team {
         }))
     }
 
-    pub fn save_bot(&self, slug: &str, id: Option<&str>, b: &Value, first: bool) -> Result<Obj, Fail> {
+    pub fn save_bot(&self, slug: &str, id: Option<&str>, b: &Value, first: bool, by: Option<&str>) -> Result<Obj, Fail> {
         if !first && b.get("scope").is_some_and(|v| v != "global") {
             return Err(Fail::new(400, "Teammates use global scope"));
         }
         if b.as_object().is_none_or(|o| {
-            o.keys().any(|k| !matches!(k.as_str(), "scope" | "name" | "handle" | "label" | "does" | "provider" | "model" | "effort" | "revision"))
+            o.keys().any(|k| !matches!(k.as_str(), "scope" | "name" | "handle" | "label" | "does" | "provider" | "model" | "effort" | "revision" | "instructions"))
         }) {
             return Err(Fail::new(400, "Use teammate profile fields only. Write its instructions with action write_instructions."));
         }
+        // Only a new one takes them here: a change of what is there names the revision it read.
+        let instructions = match b.get("instructions") {
+            None | Some(Value::Null) => None,
+            Some(_) if id.is_some() => return Err(Fail::new(400, "Instructions are changed on their own, not with the profile.")),
+            Some(v) => Some(v.as_str().ok_or_else(|| Fail::new(400, "instructions must be text"))?.trim()).filter(|t| !t.is_empty()),
+        };
         let _guard = self.naming_closed();
         let s = self.registry();
         let roster = s.list(None).map_err(conflict)?;
@@ -139,7 +145,7 @@ impl Team {
             None => roster.revision,
             Some(v) => v.as_u64().ok_or_else(|| Fail::new(400, "Invalid revision"))?,
         };
-        let key = s.put(revision, id, p, &self.ais()).map_err(conflict)?;
+        let key = s.put_profile(revision, id, p, &self.ais(), None, instructions, by).map_err(conflict)?;
         self.kept_who.lock().clear();
         self.who(slug).get(&key).cloned().ok_or_else(|| Fail::new(409, "Reload Team"))
     }

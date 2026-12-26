@@ -67,7 +67,7 @@ impl Team {
             if !also.is_empty() {
                 return Err(Fail::new(400, "Add other teammates separately"));
             }
-            let made = self.save_bot(slug, None, &json!({"name":handle,"label":label,"provider":ai}), true)?;
+            let made = self.save_bot(slug, None, &json!({"name":handle,"label":label,"provider":ai}), true, None)?;
             // Its permanent ID, so a new handle keeps the jobs.
             let id = made.get("name").and_then(Value::as_str).filter(|_| matches!(ai, CLAUDE | CODEX));
             // The teammate is there by now and can't be made again: the jobs can still be given in Team.

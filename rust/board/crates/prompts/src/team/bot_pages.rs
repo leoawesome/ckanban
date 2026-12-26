@@ -3,6 +3,8 @@
 use super::*;
 use serde_json::json;
 
+pub(super) const MAX_PAGE: usize = 64000;
+
 #[derive(Default, Serialize, Deserialize)]
 struct Head {
     #[serde(flatten)]
@@ -77,6 +79,16 @@ fn head(path: &Path) -> io::Result<Head> {
     } else {
         Ok(Head::default())
     }
+}
+/// The page a new teammate starts with, as an edit of an empty one: it has a date in the history and can be undone.
+pub(super) fn first(path: &Path, text: &str, by: Option<&str>) -> io::Result<()> {
+    let k = token()?;
+    save(&path.with_extension("history").join(&k), &Head::default())?;
+    let at = now()?;
+    save(path, &Head { doc: Document { revision: 1, text: text.into() }, previous: Some(k), at, cutoff: at, kind: "edit".into(), by: by.map(str::to_owned) })
+}
+fn now() -> io::Result<u64> {
+    Ok(std::time::UNIX_EPOCH.elapsed().map_err(|_| bad("Clock error"))?.as_millis() as u64)
 }
 fn previous(path: &Path, h: &Head) -> io::Result<Option<Head>> {
     h.previous
@@ -184,7 +196,7 @@ impl Store {
         by: Option<&str>,
     ) -> io::Result<Document> {
         let path = self.file(id, page)?;
-        if text.len() > 64000 {
+        if text.len() > MAX_PAGE {
             return Err(bad("Page exceeds 64000 bytes"));
         }
         let old = if path.try_exists()? {
@@ -207,10 +219,7 @@ impl Store {
             .append(true)
             .open(self.path().join(id).join("pages.lock"))?;
         lock.lock()?;
-        let at = std::time::UNIX_EPOCH
-            .elapsed()
-            .map_err(|_| bad("Clock error"))?
-            .as_millis() as u64;
+        let at = now()?;
         let cutoff = saved.cutoff.max(at);
         let doc = Document {
             revision: revision

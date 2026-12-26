@@ -837,7 +837,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `bot_routines` | POST `{p}/bot-homes/{id}/routines` | Owner views or manages background routines |
 | `list_bots` | GET `{p}/teammates` | Saved bot IDs for tickets, tasks and schedules, with current Agent and availability |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
-| `create_teammate` | POST `{p}/teammates/create` | create a shared teammate |
+| `create_teammate` | POST `{p}/teammates/create` | create a shared teammate, with its instructions if given |
 | `manage_teammate` | POST `{p}/teammates/manage` | change, hide, restore, rename or delete a teammate, or set the board's default. Use core with global scope for the shared agent and inherit to reset the current board. Avatar with just the handle resets its appearance. Rename moves the face and deletion clears it. `instructions`, `write_instructions` and `undo_instructions` read and change a teammate's own instructions (`contracts/api.md`, "Personal bot assignment"). |
 | `open_memory` | GET `{p}/memory`, GET `{p}/memory/{id}` | list the rules and fact titles that have the words of `query`, or open one by its `id`: a rule, a fact or a file of Claude's own memory (read only). `changes: true` lists the latest changes with their ids (GET `{p}/learned`). A teammate's opening counts on the Memory page |
 | `keep_for_chat` | POST `/api/chat-page/chats/{bot}/rules` | only in a reply on the Chat page: keep, change or take out one line the teammate gets with every message there |
@@ -934,7 +934,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look), `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `label` string, `scope`* string (global) |  |
+| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `label` string, `scope`* string (global), `instructions` string |  |
 | `manage_teammate` | `action`* string (list\|settings\|instructions\|write_instructions\|undo_instructions\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|avatar\|hide\|restore), `name` string, `place` string (everywhere\|board\|chat_page), `text` string, `target` integer, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `ai` string, `animal` string, `tile` string, `revision` integer |  |
 | `open_memory` | `id` string, `query` string, `profile` string, `changes` boolean | yes |
 | `keep_for_chat` | `text` string, `instead` string |  |

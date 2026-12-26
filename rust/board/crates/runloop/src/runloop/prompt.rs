@@ -32,28 +32,30 @@ pub const BOARD_NOTES: [&str; 9] = [
 
 /// A ticket made by a schedule that runs as a teammate (`teammate`, `teammatePrompt`): the teammate's prompt as the
 /// run's instructions, as `handle` (the saved key is only for routing). None for every other ticket.
-pub fn teammate_instructions(t: &Tk, handle: &str) -> Option<String> {
+pub fn teammate_instructions(t: &Tk, handle: &str, job: &str) -> Option<String> {
     t.get("teammate").and_then(Value::as_str).filter(|s| !s.is_empty())?;
     let prompt = t.get("teammatePrompt").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
-    Some(teammate_words(handle, prompt))
+    Some(teammate_words(handle, job, prompt))
 }
 
 /// `name`: its handle, "" when it has none (`desk_words`).
-pub fn teammate_words(name: &str, prompt: &str) -> String {
+pub fn teammate_words(name: &str, job: &str, prompt: &str) -> String {
     let who = if name.is_empty() { String::new() } else { format!(" as @{name}") };
-    format!("{}\n\nYour instructions{who}:\n\n{prompt}", desk_words(name))
+    format!("{}\n\nYour instructions{who}:\n\n{prompt}", desk_words(name, job))
 }
 
 /// Who the run is and how the board's teammates work together: short, every ticket run gets it.
 /// `name`: its handle, "" for a deleted teammate or one without a handle, which gets plain words.
-pub fn desk_words(name: &str) -> String {
+/// `job`: the line that says what it does, "" for none.
+pub fn desk_words(name: &str, job: &str) -> String {
     let (head, names) = if name.is_empty() {
         ("one of the board's teammates".to_string(), "When you name another teammate, use its @name, not the AI behind it.".to_string())
     } else {
         (format!("@{name}"), format!("When you name yourself or another teammate, use these names (@{name}), not the AI behind them."))
     };
+    let job = if job.is_empty() { String::new() } else { format!("\n\nYour job: {job}") };
     format!(
-        "# You are {head}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. {names} Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections."
+        "# You are {head}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. {names} Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections.{job}"
     )
 }
 
@@ -1009,7 +1011,7 @@ mod tests {
 
     #[test]
     fn a_ticket_run_knows_its_name_and_the_desks_rules() {
-        let w = desk_words("scout");
+        let w = desk_words("scout", "");
         assert!(w.starts_with("# You are @scout\n"), "{w}");
         for part in ["at your desk", "only visit", "meeting (huddle)", "what you should remember"] {
             assert!(w.contains(part), "{part}: {w}");

@@ -105,7 +105,7 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
                 Ok(b) => b,
                 Err(a) => return a,
             };
-            return match team.create_teammate(slug, &b) {
+            return match team.create_teammate_by(slug, &b, call.by.as_deref()) {
                 Ok((created, row)) => ok(if created { 201 } else { 200 }, json!({"created": created, "teammate": row})),
                 Err(f) => fail(f),
             };

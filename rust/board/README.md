@@ -537,7 +537,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
   on the ticket, the note to the ticket's AI, `GET .../guests` and `.../guest-options`), `branch.rs` (Branch and the PR box), `aside.rs` (Ask aside: how the run was launched, `SideSeed`, and a Claude conversation copied in the middle of a step; the side chat itself is `quickchat/service/side.rs`), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose
   first prompt carries a capped summary built from the ticket and the user's unanswered last message (`last_message.rs`), the old chat kept in `earlierSessions`; which AIs are
   set up or at their limit; `reseat`, the one path for every change of who sits at a desk), `leaving.rs` (the desks of a
-  teammate being deleted: handed over without starting, started a little later, or taken back), `teammate.rs` (the desk's teammate for a run: its model, effort and
+  teammate being deleted: handed over without starting, started a little later, or taken back), `teammate.rs` (the desk's teammate for a run: its one-line job, its model, effort and
   instructions, and the cached "who can work now"), `routes.rs`.
 - The desk (contracts/api.md "The desk"): `seat.rs` (who a name means: a teammate or an AI, and whether it can work
   now), `desk.rs` (`desk/*` routes: carry on, undo, who can carry on, start again at a time, try now),

@@ -788,3 +788,34 @@ fn a_board_s_own_version_of_the_default_stays_its_default() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_new_teammate_starts_with_its_instructions_and_they_can_be_changed_and_undone() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    red_and_blue(root, json!({}), json!({}))?;
+    let s = Store::new(root);
+    s.initialize()?;
+    let team = board_team(root);
+    let new = |name: &str, words: Value| team.create_teammate("red", &json!({"name":name,"provider":"claude","scope":"global","instructions":words}));
+    let id = new("maple", json!("  End with the word maple.\n")).unwrap().1["name"].as_str().unwrap().to_string();
+    assert_eq!(s.get(&id, Page::Soul)?, Document { revision: 1, text: "End with the word maple.".into() });
+    let history = s.page_history(&id, Page::Soul, None)?;
+    assert_eq!(history["changes"][0]["kind"], "edit");
+    assert!(history["changes"][0]["at"].as_u64().unwrap() > 1_700_000_000_000, "{history}");
+    // Someone who read an older text can't write over it.
+    assert!(s.edit(&id, Page::Soul, 0, "Mine".into(), false).is_err());
+    s.edit(&id, Page::Soul, 1, "Be brief.".into(), false)?;
+    assert_eq!(s.undo(&id, Page::Soul, 2, 2)?.text, "End with the word maple.");
+    let birch = new("birch", json!("Count twice.")).unwrap().1["name"].as_str().unwrap().to_string();
+    assert_eq!(s.undo(&birch, Page::Soul, 1, 1)?.text, "");
+    // Without any there is no page; a wrong kind or a text too long makes nobody.
+    let oak = new("oak", json!(" ")).unwrap().1["name"].as_str().unwrap().to_string();
+    assert_eq!(s.get(&oak, Page::Soul)?.revision, 0);
+    let before = s.list(None)?;
+    assert!(new("elm", json!(3)).is_err() && new("elm", json!("x".repeat(64001))).is_err());
+    assert_eq!(names(&s.list(None)?), names(&before));
+    // A profile edit never touches them.
+    assert!(team.save_bot("red", Some(&id), &json!({"scope":"global","instructions":"Mine"}), false, None).is_err());
+    Ok(())
+}

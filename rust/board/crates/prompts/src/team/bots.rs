@@ -328,13 +328,16 @@ impl Store {
         self.put_configured(revision,id,p,ais,None)
     }
     pub fn put_configured(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>) -> io::Result<String> {
-        self.put_profile(revision, id, p, ais, routines, None)
+        self.put_profile(revision, id, p, ais, routines, None, None)
     }
-    pub(super) fn put_profile(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>) -> io::Result<String> {
+    pub(super) fn put_profile(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>) -> io::Result<String> {
         let id_out = match id {
             Some(id) => id.to_owned(),
             None => token()?,
         };
+        if soul.is_some_and(|t| t.len() > pages::MAX_PAGE) {
+            return Err(bad("Page exceeds 64000 bytes"));
+        }
         self.change(revision, |i| {
             if !i.enabled
                 || p.name.is_empty()
@@ -372,7 +375,7 @@ impl Store {
             } else {
                 fs::create_dir(self.path().join(&id_out))?;
                 if let Some(text) = soul {
-                    save(&self.path().join(&id_out).join("soul.json"), &Document { revision: 1, text: text.into() })?;
+                    pages::first(&self.path().join(&id_out).join("soul.json"), text, by)?;
                 }
                 if let Some(state) = routines {
                     replace(&self.path().join(&id_out).join("routines.json"), None, state)?;

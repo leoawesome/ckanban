@@ -50,7 +50,7 @@ impl Teammates {
                             return Err(refused(400, "settings is required"));
                         }
                         fields["revision"] = revision.into();
-                        self.team.save_bot(slug, Some(name()?), &fields, false)?;
+                        self.team.save_bot(slug, Some(name()?), &fields, false, None)?;
                     }
                     self.core.bus.emit_json(json!({"type":"core-agent.updated"}));
                     self.look_at_alerts();

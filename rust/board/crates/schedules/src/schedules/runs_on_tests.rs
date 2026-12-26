@@ -140,7 +140,7 @@ async fn a_teammate_schedule_runs_as_the_teammate_and_stops_when_it_is_gone() {
     let (_, t) = fire(&b, &sid).await;
     let t = t.unwrap();
     assert_eq!((t.s("teammate"), t.s("teammatePrompt"), t.s("provider"), t.s("effort")), (Some("designer"), Some("You design screens."), Some("codex"), Some("high")));
-    assert!(crate::runloop::prompt::teammate_instructions(&t, "designer").unwrap().contains("Your instructions as @designer:\n\nYou design screens."));
+    assert!(crate::runloop::prompt::teammate_instructions(&t, "designer", "").unwrap().contains("Your instructions as @designer:\n\nYou design screens."));
     let row = b.s.list_schedule_rows("b").into_iter().next().unwrap();
     assert_eq!(row["teammateAi"]["provider"], "codex");
     assert!(row.get("teammateGone").is_none());

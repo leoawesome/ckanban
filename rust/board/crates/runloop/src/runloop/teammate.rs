@@ -43,6 +43,12 @@ fn told_handle(team: Option<&Who>, key: &str, there: bool) -> String {
     if there { super::seat::display_handle(team, key) } else { String::new() }
 }
 
+/// What the teammate's row says it does. "" for none, and for the line every AI's own teammate starts with: it says
+/// nothing the run doesn't know.
+fn job_line(row: Option<&Map<String, Value>>) -> &str {
+    row.and_then(|r| r.get("does")).and_then(Value::as_str).map(str::trim).filter(|d| *d != crate::team::ai_rows::AI_DOES).unwrap_or("")
+}
+
 pub type WorkKey = (Option<std::time::Instant>, u64, Option<std::time::SystemTime>);
 
 fn work_now(ais: &[AiInfo]) -> WorkNow {
@@ -90,7 +96,7 @@ impl RunLoop {
         runs_on(row, &self.ai_infos())
     }
 
-    /// The run instructions of the teammate at `t`'s desk: who it is, then the prompt saved on the ticket, else its row's
+    /// The run instructions of the teammate at `t`'s desk: who it is and its one-line job, then the prompt saved on the ticket, else its row's
     /// while it has its own (an AI's own teammate has none until the user writes some).
     pub(super) fn desk_instructions(&self, slug: &str, t: &Tk) -> Option<String> {
         let who = self.who(slug);
@@ -99,13 +105,15 @@ impl RunLoop {
             // Without a list of teammates (`who` None) nothing says the named one is gone.
             let (key, there) = seat.as_ref().map_or((key, true), |s| (s.name.as_str(), s.row.is_some()));
             let handle = told_handle(who.as_deref(), key, there);
-            return super::prompt::teammate_instructions(t, &handle).or_else(|| Some(super::prompt::desk_words(&handle)));
+            let job = job_line(seat.as_ref().and_then(|s| s.row.as_ref()));
+            return super::prompt::teammate_instructions(t, &handle, job).or_else(|| Some(super::prompt::desk_words(&handle, job)));
         }
         let seat = seat?;
         let handle = told_handle(who.as_deref(), &seat.name, seat.row.is_some());
+        let job = job_line(seat.row.as_ref());
         Some(match seat.row.as_ref().and_then(own_prompt) {
-            Some(p) => super::prompt::teammate_words(&handle, p),
-            None => super::prompt::desk_words(&handle),
+            Some(p) => super::prompt::teammate_words(&handle, job, p),
+            None => super::prompt::desk_words(&handle, job),
         })
     }
 
@@ -173,8 +181,8 @@ mod tests {
         let first = |w: &Who, key: &str, prompt: Option<&str>| {
             let handle = told_handle(Some(w), key, w.get(key).is_some());
             let s = match prompt {
-                Some(p) => crate::runloop::prompt::teammate_words(&handle, p),
-                None => crate::runloop::prompt::desk_words(&handle),
+                Some(p) => crate::runloop::prompt::teammate_words(&handle, "", p),
+                None => crate::runloop::prompt::desk_words(&handle, ""),
             };
             assert!(!s.contains(&id) && !s.contains(&bare) && !s.contains("@,") && !s.contains("@)"), "{s}");
             s
