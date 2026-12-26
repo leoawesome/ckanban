@@ -41,6 +41,7 @@ mod home;
 pub mod page;
 mod routines;
 pub(crate) mod side;
+pub mod wake;
 
 const DRAFT_THROTTLE_MS: u64 = 120;
 const ACTIVITY_THROTTLE_MS: f64 = 1000.0;
@@ -124,6 +125,10 @@ struct RunState {
     draft_gen: u64,
     draft_timer: bool,
     last_activity: f64,
+    /// A wake (`wake.rs`) was cut off by something that isn't its end: its news may wake again.
+    wake_again: bool,
+    /// A wake got to its end.
+    wake_done: bool,
 }
 
 struct ActiveChat {
@@ -135,6 +140,8 @@ struct ActiveChat {
     /// The message this run started with, until Claude has it (a restart before then sends it again).
     prompt: String,
     writer: Writer,
+    /// The board started this reply by itself on the Chat page.
+    wake: Option<wake::Wake>,
     state: Mutex<RunState>,
     done: watch::Sender<bool>,
 }
@@ -598,7 +605,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -743,6 +750,10 @@ impl QuickChats {
     }
 
     fn emit_draft(&self, run: &ActiveChat, text: &str, finished: Option<&str>) {
+        // Most wakes end without a word for the user: theirs shows when it is written.
+        if run.wake.is_some() {
+            return;
+        }
         let mut e = json!({ "type": "chat.draft", "profile": run.slug, "id": run.id, "text": text });
         if let Some((face, _)) = &run.recipient {
             e["chatFace"] = json!(face);
@@ -867,11 +878,23 @@ impl QuickChats {
             if retry.is_none() && !next_run && !command && self.on_page(slug)
                 && let Some(saved) = self.line_up(slug, &cid, text_in, &writer, busy)?
             {
+                if let Some(run) = &run {
+                    self.yield_wake(run);
+                }
                 drop(_w);
                 if !busy {
                     self.page_next(slug, &cid, true);
                 }
                 let saved = self.get(slug, &cid).unwrap_or(saved);
+                self.emit(slug, &saved);
+                return Ok(self.view(slug, &saved));
+            }
+            if let (Some(token), Some(run)) = (&retry, &run)
+                && self.on_page(slug)
+                && self.retry_after_wake(slug, &cid, run, token)?
+            {
+                drop(_w);
+                let saved = self.get_or_404(slug, &cid)?;
                 self.emit(slug, &saved);
                 return Ok(self.view(slug, &saved));
             }
@@ -962,6 +985,11 @@ impl QuickChats {
     }
 
     fn start(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>, writer: Writer) {
+        self.start_run(slug, profile, c, prompt, recipient, writer, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_run(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>, writer: Writer, wake: Option<wake::Wake>) {
         let id = s(&c, "id").unwrap_or("").to_string();
         let prompt = match crate::runloop::restart_asked::told(&self.dir.root, &format!("{slug}/{id}"), "quick") {
             Some(note) => format!("{prompt}\n\n{}", crate::prompts::chat::restart_done_note(&note)),
@@ -975,6 +1003,7 @@ impl QuickChats {
             id: id.clone(),
             prompt,
             writer,
+            wake,
             state: Mutex::new(RunState {
                 sent: Sent::default(),
                 handle: None,
@@ -987,6 +1016,8 @@ impl QuickChats {
                 draft_gen: 0,
                 draft_timer: false,
                 last_activity: 0.0,
+                wake_again: false,
+                wake_done: false,
             }),
             done,
         });
@@ -995,8 +1026,11 @@ impl QuickChats {
         self.rt.spawn(async move {
             if let Err(e) = me.clone().execute(run.clone(), profile, c, Again::default()).await {
                 eprintln!("[board] quick chat {}/{}: {e}", run.slug, run.id);
-                let (m, r) = (me.clone(), run.clone());
-                let _ = tokio::task::spawn_blocking(move || m.patch(&r.slug, &r.id, obj(json!({ "error": e })))).await;
+                // The user asked nothing of a wake: the board's line about the ticket stands there already.
+                if run.wake.is_none() {
+                    let (m, r) = (me.clone(), run.clone());
+                    let _ = tokio::task::spawn_blocking(move || m.patch(&r.slug, &r.id, obj(json!({ "error": e })))).await;
+                }
             }
             let (m, r) = (me.clone(), run.clone());
             let _ = tokio::task::spawn_blocking(move || m.finished(&r)).await;
@@ -1042,11 +1076,18 @@ impl QuickChats {
                 let run = run3;
                 let talk = me.talk(&sl, &c0);
                 if recipient.is_some_and(|(face, _)| face != talk.face) {
-                    me.hold(&sl, &cid, ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent, &run.writer);
+                    if run.wake.is_none() {
+                        me.hold(&sl, &cid, ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent, &run.writer);
+                    }
                     return None;
                 }
                 match me.ready(&talk) {
                     Ok(()) => Some(talk),
+                    // Nothing of the user's waits here: it is tried again once the AI can work.
+                    Err(_) if run.wake.is_some() => {
+                        run.state.lock().wake_again = true;
+                        None
+                    }
                     Err(block) => {
                         me.hold(&sl, &cid, block, &unsent, &run.writer);
                         None
@@ -1315,6 +1356,12 @@ impl QuickChats {
                 let limit = if out2.code != 0 && !handle2.stopped() { pv.limit(&out2.events, &out2.stderr) } else { None };
                 if let Some(hit) = limit {
                     let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
+                    if run2.wake.is_some() {
+                        run2.state.lock().wake_again = true;
+                        patch.insert("homeWakeAfter".into(), json!(reset.max(now_ms() + 60_000.0)));
+                        me.patch(&run2.slug, &run2.id, patch)?;
+                        return None;
+                    }
                     // Known to be full before it started: Claude never got the message, so it waits whole.
                     let unread = crate::provider::claude::accounts::never_started(&out2.events);
                     let (text, writer) = if started && !unread { (limit_resume(), By::Board.into()) } else { (prompt_in.clone(), run2.writer.clone()) };
@@ -1344,7 +1391,11 @@ impl QuickChats {
                             return Some((f, Again { healed: true,  }));
                         }
                     }
-                    patch.insert("error".into(), Value::String(text::error_line(&error)));
+                    if run2.wake.is_some() {
+                        eprintln!("[board] waking {}/{}: {}", run2.slug, run2.id, text::error_line(&error));
+                    } else {
+                        patch.insert("error".into(), Value::String(text::error_line(&error)));
+                    }
                 }
                 if c2.contains_key("botId") {
                     let result = out2.events.iter().rev().find(|e| e["type"]=="result");
@@ -1353,7 +1404,15 @@ impl QuickChats {
                         && result.is_some_and(|e| !js::truthy(e.get("is_error")) && e["subtype"]=="success")
                         && !reply.trim().is_empty()
                     {
-                        if let Err(e) = me.record_turn(&run2.slug, &run2.id, &c2, reply, &mut patch) {
+                        if let Some(w) = run2.wake {
+                            run2.state.lock().wake_done = true;
+                            if wake::to_say(reply) {
+                                match me.record_wake(&run2.slug, &run2.id, w, reply) {
+                                    Ok(p) => patch.extend(p),
+                                    Err(e) => eprintln!("[board] waking {}/{}: {e}", run2.slug, run2.id),
+                                }
+                            }
+                        } else if let Err(e) = me.record_turn(&run2.slug, &run2.id, &c2, reply, &mut patch) {
                             patch.insert("error".into(),json!(e.to_string()));
                         } else if on_page {
                             patch.insert("homePageTurns".into(), json!(home::page_turns(&c2) + 1));
@@ -1575,6 +1634,7 @@ impl QuickChats {
             if !runs.get(&k).is_some_and(|r| Arc::ptr_eq(r, run)) { return; }
             runs.remove(&k);
             drop(runs);
+            self.wake_back(run);
             if !self.shutting_down.load(Ordering::SeqCst) {
                 let later = std::mem::take(&mut run.state.lock().later);
                 if !later.is_empty() && let Some(c) = self.get(&run.slug, &run.id) {
@@ -1698,7 +1758,13 @@ impl QuickChats {
             if st.stop_requested {
                 continue;
             }
-            {
+            if run.wake.is_some() {
+                // Not carried on: after the start its news are looked at afresh.
+                st.wake_again = !st.wake_done;
+                drop(st);
+                self.wake_back(&run);
+                st = run.state.lock();
+            } else {
                 if let Some(c) = self.get(&run.slug, &run.id) {
                     if let Some(cursor) = run.home_cursor
                         && (home::count(&c) != cursor || js::truthy(c.get("error")))

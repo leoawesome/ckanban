@@ -10,6 +10,8 @@ pub trait ChatPageHook: Send + Sync {
     fn handed_out(&self, live: &Live, slug: &str, id: &str);
     /// The user changed the ticket's state with their own hands on the board (moved it, skipped its question).
     fn user_changed(&self, slug: &str, id: &str);
+    /// `live` moved the ticket to Done.
+    fn closed(&self, live: &Live, slug: &str, id: &str);
     /// The user, or a chat for them (`by`), stops the ticket's run.
     fn stopped_by(&self, by: Option<&Live>, slug: &str, id: &str);
     /// The ticket's run only answered a message: the card goes back to where it was.
@@ -27,6 +29,11 @@ impl Tickets {
     pub fn user_changed(&self, slug: &str, id: &str) {
         if let Some(h) = self.chat_page.get() {
             h.user_changed(slug, id);
+        }
+    }
+    pub fn closed(&self, live: Option<&Live>, slug: &str, id: &str) {
+        if let (Some(h), Some(l)) = (self.chat_page.get(), live) {
+            h.closed(l, slug, id);
         }
     }
     pub fn stopped_by(&self, by: Option<&Live>, slug: &str, id: &str) {

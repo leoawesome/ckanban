@@ -49,18 +49,20 @@ struct Marks {
 }
 
 pub struct Watch {
-    on: AtomicBool,
+    pub(super) on: AtomicBool,
     marks: Mutex<Marks>,
     tracker: Mutex<Tracker>,
     /// One look at a time.
     turn: Mutex<()>,
+    /// When to look whether a teammate is to be woken (`wake.rs`); None: nothing to wake for.
+    pub(super) wake_at: Mutex<Option<f64>>,
     /// `handed.json` as last read.
     pub(super) record: Mutex<Option<(Stamp, Arc<Record>)>>,
 }
 
 impl Default for Watch {
     fn default() -> Self {
-        Watch { on: AtomicBool::new(false), marks: Default::default(), tracker: Mutex::new(Tracker::new(DEBOUNCE_MS)), turn: Default::default(), record: Default::default() }
+        Watch { on: AtomicBool::new(false), marks: Default::default(), tracker: Mutex::new(Tracker::new(DEBOUNCE_MS)), turn: Default::default(), wake_at: Mutex::new(Some(0.0)), record: Default::default() }
     }
 }
 
@@ -203,7 +205,7 @@ fn what_of(a: &Attention) -> Option<&'static str> {
     })
 }
 
-fn now_from(x: &Seen) -> Now {
+pub(super) fn now_from(x: &Seen) -> Now {
     let (t, s) = (&*x.t, x.session.as_ref());
     if x.snoozed {
         return Now::Keep;
@@ -251,10 +253,17 @@ impl ChatPage {
             loop {
                 tick.tick().await;
                 let Some(p) = me.upgrade() else { return };
-                if p.nothing_to_do() {
+                let quiet = p.nothing_to_do();
+                if quiet && !p.wake_waits() {
                     continue;
                 }
-                let _ = tokio::task::spawn_blocking(move || p.look(time::now_ms())).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    if !quiet {
+                        p.look(time::now_ms());
+                    }
+                    p.wake_tick(time::now_ms());
+                })
+                .await;
             }
         });
         let bus = self.d.core.bus.clone();
@@ -294,12 +303,13 @@ impl ChatPage {
             Ok(r) => r.keys().map(|k| (name(k), self.now_of(&k.0, &k.1).state())).collect(),
             Err(e) => return eprintln!("[board] chat page: {e}"),
         };
-        if let Err(e) = self.save_told(&states) {
+        if let Err(e) = self.save_told(&states, None) {
             eprintln!("[board] chat page: {e}");
         }
     }
 
-    fn save_told(&self, states: &[(String, String)]) -> Result<(), String> {
+    /// `wake`: the teammate is to deal with it; how many times in a row that is.
+    fn save_told(&self, states: &[(String, String)], wake: Option<u64>) -> Result<(), String> {
         let at = time::iso(time::now_ms());
         self.change_handed(|v| {
             let mut any = false;
@@ -307,6 +317,10 @@ impl ChatPage {
                 for (k, state) in states {
                     if let Some(e) = l.get_mut(k).filter(|e| e.is_object()) {
                         e["told"] = json!({ "state": state, "at": at });
+                        if let Some(n) = wake {
+                            e["told"]["wake"] = true.into();
+                            e["wakes"] = n.into();
+                        }
                         any = true;
                     }
                 }
@@ -333,7 +347,7 @@ impl ChatPage {
 
     fn take_as_told(&self, k: &Key, state: String, now: f64) {
         self.watch.tracker.lock().seed(&name(k), Some(state.clone()), now);
-        if let Err(e) = self.save_told(&[(name(k), state)]) {
+        if let Err(e) = self.save_told(&[(name(k), state)], None) {
             eprintln!("[board] chat page: {}: {e}", name(k));
         }
     }
@@ -395,6 +409,10 @@ impl ChatPage {
         let id = name(k);
         let seen = self.seen_now(&k.0, &k.1);
         let is = seen.as_ref().map_or(Now::Gone, now_from);
+        let wake = match (&is, &seen) {
+            (Now::Tell { what, .. }, Some(x)) if super::wake::wakes(x, what) => super::wake::next_in_row(&x.t, e.wakes),
+            _ => None,
+        };
         let told = {
             let mut tr = self.watch.tracker.lock();
             if tr.settled_of(&id).is_none() {
@@ -438,7 +456,10 @@ impl ChatPage {
             }
             _ => Ok(()),
         }
-        .and_then(|()| self.save_told(&[(id.clone(), state)]));
+        .and_then(|()| self.save_told(&[(id.clone(), state)], wake));
+        if saved.is_ok() && wake.is_some() {
+            *self.watch.wake_at.lock() = Some(now);
+        }
         if let Err(err) = saved {
             eprintln!("[board] chat page: {id}: {err}");
             // Not told: it settles and is tried again.

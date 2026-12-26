@@ -20,7 +20,7 @@ async function board(seed?: (home: string) => void, settings: object | null = { 
   const s = new Scripts(scriptDir(root));
   const plan = join(root, "plan.json"), out = join(root, "out.jsonl");
   const d: Daemon = await startRoomDaemon({
-    cmd, env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200", ...env },
+    cmd, env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200", CKANBAN_CHAT_WAKE_MS: "3600000", ...env },
     before({ home, project }) {
       for (const [i, slug] of ["one", "two"].entries()) {
         const path = join(project, slug);

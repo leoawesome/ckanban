@@ -276,7 +276,9 @@ impl QuickChats {
     pub(super) fn page_next_locked(&self, slug: &str, cid: &str, resume: bool) {
         let waits = self.shutting_down.load(Ordering::SeqCst) || self.is_running(slug, cid) || (self.gate.lock().pending)();
         let Some(c) = (!waits).then(|| self.get(slug, cid)).flatten() else { return };
-        if queue(&c).is_empty() || needs_recovery(&c) || js::truthy(c.get("ticketId")) || !self.on_page(slug) {
+        // Retry pressed while a wake worked (`wake.rs`): the question goes first, like one a limit stopped.
+        let again = js::truthy(c.get("homeRetryNext")) && c.get("homePending").is_some_and(Value::is_object);
+        if queue(&c).is_empty() && !again || needs_recovery(&c) || js::truthy(c.get("ticketId")) || !self.on_page(slug) {
             return;
         }
         let Some(bot) = s(&c, "botId") else { return };
@@ -291,7 +293,8 @@ impl QuickChats {
                 return;
             }
         }
-        let started = if held {
+        next.shift_remove("homeRetryNext");
+        let started = if held || again {
             let (msg, token) = (c["homePending"]["user"].as_str().unwrap_or("").to_string(), c["homePending"]["token"].as_str().unwrap_or("").to_string());
             self.begin_question(slug, cid, &mut next, &msg, Some(&token)).map(|()| (msg, asked_by(&c)))
         } else {

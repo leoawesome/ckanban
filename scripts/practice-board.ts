@@ -384,7 +384,8 @@ try {
   starting = startAgentDaemon({
     cmd: command(server),
     // The stand-in saves its replies, with ids, like the real one: Rewind and Fork need both.
-    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1" },
+    // It would answer a wake of the Chat page with a line that says nothing, so none comes.
+    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1", CKANBAN_CHAT_WAKE_MS: "86400000" },
     before({ home, claudeDir, project }) {
       // Belt and braces: never a real folder.
       for (const p of [home, claudeDir, project]) if (!realpathSync(p).startsWith(`${ROOT}/`)) throw new Error(`refusing to use ${p}`);

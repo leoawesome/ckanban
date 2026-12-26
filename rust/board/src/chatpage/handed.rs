@@ -1,5 +1,5 @@
 //! Which chat handed out which ticket, and what that chat was last told of it:
-//! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at}}}}`.
+//! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at, wake?}, wakes?}}}`.
 //! `at` is when the ticket became this chat's; writing to it again doesn't move it.
 //! A ticket reports to the chat that handed it out last, also long after it was done, so entries stay (one is about 200
 //! bytes: 5,000 tickets are a megabyte, read and written whole; split it by home before it gets there).
@@ -30,6 +30,10 @@ pub struct Entry {
     pub told: Option<String>,
     /// When.
     pub told_at: String,
+    /// It is the teammate's to deal with (`wake.rs`).
+    pub wake: bool,
+    /// How often the ticket woke the chat in a row without the user.
+    pub wakes: u64,
 }
 
 pub type Record = HashMap<Key, Entry>;
@@ -40,7 +44,7 @@ fn read(v: &Value) -> Record {
         for (k, x) in l.as_object().into_iter().flatten() {
             if let (Some((b, id)), Some(bot)) = (k.split_once('/'), x["bot"].as_str()) {
                 let told = &x["told"];
-                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into() };
+                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into(), wake: told["wake"] == true, wakes: x["wakes"].as_u64().unwrap_or(0) };
                 out.insert((b.into(), id.into()), e);
             }
         }
@@ -90,13 +94,17 @@ impl ChatPage {
         // How it is now is no news to a chat that takes it up now.
         let state = self.now_of(board, id).state();
         let mut new = false;
+        // What the user asked for counts anew; what a wake does goes on from it.
+        let wake = self.d.chats.page_waking(&at.home, &at.bot);
+        let depth = wake.map(|w| w.depth);
         self.change_handed(|v| {
             let now = time::iso(time::now_ms());
-            let (mut old, mut since) = (Value::Null, Value::Null);
+            let (mut old, mut since, mut same) = (Value::Null, Value::Null, false);
             for (home, l) in v.as_object_mut().into_iter().flatten().filter_map(|(h, l)| Some((h, l.as_object_mut()?))) {
                 if let Some(e) = l.shift_remove(&name) {
                     if *home == at.home && e["bot"] == at.bot.as_str() {
                         since = e["at"].clone();
+                        same = true;
                     }
                     old = e;
                 }
@@ -105,15 +113,22 @@ impl ChatPage {
                 v[&at.home] = json!({});
             }
             new = !old["told"].is_object();
-            let told = if new { json!({ "state": state, "at": now }) } else { old["told"].clone() };
+            let mut told = if new { json!({ "state": state, "at": now }) } else { old["told"].clone() };
+            // Its old news was another chat's to deal with.
+            if !same && let Some(t) = told.as_object_mut() {
+                t.shift_remove("wake");
+            }
             let since = if since.is_string() { since } else { json!(now) };
             v[&at.home][&name] = json!({ "bot": at.bot, "at": since, "told": told });
+            if let Some(d) = depth {
+                v[&at.home][&name]["wakes"] = json!(d.max(old["wakes"].as_u64().unwrap_or(0)));
+            }
             true
         })?;
         if new {
             self.watch.forget(&key);
         }
-        let turn = self.d.chats.page_turn(&at.home, &at.bot).map(|t| format!("handed:{}:{name}", t.ms));
+        let turn = self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms).or(wake.map(|w| w.ms)).map(|ms| format!("handed:{ms}:{name}"));
         self.write_line(at, Line { what: "handed".into(), ticket: Some(key), title: title.into(), key: turn, ..Line::default() }).map(|_| ())
     }
 
@@ -157,6 +172,13 @@ impl ChatPageHook for Ear {
     fn user_changed(&self, slug: &str, id: &str) {
         if let Some(p) = self.0.upgrade() {
             p.known(slug, id);
+        }
+    }
+
+    fn closed(&self, live: &Live, slug: &str, id: &str) {
+        let Some(p) = self.0.upgrade() else { return };
+        if let Some(at) = p.chat_by(live) {
+            p.closed_in_wake(&at, slug, id);
         }
     }
 

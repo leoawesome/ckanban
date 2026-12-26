@@ -19,6 +19,7 @@ pub mod rules;
 pub mod search;
 pub mod settings;
 pub mod tickets;
+pub mod wake;
 
 use std::sync::Arc;
 

@@ -331,7 +331,7 @@ impl QuickChats {
         let n = count(c) + 1;
         let input = c.get("homePending").filter(|v| v.is_object());
         let user = input.map(|t| &t["user"]);
-        let source = input.and_then(|t| t.get("sourceMs").or_else(|| c.get("homeSourceMs")));
+        let source = input.and_then(|t| t.get("sourceMs")).or_else(|| c.get("homeSourceMs"));
         let t = json!({
             "at":now(), "user":user, "assistant":reply, "provider":c.get("provider"),
             "sourceMs":source.cloned().unwrap_or(json!(0))

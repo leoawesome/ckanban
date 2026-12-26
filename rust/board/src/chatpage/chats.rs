@@ -191,7 +191,8 @@ impl ChatPage {
     /// `GET /api/chat-page/chats/:bot?before=&limit=` (blocking): the newest entries before `before`, oldest first.
     pub fn read(&self, at: &Place, before: Option<&str>, limit: Option<usize>) -> Result<Value, Fail> {
         let chat = self.d.chats.page_view(&at.home, &at.bot);
-        let running = chat.as_ref().is_some_and(|c| c["running"] == true);
+        // A wake answers no question: one that was cut off before it keeps its row and its Retry.
+        let running = chat.as_ref().is_some_and(|c| c["running"] == true) && self.d.chats.page_waking(&at.home, &at.bot).is_none();
         let found = self.back(at, before, limit.unwrap_or(PAGE).clamp(1, PAGE_MAX), running)?;
         let mut entries: Vec<Value> = found.entries.into_iter().rev().map(|f| f.2).collect();
         // What waits its turn comes after everything else, also after a line written since: it is answered last.

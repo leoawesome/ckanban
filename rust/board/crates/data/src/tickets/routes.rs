@@ -1357,6 +1357,8 @@ impl Writes {
                 self.tickets.user_changed(slug, id);
             } else if started_by.is_some() || t.status == "planning" {
                 self.tickets.handed_out(req.live.as_ref(), slug, id);
+            } else if t.status == "done" {
+                self.tickets.closed(req.live.as_ref(), slug, id);
             }
         }
         if changer {

@@ -2357,6 +2357,12 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
   What a reply writes to a ticket (ticket `POST .../chat`) reaches it as `Message from @pip on the Chat page: <text>`, with the history line
   `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. It moves a Backlog ticket to Planning, as the user's own
   does, but not a main ticket whose work had started. Neither moves a task: its feature starts it from Backlog. A floating chat's message is named by its chat and moves nothing.
+- A `ready` or `stuck` line also wakes the teammate once: the board starts a reply by itself, in which it looks at the ticket, moves it to
+  Done, sends it on or tells the user in one line. Tickets that end close together (20 seconds apart, 2 minutes in all) share one wake. No wake for a
+  question, a ticket that is Done or was stopped, or one that goes on by itself (a follow-up, a limit's reset), nor while the page is
+  off. A wake is no message of the user: it is no `user` entry, and `.../answer` is 409 in it. With nothing to tell it leaves no `reply` entry
+  either, and a ticket it moves to Done gets no `done` line. It waits while a reply works or a message waits; a message of the user ends it and is
+  answered first, and what is still open then wakes it again. After 3 wakes in a row for a ticket that only the teammate set going again, only the lines come.
 - `reminder`: `text`; a late one ends with "(was due Tue 20 Oct 17:00)". Set as a one-time job, see "Jobs". When its teammate was hidden
   or deleted since, it stands in the main teammate's chat, and its alert opens that one.
 

@@ -1,6 +1,6 @@
 # chatpage
 
-The Chat page (trial): the user talks to one main teammate for all boards, it hands the work to tickets, and the board writes in the chat when one of them needs the user or is done. API: `contracts/api.md` "Chat page"; files: `contracts/data-files.md` (`chat-page/...`). Off until the user switches it on; then nothing here writes, sends or runs, but for reminders set before (`remind.rs`).
+The Chat page (trial): the user talks to one main teammate for all boards, it hands the work to tickets, and the board writes in the chat when one of them needs the user or is done, and wakes the teammate for the ones that finished or got stuck. API: `contracts/api.md` "Chat page"; files: `contracts/data-files.md` (`chat-page/...`). Off until the user switches it on; then nothing here writes, sends, wakes or runs, but for reminders set before (`remind.rs`).
 
 A chat is the teammate's home chat (`crates/runloop/src/quickchat/service/home.rs`) on one board, the chats' home. This folder adds what is around the messages. `Place` (home board, teammate's id) names a chat everywhere.
 
@@ -11,6 +11,7 @@ A chat is the teammate's home chat (`crates/runloop/src/quickchat/service/home.r
 - `tickets.rs`: a ticket's state in the page's words, and the list of all tickets. Both use the Inbox's own rules from the index in memory. `answer` is the open question with all its choices, so the page can answer it in place (`index/reply_here.rs` in the data crate); the ticket's `POST .../chat` refuses an answer to an older one.
 - `handed.rs`: which chat handed out which ticket, and what the chat was last told of it; the last chat gets its news. `Ear` hears of hand-outs from the ticket writes and the run loop (`tickets/chat_page.rs` in the data crate), by the pass of whoever asked; it also says which teammate writes (`writer`), so a ticket reads `Message from @pip on the Chat page: ...` and leaves Backlog. A new way for an AI to make, start or write to a ticket must call `tickets.handed_out`.
 - `news.rs`: watches those tickets and writes their lines, without an AI; and tells the teammate at the next message what happened meanwhile, with every part of an open question and its choices. Its head says how a line is written exactly once. It also removes a deleted board's chats.
+- `wake.rs`: when a ticket finished or got stuck, wakes its chat's teammate to deal with it: which news wake, how those that come close together share one wake, what the teammate is told, and when a ticket has woken it often enough. The reply itself is `quickchat/service/wake.rs`; it is never the user's turn.
 - `answers.rs`: a ticket's question answered in the chat (`answer_ticket`), with the user's own words copied by the board from the message of this turn (`page_turn` in `quickchat/service/page.rs`), never from the caller; `runloop/chat_answer.rs` puts them in the ticket.
 - `rules.rs`: what the user told a teammate to keep for this page. `search.rs`: older messages. `remind.rs`: a reminder that is due.
 - `routes.rs`: the web API. Who may do what is decided before it, in `answer_chatpage` (`rust/src/board_mode.rs`).
