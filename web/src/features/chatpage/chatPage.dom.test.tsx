@@ -12,6 +12,7 @@ const { createElement, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ChatPage } = await import("./ChatPage");
 const { useChatPage } = await import("./useChatPage");
+const { Toaster } = await import("../../components/toast");
 const { NO_PLACE } = await import("./place");
 const { TicketLinkContext, ticketFinder } = await import("../../lib/ticketLinkContext");
 
@@ -47,7 +48,11 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
-afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch = original; });
+afterEach(() => {
+  // Messages outlive the page: the next test would press an earlier one's Undo.
+  document.querySelectorAll<HTMLElement>(".toast [aria-label=Dismiss]").forEach((b) => b.click());
+  root.unmount(); document.body.innerHTML = ""; globalThis.fetch = original;
+});
 
 /** The app's ticket links, around the page: they open the full ticket. */
 const boardLinks = {
@@ -65,7 +70,7 @@ async function open(o: { phone?: boolean; covered?: boolean } = {}) {
     place = p;
     return createElement(ChatPage, { page, phone: !!o.phone, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string) => opened.push(`${b}/${id}`), onOpenTeammate: (h: string) => opened.push(h) });
   }
-  root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host)));
+  root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host), createElement(Toaster)));
   await until(() => document.querySelector(".chatp textarea"), 5000);
   await settled();
 }
@@ -87,7 +92,7 @@ test("the teammates: who is main, the last line, and what needs the user", async
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
   await until(() => rows()[0]?.textContent!.includes("1 needs you"));
-  expect(rows()[0].textContent).toMatch(/Pip.*your main teammate.*Opus 5.6.*On it\.(?!.*CKANBAN).*1 needs you.*2/);
+  expect(rows()[0].textContent).toMatch(/Pip.*Opus 5.6.*, Main teammate.*, On it\.(?!.*CKANBAN).*1 needs you.*2/);
   expect(rows()[1].textContent).toContain("Ready to check: Rose boxes");
   rows()[1].click();
   await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss");
@@ -121,6 +126,92 @@ test("Make main puts that teammate on top, keeps its chat open, and isn't there 
   expect(sent("/api/chat-page")).toEqual([{ main: MOSS }]);
   expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Moss");
   expect(document.querySelector(".chatp-who small")!.textContent).toContain("your main teammate");
+});
+
+/** A board that takes the change, and how it stands after it. */
+const board = (list: any[]) => Response.json({ on: true, home: "shop", homeName: "", chats: list, fresh: 0 });
+const takesMain = () => { answers["PATCH "] = () => { const { main } = calls.at(-1)!.body; chats = chats.map((c) => ({ ...c, main: c.bot === main })).sort((a, b) => +b.main - +a.main); return board(chats); }; };
+const lead = () => document.querySelector<HTMLElement>(".chatp-lead")!;
+const leads = () => lead().querySelector("b")!.textContent;
+const others = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate:not(.chatp-lead, .chatp-ghost)")];
+const mouse = (type: string, el: EventTarget, x = 0, y = 0) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }));
+/** Picks up Moss's row at 200,300 and moves it by 100,100. The tile stands at 0,0 and is 300 x 100. */
+async function lift() {
+  lead().getBoundingClientRect = () => new DOMRect(0, 0, 300, 100);
+  mouse("mousedown", others()[0].querySelector("b")!, 200, 300);
+  mouse("mousemove", document, 200, 303); await settled();
+  expect(document.querySelector(".chatp-drop")).toBeNull();
+  mouse("mousemove", document, 300, 400); await settled();
+}
+
+test("the main teammate stands in a tile, the others under a heading; alone it has none, and the open chat is marked on either", async () => {
+  await open();
+  expect(leads()).toBe("Pip");
+  expect(document.querySelector(".chatp-others")).toBeNull();
+  expect(lead().querySelector(".chatp-said + .chatp-mate-line")).toBeNull();
+  chats = [...chats, mate(MOSS, "Moss")];
+  await event({ type: "chatpage.updated", bot: null });
+  await until(() => document.querySelector(".chatp-others")?.textContent === "Others");
+  expect(lead().getAttribute("aria-current")).toBe("true");
+  others()[0].click();
+  await until(() => others()[0].getAttribute("aria-current") === "true");
+  expect(lead().getAttribute("aria-current")).toBeNull();
+});
+
+test("a teammate dragged onto the tile is main at once, also under the pointer; the open chat stays, and Undo brings the earlier one back", async () => {
+  chats.push(mate(MOSS, "Moss"), mate("c".repeat(32), "Rosa"));
+  takesMain();
+  await open();
+  document.querySelector(".chatp-mates-list")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body } as any));
+  await lift();
+  expect(document.querySelector(".chatp-drop")!.textContent).toBe("Make Moss main");
+  expect(document.querySelector(".chatp-drop.over")).toBeNull();
+  mouse("mousemove", document, 100, 50); await settled();
+  expect(document.querySelector(".chatp-drop.over")).not.toBeNull();
+  mouse("mouseup", document, 100, 50);
+  await until(() => leads() === "Moss");
+  expect(document.querySelector(".chatp-drop")).toBeNull();
+  // One fading out is an earlier test's.
+  const undo = await until(() => [...document.querySelectorAll<HTMLElement>(".toast:not(.leaving)")].find((t) => t.textContent!.includes("Moss is your main teammate on this page"))?.querySelector<HTMLElement>(".toast-action"));
+  expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Pip");
+  await settled(60); // The drag takes the clicks of its first 50 ms after the drop.
+  undo.click();
+  await until(() => leads() === "Pip" && sent("/api/chat-page").length === 2, 5000);
+  expect(sent("/api/chat-page")).toEqual([{ main: MOSS }, { main: PIP }]);
+});
+
+test("a drop elsewhere, Escape and a click change nothing; a click still opens the chat", async () => {
+  chats.push(mate(MOSS, "Moss"));
+  takesMain();
+  await open();
+  await lift();
+  mouse("mouseup", document, 300, 400); await settled();
+  expect(document.querySelector(".chatp-drop")).toBeNull();
+  await new Promise((r) => setTimeout(r, 60));
+  await lift();
+  mouse("mousemove", document, 100, 50); await settled();
+  document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })); await settled();
+  expect(document.querySelector(".chatp-drop")).toBeNull();
+  // The button comes up over the same row: no click.
+  mouse("mouseup", others()[0]); others()[0].click(); await settled();
+  expect(leads()).toBe("Pip");
+  expect(place.bot).toBeNull();
+  expect(sent("/api/chat-page")).toEqual([]);
+  await new Promise((r) => setTimeout(r, 60));
+  mouse("mousedown", others()[0]); mouse("mouseup", others()[0]); others()[0].click();
+  await until(() => place.bot === MOSS);
+});
+
+test("a change that can't be saved: the earlier main one stays, with the reason", async () => {
+  chats.push(mate(MOSS, "Moss"));
+  answers["PATCH "] = () => Response.json({ error: "The disk is full" }, { status: 500 });
+  await open();
+  await lift();
+  mouse("mousemove", document, 100, 50); await settled();
+  mouse("mouseup", document, 100, 50);
+  await until(() => page().includes("The disk is full"));
+  await until(() => leads() === "Pip");
+  expect(document.querySelector(".toast:not(.leaving) .toast-action")).toBeNull();
 });
 
 test("another main teammate, picked in another window, doesn't take the open chat away", async () => {
@@ -167,7 +258,8 @@ test("on a phone the button names who is open and counts the others' news; the s
   chats = [mate(PIP, "Pip", { fresh: 5 }), mate(MOSS, "Moss", { fresh: 2 })];
   await open({ phone: true });
   const top = document.querySelector<HTMLElement>(".chatp-open")!;
-  expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, Opus 5.6. 2 new from others");
+  expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, main teammate, Opus 5.6. 2 new from others");
+  expect(top.querySelector("small")!.textContent).toBe("Main · Opus 5.6");
   expect(document.querySelector(".chatp-mate")).toBeNull();
   top.click();
   (await until(() => document.querySelectorAll<HTMLElement>(".modal .chatp-mate")[1])).click();

@@ -3,13 +3,13 @@ import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
 import { MemoryIcon, MoreIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
-import { toast } from "../../components/toast";
-import { api, type ChatSearchHit, type PageChat, type PageTicket } from "../../lib/api";
+import type { ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
 import { ChatTeammate } from "../chat/ConvTurn";
 import { ChatRulesDialog } from "./ChatRulesDialog";
 import { ChatSearch } from "./ChatSearch";
 import { LiveChat } from "./LiveChat";
+import { makeMain } from "./makeMain";
 import { PastChat } from "./PastChat";
 import type { ChatPlace } from "./place";
 import { modelWords } from "./modelWords";
@@ -63,16 +63,11 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const links = useMemo<TicketLinks | null>(() => all && { ...all, open: (id, board) => openTicket.current({ board, id }), names: true }, [all]);
   const change = () => setDialog("rules");
   const model = modelWords(chat.runsOn);
-  /** For this page only: the default teammate, who gets new tickets, stays. */
-  const makeMain = () => api.setChatPage({ main: chat.bot }).then((s) => {
-    page.put(s);
-    toast(`${chat.label} is your main teammate on this page`);
-  }, (e) => toast((e as Error).message, { tone: "error" }));
   const items: MenuItem[] = [
     ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
     { label: `What ${chat.label} keeps in mind`, icon: <MemoryIcon size={16} />, onSelect: change },
     { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.bot) },
-    ...(chat.main ? [] : [{ label: "Make main", icon: <StarIcon size={16} />, onSelect: () => void makeMain() }]),
+    ...(chat.main ? [] : [{ label: "Make main", icon: <StarIcon size={16} />, onSelect: () => void makeMain(page, chat) }]),
   ];
   return (
     <section className="chatp-chat" aria-label={`Chat with ${chat.label}`}>

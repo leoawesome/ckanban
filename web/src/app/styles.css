@@ -10291,10 +10291,11 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 @media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot .more-btn { width: var(--tap); height: var(--tap); } }
 /* The dock makes room for the corner where both don't fit with it in the middle. */
 @media (720px < width < 800px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
-/* Twelve of them fit under each other in a window of 1280 x 800. Who hasn't been talked to yet is a little smaller. */
+/* The teammates: the main one in a tile, the others as rows; who hasn't been talked to yet is a little smaller. The open
+   one, tile or row, has the strong line. */
 .chatp-mate { flex: none; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; padding: var(--sp-2) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .chatp-mate.quiet { min-height: 52px; }
-.chatp-mate[aria-current] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.chatp-mate[aria-current] { background: var(--surface); box-shadow: inset 0 0 0 2px var(--border-strong); }
 .chatp-mate:active, .chatp-open:active { opacity: 0.75; }
 .chatp-mate-face { flex: none; display: grid; place-items: center; width: 40px; }
 .chatp-mate-text { flex: 1; min-width: 0; }
@@ -10306,12 +10307,28 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-model { flex: 0 0 auto; max-width: 60%; }
 .chatp-mate-line > time { flex: none; margin-left: auto; }
 .chatp-mate-line > small { flex: 1; font-size: var(--fs-sm); }
-.chatp-main { flex: none; display: inline-flex; }
+.chatp-main { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.chatp-open small > .chatp-main { vertical-align: -2px; }
+.chatp-mate.chatp-lead { position: relative; align-items: flex-start; margin-bottom: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); box-shadow: var(--shadow-sm); }
+.chatp-lead[aria-current] { border-color: var(--border-strong); box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-sm); }
+.chatp-lead > .av { flex: none; }
+.chatp-lead .chatp-mate-line > b { font-size: var(--fs-lg); }
+.chatp-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: var(--sp-2); overflow: hidden; overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
+.chatp-said + .chatp-mate-line { margin-top: var(--sp-2h); }
+.chatp-others { flex: none; margin: 0; padding: var(--sp-3) var(--sp-4) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+/* A teammate dragged onto the tile becomes the main one. The tile stays in view while the list scrolls. */
+.chatp-mates-list.dragging > .chatp-lead { position: sticky; top: 0; z-index: var(--z-raised); }
+.chatp-drop { position: absolute; inset: -1px; display: flex; align-items: center; justify-content: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 2px dashed var(--border-strong); border-radius: inherit; background: var(--surface); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.chatp-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.chatp-drop > .icon { flex: none; }
+.chatp-drop > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chatp-mate.lifted { opacity: 0.35; }
+.chatp-mate.chatp-ghost { background: var(--surface); box-shadow: var(--shadow-pop); cursor: grabbing; }
 .chatp-mate i { flex: none; font-weight: 600; }
 .chatp-mate i.needs { color: var(--warn); }
 .chatp-mate i.working { color: var(--info); }
 .chatp-fresh { flex: none; min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center; }
-@media (hover: hover) { .chatp-mate:not([aria-current]):hover { background: var(--surface-2); } }
+@media (hover: hover) { .chatp-mate:not([aria-current], .chatp-lead):hover { background: var(--surface-2); } }
 .chatp-mate:focus-visible, .chatp-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Phones: who is open, in the row on top. */
 .chatp-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3h); height: 60px; padding: 0 0 0 var(--sp-4); border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -10522,7 +10539,6 @@ button.tk-go:active { opacity: 0.75; }
 @media (max-width: 720px) {
   .chatp-sheet .chatp-list { padding-top: 0; }
   .chatp-sheet .chatp-mate { min-height: 56px; }
-  .chatp-sheet .chatp-mate[aria-current] { background: var(--surface-2); }
   .chatp-row-in:has(.chatp-act) { flex-wrap: wrap; padding-bottom: var(--sp-3); }
   .chatp-row-in > .chatp-go { flex: 1 0 100%; }
   .chatp-act { flex: 1; min-height: var(--tap); margin: 0 var(--sp-3); }

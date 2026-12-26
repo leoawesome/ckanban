@@ -1,12 +1,15 @@
+import { DndContext, DragOverlay, MouseSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import { useState, type ReactNode } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { ChevronDownIcon, PlusIcon, StarIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
 import { api, type PageChat, type PageTicket } from "../../lib/api";
+import { reducedMotion } from "../../lib/motion";
 import { fullTime, plainPreview, sentTime } from "../../lib/time";
 import { BotEditor } from "../team/BotProfile";
 import { oneLine } from "./chatRows";
+import { makeMain } from "./makeMain";
 import { modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import { countGroups, needsText } from "./ticketWords";
@@ -43,36 +46,111 @@ interface Mates {
 
 const count = (n: number) => n > 99 ? "99+" : n;
 
-/** Every teammate: name and model, then what was said last. `still`: the order stays as long as the list shows. */
-function MateRows({ page, chat, tickets, onPick, still }: Mates & { still?: boolean }) {
-  const { list, hold } = useSteady(page.state?.chats ?? [], still);
+/** What a teammate's row and the main one's tile both say. */
+function mateWords(c: PageChat, tickets: PageTicket[] | null) {
+  const n = tickets ? countGroups(tickets, c.bot) : null;
+  const model = modelWords(c.runsOn);
+  return {
+    said: c.running ? "Writing…" : lastText(c),
+    model: model && <span className="chatp-model"><span className="sr-only">, on </span>{model}</span>,
+    time: c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{when(c.last.at)}</time>,
+    state: n?.needs ? <i className="needs">{needsText(n.needs)}</i> : n?.working ? <i className="working">{n.working} working</i> : null,
+    fresh: c.fresh > 0 && <><span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span><span className="sr-only">, {c.fresh} new</span></>,
+  };
+}
+
+interface MateProps { c: PageChat; tickets: PageTicket[] | null }
+
+function RowInside({ c, tickets }: MateProps) {
+  const { said, model, time, state, fresh } = mateWords(c, tickets);
+  return <>
+    <span className="chatp-mate-face"><MateFace who={c.bot} size={32} /></span>
+    <span className="chatp-mate-text">
+      <span className="chatp-mate-line"><b>{c.label}</b>{model}{time}</span>
+      <span className="chatp-mate-line"><small>{said}</small>{state}{fresh}</span>
+    </span>
+  </>;
+}
+
+const rowClass = (c: PageChat) => `chatp-mate${!c.last && !c.running ? " quiet" : ""}`;
+
+/** One of the others. In the computer's column it can be dragged onto the main one's tile. */
+function MateRow({ c, tickets, open, onPick }: MateProps & { open: boolean; onPick: (bot: string) => void }) {
+  // Without its attributes: for the keyboard and for touch there is "Make main" in the chat's menu.
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: c.bot });
   return (
-    <div className="chatp-mates-list" {...hold}>
-      {list.map((c) => {
-        const n = tickets ? countGroups(tickets, c.bot) : null;
-        const state = n?.needs ? { cls: "needs", text: needsText(n.needs) } : n?.working ? { cls: "working", text: `${n.working} working` } : null;
-        const quiet = !c.last && !c.running;
-        const model = modelWords(c.runsOn);
-        return (
-          <button key={c.bot} type="button" className={`chatp-mate${quiet ? " quiet" : ""}`} aria-current={c.bot === chat?.bot ? "true" : undefined} onClick={() => onPick(c.bot)}>
-            <span className="chatp-mate-face"><MateFace who={c.bot} size={quiet ? 32 : 40} /></span>
-            <span className="chatp-mate-text">
-              <span className="chatp-mate-line">
-                <b>{c.label}</b>
-                {c.main && <span className="chatp-main" title="Your main teammate"><StarIcon size={12} aria-hidden /><span className="sr-only">, your main teammate</span></span>}
-                {model && <span className="chatp-model"><span className="sr-only">, on </span>{model}</span>}
-                {c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{when(c.last.at)}</time>}
-              </span>
-              <span className="chatp-mate-line">
-                <small>{c.running ? "Writing…" : lastText(c)}</small>
-                {state && <i className={state.cls}>{state.text}</i>}
-                {c.fresh > 0 && <><span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span><span className="sr-only">, {c.fresh} new</span></>}
-              </span>
-            </span>
-          </button>
-        );
-      })}
+    <button ref={setNodeRef} type="button" className={`${rowClass(c)}${isDragging ? " lifted" : ""}`} aria-current={open ? "true" : undefined} onClick={() => onPick(c.bot)} {...listeners}>
+      <RowInside c={c} tickets={tickets} />
+    </button>
+  );
+}
+
+/** The main teammate: a tile of its own above the others. `dragged`: who a drop here would make main. */
+function MainTile({ c, tickets, open, onPick, dragged }: MateProps & { open: boolean; onPick: (bot: string) => void; dragged: PageChat | null }) {
+  const { setNodeRef, isOver } = useDroppable({ id: "main" });
+  const { said, model, time, state, fresh } = mateWords(c, tickets);
+  return (
+    <button ref={setNodeRef} type="button" className="chatp-mate chatp-lead" aria-current={open ? "true" : undefined} onClick={() => onPick(c.bot)}>
+      <MateFace who={c.bot} size={56} />
+      <span className="chatp-mate-text">
+        <span className="chatp-mate-line"><b>{c.label}</b>{model}{time}</span>
+        <span className="chatp-main"><StarIcon size={12} aria-hidden /><span className="sr-only">, </span>Main teammate</span>
+        <span className="chatp-said"><span className="sr-only">, </span>{said}</span>
+        {(state || fresh) && <span className="chatp-mate-line">{state}{fresh}</span>}
+      </span>
+      {dragged && <span className={`chatp-drop${isOver ? " over" : ""}`} aria-hidden><StarIcon size={16} /><span>Make {dragged.label} main</span></span>}
+    </button>
+  );
+}
+
+/** The tile where it stands now: it stays in view while the list scrolls under a drag. */
+const underPointer: CollisionDetection = ({ droppableContainers, pointerCoordinates: p }) => droppableContainers.filter(({ node }) => {
+  const r = node.current?.getBoundingClientRect();
+  return p && r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+}).map(({ id }) => ({ id }));
+
+const ON_MOVE = { activationConstraint: { distance: 6 } };
+// The message after a change is what a screen reader hears; the drag itself is for the mouse.
+const nothing = () => undefined;
+const SILENT = { screenReaderInstructions: { draggable: "" }, announcements: { onDragStart: nothing, onDragOver: nothing, onDragEnd: nothing, onDragCancel: nothing } };
+
+/** After Escape the button is still down: letting go over the same row is no click. */
+function skipClick() {
+  const stop = (e: Event) => e.stopPropagation();
+  const off = () => window.removeEventListener("click", stop, true);
+  window.addEventListener("click", stop, true);
+  window.addEventListener("mouseup", () => setTimeout(off), { once: true, capture: true });
+  window.addEventListener("mousedown", off, { once: true, capture: true });
+}
+
+/** The main teammate's tile, then the others. `sheet`: the phone's, where the order stays as long as it shows and nothing
+ *  is dragged. */
+function MateRows({ page, chat, tickets, onPick, sheet }: Mates & { sheet?: boolean }) {
+  const [drag, setDrag] = useState<string | null>(null);
+  const { list, hold } = useSteady(page.state?.chats ?? [], sheet || drag !== null);
+  const sensors = useSensors(useSensor(MouseSensor, ON_MOVE));
+  // Who is main shows at once, also while the order holds still.
+  const main = list.find((c) => c.main);
+  const others = list.filter((c) => c !== main);
+  const dragged = others.find((c) => c.bot === drag) ?? null;
+  const rows = (
+    <div className={`chatp-mates-list${dragged ? " dragging" : ""}`} {...hold}>
+      {main && <MainTile c={main} tickets={tickets} open={main.bot === chat?.bot} onPick={onPick} dragged={dragged} />}
+      {main && others.length > 0 && <h3 className="chatp-others">Others</h3>}
+      {others.map((c) => <MateRow key={c.bot} c={c} tickets={tickets} open={c.bot === chat?.bot} onPick={onPick} />)}
     </div>
+  );
+  if (sheet) return rows;
+  return (
+    <DndContext accessibility={SILENT} sensors={sensors} collisionDetection={underPointer} autoScroll={false}
+      onDragStart={(e) => setDrag(String(e.active.id))}
+      onDragCancel={() => { setDrag(null); skipClick(); }}
+      onDragEnd={(e) => { setDrag(null); if (e.over && dragged) void makeMain(page, dragged); }}>
+      {rows}
+      <DragOverlay dropAnimation={reducedMotion() ? null : undefined}>
+        {dragged && <div className={`${rowClass(dragged)} chatp-ghost`} aria-hidden><RowInside c={dragged} tickets={tickets} /></div>}
+      </DragOverlay>
+    </DndContext>
   );
 }
 
@@ -108,7 +186,7 @@ export function TeammateList({ foot, ...mates }: Mates & { /** What stands under
   );
 }
 
-/** Phones: who is open, with its model and how much news the others have. A tap opens all teammates as a sheet. */
+/** Phones: who is open, whether it is the main one, its model and how much news the others have. A tap opens all teammates as a sheet. */
 export function TeammateButton(mates: Mates) {
   const [shown, setShown] = useState<"list" | "new" | null>(null);
   const { page, chat } = mates;
@@ -119,17 +197,17 @@ export function TeammateButton(mates: Mates) {
   return (
     <>
       <button type="button" className="chatp-open" aria-haspopup="dialog" onClick={() => setShown("list")}
-        aria-label={`Teammates. Open: ${[chat.label, model].filter(Boolean).join(", ")}${news ? `. ${news} new from others` : ""}`}>
+        aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model].filter(Boolean).join(", ")}${news ? `. ${news} new from others` : ""}`}>
         <MateFace who={chat.bot} size={40} />
         <span className="chatp-open-text">
           <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{news > 0 && <span className="chatp-fresh">{count(news)}</span>}</span>
-          {model && <small>{model}</small>}
+          {(chat.main || model) && <small>{chat.main && <span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>}{chat.main && model && " · "}{model}</small>}
         </span>
       </button>
       {shown === "list" && (
         <Modal title="Teammates" onClose={close} focusDialog className="chatp-sheet"
           beforeClose={<button type="button" className="btn ghost chatp-new" aria-label="New teammate" onClick={() => setShown("new")}><PlusIcon size={16} aria-hidden /> New</button>}>
-          <MateRows {...mates} still onPick={(bot) => { close(); afterBackSteps(() => mates.onPick(bot)); }} />
+          <MateRows {...mates} sheet onPick={(bot) => { close(); afterBackSteps(() => mates.onPick(bot)); }} />
         </Modal>
       )}
       {shown === "new" && <NewTeammate page={page} onMade={mates.onPick} onClose={close} />}
