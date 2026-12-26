@@ -1274,7 +1274,9 @@ come from the kept provider probe and Claude Code's normal sign-in check.
 `FloatingAi`: `{id, kind, teammate, name, does, installed, signedIn, canWork, restsTill, why, floating}`.
 - `id` is `teammate:<permanent ID>`. `teammate` is the ID, `name` the display name and `does` the description.
 - `kind` is the current agent. `installed`, `signedIn` (nullable), `canWork`, `restsTill` and `why` describe its availability.
-- `floating` defaults to true for each teammate absent from saved `order`. Listed teammates float only when in `on`.
+- Teammates in the saved `order` float only when in `on`. For one absent from it, `floating` is false when the
+  registry marks it `startsOff` (every teammate made after the first one), so it stays off until the user turns it on.
+  The first teammate and those from before that mark float until a choice is saved.
   A proven upgrade link carries forward an old agent's saved position and off switch until the teammate has its own entry.
 
 PUT accepts current teammate IDs. Send the original GET list as `expected`, one `[id, floating]` pair per row in display order.

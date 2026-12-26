@@ -86,6 +86,10 @@ pub struct Bot {
     // Only the upgrade sets this too: which older teammate of the person's own this was. Left out for everybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<From>,
+    // Set when it is made, but not for the first teammate. Missing: the first one, one the upgrade brought, or one made
+    // before new teammates started off. Those float until the user chooses.
+    #[serde(default, rename = "startsOff", skip_serializing_if = "std::ops::Not::not")]
+    starts_off: bool,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 struct From {
@@ -352,7 +356,8 @@ impl Store {
             {
                 return Err(bad("Invalid or duplicate teammate profile"));
             }
-            if i.bots.is_empty() {
+            let first = i.bots.is_empty();
+            if first {
                 i.routing.core = Some(id_out.clone());
             }
             let existing = i.bots.iter_mut().find(|b| b.id == id_out);
@@ -385,6 +390,7 @@ impl Store {
                     profile: p,
                     origin: None,
                     from: None,
+                    starts_off: !first,
                     generation: revision,
                 });
             }

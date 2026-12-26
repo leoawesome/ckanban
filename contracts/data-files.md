@@ -358,7 +358,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `sent-messages.jsonl` (per line), `always-ok.json` | `sent-message.schema.json`, `always-ok.schema.json` | yes (`send-cards.test.ts`) |
 | `avatars.json`, `snippets.json`, `devices.json` | `avatars.schema.json`, `snippets.schema.json`, `devices.schema.json` | yes |
 | `disk-access.json` | `disk-access.schema.json` | written whole; checked by `disk-access.test.ts` |
-| `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[], on?: string[]}`, the user's choice of floating chats, app wide: each `teammate:<ID>` in `order` floats only when in `on`. Never-listed teammates float by default. Retain older software IDs and `off` choices for upgrade and rollback. Each list holds at most 200 distinct IDs. Damaged files are left untouched. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
+| `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[], on?: string[]}`, the user's choice of floating chats, app wide: each `teammate:<ID>` in `order` floats only when in `on`. A never-listed teammate is off when `bots-v1/active/index.json` marks it `startsOff`, else it floats. Retain older software IDs and `off` choices for upgrade and rollback. Each list holds at most 200 distinct IDs. Damaged files are left untouched. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
 | `notify.json`, `push.json`, `remote.json`, `automation-passes.json`, `helper.json` | `notify`, `push`, `remote`, `automation-passes`, `helper-settings` `.schema.json` | yes |
 | `spend-days.json` | `spend-days.schema.json` | yes (a huddle agent's cost) |
 | `usage-windows.json`, `usage-last.json` | `usage-windows.schema.json`, `usage-last.schema.json` | yes (a local fake of Anthropic) |
@@ -1010,7 +1010,8 @@ These files are local to one OS user. There is no new login, connection or exter
 
 - `bots-v1/active/index.json` holds version 1, revision, enabled, upgraded and the personal bot settings list.
   Each entry has a random 32-character lowercase hex id, optional original aiOf in origin, optional `from`
-  {board, name} (the row the upgrade brought it from; no board means all boards), and profile
+  {board, name} (the row the upgrade brought it from; no board means all boards), optional `startsOff` (true: it was made after the
+  first teammate, so it doesn't float as a chat until the user turns it on; missing on older entries), and profile
   {name, label, does, agent}. Agent uses the existing provider, model and effort fields. Resolve
   availability and connections using the existing catalog at execution. Never replace a missing pin silently.
 - Read `list(None)` to edit shared settings. Only an explicit `put(revision, None, profile, ais)`

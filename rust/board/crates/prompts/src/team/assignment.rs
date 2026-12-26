@@ -30,6 +30,7 @@ impl Store {
         let mut w = Who::new(layers::merge_layers(&[], &g.rows, &b.rows), Some(&g.settings), Some(&b.settings));
         w.personal = true;
         w.origins = i.bots.iter().filter_map(|bot| Some((bot.origin.clone()?, bot.id.clone()))).collect();
+        w.starts_off = i.bots.iter().filter(|bot| bot.starts_off).map(|bot| bot.id.clone()).collect();
         w.brought = i
             .bots
             .iter()

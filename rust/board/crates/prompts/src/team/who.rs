@@ -48,6 +48,8 @@ pub struct Who {
     pub personal: bool,
     /// Immutable upgrade identities, including hidden bots. Never inferred from current settings.
     pub origins: std::collections::BTreeMap<String, String>,
+    /// The permanent IDs that don't float as a chat until the user turns them on.
+    pub starts_off: std::collections::BTreeSet<String>,
     /// The person's own teammates the upgrade brought along: (a board's own?, the name then) -> the permanent ID. Only
     /// this board's and those for all boards, so a name never finds another board's teammate.
     pub(super) brought: std::collections::BTreeMap<(bool, String), String>,

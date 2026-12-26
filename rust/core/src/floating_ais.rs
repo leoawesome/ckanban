@@ -1,6 +1,7 @@
 //! App-wide floating chats. In the permanent-ID registry, order records which
 //! teammates the chooser has seen. Listed IDs float only when in on. A new
-//! teammate floats until the user saves a choice. Keep old agent keys for rollback.
+//! teammate starts off (`startsOff` in the registry); the first one and those from
+//! before that rule float until the user saves a choice. Keep old agent keys for rollback.
 //! A small file (at most `MAX_IDS` ids in each list), read whole.
 
 use std::path::Path;

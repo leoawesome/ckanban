@@ -27,9 +27,13 @@ test("floating choices follow IDs across boards and missing owners cannot send",
     const url = "/api/floating-ais?profile=";
     const list = async (slug: string) => (await d.api("GET", url + slug)).data.ais.map((a: any) => [a.id, a.floating]);
     expect(await list("missing")).toEqual([]);
+    // Nothing saved yet: only the first teammate floats, on every board.
+    for (const b of ["red", "blue"]) expect(Object.fromEntries(await list(b))).toEqual({ [editor]: true, [reviewer]: false });
     expect((await phone(d, "PUT", url + "red", { expected: await list("red"), on: [], order: [reviewer, editor] })).status).toBe(200);
     const grok = await create("grok", "grok");
-    expect(await list("blue")).toEqual([[reviewer, false], [editor, false], [grok, true]]);
+    expect(await list("blue")).toEqual([[reviewer, false], [editor, false], [grok, false]]);
+    expect((await phone(d, "PUT", url + "blue", { expected: await list("blue"), on: [grok] })).status).toBe(200);
+    expect(await list("red")).toEqual([[reviewer, false], [editor, false], [grok, true]]);
     expect((await phone(d, "PUT", url + "blue", { expected: await list("blue"), on: [] })).status).toBe(200);
     expect(await list("red")).toEqual([[reviewer, false], [editor, false], [grok, false]]);
     expect((await phone(d, "PUT", url + "red", { expected: await list("red"), on: ["claude"] })).status).toBe(400);

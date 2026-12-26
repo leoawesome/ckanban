@@ -81,7 +81,8 @@ impl Faces {
         self.who.as_ref()?.named(name, "").and_then(|r| text(r, "name")).filter(|n| *n != name).map(str::to_string)
     }
 
-    /// Project the old defaults once. An explicit position for a saved bot means
+    /// Fill in the teammates without a saved choice. A new one starts off (`Who::starts_off`); the first one and those
+    /// from before that rule float, unless an older software choice says otherwise. An explicit position for a saved bot means
     /// the chooser already saved it, even when the entire on list was cleared.
     pub fn choice(&self, mut choice: Choice) -> Choice {
         let Some(w) = self.who.as_ref().filter(|w| w.personal) else {
@@ -91,10 +92,12 @@ impl Faces {
             if choice.order.contains(face) {
                 continue;
             }
+            let id = ckanban_core::floating_ais::teammate_of(face);
+            let new = id.is_some_and(|id| w.starts_off.contains(id));
             // Only immutable upgrade links can inherit an older software choice.
-            let origin = w.origins.iter().find(|(_, id)| Some(id.as_str()) == ckanban_core::floating_ais::teammate_of(face)).map(|(ai, _)| ai);
+            let origin = w.origins.iter().find(|(_, x)| Some(x.as_str()) == id).map(|(ai, _)| ai);
             let at = origin.and_then(|ai| choice.order.iter().position(|x| x == ai || (ai == CLAUDE && ckanban_core::floating_ais::is_claude(x))));
-            if !choice.off.contains(face) && !origin.is_some_and(|ai| choice.off.contains(ai)) && !choice.on.contains(face) {
+            if !new && !choice.off.contains(face) && !origin.is_some_and(|ai| choice.off.contains(ai)) && !choice.on.contains(face) {
                 choice.on.push(face.clone());
             }
             choice.order.insert(at.unwrap_or(choice.order.len()), face.clone());
@@ -112,6 +115,8 @@ impl Faces {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ckanban_board::team::bots::{Agent, Profile, Store};
+    use ckanban_core::floating_ais::teammate_of;
 
     struct Dir(std::path::PathBuf);
     impl Dir {
@@ -168,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn only_never_listed_teammates_float_by_default() {
+    fn a_never_listed_teammate_from_before_the_update_floats() {
         let mut w = Who::new(vec![], None, None);
         w.personal = true;
         let ids = ["teammate:editor", "teammate:reviewer", "teammate:grok"];
@@ -182,5 +187,57 @@ mod tests {
             {"id":"teammate:editor","floating":false},
             {"id":"teammate:grok","floating":false}
         ]));
+    }
+
+    /// A data folder with a teammate registry and one board, "kb".
+    fn registry(name: &str) -> (Dir, Team, Store) {
+        let d = Dir(std::env::temp_dir().join(format!("ck-faces-{name}-{}", std::process::id())));
+        let b = d.path().join("profiles/kb");
+        std::fs::create_dir_all(&b).unwrap();
+        let store = Store::new(d.path());
+        store.initialize().unwrap();
+        std::fs::write(b.join("profile.json"), json!({ "slug": "kb", "name": "KB", "path": d.path() }).to_string()).unwrap();
+        let t = Team::new(d.path());
+        (d, t, store)
+    }
+    fn add(s: &Store, id: Option<&str>, name: &str) -> String {
+        let agent = Agent { provider: CLAUDE.into(), model: None, effort: None };
+        let p = Profile { name: name.into(), label: name.into(), does: String::new(), agent };
+        teammate_id(&s.put(s.status().unwrap().0, id, p, &[]).unwrap())
+    }
+    fn floating(t: &Team, saved: Value) -> Vec<Value> {
+        let v = faces(t, Some("kb"), &[], None).answer(Choice::from_json(&saved));
+        v["ais"].as_array().unwrap().iter().filter(|a| a["floating"] == json!(true)).map(|a| a["id"].clone()).collect()
+    }
+
+    #[test]
+    fn a_new_teammate_starts_off_and_the_first_one_floats() {
+        let (_d, t, s) = registry("new");
+        let main = add(&s, None, "main-one");
+        let new = add(&s, None, "newcomer");
+        assert_eq!(floating(&t, json!({})), [json!(main)], "nothing saved: only the first");
+        assert_eq!(floating(&t, json!({ "off": [], "order": [main], "on": [main] })), [json!(main)], "after a saved choice");
+        // Listed, so it can be turned on. A rename and a new agent keep the choice, on or off.
+        assert!(faces(&t, Some("kb"), &[], None).here.listed.contains(&new));
+        add(&s, teammate_of(&new), "renamed");
+        assert_eq!(floating(&t, json!({})), [json!(main)]);
+        assert_eq!(floating(&t, json!({ "off": [], "order": [main, new], "on": [new] })), [json!(new)]);
+    }
+
+    #[test]
+    fn teammates_from_before_the_update_keep_floating() {
+        let (d, t, s) = registry("before");
+        let ids = ["main-one", "older"].map(|n| add(&s, None, n));
+        // The registry as an older version wrote it.
+        let file = d.path().join("bots-v1/active/index.json");
+        let mut index: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        for b in index["bots"].as_array_mut().unwrap() {
+            b.as_object_mut().unwrap().remove("startsOff");
+        }
+        std::fs::write(&file, index.to_string()).unwrap();
+        let new = add(&s, None, "newcomer");
+        add(&s, teammate_of(&ids[1]), "older-renamed");
+        let on = floating(&t, json!({}));
+        assert!(on.len() == 2 && ids.iter().all(|id| on.contains(&json!(id))) && !on.contains(&json!(new)), "{on:?}");
     }
 }

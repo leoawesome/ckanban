@@ -165,7 +165,7 @@ fn seed(dir: &Path, g: &Scope) -> io::Result<Vec<Bot>> {
 fn add(dir: &Path, bots: &mut Vec<Bot>, profile: Profile, origin: Option<&str>, from: Option<From>) -> io::Result<String> {
     let id = token()?;
     fs::create_dir(dir.join(&id))?;
-    bots.push(Bot { id: id.clone(), origin: origin.map(str::to_owned), generation: 0, profile, from });
+    bots.push(Bot { id: id.clone(), origin: origin.map(str::to_owned), generation: 0, profile, from, starts_off: false });
     Ok(id)
 }
 

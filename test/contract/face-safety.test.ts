@@ -57,7 +57,7 @@ test("two windows cannot undo order, hide-all or unseen additions", async () => 
     const save = async (expected: unknown, order: string[], on: string[]) => (await phone(d, "PUT", url, { expected, order, on })).status;
     expect(await save(before, [a], [a])).toBe(409);
     const both = await list();
-    expect(both).toContainEqual([b, true]);
+    expect(both).toContainEqual([b, false]);
     const reversed = both.map(([id]: string[]) => id).reverse();
     expect(await save(both, reversed, [])).toBe(200);
     const bytes = () => readFileSync(join(d.home, "floating-ais.json"), "utf8");
@@ -74,6 +74,6 @@ test("two windows cannot undo order, hide-all or unseen additions", async () => 
       save(snapshot, reversed, []),
     ]);
     expect([200, 409]).toContain(status);
-    expect(await list()).toContainEqual(["teammate:" + created.data.teammate.name, true]);
+    expect(await list()).toContainEqual(["teammate:" + created.data.teammate.name, false]);
   } finally { await d.stop(); }
 }, 60000);

@@ -91,7 +91,7 @@ export function AiSwitch({ ai, ais, onSwitch, onChoose, request }: {
 
 /**
  * Who floats: the AIs on this Mac and the board's other teammates with an on/off switch, dragged by its handle (or
- * moved with ↑ ↓ on it) to change the order. App wide; new teammates float by default.
+ * moved with ↑ ↓ on it) to change the order. App wide; new teammates start off.
  * Computer: a box above the faces; phone: a sheet (Modal).
  */
 export function FloatChooser({ ais, phone, onSave, onClose }: {
@@ -176,7 +176,7 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
   if (phone) {
     return (
       <Modal title="Floating chats" onClose={onClose} className="ai-choose-sheet">
-        <p className="muted small ai-choose-lead">New teammates float automatically. Drag to change the order.</p>
+        <p className="muted small ai-choose-lead">New teammates start off. Turn on the ones you want here. Drag to change the order.</p>
         {rows}
         {foot}
       </Modal>
@@ -195,7 +195,7 @@ function ChooserBox({ onClose, children }: { onClose: () => void; children: Reac
   return (
     <div className="ai-choose" role="dialog" aria-label="Floating chats" ref={root}>
       <h3 className="ai-choose-title">Floating chats</h3>
-      <p className="muted small ai-choose-lead">New teammates float automatically. Drag to change the order.</p>
+      <p className="muted small ai-choose-lead">New teammates start off. Turn on the ones you want here. Drag to change the order.</p>
       {children}
     </div>
   );
