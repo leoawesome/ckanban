@@ -3140,6 +3140,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .inbox-entry { border-radius: var(--r-sm); padding-bottom: var(--sp-2); }
 .inbox-entry:hover, .inbox-entry:focus-within { background: var(--surface-2); }
 .inbox-entry .inbox-item:hover { background: none; }
+/* The keyboard is on the whole row (D and S act on it), so its ring goes around the row, not only the text. */
+.inbox-entry:has(.inbox-item:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.inbox-entry .inbox-item:focus-visible { outline: none; }
 .inbox-actions { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3); }
 /* One visible button per row; the others show on hover or keyboard focus (behind ⋯ on touch screens, see below). */
 .inbox-secondary { display: inline-flex; gap: var(--sp-2); visibility: hidden; }
@@ -3206,6 +3209,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .done-more { display: flex; flex-direction: column; gap: var(--sp-3); }
 .done-more .show-all { min-height: var(--tap-desk); }
 .panel-error { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); margin: var(--sp-3h) var(--sp-6) 0; cursor: default; }
+/* One row, over the plain box's block; × at the top right. */
+.banner.panel-error { display: flex; align-items: flex-start; }
 .panel-error span { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .select-label .need-chip { margin-left: var(--sp-2h); vertical-align: 1px; }
 @media (max-width: 720px) { .search input { width: 160px; } }
@@ -10401,8 +10406,16 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .shp-main .chat-log { padding-inline: max(var(--sp-6), calc((100% - var(--shp-read)) / 2)); }
 .shp-main .composer { margin-inline: 0; padding-inline: max(var(--sp-6), calc((100% - var(--shp-box)) / 2)); }
 .shp-main .live-tab { margin: var(--sp-4) max(var(--sp-6), calc((100% - var(--shp-read)) / 2)) 0; }
-.shp-hello { align-self: center; max-width: 560px; margin: 0 0 var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); color: var(--muted); line-height: 1.5; }
+.shp-hello { flex: none; align-self: center; max-width: 560px; margin: 0 0 var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); color: var(--muted); line-height: 1.5; }
 .shp-hello b { color: var(--text); font-weight: 600; }
+.shp-hello p { margin: 0; }
+/* For a newcomer: over the message box, as wide as it, with a × in the corner. While they write on a phone it makes room for the words. */
+.shp-hello.new { position: relative; align-self: stretch; max-width: none; margin: 0 max(var(--sp-6), calc((100% - var(--shp-box)) / 2)) var(--sp-3); padding-right: calc(var(--tap) + var(--sp-2)); }
+.shp-hello.new > .icon-btn { position: absolute; top: var(--sp-1); right: var(--sp-1); }
+@media (max-width: 720px) {
+  .shp-hello.new > .icon-btn { width: var(--tap); height: var(--tap); }
+  .shp-hello.new:has(~ .composer textarea:focus) { display: none; }
+}
 .keys-box p.keys-sub { margin: var(--sp-2) 0 0; color: var(--text); overflow-wrap: anywhere; }
 .shp-decides { width: fit-content; max-width: 100%; padding: var(--sp-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); color: var(--muted); }
 .btn.shp-remind { display: inline-flex; align-items: center; gap: var(--sp-3); min-height: 32px; }

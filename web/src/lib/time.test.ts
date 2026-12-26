@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { waitedFor } from "./time";
+import { plainPreview, waitedFor } from "./time";
 
 test("waitedFor: the Inbox's coarse waiting time", () => {
   const at = Date.parse("2026-10-10T12:00:00Z");
@@ -11,4 +11,10 @@ test("waitedFor: the Inbox's coarse waiting time", () => {
   expect(waitedFor(ago(48 * 3600_000), at)).toBe("2d");
   // A clock a little ahead never shows a negative wait.
   expect(waitedFor(ago(-5000), at)).toBe("just now");
+});
+
+test("a one-line preview shows tick boxes as signs, not as [x] and [ ]", () => {
+  expect(plainPreview("Left to do:\n- [x] **Paint** the door\n- [ ] Oil\n1. [X] Hinges")).toBe("Left to do: ☑︎ Paint the door ☐︎ Oil 1. ☑︎ Hinges");
+  // Brackets inside a line are words.
+  expect(plainPreview("Mark it [x] when done, see [the list](a.md)")).toBe("Mark it [x] when done, see the list");
 });

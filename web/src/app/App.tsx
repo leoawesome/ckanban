@@ -24,7 +24,7 @@ import { KnownTags } from "../features/board/knownTags";
 import { BoardSearch } from "../features/board/BoardSearch";
 
 import { BoardIcon, MemoryIcon, MoonIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
-import { type InboxHelper } from "../features/helper/Inbox";
+import { TOUCH_QUERY, type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import { useInboxRows } from "../features/helper/inboxRows";
 import { useAlertsView } from "../features/chat/Alerts";
@@ -1263,7 +1263,7 @@ export function App() {
   } = useCardMoves({
     bringBack, live, loadTickets, setTickets, slug, slugRef, tickets,
   });
-  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"), openTeam: () => openTeam(),
+  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => openInboxByKey(true), openTeam: () => openTeam(),
     goPage: (page) => goPage(page), addNew: () => addNew(), needsYou: () => { if (boardShown) toggleFilter("you"); },
     search: () => {
       // Team and Memory: their own Find box, when it is on screen (Team has one from 13 teammates).
@@ -1490,6 +1490,12 @@ export function App() {
   /** The Inbox over whatever is open: Back returns there. */
   const openInbox = () => openPage("inbox", () => {});
   useEffect(() => { if (inboxAsked) openInbox(); }, [inboxAsked]);
+  /** Opened by I, or by ⌘K's Open Inbox (`key` false: perhaps tapped, so not on a touch screen): the first row gets the keyboard. */
+  const [inboxFocus, setInboxFocus] = useState(0);
+  const openInboxByKey = (key: boolean) => {
+    if (!phone && (key || !matchMedia(TOUCH_QUERY).matches)) setInboxFocus((n) => n + 1);
+    openInbox();
+  };
   openRoutine.current = (page, link) => openPage(page, () => { if (link) setRoutineItem(() => link); });
   const openTeam = (r: TeamRequest = { action: "show", view: "teammates" }) => {
     // Already on Team: the teammate opens over its cards, so Back shows them again.
@@ -1580,7 +1586,7 @@ export function App() {
       { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openTeam({ action: "huddles" }) },
       { id: "new-teammate", label: "Add teammate…", ...(newOn === "team" ? { keys: ["Shift", "N"] } : {}), icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
     ] : []),
-    { id: "inbox", label: "Open Inbox", words: "Alerts", icon: <InboxIcon size={14} />, hint: "alerts and tickets that need you", keys: ["I"], run: openInbox },
+    { id: "inbox", label: "Open Inbox", words: "Alerts", icon: <InboxIcon size={14} />, hint: "alerts and tickets that need you", keys: ["I"], run: () => openInboxByKey(false) },
     ...(profile ? [{ id: "schedules", label: "Schedules", keys: goKeys("schedules"), icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),
     ...(profile ? [{ id: "automations", label: "Automations", keys: goKeys("automations"), icon: <LoopIcon size={14} />, run: () => setRoutine("automations") }] : []),
     ...(newOn && newOn !== "team" ? [{ id: "new-routine", label: newOn === "schedules" ? "New schedule" : "New automation", keys: ["Shift", "N"], icon: <PlusIcon size={14} />, run: afterBar(addNew) }] : []),
@@ -1784,7 +1790,7 @@ export function App() {
             onUnlink={unlinkRoutine} onEnter={() => setOpenId(null)}
             onOpenTicket={(id, board) => openTicket(id, board, true, allBoards)} onOpenConnections={() => showPhoneTab("connections")} />
         ) : phone && phoneTab === "ask" ? null : inboxOpen ? (
-          <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
+          <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} focusRequest={inboxFocus} onFocusTaken={() => setInboxFocus(0)} onLeave={() => showPhoneTab("board")} />
         ) : phoneTab === "settings" ? (
           <main className="settings-page">
             {/* The top bar names the page on a computer. */}

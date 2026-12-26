@@ -68,6 +68,7 @@ beforeEach(async () => {
   flushSync(() => root!.render(createElement(Page)));
 });
 const item = (id: string, profile = "b") => ({ profile, id, title: tickets.find((t) => t.id === id)!.title, attention: { kind: "review", label: "l", since: "x" } }) as unknown as InboxItem;
+const stopIt = (id: string) => { tickets.find((t) => t.id === id)!.outcome = "stopped"; };
 const undo = () => flushSync(() => [...document.querySelectorAll<HTMLButtonElement>(".toast-action")].pop()!.click());
 const GONE = "the board isn't answering.";
 
@@ -144,6 +145,9 @@ const done: [string, () => unknown, string][] = [
   ["a move", () => hooks.move("t1", "backlog"), "Moved to Backlog: Refund"],
   ["Mark done", () => hooks.move("t1", "done"), "Shipped: Refund"],
   ["Mark done in the Inbox, another board", () => hooks.inboxDone(item("t1", "c")), "Shipped: Refund"],
+  // He stopped it himself: nothing was shipped.
+  ["Mark done on a stopped ticket", () => { stopIt("t1"); return hooks.move("t1", "done"); }, "Moved to Done: Refund"],
+  ["Mark done on a stopped ticket in the Inbox, another board", () => { stopIt("t1"); return hooks.inboxDone(item("t1", "c")); }, "Moved to Done: Refund"],
   ["snooze", () => hooks.inboxSnooze(item("t1"), true, "week"), "Snoozed for a week: Refund"],
   ["snooze for an hour", () => hooks.inboxSnooze(item("t1"), true, "hour"), "Snoozed for an hour: Refund"],
   ["snooze until undone", () => hooks.inboxSnooze(item("t1"), true, "forever"), "Snoozed until you unsnooze: Refund"],

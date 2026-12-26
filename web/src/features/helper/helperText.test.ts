@@ -59,6 +59,8 @@ test("Should have pinged me only on items the helper held for a summary", () => 
   expect(rowLine("In the 7:00 summary: Ready for review", ["Ready for review"])).toBeUndefined();
   expect(rowLine("In the 7:00 summary: Which logo should go on…", ["Needs your answer", "Which logo should go on the bags?"])).toBeUndefined();
   expect(rowLine("In the 7:00 summary: What may I delete?", ["Answer 1 question", undefined])).toBe("In the 7:00 summary: What may I delete?");
+  // Unsnoozed a moment ago: the helper's next look says something else.
+  expect(rowLine("Snoozed: left out until the snooze ends", ["Ready for review"])).toBeUndefined();
   expect(rowLine("In the 7:00 summary", ["Ready for review"])).toBe("In the 7:00 summary");
   expect(isHeldLine("With the helper: it looks within a minute or two")).toBe(false);
   expect(isHeldLine(undefined)).toBe(false);

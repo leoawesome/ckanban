@@ -71,6 +71,9 @@ export function noteFor(m: ShareMessage, owner: string, ai: string, clock: (iso:
 /** What happens to what the reader writes, in the hello box. */
 export const passesOn = (auto: boolean, owner: string, ai: string) => (auto ? `your messages go to ${ai} after a check` : `${owner} passes your messages on to ${ai}`);
 
+/** The hello box's last words: a newcomer might wait for an alert that never comes. */
+export const NO_ALERTS = "Nothing alerts you here: open the link again to see the answer.";
+
 const are = (names: readonly string[]) => (names.length === 1 ? "is" : "are");
 export const keysSaved = (names: readonly string[], owner: string, ai: string) => `${nameList(names)} ${are(names)} saved on ${owner}'s computer. ${ai} is carrying on.`;
 export const keyTaken = (name: string, owner: string) => `${owner} already has a key called ${name}. Only ${owner} can change it.`;

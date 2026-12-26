@@ -24,7 +24,7 @@ import { DeskName } from "../ticket/DeskName";
 import { UsagePanel, useTicketUsage } from "../usage/UsagePanel";
 import type { SharedTicket, ShareClient } from "./api";
 import { LoadingScreen } from "./DoorScreens";
-import { NAME_MAX, nameProblem, passesOn, stateNow, titleOf } from "./pageText";
+import { NAME_MAX, NO_ALERTS, nameProblem, passesOn, stateNow, titleOf } from "./pageText";
 import { SharedChat, type Say } from "./SharedChat";
 import { SharedHuddle } from "./SharedHuddle";
 import { SharedTasks } from "./SharedTasks";
@@ -71,7 +71,7 @@ export function TicketPage({ sid, api, me: my, onMe }: { sid: string; api: Share
       ? <main className="door"><div className="door-card" role="alert"><h1>Couldn't load the ticket</h1><p>{error}</p><button type="button" className="btn primary" onClick={reload}>Try again</button></div></main>
       : <LoadingScreen />;
   }
-  const say: Say = { client: api, list, me, off, draftKey: `ckanban.share-draft:${sid}` };
+  const say: Say = { client: api, list, me, off, draftKey: `ckanban.share-draft:${sid}`, helloKey: `ckanban.share-hello:${sid}` };
   const shown = task ?? root;
   return (
     <LookOnly.Provider value={owner}>
@@ -119,13 +119,13 @@ function TicketView({ slug, ticket, feature, tasks, tab, onTab, auto, owner, own
   const withOwner = <span className="shp-with"><PersonFace name={owner} color="owner" size={20} here={ownerHere} /> With {owner}<span className="sr-only">{ownerHere ? ", here now" : ", not here now"}</span></span>;
 
   const hello = !isTask && (
-    <p className="shp-hello">You are on <b>{owner}'s</b> ticket with <b>{ai}</b>{handle ? `, ${owner}'s AI teammate` : ""}. You see this ticket as {owner} does, and {passesOn(auto, owner, ai)}.</p>
+    <p>You are on <b>{owner}'s</b> ticket with <b>{ai}</b>{handle ? `, ${owner}'s AI teammate` : ""}. You see this ticket as {owner} does, and {passesOn(auto, owner, ai)}. {NO_ALERTS}</p>
   );
   const foot = isTask && (
     <div className="shp-foot"><span>Something to say about this task? Write it in the main chat.</span><button type="button" className="btn" onClick={onMain}>Open the main chat</button></div>
   );
   const chat = (
-    <SharedChat slug={slug} ticket={ticket} mate={mate} ai={ai} owner={owner} phone={phone} say={say} onOutput={showFile} top={hello} foot={foot} />
+    <SharedChat slug={slug} ticket={ticket} mate={mate} ai={ai} owner={owner} phone={phone} say={say} onOutput={showFile} hello={hello} foot={foot} />
   );
 
   return (
@@ -152,7 +152,7 @@ function TicketView({ slug, ticket, feature, tasks, tab, onTab, auto, owner, own
               : at === "tasks" ? <SharedTasks slug={slug} id={ticket.id} tasks={tasks} owner={owner} mate={mateOf} onOpen={onOpenTask} />
               : at === "huddle" ? <SharedHuddle slug={slug} state={huddles} picked={huddleId} onPick={setHuddleId} onChat={() => onTab("chat")} />
               : at === "changes" ? <Changes slug={slug} ticket={ticket} state={diff} onSent={none} onError={none} />
-              : at === "outputs" ? <div className="panel-scroll panel-outputs shp-outputs"><Outputs key={focus?.n ?? 0} slug={slug} ticket={ticket} focus={focus?.name} /></div>
+              : at === "outputs" ? <div className="panel-scroll panel-outputs shp-outputs"><Outputs key={focus?.n ?? 0} slug={slug} ticket={ticket} focus={focus?.name} fromChat onBackToChat={() => { setFocus(null); onTab("chat"); }} /></div>
               : <div className="panel-scroll panel-usage"><UsagePanel usage={usage.usage} error={usage.error} onRetry={usage.reload} ai={ticket.provider ?? undefined} /></div>}
           </main>
         </FileLinksProvider>

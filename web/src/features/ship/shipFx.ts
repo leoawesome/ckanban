@@ -108,7 +108,7 @@ export function burst(x: number, y: number, n: number, power = 1) {
   }
 }
 
-/** A "Shipped" or "Landed" stamp: a check icon and the word, in the board's line icon style. */
+/** A "Shipped", "Landed" or "Done" (a stopped ticket) stamp: a check icon and the word, in the board's line icon style. */
 function stampEl(word: string): HTMLElement {
   const s = document.createElement("span");
   s.className = "ship-stamp";
@@ -121,7 +121,7 @@ function stampEl(word: string): HTMLElement {
  * Plays one card's moment over its copy: the stamp and a burst, then it shrinks and flies into Done. `onArrive` runs
  * when it is there (the count bumps then). Reduced motion: the copy and stamp fade in where the card was, then fade out.
  */
-export function playCard(snap: Snap, word: "Shipped" | "Landed", onArrive: () => void) {
+export function playCard(snap: Snap, word: "Shipped" | "Landed" | "Done", onArrive: () => void) {
   const { el, rect } = snap;
   const ghost = el;
   ghost.classList.add("ship-ghost");

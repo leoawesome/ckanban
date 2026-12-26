@@ -3,7 +3,7 @@ import type { Ticket } from "../../lib/api";
 import { CheckIcon, CloseIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { isOwnAction } from "../helper/sounds";
-import { landedLine, onShip, shipPlan } from "./shipEvents";
+import { doneWords, landedLine, onShip, shipPlan } from "./shipEvents";
 import { bump, burst, doneTarget, playCard, takeSnap, tokenMs } from "./shipFx";
 
 /** How long the "Feature landed" banner stays (ms) unless closed. */
@@ -15,7 +15,7 @@ type Banner = { key: number; title: string; line: string; more: number };
 
 /**
  * The board's shipping moment (shipEvents.ts `onShip`): each visible card that reached Done gets its stamp, burst and
- * flight into Done (shipFx.ts), the Done count bumps once, a toast says "Shipped: <title>" (or "Shipped 3 tickets"),
+ * flight into Done (shipFx.ts), the Done count bumps once, a toast says "Shipped: <title>" (or "Shipped 3 tickets"; "Moved to Done" for one the user stopped),
  * and a feature that landed gets the "Feature landed" banner. Mounted beside the board, so nothing plays while it isn't shown.
  */
 export function ShipMoment({ board, tickets }: { board: string | null; tickets: Ticket[] }) {
@@ -42,7 +42,7 @@ export function ShipMoment({ board, tickets }: { board: string | null; tickets: 
         const snap = takeSnap(id);
         if (!snap || flying >= MAX_CARDS) continue;
         flying++;
-        playCard(snap, landed.has(id) ? "Landed" : "Shipped", arrive);
+        playCard(snap, landed.has(id) ? "Landed" : doneWords(byId.get(id)) === "Shipped" ? "Shipped" : "Done", arrive);
       }
     }
     if (!flying) arrive();
@@ -50,8 +50,8 @@ export function ShipMoment({ board, tickets }: { board: string | null; tickets: 
     setTimeout(() => {
       if (plan.toast) {
         const t = plan.toast.length === 1 ? byId.get(plan.toast[0]) : null;
-        if (t) toast(<>Shipped: <b>{t.title}</b></>, { tone: "ok" });
-        else if (plan.toast.length > 1) toast(`Shipped ${plan.toast.length} tickets`, { tone: "ok" });
+        if (t) toast(<>{doneWords(t)}: <b>{t.title}</b></>, { tone: "ok" });
+        else if (plan.toast.length > 1) toast(plan.toast.some((id) => doneWords(byId.get(id)) !== "Shipped") ? `Moved ${plan.toast.length} tickets to Done` : `Shipped ${plan.toast.length} tickets`, { tone: "ok" });
       }
       const f = plan.banner && byId.get(plan.banner.id);
       if (plan.banner && f) setBanner({ key: Date.now(), title: f.title, line: landedLine(f), more: plan.banner.more });

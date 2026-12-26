@@ -54,6 +54,7 @@ export function plainPreview(md: string, max = 160): string {
   return md
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\](?=\s)/gm, (_, dash: string, x: string) => `${dash}${x === " " ? "\u2610" : "\u2611"}\ufe0e`)
     .replace(/[*_`~>#|]+/g, "")
     .replace(/^\s*[-+]\s+/gm, "")
     .replace(/\s+/g, " ")

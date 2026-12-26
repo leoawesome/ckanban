@@ -3,13 +3,14 @@
 // work (queue, stop, rewind, cards that change the board) is all the owner's.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api as board, subscribe, type OutputFile, type ShareMessage } from "../../lib/api";
-import { BellIcon, CheckIcon, ClockIcon, FileCodeIcon } from "../../components/icons";
+import { BellIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon } from "../../components/icons";
 import { tapFailed } from "../../components/tapFailed";
 import { TicketText } from "../../components/TicketText";
 import { toast } from "../../components/toast";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { useNow } from "../../hooks/useNow";
 import { usePersistentState } from "../../hooks/usePersistentState";
+import { useMedia } from "../../hooks/usePhone";
 import { useOwnerName } from "../../hooks/botNames";
 import { formKey } from "../../lib/drafts";
 import { enterSends } from "../../lib/enterSends";
@@ -59,16 +60,18 @@ export interface Say {
   /** The page can't reach the owner's computer. */
   off: boolean;
   draftKey: string;
+  /** Where the page remembers that they closed the hello box. */
+  helloKey: string;
 }
 
-export function SharedChat({ slug, ticket, ai, owner, phone, say, top, foot, mate, onOutput }: {
+export function SharedChat({ slug, ticket, ai, owner, phone, say, hello, foot, mate, onOutput }: {
   slug: string; ticket: SharedTicket;
   /** The id of the teammate at the ticket's desk; null: nobody sits there. */
   mate: string | null;
   /** Who works on the ticket, as "@pip". */
   ai: string; owner: string; phone: boolean; say: Say | null;
-  /** First in the log (the hello box, a task's way back). */
-  top?: ReactNode;
+  /** What the page is: right above the message box until they write or close it, then first in the log. */
+  hello?: ReactNode;
   /** In the message box's place. */
   foot?: ReactNode;
   onOutput: (name: string) => void;
@@ -119,6 +122,13 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, top, foot, mat
   const peopleAt = placeByTime(shareRows(messages, entries), blockAts, place, ready);
   const guestAt = placeByTime(guestParts(guests.turns), blockAts, place, ready);
   const triesAt = placeByTime(ticket.tryIts ?? [], blockAts, place, ready);
+
+  const [helloShut, setHelloShut] = usePersistentState<boolean>(say?.helloKey ?? null, () => false, (v) => !v, (v) => typeof v === "boolean");
+  // Too low for it beside the message box (a phone held sideways, the keyboard open): it stays in the log.
+  const low = useMedia("(max-height: 500px)");
+  // Known only once their messages are here, so the box doesn't jump.
+  const helloAt = !hello ? null : helloShut || low ? "log" : !say?.list.loaded ? null : messages.some((m) => m.from === say.me.id) ? "log" : "box";
+  const helloBox = (shut: ReactNode) => <div className={shut ? "shp-hello new" : "shp-hello"}>{hello}{shut}</div>;
 
   const openForms = formStates(entries, false, new Set(closedHere(ticket)));
   const { lastKeys } = useMemo(() => laterCounts(entries), [entries]);
@@ -253,7 +263,7 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, top, foot, mat
       <div className="chat ticket-chat">
         <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={log} role="log" aria-live="off" aria-label="Conversation"
           onScroll={(e) => { const { gap, movedUp } = noteScroll(e.currentTarget); setJump((j) => jumpAfterScroll(gap, j, movedUp)); }}>
-          {top}
+          {helloAt === "log" && helloBox(null)}
           {page === null && !error && <div className="muted"><span className="spinner" /> Loading the conversation…</div>}
           {error && <div className="banner error inline load-error" role="alert">Couldn't load the conversation: {error} <button type="button" className="link-btn" onClick={again}>Retry</button></div>}
           {page && page.start > 0 && <button type="button" className="btn ghost small load-earlier" onClick={() => void loadEarlier()} disabled={earlier}>{earlier ? "Loading…" : `Load earlier (${page.start} more)`}</button>}
@@ -267,6 +277,9 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, top, foot, mat
           <ReplyAnnouncer live={!!live} />
         </div>
         <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}</div>
+        {helloAt === "box" && helloBox(
+          <button type="button" className="icon-btn" aria-label="Close this explanation" onClick={() => { setHelloShut(true); if (!phone) box.current?.focus(); }}><CloseIcon size={16} /></button>,
+        )}
         {say ? <Box say={say} target={box} phone={phone} owner={owner} ai={ai} onSent={toBottom} /> : foot}
       </div>
     </ChatTeammate.Provider>

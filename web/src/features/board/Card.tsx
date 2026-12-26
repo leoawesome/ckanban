@@ -27,7 +27,7 @@ import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
-import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, featureUnderWay, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, featureUnderWay, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, withoutBold, type FinishMark } from "./cardState";
 import { snoozedText } from "../../lib/snooze";
 import { boardColumnOf, saysSnoozed } from "./columns";
 import { ASKED_IN_WORDS, runFailed } from "./attentionGoal";
@@ -264,7 +264,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     : ownWorking || underWay || (ticket.outcome === "limit" && ticket.desk) ? null : outcomeBadge(ticket);
   // What woke a follow-up's run ("The board restarted"), said before what it does now.
   const wokeBy = ownWorking ? ticket.followUpRun?.event : undefined;
-  const nowLine = ticket.lastActivity && !quietActivity(ticket.lastActivity) ? ticket.lastActivity : null;
+  const nowLine = ticket.lastActivity && !quietActivity(ticket.lastActivity) ? withoutBold(ticket.lastActivity) : null;
   const showActivity = ownWorking && (nowLine || wokeBy);
   // Claude's own "did X, next is Y" line, above the live line; muted once its run is over.
   const note = cardNote(ticket, ownWorking);

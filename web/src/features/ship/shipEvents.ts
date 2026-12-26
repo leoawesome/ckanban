@@ -64,6 +64,9 @@ export function shipPlan(e: Pick<ShipEvent, "shipped" | "landed">, own: (id: str
   };
 }
 
+/** The words for a ticket that reached Done. One whose last run the user stopped was moved there, not shipped. */
+export const doneWords = (t: { outcome?: string | null } | null | undefined): "Shipped" | "Moved to Done" => (t?.outcome === "stopped" ? "Moved to Done" : "Shipped");
+
 /** The banner's line under a feature's title: "5 tasks · 2 days", from what the page holds (no extra request). */
 export function landedLine(t: { createdAt?: string; familyCard?: { tasks?: number; tools: number } | null }, now = Date.now()): string {
   const parts: string[] = [];

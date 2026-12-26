@@ -1,5 +1,6 @@
+import { focusStop, inboxStops, stepStop, stopOf } from "./inboxStops";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from "react";
-import { openedAt, shouldPulse, TRY_MISSING } from "../board/cardState";
+import { TRY_MISSING } from "../board/cardState";
 import type { InboxItem } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -12,7 +13,6 @@ import { useNow } from "../../hooks/useNow";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { SwipeRow } from "./SwipeRow";
 import { MoreIcon } from "../../components/icons";
-import { KeyHint } from "../../components/KeyHint";
 import { isHeldLine, rowLine, type HelperStatus } from "./helper";
 import { alertsMateWords } from "./alertsMateText";
 import { HelperStatusLine, NoticeWords } from "../chat/Messages";
@@ -147,73 +147,6 @@ export interface InboxProps {
 }
 
 /**
- * Top-bar "N need you" across every board (desktop): the pill and its popover, which holds InboxList. I on the board
- * opens it with the first entry focused (App.tsx, through openRequest). Phones show InboxList on the Inbox tab instead
- * (InboxPage.tsx).
- */
-export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps & { openRequest?: number }) {
-  const [open, setOpen] = useState(false);
-  // Set by I and ⌘K "Open inbox": the list focuses its first entry once on screen. 0 while a plain click opened it.
-  const [focusReq, setFocusReq] = useState(0);
-  const root = useRef<HTMLDivElement>(null);
-  const pill = useRef<HTMLButtonElement>(null);
-  const close = () => { setOpen(false); setFocusReq(0); };
-  useLayer(() => {
-    close();
-    pill.current?.focus();
-  }, { active: open });
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) close();
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
-  useEffect(() => {
-    if (!openRequest) return;
-    setFocusReq(openRequest);
-    setOpen(true);
-  }, [openRequest]);
-
-  // The last entry went (done, snoozed or answered elsewhere): close, or the menu's layer would stay stacked.
-  // With the helper on the pill stays: the empty Inbox shows its status line.
-  const empty = !items.length && !snoozed.length && !rest.helper?.status?.on;
-  useEffect(() => {
-    if (empty) close();
-  }, [empty]);
-
-  const now = useNow();
-  if (empty) return null;
-  // The pill pulses only while something new and urgent waits (cardState.ts).
-  const fresh = items.some((i) => shouldPulse(i.attention, now, openedAt(i.id)));
-  return (
-    <div className="inbox" ref={root}>
-      <button ref={pill} className="inbox-pill" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setFocusReq(Date.now());
-            setOpen(true);
-          }
-        }}
-        title={"Tickets on any board where a teammate is waiting on you (I)"} aria-keyshortcuts="I">
-        {items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
-          : snoozed.length ? <>{snoozed.length} snoozed</> : <span className="muted">Inbox</span>}
-        <KeyHint keys="I" />
-      </button>
-      {open && (
-        <MenuSheet onClose={close}>
-          <InboxList items={items} snoozed={snoozed} {...rest} onClose={close} focusRequest={focusReq} />
-        </MenuSheet>
-      )}
-    </div>
-  );
-}
-
-/**
  * The Inbox's entries in two groups: what Claude is waiting on (questions, blocked, ...) then what is ready to check
  * (review, reply), each newest first: the title, what the last reply asks (`ask`), then one grey line "Ready for
  * review · 10m · Told your phone 0:56" (red only for failed, blocked and urgent). On a computer the buttons are at the
@@ -222,14 +155,12 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * else a filled Answer/Open, as on the board); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch screen a row also
  * swipes: right marks done, left snoozes for a day (SwipeRow.tsx). A cleared row shrinks away and clicks pause briefly,
  * so the next row's button can't be hit by mistake. Snoozed ones sit in a collapsed section with time left and Unsnooze.
- * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
- * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
+ * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all).
+ * On the Inbox page (`page`) ↑↓ go through the urgent cards above it too (inboxStops.ts).
  */
-export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onAnswer = onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage, emptyText = "Nothing needs you right now.", alertsFailed }: InboxProps & {
+export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onAnswer = onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, page: onPage, emptyText = "Nothing needs you right now.", alertsFailed }: InboxProps & {
   onClose?: () => void;
-  /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
-  focusRequest?: number;
-  /** The phone's Inbox tab: no helper status block (the tab shows its own), and no "Tab closes". */
+  /** The Inbox page: no helper status block (the page shows its own), and no "Tab closes". */
   page?: boolean;
   /** Said when nothing is listed (the Inbox page: urgent cards above it still wait). */
   emptyText?: string;
@@ -242,28 +173,13 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
   const { clear, busy, leaving } = useSafeClear();
   const menu = useRef<HTMLDivElement>(null);
 
-  const focusFirst = useRef(false);
-  useEffect(() => {
-    if (focusRequest) focusFirst.current = true;
-  }, [focusRequest]);
-  useEffect(() => {
-    if (!focusFirst.current || !entries().length) return;
-    focusFirst.current = false;
-    focusAt(0);
-  });
-
-  const entries = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
-  const focusAt = (i: number) => {
-    const list = entries();
-    if (list.length) list[(i + list.length) % list.length].focus();
-  };
+  const entries = () => inboxStops(onPage ? menu.current?.closest(".phone-inbox") : menu.current);
+  const focusAt = (i: number) => focusStop(entries(), i);
   const onMenuKey = (e: React.KeyboardEvent) => {
     const list = entries();
     const at = list.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "ArrowDown") { e.preventDefault(); focusAt(at + 1); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); focusAt(at < 0 ? -1 : at - 1); }
-    else if (e.key === "Home") { e.preventDefault(); focusAt(0); }
-    else if (e.key === "End") { e.preventDefault(); focusAt(-1); }
+    const to = stepStop(e.key, stopOf(list, document.activeElement));
+    if (to !== null) { e.preventDefault(); focusAt(to); }
     else if (e.key === "Tab") onClose?.();
     else if ((e.key.toLowerCase() === "d" || e.key.toLowerCase() === "s") && !e.metaKey && !e.ctrlKey && !e.altKey) {
       // Held down, it clears one row: the keyboard is on the next one by then.

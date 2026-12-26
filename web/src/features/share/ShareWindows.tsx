@@ -81,7 +81,7 @@ const AskSwitch = (p: Switched) => <Switch title="Ask me before someone new come
 
 const Ends = () => (
   <Fine icon={<ClockIcon size={16} aria-hidden />}>
-    Sharing ends when the ticket is Done, or after 7 days without a visit. After a quiet day, the board asks if you still need it.
+    The link works while this computer is on and awake. Sharing ends when the ticket is Done, or after 7 days without a visit. After a quiet day, the board asks if you still need it.
   </Fine>
 );
 

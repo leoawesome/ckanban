@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { WaitingCard, type InboxExtra, type useAlertsView } from "../chat/Alerts";
 import { HelperStatusLine } from "../chat/Messages";
 import { useNow } from "../../hooks/useNow";
@@ -9,6 +9,7 @@ import type { InboxRows, UrgentRow } from "./inboxRows";
 import { PushHint } from "./PushHint";
 import { SwipeRow } from "./SwipeRow";
 import { rowLine } from "./helper";
+import { useInboxKeys } from "./useInboxKeys";
 import type { SnoozeLength } from "../../lib/snooze";
 
 /**
@@ -16,10 +17,15 @@ import type { SnoozeLength } from "../../lib/snooze";
  * alerts first (`WaitingCard`, with the ticket's ask, Mark done and Snooze), then the other tickets that
  * need you on every board (InboxList, with Mark done, Snooze and swipes).
  */
-export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & {
+export function InboxPage({ onSetupPush, rows, alerts, focusRequest, onFocusTaken, onLeave, ...props }: InboxProps & {
   rows: InboxRows;
   alerts: ReturnType<typeof useAlertsView>;
   onSetupPush: () => void;
+  /** Non-zero: opened by keyboard, so the first card or row gets it (useInboxKeys.ts). */
+  focusRequest?: number;
+  onFocusTaken?: () => void;
+  /** Esc on a computer. */
+  onLeave?: () => void;
 }) {
   const { helper, inboxState, retryInbox, snoozed = [], onMarkDone, onSnooze } = props;
   const ready = inboxState === "ready";
@@ -28,6 +34,8 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
   const phone = usePhone();
   const { clear, leaving } = useSafeClear();
   const { urgent, rest, total } = rows;
+  const page = useRef<HTMLElement>(null);
+  useInboxKeys(page, { on: !phone, settled: inboxState !== "loading" && alerts.state !== "loading", focusRequest, onFocusTaken, onLeave });
   const urgentCard = ({ key, card, item }: UrgentRow) => {
     const done = item && (() => clear(key, () => onMarkDone(item)));
     const snooze = item && ((len?: SnoozeLength) => clear(key, () => onSnooze(item, true, len)));
@@ -50,7 +58,7 @@ export function InboxPage({ onSetupPush, rows, alerts, ...props }: InboxProps & 
     );
   };
   return (
-    <main className="phone-inbox" aria-labelledby="phone-inbox-title">
+    <main className="phone-inbox" ref={page} aria-labelledby="phone-inbox-title">
       <h2 id="phone-inbox-title" className="phone-inbox-title">Inbox</h2>
       {helper?.status?.on && <div className="phone-inbox-status"><HelperStatusLine status={helper.status} reach={false} compact bare={!ready || alertsFailed} total={total} /></div>}
       {/* Only beside tickets that loaded: while those fail too, their own line below says both. */}

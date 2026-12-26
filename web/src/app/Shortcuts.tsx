@@ -60,7 +60,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     keys: [
       [[MOD, "Enter"], "Start (planning or work, by how the ticket is set)"],
       [[MOD, "S"], "Save for later (Backlog, nothing runs)"],
-      [[MOD, "I"], "Switch Interview me first / Just do it"],
+      [[MOD, "I"], "Switch Ask first / Just do it"],
       [["Esc"], "Close (asks first when you typed something)"],
     ],
   },
@@ -71,7 +71,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["Enter"], "Open the ticket"],
       [["P"], "Pin to the top of its column / unpin (a focused card)"],
       [["M"], "Move to a column (a focused card)"],
-      [["D"], "Mark done (a focused Review card)"],
+      [["D"], "Mark done (a focused card that is ready to check)"],
       [["Space"], "Pick up / drop the card"],
       [["↑", "↓", "←", "→"], "Move a picked-up card"],
       [["Esc"], "Cancel the move"],
@@ -86,7 +86,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["Enter"], "Open the ticket (Answer / Open)"],
       [["D"], "Mark done"],
       [["S"], "Snooze for a day / unsnooze (on the Older row: snooze them all)"],
-      [["Esc"], "Close"],
+      [["Esc"], "Back to the board"],
     ],
   },
   {

@@ -313,6 +313,76 @@ test("with the switch on, the page says the messages are checked", async () => {
   expect(text()).toContain("your messages go to @pip after a check");
 });
 
+/** Where the page says what it is: "box" above the message box, "chat" first in the conversation. */
+const helloAt = () => [...document.querySelectorAll(".shp-hello")].map((e) => (e.closest(".chat-log") ? "chat" : "box"));
+const messagesAre = (change: (all: any[]) => any[]) => {
+  const k = "/api/share/abcdefghi1/messages", page = structuredClone(answers[k]) as any;
+  answers[k] = { ...page, messages: change(page.messages) };
+};
+
+test("a newcomer reads what the page is right above the message box, until they write", async () => {
+  messagesAre((all) => all.filter((m) => m.from !== "p1"));
+  await open(IN());
+  expect(helloAt()).toEqual(["box"]);
+  expect(document.querySelector(".shp-hello")!.textContent).toContain("Nothing alerts you here: open the link again to see the answer.");
+  await type(document.querySelector<HTMLTextAreaElement>(".composer textarea")!, "Is Sunday free?");
+  await press(button(/^Send/));
+  expect(helloAt()).toEqual(["chat"]);
+});
+
+test("closed by a newcomer it goes to the top of the chat and stays there on the next visit; not in a task's chat", async () => {
+  messagesAre((all) => all.filter((m) => m.from !== "p1"));
+  await open(IN());
+  await press(document.querySelector<HTMLElement>(".shp-hello button"));
+  expect(helloAt()).toEqual(["chat"]);
+  expect(document.querySelector(".shp-hello button")).toBeNull();
+  stop();
+  document.body.innerHTML = "";
+  await open(IN());
+  expect(helloAt()).toEqual(["chat"]);
+  await tab("tasks");
+  await press(document.querySelector<HTMLElement>('[data-task="t_page"]'));
+  expect(helloAt()).toEqual([]);
+});
+
+test("someone who wrote before finds it at the top of the chat; it waits for their messages first", async () => {
+  messagesAre((all) => [...all, msg("m7", "p1", "Maya", "I was here before")]);
+  const real = globalThis.fetch;
+  let go = () => {};
+  const held = new Promise<void>((r) => { go = r; });
+  globalThis.fetch = (async (u: string, i?: RequestInit) => { if (String(u).includes("/share/abcdefghi1/messages")) await held; return real(u, i); }) as typeof fetch;
+  try {
+    await open(IN());
+    expect(helloAt()).toEqual([]);
+    go();
+    await settle(60);
+    expect(helloAt()).toEqual(["chat"]);
+  } finally { globalThis.fetch = real; }
+});
+
+test("closing a file opened from the chat returns to the chat; one opened in Outputs returns to the list", async () => {
+  const at0 = () => document.querySelector("[role=tab][aria-selected=true]")!.id;
+  const k = "/api/profiles/bakery/tickets/t_shop/conversation", c = structuredClone(answers[k]) as any;
+  c.entries[3].mockups = ["plan.md"];
+  answers[k] = c;
+  await open(IN());
+  await press(document.querySelector<HTMLElement>(".chat-mockup"));
+  expect(at0()).toBe("shp-tab-outputs");
+  await press(button(/Back to the chat/));
+  expect(at0()).toBe("shp-tab-chat");
+  await press(document.querySelector<HTMLElement>(".chat-mockup"));
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await settle();
+  expect(at0()).toBe("shp-tab-chat");
+  // Another file picked in the list was opened there.
+  await press(document.querySelector<HTMLElement>(".chat-mockup"));
+  await press(document.querySelector<HTMLElement>(".output-file"));
+  expect(button(/Back to the chat/)).toBeUndefined();
+  await tab("chat");
+  await tab("outputs");
+  expect(button(/Back to the chat/)).toBeUndefined();
+});
+
 // Last of these: the page remembers it until it loads again.
 test("Leave it to the owner closes the box on this page and calls nothing", async () => {
   await open(IN());

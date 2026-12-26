@@ -188,3 +188,14 @@ test("A file opened in Outputs itself still closes to the Outputs list", async (
   await tick();
   expect(p.state).toEqual({ tab: "outputs", file: null, form: null });
 });
+
+test("pick-any: \"None ...\" and a real answer exclude each other; words and other questions stay as they were", () => {
+  const none = "None of these";
+  expect(pickAnswer(words([none], ""), "Nuts", true).picked).toEqual(["Nuts"]);
+  expect(pickAnswer(words(["Nuts", "Milk"]), none, true)).toMatchObject({ picked: [none], otherOn: true, other: "my own" });
+  expect(pickAnswer(words([none], ""), none, true).picked).toEqual([]);
+  for (const l of ["None", "none, thanks", "Nothing.", "Neither of them"]) expect(pickAnswer(words(["Nuts"]), l, true).picked).toEqual([l]);
+  // Another word that only starts the same is an answer like any other.
+  for (const l of ["None-stick pan", "Nonetheless", "All of these"]) expect(pickAnswer(words(["Nuts"]), l, true).picked).toEqual(["Nuts", l]);
+  expect(pickAnswer(words(["Nuts"], ""), none).picked).toEqual([none]);
+});

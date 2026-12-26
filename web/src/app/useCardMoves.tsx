@@ -10,6 +10,7 @@ import { boardColumnOf, leavesTracking, placeLabel } from "../features/board/col
 import { noteOwnAction } from "../features/helper/sounds";
 import { isUnderway, sawNeedMe, sawStatus, type Saw } from "../features/ticket/startOnce";
 import { maySetDone } from "../features/share/store";
+import { doneWords } from "../features/ship/shipEvents";
 import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
@@ -75,7 +76,7 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
         // Out of the Tracking row, a card that asks for the user shows in Need me whatever column was picked: name that place.
         const label = leaves ? placeLabel(boardColumnOf(saved)) : COLUMNS.find((c) => c.id === status)?.label ?? status;
         // Done is a shipping moment (ship/ShipMoment.tsx): this toast is its "Shipped", with Undo.
-        toast(status === "done" ? <>Shipped: <b>{before.title}</b></> : <>Moved to {label}: <b>{before.title}</b></>, {
+        toast(status === "done" ? <>{doneWords(before)}: <b>{before.title}</b></> : <>Moved to {label}: <b>{before.title}</b></>, {
           action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false, false, leaves ? { tracking: before.tracking, snoozed: before.snoozed } : undefined); } },
         });
       }

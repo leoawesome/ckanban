@@ -3,6 +3,7 @@ import { api, COLUMNS, type InboxItem, type Status, type Ticket } from "../lib/a
 import { toast } from "../components/toast";
 import { tapFailed } from "../components/tapFailed";
 import { noteOwnAction } from "../features/helper/sounds";
+import { doneWords } from "../features/ship/shipEvents";
 import { maySetDone } from "../features/share/store";
 import type { Saw } from "../features/ticket/startOnce";
 
@@ -46,7 +47,7 @@ export function useInboxActions({
       const before = await api.ticket(i.profile, i.id).catch(() => null);
       const tracked = !!before?.tracking?.on;
       await api.updateTicket(i.profile, i.id, { status: "done", ...sawRow(i, before), ...(tracked ? { tracking: false } : {}) });
-      toast(<>Shipped: <b>{i.title}</b></>, before && before.status !== "done" ? {
+      toast(<>{doneWords(before)}: <b>{i.title}</b></>, before && before.status !== "done" ? {
         action: {
           label: "Undo",
           run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order, ...(tracked ? { tracking: true } : {}) }).then(loadInbox,

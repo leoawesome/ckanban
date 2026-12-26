@@ -254,3 +254,9 @@ export function cardNote(
   const fresh = ownWorking && !!t.runNoteAt && (!t.runStartedAt || t.runNoteAt >= t.runStartedAt);
   return { text: t.runNote, fresh };
 }
+
+/**
+ * A line without the ** around bold words. Only pairs around words: the stars of a search ("**\/*.ts", "src/**") and the
+ * _ of a file name stay (plainPreview takes those out too).
+ */
+export const withoutBold = (line: string) => line.replace(/(^|[\s("'])\*\*(?=[^\s*/])([^*]*[^\s*/])\*\*(?![\w*/])/g, "$1$2");

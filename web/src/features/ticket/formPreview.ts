@@ -59,12 +59,19 @@ export function flipTo(list: { file: string }[], file: string, by: number): stri
   return list[(at + by + list.length * Math.abs(by)) % list.length].file;
 }
 
+/** "None of these", "Nothing", "Neither, thanks": an answer no other pick goes with. English only. */
+const NONE = /^(?:none|nothing|neither)(?=[\s,.]|$)/i;
+const isNone = (label: string) => NONE.test(label.trim());
+
 /**
  * One option picked as the form's own option buttons do it: many-answer questions toggle it, one-answer questions take
- * only it. Typed words stay beside it, and while there are words a second tap takes the option off again.
+ * only it, and where many can be picked "None ..." and a real answer take each other off. Typed words stay beside it, and while there are words a second tap takes the option off again.
  */
 export function pickAnswer(a: Answer, label: string, multiSelect?: boolean): Answer {
-  if (multiSelect) return { ...a, picked: a.picked.includes(label) ? a.picked.filter((l) => l !== label) : [...a.picked, label] };
+  if (multiSelect) {
+    if (a.picked.includes(label)) return { ...a, picked: a.picked.filter((l) => l !== label) };
+    return { ...a, picked: isNone(label) ? [label] : [...a.picked.filter((l) => !isNone(l)), label] };
+  }
   const words = !!a.other.trim();
   const { tapped: _, ...rest } = a;
   if (words && a.picked.includes(label)) return { ...rest, picked: [], otherOn: true };

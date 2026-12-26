@@ -225,7 +225,9 @@ interface OutputsProps {
   onOpenFile?: (name: string | null) => void;
   /** The questions form `focus` was previewed from: closing goes back to the chat, and a bar flips and picks its mockups. */
   from?: FormPreview | null;
-  /** Back to the Chat tab (closing a reader opened from a form). */
+  /** `focus` was opened from the chat, without a form: closing it goes back there too, until another file is picked in the list. */
+  fromChat?: boolean;
+  /** Back to the Chat tab (closing a reader opened from a form or from the chat). */
   onBackToChat?: () => void;
   /** Shows the Chat tab: something was sent there from a web page. */
   onShowChat?: () => void;
@@ -235,7 +237,7 @@ export function Outputs(props: OutputsProps) {
   return <TicketOutputs key={JSON.stringify([props.slug, props.ticket.id])} {...props} />;
 }
 
-function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, onBackToChat, onShowChat }: OutputsProps) {
+function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, fromChat = false, onBackToChat, onShowChat }: OutputsProps) {
   const { Who } = useDeskName();
   const look = useLookOnly();
   const ticketId = ticket.id;
@@ -358,11 +360,14 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   });
   // Opened from a questions form's Preview: closing (Back, the back button, Esc) returns to the chat, on desktop too.
   const fromForm = !!from && !!onBackToChat;
-  const close = fromForm ? () => comments.leave(onBackToChat!) : closeReader;
-  useLayer(close, { active: readerOn || fromForm, skipInInputs: true });
+  // The shared ticket's page opens the chat's files here too: the same, without the form's bar (TicketPage.tsx).
+  const [ownPick, setOwnPick] = useState(false);
+  const toChat = fromForm || (fromChat && !!focus && !ownPick && !!onBackToChat);
+  const close = toChat ? () => comments.leave(onBackToChat!) : closeReader;
+  useLayer(close, { active: readerOn || toChat, skipInInputs: true });
   // On a phone the Back gesture closes the reader, not the ticket: the reader gets its own history entry. From a form,
   // browser Back on a desktop goes back to the chat too.
-  useBackEntry((readerOn && phone) || fromForm, close);
+  useBackEntry((readerOn && phone) || toChat, close);
   // The form question's options that have a mockup, to flip through and pick from.
   const formFiles = useMemo(() => (fromForm && files ? previewOptions(from!, new Set(files.map((f) => f.name))) : []), [fromForm, from, files]);
   const formAt = formFiles.findIndex((o) => o.file === open);
@@ -381,7 +386,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   };
   useEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [open]);
   const pick = (name: string) => {
-    const go = () => { asked.current = null; setOpen(name); setReading(true); setOpened(true); onOpenFile?.(name); };
+    const go = () => { asked.current = null; setOpen(name); setReading(true); setOpened(true); setOwnPick(true); onOpenFile?.(name); };
     // The row of the file that is open already loses nothing.
     if (name === open) go();
     else comments.leave(go);
@@ -465,7 +470,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const rawUrl = open ? api.outputUrl(slug, ticketId, open) : "";
   const binaryNote = (
     <div className="output-binary muted">
-      Binary file, {kb(current?.size ?? 0)}, no preview. <a href={open ? api.outputDownloadUrl(slug, ticketId, open) : ""} download={baseName(open ?? "")}>Download</a>
+      No preview for this file ({kb(current?.size ?? 0)}). <a href={open ? api.outputDownloadUrl(slug, ticketId, open) : ""} download={baseName(open ?? "")}>Download</a>
     </div>
   );
 
@@ -473,9 +478,9 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     <div className={`output-view${kind === "html" || kind === "pdf" ? ` ${kind}` : ""}${readerOn ? " reader" : ""}`} role={readerOn ? "dialog" : undefined} aria-label={readerOn ? baseName(open ?? "") : undefined}>
       {open && (
         <div className="output-bar">
-          {(readerOn || fromForm) && (
-            <button className="output-back" onClick={close} aria-label={fromForm ? "Back to the chat" : "Back to the files"}>
-              <ChevronLeftIcon size={14} /> {fromForm ? "Chat" : "Files"}
+          {(readerOn || toChat) && (
+            <button className="output-back" onClick={close} aria-label={toChat ? "Back to the chat" : "Back to the files"}>
+              <ChevronLeftIcon size={14} /> {toChat ? "Chat" : "Files"}
             </button>
           )}
           <span className="output-bar-name" title={ticket.outputDir ? `${ticket.outputDir}/${open}` : open}>{baseName(open)}</span>

@@ -290,7 +290,8 @@ export const isHeldLine = (line: string | undefined) => !!line && (line.startsWi
  * nothing for a held line that only repeats what the row already says ("In the 7:00 summary: Ready for review").
  */
 export function rowLine(line: string | undefined, says: (string | undefined)[]): string | undefined {
-  if (!line) return undefined;
+  // Just unsnoozed: the line is from before (a snoozed row shows none).
+  if (!line || line.startsWith("Snoozed:")) return undefined;
   const urgent = /^Urgent: (.)/.exec(line);
   if (urgent) return urgent[1].toUpperCase() + line.slice(urgent[0].length);
   const held = /^(?:In the \S+ summary|Held for [^:]+): (.+)$/.exec(line)?.[1].replace(/…$/, "").trim();
