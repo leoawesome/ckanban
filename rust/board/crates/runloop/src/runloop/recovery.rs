@@ -615,9 +615,10 @@ impl RunLoop {
                 if let Some(h) = crate::tickets::huddle_gate::start_gate(&*self.tickets.hooks(), &slug, &id, true) {
                     self.note(&slug, &id, &crate::tickets::huddle_gate::user_message(&h));
                 } else if let Err((_, reason)) = self.tickets.start_from_chat(&slug, &id, &token) {
-                    self.note(&slug, &id, &reason);
                     self.clear_start(&slug, &id, &token);
-                    self.fix_design(&slug, &id);
+                    if !self.fix_design(&slug, &id) {
+                        self.note(&slug, &id, &format!("Could not start: {reason}"));
+                    }
                 } else {
                     continue;
                 }

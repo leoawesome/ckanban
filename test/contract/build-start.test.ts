@@ -257,5 +257,8 @@ for (const from of ["planning", "done"]) {
     const t = await settled(d, slug, id);
     expect(t.status).not.toBe("planning");
     expect(t.error ?? null).toBeNull();
+    // One line in the history, so it can be counted later.
+    const said: string[] = (await d.api("GET", `${T}/${id}/comments`)).data.map((c: any) => c.text);
+    expect(said.filter(x => x.startsWith("Could not start"))).toEqual([expect.stringContaining("no mockup path")]);
   }, 60_000);
 }

@@ -547,10 +547,14 @@ impl Schedules {
                 lines.push(self.chain_line(slug, &j));
             }
             let intro = if lines.is_empty() { String::new() } else { format!("{}\n\n", lines.join("\n\n")) };
-            let input = obj(json!({
+            let mut input = obj(json!({
                 "title": a("title"), "body": format!("{intro}{}", a("body")), "status": "in_progress",
                 "mode": action.get("mode").cloned().unwrap_or(Value::Null), "jobId": st(&j, "id"),
             }));
+            // As a schedule's ticket: its first start waits for the online copy until 4 hours after the job was due
+            // (one run now by hand: from now).
+            let due = if late { st(&j, "at") } else { &fired_at };
+            input.insert(crate::tickets::writer::EXTRA_FIELDS.into(), json!({ (crate::index::desk::SCHEDULE_DUE): due }));
             return match self.d.tickets.create(slug, input) {
                 Ok(t) => {
                     let mut done = running.clone();

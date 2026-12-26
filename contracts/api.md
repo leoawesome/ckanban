@@ -1608,7 +1608,8 @@ What a fire does with it:
 - A ticket whose first start can't fetch the project's latest version (its online copy can't be reached) goes back to
   Ready with `waitsForAi` (`{provider, online: true, why, since, until, error}`, `lastActivity` = `why`) and no outcome.
   The board tries again every minute and starts it once the fetch works, until 4 hours after the schedule was due
-  (`scheduleDue`, a run started by hand: when it was started). Then it ends in Review, `blocked`, with the message any
+  (`scheduleDue`, a run started by hand: when it was started). The ticket of a one-time job (`/jobs`) waits the same way,
+  from the job's time. Then it ends in Review, `blocked`, with the message any
   other ticket gets at once. A message, a stop or a move ends the wait. The chat gets one note when it begins and one
   when it ends. Nobody rests meanwhile: a message isn't kept, it starts the ticket.
 - A teammate that no longer exists: no ticket; an `error` History entry `Didn't run: @x no longer exists` and
@@ -2907,6 +2908,7 @@ Notes:
   enough while the section names one page), or "User skipped mockups" with "Agreed design: ...". With `sawStatus` (pressed on the page) there is no error:
   the rest is saved, the ticket is in Planning, and the board asks its teammate there to settle the design and start the
   work; 200 with the ticket. The same happens when the plan loses its design while the ticket waits in Ready.
+  Each of these, and every other start that fails, leaves one comment that begins with "Could not start".
 - `body` with `expectedBody`: 409 when the description is no longer `expectedBody`, unless it already is `body` (the same
   save sent again; saved keys left out count as equal).
 - `tracking` (Tracking only; the user or a run): `true` stores `tracking: {on: true, since}` (kept when it is already on, unless a follow-up's request is showing: then `since` is renewed and the ticket goes quiet again); `false` removes it. Nothing else clears it: edits, messages, runs, outcomes and moves (Done included, and the move by hand that clears `snooze`) keep it. A tracked ticket has no `attention` (Need me, counts, badge, Inbox) and the helper sends it no alert, reminder or `notify_user` message (`reason: "tracking"`), except a follow-up: when one wakes it the board writes `tracking.wokeAt` (a missed one counts by `followUp.missedAt`), and the ticket asks as usual until the user opens it (`POST .../seen` without `auto` writes `tracking.seenAt`). Turning it off shows what it waits on now in Need me without a sound or push for it. While it is quiet, a chat message to it carries a note for the AI that a question it ends with shows no alert (not a follow-up's wake or a slash command).

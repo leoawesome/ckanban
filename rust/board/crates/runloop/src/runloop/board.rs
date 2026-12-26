@@ -1012,6 +1012,7 @@ impl RunLoop {
                         }
                         Ok(obj(json!({"status":"planning", "error":reason})))
                     });
+                    self.note(slug, id, &format!("Could not start: {reason}"));
                 }
                 return Some(reason);
             }
@@ -1040,6 +1041,7 @@ impl RunLoop {
             let mut p = self.end_status(&run);
             p.extend(obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null, "runStartedAt": null })));
             self.drop_run(&run, p);
+            self.note(slug, id, &format!("Could not start: {msg}"));
             return Some(msg);
         }
         self.keep_settings(&run);
@@ -1062,6 +1064,9 @@ impl RunLoop {
                     let mut p = m.end_status(&r2);
                     p.extend(if stopped { obj(json!({ "outcome": "stopped", "error": null })) } else { obj(json!({ "outcome": "failed", "error": e.to_string() })) });
                     m.end_patch(&r2.slug, &r2.id, p);
+                    if !stopped {
+                        m.note(&r2.slug, &r2.id, &format!("Run failed: the board hit an error ({e})."));
+                    }
                 })
                 .await;
             }
@@ -1248,7 +1253,10 @@ impl RunLoop {
         let why = why.strip_prefix("Still in Planning: ").unwrap_or(&why);
         let opts = ChatOptions { from_planner: true, writer: super::writer::By::Board.into(), ..Default::default() };
         match self.chat_now(slug, id, &crate::prompts::chat::design_missing_prompt(why), opts) {
-            Ok(_) => true,
+            Ok(_) => {
+                self.note(slug, id, &format!("Could not start yet: {why} The teammate looks at it."));
+                true
+            }
             Err(e) => {
                 eprintln!("[board] couldn't ask {slug}/{id} to settle its design: {}", e.message);
                 if t.status != "planning" {
@@ -1319,10 +1327,9 @@ impl RunLoop {
                     if status == "ready" {
                         me.clear_start(&r.slug, &r.id, &token);
                     }
-                    me.note(&r.slug, &r.id, &format!("Couldn't move it to {status}: {e}"));
                     // It has told the user that it goes on.
-                    if status == "ready" {
-                        me.fix_design(&r.slug, &r.id);
+                    if status != "ready" || !me.fix_design(&r.slug, &r.id) {
+                        me.note(&r.slug, &r.id, &format!("Couldn't move it to {status}: {e}"));
                     }
                 }
             }
@@ -1363,8 +1370,9 @@ impl RunLoop {
             if me.switch_to_one_session(&r.slug, &t) {
                 let patch = obj(json!({ "status": "ready" }));
                 if let Err((_, e)) = me.tickets.update(&r.slug, &r.id, &patch, false) {
-                    me.note(&r.slug, &r.id, &format!("Couldn't start the work as one session: {e}"));
-                    me.fix_design(&r.slug, &r.id);
+                    if !me.fix_design(&r.slug, &r.id) {
+                        me.note(&r.slug, &r.id, &format!("Couldn't start the work as one session: {e}"));
+                    }
                 }
             }
         })
@@ -2098,6 +2106,11 @@ mod self_move_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn pending_start_edited_restart() { pending_start("edit", true).await; }
 
+    fn could_not_start(b: &Board, id: &str) -> Vec<String> {
+        let p = b.core.tickets.ticket_dir("b", id).join("comments.jsonl");
+        std::fs::read_to_string(p).unwrap_or_default().lines().filter(|l| l.contains("\"Could not start")).map(str::to_owned).collect()
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn planning_blocks_direct_dispatch_and_recovers_a_chat_start() {
         use super::super::wiring::RunHooks;
@@ -2117,6 +2130,9 @@ mod self_move_tests {
         assert!(b.runs.is_running("b", &ui));
         let told = b.runs.run_of("b", &ui).unwrap().chat().unwrap();
         assert!(told.text.contains("Target design") && told.refine() && !told.user, "{}", told.text);
+        // The told run itself fails in this bare setup, in the background: its own line may be there already.
+        let lines = could_not_start(&b, &ui);
+        assert_eq!(lines.iter().filter(|l| l.contains("Could not start yet: ")).count(), 1, "{lines:?}");
         let hooks = RunHooks { runs: b.runs.clone() };
         run.st.lock().chat = Some(Chat { user:true, mode:"refine".into(), text:"go ahead with the design".into(), ..Default::default() });
         b.runs.state.lock().runs.insert(RunLoop::key("b", &main), run.clone());

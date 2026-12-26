@@ -106,7 +106,7 @@ beforeAll(async () => {
   d = await startRoomDaemon({
     env: { CKANBAN_TICK_MS: "500", CKANBAN_ONLINE_RETRY_MS: "500" },
     before: ({ home }) => {
-      for (const slug of ["back", "stop", "move", "write", "gone", "skip", "hand", "again", "task"]) board(home, slug);
+      for (const slug of ["back", "stop", "move", "write", "gone", "skip", "hand", "again", "task", "job"]) board(home, slug);
       board(home, "ends", [{ id: "ends0one", dueAgo: 4 * HOUR - LEFT_MS }]);
       board(home, "late", [{ id: "late0one", dueAgo: 5 * HOUR }]);
       offline("ends");
@@ -242,6 +242,19 @@ test("a message to a waiting ticket takes over: it is tried at once, as any mess
   await Bun.sleep(1_500);
   expect((await T("write", id)).runCount).toBe(1);
   expect(count(await texts("write", id), START)).toBe(0);
+}, 60_000);
+
+test("a one-time job's ticket waits the same way and starts once the online copy is back", async () => {
+  offline("job");
+  const j = await d.api("POST", `${P("job")}/jobs`, { name: "Post once", at: new Date(Date.now() + 1_000).toISOString(), action: { kind: "ticket", title: "Post once", body: "Go." } });
+  expect(j.status).toBe(201);
+  const id = await until(async () => (await d.api("GET", `${P("job")}/jobs/${j.data.id}`)).data.result?.ticketId as string | undefined, 20_000, "the job to fire");
+  await waits("job", id);
+  online("job");
+  const t = await ended("job", id);
+  expect(t).toMatchObject({ runCount: 1, outcome: "done" });
+  const said = await texts("job", id);
+  expect([began(said), count(said, START), count(said, "Could not start")]).toEqual([1, 1, 0]);
 }, 60_000);
 
 test("a ticket started by hand still stops at once with the usual message", async () => {
