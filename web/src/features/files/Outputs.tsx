@@ -12,6 +12,7 @@ import { baseName, BINARY, dragFile, HTML, IMAGE, MARKDOWN } from "../../lib/sha
 import { ShareMenu } from "./ShareMenu";
 import { useLayer } from "../../lib/layers";
 import { useBackEntry } from "../../app/backEntry";
+import { besideChat, useFrameOver } from "../../app/ticketFrame";
 import { usePhone } from "../../hooks/usePhone";
 import { PdfView } from "./PdfView";
 import { browserStore } from "../../lib/drafts";
@@ -250,10 +251,20 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   const [filter, setFilter] = useState("");
   // Narrow (phone or a narrow panel): the list fills the tab and a tapped file opens in a full-height reader.
   const [box, setBox] = useState<HTMLElement | null>(null);
-  const [narrow, setNarrow] = useState(false);
+  const [slim, setNarrow] = useState(false);
+  // Opened beside the Chat page's chat, a file gets the whole window. It stays the reader there, until it closed and the
+  // ticket is small again.
+  const [lent, setLent] = useState(() => !!focus && besideChat());
+  const narrow = slim || lent;
   const [reading, setReading] = useState(!!focus);
   // A file was opened (tapped or asked for), not just picked by the board to show beside the list.
   const [opened, setOpened] = useState(!!focus);
+  useFrameOver("file", lent && reading);
+  useEffect(() => {
+    if (!lent || reading) return;
+    const timer = setTimeout(() => setLent(false), 300);
+    return () => clearTimeout(timer);
+  }, [lent, reading]);
   const phone = usePhone();
   const bodyRef = useRef<HTMLDivElement>(null);
   // The file asked for by name (a Preview or file link), until the user picks another: found or reported missing, never
@@ -386,7 +397,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   };
   useEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [open]);
   const pick = (name: string) => {
-    const go = () => { asked.current = null; setOpen(name); setReading(true); setOpened(true); setOwnPick(true); onOpenFile?.(name); };
+    const go = () => { if (narrow && besideChat()) setLent(true); asked.current = null; setOpen(name); setReading(true); setOpened(true); setOwnPick(true); onOpenFile?.(name); };
     // The row of the file that is open already loses nothing.
     if (name === open) go();
     else comments.leave(go);

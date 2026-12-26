@@ -45,6 +45,16 @@ impl ChatPage {
         runs_on_json(ais, &r.ai, r.model.as_deref(), r.effort.as_deref())
     }
 
+    /// What the user can answer in place (`index::reply_here`).
+    fn answer_here(&self, board: &str, list: &BoardList, t: &Tk, attention: &Value) -> Value {
+        if attention.is_null() {
+            return Value::Null;
+        }
+        let live = &*self.d.core.reads.live;
+        let session = |x: &Tk| x.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
+        crate::index::reply_here::answer_of(list, t, attention, &session, &|x| live.running(board, x))
+    }
+
     /// One ticket as a line shows it; `state` `gone` when it was deleted.
     pub fn ticket(&self, board: &str, id: &str) -> Value {
         self.ticket_with(board, id, &Ais::new())
@@ -56,7 +66,7 @@ impl ChatPage {
         let profile = self.data().profile(board).map(|p| p.record.0).unwrap_or_default();
         let name = profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(board).to_string();
         let Some(t) = list.get(id) else {
-            return json!({ "board": board, "boardName": name, "id": id, "title": null, "state": "gone", "status": null, "label": null, "ask": null, "who": null, "at": null, "runsOn": null });
+            return json!({ "board": board, "boardName": name, "id": id, "title": null, "state": "gone", "status": null, "label": null, "ask": null, "who": null, "at": null, "runsOn": null, "answer": null });
         };
         let live = &*self.d.core.reads.live;
         let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
@@ -73,6 +83,7 @@ impl ChatPage {
             "board": board, "boardName": name, "id": id, "title": t.title, "state": state, "status": t.status,
             "label": attention["label"], "ask": crate::index::routes::ask_of(t, &attention, session.as_ref()),
             "who": people.sits(&list, t, &profile), "at": at, "runsOn": self.runs_on(&list, t, &profile, &people, ais),
+            "answer": self.answer_here(board, &list, t, &attention),
         })
     }
 
@@ -85,7 +96,7 @@ impl ChatPage {
         let mut seen: std::collections::HashSet<(String, String)> = Default::default();
         let mut boards: std::collections::HashMap<String, (Map<String, Value>, crate::index::desk::People)> = Default::default();
         let ais = Ais::new();
-        let mut row = |r: &Value, state: &str, label: Value, line: Value, at: Value| {
+        let mut row = |r: &Value, state: &str, attention: &Value, line: Value, at: Value| {
             let (Some(slug), Some(id)) = (r["profile"].as_str(), r["id"].as_str()) else { return };
             if !seen.insert((slug.into(), id.into())) {
                 return;
@@ -95,22 +106,23 @@ impl ChatPage {
             let Some(t) = list.get(id) else { return };
             out.push(json!({
                 "board": slug, "boardName": r["profileName"], "id": id, "title": t.title, "state": state, "status": t.status,
-                "label": label, "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),
+                "label": attention["label"], "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),
                 "runsOn": self.runs_on(&list, t, profile, people, &ais),
+                "answer": self.answer_here(slug, &list, t, attention),
             }));
         };
         if let (_, Value::Array(rows)) = reads.inbox() {
             for r in rows.iter().filter(|r| r["snoozedUntil"].is_null()) {
                 let a = &r["attention"];
-                row(r, state_of(a["kind"].as_str().unwrap_or("")), a["label"].clone(), r["ask"].clone(), a["since"].clone());
+                row(r, state_of(a["kind"].as_str().unwrap_or("")), a, r["ask"].clone(), a["since"].clone());
             }
         }
         let (status, v) = reads.since(&format!("scope=since&limit={DONE_MAX}&since={since}"));
         if status == 200 {
             for r in v["tickets"].as_array().into_iter().flatten() {
                 match r["group"].as_str() {
-                    Some("working") => row(r, "working", Value::Null, r["line"].clone(), r["at"].clone()),
-                    Some("finished") if r["status"] == "done" => row(r, "done", Value::Null, Value::Null, r["at"].clone()),
+                    Some("working") => row(r, "working", &Value::Null, r["line"].clone(), r["at"].clone()),
+                    Some("finished") if r["status"] == "done" => row(r, "done", &Value::Null, Value::Null, r["at"].clone()),
                     _ => {}
                 }
             }

@@ -2370,6 +2370,13 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
 - `runsOn`: what the ticket runs on, in the same shape, only when that isn't its teammate's AI and model: a `model` picked for this
   ticket, or a conversation that goes on where the teammate ran before. Else null (also when only the effort differs).
 
+- `answer`: what the user can answer without opening the ticket, else null: `{ticketId, id, form}`. `ticketId` is the chat that gets the
+  answer (a task's, when the ticket waits for its task). `form` is the open questions form, `{key, questions}` with every question and choice
+  (`key`: under which the page keeps its picks, the first of the forms asked one after another); null when the ticket asked in words, or
+  stopped and goes on after a reply. A message that waits for its Send, a key, a connection and a card have none: they need the ticket.
+  The page sends the answer as the ticket's own form does, `POST .../tickets/<ticketId>/chat`, with `answers: <id>`: when that question was
+  answered or replaced meanwhile the board refuses it with 409 and writes nothing.
+
 Event: `chatpage.updated` `{bot}` when a chat gets a line or was seen (`bot` null: the settings or the list of chats changed).
 
 ## Huddles
@@ -2989,7 +2996,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?, typed?, own?, restartEligible?, requestId?}` (`typed: true` from the page: the user typed it; `own`: the words they typed in a message the page put together; kept in the run log as `by` and `typed`) | 202 `TicketView` (a known `requestId` adds `sentBefore`, see "Messages sent once"; the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 not the user or a live run, 409 loop or conflict, 500 other refusals (see Quirks), 503 the same message is still going in (see "Messages sent once") |
+| POST | `/chat` | `{text, fresh?, keep?, typed?, own?, restartEligible?, requestId?, answers?}` (`answers`: the question it answers, as `answer.id` in the Chat page's tickets: 409 when that one isn't open any more; a known `requestId` comes first; `typed: true` from the page: the user typed it; `own`: the words they typed in a message the page put together; kept in the run log as `by` and `typed`) | 202 `TicketView` (a known `requestId` adds `sentBefore`, see "Messages sent once"; the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 not the user or a live run, 409 loop or conflict, 500 other refusals (see Quirks), 503 the same message is still going in (see "Messages sent once") |
 | POST | `/queued/:msgId` (all three: user or live run; a remote agent 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 (also PATCH: the user's yes to a message, `send-m_…`, changes only on its card) |

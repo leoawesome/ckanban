@@ -1,6 +1,6 @@
 // The rows of a chat: messages, replies with their tickets, the board's news and reminders. Drawn the same in the live chat
 // and around a search's hit.
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo, useState, type ReactNode } from "react";
 import { toast } from "../../components/toast";
 import { CheckIcon, ClockIcon } from "../../components/icons";
 import type { PageTicket } from "../../lib/api";
@@ -8,7 +8,7 @@ import { ReplyActions, TimeDivider, Turn } from "../chat/ConvTurn";
 import { UserMessage } from "../chat/MessageActions";
 import { Markdown } from "../chat/Transcript";
 import { replyText } from "../ticket/simplifyText";
-import { newestRows, ruleChanged, splitReplies, withoutIds, type ChatRow } from "./chatRows";
+import { ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow } from "./chatRows";
 import { NewsTime, TicketRows } from "./TicketRows";
 
 /** Drawn again only when the words change: live text comes many times a second. */
@@ -17,10 +17,14 @@ export const Words = memo(function Words({ text, writing }: { text: string; writ
 });
 export const shownReply = (text: string) => replyText(splitReplies(text).text);
 
-export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, onChange, retry, under }: {
+export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, under }: {
   rows: ChatRow[];
   tickets: Record<string, PageTicket>;
   current: string | null;
+  /** Tickets the chat names again below these rows. */
+  later?: ReadonlySet<string>;
+  /** Counts the times a ticket lay over the chat (TicketRows). */
+  round?: number;
   /** The entry a search found: marked. */
   hit?: string;
   /** The teammate that read the last message. */
@@ -33,11 +37,14 @@ export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, o
   /** Under the newest row, when it is a reply (suggested answers). */
   under?: ReactNode;
 }) {
-  const newest = newestRows(rows);
+  /** The question the user is in: it keeps its row while the chat goes on below it. */
+  const [held, setHeld] = useState<{ key: string; row: string } | null>(null);
+  const place = ticketPlaces(rows, later, held);
   const lastUser = rows.findLast((r) => r.kind === "user")?.uuid;
   const lastReply = rows.findLast((r) => r.kind === "reply")?.uuid;
-  const list = (r: ChatRow) => r.tickets.length > 0 && (
-    <TicketRows list={r.tickets} tickets={tickets} newest={(k) => newest.get(k) === r.uuid} current={current} onOpen={onOpenTicket} />
+  const list = (r: ChatRow, i: number) => r.tickets.some((t) => place(t.key, i) !== "none") && (
+    <TicketRows list={r.tickets} tickets={tickets} place={(k) => place(k, i)} current={current} round={round} onOpen={onOpenTicket}
+      onHold={(key, inside) => setHeld((h) => (h?.key === key && h.row === r.uuid ? (inside ? h : null) : inside ? { key, row: r.uuid } : h))} />
   );
   return rows.map((r, i) => {
     const mark = r.kind === "news" ? r.list.some((n) => n.uuid === hit) : r.uuid === hit;
@@ -64,7 +71,7 @@ export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, o
                 </span>}
               </div>
             )}
-            {list(r)}
+            {list(r, i)}
             {r.e.saved && (
               <div className="chatp-saved">
                 <CheckIcon size={14} aria-hidden />{ruleChanged(r.e.saved) ? <div>{r.e.saved.split("\n").map((l, n) => <div key={n}>{l}</div>)}</div> : <span title={r.e.saved}>Saved</span>}
@@ -73,7 +80,7 @@ export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, o
             )}
             {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => withoutIds(shownReply(r.e.text!))} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
           </>,
-        ) : r.kind === "news" ? turn(list(r))
+        ) : r.kind === "news" ? turn(list(r, i))
           : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span><NewsTime at={r.at} /></div>)}
         {i === rows.length - 1 && under}
       </Fragment>

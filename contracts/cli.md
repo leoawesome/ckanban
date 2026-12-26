@@ -762,7 +762,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 |---|---|---|
 | `list_profiles` | GET `/api/profiles` | list boards and their folders (same text as `ckanban profiles`) |
 | `list_tickets` | GET `{t}?scope=list&...`, with `allBoards` GET `/api/tickets?scope=find` | a page of tickets (same text as `ticket list`, MCP wording for More/Done hints) |
-| `get_ticket` | GET `{t}/{id}`, GET `{t}/{id}/comments?last=50[&before=]` | one ticket with its newest comments (same text as `ticket show`) |
+| `get_ticket` | GET `{t}/{id}`, GET `{t}/{id}/comments?last=50[&before=]` | one ticket with its newest comments (same text as `ticket show`), and every question and choice of its open form |
 | `get_family` | GET `{t}/{id}/family` | a ticket's whole family tree with sessions and last results |
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1`, in a Chat page reply GET `/api/chat-page/chats/{bot}/search?q=&from=` | search earlier chat messages of a ticket, or of the Chat page chat it runs in |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |

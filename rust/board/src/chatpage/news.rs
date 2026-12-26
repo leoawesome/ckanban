@@ -31,6 +31,8 @@ use crate::tickets::send_cards;
 /// The most tickets `since_last_reply` names, and the longest quote of one.
 const SINCE_MAX: usize = 12;
 const QUOTE_MAX: usize = 200;
+/// The most questions of one form written out.
+const QUESTIONS_MAX: usize = 10;
 /// How far back it looks when the chat was silent for long.
 const SINCE_DAYS: f64 = 31.0;
 
@@ -496,6 +498,25 @@ pub fn quote(s: &str) -> String {
     json!(if cut.len() < one.len() { format!("{cut}…") } else { cut }).to_string()
 }
 
+/// Every question of an open form with its choices, so the teammate knows all of what is asked, not only the first.
+fn form_lines(questions: &Value) -> Vec<String> {
+    let all: Vec<&Value> = questions.as_array().into_iter().flatten().collect();
+    let mut out: Vec<String> = all
+        .iter()
+        .take(QUESTIONS_MAX)
+        .enumerate()
+        .map(|(n, q)| {
+            let options: Vec<String> = q["options"].as_array().into_iter().flatten().filter_map(|o| Some(quote(o["label"].as_str()?))).collect();
+            let choices = if options.is_empty() { String::new() } else { format!(" Choices{}: {}", if q["multiSelect"] == true { " (any of them)" } else { "" }, options.join(", ")) };
+            format!("  Question {} of {}: {}{choices}", n + 1, all.len(), quote(q["question"].as_str().unwrap_or("")))
+        })
+        .collect();
+    if all.len() > QUESTIONS_MAX {
+        out.push(format!("  {} more questions: get_ticket shows them all", all.len() - QUESTIONS_MAX));
+    }
+    out
+}
+
 fn since_text(mut tickets: Vec<Value>) -> String {
     let order = ["asks", "stuck", "check", "done", "working", "waiting"];
     let rank = |t: &Value| order.iter().position(|s| t["state"] == *s);
@@ -518,6 +539,7 @@ fn since_text(mut tickets: Vec<Value>) -> String {
         };
         let why = [s("ask"), s("label")].into_iter().find(|w| !w.is_empty() && matches!(s("state"), "asks" | "stuck")).map(|w| format!(": {}", quote(w))).unwrap_or_default();
         out.push(format!("- {} ({}, board {}) {state}{why}", quote(s("title")), s("id"), s("board")));
+        out.extend(form_lines(&t["answer"]["form"]["questions"]));
     }
     if more > 0 {
         out.push(format!("- and {more} more"));

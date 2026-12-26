@@ -5,7 +5,7 @@ export type EnterKeyLike = { key: string; shiftKey: boolean; nativeEvent: { isCo
 const TOUCH_QUERY = "(hover: none) and (pointer: coarse)";
 
 // globalThis, not window: the server typecheck (no DOM types) also sees this file through its test.
-const isTouch = () => !!(globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia?.(TOUCH_QUERY).matches;
+export const isTouch = () => !!(globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia?.(TOUCH_QUERY).matches;
 
 /**
  * Whether this keydown should send the message. Enter sends and Shift+Enter adds a new line, except on

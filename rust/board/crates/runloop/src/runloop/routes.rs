@@ -468,6 +468,15 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         }
         Sent::Busy => return Err((503, sent_ids::BUSY.into())),
     };
+    // The question this answers (the Chat page): one that was answered, asked again or taken back since is refused, so the
+    // words never land under another question.
+    if let Some(asked) = b.get("answers").and_then(Value::as_str) {
+        let now = runs.tickets.get(slug, id).unwrap_or(target.clone());
+        let session = now.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s));
+        if crate::index::reply_here::question_id(&now, session.as_ref(), runs.is_running(slug, id)).as_deref() != Some(asked) {
+            return Err((409, "This question was answered or has changed. Your answer was not sent.".into()));
+        }
+    }
     let mentions = match b.get("mentions") {
         None => &[][..],
         Some(Value::Array(items)) => items.as_slice(),

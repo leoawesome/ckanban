@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useFrameOver } from "../app/ticketFrame";
 import { Modal } from "./Modal";
 import { ChevronLeftIcon, ChevronRightIcon, ExternalIcon, ImageIcon } from "./icons";
 import { ZoomSlider, ZoomStage, useZoom } from "./ZoomPicture";
@@ -22,6 +23,7 @@ export function PhotoViewer({ photos, names, start, broken, onBroken, onClose }:
   onBroken?: (src: string) => void;
   onClose: () => void;
 }) {
+  useFrameOver("window");
   const [at, setAt] = useState(start);
   const [ownBroken, setOwnBroken] = useState<ReadonlySet<string>>(() => new Set());
   const failed = broken ?? ownBroken;

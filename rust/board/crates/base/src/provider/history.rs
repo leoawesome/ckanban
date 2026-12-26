@@ -55,7 +55,7 @@ pub struct Parsed {
     pub entries: Arc<Vec<Value>>,
     pub artifacts: Vec<Value>,
     pub last_message: Value,
-    /// `pendingSince`: openQuestions, openForm, openAsk?, openFormId?, openFormAt?, pendingProposal, pendingProposalId?, pendingTeammates,
+    /// `pendingSince`: openQuestions, openForm, openAsk?, openFormId?, openFormAt?, openFormRow?, pendingProposal, pendingProposalId?, pendingTeammates,
     /// pendingSquads, pendingAutomations, pendingKeys, pendingConnects, pendingScheduleDeletes, pendingHelperRules.
     pub pending: Obj,
     pub cache: Value,

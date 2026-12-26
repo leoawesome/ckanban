@@ -45,7 +45,7 @@ export function ChatPage({ page, phone, tools, covered, place, onPlace, onOpenTi
   covered: boolean;
   place: ChatPlace;
   onPlace: (p: ChatPlace) => void;
-  /** Opens a ticket as everywhere else: always on a phone, "Open full size" on a computer. */
+  /** Opens a ticket as everywhere else: on a phone. */
   onOpenTicket: (board: string, id: string) => void;
   /** The teammate's own page under Team, by its permanent id (`bot`), as Team knows it; "": Team itself. */
   onOpenTeammate: (bot: string) => void;
@@ -102,7 +102,7 @@ function Page({ page, state, phone, tools, covered, place, onPlace, onOpenTicket
       {!phone && (wide || side === "mates") && list}
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered}
         onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
-      {!phone && <TicketsSide all={all} ticket={place.ticket} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} onFullSize={onOpenTicket} />}
+      {!phone && <TicketsSide all={all} ticket={place.ticket} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
     </div></MatesContext.Provider>
   );

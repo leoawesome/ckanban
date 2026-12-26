@@ -665,9 +665,10 @@ export const api = {
    *  `requestId`: a Retry repeats its message's id, and the board takes a repeated id once (`sentBefore`: when).
    *  `typed: true`: the user typed the words. Without it they are ones the page put together or the user only tapped, so
    *  an @name in them calls no visitor and they are never taken for the user's.
-   *  `own`: the words in such a message the user did type; the run log keeps them as theirs (`by`, `typed`). */
-  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; mentions?: PickedMention[]; restartEligible?: boolean; requestId?: string; signal?: AbortSignal } = {}) =>
-    req<Ticket & { guestTurn?: string; shareMessage?: string; sentBefore?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: opts.requestId ?? crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), mentions: opts.mentions, typed: opts.typed === true, own: opts.own, restartEligible: opts.restartEligible === true }, opts.signal),
+   *  `own`: the words in such a message the user did type; the run log keeps them as theirs (`by`, `typed`).
+   *  `answers`: the question it answers (PageTicket.answer.id): refused (409) once that one is answered or replaced. */
+  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; mentions?: PickedMention[]; restartEligible?: boolean; requestId?: string; answers?: string; signal?: AbortSignal } = {}) =>
+    req<Ticket & { guestTurn?: string; shareMessage?: string; sentBefore?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: opts.requestId ?? crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), mentions: opts.mentions, typed: opts.typed === true, own: opts.own, restartEligible: opts.restartEligible === true, answers: opts.answers }, opts.signal),
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),

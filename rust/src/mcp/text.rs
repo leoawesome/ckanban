@@ -101,6 +101,11 @@ pub fn ticket_text(tk: &Value, comments: &[Value], earlier: Option<(i64, String)
     if let Some(plan) = plan_line(tk, ckanban_core::time::now_ms()) {
         lines.push(plan);
     }
+    let own = tk.as_object().map(|o| ckanban_board::index::ticket::Tk::from_json(o.clone(), false));
+    if let Some(form) = own.and_then(|o| ckanban_board::index::reply_here::form_text(&o, get(tk, "session"))) {
+        lines.push(String::new());
+        lines.push(form);
+    }
     let body = s(tk, "body").map(trim).unwrap_or("");
     lines.push(String::new());
     lines.push(if body.is_empty() { "(no description)".into() } else { body.to_string() });

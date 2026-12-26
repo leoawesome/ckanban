@@ -708,6 +708,11 @@ pub fn pending_since(entries: &[Value]) -> Obj {
     if let Some(f) = form {
         o.insert("openFormId".into(), f.get("uuid").cloned().unwrap_or(Value::Null));
         o.insert("openFormAt".into(), f.get("at").cloned().unwrap_or(Value::Null));
+        // Asked again without an answer in between: all of them, oldest first (the page keeps the picks under the first).
+        let row: Vec<&Value> = entries[last(closes_form)..].iter().filter(|e| truthy(e.get("questions"))).collect();
+        if row.len() > 1 {
+            o.insert("openFormRow".into(), uuids(&row, "questions"));
+        }
     }
     let card = after.iter().rev().find(|e| truthy(e.get("proposal")));
     o.insert("pendingProposal".into(), card.and_then(|e| e.get("proposal")).cloned().unwrap_or(Value::Null));

@@ -357,6 +357,42 @@ test("refused: a ticket of nobody's chat unless the message names it, and a ques
   ids.late = id;
 }, 120_000);
 
+test("a row carries what the ticket asks, to answer it in place; an older question can't be answered any more", async () => {
+  const two = { ...form("Which cover?") } as any;
+  two.tools[0].input.questions.push({ question: "Which boxes?", options: [{ label: "Small" }, { label: "Large" }], multiSelect: true });
+  const [made] = await say("Start the covers", [make("one", "Covers", [two, { ...form("Which day?"), waitFile: s.gate("covers").file }, done])]);
+  const id = made.data.id;
+  await settled(d, "one", id, (t) => t.session?.openQuestions === 2);
+  const list = async () => (await asUser(d.url, "GET", `/api/chat-page/tickets?since=${encodeURIComponent(at)}`)).data.tickets.find((t: any) => t.id === id);
+  const first = (await until(async () => { const t = await list(); return t?.answer ? t : null; }, 10_000, "the open question")).answer;
+  const open = (await view(d, "one", id)).session.openFormId;
+  expect(first).toMatchObject({ ticketId: id, id: open, form: { key: open, questions: [{ question: "Which cover?", options: [{ label: "Red" }, { label: "Blue" }] }, { question: "Which boxes?", multiSelect: true }] } });
+  // The chat's own rows have the same.
+  await until(async () => (await asUser(d.url, "GET", chat)).data.tickets[`one/${id}`]?.answer?.id === open, 10_000, "the chat's row");
+
+  const send = (text: string, answers: string, requestId = crypto.randomUUID()) => asUser(d.url, "POST", `${T("one")}/${id}/chat`, { text, answers, requestId }, { headers: { "x-ckanban-source": "ui" } });
+  const words = "My answers:\n- Which cover? → Blue\n- Which boxes? → Small; Large";
+  expect((await send(words, "another")).status).toBe(409);
+  expect((await view(d, "one", id)).session.openQuestions).toBe(2);
+  const same = crypto.randomUUID();
+  expect((await send(words, open, same)).status).toBe(202);
+  // The same press again is the same message, also when its question is gone by now.
+  const again = await send(words, open, same);
+  expect([again.status, typeof again.data.sentBefore]).toEqual([202, "string"]);
+  await until(async () => (await list())?.state === "working", 10_000, "the ticket to go on");
+  expect((await list()).answer).toBeNull();
+  const late = await send(words, open);
+  expect([late.status, late.data.error]).toEqual([409, "This question was answered or has changed. Your answer was not sent."]);
+  s.gate("covers").release();
+  await settled(d, "one", id, (t) => t.session?.openQuestions === 1);
+  await until(async () => (await list())?.answer?.form?.questions[0].question === "Which day?", 10_000, "the next question");
+  expect((await send(words, open)).status).toBe(409);
+  expect(s.runs("covers").filter((r) => (r.prompt ?? "").includes("Small; Large"))).toHaveLength(1);
+  expect((await send("My answers:\n- Which day? → Red", (await list()).answer.id)).status).toBe(202);
+  await settled(d, "one", id, (t) => t.status === "review");
+  await quiet();
+}, 90_000);
+
 test("what the user does themselves is no news", async () => {
   await until(async () => (await view(d, "two", ids.Roses)).status === "review", 5_000, "Roses in Review");
   const before = news(ids.Roses);

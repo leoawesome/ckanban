@@ -44,8 +44,22 @@ export function newestRows(rows: ChatRow[]): Map<string, string> {
   return at;
 }
 
-/** What an older line of the board told: a newer one says how the ticket is now. */
-export const PAST_WORDS: Record<ChatNews["what"], string> = { asks: "Asked you", ready: "Was ready to check", stuck: "Got stuck", done: "Done" };
+/** What a row shows of a ticket it names: all of it (`now`), its name alone, or nothing. */
+export type TicketPlace = "now" | "name" | "none";
+/**
+ * Each ticket stands once with its state, its question and its buttons: in the last row that names it, or in `held`, the
+ * row the user is answering in (it must not move away under them). An older row keeps the name as a link, and one that the
+ * ticket's news follows directly leaves it out. `later`: tickets the chat names again below these rows (a search's page).
+ */
+export function ticketPlaces(rows: ChatRow[], later?: ReadonlySet<string>, held?: { key: string; row: string } | null): (key: string, row: number) => TicketPlace {
+  const newest = newestRows(rows);
+  if (held && rows.some((r) => r.uuid === held.row && r.tickets.some((t) => t.key === held.key))) newest.set(held.key, held.row);
+  return (key, i) => {
+    if (newest.get(key) === rows[i].uuid) return later?.has(key) ? "name" : "now";
+    const next = rows[i + 1];
+    return rows[i].kind === "reply" && next?.kind === "news" && next.tickets.some((t) => t.key === key) ? "none" : "name";
+  };
+}
 
 const REPLIES = /<ckanban-replies\s*>([\s\S]*?)<\/ckanban-replies\s*>/g;
 /** A reply's words and the answers it suggests: until the server cuts its hidden block out, it stands in the text. */
@@ -70,7 +84,7 @@ export const oneLine = (text: string) => plainPreview(withoutIds(text.replace(/(
 
 /** The ticket as a row shows it before its state is read, or when the answer left it out. */
 export const unknownTicket = (t: NamedTicket): PageTicket =>
-  ({ board: t.board, boardName: "", id: t.id, title: t.title, state: "waiting", status: null, label: null, ask: null, who: null, at: null });
+  ({ board: t.board, boardName: "", id: t.id, title: t.title, state: "waiting", status: null, label: null, ask: null, who: null, at: null, answer: null });
 
 /** A kept line was taken out or replaced (the board's words, `keep_rule` in rust/board/src/chatpage/rules.rs): the reply
  *  says which, so none goes unseen. */

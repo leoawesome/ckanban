@@ -55,7 +55,7 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
  * Keys: 1-9 pick an option, ↑/↓ move between the answers without picking, Enter goes next, Backspace/← goes back when
  * not typing.
  */
-export function QuestionsForm({ questions, answered, answer, replaced, closed, skipped, onReopen, why, replied, disabled: off, onSubmit, onClose, storageKey, earlier, onPreview, loadMockup }: {
+export function QuestionsForm({ questions, answered, answer, replaced, closed, skipped, onReopen, why, replied, disabled: off, onSubmit, onClose, storageKey, earlier, onPreview, loadMockup, quiet }: {
   questions: Question[];
   answered: boolean;
   /** The message that answered it (its "My answers:" list pairs each question with its answer), when known. */
@@ -85,6 +85,8 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   storageKey?: string;
   /** The form before this one, which the user answered with a typed message: his own picks there are filled in here. */
   earlier?: { key: string; questions: Question[] };
+  /** Never takes the keyboard when it arrives: it stands among other things (the Chat page). */
+  quiet?: boolean;
 }) {
   const { who, Who } = useDeskName();
   const ids = useId();
@@ -139,7 +141,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   useEffect(() => {
     // It takes the keyboard on every move of its own; when it arrives, only if nobody is using it.
     const open = !answered && !replaced && !closed && !replied;
-    if (open && root.current && (shownStep.current !== step || !keyboardTaken(root.current))) root.current.focus({ preventScroll: true });
+    if (open && root.current && (shownStep.current !== step || (!quiet && !keyboardTaken(root.current)))) root.current.focus({ preventScroll: true });
     // A step on the phone can be shorter than the one before: bring the card's top back into view if it went above.
     const el = root.current;
     const log = el?.closest(".chat-log");

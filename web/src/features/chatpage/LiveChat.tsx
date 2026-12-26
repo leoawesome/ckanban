@@ -36,9 +36,18 @@ const OLDER_AT = 240;
 /** Closer to the end than this, the user has read what came last. */
 const AT_END = 60;
 
+/** For this long after a tap or a key in a question, the chat doesn't move it. */
+const IN_FORM_MS = 30_000;
+
 /** A message on its way: `known`, the entries there were, so an older message with the same words isn't taken for it. */
 interface Pending { id: number; text: string; queued: boolean; sent: boolean; known: Set<string> }
 let seq = 0;
+
+function useRounds(covered: boolean): number {
+  const n = useRef({ covered, rounds: 0 });
+  if (n.current.covered !== covered) n.current = { covered, rounds: n.current.rounds + (covered ? 0 : 1) };
+  return n.current.rounds;
+}
 
 export function LiveChat({ chat, home, data, phone, covered, current, onOpenTicket, onChange }: {
   chat: PageChat;
@@ -125,7 +134,20 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   useEffect(() => { if (shown.length !== pending.length) setPending(shown); }, [shown, pending]);
 
   const scroller = useRef<HTMLDivElement>(null);
-  const { stickToBottom, lastGap, pressing, noteScroll } = useChatFollow(scroller, () => {});
+  /** Under the last row stands nothing that is newer than its question. */
+  const askLast = useRef(false);
+  /** The question he works in (its row): what comes in below it doesn't move it away. */
+  const inForm = useRef<{ row: HTMLElement; at: number } | null>(null);
+  const touch = (e: { target: EventTarget }) => {
+    const row = (e.target as Element).closest<HTMLElement>(".tk.asking");
+    if (row) inForm.current = { row, at: Date.now() };
+  };
+  const { stickToBottom, lastGap, pressing, noteScroll, endOf } = useChatFollow(scroller, () => {}, () => {
+    const el = scroller.current;
+    const mine = inForm.current;
+    if (mine && el?.contains(mine.row) && mine.row.matches(".asking") && (mine.row.contains(document.activeElement) || Date.now() - mine.at < IN_FORM_MS)) return mine.row;
+    return askLast.current ? [...el?.querySelectorAll(".turn") ?? []].at(-1)?.querySelector<HTMLElement>(".tk.asking") ?? undefined : undefined;
+  });
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   /** Where the log stood, to keep the same line in place when older messages come in above it. */
@@ -137,9 +159,13 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     const first = entries[0]?.uuid ?? "";
     const { first: before, last: end, height, top } = stood.current;
     if (before && first !== before && entries.some((e) => e.uuid === before)) el.scrollTop = el.scrollHeight - height + top;
-    else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
+    else if (stickToBottom.current && !pressing.current) {
+      el.scrollTop = endOf(el);
+      // Held at a question, the new lines are below the window.
+      if (end && last && last.uuid !== end && gapOf(el) > AT_END) setJump({ fresh: true });
+    }
     else if (end && last && (last.uuid !== end || stream)) setJump({ fresh: true });
-    lastGap.current = gapOf(el);
+    lastGap.current = Math.max(0, endOf(el) - el.scrollTop);
     stood.current = { first, last: last?.uuid ?? "", height: el.scrollHeight, top: el.scrollTop };
   }, [entries, shown, running, stream, waiting]);
   // A first page that doesn't fill the log has nothing to scroll: the messages above come at once.
@@ -154,6 +180,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     setJump(null);
   };
+  /** Counts the tickets that lay over the chat: its questions then read again what was picked there. */
+  const round = useRounds(covered);
   useLayoutEffect(() => autoGrow(composer.current, 8, growRoom(composer.current)), [draft, phone]);
 
   // The user has the chat in front of them, at its end: its lines count no more.
@@ -178,6 +206,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     if (o.retry && !attempt) return;
     sendingNow.current = true;
     images.clearError();
+    inForm.current = null;
     stickToBottom.current = true;
     const id = ++seq;
     const before = draft;
@@ -228,14 +257,16 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   const activity = live?.activity && live.activity !== "Starting…" && !repeats(live.activity, [...waiting.map((h) => h.text), said.at(-1)?.text ?? ""]) ? live.activity : null;
   // A reply after the board's news gets its name line too, as it has once it is saved.
   const afterUser = lastRow?.kind !== "reply" || shown.some((p) => !p.queued);
+  askLast.current = !shown.length && !queued.length && !running && !streaming;
   useWorkingRing(scroller, running || !!stream);
 
   return (
     <div className="chat qc-thread">
-      <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0}
+      <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0} onPointerDownCapture={touch} onKeyDownCapture={touch}
         onScroll={(e) => {
           const el = e.currentTarget;
-          const { gap } = noteScroll(el);
+          noteScroll(el);
+          const gap = gapOf(el);
           stood.current.height = el.scrollHeight;
           stood.current.top = el.scrollTop;
           setAtEnd(gap < AT_END);
@@ -257,7 +288,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
             <p>It keeps that in mind, gives the work to tickets on any board, and tells you here when one needs you.</p>
           </div>
         )}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} onOpenTicket={onOpenTicket} onChange={onChange}
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} onOpenTicket={onOpenTicket} onChange={onChange}
           retry={token ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">

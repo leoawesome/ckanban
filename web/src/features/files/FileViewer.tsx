@@ -7,6 +7,7 @@ import { fileFinder, FileLinkContext, type FileLinks } from "../../lib/fileLinkC
 import { CheckIcon, ChevronLeftIcon, CloseIcon, CopyIcon } from "../../components/icons";
 import { useAlertShuts, useLayer } from "../../lib/layers";
 import { useBackEntry } from "../../app/backEntry";
+import { useFrameOver } from "../../app/ticketFrame";
 import { forPopup, FRAME_CLOSE, OpenInTab } from "./Outputs";
 import { PdfView } from "./PdfView";
 import { ShareMenu } from "./ShareMenu";
@@ -200,6 +201,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
   }, [slug, ticketId, look]);
 
   const close = () => comments.leave(onClose);
+  useFrameOver("file");
   // Beside the ticket it is a companion, not a window on top: Esc closes it first, every other key stays the ticket's.
   useLayer(close, { skipInInputs: true, escapeOnly: beside });
   // Beside the ticket the keyboard goes along (arrows scroll the file); closing gives it back.

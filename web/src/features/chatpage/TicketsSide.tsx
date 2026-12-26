@@ -1,18 +1,33 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { afterBackSteps } from "../../app/backEntry";
-import { ChevronLeftIcon, MaximizeIcon } from "../../components/icons";
+import { useBackEntry } from "../../app/backEntry";
+import { FULL_ATTR, type FrameOver } from "../../app/ticketFrame";
+import { ChevronLeftIcon, MaximizeIcon, RestoreIcon } from "../../components/icons";
 import type { PageTicket } from "../../lib/api";
+import { useLayer } from "../../lib/layers";
 import type { ChatPlace } from "./place";
 import { TicketFrame, type FrameHandle } from "./TicketFrame";
 import { TicketList } from "./TicketList";
 import { MatesContext, openWho } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
+/** The keyboard and a screen reader stay out of what the ticket covers. Messages (toasts) lie over it and stay in reach. */
+function quietOutside(el: HTMLElement): () => void {
+  const quiet: Element[] = [];
+  for (let at: Element = el; at.parentElement && at !== document.body; at = at.parentElement) {
+    for (const x of at.parentElement.children) {
+      if (x === at || x.hasAttribute("inert") || x.matches(".toaster, script, style") || x.querySelector(".toaster")) continue;
+      x.setAttribute("inert", "");
+      quiet.push(x);
+    }
+  }
+  return () => quiet.forEach((x) => x.removeAttribute("inert"));
+}
+
 /**
  * The right side on a computer: all tickets of every board, which a click turns into the ticket. The browser's Back is
  * the page's (ChatPage.tsx): it takes `ticket` away, and unsaved edits still ask, because the frame then keeps it.
  */
-export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
+export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
   all: AllTickets;
   ticket: ChatPlace["ticket"];
   /** A narrow page shows the teammates in its place. It stays there, hidden: a ticket keeps what is typed in it. */
@@ -20,7 +35,6 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
   onOpen: (t: Pick<PageTicket, "board" | "id">) => void;
   /** Back to the list. */
   onBack: () => void;
-  onFullSize: (board: string, id: string) => void;
 }) {
   const side = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -34,10 +48,18 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
   const last = useRef(ticket);
   /** The keyboard was in the ticket when it closed: it goes to its row. */
   const keys = useRef(false);
-  /** "Open full size" while the ticket asks about its unsaved edits: the ticket to open once it closed. */
-  const fullNext = useRef<ChatPlace["ticket"]>(null);
-  const leave = (full: ChatPlace["ticket"] = null) => {
-    fullNext.current = full;
+  /** The ticket has the whole window: the same frame, only larger. */
+  const [full, setFull] = useState(false);
+  /** What lies over the ticket. One opened beside the chat brought the whole window along (`lent`) and gives it back. */
+  const [over, setOver] = useState<FrameOver | null>(null);
+  const lent = useRef(false);
+  const small = () => { lent.current = false; setFull(false); };
+  const onOver = (what: FrameOver | null) => {
+    setOver(what);
+    if (what && !full) { lent.current = true; setFull(true); }
+    else if (!what && lent.current) small();
+  };
+  const leave = () => {
     if (frame.current?.dirty) return frame.current.close();
     onBack();
   };
@@ -55,6 +77,7 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
     wasOpen.current = open;
     if (open) return;
     setAnswer(null);
+    small();
     if (!keys.current || !last.current) return;
     keys.current = false;
     const key = keyOf(last.current);
@@ -62,8 +85,8 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
     (row ?? list.current)?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
   }, [open, ticket]);
-  // A click in the chat opens another ticket: that isn't Answer any more, nor what full size was asked for.
-  useEffect(() => { fullNext.current = null; if (ticket) setAnswer((a) => (a === keyOf(ticket) ? a : null)); }, [ticket?.board, ticket?.id]);
+  // A click in the chat opens another ticket: that isn't Answer any more.
+  useEffect(() => { if (ticket) setAnswer((a) => (a === keyOf(ticket) ? a : null)); }, [ticket?.board, ticket?.id]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || !ticket || e.defaultPrevented) return;
@@ -71,20 +94,13 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
     e.stopPropagation();
     leave();
   };
-  const openFull = ({ board, id }: NonNullable<ChatPlace["ticket"]>) => afterBackSteps(() => onFullSize(board, id));
-  const closed = () => {
-    const next = fullNext.current;
-    fullNext.current = null;
-    onBack();
-    if (next) openFull(next);
-  };
-  const full = () => {
-    if (!ticket) return;
-    // The ticket isn't open twice, with two copies of what is typed in it: with unsaved edits it asks, and closes first.
-    if (frame.current?.dirty) return leave(ticket);
-    leave();
-    openFull(ticket);
-  };
+  // Esc and Back: first what lies over the ticket, then the whole window, and only then the ticket itself.
+  const big = full && open;
+  const shrink = () => (over ? frame.current?.esc() : small());
+  useLayer(shrink, { active: big });
+  useBackEntry(big, shrink, { keep: true });
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => (big && box.current ? quietOutside(box.current) : undefined), [big]);
   const shows = ticket ?? last.current;
   const who = openWho(shows ? all.tickets?.find((t) => keyOf(t) === keyOf(shows)) : undefined, mates);
   return (
@@ -97,13 +113,15 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
         </div>
       </div>
       {framed && (ticket || last.current) && (
-        <div className="chatp-ticket" data-off={!open || undefined} onKeyDown={onKeyDown}>
+        <div className="chatp-ticket" data-off={!open || undefined} {...{ [FULL_ATTR]: big || undefined }} data-over={(big && over) || undefined} onKeyDown={onKeyDown} ref={box}>
           <div className="chatp-bar">
-            <button type="button" className="btn ghost icon-label" onClick={() => { keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> All tickets</button>
+            {/* An open file has its own way back on its line. */}
+            {!(big && over) && <button type="button" className="btn ghost icon-label" onClick={() => { if (big) return small(); keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> {big ? "Chat" : "All tickets"}</button>}
             {who && <small>with <b>{who.name}</b>{who.model && ` · ${who.model}`}</small>}
-            <button type="button" className="icon-btn" aria-label="Open full size" title="Open full size" onClick={full}><MaximizeIcon size={16} /></button>
+            <button type="button" className="icon-btn" aria-label={big ? "Back beside the chat" : "Full screen"} title={big ? "Back beside the chat (Esc)" : "Full screen"}
+              onClick={() => (big ? small() : setFull(true))}>{big ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}</button>
           </div>
-          <TicketFrame ticket={ticket} answer={answer} handle={frame} onShows={onOpen} onClosed={closed} onStays={() => { fullNext.current = null; }} />
+          <TicketFrame ticket={ticket} answer={answer} handle={frame} onShows={onOpen} onClosed={onBack} onSmall={small} onOver={onOver} />
         </div>
       )}
     </aside>

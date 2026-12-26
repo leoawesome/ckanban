@@ -10401,11 +10401,40 @@ button.tk-go { cursor: pointer; }
 .tk-ask { margin-top: var(--sp-1); font-size: var(--fs-md); line-height: 1.45; }
 .tk.full .tk-place { margin-top: var(--sp-2); }
 .tk.has-act .tk-place { display: flex !important; align-items: center; min-height: 32px; padding-right: calc(3 * var(--sp-7) + var(--sp-5)); }
+.tk-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.tk.full .tk-words > .tk-said { display: -webkit-box; }
+/* A question answered in place: the ticket's own form (.qcard) under the title, the board's name last. */
+.tk.asking { display: flex; flex-direction: column; }
+.tk.asking > .tk-go { min-height: 0; padding-bottom: 0; }
+.tk.asking > .tk-place { padding: 0 var(--sp-3h) var(--sp-3); }
+.tk-answer { min-width: 0; padding: 0 var(--sp-3h) var(--sp-3); }
+.tk-answer > .qcard { margin-top: var(--sp-3); box-shadow: none; }
+.tk-answer .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
+.tk-answer .qopt { min-height: var(--tap); }
+.tk-answer .qopts { gap: var(--sp-3); }
+.tk-answer .qopts :is(.qopt, .qother).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
+/* One question: the ticket's title over it says who asks. */
+.tk-answer .qcard:not(:has(.qsteps, .qprog)) > .qcard-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.tk-answer .qcard { position: relative; }
+/* Skip at the left and Send at the right on one line, also on a phone. */
+.tk-answer .qcard:not(.stepped) .qfoot { flex-wrap: nowrap; }
+.tk-answer .qcard:not(.stepped) .qfoot .qmain { flex: 0 1 auto; order: 0; }
+.tk-answer-error { margin: var(--sp-3) 0 0; color: var(--err); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tk-reply { display: flex; align-items: flex-end; gap: var(--sp-3); margin-top: var(--sp-3); }
+.tk-reply > textarea { flex: 1; min-width: 0; min-height: var(--tap); padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); resize: none; font-size: var(--fs-md); line-height: 1.45; }
+.tk-reply > .btn { flex: none; min-height: var(--tap); }
+/* An older place of a ticket: its name, which opens it. */
+.tk.name { display: block; padding: 0; border: 0; }
+.tk.name > button { min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.tk.name > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.tk.name > button:active { opacity: 0.75; }
+.tk.name.gone > .tk-title { font-size: var(--fs-sm); }
+@media (hover: hover) { .tk.name > button:hover { color: var(--text); } }
 .tk.gone { color: var(--muted); }
 .tk.gone .tk-title { font-weight: 400; text-decoration: line-through; }
 @media (hover: hover) { .tk:not(.gone, .cur) > button.tk-go:hover { background: var(--surface-2); } }
 button.tk-go:active { opacity: 0.75; }
-@media (max-width: 720px), (pointer: coarse) { .tk > .btn, .tk-go, .tk.has-act .tk-place { min-height: var(--tap); } }
+@media (max-width: 720px), (pointer: coarse) { .tk.name > button, .tk > .btn, .tk-go, .tk.has-act .tk-place { min-height: var(--tap); } }
 .chatp-saved { display: flex; align-items: center; gap: var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); }
 .chatp-saved > :is(span, div) { min-width: 0; overflow-wrap: anywhere; }
 .chatp-saved > .icon { flex: none; color: var(--ok); }
@@ -10518,6 +10547,12 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-go:active, .chatp-line:active { opacity: 0.75; }
 /* The open ticket stands in a tile of its own. */
 .chatp-side > .chatp-ticket { margin: var(--sp-3) var(--sp-3) var(--sp-3) 0; border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); overflow: hidden; }
+/* Full screen: the same box and frame over the whole window, so nothing in the ticket loads again. */
+.chatp-side > .chatp-ticket[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); margin: 0; border: 0; border-radius: 0; }
+/* A preview or a photo has its own × and dims all of the window. */
+.chatp-ticket[data-over="window"] > .chatp-bar { display: none; }
+.chatp-row-answer { padding: 0 0 var(--sp-3); }
+.chatp-row-answer > .tk-answer { padding-inline: var(--sp-3h); }
 .chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: calc(var(--shell-height) - var(--sp-3)); padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
 .chatp-bar .btn { flex: none; min-height: var(--tap-desk); }
 .chatp-bar .icon-btn { flex: none; width: var(--tap-desk); height: var(--tap-desk); margin-left: auto; }
@@ -10531,6 +10566,10 @@ button.tk-go:active { opacity: 0.75; }
 :root[data-in-ticket-frame] .drawer-wrap { animation: none; }
 :root[data-in-ticket-frame]:not([data-nested]) .panel-head .phone-back { display: none; }
 :root[data-in-ticket-frame]:not([data-nested]) .panel-head { padding-left: var(--sp-5); }
+/* On a computer's width (full screen) it has no edge to drag, no × of its own and no dock: the bar above the frame closes it. */
+:root[data-in-ticket-frame] :is(.dock, .drawer-resize) { display: none; }
+:root[data-in-ticket-frame]:not([data-nested]) .panel-head .head-close { display: none; }
+:root[data-in-ticket-frame] .drawer-wrap > .panel { border: 0; box-shadow: none; animation: none; }
 :root[data-in-ticket-frame] .app-col > .load-state { padding: var(--sp-5); }
 /* Phones: the tickets in the row over the chat, and the list as a sheet. */
 .chatp-line { flex: none; display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }

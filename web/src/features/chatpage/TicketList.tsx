@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { LoadNotice, ShowMore, usePaged } from "../helper/Inbox";
 import { focusStop, stepStop } from "../helper/inboxStops";
 import { noteOwnAction } from "../helper/sounds";
@@ -8,39 +8,49 @@ import { LoadState } from "../../components/formParts";
 import { ChevronRightIcon } from "../../components/icons";
 import { useSafeClear } from "../../hooks/useSafeClear";
 import type { PageTicket } from "../../lib/api";
+import { AnswerHere } from "./AnswerHere";
+import { setListed, useListed, useRowAnswer } from "./answers";
 import { GROUPS, groupOf, MatesContext, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
 /** The server sends at most this many done ones (DONE_MAX in tickets.rs). */
 const DONE_MAX = 60;
 
-/** What a click on a row or its button wants: `answer` puts the keyboard in the ticket's form or message box. */
+/** `answer`: into the ticket's form or message box. */
 export type OpenRow = (t: PageTicket, answer: boolean) => void;
 
 function Row({ t, leaving, onOpen, onDone }: { t: PageTicket; leaving: boolean; onOpen: OpenRow; onDone: (t: PageTicket) => void }) {
   const place = [t.boardName, rowWho(t, useContext(MatesContext))].filter(Boolean).join(" · ");
-  const act = t.state === "asks" || t.state === "check";
+  const key = keyOf(t);
+  const { open: question, said, state } = useRowAnswer(t);
+  const asking = useListed() === key && !!question;
+  const answers = state === "asks" || (state === "stuck" && !!question);
+  const act = answers || state === "check";
   return (
     <li className={`chatp-row${leaving ? " leaving" : ""}`}>
       <div className={`chatp-row-in${act ? " has-act" : ""}`}>
-        <button type="button" className="chatp-go" data-ticket={keyOf(t)} onClick={() => onOpen(t, false)}>
+        <button type="button" className="chatp-go" data-ticket={key} onClick={() => onOpen(t, false)}>
           <span className="chatp-words">
             <span className="chatp-title">{t.title}</span>
-            {t.ask && <span className="chatp-ask">{t.ask}</span>}
+            {t.ask && !(said || (asking && question.form)) && <span className="chatp-ask">{t.ask}</span>}
+            {said && <span className="chatp-ask">{said}</span>}
             {/* The tile says the state; only a stuck one differs from its tile's name. */}
-            <span className="chatp-meta">{t.state === "stuck" && <><b className="chatp-stuck">{STATE_WORDS.stuck}</b> · </>}{place}</span>
+            <span className="chatp-meta">{state === "stuck" && <><b className="chatp-stuck">{STATE_WORDS.stuck}</b> · </>}{place}</span>
           </span>
         </button>
-        {t.state === "asks" && <button type="button" className="btn primary chatp-act" aria-label={`Answer: ${t.title}`} onClick={() => onOpen(t, true)}>Answer</button>}
-        {t.state === "check" && <button type="button" className="btn chatp-act" aria-label={`Mark done: ${t.title}`} onClick={() => onDone(t)}>Mark done</button>}
+        {/* A message that waits for Send, a key or a connection has no question to answer here: the ticket opens. */}
+        {answers && <button type="button" className={`btn chatp-act${asking ? "" : " primary"}`} aria-expanded={question ? asking : undefined} aria-label={`${asking ? "Close" : "Answer"}: ${t.title}`}
+          onClick={() => (question ? setListed(asking ? null : key) : onOpen(t, true))}>{asking ? "Close" : "Answer"}</button>}
+        {state === "check" && <button type="button" className="btn chatp-act" aria-label={`Mark done: ${t.title}`} onClick={() => onDone(t)}>Mark done</button>}
       </div>
+      {asking && <div className="chatp-row-answer"><AnswerHere t={t} answer={question} asked onDone={() => setListed(null)} /></div>}
     </li>
   );
 }
 
 /**
  * Every board's tickets in the board's tiles, one for each group: the right side on a computer, the sheet on a phone. Done
- * today is folded until a click. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done as in the Inbox.
+ * today is folded until a click. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done as in the Inbox. Answer opens its question in the row.
  */
 export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }) {
   const { page, more } = usePaged();
@@ -67,8 +77,11 @@ export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }
     });
   };
   const open: OpenRow = (t, answer) => { if (!busy()) onOpen(t, answer); };
+  // Closed with the list: the chat shows the question again.
+  useEffect(() => () => setListed(null), []);
   const onKey = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // The keys of an open question are its own.
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest(".tk-answer")) return;
     const i = at();
     const to = stepStop(e.key, i);
     if (to !== null) {

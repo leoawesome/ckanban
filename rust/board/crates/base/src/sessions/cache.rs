@@ -717,7 +717,7 @@ impl SessionCache {
         let get = |k: &str| pending.get(k).cloned().unwrap_or(Value::Null);
         o.insert("openQuestions".into(), get("openQuestions"));
         o.insert("openForm".into(), get("openForm"));
-        for k in ["openAsk", "openFormId", "openFormAt"] {
+        for k in ["openAsk", "openFormId", "openFormAt", "openFormRow"] {
             if let Some(v) = pending.get(k) {
                 o.insert(k.into(), v.clone());
             }

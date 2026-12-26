@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
+import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { ChatEntries } from "./ChatEntries";
 import { chatRows } from "./chatRows";
 import { usePageChat } from "./usePageChat";
 
 /** The chat where a search found something: that message at the end, older ones above it, and the way back to the newest. */
-export function PastChat({ chat, home, hit, current, onOpenTicket, onChange, onNewest }: {
+export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChange, onNewest }: {
   chat: PageChat;
   home: string;
   hit: ChatSearchHit;
+  /** The newest entries, as the live chat has them: a ticket they name has its state there. */
+  newer: ChatEntry[];
   current: string | null;
   onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
   onChange: () => void;
@@ -16,6 +18,10 @@ export function PastChat({ chat, home, hit, current, onOpenTicket, onChange, onN
 }) {
   const { view, failed, older, reload, loadOlder } = usePageChat(chat.bot, home, hit.before);
   const rows = useMemo(() => chatRows(view?.entries ?? []), [view?.entries]);
+  const later = useMemo(() => {
+    const here = new Set(view?.entries.map((e) => e.uuid));
+    return new Set(chatRows(newer.filter((e) => !here.has(e.uuid))).flatMap((r) => r.tickets.map((t) => t.key)));
+  }, [newer, view?.entries]);
   const scroller = useRef<HTMLDivElement>(null);
   const stood = useRef({ first: "", height: 0, top: 0 });
   useLayoutEffect(() => {
@@ -46,7 +52,7 @@ export function PastChat({ chat, home, hit, current, onOpenTicket, onChange, onN
         {!view && !failed && <div className="muted" role="status"><span className="spinner" /> Loading the message…</div>}
         {failed && <p role="alert">Couldn't load the message. <button type="button" className="btn small" onClick={() => void reload()}>Retry</button></p>}
         {older === "failed" && <div className="load-earlier" role="status"><span className="small">Couldn't load older messages. </span><button type="button" className="btn ghost small" onClick={loadOlder}>Retry</button></div>}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} hit={hit.uuid} onOpenTicket={onOpenTicket} onChange={onChange} />
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} onOpenTicket={onOpenTicket} onChange={onChange} />
       </div>
       <div className="chatp-past">
         <span>You're looking at older messages.</span>

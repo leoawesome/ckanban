@@ -114,7 +114,7 @@ class Board {
   private chats = 0;
   constructor(readonly home: string, readonly claudeDir: string, readonly project: string) {}
 
-  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; form?: object[]; fields?: Record<string, unknown> } = {}): void {
+  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; form?: object[]; outputs?: Record<string, string>; fields?: Record<string, unknown> } = {}): void {
     const at = new Date(Date.now() - (o.hoursAgo ?? 30) * 3_600_000).toISOString();
     const fields: Record<string, unknown> = { mode: "auto", ...(status === "done" ? { doneAt: at, outcome: "done", runCount: 1, lastRunAt: at } : {}), ...o.fields };
     if (typeof fields.lastActivity === "string") fields.lastActivity = JSON.stringify(fields.lastActivity);
@@ -127,6 +127,10 @@ class Board {
     const dir = join(this.home, "profiles", o.board ?? SLUG, "tickets", id(key));
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "ticket.md"), ticketText(id(key), title, status, this.order++, at, fields) + (o.body ?? ""));
+    for (const [name, text] of Object.entries(o.outputs ?? {})) {
+      mkdirSync(dirname(join(dir, "outputs", name)), { recursive: true });
+      writeFileSync(join(dir, "outputs", name), text);
+    }
   }
 
   /** form: the reply also asks these questions with a form. */
@@ -256,6 +260,12 @@ function feature(b: Board): void {
   b.ticket("hols", "Holiday opening hours on every page", "backlog", { hoursAgo: 50 });
 }
 
+/** A made-up design for a question's Preview: a page with a coloured cover, longer than the window. */
+const cover = (from: string, to: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
+body{margin:0;padding:32px 20px;background:#fff8ef;color:#4b2a1e;font:16px/1.5 system-ui}main{max-width:900px;margin:auto}h1{font:700 34px Georgia,serif;margin:0}
+.c{height:240px;margin:20px 0;border-radius:14px;background:linear-gradient(120deg,${from},${to})}.b{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.b p{margin:0;padding:16px;border-radius:12px;background:#fff}
+</style><main><h1>For your Valentine</h1><p>Fresh roses in a box, ready on 14 February.</p><div class="c"></div><div class="b"><p><b>Small box</b><br>9 roses</p><p><b>Medium box</b><br>16 roses</p><p><b>Large box</b><br>25 roses</p></div></main>`;
+
 /** The Chat page: tickets in every state on three boards, and two chats that handed them out. */
 function chatPage(b: Board): void {
   moreBoards(b.home);
@@ -268,6 +278,7 @@ function chatPage(b: Board): void {
     rose: on("rose", "flowers", "Valentine page with the rose boxes"),
     bred: on("bred", "recipes", "Sourdough recipe in both sizes"),
     sign: on("sign", SLUG, "Bigger text on the opening hours sign"),
+    tags: on("tags", SLUG, "Price tags with the new logo"),
   };
   const make = (x: SampleTicket, status: string, o: Parameters<Board["ticket"]>[3]) => b.ticket(x.key, x.title, status, { board: x.board, ...o });
   make(t.hour, "review", {
@@ -276,8 +287,18 @@ function chatPage(b: Board): void {
     fields: { outcome: "needs_input", lastActivity: "Waits for the closing time on 24 December." },
   });
   make(t.rose, "review", {
-    hoursAgo: 2, chat: ["Make a page for the rose boxes.", "The page shows the three boxes with prices."],
-    fields: { outcome: "done", lastActivity: "The page shows the three boxes with prices.", tryIt: tryIt("Open the Valentine page and pick a box.") },
+    hoursAgo: 2, chat: ["Make a page for the rose boxes.", "I drew two covers for the page. Pick one, and tell me what goes on it."],
+    form: [
+      { question: "Which cover do you want on the page?", context: "Both show the three boxes with their prices. Only the picture on top differs.", options: [{ label: "Pink roses", description: "Warm, with the box in the middle", recommended: true, mockup: "cover-pink.html" }, { label: "Green leaves", description: "Calmer, the box stands at the side", mockup: "cover-green.html" }], multiSelect: false },
+      { question: "Which boxes go on the page?", options: [{ label: "Small, 9 roses", recommended: true }, { label: "Medium, 16 roses", recommended: true }, { label: "Large, 25 roses" }], multiSelect: true },
+      { question: "From which day can people order?", options: [{ label: "1 February", recommended: true }, { label: "7 February" }], multiSelect: false },
+    ],
+    outputs: { "mockups/cover-pink.html": cover("#f6c1cc", "#e77b93"), "mockups/cover-green.html": cover("#c9dfc4", "#6f9f78"), "words-for-the-page.md": `# Words for the page\n\n${"Fresh roses in a box, ready on 14 February. Order before noon and pick them up the same day.\n\n".repeat(30)}` },
+    fields: { outcome: "needs_input", lastActivity: "Waits for the cover." },
+  });
+  make(t.tags, "review", {
+    hoursAgo: 2, chat: ["Put the new logo on the price tags.", "The price tags have the new logo now."],
+    fields: { outcome: "done", lastActivity: "The price tags have the new logo.", tryIt: tryIt("Open the price tags and print one.") },
   });
   make(t.pays, "review", {
     hoursAgo: 8, chat: ["Find out why some card payments fail.", "I can't open the payment provider's log without a login."],
@@ -299,14 +320,18 @@ function chatPage(b: Board): void {
       { ago: 9 * 60, user: "Some card payments fail since yesterday, find out why", reply: "Looking into it in a new ticket.", handed: [t.pays] },
       { ago: 200, user: "Two things: the holiday opening hours have to be on the website, and I'd like a Valentine page with the rose boxes.", reply: "Both started: the hours on Corner bakery, the rose boxes on Flower shop.", handed: [t.hour, t.rose], took: 21 },
       { ago: 90, user: "Let customers pick a time for their pickup. And the cart loses its cakes when I reload, that's the ticket from last week", reply: "The pickup time is a new ticket. The cart was done, so I opened it again with your words.", handed: [t.slot, t.cart], took: 18 },
+      { ago: 70, user: "The price tags still have the old logo", reply: "The new logo goes on them in a new ticket.", handed: [t.tags] },
       { ago: 45, user: "Remind me in 25 minutes to call the printer", reply: "I'll remind you at the time you said." },
+      { ago: 15, user: "The text on the opening hours sign is too small", reply: "Making it bigger in a new ticket.", handed: [t.sign] },
     ], news: [
       { ago: day + 200, what: "done", ticket: t.bred },
       { ago: 8 * 60, what: "stuck", ticket: t.pays, text: "Needs a login for the payment provider to read its log." },
       { ago: 60, what: "asks", ticket: t.hour, text: "Until when are we open on 24 December?" },
       { ago: 25, what: "done", ticket: t.cart },
       { ago: 20, what: "reminder", text: "Call the printer" },
-      { ago: 5, what: "ready", ticket: t.rose, text: "Open the Valentine page and pick a box." },
+      { ago: 18, what: "ready", ticket: t.tags, text: "Open the price tags and print one." },
+      { ago: 9, what: "done", ticket: t.sign },
+      { ago: 5, what: "asks", ticket: t.rose, text: "Which cover do you want on the page?" },
     ] },
   ]);
 }

@@ -12,6 +12,8 @@ export const MOCKUP_PREFIX = "ckanban.mockup.";
 export const SEND_PREFIX = "ckanban.sending.";
 /** New tickets saved but not confirmed by the board yet (features/board/unsentTicket.ts). */
 export const NEW_TICKET_PREFIX = "ckanban.newTicket.";
+/** What the user answered on the Chat page, until the ticket says how it goes on (features/chatpage/answers.ts). */
+export const ANSWERED_PREFIX = "ckanban.answered.";
 export const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 export const draftKey = (slug: string, ticketId: string) => `${DRAFT_PREFIX}${slug}.${ticketId}`;
@@ -57,7 +59,7 @@ export function prune(store: Store | null, now = Date.now()) {
     const stale: string[] = [];
     for (let i = 0; i < store.length; i++) {
       const key = store.key(i);
-      if (!key || ![DRAFT_PREFIX, FORM_PREFIX, REVIEW_PREFIX, MOCKUP_PREFIX, SEND_PREFIX, NEW_TICKET_PREFIX].some((p) => key.startsWith(p))) continue;
+      if (!key || ![DRAFT_PREFIX, FORM_PREFIX, REVIEW_PREFIX, MOCKUP_PREFIX, SEND_PREFIX, NEW_TICKET_PREFIX, ANSWERED_PREFIX].some((p) => key.startsWith(p))) continue;
       let at = 0;
       try {
         at = Number(JSON.parse(store.getItem(key) ?? "").at) || 0;

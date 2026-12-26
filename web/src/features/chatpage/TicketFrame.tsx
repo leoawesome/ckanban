@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FRAME_ATTR, FRAME_GO, heardFromFrame, sayToFrame, type ToFrame } from "../../app/ticketFrame";
+import { FRAME_ATTR, FRAME_GO, heardFromFrame, sayToFrame, type FrameOver, type ToFrame } from "../../app/ticketFrame";
 import { hashFor } from "../../app/hash";
 import { LoadState } from "../../components/formParts";
 import { frameToasts, type ToastHost } from "../../components/toast";
@@ -16,21 +16,25 @@ export interface FrameHandle {
   /** Unsaved edits in the ticket: closing it goes through the frame, which asks first. */
   dirty: boolean;
   close: () => void;
+  /** Closes what lies over the ticket. */
+  esc: () => void;
 }
 
 /**
  * The board's own page in a frame, in the mode that shows one ticket (app/ticketFrame.ts). It stays loaded while the list
  * shows, so the next ticket opens in it at once. `ticket` is what the page wants to see; the frame says what it shows.
  */
-export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onStays }: {
+export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall, onOver }: {
   ticket: Ticket | null;
   /** The ticket opened with Answer, as "<board>/<id>". */
   answer: string | null;
   handle: { current: FrameHandle | null };
   onShows: (t: Ticket) => void;
   onClosed: () => void;
-  /** Asked about its unsaved edits, the user keeps the ticket open. */
-  onStays: () => void;
+  /** Beside the chat again. */
+  onSmall: () => void;
+  /** What lies over the ticket now. */
+  onOver: (what: FrameOver | null) => void;
 }) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const [src] = useState(() => `${location.pathname}${hashFor(ticket!.board, ticket!.id)}`);
@@ -44,8 +48,8 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onStays
   /** The wish the frame hasn't answered yet: it isn't sent twice. */
   const waits = useRef("");
   const dirty = useRef(false);
-  const now = useRef({ ticket, answer, onShows, onClosed, onStays });
-  now.current = { ticket, answer, onShows, onClosed, onStays };
+  const now = useRef({ ticket, answer, onShows, onClosed, onSmall, onOver });
+  now.current = { ticket, answer, onShows, onClosed, onSmall, onOver };
 
   const send = (say: { do: "open"; board: string; id: string; answer?: boolean } | { do: "close" }) => {
     if (frame.current) sayToFrame(frame.current, { ...say, n: ++sent.current } as ToFrame);
@@ -66,11 +70,14 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onStays
     const onMessage = (e: MessageEvent) => {
       const say = heardFromFrame(e, frame.current);
       if (!say) return;
+      if (say.do === "small") return now.current.onSmall();
+      if (say.do === "over") return now.current.onOver(say.what);
+      if (say.do === "go") now.current.onSmall();
       if (say.do === "go") return void window.dispatchEvent(new CustomEvent(FRAME_GO, { detail: say.go }));
       if (say.do === "dirty") { dirty.current = say.dirty; return; }
       if (say.first) sent.current = 0;
       else if (say.n < sent.current) return;
-      if (say.do === "stays") return now.current.onStays();
+      if (say.do === "stays") return;
       waits.current = "";
       const was = shown.current;
       shown.current = say.do === "shows" ? { board: say.board, id: say.id } : null;
@@ -92,7 +99,7 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onStays
     return () => clearTimeout(timer);
   }, [state, load]);
   useEffect(() => {
-    handle.current = { get dirty() { return dirty.current; }, close: () => send({ do: "close" }) };
+    handle.current = { get dirty() { return dirty.current; }, close: () => send({ do: "close" }), esc: () => { if (frame.current) sayToFrame(frame.current, { do: "esc" }); } };
     return () => { handle.current = null; };
   }, [handle]);
 

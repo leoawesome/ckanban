@@ -29,7 +29,9 @@ export function inTicketFrame(): boolean {
 export type FrameGo = { page: "team"; request?: TeamRequest } | { page: "schedules"; ticket?: string | null; bot?: string } | { page: "automations"; loop?: string | null }
   | { page: "chat"; bot?: string } | { page: "memory" | "dreaming" | "inbox" | "settings" | "connections" };
 /** To the frame. `n` counts the outer page's wishes, and the frame's answers repeat the last one it heard. */
-export type ToFrame = { do: "open"; n: number; board: string; id: string; /** Into its form or message box, as Answer does. */ answer?: boolean } | { do: "close"; n: number };
+export type ToFrame = { do: "open"; n: number; board: string; id: string; /** Into its form or message box, as Answer does. */ answer?: boolean } | { do: "close"; n: number }
+  /** Esc: Back was pressed while something lies over the ticket. */
+  | { do: "esc" };
 /** From the frame. `first`: it has just loaded. */
 export type FromFrame = { n: number; first?: boolean } & (
   | { do: "shows"; board: string; id: string; title: string | null }
@@ -37,7 +39,13 @@ export type FromFrame = { n: number; first?: boolean } & (
   /** The user was asked about unsaved edits and keeps the ticket open. */
   | { do: "stays" }
   | { do: "dirty"; dirty: boolean }
+  /** Esc, and nothing lies over the ticket: over the whole window it goes back beside the chat. */
+  | { do: "small" }
+  /** What lies over the ticket now: a file, or a window (a preview, a photo). Beside the chat both get the whole window. */
+  | { do: "over"; what: FrameOver | null }
   | { do: "go"; go: FrameGo });
+
+export type FrameOver = "file" | "window";
 
 const TAG = "ckanban-ticket";
 type Tagged<T> = { ckanban: typeof TAG; say: T };
@@ -61,6 +69,67 @@ const sayOut = (say: { [K in FromFrame["do"]]: Omit<Extract<FromFrame, { do: K }
   window.parent.postMessage(wrap({ ...say, n: heardN }), location.origin);
 /** In the frame: the outer page opens this. */
 export const frameGo = (go: FrameGo) => sayOut({ do: "go", go });
+
+// ---- over the whole window ----
+
+/** On the outer page's box around the frame while the ticket has the whole window. */
+export const FULL_ATTR = "data-full";
+/** The ticket stands beside the chat, not over the whole window. */
+export const besideChat = () => inTicketFrame() && !window.frameElement!.closest(`[${FULL_ATTR}]`);
+/** Esc in the ticket itself. True: it had the whole window and goes back beside the chat. */
+export function frameEscape(): boolean {
+  if (!inTicketFrame() || besideChat()) return false;
+  sayOut({ do: "small" });
+  return true;
+}
+const overs: FrameOver[] = [];
+let overSaid: FrameOver | null = null;
+/** In the frame: while `on`, this lies over the ticket and gets the whole window. Outside a frame it does nothing. */
+export function useFrameOver(what: FrameOver, on = true) {
+  useEffect(() => {
+    if (!on || !inTicketFrame()) return;
+    // After this task: a file that takes the place of another isn't a file that closed.
+    const tell = () => queueMicrotask(() => {
+      const now = overs.includes("window") ? "window" : overs[0] ?? null;
+      if (now !== overSaid) sayOut({ do: "over", what: overSaid = now });
+    });
+    overs.push(what);
+    tell();
+    return () => { overs.splice(overs.indexOf(what), 1); tell(); };
+  }, [what, on]);
+}
+
+/**
+ * Another width breaks every line anew, and a scroll place in pixels then shows other words. Each box that was scrolled
+ * keeps what stood at its top there. One at its end follows its end by itself (hooks/useChatFollow.ts).
+ */
+function keepPlaces(): () => void {
+  const places = new Map<Element, { at: Element; off: number }>();
+  let width = window.innerWidth, busy = false;
+  const note = (box: Element) => {
+    if (box.scrollTop <= 0 || box.scrollHeight - box.scrollTop - box.clientHeight < 2) return void places.delete(box);
+    const r = box.getBoundingClientRect();
+    const at = document.elementFromPoint?.(r.left + box.clientWidth / 2, r.top + 24);
+    if (at && at !== box && box.contains(at)) places.set(box, { at, off: at.getBoundingClientRect().top - r.top });
+  };
+  const onScroll = (e: Event) => { if (!busy && window.innerWidth === width && e.target instanceof Element) note(e.target); };
+  const restore = () => {
+    for (const [box, { at, off }] of places) {
+      if (!box.isConnected || !at.isConnected || !at.getClientRects().length) { places.delete(box); continue; }
+      box.scrollTop += at.getBoundingClientRect().top - box.getBoundingClientRect().top - off;
+    }
+  };
+  const onResize = () => {
+    if (window.innerWidth === width) return;
+    width = window.innerWidth;
+    busy = true;
+    // Once when the page has its new width, once after what answered to that.
+    requestAnimationFrame(() => { restore(); requestAnimationFrame(() => { restore(); busy = false; }); });
+  };
+  window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  window.addEventListener("resize", onResize);
+  return () => { window.removeEventListener("scroll", onScroll, true); window.removeEventListener("resize", onResize); };
+}
 
 // ---- the frame's own history ----
 //
@@ -96,8 +165,11 @@ export function enterTicketFrame(): boolean {
   root.setAttribute(IN_FRAME, "");
   showToastsOutside((window.frameElement as Element & { toasts?: ToastHost }).toasts ?? null);
   unwatch();
-  unwatch = watchScrolling();
+  const off = [watchScrolling(), keepPlaces()];
+  unwatch = () => off.forEach((f) => f());
   heardN = 0;
+  overs.length = 0;
+  overSaid = null;
   entries = [{ state: null, url: location.href }];
   at = 0;
   const resolve = (url?: string | URL | null) => (url == null ? location.href : new URL(url, location.href).href);
@@ -200,6 +272,7 @@ export function useTicketFrame(on: boolean, { board, id, title, covered, dirty, 
     const onMessage = (e: MessageEvent) => {
       const say = heard<ToFrame>(e, window.parent);
       if (!say) return;
+      if (say.do === "esc") return void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       heardN = say.n;
       const { board, id, dirty, leave, drop } = now.current;
       if (say.do === "open" && say.board === board && say.id === id) {

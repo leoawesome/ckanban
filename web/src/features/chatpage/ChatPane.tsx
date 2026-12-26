@@ -3,7 +3,7 @@ import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
 import { MemoryIcon, MoreIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
-import type { ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
+import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
 import { ChatTeammate } from "../chat/ConvTurn";
 import { ChatRulesDialog } from "./ChatRulesDialog";
@@ -34,6 +34,8 @@ export interface ChatPaneProps {
   /** By its permanent id (`bot`), as Team knows it; "": the Team page. */
   onOpenTeammate: (bot: string) => void;
 }
+
+const NONE: ChatEntry[] = [];
 
 export function ChatPane(props: ChatPaneProps) {
   const { chat, page, top, onOpenTeammate } = props;
@@ -84,7 +86,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
           </header>
         )}
         <TicketLinkContext.Provider value={links}><div className="chatp-body">
-          {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} current={current} onOpenTicket={onOpenTicket} onChange={change} onNewest={() => setHit(null)} />
+          {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onChange={change} onNewest={() => setHit(null)} />
             : <LiveChat chat={chat} home={home} data={data} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} onChange={change} />}
         </div></TicketLinkContext.Provider>
       </ChatTeammate.Provider>

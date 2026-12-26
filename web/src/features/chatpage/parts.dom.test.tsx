@@ -79,7 +79,7 @@ function Side() {
   leaveSide = () => setHere(false);
   const tickets = useAllTickets();
   const [ticket, setTicket] = useState<{ board: string; id: string } | null>(null);
-  return createElement("div", null, here && createElement(TicketsSide, { all: tickets, ticket, onOpen: (x) => setTicket({ board: x.board, id: x.id }), onBack: () => setTicket(null), onFullSize: (b, id) => { opened.push(`${b}/${id}`); } }), createElement(Toaster));
+  return createElement("div", null, here && createElement(TicketsSide, { all: tickets, ticket, onOpen: (x) => setTicket({ board: x.board, id: x.id }), onBack: () => setTicket(null) }), createElement(Toaster));
 }
 function Line() {
   return createElement(TicketsLine, { all: useAllTickets(), onOpen: (x) => { opened.push(`${x.board}/${x.id}`); } });
@@ -221,19 +221,32 @@ test("a row opens the ticket in the frame, the next one goes to the same frame, 
   await wait(() => !beside());
 });
 
-test("Answer asks for the keyboard in the form, and a link in the ticket is what full size opens", async () => {
+test("full screen is the same ticket in the same frame, also with unsaved edits; the button, Esc and Back make it small again", async () => {
   start(Side);
-  await wait(() => row("east/t_one"));
-  get(".chatp-act")!.click();
-  await wait(() => beside());
+  (await wait(() => row("east/t_one"))).click();
+  const frame = await wait(() => get("iframe"));
   say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
-  await wait(() => told.length);
-  expect(told).toEqual([{ do: "open", n: 1, board: "east", id: "t_one", answer: true }]);
-  say({ do: "shows", board: "west", id: "t_old", title: "Bigger sign", n: 1 });
+  say({ do: "dirty", dirty: true, n: 0 });
   await settled(30);
-  all(".chatp-bar button")[1].click();
-  await wait(() => opened.length);
-  expect([opened, beside()]).toEqual([["west/t_old"], false]);
+  const full = () => all(".chatp-bar button")[1];
+  const big = () => !!get(".chatp-ticket[data-full]");
+  full().click();
+  await wait(big);
+  // Nothing was asked of the ticket, closed or opened.
+  expect([told, opened, beside(), get("iframe") === frame, full().getAttribute("aria-label")]).toEqual([[], [], true, true, "Back beside the chat"]);
+  full().click();
+  await wait(() => !big());
+  full().click();
+  await wait(big);
+  full().focus();
+  press("Escape");
+  await wait(() => !big());
+  full().click();
+  await wait(big);
+  // Esc inside the ticket: the frame tells it.
+  say({ do: "small", n: 0 });
+  await wait(() => !big());
+  expect([beside(), told, get("iframe") === frame]).toEqual([true, [], true]);
 });
 
 test("with unsaved edits the ticket is asked first, and stays until it says closed", async () => {
@@ -250,40 +263,6 @@ test("with unsaved edits the ticket is asked first, and stays until it says clos
   say({ do: "dirty", dirty: false, n: 1 });
   say({ do: "closed", n: 1 });
   await wait(() => !beside());
-});
-
-test("Open full size with unsaved edits: one click, once the ticket closed; kept open, a later close only shows the list", async () => {
-  start(Side);
-  (await wait(() => row("east/t_one"))).click();
-  await wait(() => beside());
-  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
-  say({ do: "dirty", dirty: true, n: 0 });
-  await settled(30);
-  const [back, full] = all(".chatp-bar button");
-  // Asked, and kept open.
-  full.click();
-  await wait(() => told.length === 1);
-  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 1 });
-  say({ do: "stays", n: 1 });
-  // The ticket's own way out, after saving.
-  say({ do: "dirty", dirty: false, n: 1 });
-  say({ do: "closed", n: 1 });
-  await wait(() => !beside());
-  await settled(30);
-  expect([opened, told.length, !!back]).toEqual([[], 1, true]);
-  // Asked again, and discarded.
-  row("east/t_one")!.click();
-  await wait(() => told.length === 2);
-  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 2 });
-  say({ do: "dirty", dirty: true, n: 2 });
-  await settled(30);
-  full.click();
-  await wait(() => told.length === 3);
-  expect([told[2], opened, beside()]).toEqual([{ do: "close", n: 3 }, [], true]);
-  say({ do: "dirty", dirty: false, n: 3 });
-  say({ do: "closed", n: 3 });
-  await wait(() => opened.length);
-  expect([opened, beside()]).toEqual([["east/t_one"], false]);
 });
 
 test("a page the ticket leads to goes to the board around it", async () => {

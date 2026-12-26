@@ -32,7 +32,7 @@ export function countGroups(tickets: PageTicket[], by?: string): Record<GroupId,
 }
 
 /** The page's teammates, for the names and models beside a ticket. */
-export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { runsOn?: RunsOn | null };
+export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { handle?: string; runsOn?: RunsOn | null };
 export const MatesContext = createContext<readonly Mate[]>([]);
 
 /** Who is on a ticket, for its row: nothing for the main teammate, "Olive", or "Pip on Sonnet 5.6" when it has a model of its own. */

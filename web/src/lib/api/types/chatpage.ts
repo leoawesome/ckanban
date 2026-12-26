@@ -2,6 +2,7 @@
 import type { Status } from "../../../features/board/columns";
 import type { QuickChat } from "./chat";
 import type { BoardTeammate } from "./teammates";
+import type { Question } from "./ticket";
 
 /** What a teammate or a ticket runs on, in the Team list's shape. */
 export type RunsOn = BoardTeammate["runsOn"];
@@ -88,9 +89,15 @@ export interface PageTicket {
   at: string | null;
   /** Only when it runs on something else than the teammate at its desk (its own model). */
   runsOn?: RunsOn | null;
+  /** What the user can answer without opening the ticket. Null: nothing, or it needs the ticket itself (a message to send, a key). */
+  answer?: TicketAnswer | null;
   /** The teammate (id) whose chat handed it out. Only in the list of all tickets; null: no chat did. */
   by?: string | null;
 }
+
+/** `ticketId`: the chat that gets the answer (a task's, when the task asks). `id` goes back with it, so an older question can't
+ *  be answered. `form`: the open form, `key` as the ticket saves its picks under; null: it asks in words. */
+export interface TicketAnswer { ticketId: string; id: string; form: { key: string; questions: Question[] } | null }
 
 export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page that ends with it. */ before: string }
 /** GET .../search. `next` (null: the whole chat was read) goes into `from` to look further back, also when this part had no hit. */

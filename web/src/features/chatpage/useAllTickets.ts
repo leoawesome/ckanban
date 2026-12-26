@@ -73,6 +73,6 @@ export function useAllTickets(): AllTickets {
     },
   }));
   const tickets = !got.tickets || !finished.size ? got.tickets
-    : got.tickets.map((t) => { const at = finished.get(keyOf(t)); return at && t.state !== "done" ? { ...t, state: "done" as const, label: null, ask: null, at } : t; });
+    : got.tickets.map((t) => { const at = finished.get(keyOf(t)); return at && t.state !== "done" ? { ...t, state: "done" as const, label: null, ask: null, answer: null, at } : t; });
   return { tickets, error: got.error, ...actions };
 }

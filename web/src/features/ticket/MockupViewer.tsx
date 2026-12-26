@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useFrameOver } from "../../app/ticketFrame";
 import { ExternalIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { usePhone } from "../../hooks/usePhone";
@@ -33,6 +34,7 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
   onClose: () => void;
 }) {
   const phone = usePhone();
+  useFrameOver("window");
   const [at, setAt] = useState(start);
   const count = options.length;
   const { label, mockup } = options[Math.min(at, count - 1)];

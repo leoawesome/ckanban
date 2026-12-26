@@ -271,14 +271,14 @@ test("on a phone the button names who is open and counts the others' news; the s
   expect(document.querySelectorAll(".modal")).toHaveLength(1);
 });
 
-test("a ticket shows its state now, once with a button: Answer opens it beside the chat", async () => {
+test("a ticket shows its state now, once with a button: what can't be answered here opens beside the chat", async () => {
   entries = [reply("r1", "Started.", { tickets: [named("Hours"), named("Old")], saved: "Ask before going live" }),
     { uuid: "n1", at, kind: "news", what: "asks", ...named("Hours"), text: "" }];
   tickets = [ticket("Hours", "asks", { ask: "Open on Sunday?" }), ticket("Old", "gone", { title: null })];
   await open();
-  await until(() => document.querySelectorAll(".chat-log .tk").length === 3);
-  // The state once on each row, and the time only on the board's own line.
-  expect([...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent)).toEqual(["Needs you", "Deleted", "Needs you"]);
+  await until(() => document.querySelectorAll(".chat-log .tk").length > 1);
+  // Its news follows the reply that started it: only the news has it, and the time only on the board's own line.
+  expect([...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent)).toEqual(["Deleted", "Needs you"]);
   expect(document.querySelectorAll(".chat-log .tk-time")).toHaveLength(1);
   expect(page().match(/Open on Sunday\?/g)).toHaveLength(1);
   expect(document.querySelectorAll(".chat-log .tk .btn")).toHaveLength(1);
@@ -292,13 +292,15 @@ test("a ticket shows its state now, once with a button: Answer opens it beside t
   expect(opened).toEqual([]);
 });
 
-test("an older line of the board tells what happened, the newest one how the ticket is now; only answers have a face", async () => {
+test("an older line of the board keeps the ticket's name as a link, the newest says how it is now; only answers have a face", async () => {
   entries = [reply("r1", "Started."), { uuid: "n1", at, kind: "news", what: "asks", ...named("Hours"), text: "" }, said("u1", "Until 14:00"),
     { uuid: "n2", at, kind: "news", what: "ready", ...named("Hours"), text: "" }, reply("r2", "Have a look.")];
   tickets = [ticket("Hours", "working")];
   await open();
   await until(() => document.querySelectorAll(".chat-log .tk").length === 2);
-  expect([...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent)).toEqual(["Asked you", "Working"]);
+  expect([...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent)).toEqual(["Working"]);
+  document.querySelector<HTMLElement>(".chat-log .tk.name button")!.click();
+  await until(() => place.ticket?.id === "Hours");
   expect([...document.querySelectorAll(".chat-log .turn")].map((e) => !!e.querySelector(".turn-av"))).toEqual([true, false, false, true]);
 });
 
@@ -309,6 +311,101 @@ test("on a phone the ticket opens over the page", async () => {
   (await until(() => button("Answer: Hours"))).click();
   await settled();
   expect([opened, place.ticket]).toEqual([["shop/Hours"], null]);
+});
+
+const COVER = { question: "Which cover?", options: [{ label: "Pink roses", recommended: true }, { label: "Green leaves" }], multiSelect: false };
+const asksForm = (id: string, questions: object[] = [COVER], question = "f1") => ticket(id, "asks", { ask: "Which cover?", answer: { ticketId: id, id: question, form: { key: "f0", questions } } });
+const newsOf = (uuid: string, id: string) => ({ uuid, at, kind: "news", what: "asks", ...named(id), text: "" });
+const pick = (label: string, box: ParentNode = document) => [...box.querySelectorAll<HTMLElement>(".qopt")].find((b) => b.textContent!.includes(label))!.click();
+const states = () => [...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent);
+
+test("a question is answered in the chat: the picks go to the ticket's chat with its id, and the row says what was answered", async () => {
+  entries = [newsOf("n1", "Rose")];
+  tickets = [asksForm("Rose")];
+  answers["POST shop/tickets/Rose/chat"] = () => Response.json({ id: "Rose" });
+  await open();
+  const form = await until(() => document.querySelector<HTMLElement>(".chat-log .tk-answer .qcard"));
+  // It came by itself: the keyboard stays where it was, and nothing else says the question.
+  expect(form.contains(document.activeElement)).toBe(false);
+  expect(page().match(/Which cover\?/g)).toHaveLength(1);
+  // One question with one answer: the pick is the whole answer, as in the ticket.
+  pick("Green leaves");
+  await until(() => page().includes("You answered: Green leaves"));
+  expect(sent("/tickets/Rose/chat")).toEqual([{ text: "My answers:\n- Which cover? → Green leaves (not your pick: Pink roses)", requestId: expect.any(String), typed: false, restartEligible: false, answers: "f1" }]);
+  expect([states(), document.querySelector(".tk-answer"), place.ticket, opened]).toEqual([["Working"], null, null, []]);
+  // Asked something else since: that is open to answer.
+  tickets = [asksForm("Rose", [{ ...COVER, question: "Which boxes?" }], "f2")];
+  await event({ type: "ticket.updated", ticket: { id: "Rose" } });
+  await until(() => page().includes("Which boxes?"));
+  expect(page()).not.toContain("You answered");
+});
+
+test("an answer that didn't go in keeps the picks and says why; the same one again is the same message", async () => {
+  entries = [newsOf("n1", "Rose")];
+  tickets = [asksForm("Rose")];
+  answers["POST shop/tickets/Rose/chat"] = () => { throw new TypeError("offline"); };
+  await open();
+  await until(() => document.querySelector(".tk-answer .qcard"));
+  pick("Green leaves");
+  const why = await until(() => document.querySelector(".tk-answer [role=alert]"));
+  expect(why.textContent).toContain("won't go in twice");
+  // The ticket's own form reads the same saved picks.
+  expect(localStorage.getItem("ckanban.qform.shop.Rose.f0")).toContain("Green leaves");
+  answers["POST shop/tickets/Rose/chat"] = () => Response.json({ error: "This question was answered or has changed. Your answer was not sent." }, { status: 409 });
+  (await until(() => !button("Send answer").disabled && button("Send answer"))).click();
+  await until(() => document.querySelector(".tk-answer [role=alert]")?.textContent?.includes("answered or has changed"));
+  expect(document.querySelector(".qopt.on")!.textContent).toContain("Green leaves");
+  const ids = sent("/tickets/Rose/chat").map((b) => b.requestId);
+  expect([ids.length, new Set(ids).size]).toEqual([2, 1]);
+});
+
+test("a question in words has a text box, with the ticket's own unsent message in it", async () => {
+  entries = [{ ...newsOf("n1", "Log"), what: "stuck" }];
+  tickets = [ticket("Log", "stuck", { ask: "Needs a login.", answer: { ticketId: "Task", id: "words:1", form: null } })];
+  localStorage.setItem("ckanban.draft.shop.Task", JSON.stringify({ v: { typed: "The login is" }, at: Date.now() }));
+  answers["POST shop/tickets/Task/chat"] = () => Response.json({ id: "Task" });
+  await open();
+  const words = await until(() => document.querySelector<HTMLTextAreaElement>(".tk-reply textarea"));
+  expect(words.value).toBe("The login is");
+  await type(words, "The login is in the safe");
+  words.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await until(() => page().includes("You answered: The login is in the safe"));
+  // A task asked: its own chat gets the answer, as typed words.
+  expect(sent("/tickets/Task/chat")[0]).toMatchObject({ text: "The login is in the safe", typed: true, answers: "words:1" });
+});
+
+test("the question stands once: in the ticket beside the chat, or in the list, else in the chat", async () => {
+  entries = [newsOf("n1", "Rose")];
+  tickets = [asksForm("Rose")];
+  all = [asksForm("Rose")];
+  await open();
+  await until(() => document.querySelector(".chat-log .qcard"));
+  (await until(() => button("Answer: Rose"))).click();
+  await until(() => document.querySelector(".chatp-row .qcard"));
+  expect(document.querySelectorAll(".qcard")).toHaveLength(1);
+  button("Close: Rose").click();
+  await until(() => document.querySelector(".chat-log .qcard"));
+  expect(document.querySelectorAll(".qcard")).toHaveLength(1);
+  document.querySelector<HTMLElement>(".chat-log .tk-go")!.click();
+  await until(() => place.ticket);
+  await settled();
+  expect([document.querySelector(".chat-log .qcard"), document.querySelector(".tk.cur .tk-ask")!.textContent]).toEqual([null, "Which cover?"]);
+});
+
+test("the row he answers in stays while the chat names the ticket again below it", async () => {
+  entries = [newsOf("n1", "Rose")];
+  tickets = [{ ...asksForm("Rose"), at: new Date(Date.now() - 60_000).toISOString() }];
+  await open();
+  const own = await until(() => document.querySelector<HTMLTextAreaElement>(".chat-log .qother"));
+  own.focus();
+  await type(own, "Yellow");
+  entries = [...entries, said("u1", "And?"), reply("r1", "It waits.", { tickets: [named("Rose")] })];
+  await event({ type: "chatpage.updated", bot: PIP });
+  await until(() => page().includes("It waits."));
+  expect([document.activeElement === own, own.isConnected, document.querySelectorAll(".chat-log .tk.name")!.length]).toEqual([true, true, 1]);
+  box().focus();
+  await until(() => !own.isConnected);
+  expect(document.querySelector<HTMLTextAreaElement>(".chat-log .qother")!.value).toBe("Yellow");
 });
 
 for (const phone of [false, true]) test(`a ticket named in a reply opens ${phone ? "over the chat on a phone" : "beside the chat"}, and Copy has no id`, async () => {

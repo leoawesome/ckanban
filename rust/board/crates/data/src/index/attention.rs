@@ -269,7 +269,7 @@ pub(super) fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
 }
 
 /// A box in its chat that still waits: keys to add, a service to connect.
-fn box_waiting(t: &Tk, s: Option<&Value>) -> Option<&'static str> {
+pub(super) fn box_waiting(t: &Tk, s: Option<&Value>) -> Option<&'static str> {
     if pending_unanswered(s, "pendingKeys", t, "keyCards") {
         return Some("Add keys");
     }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEntry, ChatNews } from "../../lib/api";
-import { chatRows, newestRows, oneLine, splitReplies, withoutIds } from "./chatRows";
+import { chatRows, newestRows, oneLine, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -16,6 +16,17 @@ test("news in a row stands together and names each ticket once, where its newest
 test("a message between two lines of news keeps them apart", () => {
   const said: ChatEntry = { uuid: "u", at: at(4), kind: "user", text: "ok" };
   expect(chatRows([news("1", "asks", "a"), said, news("2", "ready", "a", 3)], NOW).map((r) => r.kind)).toEqual(["news", "user", "news"]);
+});
+
+test("a ticket shows its state once: a reply its news follows leaves it out, an older place keeps only its name", () => {
+  const said: ChatEntry = { uuid: "u", at: at(4), kind: "user", text: "ok" };
+  const rows = chatRows([reply("r", ["a", "b"]), news("1", "asks", "a"), said, news("2", "ready", "a", 3)], NOW);
+  const place = ticketPlaces(rows);
+  expect([place("shop/a", 0), place("shop/b", 0), place("shop/a", 1), place("shop/a", 3)]).toEqual(["none", "now", "name", "now"]);
+  // A message in between keeps the name under the reply.
+  expect(ticketPlaces(chatRows([reply("r", ["a"]), said, news("2", "ready", "a", 3)], NOW))("shop/a", 0)).toBe("name");
+  // Around a search's hit: the chat goes on below and names it again there.
+  expect(ticketPlaces(chatRows([reply("r", ["a"])], NOW), new Set(["shop/a"]))("shop/a", 0)).toBe("name");
 });
 
 test("only a ticket's last row is its newest one", () => {

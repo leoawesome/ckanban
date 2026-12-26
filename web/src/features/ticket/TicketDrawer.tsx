@@ -91,6 +91,8 @@ import { FileLinksProvider } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
 import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
+import { frameEscape, inTicketFrame } from "../../app/ticketFrame";
+import { useWindowWidth } from "../../hooks/usePanels";
 import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
 import { namedStep } from "./toolTickets";
 import { useGoTo } from "./useGoTo";
@@ -332,7 +334,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   }, [onDirty, dirtyDescription]);
   const onClose = () => description.busy ? undefined : dirtyDescription ? setDiscard("drawer") : leaveDrawer();
   // base: the board's ⌘K, ⌘B, N, ? and B may open their dialogs over the panel.
-  const isTopLayer = useLayer(onClose, { skipInInputs: true, base: true });
+  const isTopLayer = useLayer(() => { if (!frameEscape()) onClose(); }, { skipInInputs: true, base: true });
   useFocusTrap(panelRef, true, isTopLayer);
   // Esc in a text box here (the chat box, the title, a tag field) leaves the box for the panel and keeps what was typed;
   // the next Esc closes the panel. Boxes that use Esc themselves (the description editor cancels) go first.
@@ -477,7 +479,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const wide = (tab === "changes" || tab === "huddle") && !panel.custom;
   // Beside the column the board gives way first, then hides behind the ticket (ticketBeside).
   const fitted = beside ? ticketBeside(room.width, wide ? CHANGES_WIDTH : panel.want, panel.custom) : null;
-  const width = fitted ? fitted.width : wide ? clampWidth(CHANGES_WIDTH, room) : panel.width;
+  // In the frame beside the chat the ticket is the whole page, also when that has the whole window.
+  const windowWidth = useWindowWidth();
+  const width = inTicketFrame() ? windowWidth : fitted ? fitted.width : wide ? clampWidth(CHANGES_WIDTH, room) : panel.width;
   const boardHidden = !!fitted?.boardHidden;
   const onWidthRef = useRef(onWidth);
   onWidthRef.current = onWidth;
@@ -1156,7 +1160,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             {!phone && <ShareButton slug={slug} ticket={ticket} ai={claude} />}
             {menu}
             {dialog}
-            {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
+            {!phone && <button className="icon-btn head-close" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
           {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket)) && (
