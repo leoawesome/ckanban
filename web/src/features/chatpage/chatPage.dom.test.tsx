@@ -450,6 +450,62 @@ test("a refused message comes back to the box with a reason", async () => {
   expect(box().value).toBe("Hello");
 });
 
+for (const touch of [true, false]) test(touch ? "on a touch screen a tap on Send closes the keyboard, also when it fails, and Retry doesn't open it" : "with a mouse the cursor stays in the box after Send", async () => {
+  const media = window.matchMedia;
+  window.matchMedia = ((q: string) => (q.includes("coarse") ? { matches: touch, addEventListener() {}, removeEventListener() {} } : media.call(window, q))) as never;
+  try {
+    await open({ phone: touch });
+    const inBox = () => document.activeElement === box();
+    const tap = async (label: string) => { button(label).click(); await settled(); };
+    box().focus();
+    await type(box(), "Hello");
+    await tap("Send");
+    await until(() => sent("/messages").length === 1);
+    await settled();
+    expect([inBox(), box().value]).toEqual([!touch, ""]);
+    answers[`POST chats/${PIP}/messages`] = () => { throw new Error("offline"); };
+    box().focus();
+    await type(box(), "Second");
+    await until(() => !button("Send").disabled);
+    await tap("Send");
+    await until(() => button("Retry failed message"));
+    await settled();
+    expect(inBox()).toBe(!touch);
+    expect(page() + box().value).toContain("Second");
+    delete answers[`POST chats/${PIP}/messages`];
+    await tap("Retry failed message");
+    await until(() => sent("/messages").length === 3);
+    await settled();
+    expect([inBox(), sent("/messages")[2].text]).toEqual([!touch, "Second"]);
+  } finally { window.matchMedia = media; }
+});
+
+test("a keyboard the tap on Send closed stays closed: after the send, and when the reply starts and ends", async () => {
+  const media = window.matchMedia;
+  window.matchMedia = ((q: string) => (q.includes("coarse") ? { matches: true, addEventListener() {}, removeEventListener() {} } : media.call(window, q))) as never;
+  try {
+    await open({ phone: true });
+    box().focus();
+    await type(box(), "Hello");
+    let opened = 0;
+    box().addEventListener("focus", () => { opened++; });
+    box().blur(); // the phone's own, before the click
+    button("Send").click();
+    await until(() => sent("/messages").length === 1);
+    await settled();
+    expect(opened).toBe(0);
+    live = { ...live, running: true };
+    await event({ type: "chat.updated", chat: live });
+    await event({ type: "chat.draft", text: "On it" });
+    live = { ...live, running: false };
+    entries = [said("u1", "Hello"), reply("r1", "On it.")];
+    await event({ type: "chat.updated", chat: live });
+    await until(() => page().includes("On it."));
+    await settled();
+    expect(opened).toBe(0);
+  } finally { window.matchMedia = media; }
+});
+
 test("a reply that was cut off sends its question again; suggested answers send themselves", async () => {
   entries = [said("u1", "Go"), reply("r1", null, { incomplete: true, retry: "tok" })];
   await open();
