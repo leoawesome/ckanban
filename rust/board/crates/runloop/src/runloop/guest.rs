@@ -560,13 +560,16 @@ fn column(status: &str) -> String {
 
 /// The instructions a guest runs with (its system prompt on top of its AI's own).
 #[allow(clippy::too_many_arguments)]
-pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, dir: &str, teammate_prompt: Option<&str>) -> String {
+pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, dir: &str, does: &str, teammate_prompt: Option<&str>) -> String {
     let (id, title) = ticket;
     let mut s = format!(
         "You are @{handle}, a teammate visiting ticket {id} \"{title}\" on the user's ckanban board: they asked you into its chat. {ticket_ai} sits at the ticket's desk and keeps working on it; you are not {ticket_ai}. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat.\n- The ticket's files are in {dir}. You may change them, run commands, use the internet, install packages and run tests. List every file you changed in your answer.\n- You may also save to version history and push. {ticket_ai} works in the same folder, so save only your own files, and prefer to leave larger work, landing and pull requests to {ticket_ai}; say in your answer what you saved or sent.\n- {}\n- {}\n",
         crate::prompts::rules::SENDER_RULE,
         crate::prompts::rules::BOARD_RULE.trim(),
     );
+    if !does.is_empty() {
+        s.push_str(&format!("\nYour job: {does}\n"));
+    }
     if let Some(p) = teammate_prompt.map(js::trim).filter(|p| !p.is_empty()) {
         s.push_str(&format!("\n# Your role (@{handle})\n{p}\n"));
     }
@@ -1279,11 +1282,17 @@ impl RunLoop {
             }));
             let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, p, Some((&key, desk_patch)), None)).await;
         }
+        // Its job as its row says it now: a seat kept from an earlier visit may hold an old one.
+        let row = match &pick.who {
+            GuestWho::Teammate(n) => self.teammate_of(slug, n).or_else(|| preset.clone()),
+            GuestWho::Ai(_) => preset.clone(),
+        };
         let instructions = guest_instructions(
             &pick.handle,
             (&t.id, &t.title),
             &ticket_ai,
             &dir,
+            super::teammate::job_line(row.as_ref()),
             preset.as_ref().and_then(crate::team::presets::own_prompt),
         );
         let claude = on.ai == CLAUDE;
@@ -2049,13 +2058,14 @@ mod tests {
 
     #[test]
     fn instructions_say_who_it_is_and_what_to_weigh() {
-        let s = guest_instructions("codex", ("t_1", "Paging"), "Claude", "/tmp/x", None);
+        let s = guest_instructions("codex", ("t_1", "Paging"), "Claude", "/tmp/x", "", None);
         assert!(s.contains("You are @codex, a teammate visiting") && s.contains("get_ticket (id: \"t_1\")"));
         assert_eq!(s.matches(crate::prompts::rules::SENDER_RULE).count(), 1, "{s}");
         assert!(s.contains("You may also save to version history and push") && s.contains("prefer to leave larger work"), "{s}");
         assert!(s.contains("delete tickets, read their chats"), "the board's advice, as every run gets it: {s}");
         assert!(!s.contains("Never save") && !s.contains("only read"), "{s}");
-        let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", Some("Review the work."));
+        let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", "Reads changes", Some("Review the work."));
+        assert!(!s.contains("Your job:") && r.matches("\nYour job: Reads changes\n").count() == 1, "{r}");
         assert!(r.ends_with("# Your role (@reviewer)\nReview the work.\n"));
     }
 

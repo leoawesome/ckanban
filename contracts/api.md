@@ -163,7 +163,8 @@ that has any), and marking things seen.
 
 **Written down.** A change of another ticket gets an `ai` comment there naming who made it ("by @maya, visiting t_1"). A
 deletion (with the title), a board setting, a teammate, the memory, a schedule, an automation or a restart is noted on the ticket whose
-run did it; a quick chat has no ticket, so its line goes to the board's `ai-changes.jsonl` (`data-files.md`). A deletion
+run did it; a quick chat has no ticket, so its line goes to the board's `ai-changes.jsonl` (`data-files.md`). Only looking
+at the team (`list`, `settings`, `gallery`, `now` and `instructions` of `manage_teammate`) leaves no line. A deletion
 is written before anything goes, with the title of every ticket that goes along; when the caller's own ticket goes too
 the line is in the board's `ai-changes.jsonl`, and a deleted board's (with all its titles) in `<data>/ai-changes.jsonl`.
 When it can't be written nothing is deleted (500). Saved keys are left out of these lines, as in comments.

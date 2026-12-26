@@ -2998,7 +2998,7 @@ fn team_words(method: &str, parts: &[String], body: &[u8]) -> String {
         ("memory", ..) => format!("Saved to the memory: {}", text("text")),
         ("teammates", _, "create", _) => format!("Created the teammate @{}{}", text("name"), if text("instructions").is_empty() { "" } else { " with instructions" }),
         // Only a look: nothing changed.
-        ("teammates", _, "manage", _) if text("action") == "instructions" => String::new(),
+        ("teammates", _, "manage", _) if matches!(text("action").as_str(), "list" | "settings" | "gallery" | "now" | "instructions") => String::new(),
         ("teammates", _, "manage", _) if matches!(text("action").as_str(), "write_instructions" | "undo_instructions") => {
             let verb = if text("action") == "undo_instructions" { "Took back a change of" } else { "Changed" };
             format!("{verb} the instructions of the teammate {} ({})", text("name"), text("place"))

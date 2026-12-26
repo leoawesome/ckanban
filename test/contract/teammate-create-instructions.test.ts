@@ -40,6 +40,18 @@ test("a teammate made with instructions gets them and its job in its tickets, an
     const pip = await run(id("pip"), "Pip's work");
     expect(JSON.stringify(pip)).not.toMatch(/Your job:|End with the word maple/);
 
+    // Asked into another teammate's ticket, it is told the same, once; the ticket's own teammate still has no line.
+    const card = (await d.api("POST", `${p}/tickets`, { title: "Pip's desk", body: "Look.", status: "review", teammate: id("pip") })).data.id;
+    const visit = async (handle: string) => {
+      expect((await d.api("POST", `${p}/tickets/${card}/chat`, { text: `@${handle} what do you see?` })).data.guestTurn).toBeTruthy();
+      return until(() => readJsonl(d.env.FAKE_ARGS_FILE).find((x: any) => JSON.stringify(x).includes(`You are @${handle}, a teammate visiting`)), 20_000, `${handle}'s visit`);
+    };
+    const guest = await visit("birch");
+    expect(times(guest.args, "Your job: Only waters the plants")).toBe(1);
+    const both = await visit("maple");
+    expect(times(both.args, "Your job: Counts every apple twice")).toBe(1);
+    expect(times(both, "End with the word maple.")).toBeGreaterThan(0);
+
     const page = async (action: string, body: object) => (await phone(d, "POST", `${p}/bot-homes/${id("maple")}/${action}`, { page: "soul", ...body }));
     expect((await page("history", {})).data.changes[0]).toMatchObject({ revision: 1, kind: "edit", by: "by an AI outside the board", text: "End with the word maple." });
     expect((await page("edit", { revision: 0, text: "Mine" })).status).toBe(409);

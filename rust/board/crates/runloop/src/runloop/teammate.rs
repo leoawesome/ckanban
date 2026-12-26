@@ -45,7 +45,7 @@ fn told_handle(team: Option<&Who>, key: &str, there: bool) -> String {
 
 /// What the teammate's row says it does. "" for none, and for the line every AI's own teammate starts with: it says
 /// nothing the run doesn't know.
-fn job_line(row: Option<&Map<String, Value>>) -> &str {
+pub(super) fn job_line(row: Option<&Map<String, Value>>) -> &str {
     row.and_then(|r| r.get("does")).and_then(Value::as_str).map(str::trim).filter(|d| *d != crate::team::ai_rows::AI_DOES).unwrap_or("")
 }
 

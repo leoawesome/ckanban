@@ -96,11 +96,17 @@ test("instructions are read first, saved for one place, kept in the history with
     expect(JSON.parse((await m.call("manage_teammate", { action: "instructions", name: pip })).text)).toMatchObject({ everywhere: { text: "" }, board: { text: "" }, chat_page: { text: "" } });
 
     // The ticket's own history has the changes, and not the looks.
+    for (const action of ["list", "gallery", "settings", "now"]) {
+      const looked = await m.call("manage_teammate", { action, name: id });
+      expect(looked.isError, looked.text).toBe(false);
+    }
+    expect((await m.call("manage_teammate", { action: "avatar", name: id, animal: "owl" })).isError).toBe(false);
     const notes = (await d.api("GET", `${p}/tickets/${ticket}/comments`)).data;
     const words = JSON.stringify(notes);
     expect(words).toContain("Changed the instructions of the teammate @maple (chat_page)");
     expect(words).toContain("Took back a change of the instructions of the teammate @maple (everywhere)");
-    expect(words).not.toContain("(instructions @maple)");
+    expect(words).toContain(`Changed a teammate (avatar ${id})`);
+    expect(words).not.toMatch(/Changed a teammate \((list|gallery|settings|now|instructions) /);
     expect(notes.map((n: any) => n.text ?? n.body ?? "").filter((t: string) => /^\s*(\(|\.|$)/.test(t))).toEqual([]);
 
     // A caller that only claims to be a chat can't.
