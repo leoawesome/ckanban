@@ -234,10 +234,17 @@ export function wire(port: number, lines: string[]): Promise<string> {
   });
 }
 
+// The server counts joins per address, so no two colleagues may share one by chance (198.18.0.0/15 is kept for tests).
+let addresses = 0;
+function ownAddress(): string {
+  const n = ++addresses;
+  return `198.18.${n >> 8}.${n & 255}`;
+}
+
 /** A colleague's browser: keeps its pass, and follows the live stream. */
 export class Colleague {
   cookie = "";
-  constructor(readonly b: ShareBoard, readonly link: Link, readonly ip = `203.0.113.${Math.ceil(Math.random() * 250)}`) {}
+  constructor(readonly b: ShareBoard, readonly link: Link, readonly ip = ownAddress()) {}
   get base() {
     return `/api/share/${this.link.sid}`;
   }
