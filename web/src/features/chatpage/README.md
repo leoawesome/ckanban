@@ -3,6 +3,7 @@
 The Chat page (trial): the user talks to one main teammate for all boards and opens and answers every ticket beside the chat. It shows only while "Chat page (trial)" is on (Team, Defaults, All boards). The server's side is `rust/board/src/chatpage/`; the contract is `contracts/api.md`, section "Chat page".
 
 - `ChatPage.tsx`: puts the parts in place, for a computer (teammates, chat, tickets) and a phone (chat, with the teammates and one line about the tickets above it).
+- `ChatTools.tsx`: what stands in for the top bar on a computer (`app/App.tsx` makes the parts). `row`: Inbox, plan use and ⋯ under the teammates. `corner`: Inbox and ⋯ at the bottom left of a window under 1280px, and while the page loads. `note`: the restart that waits.
 - `TeammateList.tsx`, `AddTeammate.tsx`: who has a chat here, and the + beside them.
 - `ChatPane.tsx`: one chat's header, menu and windows (`ChatSearch.tsx`, `ChatRulesDialog.tsx`). Under it either `LiveChat.tsx` (the newest messages, the reply being written, the message box) or `PastChat.tsx` (around a message the search found).
 - `usePageChat.ts`: one chat's entries, a page at a time, with every ticket they name as it is now.

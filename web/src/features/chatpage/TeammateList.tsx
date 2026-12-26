@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PlusIcon, StarIcon } from "../../components/icons";
 import type { PageChat, PageTicket } from "../../lib/api";
 import { fullTime, plainPreview, sentTime } from "../../lib/time";
@@ -28,7 +28,7 @@ export function lastText({ last }: PageChat): string {
 const when = (at: string) => sentTime(at).text.split(",")[0];
 
 /** The teammates with a chat here: the left column on a computer, a row of chips on a phone. */
-export function TeammateList({ page, chat, tickets, phone, onPick }: {
+export function TeammateList({ page, chat, tickets, phone, onPick, foot }: {
   page: ChatPageData;
   /** The chat showing. */
   chat: PageChat | null;
@@ -36,6 +36,8 @@ export function TeammateList({ page, chat, tickets, phone, onPick }: {
   tickets: PageTicket[] | null;
   phone: boolean;
   onPick: (bot: string) => void;
+  /** Computers: what stands under the list. */
+  foot?: ReactNode;
 }) {
   const [adding, setAdding] = useState(false);
   const chats = page.state?.chats ?? [];
@@ -75,6 +77,7 @@ export function TeammateList({ page, chat, tickets, phone, onPick }: {
       {phone ? <div className="chatp-chips" ref={row}>{items}{add}</div> : <>
         <header className="chatp-head"><h2>Teammates</h2>{add}</header>
         <div className="chatp-mates-list">{items}</div>
+        {foot}
       </>}
       {adding && <AddTeammate page={page} onAdded={onPick} onClose={() => setAdding(false)} />}
     </nav>

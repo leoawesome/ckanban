@@ -11,10 +11,12 @@ import { cardGrid, firstCard, focusedCard, focusedCardId, focusCard, onStop } fr
 export function useAppKeys({
   board, chatOn, newTicket, openChat, openId, openPanel, phone, profileDialog, profiles,
   setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
-  slug, switchBoard, tickets, off = false,
+  slug, switchBoard, tickets, off = false, barless = false,
 }: {
   /** The ticket beside the chat (ticketFrame.ts): the page around it has the keys. */
   off?: boolean;
+  /** The Chat page on a computer: no board picker, Terminal or Files there, so ⌘B, B, Ctrl+` and F do nothing. */
+  barless?: boolean;
   /** A board is open: pages that need one are in the "Go to…" list. */
   board: boolean;
   /** The Chat page is on: it is in that list too. */
@@ -89,7 +91,7 @@ export function useAppKeys({
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "`") {
         e.preventDefault();
-        if (slug) openPanel("terminal");
+        if (slug && !barless) openPanel("terminal");
         return;
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
@@ -105,6 +107,7 @@ export function useAppKeys({
       if (isBoardPickerKey(e)) {
         if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
         e.preventDefault();
+        if (barless) return;
         // Like ⌘K: works from a text field and over the ticket panel too, and a second ⌘B closes the picker.
         const free = onlyBaseLayers();
         setBoardSwitcher((o) => (o ? false : free && boards.length > 0));
@@ -127,10 +130,10 @@ export function useAppKeys({
         if (k === "go") { if (!phone) openGo(); }
         else if (k === "new") { if (slug) setNewTicket(true); }
         else if (k === "shortcuts") setShortcuts(true);
-        else if (k === "files") { if (slug) openPanel(k); }
+        else if (k === "files") { if (slug && !barless) openPanel(k); }
         else if (k === "team") { if (slug) live.current.openTeam(); }
         else if (k === "chat") { if (slug) live.current.openChat(); }
-        else if (boards.length) setBoardSwitcher(true);
+        else if (boards.length && !barless) setBoardSwitcher(true);
         return;
       }
       if (isGoKey(e)) {
@@ -193,7 +196,7 @@ export function useAppKeys({
         e.preventDefault();
         setShortcuts(true);
       } else if (e.key === "f" || e.key === "F") {
-        if (!slug) return;
+        if (!slug || barless) return;
         e.preventDefault();
         openPanel("files");
       } else if (e.key === "t" || e.key === "T") {
@@ -204,6 +207,7 @@ export function useAppKeys({
         e.preventDefault();
         live.current.openChat();
       } else if (e.key === "b" || e.key === "B") {
+        if (barless) return;
         e.preventDefault();
         if (boards.length) setBoardSwitcher(true);
       } else if (e.key === "[" || e.key === "]") {
@@ -215,6 +219,6 @@ export function useAppKeys({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openId, profileDialog, newTicket, phone, slug, switchBoard]);
+  }, [openId, profileDialog, newTicket, phone, slug, switchBoard, barless]);
   return { live, goOpen, closeGo };
 }

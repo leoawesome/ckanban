@@ -33,9 +33,9 @@ export function useUsageAlert(state: UsageState): string | null {
 
 export const reloadAll = (state: UsageState) => { state.load(); reloadProviders(); };
 
-export function UsageMeters({ rows, onOpen, open }: { rows: PlanRow[]; onOpen: () => void; open: boolean }) {
+export function UsageMeters({ rows, onOpen, open, max }: { rows: PlanRow[]; onOpen: () => void; open: boolean; /** About how many to draw, where there is little room: "+1" is no narrower than the one it hides, so that one shows. */ max?: number }) {
   const now = useNow();
-  const { shown, more } = foldMeters(rows);
+  const { shown, more } = foldMeters(rows, max && (foldMeters(rows, max).more === 1 ? max + 1 : max));
   if (!shown.length) return null;
   const says = `Plan usage: ${shown.map(meterSays).join("; ")}${more ? `; and ${more} more` : ""}`;
   return (

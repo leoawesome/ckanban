@@ -2,7 +2,7 @@ import { useDiscardAsk } from "../hooks/useDiscardAsk";
 import { BotEditor } from "../features/team/BotProfile";
 import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
 import { BotNames, botNames } from "../hooks/botNames";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { afterBackSteps, backLayersOpen, keptLayers, layersLive, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { keepPlacesForLoad, takePlacesAfterLoad } from "../features/chat/chatPlace";
@@ -18,12 +18,13 @@ import { OPEN_AUTOMATIONS_EVENT, openAutomations } from "../features/schedules/A
 import { automationInHash } from "../features/schedules/automations";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
 import { HeaderMenu, type MenuItem } from "./HeaderMenu";
+import { InboxButton } from "./InboxButton";
 import { ThemePicker } from "./ThemePicker";
 import { allTags, hasTags, parseSearch, typedTags, type TagCount } from "../features/board/tagText";
 import { KnownTags } from "../features/board/knownTags";
 import { BoardSearch } from "../features/board/BoardSearch";
 
-import { BoardIcon, MemoryIcon, MoonIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { BoardIcon, MemoryIcon, MoonIcon, MoreIcon, AtIcon, BellIcon, BoltIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { TOUCH_QUERY, type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import { useInboxRows } from "../features/helper/inboxRows";
@@ -41,7 +42,7 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { chatSays, lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, inboxSays, type PhoneTab } from "./PhoneNav";
+import { chatSays, lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
 import { useAppBadge } from "../features/helper/appBadge";
@@ -137,6 +138,7 @@ import { useCardMoves } from "./useCardMoves";
 import { useSnooze } from "./useSnooze";
 import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
+import { ChatCorner, type ChatTools } from "../features/chatpage/ChatTools";
 import { goKeys, type GoPage } from "./keynav";
 import { closeFramedTicket, enterTicketFrame, FRAME_GO, frameGo, useTicketFrame, type FrameGo } from "./ticketFrame";
 import { FramedState } from "./FramedState";
@@ -203,6 +205,11 @@ const panelsModule = (): Promise<PanelsModule> => import("../features/chat/SideP
 const SidePanels = lazy(panelsModule);
 const PhonePanels = lazy(() => panelsModule().then((m) => ({ default: m.PhonePanels })));
 
+
+/** The Chat page isn't there yet: Inbox and ⋯ are. */
+const ChatLoading = ({ corner, text }: { corner: ReactNode; text: string }) => (
+  <><div className="empty"><span className="spinner" /> {text}</div><ChatCorner>{corner}</ChatCorner></>
+);
 
 export function App() {
   /** This page is the ticket beside the chat (ticketFrame.ts): only the ticket, nothing of the board around it. */
@@ -302,6 +309,7 @@ export function App() {
    * screen.
    */
   const openPanel = (id: PanelId) => {
+    if (barless) return;
     if (phoneRef.current) setPhonePanel(id);
     else {
       panels.open(id);
@@ -455,6 +463,11 @@ export function App() {
   // The phone chat's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
   const connections = phoneTab === "connections";
+  /**
+   * The Chat page on a computer has no top bar: it is about all boards, the bar mostly about one. Its Inbox, plan use and
+   * ⋯ are the page's own (chatTools below). The board's picker, Terminal and Files aren't there, nor do their keys work.
+   */
+  const barless = phoneTab === "chat" && !phone && !framed && !routine && !msgRoute && (profiles === null || profiles.some((p) => p.slug === slug));
   useViewportFit(appRef, phone && (phoneTab === "ask" || phoneTab === "chat"));
   // Phone Back (the gesture, browser Back, Ask's ‹) from any tab but Board goes to the Board tab, so the board is always
   // the last screen before leaving the app (exitGuard.ts takes over there). One entry for every other tab: switching
@@ -997,7 +1010,7 @@ export function App() {
     // The Chat page has no floating chats: C goes to its message box.
     openChat: () => (chatShown ? document.querySelector<HTMLElement>(".chatp-chat .composer textarea")?.focus() : openAiChat()), openId, openPanel, phone, profileDialog, profiles,
     setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
-    slug, switchBoard: pickBoard, tickets, off: framed,
+    slug, switchBoard: pickBoard, tickets, off: framed, barless,
   });
 
   const runInTerminal = (text: string) => {
@@ -1161,7 +1174,8 @@ export function App() {
   // The floating panel (computers) sits just left of the open ticket panel, whose width the drawer reports.
   const windowWidth = useWindowWidth();
   const [ticketWidth, setTicketWidth] = useState(0);
-  const panelOpen = !!panels.state.open && !phone && !!profile;
+  // Left open on the board, it waits out of sight while the Chat page shows.
+  const panelOpen = !!panels.state.open && !phone && !!profile && !barless;
   const shownTicketWidth = open && !phone ? ticketWidth : 0;
   // Mounted from the first time a panel shows, then only hidden, so shells, drafts and scroll survive closing it.
   const [panelSeen, setPanelSeen] = useState<string | null>(null);
@@ -1182,7 +1196,7 @@ export function App() {
     const bar = new MutationObserver(() => setTopbarBottom(Math.round(el.getBoundingClientRect().bottom)));
     bar.observe(document.documentElement, { attributeFilter: ["data-share-bar"] });
     return () => { ro.disconnect(); bar.disconnect(); };
-  }, []);
+  }, [barless]);
   // Opening a ticket (or having it open when it starts waiting) stops its "Your turn" pulse.
   useEffect(() => {
     if (openId) markOpened(openId);
@@ -1213,7 +1227,7 @@ export function App() {
   };
   /** What the side panel and the phone's panel screen show. */
   const panelProps = (p: Profile) => ({
-    profile: p, pty: health?.pty ?? true, panels, focus: panelFocus,
+    profile: p, pty: health?.pty ?? true, panels: barless ? { ...panels, state: { ...panels.state, open: null } } : panels, focus: panelFocus,
     command: panelCommand?.board === slug ? panelCommand : null, onCommandSent: () => setPanelCommand(null),
   });
   // The drawer has taken the Huddle tab request (as its first tab, or switched to it): forget it.
@@ -1433,6 +1447,9 @@ export function App() {
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
   // The desktop top bar's ⋯: what has no button of its own there or in the dock.
   const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Dreaming", "Board settings"].includes(it.label));
+  // The Chat page has no Browsers button, so it is in its ⋯.
+  const chatMore = desktopMore.flatMap((it) => (it.label === "Connections"
+    ? [it, { label: "Browsers", icon: <GlobeIcon />, onSelect: () => setBrowsersOpen(true), title: browsersTitle }] : [it]));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
     inboxDone, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
@@ -1506,7 +1523,8 @@ export function App() {
     const again = t === phoneTab && !routine;
     cameFrom.current = null;
     setRoutine(null);
-    if (!phone && panels.state.open) panels.close();
+    // The Chat page only hides the panel: it is back on the board.
+    if (!phone && panels.state.open && !(barless && t === "board")) panels.close();
     if (t === "team") setTeamRequest(again ? { action: "show", view: "teammates", n: Date.now() } : liveHuddles ? { action: "huddles", n: Date.now() } : null);
     setPhoneTab(t);
   });
@@ -1532,7 +1550,7 @@ export function App() {
       }
       changeRoutine(isRoutine(page) ? page : null);
       setPhonePanel(null);
-      if (!phone && !isRoutine(page) && panels.state.open) panels.close();
+      if (!phone && !isRoutine(page) && page !== "chat" && panels.state.open) panels.close();
       show();
       setPhoneTab(isRoutine(page) ? "board" : page);
     };
@@ -1684,8 +1702,8 @@ export function App() {
     ...cardActions,
     ...(profile ? [
       { id: "new", label: "New ticket", keys: ["N"], icon: <PlusIcon size={14} />, run: () => setNewTicket(true) },
-      { id: "dock", label: "Open terminal", keys: ["Ctrl", "`"], icon: <TerminalIcon size={14} />, hint: "in the board folder", run: () => openPanel("terminal") },
-      { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: "in the board folder", run: () => openPanel("files") },
+      ...(barless ? [] : [{ id: "dock", label: "Open terminal", keys: ["Ctrl", "`"], icon: <TerminalIcon size={14} />, hint: "in the board folder", run: () => openPanel("terminal") },
+      { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: "in the board folder", run: () => openPanel("files") }]),
       // A chat with any teammate, floating or not, and the chooser.
       ...(floatingAis.ais ?? []).map((a) => ({
         id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "full screen" : a.floating ? "floating" : "not floating"),
@@ -1744,6 +1762,31 @@ export function App() {
   const inboxOpen = phoneTab === "inbox" && !msgRoute;
   const active = panels.state.open;
   const total = inboxRows.total, urgentRows = inboxRows.urgent.length;
+  const usageTaken = useCallback(() => setUsageRequest(null), []);
+  const chatMenu = useRef<HTMLDivElement>(null);
+  /** What the Chat page keeps of the top bar: a row under its teammates, in a narrow window two icons in the corner. */
+  const chatTools: ChatTools | undefined = barless ? {
+    note: pill ? <RestartNote note={pill} /> : null,
+    row: <>
+      <InboxButton named total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
+      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} meters={windowWidth < 1440 ? 1 : 2} />
+      <HeaderMenu icon={<MoreIcon />} items={chatMore} footer={menuFooter} />
+    </>,
+    corner: <>
+      <InboxButton total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
+      <div ref={chatMenu}>
+        <HeaderMenu icon={<MoreIcon />} footer={menuFooter} items={[{
+          label: "Plan usage", icon: <BoltIcon />, keys: goKeys("usage"), sub: usageAlert ?? undefined,
+          onSelect: () => {
+            // Its window has no button of its own here: Esc in it leaves the keyboard on the ⋯.
+            chatMenu.current?.querySelector("button")?.focus();
+            setUsageRequest({ at: Date.now() });
+          },
+        }, ...chatMore]} />
+      </div>
+      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} popupOnly />
+    </>,
+  } : undefined;
   // The dock's red count: cards in this board's Need me.
   const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets]);
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
@@ -1770,18 +1813,18 @@ export function App() {
       {discard.dialog}
       {ticketDiscard.dialog}
       {goOpen && <GoTo board={slugKnown} chat={!!chatPage.state?.on} onClose={closeGo} />}
-      <HintLegend />
+      <HintLegend letter={barless ? "K" : "B"} />
       {!framed && <>
       <ShareBar phone={phone} open={open && slug ? { slug, id: open.id } : null} onOpen={openShared} />
       {!(open && profile) && <ShareBanner onOpen={openShared} />}
-      <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
+      {!barless && <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
           {boardPicker}
           {profile && (msgRoute || (!routine && phoneTab !== "board" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{PHONE_TAB_NAMES[msgRoute ? "inbox" : phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
-        <StatusPill state={usage} openRequest={usageRequest}
+        <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken}
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
         {pill && <RestartNote note={pill} />}
         {profile && !msgRoute && !routine && (phoneTab === "board" && (!phone || compactSearch)) && (
@@ -1803,15 +1846,12 @@ export function App() {
           {profile && <button className="btn phone-only topbar-icon new-ticket-btn" aria-label="New ticket" onClick={() => setNewTicket(true)}><PlusIcon size={20} /></button>}
         </>}
         {!phone && <>
-          {profile && <button className="icon-btn topbar-btn" aria-current={!routine && inboxOpen && !active ? "page" : undefined}
-            aria-label={total ? `Inbox, ${inboxSays(total, urgentRows)}` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
-            <InboxIcon size={16} />{!!total && <span className={`topbar-count${urgentRows > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
-          </button>}
+          {profile && <InboxButton total={total} urgent={urgentRows} current={!routine && inboxOpen && !active} onOpen={() => showPhoneTab("inbox")} />}
           <PanelButtons open={active} board={!!profile} onToggle={togglePanelIcon}
             onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} />
           <HeaderMenu icon={<MoreIcon />} items={desktopMore} footer={menuFooter} />
         </>}
-      </header>
+      </header>}
       </>}
 
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
@@ -1883,6 +1923,8 @@ export function App() {
       {!msgRoute && profile && <h1 className="sr-only">{profile.name}</h1>}
       {msgRoute ? (
         <MessagePage draft={reminderDraft} key={msgRoute.id} id={msgRoute.id} onBack={leaveMessage} onOpenTicket={openFrom} />
+      ) : profiles === null && chatTools ? (
+        <main className="team-page chat-page" aria-label="Chat"><ChatLoading corner={chatTools.corner} text="Loading boards…" /></main>
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>
       ) : connections ? (
@@ -1928,14 +1970,14 @@ export function App() {
           </main>
         ) : isPage(phoneTab) ? (
           <main className={`team-page${phoneTab === "chat" ? " chat-page" : ""}`} aria-label={PHONE_TAB_NAMES[phoneTab]}>
-            <Suspense fallback={<div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
+            <Suspense fallback={chatTools ? <ChatLoading corner={chatTools.corner} text="Loading Chat…" /> : <div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
               {phoneTab === "team" ? (
                 <TeamPage key={profile.slug} slug={profile.slug} boardName={profile.name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
                   onOpenMemory={openMemory} onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)}
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
               ) : phoneTab === "chat" ? (
                 // One page for every board, so no key.
-                <ChatPage page={chatPage} phone={phone} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id) => openTicket(id, board, true, true)}
+                <ChatPage page={chatPage} phone={phone} tools={chatTools} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id) => openTicket(id, board, true, true)}
                   onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
               ) : phoneTab === "dreaming" ? (
                 // One night covers every board, so no key: it stays while a ticket of another board is open over it.
@@ -2075,7 +2117,7 @@ export function App() {
       )}
       </div>
 
-      {shortcuts && <ShortcutsDialog chat={!!chatPage.state?.on} onClose={() => setShortcuts(false)} />}
+      {shortcuts && <ShortcutsDialog chat={!!chatPage.state?.on} barless={barless} onClose={() => setShortcuts(false)} />}
       {bugReport && <BugReportDialog onClose={() => setBugReport(false)} />}
       {boardSwitcher && profiles && (
         <BoardSwitcher profiles={profiles} current={slug} needYou={perBoard} onClose={() => setBoardSwitcher(false)}

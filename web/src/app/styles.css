@@ -10220,7 +10220,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Both sides are equally wide, so the chat stands in the middle, over the dock (which is narrower than its 560px). */
 .chatp { --chatp-w: 720px; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: clamp(360px, (100% - 560px) / 2, 448px) minmax(0, 1fr) clamp(360px, (100% - 560px) / 2, 448px); }
 .chatp > * { min-width: 0; min-height: 0; overflow-y: auto; }
-/* Under 1280px, or beside Files or Terminal: the chat and one side. The dock then ends below both, so it covers no button. */
+/* Under 1280px: the chat and one side. The dock then ends below both, so it covers no button. */
 .chatp.narrow.side-tickets { grid-template-columns: minmax(0, 1fr) clamp(320px, 42%, 448px); }
 .chatp.narrow.side-mates { grid-template-columns: clamp(280px, 36%, 360px) minmax(0, 1fr); }
 .app:has(.dock) .chatp.narrow { padding-bottom: var(--dock-room); background: var(--bg); }
@@ -10230,11 +10230,39 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp i { font-style: normal; }
 /* Teammates */
 .chatp-mates { background: var(--surface); }
-.chatp > .chatp-mates { display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border); }
+/* Not cut off: the plan window opens from its row and is wider than the column. */
+.chatp > .chatp-mates { position: relative; display: flex; flex-direction: column; overflow: visible; border-right: 1px solid var(--border); }
 .chatp-mates .chatp-head { padding: 0 var(--sp-3) 0 var(--sp-5); }
 .chatp-mates .chatp-head h2 { flex: 1; }
 .chatp-mates-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
-.app:has(.dock) .chatp.wide .chatp-mates-list { padding-bottom: var(--dock-room); }
+/* The page has no top bar on a computer. Its Inbox, plan use and ⋯ stand in a row under the teammates, or in the corner of a
+   narrow window, and open upwards: the column (.chatp-mates) or the window (.chatp-corner) is what their windows hang in. */
+.chatp-foot { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 60px; padding: 0 var(--sp-3); border-top: 1px solid var(--border); }
+.chatp-foot .btn { min-height: var(--tap-desk); gap: var(--sp-3); }
+.chatp-foot .topbar-count { position: static; }
+.chatp-foot .usage { min-width: 0; margin-left: auto; }
+:is(.chatp-foot, .chatp-corner) .more-btn { width: var(--tap-desk); height: var(--tap-desk); }
+.chatp-foot .usage-pill { min-height: 32px; }
+/* The meters are cut before they push ⋯ out. */
+.chatp-foot .plan-meters { min-width: 0; overflow-x: clip; }
+.chatp-foot .plan-meter { min-height: 32px; padding-inline: var(--sp-2h); }
+:is(.chatp-foot, .chatp-corner) :is(.usage, .header-menu, .plan-meter-wrap) { position: static; }
+.chatp-foot .plan-tip { top: auto; bottom: 60px; left: auto; right: var(--sp-3); }
+.chatp-foot .header-menu-list { top: auto; bottom: 60px; right: var(--sp-3); max-height: calc(100% - 60px - var(--sp-3)); }
+.chatp-foot .usage-pop { top: auto; bottom: calc(var(--dock-room) - var(--sp-3)); left: var(--sp-3); max-height: calc(100% - var(--dock-room)); }
+/* Its last line counts one board's runs: not here. */
+:is(.chatp-foot, .chatp-corner) .plan-foot { display: none; }
+:is(.chatp-foot, .chatp-corner) .header-menu-list { width: max-content; min-width: var(--topbar-menu-w); }
+.chatp-corner { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-panel); display: flex; align-items: flex-end; gap: var(--sp-2h); padding: 0 0 calc(var(--sp-5) + var(--sp-3h)) var(--sp-4); pointer-events: none; }
+.chatp-corner > * { pointer-events: auto; }
+.chatp-corner :is(.header-menu-list, .usage-pop) { top: auto; bottom: calc(var(--dock-room) - var(--sp-3)); left: var(--sp-4); right: auto; max-height: calc(100% - var(--dock-room)); }
+/* The restart that waits: a line above the row, in a narrow window under both columns. */
+.chatp-note { flex: none; padding: var(--sp-2h) var(--sp-4); border-top: 1px solid var(--border); background: var(--surface); }
+.chatp.narrow { grid-template-rows: minmax(0, 1fr); }
+.chatp.narrow > .chatp-note { grid-column: 1 / -1; }
+@media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot .more-btn { width: var(--tap); height: var(--tap); } }
+/* The dock makes room for the corner where both don't fit with it in the middle. */
+@media (720px < width < 800px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
 .chatp-mate { flex: none; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 68px; padding: var(--sp-3) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; text-align: left; cursor: pointer; }
 .chatp-mate[aria-current], .chatp-chip[aria-current] { background: var(--accent-soft); }
 .chatp-mate-text { flex: 1; min-width: 0; }
@@ -10347,9 +10375,11 @@ button.tk-go { cursor: pointer; }
   .app-col:has(> .chat-page) { overflow: hidden; }
   .app-col > .team-page.chat-page { flex: 1; min-height: 0; overflow: hidden; }
 }
-/* A phone on its side: the bars leave no room for messages, so the page is taller than the screen and scrolls under the top bar. */
+/* A phone on its side: the dock leaves no room for messages, so the page is taller than the screen and scrolls. */
 @media (max-height: 480px) and (min-width: 721px) {
   .app-col > .team-page.chat-page { flex: none; height: 480px; }
+  /* The page scrolls under the corner too. */
+  .chatp-corner .icon-btn { background: var(--surface); box-shadow: var(--shadow-sm); }
 }
 
 /* ---- The Chat page: all tickets, and the ticket beside the chat ---- */

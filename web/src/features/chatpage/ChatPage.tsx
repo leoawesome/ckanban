@@ -6,6 +6,7 @@ import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { TeamIcon, TicketIcon } from "../../components/icons";
 import { LoadState } from "../../components/formParts";
 import type { ChatPageState, PageTicket } from "../../lib/api";
+import { ChatCorner, type ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import type { ChatPlace } from "./place";
 import { TeammateList } from "./TeammateList";
@@ -14,10 +15,10 @@ import { TicketsSide } from "./TicketsSide";
 import { useAllTickets } from "./useAllTickets";
 import type { ChatPageData } from "./useChatPage";
 
-/** Both sides and a chat of 560px: what the drawing needs. Narrower (or beside Files or Terminal), one side shows at a time. */
+/** Both sides and a chat of 560px: what the drawing needs. Narrower, one side shows at a time. */
 const WIDE = 1280;
 
-/** Whether the page itself, without an open side panel, has room for three columns. */
+/** Whether the page has room for three columns. */
 function useWide() {
   const ref = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(() => window.innerWidth >= WIDE);
@@ -33,9 +34,11 @@ function useWide() {
   return { ref, wide };
 }
 
-export function ChatPage({ page, phone, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
+export function ChatPage({ page, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
   page: ChatPageData;
   phone: boolean;
+  /** Inbox, plan use and ⋯: a computer has no top bar here. */
+  tools?: ChatTools;
   /** A ticket is open over the page: the user isn't looking at the chat. */
   covered: boolean;
   place: ChatPlace;
@@ -46,10 +49,13 @@ export function ChatPage({ page, phone, covered, place, onPlace, onOpenTicket, o
   onOpenTeammate: (handle: string) => void;
 }) {
   const { state } = page;
-  return state ? <Page {...{ page, state, phone, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <LoadState error={null} rows={6} onRetry={page.reload} />;
+  return state ? <Page {...{ page, state, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>
+    <LoadState error={null} rows={6} onRetry={page.reload} />
+    {tools && <ChatCorner>{tools.corner}</ChatCorner>}
+  </>;
 }
 
-function Page({ page, state, phone, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
+function Page({ page, state, phone, tools, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
   const all = useAllTickets();
   const { ref, wide } = useWide();
   /** The one side a narrow window shows. */
@@ -75,7 +81,8 @@ function Page({ page, state, phone, covered, place, onPlace, onOpenTicket, onOpe
     setSide("tickets");
     onPlace({ ...place, ticket: { board: t.board, id: t.id } });
   };
-  const list = <TeammateList page={page} chat={chat} tickets={all.tickets} phone={phone} onPick={(bot) => onPlace({ ...place, bot })} />;
+  const list = <TeammateList page={page} chat={chat} tickets={all.tickets} phone={phone} onPick={(bot) => onPlace({ ...place, bot })}
+    foot={wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
   const line = <TicketsLine all={all} onOpen={open} />;
   const tickets = !phone && (wide || side === "tickets");
   const other = !phone && !wide && (
@@ -89,6 +96,7 @@ function Page({ page, state, phone, covered, place, onPlace, onOpenTicket, onOpe
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <>{list}{line}</>} side={other} ticket={place.ticket} covered={covered}
         onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
       {!phone && <TicketsSide all={all} ticket={place.ticket} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} onFullSize={onOpenTicket} />}
+      {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
     </div>
   );
 }

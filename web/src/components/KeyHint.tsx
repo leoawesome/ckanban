@@ -61,12 +61,13 @@ export function Keys({ keys }: { keys: string[] }) {
   return <>{keys.map((k, i) => (k === "then" ? <span key={i} className="keys-then"> then </span> : <kbd key={i}>{k}</kbd>))}</>;
 }
 
-/** Shown at the bottom while the hints are up (desktop): what the two badge styles mean. Mount once, in App. */
-export function HintLegend() {
+/** Shown at the bottom while the hints are up (desktop): what the two badge styles mean. Mount once, in App.
+ *  `letter`: one that works on the page showing. */
+export function HintLegend({ letter = "B" }: { letter?: string }) {
   const mod = isMac ? "⌘" : "Ctrl";
   return (
     <div className="hint-legend" aria-hidden>
-      <span className="kh-combo">{isMac ? "⌘B" : "Ctrl+B"}</span> keep {mod} held and press the letter
+      <span className="kh-combo">{isMac ? "⌘" : "Ctrl+"}{letter}</span> keep {mod} held and press the letter
       <span className="kh-plain">N</span> press the key on its own
       <span className="muted">· Press ? to see every shortcut</span>
     </div>

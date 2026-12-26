@@ -145,7 +145,18 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
 /** Pages that are only there while they are switched on. */
 const TRIAL = new Set(GO_PAGES.filter((p) => p.trial).map((p) => p.label));
 
-export function ShortcutsDialog({ chat, onClose }: { /** The Chat page is on. */ chat?: boolean; onClose: () => void }) {
+/** What does nothing on the Chat page on a computer: it has no top bar (`barless` in App.tsx). */
+const NEEDS_BAR = new Set(["Switch board (from anywhere, even while typing)", "Switch board (also with a ticket open)",
+  "Terminal panel: opens it, or puts the keyboard in it (in the board folder)", "Files panel (also with a ticket open)",
+  "In the panel: leave a text box, again to close the panel (not in the Terminal)"]);
+
+export function ShortcutsDialog({ chat, barless, onClose }: {
+  /** The Chat page is on. */
+  chat?: boolean;
+  /** The Chat page is showing, without the top bar. */
+  barless?: boolean;
+  onClose: () => void;
+}) {
   return (
     <Modal title="Keyboard shortcuts" onClose={onClose}>
       <div className="form shortcuts">
@@ -153,7 +164,7 @@ export function ShortcutsDialog({ chat, onClose }: { /** The Chat page is on. */
           <section key={g.title}>
             <h4>{g.title}</h4>
             <dl>
-              {g.keys.filter(([, what]) => chat || !TRIAL.has(what)).map(([keys, what]) => (
+              {g.keys.filter(([, what]) => (chat || !TRIAL.has(what)) && !(barless && NEEDS_BAR.has(what))).map(([keys, what]) => (
                 <div key={what} className="shortcut-row">
                   <dt><Keys keys={keys} /></dt>
                   <dd>{what}</dd>

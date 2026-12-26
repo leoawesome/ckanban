@@ -78,7 +78,8 @@ test("opened on its address, the page shows that teammate and ticket; Back close
   await start(`#/~chat/${MOSS}/west/t_two`);
   await shows("Moss");
   await wait(() => beside() === "Garnet", 3000, "Garnet beside the chat");
-  expect(get(".board-switch, .topbar, header")!.textContent).toContain("All boards");
+  // It is about all boards: no bar with the name of one.
+  expect(get(".topbar")).toBeNull();
   history.back();
   await wait(() => !beside());
   await address(`#/~chat/${MOSS}`);
