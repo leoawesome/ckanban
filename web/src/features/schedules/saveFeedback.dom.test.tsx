@@ -22,7 +22,7 @@ type Write = { method: string; path: string; body: any; reply: (r: Response) => 
 /** One tab with its list; every save waits until the test answers it. `slowReads`: lists asked for from then on never answer. */
 async function open(kind: Kind, run: (t: {
   writes: Write[]; click: (label: string) => Promise<void>; type: (selector: string, value: string) => Promise<void>; submit: () => Promise<void>; press: (selector: string) => Promise<void>;
-  save: () => HTMLButtonElement | null; toasts: () => (string | null)[]; text: () => string; slowReads: () => void; saved: (over: object) => void;
+  save: () => HTMLButtonElement | null; toasts: () => (string | null)[]; text: () => string; slowReads: () => void; saved: (over: object) => void; changes: (over: object) => Promise<void>;
 }) => Promise<void>, first: object = {}) {
   const original = globalThis.fetch;
   const writes: Write[] = [];
@@ -45,15 +45,19 @@ async function open(kind: Kind, run: (t: {
   const root = createRoot(host);
   const shared = { profile: { slug: "fern", name: "Fern" } as any, boards: [{ slug: "fern", name: "Fern" }] as any, tickets: [], onOpenTicket() {} };
   const button = (label: string) => [...document.querySelectorAll<HTMLElement>("button")].filter(b => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label).at(-1);
+  let tick = 0;
+  const draw = () => act(async () => {
+    root.render(createElement("div", null, createElement(Toaster), kind === "loops"
+      ? createElement(AutomationsDialog, { ...shared, refreshKey: tick, onOpenConnections() {} })
+      : createElement(SchedulesDialog, { ...shared, scheduleTick: tick, jobTick: 0, jobFilter: null, onJobFilter() {} })));
+    await Bun.sleep(5);
+  });
   try {
-    await act(async () => {
-      root.render(createElement("div", null, createElement(Toaster), kind === "loops"
-        ? createElement(AutomationsDialog, { ...shared, refreshKey: 0, onOpenConnections() {} })
-        : createElement(SchedulesDialog, { ...shared, scheduleTick: 0, jobTick: 0, jobFilter: null, onJobFilter() {} })));
-      await Bun.sleep(5);
-    });
+    await draw();
     await run({
       writes, slowReads: () => { slow = true; }, saved: over => { row = { ...row, ...over }; },
+      // Changed from another side: the page hears of it and reads its list again.
+      changes: async over => { row = { ...row, ...over }; tick++; await draw(); await act(async () => { await Bun.sleep(320); }); },
       click: async label => { const b = button(label); if (!b) throw Error(`no button ${label}`); await act(async () => { b.click(); await Bun.sleep(5); }); },
       type: (selector, value) => act(async () => {
         const el = document.querySelector<HTMLInputElement>(selector)!;
@@ -277,6 +281,51 @@ test("automation: a connection he adds takes the script he read along, so none h
   await t.submit();
   expect(t.writes[0]!.body).toEqual({ passes: ["k1"], script: "echo" });
 }));
+
+const scriptBox = () => document.querySelector<HTMLTextAreaElement>(".auto-script")!.value;
+const CHANGED = { state: "script_changed", problems: ["The script changed"] };
+
+test("automation: a script that changes while the form is open shows its new text, and Save sends that", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.type(NAME.loops, "Post watcher");
+  await t.changes({ script: "echo two", ...CHANGED });
+  expect(scriptBox()).toBe("echo two");
+  expect(t.text()).toContain("Read it below");
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ name: "Post watcher", script: "echo two" });
+}));
+
+test("automation: a new text he hasn't touched counts as no change of his", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.changes({ script: "echo two" });
+  await t.click("How it checks");
+  expect(scriptBox()).toBe("echo two");
+  expect(t.text()).toContain("This is the new version");
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({});
+}));
+
+for (const [why, first, before] of [
+  ["he edited it", {}, (t: any) => t.type(".auto-script", "echo mine")],
+  ["it already waited for him to read it", { ...CHANGED, script: "echo mine" }, async () => {}],
+  ["he added a connection to the one he read", { script: "echo mine" }, () => act(async () => { [...document.querySelectorAll("label")].find(l => l.textContent?.includes("Post box"))!.querySelector("input")!.click(); })],
+] as const) test(`automation: a changed script never swaps the text when ${why}; one press shows it`, () => open("loops", async t => {
+  await t.click("Edit");
+  await t.click("How it checks");
+  await before(t);
+  await t.changes({ script: "echo two", ...CHANGED });
+  expect(scriptBox()).toBe("echo mine");
+  expect(t.text()).not.toContain("Read it below");
+  expect(t.text()).toContain("Save keeps that one");
+  await t.submit();
+  expect(t.writes[0]!.body.script).toBe("echo mine");
+  await t.writes[0]!.reply(failed());
+  await t.click("Show the new version");
+  expect(scriptBox()).toBe("echo two");
+  expect(t.text()).toContain("Read it below");
+  await t.submit();
+  expect(t.writes[1]!.body.script).toBe("echo two");
+}, first));
 
 test("automation: an edited script is sent, an untouched one isn't", () => open("loops", async t => {
   await t.click("Edit");

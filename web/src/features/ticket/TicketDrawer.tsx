@@ -448,6 +448,12 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // Phones: the details sheet under the header's title ("move": opened by M, the keyboard on the current column).
   const [sheet, setSheet] = useState<null | "open" | "move">(null);
   useEffect(() => setSheet(null), [ticket.id]);
+  /** The phone's details sheet goes when something it opens would lie under it. Not while its description is edited. */
+  const closeDetails = () => {
+    if (!phone || !sheet || editing) return;
+    headerTitle.current?.focus();
+    setSheet(null);
+  };
   // Restore focus after the confirmation releases its focus trap, even across a resize.
   const resumeEdit = useRef(false);
   useEffect(() => {
@@ -1088,7 +1094,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   return (
     <ChatTeammate.Provider value={settings.who ? { handle: settings.who, name: claude } : null}><DeskName.Provider value={unnamed ? UNNAMED : sits}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} ticket={ticket} back={tab === "chat" && !sheet ? "Chat" : undefined}
-      ticketWidth={phone ? undefined : width} view={tab} panel={panelRef}>
+      ticketWidth={phone ? undefined : width} view={tab} panel={panelRef} onOpen={closeDetails}>
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
       // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
       style={beside ? { right: beside.right, top: beside.top } : top ? ({ "--drawer-top": `${top}px` } as CSSProperties) : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -1171,12 +1177,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
           sheet={deskPanel} selectSheet={setDeskPanel} settings={settings}
           locked={locked} pausing={pending || stopping} onPause={pause ? changeRun : undefined} onStarted={() => void huddleState.reload()} onError={onError}
           onOpenMeeting={openMeeting}
-          closeDetails={() => {
-            if (phone && sheet && !editing) {
-              headerTitle.current?.focus();
-              setSheet(null);
-            }
-          }}
+          closeDetails={closeDetails}
           renderDetails={phone && sheet ? (desk) => (
             <TicketSheet face={face} tags={tagEditor} footer={footer} editing={editing} teammate={teammate} model={modelLink} modelUsed={modelUsed} doing={doing} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.

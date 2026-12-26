@@ -6346,6 +6346,8 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
 .auto-service { width: 200px; max-width: 100%; }
 .auto-hint { font-size: var(--fs-xs); color: var(--muted); }
 .auto-changed { margin-top: var(--sp-4); }
+.auto-changed p { margin: 0 0 var(--sp-3); }
+.auto-changed .btn { color: var(--text); }
 .auto-conns { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
 .auto-conn { display: inline-flex; align-items: center; gap: var(--sp-2h); border: 1px solid var(--border); border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-3h); font-size: var(--fs-sm); cursor: pointer; }
 .auto-conn.on { border-color: var(--accent); }

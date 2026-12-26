@@ -326,7 +326,23 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
     partOf: partOf || null,
   });
 
-  const [opened] = useState(input);
+  const [opened, setOpened] = useState(input);
+  /** The script on show already waited for the user to read it. */
+  const [reading, setReading] = useState(changed);
+  /** The script changed meanwhile and the new text took the old one's place, which the user hadn't touched. */
+  const [swapped, setSwapped] = useState(false);
+  /** The script as it is saved now, when that is neither the text the form opened with nor the one in the box. */
+  const newer = loop?.script != null && loop.script !== opened.script && loop.script !== script ? loop.script : null;
+  const showNewer = (text: string) => {
+    setScript(text);
+    setOpened((o) => ({ ...o, script: text }));
+    setReading(changed);
+    setTest(null);
+    setSwapped(true);
+  };
+  // Never under the user's hands: not over an edit, nor when Save would let a script run that they read before it changed.
+  const held = script !== opened.script || added || reading || busy === "save";
+  useEffect(() => { if (newer !== null && !held) showNewer(newer); }, [newer, held]);
   /** Only what changed here since the form opened (formChanges). */
   const patch = (now: LoopInput): LoopPatch => {
     const { askClaude, column, autoStart, ...rest } = formChanges(now, opened);
@@ -531,7 +547,13 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
 
           {tab === "how" && (
             <>
-              {changed && <div className="mcp-msg auto-changed">The script file changed since it was saved. Read it below; Save runs this version from now on.</div>}
+              {newer !== null && held ? (
+                <div className="mcp-msg auto-changed" role="status">
+                  <p>The script changed while this was open. Below is the text from before; Save keeps that one.</p>
+                  <button type="button" className="btn" disabled={saving} onClick={() => showNewer(newer)}>Show the new version</button>
+                </div>
+              ) : changed ? <div className="mcp-msg auto-changed" role="status">The script file changed since it was saved. Read it below; Save runs this version from now on.</div>
+                : swapped && <div className="mcp-msg auto-changed" role="status">The script changed while this was open. This is the new version.</div>}
               <div className="auto-field">
                 <FieldHead label="Connections" help="The services the script may call. Connect new ones in Connections." />
                 <div className="auto-val">

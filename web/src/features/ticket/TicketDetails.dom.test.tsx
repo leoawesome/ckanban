@@ -423,6 +423,26 @@ test("phone header: two-line title, no status row while its own run works; ⋯ i
   expect(sheet.querySelector(".dk-strip")).toBeNull();
 });
 
+for (const width of [390, 1280]) test(`a file link in the details shows its file, not one under them, at ${width}px`, async () => {
+  const before = globalThis.fetch;
+  const linked = { ...ticket, body: "See `docs/plan.md` first." } as Ticket;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => url.endsWith("/tickets/sample") ? Response.json(linked)
+    : url.endsWith("/find-files") ? Response.json({ found: { "docs/plan.md": { root: "project", rel: "docs/plan.md" } } })
+    : url.includes("/file?") ? Response.json({ path: "docs/plan.md", root: "project", dir: "/p", size: 9, tooLarge: false, content: "The plan" }) : before(url, init)) as unknown as typeof fetch;
+  try {
+    await mount(width, () => {}, linked);
+    if (width < 720) await click(".phone-who .ticket-title");
+    await act(async () => { await Bun.sleep(30); });
+    await click(".details-desc .path-chip");
+    await act(async () => { await Bun.sleep(30); });
+    expect(find(".file-viewer").textContent).toContain("The plan");
+    expect(find(".ticket-sheet")).toBeNull();
+    expect(!!find(".details-desc")).toBe(width > 720);
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
 test("phone sheet says Idle when nothing runs", async () => {
   await mount(390);
   await click(".phone-who .ticket-title");

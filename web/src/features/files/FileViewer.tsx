@@ -40,7 +40,7 @@ function outputName(ticket: Ticket | undefined, path: string, file: TicketFile |
  * Gives the ticket's Markdown (chat, description, comments) chips for the files it mentions, and shows a tapped one, or
  * one opened under a reply: left of the ticket panel where there is room (filePlace), else full screen over it. Read only.
  */
-export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, view, panel, children }: {
+export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, view, panel, onOpen, children }: {
   slug: string;
   ticketId: string;
   /** Whose files these are: gives an Outputs file its Share menu. */
@@ -52,8 +52,12 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
   /** What the panel shows (its tab): a file that lies over it closes when that changes. */
   view?: string;
   panel: RefObject<HTMLElement>;
+  /** A file opens: what lies over the panel (the phone's details sheet) goes. */
+  onOpen?: () => void;
   children: React.ReactNode;
 }) {
+  const opens = useRef(onOpen);
+  opens.current = onOpen;
   const [viewing, setViewing] = useState<{ path: string; of?: string } | null>(null);
   const now = useRef(viewing);
   now.current = viewing;
@@ -66,8 +70,11 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
     open: (path, from) => {
       const of = from === ticketId ? undefined : from;
       // The file that is open already stays, with what is written there: only its text is read again.
-      if (now.current?.path === path && now.current.of === of) return again.current?.();
-      const go = () => setViewing({ path, of });
+      if (now.current?.path === path && now.current.of === of) {
+        opens.current?.();
+        return again.current?.();
+      }
+      const go = () => { opens.current?.(); setViewing({ path, of }); };
       if (leave.current) leave.current(go);
       else go();
     },

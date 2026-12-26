@@ -288,7 +288,8 @@ try {
   mkdirSync(join(ROOT, "scripts"));
   starting = startAgentDaemon({
     cmd: command(server),
-    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts") },
+    // The stand-in saves its replies, with ids, like the real one: Rewind and Fork need both.
+    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1" },
     before({ home, claudeDir, project }) {
       // Belt and braces: never a real folder.
       for (const p of [home, claudeDir, project]) if (!realpathSync(p).startsWith(`${ROOT}/`)) throw new Error(`refusing to use ${p}`);

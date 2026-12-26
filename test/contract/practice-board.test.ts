@@ -82,6 +82,25 @@ test("two scenes at once, each in its own folder; SIGTERM leaves nothing", async
   await Promise.all([gone(mixed), gone(huddle)]);
 }, 90_000);
 
+test("a message sent there can be rewound to, and the reply stays in the chat", async () => {
+  const b = await start("mixed");
+  const at = `api/profiles/${b.board.slug}/tickets`;
+  const post = (path: string, body: unknown) => b.get(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const { id } = await post(at, { title: "Bread labels", body: "Make them.", status: "ready", mode: "auto" });
+  const idle = () => until(async () => { const t = await b.get(`${at}/${id}`); return t.outcome && !t.running; }, 20_000, "the reply");
+  await idle();
+  await post(`${at}/${id}/chat`, { text: "Make them blue" });
+  const chat = await until(async () => {
+    const { entries } = await b.get(`${at}/${id}/conversation?limit=50`);
+    const i = entries.findIndex((e: any) => e.text === "Make them blue");
+    return i >= 0 && entries.slice(i).some((e: any) => e.role === "assistant" && e.kind === "text") && entries.slice(i);
+  }, 20_000, "the message and its reply");
+  await idle();
+  expect((await b.get(`${at}/${id}/rewind?uuid=${chat[0].uuid}`))).toMatchObject({ blocked: null });
+  b.p.kill("SIGTERM");
+  await gone(b);
+}, 90_000);
+
 test("a kill -9 leaves nothing either", async () => {
   const b = await start("feature");
   const { tickets } = await b.get(`api/profiles/${b.board.slug}/tickets?scope=list&tool=1`);
