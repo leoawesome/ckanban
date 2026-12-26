@@ -10486,11 +10486,15 @@ button.tk-go:active { opacity: 0.75; }
   .app-col:has(> .chat-page) { overflow: hidden; }
   .app-col > .team-page.chat-page { flex: 1; min-height: 0; overflow: hidden; }
 }
-/* A phone on its side: the dock leaves no room for messages, so the page is taller than the screen and scrolls. */
+/* A phone on its side: only the messages scroll there too, so the message box always stands above the dock. */
 @media (max-height: 480px) and (min-width: 721px) {
-  .app-col > .team-page.chat-page { flex: none; height: 480px; }
-  /* The page scrolls under the corner too. */
-  .chatp-corner .icon-btn { background: var(--surface); box-shadow: var(--shadow-sm); }
+  .app-col > .team-page.chat-page { flex: 1 0 0; min-height: calc(var(--dock-room) + 160px); overflow: hidden; }
+}
+/* With its keyboard open too: the dock and the corner make room for the message box, and come back with the height. */
+@media (max-height: 299px) and (min-width: 721px) {
+  .app:has(.chat-page) :is(.dock, .chatp-corner) { display: none; }
+  .app:has(.dock) .chatp.narrow, .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: 0; }
+  .app-col > .team-page.chat-page { min-height: 160px; }
 }
 
 /* ---- The Chat page: all tickets, and the ticket beside the chat ---- */

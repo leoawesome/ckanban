@@ -31,8 +31,8 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
   handle: { current: FrameHandle | null };
   onShows: (t: Ticket) => void;
   onClosed: () => void;
-  /** Beside the chat again. */
-  onSmall: () => void;
+  /** Beside the chat again. `going`: the ticket leads to another page. */
+  onSmall: (going?: boolean) => void;
   /** What lies over the ticket now. */
   onOver: (what: FrameOver | null) => void;
 }) {
@@ -72,7 +72,7 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
       if (!say) return;
       if (say.do === "small") return now.current.onSmall();
       if (say.do === "over") return now.current.onOver(say.what);
-      if (say.do === "go") now.current.onSmall();
+      if (say.do === "go") now.current.onSmall(true);
       if (say.do === "go") return void window.dispatchEvent(new CustomEvent(FRAME_GO, { detail: say.go }));
       if (say.do === "dirty") { dirty.current = say.dirty; return; }
       if (say.first) sent.current = 0;

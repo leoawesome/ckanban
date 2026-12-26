@@ -23,6 +23,9 @@ function quietOutside(el: HTMLElement): () => void {
   return () => quiet.forEach((x) => x.removeAttribute("inert"));
 }
 
+/** A phone on its side: beside the chat a ticket would have no room between its head and its message box. */
+const isLow = () => window.matchMedia("(max-height: 480px)").matches;
+
 /**
  * The right side on a computer: all tickets of every board, which a click turns into the ticket. The browser's Back is
  * the page's (ChatPage.tsx): it takes `ticket` away, and unsaved edits still ask, because the frame then keeps it.
@@ -53,6 +56,8 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
   /** What lies over the ticket. One opened beside the chat brought the whole window along (`lent`) and gives it back. */
   const [over, setOver] = useState<FrameOver | null>(null);
   const lent = useRef(false);
+  /** Opened in a low window: it has the whole window until it closes. Decided once, since a tablet's keyboard makes the window low too. */
+  const [whole, setWhole] = useState(() => !!ticket && isLow());
   const small = () => { lent.current = false; setFull(false); };
   const onOver = (what: FrameOver | null) => {
     setOver(what);
@@ -75,6 +80,7 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
     if (ticket) last.current = ticket;
     if (wasOpen.current === open) return;
     wasOpen.current = open;
+    setWhole(open && isLow());
     if (open) return;
     setAnswer(null);
     small();
@@ -95,10 +101,11 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
     leave();
   };
   // Esc and Back: first what lies over the ticket, then the whole window, and only then the ticket itself.
-  const big = full && open;
-  const shrink = () => (over ? frame.current?.esc() : small());
+  const big = open && (full || whole);
+  const shrink = () => (over ? frame.current?.esc() : whole ? leave() : small());
   useLayer(shrink, { active: big });
-  useBackEntry(big, shrink, { keep: true });
+  // Without `full` the page's own step back closes the ticket (ChatPage.tsx).
+  useBackEntry(full && open, shrink, { keep: true });
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => (big && box.current ? quietOutside(box.current) : undefined), [big]);
   const shows = ticket ?? last.current;
@@ -116,12 +123,12 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
         <div className="chatp-ticket" data-off={!open || undefined} {...{ [FULL_ATTR]: big || undefined }} data-over={(big && over) || undefined} onKeyDown={onKeyDown} ref={box}>
           <div className="chatp-bar">
             {/* An open file has its own way back on its line. */}
-            {!(big && over) && <button type="button" className="btn ghost icon-label" onClick={() => { if (big) return small(); keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> {big ? "Chat" : "All tickets"}</button>}
+            {!(big && over) && <button type="button" className="btn ghost icon-label" onClick={() => { if (big && !whole) return small(); keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> {big ? "Chat" : "All tickets"}</button>}
             {who && <small>with <b>{who.name}</b>{who.model && ` · ${who.model}`}</small>}
-            <button type="button" className="icon-btn" aria-label={big ? "Back beside the chat" : "Full screen"} title={big ? "Back beside the chat (Esc)" : "Full screen"}
-              onClick={() => (big ? small() : setFull(true))}>{big ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}</button>
+            {!whole && <button type="button" className="icon-btn" aria-label={big ? "Back beside the chat" : "Full screen"} title={big ? "Back beside the chat (Esc)" : "Full screen"}
+              onClick={() => (big ? small() : setFull(true))}>{big ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}</button>}
           </div>
-          <TicketFrame ticket={ticket} answer={answer} handle={frame} onShows={onOpen} onClosed={onBack} onSmall={small} onOver={onOver} />
+          <TicketFrame ticket={ticket} answer={answer} handle={frame} onShows={onOpen} onClosed={onBack} onSmall={(going) => (whole && !going ? leave() : small())} onOver={onOver} />
         </div>
       )}
     </aside>

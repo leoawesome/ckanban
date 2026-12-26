@@ -64,3 +64,15 @@ test("on short screens Save stays pinned just above the phone bar", () => {
 test("a dock button with keyboard focus lifts the dock above the floating chat", () => {
   expect(rule(css, ".dock:has(:focus-visible)")).toContain("z-index: calc(var(--z-ai-float) + 1)");
 });
+
+// A phone on its side (844x390): the Chat page was 480px tall there, so its message box started under the dock.
+test("on a phone on its side the Chat page fits the window, so its message box stands above the dock", () => {
+  const page = whole(wideShort, ".app-col > .team-page.chat-page");
+  expect(page).toContain("flex: 1");
+  expect(page).not.toMatch(/[^-]height: 480px/);
+});
+test("with the keyboard open sideways the dock makes room for the Chat page's message box", () => {
+  const typing = Array.from(css.matchAll(/@media \(max-height: 299px\) and \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+  expect(whole(typing, ".app:has(.chat-page) :is(.dock, .chatp-corner)")).toContain("display: none");
+  expect(whole(typing, ".app:has(.dock) .chatp.narrow, .app:has(.dock) .chatp.wide > .chatp-chat")).toContain("padding-bottom: 0");
+});

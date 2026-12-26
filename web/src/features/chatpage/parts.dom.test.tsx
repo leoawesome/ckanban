@@ -249,6 +249,39 @@ test("full screen is the same ticket in the same frame, also with unsaved edits;
   expect([beside(), told, get("iframe") === frame]).toEqual([true, [], true]);
 });
 
+test("on a phone on its side a ticket opens over the whole window, and one step back closes it", async () => {
+  const { innerWidth: width, innerHeight: height } = window;
+  const view = (w: number, h: number) => (window as unknown as { happyDOM: { setViewport(v: object): void } }).happyDOM.setViewport({ width: w, height: h });
+  const big = () => !!get(".chatp-ticket[data-full]");
+  const open = async () => { (await wait(() => row("east/t_one"))).click(); await wait(beside); await settled(30); };
+  view(844, 390);
+  try {
+    start(Side);
+    await open();
+    say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+    // There is no smaller place for it, so no button for one.
+    expect([big(), all(".chatp-bar button").map((b) => b.textContent!.trim())]).toEqual([true, ["Chat"]]);
+    // A file over it closes first; the ticket stays large.
+    say({ do: "over", what: "file", n: 0 });
+    await wait(() => get(".chatp-ticket[data-over]"));
+    say({ do: "over", what: null, n: 0 });
+    await wait(() => !get(".chatp-ticket[data-over]"));
+    expect([big(), beside()]).toEqual([true, true]);
+    all(".chatp-bar button")[0].click();
+    await wait(() => !beside());
+    await open();
+    say({ do: "small", n: told.at(-1)!.n });
+    await wait(() => !beside());
+    // A tablet's keyboard makes the window low too: a ticket that is open stays where it is.
+    view(1024, 768);
+    await open();
+    expect(big()).toBe(false);
+    view(1024, 400);
+    await settled(30);
+    expect([big(), beside()]).toEqual([false, true]);
+  } finally { view(width, height); }
+});
+
 test("with unsaved edits the ticket is asked first, and stays until it says closed", async () => {
   start(Side);
   (await wait(() => row("east/t_one"))).click();
