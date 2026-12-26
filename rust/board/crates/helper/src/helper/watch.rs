@@ -862,7 +862,7 @@ pub fn urgent_places(phones: f64, mac_browser: f64, banner: bool, webhook: bool)
 }
 
 /// The first error worth showing (not the Mac banner, not "no phone turned push on").
-fn first_error(results: &[Value]) -> Option<String> {
+pub(super) fn first_error(results: &[Value]) -> Option<String> {
     results
         .iter()
         .find(|r| r.get("channel").and_then(Value::as_str) != Some("mac") && !js::truthy(r.get("empty")) && r.get("error").and_then(Value::as_str).is_some_and(|e| !e.is_empty()))

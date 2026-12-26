@@ -707,6 +707,7 @@ pub fn pending_since(entries: &[Value]) -> Obj {
     }
     if let Some(f) = form {
         o.insert("openFormId".into(), f.get("uuid").cloned().unwrap_or(Value::Null));
+        o.insert("openFormAt".into(), f.get("at").cloned().unwrap_or(Value::Null));
     }
     let card = after.iter().rev().find(|e| truthy(e.get("proposal")));
     o.insert("pendingProposal".into(), card.and_then(|e| e.get("proposal")).cloned().unwrap_or(Value::Null));

@@ -3,6 +3,7 @@
 //! - `scheduler`: repeating schedules (`scheduler.ts`): create, change, pause, history, run now, and the timer that
 //!   fires due ones (a ticket that runs right away, or a task of a feature);
 //! - `jobs`: one-time jobs (`jobs.ts`): a ticket or a command at a set time, late rules, recovery after a restart;
+//!   `reminders`: the third kind, a line in a chat of the Chat page and a phone alert;
 //! - `loops`: automations (`loops.ts`): check scripts on a timer, new items into tickets, Ask Claude first, and
 //!   `ckanban call` through the check's token (`/api/automation-call`; the tool call itself goes to the satellite,
 //!   which holds the passes' sign-ins).
@@ -26,6 +27,7 @@ mod loops_tests;
 mod jobs_tests;
 mod pages;
 pub mod passbook;
+pub mod reminders;
 pub mod runs_on;
 #[cfg(test)]
 mod runs_on_tests;
@@ -110,6 +112,8 @@ pub type LoopAlert = Arc<dyn Fn(&str, &str, &str, LoopNews) + Send + Sync>;
 pub struct Schedules {
     pub d: Deps,
     alert: std::sync::OnceLock<Alert>,
+    /// The Chat page's chats and the alert of a reminder; set once they exist.
+    reminders: std::sync::OnceLock<reminders::Reminders>,
     loop_alert: std::sync::OnceLock<LoopAlert>,
     /// The teammates, for schedules that run as one (set once the team exists; without it no teammate is known).
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
@@ -190,6 +194,7 @@ impl Schedules {
         let s = Arc::new(Schedules {
             d,
             alert: std::sync::OnceLock::new(),
+            reminders: std::sync::OnceLock::new(),
             loop_alert: std::sync::OnceLock::new(),
             team: std::sync::OnceLock::new(),
             files,

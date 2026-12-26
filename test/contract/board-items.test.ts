@@ -342,7 +342,7 @@ describe("board lists across boards", () => {
     const done = (await d.api("GET", "/api/tickets?scope=done&q=quokka")).data;
     expect(done.map((r: any) => r.id)).toEqual([t.id]);
     expect(done[0]).toMatchObject({ profile: SLUG, status: "done", title: "Quokka finished" });
-    expect(await d.api("GET", "/api/tickets?scope=bogus")).toMatchObject({ status: 400, data: { error: "scope must be open or done" } });
+    expect(await d.api("GET", "/api/tickets?scope=bogus")).toMatchObject({ status: 400, data: { error: "scope must be open, done, find or since" } });
   });
 
   test("GET /api/inbox: a finished work run waits for review; snooze keeps it with snoozedUntil; unsnooze clears it", async () => {

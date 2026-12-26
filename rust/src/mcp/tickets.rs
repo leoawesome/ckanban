@@ -54,6 +54,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "get_ticket" => get_ticket(a, cx).await,
         "get_family" => get_family(a, cx).await,
         "search_chat" => search_chat(a, cx).await,
+        "keep_for_chat" => keep_for_chat(a, cx).await,
         "read_chat" => read_chat(a, cx).await,
         "create_ticket" => create_ticket(a, cx).await,
         "update_ticket" => update_ticket(a, cx).await,
@@ -68,8 +69,37 @@ async fn list_profiles(cx: &Ctx) -> R<String> {
     Ok(profile_list(ps.as_array().map_or(&[], Vec::as_slice)))
 }
 
+/// A line of a search over every board.
+fn found_line(r: &Value) -> String {
+    let mut state = vec![sh(r, "status")];
+    state.extend(js::is_true(r, "running").then(|| "working".to_string()));
+    state.extend(s(r, "needs").map(str::to_string));
+    let who = s(r, "handle").filter(|w| !w.is_empty()).map(|w| format!("  @{w}")).unwrap_or_default();
+    let part = s(r, "parentId").map(|p| format!("  (in plan {p})")).unwrap_or_default();
+    format!("{}  {}  [{}]  {}{who}{part}", sh(r, "board"), sh(r, "id"), state.join(", "), sh(r, "title"))
+}
+
+async fn list_all_boards(q: &ListQuery, cx: &Ctx) -> R<String> {
+    let page = cx.client.find_tickets(q).await?;
+    let rows = js::arr(&page, "tickets");
+    let what = match (q.query.as_deref().map(trim).filter(|w| !w.is_empty()), q.status.as_deref()) {
+        (Some(w), Some(st)) => format!("with \"{w}\" in {st}"),
+        (Some(w), None) => format!("with \"{w}\", finished ones too"),
+        (None, Some(st)) => format!("in {st}"),
+        (None, None) => "open work (not Done)".into(),
+    };
+    if rows.is_empty() {
+        return Ok(format!("All boards, {what}: no tickets."));
+    }
+    let mut lines = vec![format!("All boards, {what}, newest first: {} of {}. Each line: board, id, [state], title, teammate.", rows.len(), sh(&page, "total"))];
+    lines.extend(rows.iter().map(found_line));
+    if let Some(next) = s(&page, "next") {
+        lines.push(format!("More: call list_tickets again with the same arguments and after: \"{next}\"."));
+    }
+    Ok(lines.join("\n"))
+}
+
 async fn list_tickets(a: &Value, cx: &Ctx) -> R<String> {
-    let slug = cx.slug(a).await?;
     let q = ListQuery {
         status: if t(a, "status") { Some(parse_status(get(a, "status"))?) } else { None },
         tool: js::is_true(a, "includeTool"),
@@ -77,6 +107,10 @@ async fn list_tickets(a: &Value, cx: &Ctx) -> R<String> {
         limit: js::num(a, "limit").filter(|l| *l > 0.0).map(|l| l.floor() as i64),
         after: s(a, "after").filter(|x| !trim(x).is_empty()).map(|x| trim(x).to_string()),
     };
+    if js::is_true(a, "allBoards") {
+        return list_all_boards(&q, cx).await;
+    }
+    let slug = cx.slug(a).await?;
     let page = cx.client.list_tickets(&slug, &q).await?;
     Ok(ticket_list_text(
         &slug,
@@ -114,7 +148,54 @@ async fn get_family(a: &Value, cx: &Ctx) -> R<String> {
     Ok(lines.join("\n"))
 }
 
+/// The teammate whose Chat page chat this may be: a home chat's reply.
+fn page_chat(cx: &Ctx) -> Option<&str> {
+    cx.quick_chat().and_then(|(_, id)| id.strip_prefix("home")).filter(|b| !b.is_empty())
+}
+
+/// What the user told the teammate to keep for its chat on the Chat page.
+async fn keep_for_chat(a: &Value, cx: &Ctx) -> R<String> {
+    let Some(bot) = page_chat(cx) else {
+        return err("this works only in a reply on the Chat page; change_memory keeps something for the whole board");
+    };
+    let mut body = Map::new();
+    for (k, from) in [("keep", "text"), ("instead", "instead")] {
+        if let Some(v) = opt_str(a, from) {
+            body.insert(k.into(), json!(v));
+        }
+    }
+    let r = cx.client.keep_for_chat(bot, &Value::Object(body)).await?;
+    let kept = s(&r, "text").filter(|t| !trim(t).is_empty()).unwrap_or("(nothing)");
+    Ok(format!("Saved. It counts from the next message on, in this chat only; the user can change or undo it here. Kept now:\n{kept}"))
+}
+
+async fn search_page_chat(a: &Value, bot: &str, cx: &Ctx) -> R<String> {
+    let r = cx.client.search_page_chat(bot, req_str(a, "query")?, opt_str(a, "after")).await?;
+    let mut lines: Vec<String> = Vec::new();
+    for h in js::arr(&r, "hits") {
+        let who = match s(h, "kind") {
+            Some("user") => "User",
+            Some("reply") => "You",
+            _ => "Board",
+        };
+        // One JSON string: a text quoted in a message can't look like a hit of its own.
+        lines.push(format!("{} {who}: {}", js::local_time_of(get(h, "at")), json!(sh(h, "text"))));
+    }
+    if lines.is_empty() {
+        lines.push("No message of this chat has all these words so far.".into());
+    }
+    if let Some(next) = s(&r, "next") {
+        lines.push(format!("Older messages are left to search: call search_chat again with after: \"{next}\"."));
+    }
+    Ok(lines.join("\n"))
+}
+
 async fn search_chat(a: &Value, cx: &Ctx) -> R<String> {
+    if opt_str(a, "ticket").is_none() && cx.ask().is_none()
+        && let Some(bot) = page_chat(cx)
+    {
+        return search_page_chat(a, bot, cx).await;
+    }
     let slug = cx.slug(a).await?;
     // An ask_ticket answer searches its one ticket.
     let ticket = opt_str(a, "ticket").or(cx.ask().map(|(_, t)| t));

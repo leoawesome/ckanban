@@ -390,7 +390,7 @@ fn js_number(v: &Value) -> f64 {
 /// jobAction: the action as the daemon takes it.
 fn job_action(v: Option<&Value>) -> R<Value> {
     let Some(v) = v.filter(|v| v.is_object() || v.is_array()) else {
-        return err("action must be an object: {kind: \"ticket\", title, body} or {kind: \"command\", command}");
+        return err("action must be an object: {kind: \"ticket\", title, body}, {kind: \"command\", command} or {kind: \"reminder\", text}");
     };
     let text = |k: &str| match get(v, k) {
         None | Some(Value::Null) => String::new(),
@@ -421,7 +421,8 @@ fn job_action(v: Option<&Value>) -> R<Value> {
             }
             Ok(Value::Object(out))
         }
-        _ => err("action.kind must be \"ticket\" or \"command\""),
+        Some("reminder") => Ok(json!({ "kind": "reminder", "text": text("text") })),
+        _ => err("action.kind must be \"ticket\", \"command\" or \"reminder\""),
     }
 }
 
@@ -449,11 +450,19 @@ pub(super) fn jobs_names(jobs: &[&Value]) -> String {
     jobs.iter().map(|j| format!("'{}' ({}, {})", sh(j, "name"), sh(j, "id"), sh(j, "when"))).collect::<Vec<_>>().join(", ")
 }
 
+fn is_reminder(j: &Value) -> bool {
+    get(j, "action").is_some_and(|a| s(a, "kind") == Some("reminder"))
+}
+
 /// jobLine: id, state, time, what it does, how it went.
 fn job_line(j: &Value) -> String {
     let action = get(j, "action").cloned().unwrap_or(Value::Null);
     let is_ticket = s(&action, "kind") == Some("ticket");
-    let what = if is_ticket {
+    let what = if is_reminder(j) {
+        let chat = get(j, "chat").map(|c| format!(" in {}'s chat", sh(c, "name"))).unwrap_or_default();
+        let alert = s(j, "alertWhen").map(|w| format!("; the alert on the phone waits for the end of the night, until {w}")).unwrap_or_default();
+        format!("reminds the user{chat}: \"{}\"{alert}", sh(&action, "text"))
+    } else if is_ticket {
         format!("ticket \"{}\"", sh(&action, "title"))
     } else {
         format!("command `{}`", js::slice(&js::squash_space(&sh(&action, "command")), 0, Some(80)))
@@ -499,6 +508,25 @@ fn job_text(j: &Value) -> String {
 }
 
 async fn schedule_job(a: &Value, cx: &Ctx) -> R<String> {
+    if get(a, "action").is_some_and(|x| s(x, "kind") == Some("reminder")) {
+        // It lives beside its chat, whichever board was named. The board refuses it from anywhere but a page chat.
+        let slug = match cx.quick_chat() {
+            Some((board, _)) => board.to_string(),
+            None => cx.slug(a).await?,
+        };
+        let input = json!({ "name": opt_str(a, "name"), "at": req_str(a, "at")?, "action": job_action(get(a, "action"))? });
+        let j = cx.client.create_job(&slug, &input, &cx.caller()).await?;
+        let alert = match s(&j, "alertWhen") {
+            None => "It comes as a line in this chat and an alert on the phone. Tell the user the time.".to_string(),
+            Some(w) => format!("The line in this chat comes then. That is in the user's night hours and night alerts are off, so the alert on the phone waits until {w}. Tell the user both times."),
+        };
+        return Ok(format!(
+            "Reminder {} is set for {}: \"{}\". {alert}",
+            sh(&j, "id"),
+            sh(&j, "when"),
+            sh(get(&j, "action").unwrap_or(&Value::Null), "text")
+        ));
+    }
     let slug = cx.slug(a).await?;
     let input = json!({ "name": req_str(a, "name")?, "at": req_str(a, "at")?, "action": job_action(get(a, "action"))? });
     let j = cx.client.create_job(&slug, &input, &cx.caller()).await?;
@@ -523,9 +551,18 @@ async fn list_jobs(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 /// A job as a remote agent sees it: a command job keeps its name, time, state and exit code, but its command text and
-/// its output (either may hold a token or a password) are left out.
+/// its output (either may hold a token or a password) are left out. Of a reminder, whose words come from the user's
+/// private chat, only the time and state are left.
 fn for_remote(j: &Value) -> Value {
     let mut j = j.clone();
+    if is_reminder(&j) {
+        j["name"] = json!("Reminder");
+        j["action"] = json!({ "kind": "reminder", "text": HIDDEN_COMMAND });
+        if let Some(o) = j.as_object_mut() {
+            o.remove("chat");
+        }
+        return j;
+    }
     if get(&j, "action").and_then(|a| s(a, "kind")) == Some("command") {
         j["action"] = json!({ "kind": "command", "command": HIDDEN_COMMAND });
         if let Some(r) = j.get_mut("result").and_then(Value::as_object_mut) {
@@ -536,7 +573,7 @@ fn for_remote(j: &Value) -> Value {
     j
 }
 
-/// What a remote agent sees in place of a command job's command.
+/// What a remote agent sees in place of a command job's command or a reminder's words.
 const HIDDEN_COMMAND: &str = "(hidden from remote agents)";
 
 async fn update_job(a: &Value, cx: &Ctx) -> R<String> {
@@ -576,6 +613,9 @@ async fn run_job_now(a: &Value, cx: &Ctx) -> R<String> {
         let msg = get(&j, "result").and_then(|r| get(r, "message")).filter(|m| !m.is_null()).map_or("unknown error".into(), |m| js::show(Some(m)));
         return err(format!("job {} failed: {msg}", sh(&j, "id")));
     }
+    if is_reminder(&j) {
+        return Ok(format!("Told now: {}", job_line(&j)));
+    }
     if let Some(tid) = get(&j, "result").filter(|r| t(r, "ticketId")) {
         return Ok(format!("Started: created ticket {}, your teammate is working on it.", sh(tid, "ticketId")));
     }
@@ -595,6 +635,13 @@ mod tests {
         j2["result"]["message"] = json!("token=abc");
         j2["action"]["env"] = json!({ "TOKEN": "abc" });
         assert_eq!(job_text(&for_remote(&j2)), "j_1  [done]  N: Tue, command `(hidden from remote agents)`; exit 0; 1.2 s");
+    }
+
+    #[test]
+    fn a_reminder_says_its_words_and_a_remote_agent_does_not_get_them() {
+        let j = json!({"id": "j_5", "state": "scheduled", "name": "Call the printer", "when": "Tue 20 Oct 17:00 (in 2 hours)", "action": {"kind": "reminder", "text": "Call the printer"}, "chat": {"bot": "aa", "name": "Pip"}});
+        assert_eq!(job_line(&j), "j_5  [scheduled]  Call the printer: Tue 20 Oct 17:00 (in 2 hours), reminds the user in Pip's chat: \"Call the printer\"");
+        assert_eq!(job_line(&for_remote(&j)), "j_5  [scheduled]  Reminder: Tue 20 Oct 17:00 (in 2 hours), reminds the user: \"(hidden from remote agents)\"");
     }
 
     #[test]

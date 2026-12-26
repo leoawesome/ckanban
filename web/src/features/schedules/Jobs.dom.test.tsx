@@ -124,3 +124,40 @@ test("Cancel job asks first; an answer from the board stays in the window", asyn
     globalThis.fetch = original;
   }
 });
+
+test("a reminder's row: its words once, time, chat, and Cancel reminder", async () => {
+  const original = globalThis.fetch;
+  const base = { name: "Call the printer", action: { kind: "reminder", text: "Call the printer" }, chat: { bot: "aa", name: "Pip" }, sourceTicketId: null, result: null, board: "qa" };
+  const rows = [{ ...base, id: "r1", at: future, state: "scheduled", firedAt: null }];
+  const over = [{ ...base, id: "r2", at: "2026-10-20T14:00:00.000Z", state: "done", firedAt: "2026-10-20T14:00:10.000Z" }];
+  const sent: string[] = [];
+  globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    if (init.method && init.method !== "GET") { sent.push(path); return Response.json({}); }
+    const l = path.includes("finished=1") ? over : rows;
+    return Response.json({ rows: l, total: 1, finished: 1, offset: 0 });
+  }) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const click = (label: string) => act(async () => [...document.querySelectorAll("button")].filter((b) => b.textContent!.replace(/Esc$/, "") === label).at(-1)!.click());
+  try {
+    await act(async () => root.render(createElement(UpcomingJobs, { slug: "qa", boards: [{ slug: "qa", name: "QA" }], tick: 0, tickets: [], filter: null, onFilter() {}, onOpenTicket() {} })));
+    expect(host.querySelector(".job-does")!.textContent).toBe("Reminds you in the chat with Pip");
+    expect(host.textContent!.split("Call the printer")).toHaveLength(2);
+    expect(host.textContent).not.toContain("Scheduled by you");
+    expect([...host.querySelectorAll(".job-actions button")].map((b) => b.textContent)).toEqual(["Change time", "Cancel reminder"]);
+    await click("Cancel reminder");
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('Cancel the reminder "Call the printer"?');
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("You won't be reminded. You can't bring it back.");
+    await click("Cancel reminder");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("/jobs/r1/cancel");
+    await click("Show finished (1, last 7 days)");
+    const done = [...host.querySelectorAll(".job-item")].at(-1)!;
+    expect(done.querySelector(".badge")!.textContent!.trim()).toBe("Told");
+    expect(done.querySelector(".sched-when")!.textContent).toStartWith("Told ");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+});

@@ -1,0 +1,90 @@
+// The rows of a chat: messages, replies with their tickets, the board's news and reminders. Drawn the same in the live chat
+// and around a search's hit.
+import { Fragment, memo, type ReactNode } from "react";
+import { toast } from "../../components/toast";
+import { CheckIcon, ClockIcon } from "../../components/icons";
+import type { PageTicket } from "../../lib/api";
+import { ReplyActions, TimeDivider, Turn } from "../chat/ConvTurn";
+import { UserMessage } from "../chat/MessageActions";
+import { Markdown } from "../chat/Transcript";
+import { replyText } from "../ticket/simplifyText";
+import { newestRows, newsText, ruleChanged, splitReplies, type ChatRow } from "./chatRows";
+import { TicketRows } from "./TicketRows";
+
+/** Drawn again only when the words change: live text comes many times a second. */
+export const Words = memo(function Words({ text, writing }: { text: string; writing?: boolean }) {
+  return <div className={`reply-text${writing ? " writing" : ""}`}><Markdown text={text} drafts /></div>;
+});
+export const shownReply = (text: string) => replyText(splitReplies(text).text);
+
+export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, onChange, retry, under }: {
+  rows: ChatRow[];
+  tickets: Record<string, PageTicket>;
+  current: string | null;
+  /** The entry a search found: marked. */
+  hit?: string;
+  /** The teammate that read the last message. */
+  seen?: string;
+  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  /** Change beside "Saved": what the teammate keeps in mind. */
+  onChange: () => void;
+  /** Send the question of a reply that was cut off again. */
+  retry?: { run: (token: string) => void; off: boolean };
+  /** Under the newest row, when it is a reply (suggested answers). */
+  under?: ReactNode;
+}) {
+  const newest = newestRows(rows);
+  const lastUser = rows.findLast((r) => r.kind === "user")?.uuid;
+  const lastReply = rows.findLast((r) => r.kind === "reply")?.uuid;
+  const list = (r: ChatRow) => r.tickets.length > 0 && (
+    <TicketRows list={r.tickets} tickets={tickets} newest={(k) => newest.get(k) === r.uuid} current={current} onOpen={onOpenTicket} />
+  );
+  return rows.map((r, i) => {
+    const mark = r.kind === "news" ? r.list.some((n) => n.uuid === hit) : r.uuid === hit;
+    const turn = (inner: ReactNode) => (
+      <Turn start={r.layout.start} at={r.at} entry={r.uuid} className={mark ? "chatp-hit" : undefined}>{inner}</Turn>
+    );
+    return (
+      <Fragment key={r.uuid}>
+        {r.layout.divider && <TimeDivider label={r.layout.divider} />}
+        {r.kind === "user" ? (
+          r.e.queued ? <Queued text={r.e.text} entry={r.uuid} />
+          : <UserMessage at={r.at} text={r.e.text} entry={r.uuid} off={null} seen={r.uuid === lastUser ? seen : undefined} className={mark ? "chatp-hit" : undefined}
+              onError={(m) => toast(m, { tone: "error" })}><Markdown text={r.e.text} /></UserMessage>
+        ) : r.kind === "reply" ? turn(
+          <>
+            {r.e.text !== null && shownReply(r.e.text) && <Words text={shownReply(r.e.text)} />}
+            {r.e.incomplete && (
+              <div className="error-line" role="note">
+                <span className="error-why">This reply was cut off.</span>
+                {r.e.retry && retry && <span className="error-actions">
+                  <button type="button" className="act-btn" disabled={retry.off} onClick={() => retry.run((r.e as { retry: string }).retry)}>Retry</button>
+                </span>}
+              </div>
+            )}
+            {list(r)}
+            {r.e.saved && (
+              <div className="chatp-saved">
+                <CheckIcon size={14} aria-hidden />{ruleChanged(r.e.saved) ? <div>{r.e.saved.split("\n").map((l, n) => <div key={n}>{l}</div>)}</div> : <span title={r.e.saved}>Saved</span>}
+                <button type="button" className="link-btn" onClick={onChange}>Change</button>
+              </div>
+            )}
+            {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => shownReply(r.e.text!)} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
+          </>,
+        ) : r.kind === "news" ? turn(<><Words text={newsText(r.list)} />{list(r)}</>)
+          : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span></div>)}
+        {i === rows.length - 1 && under}
+      </Fragment>
+    );
+  });
+}
+
+/** A message that waits for the reply before it. */
+export function Queued({ text, entry }: { text: string; entry?: string }) {
+  return (
+    <div className="me-wrap" data-entry={entry}>
+      <div className="conv-msg user pending"><Markdown text={text} /></div>
+      <div className="me-meta"><ClockIcon size={12} aria-hidden />Waiting · goes after this reply</div>
+    </div>
+  );
+}

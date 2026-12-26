@@ -20,6 +20,7 @@ import { useBoardForm } from "./useBoardForm";
 import { Fold, Group } from "./settingsParts";
 import { TeamRow } from "./WhoRows";
 import { botNames } from "../../hooks/botNames";
+import { ChatPageGroup } from "./ChatPageGroup";
 import { deleteQuestion, FOLDER_NOTE, folderRefusal, foldsHold, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText, workLine } from "./boardSettingsText";
 
 type Defaults = Awaited<ReturnType<typeof api.teamDefaults>>;
@@ -96,6 +97,8 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   const [atWork, setAtWork] = useState<BoardWork[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteName, setDeleteName] = useState("");
+  /** The Chat page's chats live on this board. */
+  const [chatsHere, setChatsHere] = useState(false);
   // The board as last saved: the "only when changed" fields (done check, big-change lines) compare against it. The
   // profile prop only catches up once the board reloads its list, so a second save soon after would use stale values.
   const savedProfile = useRef(profile);
@@ -224,7 +227,8 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
                 <ChecksSection f={f} slug={profile.slug} />
                 <BoardAiGroups f={f} mates={team.list} />
               </Fold>
-              <DeleteGroup ticketCount={ticketCount} onDelete={() => { setAtWork([]); setConfirmDelete(true); api.boardWork(profile.slug).then(setAtWork).catch(() => {}); }} />
+              <DeleteGroup ticketCount={ticketCount} onDelete={() => { setAtWork([]); setConfirmDelete(true); api.boardWork(profile.slug).then(setAtWork).catch(() => {});
+                api.chatPage().then((c) => setChatsHere(c?.on === true && c.home === profile.slug), () => {}); }} />
             </> : <>
             <h3 className="sr-only">{shared ? "Settings for all boards" : `Settings for ${board.name}`}</h3>
             <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own."
@@ -232,6 +236,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
             <AiSection shared={shared} defaults={data.shared} small={small} setSmall={setSmall} sharedSmall={data.small}
               core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} openAccounts={embedded && page.openAccounts} />
             <TasksGroup f={f} team={scopedTeam} list={list} inUse={inUse} defaults={shared ? undefined : data.shared} />
+            {shared && <ChatPageGroup />}
             </>}
           </div>
         </div>
@@ -268,6 +273,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
         >
           <p>{deleteQuestion(ticketCount)}</p>
           <div role="status">{workLine(atWork) && <p><b>{workLine(atWork)}</b></p>}</div>
+          {chatsHere && <p><b>The chats of the Chat page live on this board and are deleted with it.</b></p>}
           <p className="muted">Your folder <code>{profile.path}</code>, its version history and your Claude Code chats are not touched.</p>
           <label className="confirm-type">
             <span>Type <b>{profile.name}</b> to delete it</span>

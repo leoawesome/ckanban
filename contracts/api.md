@@ -208,7 +208,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `ticket.updated`, `ticket.deleted`, `activity`, `profile.updated`, `session.updated`, `draft`, `mcp.updated`,
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
-`learned.updated`, `dreaming.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
+`learned.updated`, `dreaming.updated`, `chatpage.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
 `chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone, or a task's work was copied in and can be undone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `disk-access.updated` (`{access: {supported, granted, notice}}`, see `GET /api/disk-access`), `update.updated` (the fields of
@@ -341,6 +341,7 @@ Text messages are JSON with `t`; a binary message is one JPEG, always right afte
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (`index/cmdbar.rs`): the light row below, plus `tracking: true` for one on Tracking only and `familyWorks: true` for a main ticket whose tasks work (its card can then sit in In Progress) (both left out otherwise). Whether a ticket waits on the user isn't in the row: the page takes it from `/api/inbox` | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows; the words of `q` match a title in any order, each at the start of a word | |
+| GET | `/api/tickets` | query `scope=find`, `q?`, `status?`, `tool=1?`, `limit?` (50, at most 200), `after?` (a `next`) | 200 `{tickets: [{board, boardName, id, title, status, running, needs, who, handle, parentId}], total, next}`: tickets of every board together, newest first, from memory. With `q` every word must be in the title, description or id (any order and case) and finished tickets count too; without it open work. `needs`: the attention label or null; `who`: who sits at its desk (an id), `handle`: its name; `next`: `<id>/<board>` or null | 400 wrong status |
 | GET | `/api/tickets` | query `scope=since`, `since` (ISO time), `limit?` (finished rows, default 30, at most 100) | 200 `{tickets, total, counts: {needs, finished, working}, boards}`: the "Since you left" window. Every board's cards whose own `updatedAt` or a hidden task's is after `since`, or one of whose tickets runs now; a task without its own card counts for its main ticket's card, hidden sub-cards are left out. Each card is in one group: `needs` (waits on the user: `attention` as in the Inbox), else `working` (one of its tickets runs), else `finished` (a run ended (`runEndedAt`) or it moved to Done (`doneAt`) after `since`); other changes aren't listed. Sorted needs, working, finished, newest `at` first; `total`, `counts` and `boards` (how many boards have rows) count every card, `tickets` has all of needs and working and only the first `limit` finished ones. Row: `{profile, profileName, id, title, status, group, line, at, changedAt, attention?, via?}`: `line` is what the ticket asks, to try or is blocked by ("Blocked: …", "Run failed: …"), as the Inbox's `ask`, else the attention label (needs), the latest step `lastActivity` (working), or Claude's last message, else its last result comment, else `lastActivity` (finished, without a `CKANBAN_RESULT:` line, capped at 4000); `at` is `attention.since`, `runStartedAt` or the end time; `via` `{id, title}` is the task that decided the group when it isn't the card. Fast on big boards: only the in-memory index is walked, and only sent finished rows read a file | 400 `since is required (an ISO time)` |
 | GET | `/api/tickets` | no scope | 200 one light row per ticket on every board: `{profile, profileName, id, title, status, running, updatedAt, body, summary, prUrl, mainTicket?}` (texts capped at 4000 chars) | |
 | POST | `/api/tickets/lookup` | `{ids: string[], board?: string}` | 200 `{tickets: {"<id>": {board, boardName, title, status}}}`: each id's ticket, for the page's ticket links. Only ids matching `^t_\d{8}_[a-z0-9]+$` are looked up (others dropped, so no path tricks), repeats once, at most 100 (the rest ignored). An id on several boards: the `board` given, else the first board in list order (oldest first). Ids not found are left out. `boardName` is the board's name (its slug when it has none), `status` its column. Each id is looked up by name on each board (the index's listing, else one stat of that ticket's file); never a scan of every ticket | 400 not JSON, or no `ids` array |
@@ -1746,6 +1747,23 @@ was off at <Tue 20 Oct 22:00>") unless `ifLate` is `"run"`. A command runs with 
 `CKANBAN_BOARD`, `CKANBAN_JOB`, `CKANBAN_SOURCE_TICKET`; its `result` is `{exitCode, durationMs, output, timedOut,
 message?}` (`failed` with `message` "exited with code N" or "stopped after N s (time limit)").
 
+**A reminder** (`action` `{"kind": "reminder", "text"}`; `name` may be left out, it is made from the words; the saved action also has a
+`title` and `body` for a version from before reminders, which takes the job for a ticket) reminds the user, with
+no AI, no ticket and no command. Only a teammate's live reply in a chat of the [Chat page](#chat-page) may make one, on the chats'
+home board; anyone else gets 403 with what fits there (`follow_up`, `notify_user`), another board 409. The job keeps
+`chat: {bot, name}`, the teammate's id and its name then. Everything else is as for other jobs (list, change the words or the time,
+cancel, run now), but a reminder can't become another kind, nor another job a reminder (400). At its time:
+
+- its words stand in that chat as a `reminder` entry, once (the line's key is the job);
+- every notification channel that is on gets "Reminder" with the words; a tap opens `#/~chat/<bot>`. Which kinds of ticket alerts are on
+  doesn't matter. In the user's night hours, with the alerts teammate on and night alerts not allowed, the line comes at its time and
+  the alert in the morning (`held-reminders.json`); a waiting reminder then has `alertWhen`, when the alert comes, in words like `when`. It is no wait and no message: Need me and the Inbox don't have it.
+
+Then it is `done` (`failed` with `result.message` when its line couldn't be written; the alert still goes out). One due while the board
+was off comes once, as soon as it is back; over 2 minutes late its words end with "(was due Tue 20 Oct 17:00)". One the board was cut
+off from while telling it is told again after the start, without a second line. It comes also while the Chat page is off, and goes with
+its board when that is deleted. `list_jobs` hides the words from a remote agent.
+
 ## Work the board starts by itself: timers
 
 Four timers look for due work: schedules (every 30 s), one-time jobs (30 s), automations (60 s) and follow-ups (30 s).
@@ -2262,6 +2280,82 @@ A day is the local date a night started on. A second night on the same date (Run
 
 Event: `dreaming.updated` `{date}` when a night starts, moves on or ends, a change is undone or redone (`date`: that day), or the settings or `waiting`
 change (`date` null). A night never sends an alert, adds to a count or leaves a card.
+
+## Chat page
+
+A trial: one ongoing chat per teammate, for all boards. The user tells a teammate what to do, it hands the work to tickets, and
+the board writes in the chat when one of them needs the user, is ready to check, got stuck or is done. Off for everybody until it is
+switched on; off, the chats answer 409 and nothing is written but reminders set before (see "Jobs"). A chat is the teammate's home chat (see "Teammates' homes") on one
+board, the chats' home, so its live events are `chat.updated`, `chat.draft` and `chat.activity` with that board and the id
+`home<bot>`. `:bot` is a teammate's id.
+
+The settings and the ticket list are read by whoever may read the boards; the settings are changed by the user or a live run or chat
+with its pass. A chat (`/chats/...`) is the user's alone, to read and to write, like a private home chat (403 for a run, a huddle, a
+chat or a script); for anyone but the user `last` in the settings (what was said last) is null. Only `.../answer` is the teammate's own call, from its reply in that same chat; there it may also call `GET .../search` and
+`POST .../rules`.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/chat-page` | | 200 `{on, home, homeName, chats, fresh}` (below) | |
+| PATCH | `/api/chat-page` | any of `{on, home}`: a boolean, a board's slug | 200 the new `GET` answer | 403, 400 wrong type, 404 no such board (nothing changed) |
+| GET | `/api/chat-page/tickets` | query `since` (ISO time; the page sends its own midnight) | 200 `{tickets}`: every board's tickets that need the user, are ready to check or work now, and the ones done after `since` (at most 60) | 400 |
+| GET | `/api/chat-page/chats/:bot` | query `before?` (an `older`), `limit?` (30, at most 60) | 200 `{bot, home, chat, entries, older, tickets}` (below) | 403, 404 no such teammate, 409 the page is off, 400 not a place in this chat |
+| PUT, DELETE | `/api/chat-page/chats/:bot` | `{}` / | 200 the `GET /api/chat-page` answer: the teammate is in the list, or no longer (a chat with messages stays) | same |
+| POST | `/api/chat-page/chats/:bot/messages` | `{text, typed?}` (`typed: true`: the user typed the words; without it they count as a suggested answer the user tapped, and the logs say `by: "button"`; photos and files as links to `/api/attachments/...`, as in every chat), or `{retry}` with a reply's token | 202 the chat, or `{accountBlock}` when its AI can't answer now (nothing was sent). While it answers, the message waits its turn: it is saved, and goes out by itself as its own turn, also after a stop, a restart or a usage limit (then the question the limit stopped goes first) | same |
+| POST | `/api/chat-page/chats/:bot/stop` | `{}` | 200 `{ok}`: the reply stops | same |
+| POST | `/api/chat-page/chats/:bot/seen` | `{}` | 200 `{ok}`: the lines up to now count no more | same |
+| GET | `/api/chat-page/chats/:bot/search` | query `q` (every word, any order and case), `from?` (a `next`) | 200 `{hits: [{uuid, at, kind, text, before}], more, next}`, newest first, at most 20; `before` opens the page that ends with it; `next` (null: the whole chat was read) goes on further back, also when this part had no hit | same |
+| GET | `/api/chat-page/chats/:bot/rules` | | 200 `{revision, text, undo}`: what the user told it to keep for this page, one line each; `undo`: the `target` that takes the last change back (an undo too), or null | same |
+| PUT | `/api/chat-page/chats/:bot/rules` | `{revision, text}` | 200 the new page | same, 409 it changed meanwhile |
+| POST | `/api/chat-page/chats/:bot/rules/undo` | `{revision, target}` | 200 the new page | same |
+| POST | `/api/chat-page/chats/:bot/rules` | `{keep?, instead?}`, from the teammate's reply (`keep_for_chat`): adds the line `keep`, in the place of the kept line `instead` when named; `instead` alone takes it out | 200 the new page; each change also writes the reply's `saved` line (`<keep>`, `<keep> (instead of: <old>)` or `No longer kept: <old>`) | same, 404 no such kept line, 400 nothing named or longer than 500 characters |
+| POST | `/api/chat-page/chats/:bot/answer` | `{board, ticketId}`, from the teammate's reply | 200 `{ok, board, ticketId, title, text}`: the board gave the user's own message of this turn (`text`) to that ticket as the user's answer | 403, 400, 404 no such ticket, 409 (below) |
+
+`.../answer` never takes words from the caller: other fields of the body are ignored. The message counts as the user's own (`by` in the
+run log is `user`, or `button` for a suggested answer they tapped), closes the ticket's open form and wakes the ticket; `closedForms[uuid].by` is `chat` when a working run read it. An answer to a
+task's question goes to its main ticket, or to the task itself when that one talks with the user (`ticketId` in the answer says which). 409,
+with one plain sentence, when: the reply wasn't started by a message the user typed or tapped; the message starts with "/"; the ticket asks nothing;
+it waits for a Send card, keys or a connection; this chat didn't hand it out and the message has neither its id nor its whole title; it asked
+after the message was written (a form by its own time, also while the run still works); or the message was passed to it already.
+
+`GET /api/chat-page`:
+
+```json
+{"on": true, "home": "personal", "homeName": "Personal", "fresh": 2,
+ "chats": [{"bot": "3f…", "handle": "pip", "label": "Pip", "does": "", "main": true, "running": false, "fresh": 2,
+            "last": {"at": "2026-12-26T08:16:55.576Z", "from": "board", "what": "ready", "text": "Valentine page with the rose boxes"}}]}
+```
+
+- `home`: the board the chats live on, and where work that fits no board becomes a ticket. Switching the page on
+  without one saves the first board; when it was deleted, it is the first board there is. Chats don't move with it: another home shows that board's chats, and picking the old one brings them back.
+- `chats`: empty while the page is off. The main teammate (the default one) is always there and comes first; the others are those
+  with messages and those the user added, whoever wrote last on top. `last.from`: `you`, `teammate` or `board`.
+- `fresh`: the board's lines after the last `seen`. Replies don't count.
+
+A chat's `entries` are oldest first; `older` (null at the beginning) goes into `before` for the page above. Each has `uuid`, `at` and `kind`:
+
+- `user`: `text`; `queued: true` while it waits for the reply before it.
+- `reply`: `text`, `tickets` (`[{board, ticketId, title}]`, the ones it made, started or wrote to), `saved` (the line it kept, replaced or took out, in words, or null). A
+  reply that was cut off has `text` null and `incomplete`, and the last one a `retry` token.
+- `news`: `what` (`asks`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
+  board without an AI, once for each event that holds for 5 seconds, whatever the alert settings are, for the tickets this chat handed out
+  last. A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A ticket is
+  handed out when a reply in the chat makes, starts, moves on or writes to it (a task counts for its main ticket).
+- `reminder`: `text`; a late one ends with "(was due Tue 20 Oct 17:00)". Set as a one-time job, see "Jobs".
+
+`chat` is the chat as `GET /api/profiles/:slug/chats/:id` gives it (null before the first message). `tickets` has every ticket the entries
+name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists the same shape:
+
+```json
+{"board": "flowers", "boardName": "Flower shop", "id": "t_20260901_rose", "title": "Valentine page with the rose boxes", "state": "check",
+ "status": "review", "label": "Ready for review", "ask": "Try this: Open the Valentine page and pick a box.", "who": "3f…", "at": "2026-12-26T06:20:00.000Z", "by": "3f…"}
+```
+
+- `state`: `asks`, `check`, `stuck` (blocked, failed, at a limit, stalled), `working`, `done`, `waiting` (nothing runs and it needs nobody) or `gone`
+  (deleted: the other fields are null). `label` and `ask` are the Inbox's words; snoozed tickets aren't in the list. `who` sits at its desk.
+- `by` (only in the list): the teammate whose chat handed it out, else null.
+
+Event: `chatpage.updated` `{bot}` when a chat gets a line or was seen (`bot` null: the settings or the list of chats changed).
 
 ## Huddles
 

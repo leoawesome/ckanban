@@ -17,7 +17,7 @@ fn at_work(end: &str) -> (Board, Arc<Mutex<Vec<String>>>, String) {
     let command = format!("while [ ! -f ../go ]; do sleep 0.02; done; {end}");
     // Scheduled by a ticket that is gone: its failure is an alert.
     let input = json!({ "name": "Sanding", "at": "2099-01-01 10:00", "action": { "kind": "command", "command": command } });
-    let j = b.s.create_job("b", input.as_object().unwrap(), Some("t_gone"), None).unwrap();
+    let j = b.s.create_job("b", input.as_object().unwrap(), Some("t_gone"), None, None).unwrap();
     let id = j["id"].as_str().unwrap().to_string();
     b.s.run_job_now("b", &id, None).unwrap();
     (b, told, id)

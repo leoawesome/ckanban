@@ -132,6 +132,8 @@ it listed).
   dreaming/settings.json  dreaming/days/<YYYY-MM-DD>.json  dreaming/nights/<YYYY-MM-DD>-<n>.json    CORE   (the nightly run: settings, what each day did, both reviewers' answers)
   dreaming/habits.json  dreaming/offers.json                                                      CORE   (what the user keeps doing by hand; what was offered before)
   dreaming/place/<slug>.json  dreaming/journal.json  dreaming/doing.json                         STATE  (where the records were read to; accepted work not all done yet)
+  chat-page/settings.json  chat-page/handed.json  chat-page/<slug>/<bot>/<YYYY-MM>.jsonl           CORE   (the Chat page: its switch, which chat handed out which ticket, the board's lines in the chats)
+  chat-page/seen.json                                                                             STATE  (up to when the user saw each chat)
   notify.json  push.json  remote.json  automation-passes.json  helper.json                        CORE (some secrets)
   cloudflare.json  cloudflare-key.json  cloudflare-visit.json                                     CORE (the key is a secret)
   cloudflare-tunnel.json  cloudflare-tunnel.token                                                 CORE (secret: the tunnel token)
@@ -144,6 +146,7 @@ it listed).
   spend-days.json  helper-spend.jsonl  usage-windows.json                                       CORE (history)
   plan-windows.json                                                                               CORE (history, plan %)
   messages.json  waits.json  helper-state.json  claude-signin.json  claude-accounts.json            STATE
+  held-reminders.json                                                                             STATE  (reminders whose phone alert waits for the morning)
   claude-accounts/<id>/  claude-accounts/usage-<id>.json                                          STATE (added Claude accounts), CACHE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json  chat-index/<sessionId>.json
   claude-commands.json  model-versions.json  compact-sizes.json  claude-models.json  automation-bin/ckanban           CACHE
@@ -218,6 +221,7 @@ teammates-moved.json
 bots-v1/active/index.json
 bots-v1/active/backup/**
 bots-v1/active/<id>/soul.json
+bots-v1/active/<id>/chat-page.json
 bots-v1/active/<id>/memory.json
 bots-v1/active/<id>/routines.lock
 bots-v1/active/<id>/routine.lease
@@ -244,6 +248,10 @@ dreaming/habits.json
 dreaming/offers.json
 dreaming/journal.json
 dreaming/doing.json
+chat-page/settings.json
+chat-page/handed.json
+chat-page/seen.json
+chat-page/<slug>/<bot>/<YYYY-MM>.jsonl
 notify.json
 push.json
 remote.json
@@ -287,6 +295,7 @@ claude-accounts/<id>/**              # an added Claude account's config folder: 
 claude-accounts/usage-<id>.json
 waits.json
 waits.json.corrupt-<ms>
+held-reminders.json                # [{board, bot, job, text}], compact; made at the first one held in the night
 helper-state.json
 version-history-pending.json
 session-summaries.json
@@ -889,7 +898,8 @@ chat.
 - **Format:** JSON object, pretty +nl. **Type:** `Job` (`types.ts`).
 - **Created** (`jobs.ts`) with `id, name, at, action, state: "scheduled", sourceTicketId, createdAt, updatedAt,
   firedAt: null, result: null`. `action` is `{ kind: "ticket", title, body, mode }` or `{ kind: "command", command,
-  timeoutSec?, ifLate?: "skip" | "run" }`. `state`: `scheduled`, `running`, `done`, `failed`, `cancelled`, `skipped`.
+  timeoutSec?, ifLate?: "skip" | "run" }` or `{ kind: "reminder", text, title, body }` (`title`, `body`: only for a version from before reminders), which also saves `chat: { bot, name }` (the chat on the Chat page
+  it comes back to; its board is the job's own) and has `result: null` once told. `state`: `scheduled`, `running`, `done`, `failed`, `cancelled`, `skipped`.
   `ifLate` is only written when `"run"`. Once it fired: `firedAt` and `result`, `{ ticketId }` for a ticket job,
   `{ exitCode, durationMs, output, timedOut, message? }` for a command (output: the last 4 KB), `{ message }` when
   skipped, or cancelled because the user chose to when deleting its ticket ("cancelled because you chose to when
@@ -1017,6 +1027,7 @@ These files are local to one OS user. There is no new login, connection or exter
   prompts with labels, excluding AI rows. Keep each role within its huddle session.
 - The private home is `active/<id>/`. soul.json holds {revision, text}: the instructions only this
   teammate gets, also under boards/<slug>/ for one board. Use `get` and `update` with Page::Soul or BoardSoul.
+  chat-page.json (Page::ChatPage) holds what the user told it to keep for the Chat page; only that page's turns get it.
   A missing page starts at revision zero. memory.json beside it (until Dec 2026) is moved into the shared
   facts at start and copied to `memory-backup/`. Never fall back to a name. Registry and page writes check revisions separately, prepare a private
   temporary file, then check the old file identity under its lock and rename. First writes use exclusive
@@ -1049,6 +1060,10 @@ These files are local to one OS user. There is no new login, connection or exter
 | `dreaming/doing.json` | JSON object, one line: `{"<change id>": how}` with the `how` of a day's change, written right before a change of the journal is carried out: after a stop it tells Dreaming's own words from ones that were there before. Removed after the journal | the same | when a journal is finished |
 | `dreaming/habits.json` | JSON object, one line: `{boards: {"<slug>": {"<id>": {name, state, times, days: {"<date>": n}, seen: [{day, ref, new, at, words?}], card?, asked?, refused?}}}}`, what the user does by hand, by board: a board's AI gets only its own. `state`: `watching`, `suggested` (it has a ticket, `card`), `built`, `turned_down` or `leave`. The last 80 sightings of each are kept; one that is only watched goes after 45 days without a new one. `words`: the start of what the user typed, keys hidden. `asked`: the last day the AI was asked to offer something for it; `refused`: the day the reviewers turned such an offer down. Unknown fields are kept. The first list, `{habits: {"<id>": ...}}`, is read too and split by the board in each sighting's `ref` (`<slug>/<ticket>`); a habit seen on several boards then counts only the sightings that are kept | the same | each night |
 | `dreaming/offers.json` | JSON array, pretty +nl, of the last 500 (turned down ideas go first, what the user said no to last) `{id, board, all, at, title, key, state, ticketId?, habit?, thing?, why?, noAt?, done?}`, oldest first: what was made, offered or turned down, and what the user undid, deleted or took out of the memory (`noAt`: when). The same thing comes back only with proof from after `noAt` | the same | each night; on Undo and Redo |
+| `chat-page/settings.json` | JSON object, pretty +nl: `{on?, home?, added?}`. No file or no `on`: the Chat page is off. `home`: the board the chats live on, saved when the page is switched on (gone: the first board). `added`: teammates the user put in the list of chats | `chatpage/settings.rs` (atomic) | every read |
+| `chat-page/handed.json` | JSON object, one line: `{"<home>": {"<board>/<ticketId>": {bot, at, told?}}}`, the chat that handed out a ticket last. `told`: `{state, at}`, what the chat knows of it: `""` for nothing to tell, else the kind and which one (`form:<session>/<form>`, `review:Ready for review:<runEndedAt>`, `done:<doneAt>`...), so the same thing is told once. Missing: how the ticket is at the first look counts as told. A deleted board takes its `<home>` with it (as in `seen.json`, and the folder `chat-page/<home>/`) | `chatpage/handed.rs` (atomic) | when it changed |
+| `chat-page/seen.json` | JSON object, pretty +nl: `{"<home>": {"<bot>": <ms>}}` | `chatpage/chats.rs` (atomic) | every read |
+| `chat-page/<home>/<bot>/<YYYY-MM>.jsonl` | One JSON line per thing the board wrote in that chat in that month (UTC): `{uuid, ms, at, what, board, ticketId, title, text, key}`. `what`: `asks`, `ready`, `stuck`, `done`, `reminder`, or `handed` and `saved`, which belong to the reply they were written during. `key`: what it stands for, so it isn't written twice (null: no check). Only added to; a cut off line is skipped, also one cut in the middle of a letter | `chatpage/lines.rs` (append) | every read, newest month first |
 | `avatars.json` | JSON object, pretty +nl: name -> `{animal?, tile?, name?}` (a known 3D animal and tile colour, exact lowercase values; `name` only on `claude`), validated before use (old cartoon fields accepted and removed on save, damaged files left untouched), at most 500. Never rewritten on startup. Schema: `schemas/avatars.schema.json` | `save_avatars` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every read |
 | `snippets.json` | JSON array, pretty +nl, of `Snippet` `{ id, name, text, scope: "global" \| <slug>, button?, createdAt, updatedAt }`; `button` is the old "Show as button" flag: still read and kept in older files, no longer set or used by the page. A file that can't be read as a list shows as empty; the next new snippet (also Save on an offer card) copies it to `snippets.unreadable-<time>-<id>.json` first, and is refused when it can't be opened or copied (a cut-off copy is removed). Edits, deletes, a board's removal and the starters leave such a file as it is | `Snippets` (atomic) | every read |
 | `snippet-declines.json` | JSON array, pretty +nl, of `{ board, ticketId, earlierId, name, text, at }`: offers to save steps as a snippet the user turned down (Not now), all boards, the newest 500. A file that can't be read as a list is copied to `snippet-declines.unreadable-<time>-<id>.json` before the next Not now replaces it | `answer` in `rust/board/crates/data/src/runloop/snippet_offer.rs` (atomic, one at a time) | each `propose_snippet` call |
@@ -1258,6 +1273,10 @@ profiles/<slug>/chats/home<id>.json keeps the active session, homeBot (settings 
 (profile generation and page revisions), homeSourceMs and homeTurns. Completed messages are private files
 in home<id>.turns/<n>.json (1-based user, assistant, at, sourceMs, provider). Read only through homeTurns.
 The same id on another board has a different session and different turn files.
+On the Chat page the file also has homeQueue (`[{id, text, at, ms, by?, typed?}]`, the messages waiting their turn, oldest
+first; one leaves it in the same write that makes it homePending, whose typedMs is then the time it was written; homePending has the message's by and typed too), homeSize (`{tokens, at, turns}` of the session after its
+last reply, `tokens` null when its AI doesn't say) and homePageTurns (how many of homeTurns were given there: they don't
+switch Look around on). homeStamp has a fourth part, "chat page", there.
 
 ### Assignment after personal bot activation
 

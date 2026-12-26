@@ -1,0 +1,293 @@
+/** The Chat page tells what happens in the tickets a chat handed out, once each, and passes on the user's own answers (contracts/api.md, "Chat page"). */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Daemon, until } from "./daemon";
+import { readJsonl } from "./files";
+import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { Scripts, type Step, scriptDir, settled, view } from "./runs";
+import { asUser } from "./user-browser";
+
+const chat = `/api/chat-page/chats/${defaultId}`;
+const at = "2026-12-01T08:00:00.000Z";
+const SAME = "t_20261201_same";
+const MAIN = "t_20261201_main";
+const TASK = "t_20261201_task";
+const form = (question: string): Step => ({ status: "questions", summary: "Asked.", text: "One question.", tools: [{ id: `tu_${question.replaceAll(/\W/g, "")}`, name: "mcp__ckanban__ask_questions", input: { questions: [{ question, options: [{ label: "Red" }, { label: "Blue" }] }] } }] });
+const done: Step = { status: "done", summary: "Read it.", text: "Read it.", tryIt: "Open the page" };
+type Call = { method: string; path: string; body?: unknown };
+
+let d: Daemon;
+let s: Scripts;
+let root: string;
+let plan: string;
+let out: string;
+const file = (n: string) => join(d.home, "chat-page", n);
+const T = (board: string) => `/api/profiles/${board}/tickets`;
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "ck-contract-news-"));
+  s = new Scripts(scriptDir(root));
+  plan = join(root, "plan.json");
+  out = join(root, "out.jsonl");
+  const seed = (home: string, board: string, id: string, title: string, script: string, more = "", status = "planning") => {
+    const dir = join(home, "profiles", board, "tickets", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ticket.md"), `---\nid: ${id}\ntitle: ${title}\ncreatedAt: ${at}\nupdatedAt: ${at}\norder: 1\nmode: auto\nstatus: ${status}\n${more}---\n[fake:${script}]\n`);
+  };
+  d = await startRoomDaemon({
+    env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200" },
+    before({ home, project }) {
+      for (const [i, slug] of ["one", "two"].entries()) {
+        const path = join(project, slug);
+        mkdirSync(path, { recursive: true });
+        mkdirSync(join(home, "profiles", slug), { recursive: true });
+        writeFileSync(join(home, "profiles", slug, "profile.json"), JSON.stringify({ name: slug.toUpperCase(), slug, path, workspace: "folder", createdAt: `2026-09-0${i + 1}T08:00:00.000Z` }));
+        seed(home, slug, SAME, `Same on ${slug}`, `same-${slug}`);
+      }
+      seed(home, "one", MAIN, "Garden feature", "garden", "main: true\n", "review");
+      seed(home, "one", TASK, "Dig the beds", "dig", `tool: true\nkind: build\npartOf: ${MAIN}\n`);
+    },
+  });
+}, 60_000);
+afterAll(async () => {
+  await d?.stop();
+  rmSync(root, { recursive: true, force: true });
+}, 30_000);
+
+/** The user's message; the stand-in teammate makes `calls` in its reply. Resolves with their answers. */
+async function say(text: string, calls: (Call & { waitFile?: string })[] = []): Promise<{ status: number; data: any }[]> {
+  const before = readJsonl(out).length;
+  writeFileSync(plan, JSON.stringify([{ match: text, calls }]));
+  const r = await asUser(d.url, "POST", `${chat}/messages`, { text, typed: true });
+  expect(r.status, r.text).toBe(202);
+  await until(async () => {
+    const v = (await asUser(d.url, "GET", chat)).data;
+    const e = v.entries.filter((x: any) => x.kind !== "news" && x.kind !== "reminder");
+    return !v.chat.running && e.at(-1)?.kind === "reply" && e.at(-2)?.text === text && readJsonl(out).length === before + calls.length;
+  }, 45_000, `the reply to ${text}`);
+  return readJsonl(out).slice(before).map((x: any) => ({ status: x.status, data: JSON.parse(x.text) }));
+}
+const make = (board: string, title: string, steps: Step[]): Call => ({ method: "POST", path: T(board), body: { title, body: s.set(title.toLowerCase().replaceAll(" ", "-"), steps), status: "ready", mode: "auto" } });
+const answer = (board: string, ticketId: string, extra = {}): Call => ({ method: "POST", path: `${chat}/answer`, body: { board, ticketId, ...extra } });
+const lines = (): any[] => {
+  const dir = file(`one/${defaultId}`);
+  return existsSync(dir) ? readdirSync(dir).sort().flatMap((f) => readJsonl(join(dir, f))) : [];
+};
+const news = (id?: string, board?: string) => lines().filter((l) => l.what !== "handed" && (!id || l.ticketId === id) && (!board || l.board === board)).map((l) => [l.what, l.text]);
+const told = (n: number, id?: string, board?: string) => until(() => news(id, board).length >= n, 20_000, `${n} lines of ${id ?? "all"}`);
+/** Longer than a state must hold (5 s) and the tick (1 s). */
+const quiet = () => Bun.sleep(7_500);
+/** The first message of each run a ticket's script had. */
+const heard = (script: string) => s.runs(script).map((r) => r.prompt ?? "");
+
+test("off: nothing is written; switched on, the past stays untold", async () => {
+  const r = await d.api("POST", T("one"), { title: "Old work", body: s.set("old", [done]), status: "ready", mode: "auto" });
+  await settled(d, "one", r.data.id, (t) => t.status === "review");
+  expect(existsSync(file(""))).toBe(false);
+  expect((await d.api("PATCH", "/api/chat-page", { on: true, home: "one" })).status).toBe(200);
+}, 60_000);
+
+const ids: Record<string, string> = {};
+test("each of the four lines once, within 10 seconds, also straight to Done", async () => {
+  const made = await say("Please start the four jobs", [
+    make("one", "Cakes", [form("Which colour?"), done, done]),
+    make("two", "Roses", [done, done]),
+    make("one", "Oven", [{ status: "blocked", summary: "No key.", text: "The oven key is missing." }]),
+    make("two", "Ribbons", [{ ...done, calls: [{ method: "PATCH", path: `${T("two")}/{ticket}`, body: { status: "done" } }] }]),
+  ]);
+  expect(made.map((m) => m.status)).toEqual([201, 201, 201, 201]);
+  for (const m of made) ids[m.data.title] = m.data.id;
+  await told(4);
+  await quiet();
+  expect(news(ids.Cakes)).toEqual([["asks", "Which colour?"]]);
+  expect(news(ids.Roses)).toEqual([["ready", "Try this: Open the page"]]);
+  expect(news(ids.Oven)).toEqual([["stuck", expect.stringContaining("The oven key is missing.")]]);
+  expect(news(ids.Ribbons)).toEqual([["done", ""]]);
+  expect(news()).toHaveLength(4);
+  for (const l of lines().filter((l) => l.what !== "handed")) {
+    const t = await view(d, l.board, l.ticketId);
+    expect(l.ms - Date.parse(t.runEndedAt)).toBeLessThan(10_000);
+  }
+  // The reply names each ticket once.
+  const { entries } = (await asUser(d.url, "GET", chat)).data;
+  expect(entries.find((e: any) => e.kind === "reply").tickets.map((t: any) => t.title).sort()).toEqual(["Cakes", "Oven", "Ribbons", "Roses"]);
+}, 90_000);
+
+test("the teammate hears of it with the next message, and an answer is the user's words whatever the AI sends", async () => {
+  const text = "Blue, with a little gold";
+  const before = heard("cakes").length;
+  const r = await say(text, [
+    answer("one", ids.Cakes, { text: "Red", message: "Red", answer: "Red" }),
+    answer("one", ids.Cakes),
+    answer("two", ids.Roses),
+    answer("one", "t_20261201_none"),
+    answer("nowhere", ids.Cakes),
+    { method: "POST", path: `${chat}/answer`, body: {} },
+  ]);
+  expect(r.map((x) => x.status)).toEqual([200, 409, 409, 404, 404, 400]);
+  expect(r[0].data).toEqual({ ok: true, board: "one", ticketId: ids.Cakes, title: "Cakes", text });
+  expect(r[1].data.error).toContain("already passed on");
+  expect(r[2].data.error).toBe("That ticket asks the user nothing now.");
+  const t = await settled(d, "one", ids.Cakes, (t) => (t.session?.openQuestions ?? 0) === 0 && heard("cakes").length > before);
+  expect(t.startedBy ?? null).toBe(null);
+  const prompt = heard("cakes")[before];
+  expect(prompt.startsWith(text)).toBe(true);
+  expect(prompt).not.toContain("Message from");
+  expect(prompt).not.toContain("Red");
+  const talk = (await d.api("GET", `${T("one")}/${ids.Cakes}/conversation`)).data.entries;
+  const mine = talk.filter((e: any) => e.role === "user" && e.text?.includes(text));
+  expect(mine).toHaveLength(1);
+  expect(mine[0].peer ?? null).toBe(null);
+  const log = readFileSync(join(d.home, "profiles/one/tickets", ids.Cakes, "activity.jsonl"), "utf8").split("\n").filter((l) => l.includes(text) && l.includes('"by"'));
+  expect(log.length).toBeGreaterThan(0);
+  for (const l of log) expect(JSON.parse(l).by).toBe("user");
+  // What the chat's own AI was told, quoted and as information.
+  const told = readJsonl(d.env.FAKE_ARGS_FILE).filter((x: any) => x.prompt?.startsWith(text) && x.prompt.includes("News from the board"));
+  expect(told).toHaveLength(1);
+  expect((told[0] as any).prompt).toContain(`"Cakes" (${ids.Cakes}, board one) asks the user: "Which colour?"`);
+}, 90_000);
+
+test("with every alert off; the same ticket id on two boards; a main ticket speaks for its task", async () => {
+  const kinds = Object.fromEntries(["stalled", "questions", "proposal", "review", "failed", "limit", "blocked", "huddle", "reply", "message"].map((k) => [k, false]));
+  const off = await asUser(d.url, "POST", "/api/notify", { kinds });
+  expect(off.status, off.text).toBe(200);
+  s.set("same-one", [form("Which day?"), done]);
+  s.set("same-two", [form("Which street?"), form("Which house?"), done]);
+  s.set("dig", [form("How deep?"), done]);
+  const r = await say("Start the same ones and the digging", [
+    { method: "PATCH", path: `${T("one")}/${SAME}`, body: { status: "ready" } },
+    { method: "PATCH", path: `${T("two")}/${SAME}`, body: { status: "ready" } },
+    { method: "POST", path: `${T("one")}/${TASK}/chat`, body: { text: "Go ahead [fake:dig]" } },
+  ]);
+  expect(r.map((x) => x.status), JSON.stringify(r[2].data).slice(0, 400)).toEqual([200, 200, 202]);
+  await told(1, SAME, "one");
+  await told(1, SAME, "two");
+  await told(1, MAIN);
+  await quiet();
+  expect(news(SAME, "one")).toEqual([["asks", "Which day?"]]);
+  expect(news(SAME, "two")).toEqual([["asks", "Which street?"]]);
+  expect(news(MAIN)).toEqual([["asks", "Build: Dig the beds asks a question"]]);
+  expect(news(TASK)).toEqual([]);
+  expect(lines().filter((l) => l.what === "handed" && [MAIN, TASK].includes(l.ticketId)).map((l) => l.ticketId)).toEqual([MAIN]);
+}, 90_000);
+
+test("one message answers two tickets, each on its own board", async () => {
+  const r = await say("Tuesday, in the long street", [answer("one", SAME), answer("two", SAME)]);
+  expect(r.map((x) => [x.status, x.data.board])).toEqual([[200, "one"], [200, "two"]]);
+  for (const b of ["one", "two"]) {
+    await settled(d, b, SAME, (t) => (t.session?.openQuestions ?? 0) === (b === "one" ? 0 : 1) && heard(`same-${b}`).length === 2);
+    expect(heard(`same-${b}`)[1].startsWith("Tuesday, in the long street")).toBe(true);
+  }
+  // A second question is told again.
+  await told(2, SAME, "two");
+  expect(news(SAME, "two")).toEqual([["asks", "Which street?"], ["asks", "Which house?"]]);
+}, 90_000);
+
+test("refused: a ticket of nobody's chat unless the message names it, and a question asked after the message", async () => {
+  const other = (await d.api("POST", T("two"), { title: "Paper lanterns", body: s.set("lanterns", [form("How many?"), { ...done, waitFile: s.gate("lanterns").file }, done]), status: "ready", mode: "auto" })).data.id;
+  await settled(d, "two", other, (t) => t.session?.openQuestions === 1);
+  const no = await say("Twelve of them", [answer("two", other)]);
+  expect(no[0].status).toBe(409);
+  expect(no[0].data.error).toContain("wasn't handed out by this chat");
+  expect((await view(d, "two", other)).session.openQuestions).toBe(1);
+
+  // The ticket asks after the user wrote: the message, which waited in line behind another reply, can't have been meant for it.
+  const late = s.gate("late");
+  const reply = s.gate("reply");
+  s.set("late", [{ ...form("Which size?"), waitFile: late.file }, done]);
+  const start = "Start the late one";
+  const waits = "Take the small one";
+  writeFileSync(plan, JSON.stringify([
+    { match: start, calls: [{ method: "POST", path: T("one"), body: { title: "Late one", body: "[fake:late]", status: "ready", mode: "auto" } }, { method: "GET", path: "/api/chat-page", waitFile: reply.file }] },
+  ]));
+  const from = readJsonl(out).length;
+  expect((await asUser(d.url, "POST", `${chat}/messages`, { text: start })).status).toBe(202);
+  const id = await until(() => lines().find((l) => l.title === "Late one")?.ticketId, 20_000, "the late ticket");
+  expect((await asUser(d.url, "POST", `${chat}/messages`, { text: waits })).data.waiting).toBe(1);
+  writeFileSync(plan, JSON.stringify([{ match: waits, calls: [answer("one", id)] }]));
+  late.release();
+  await settled(d, "one", id, (t) => t.session?.openQuestions === 1);
+  reply.release();
+  const all = await until(() => { const l = readJsonl(out).slice(from); return l.length === 3 ? l : null; }, 30_000, "the answer that comes too late") as any[];
+  expect(all[2]).toMatchObject({ method: "POST", status: 409 });
+  expect(all[2].text).toContain("after the user wrote this message");
+  expect((await view(d, "one", id)).session.openQuestions).toBe(1);
+  await told(1, id);
+
+  // A follow-up has the ticket working while its form is still open: the answer reaches that run and closes the form.
+  const open = (await view(d, "two", other)).session.openFormId;
+  expect((await d.api("POST", `${T("two")}/${other}/follow-up`, { after: "2h", note: "Look again" })).status).toBe(201);
+  expect((await d.api("POST", `${T("two")}/${other}/follow-up/now`, {})).status).toBe(202);
+  await until(async () => (await view(d, "two", other)).running && heard("lanterns").length === 2, 20_000, "its run");
+  const yes = await say("For Paper lanterns: twelve", [answer("two", other)]);
+  expect(yes[0]).toMatchObject({ status: 200, data: { ticketId: other, text: "For Paper lanterns: twelve" } });
+  s.gate("lanterns").release();
+  const closed = await until(async () => (await view(d, "two", other)).closedForms?.[open], 20_000, "the form to close");
+  expect(closed.by).toBe("chat");
+  expect((await settled(d, "two", other)).attention?.kind).not.toBe("questions");
+  ids.late = id;
+}, 120_000);
+
+test("what the user does themselves is no news", async () => {
+  await until(async () => (await view(d, "two", ids.Roses)).status === "review", 5_000, "Roses in Review");
+  const before = news(ids.Roses);
+  expect((await asUser(d.url, "PATCH", `${T("two")}/${ids.Roses}`, { status: "done" })).status).toBe(200);
+  const [kites] = await say("Start the kites", [make("one", "Kites", [{ ...done, waitFile: s.gate("never").file }])]);
+  await until(async () => (await view(d, "one", kites.data.id)).running, 20_000, "Kites to work");
+  expect((await asUser(d.url, "POST", `${T("one")}/${kites.data.id}/stop`, {})).status).toBeLessThan(300);
+  await settled(d, "one", kites.data.id, (t) => t.outcome === "stopped");
+  await quiet();
+  expect(news(ids.Roses)).toEqual(before);
+  expect(news(kites.data.id)).toEqual([]);
+}, 60_000);
+
+test("a plain reply writes nothing: the ticket stays as it was", async () => {
+  const before = news(ids.Oven);
+  s.set("oven", [{ text: "It is on the top shelf.\n<ckanban-stay/>" }]);
+  const runs = heard("oven").length;
+  expect((await d.api("POST", `${T("one")}/${ids.Oven}/chat`, { text: "Where is it?" })).status).toBe(202);
+  await until(() => heard("oven").length > runs, 20_000, "its reply");
+  await settled(d, "one", ids.Oven);
+  await quiet();
+  expect(news(ids.Oven)).toEqual(before);
+}, 60_000);
+
+test("what happened while the board was down is told at its start, and nothing twice", async () => {
+  await quiet();
+  const before = news();
+  const late = news(ids.late);
+  d.kill();
+  await d.exited();
+  const md = join(d.home, "profiles/one/tickets", ids.late, "ticket.md");
+  writeFileSync(md, readFileSync(md, "utf8").replace(/^status: .*$/m, `status: done\ndoneAt: ${new Date().toISOString()}`));
+  await d.respawn();
+  await told(late.length + 1, ids.late);
+  await quiet();
+  expect(news(ids.late)).toEqual([...late, ["done", ""]]);
+  expect(news()).toHaveLength(before.length + 1);
+}, 90_000);
+
+test("off again nothing is told, also not later; a deleted home board takes its chats with it", async () => {
+  await say("One more: candles", [make("one", "Candles", [{ ...form("Which scent?"), waitFile: s.gate("candles").file }])]);
+  const id = lines().find((l) => l.title === "Candles").ticketId;
+  await d.api("PATCH", "/api/chat-page", { on: false });
+  const before = lines().length;
+  s.gate("candles").release();
+  await settled(d, "one", id, (t) => t.session?.openQuestions === 1);
+  await quiet();
+  expect(lines()).toHaveLength(before);
+  await d.api("PATCH", "/api/chat-page", { on: true });
+  await quiet();
+  expect(lines()).toHaveLength(before);
+
+  expect((await asUser(d.url, "POST", `${chat}/seen`, {})).status).toBe(200);
+  expect(Object.keys(JSON.parse(readFileSync(file("handed.json"), "utf8")))).toEqual(["one"]);
+  for (const t of (await d.api("GET", T("one"))).data) if (t.running) await d.api("POST", `${T("one")}/${t.id}/stop`, {});
+  const gone = await asUser(d.url, "DELETE", "/api/profiles/one", {});
+  expect(gone.status, gone.text).toBeLessThan(300);
+  await until(() => !existsSync(file("one")), 10_000, "the folder to go");
+  await until(() => !("one" in JSON.parse(readFileSync(file("handed.json"), "utf8"))), 5_000, "the record to go");
+  expect(JSON.parse(readFileSync(file("seen.json"), "utf8")).one).toBeUndefined();
+}, 90_000);

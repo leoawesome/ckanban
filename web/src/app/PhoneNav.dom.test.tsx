@@ -40,6 +40,17 @@ test("Menu without a board leaves out what needs one", () => {
   expect(labels(".sheet-label")).toEqual(["Connections", "Sent messages", "Notifications", "Report a bug"]);
 });
 
+test("the bar has the Chat tab, with its count, only while the Chat page is on", () => {
+  root = createRoot(host);
+  const show = (chat?: number) => act(() => root.render(createElement(PhoneNav, { tab: "chat", onTab() {}, urgent: 0, inbox: 0, onMenu() {}, chat } as Parameters<typeof PhoneNav>[0])));
+  show();
+  expect(labels(".phone-nav button")).not.toContain("Chat");
+  show(0);
+  expect(labels(".phone-nav button")).toEqual(["Board", "Chat", "Inbox", "Team", "Menu"]);
+  show(3);
+  expect(host.querySelector(".phone-nav [aria-current]")!.getAttribute("aria-label")).toBe("Chat, 3 new");
+});
+
 for (const label of ["Chat actions", "Add"]) {
   test(`${label} keeps plain actions and disabled reasons`, () => {
     root = createRoot(host);

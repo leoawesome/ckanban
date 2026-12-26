@@ -92,6 +92,9 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
                 return Err((409, "the ticket is working right now".into()));
             }
             let t = runs.done_check_action(slug, id, action == "retry").map_err(err)?;
+            if action == "override" && req.live.is_none() {
+                runs.tickets.user_changed(slug, id);
+            }
             credit(runs, req, slug, id, if action == "retry" { "Done check started again" } else { "Marked done without its done check" });
             Ok(Reply::Json(if action == "retry" { 202 } else { 200 }, w.view_pub(slug, &t)))
         }
@@ -169,12 +172,14 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
                 .follow_up_work(slug, id, &s(b.get("title")), &s(b.get("body")), start, by, b.get("important") == Some(&Value::Bool(true)), b.get("teammate").and_then(Value::as_str))
                 .map_err(|e| (if e.status == 404 { 404 } else { 400 }, e.message))?;
             credit(runs, req, slug, &t.id, "Created");
+            runs.tickets.handed_out(req.live.as_ref(), slug, &t.id);
             Ok(Reply::Json(201, w.view_pub(slug, &t)))
         }
         ["branch"] => {
             req.no_strangers("Branching a ticket")?;
             let (t, warning) = block(runs.branch_ticket(slug, id)).map_err(or(400))?;
             credit(runs, req, slug, &t.id, "Created");
+            runs.tickets.handed_out(req.live.as_ref(), slug, &t.id);
             Ok(Reply::Json(201, json!({ "ticket": w.view_pub(slug, &t), "warning": warning })))
         }
         ["check-pr"] => {
@@ -241,6 +246,9 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
             let r = who.rights(req.caller(), slug, Some(&target))?;
             // A main ticket stops with its tasks, as on the board; a run that stops only its own family's run (a planner,
             // or the ticket itself) keeps the rest working.
+            if !r.any() || req.live.is_some() {
+                runs.tickets.stopped_by(req.live.as_ref(), slug, id);
+            }
             let mine = r.planner.is_some() || r.runner.as_ref().is_some_and(|x| x.id == target.id);
             if target.main && !mine && r.agent.is_none() {
                 let (stopped, tools) = runs.stop_family(slug, id);
@@ -562,6 +570,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     if users_own {
         w.carry_on_connect(slug, id);
     }
+    runs.tickets.handed_out(req.live.as_ref(), slug, id);
     let now = runs.tickets.get(slug, id).unwrap_or(t);
     Ok(Reply::Json(202, w.view_pub(slug, &now)))
 }

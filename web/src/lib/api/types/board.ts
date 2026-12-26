@@ -188,6 +188,8 @@ export type BusEvent =
   | { type: "learned.updated"; profile: string | null }
   /** `date`: the day that changed; null: the settings did. */
   | { type: "dreaming.updated"; date: string | null }
+  /** `bot`: the teammate whose chat got a line or was seen; null: the settings or the list of chats changed. */
+  | { type: "chatpage.updated"; bot: string | null }
   | { type: "huddle.updated"; profile: string; huddle: Huddle }
   | { type: "huddle.message"; profile: string; huddleId: string; message: HuddleMessage }
   | { type: "huddle.activity"; profile: string; huddleId: string; handle: string; lastActivity: string | null; liveCostUsd?: number; contextTokens?: number }

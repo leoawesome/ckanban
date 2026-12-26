@@ -222,6 +222,22 @@ impl Client {
         }
         self.get(&format!("{}?{}", Self::t(slug, None), query(&p)), vec![]).await
     }
+    /// Tickets of every board together (scope=find).
+    pub async fn find_tickets(&self, q: &ListQuery) -> R<Value> {
+        let mut p: Vec<(&str, String)> = vec![("scope", "find".into())];
+        let given = [("status", q.status.clone()), ("q", q.query.clone()), ("limit", q.limit.map(|l| l.to_string())), ("after", q.after.clone()), ("tool", q.tool.then(|| "1".into()))];
+        p.extend(given.into_iter().filter_map(|(k, v)| Some((k, v?))));
+        self.get(&format!("/api/tickets?{}", query(&p)), vec![]).await
+    }
+    /// The Chat page's chat this reply is in (`bot`: its teammate): older messages, and a line to keep.
+    pub async fn search_page_chat(&self, bot: &str, q: &str, from: Option<&str>) -> R<Value> {
+        let mut p = vec![("q", q.to_string())];
+        p.extend(from.map(|f| ("from", f.to_string())));
+        self.get(&format!("/api/chat-page/chats/{}/search?{}", enc(bot), query(&p)), vec![]).await
+    }
+    pub async fn keep_for_chat(&self, bot: &str, body: &Value) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/rules", enc(bot)), Some(body), vec![]).await
+    }
     pub async fn tickets_by_ids(&self, slug: &str, ids: &[String]) -> R<Value> {
         let list = ids.iter().map(|i| enc(i)).collect::<Vec<_>>().join(",");
         self.get(&format!("{}?scope=ids&ids={list}", Self::t(slug, None)), vec![]).await
@@ -244,6 +260,10 @@ impl Client {
     }
     pub async fn ask_ticket(&self, slug: &str, id: &str, target: &str, question: &str, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/ask", Self::t(slug, Some(id))), Some(&json!({ "target": target, "question": question })), Self::by(run)).await
+    }
+    /// The words of the answer are the board's to take: only the ticket is sent.
+    pub async fn answer_ticket(&self, bot: &str, board: &str, id: &str) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/answer", super::js::enc(bot)), Some(&json!({ "board": board, "ticketId": id })), vec![]).await
     }
     pub async fn merge_into_main(&self, slug: &str, id: &str, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/merge-into-main", Self::t(slug, Some(id))), Some(&json!({})), Self::by(run)).await

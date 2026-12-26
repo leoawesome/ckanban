@@ -80,7 +80,7 @@ const TRY_MISSING: &str = "No way to try this given. Check the work before you r
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
 /// `ASKED_IN_WORDS`). An open form says its first question, a Send card to whom it goes and how it starts. Work to check says what to try,
 /// else the start of its last reply, and a blocked or failed ticket why, as their cards do. Reads no file: all of it is in memory.
-pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
+pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
     let short = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(super::ask::MAX).collect::<String>();
     let said = || session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str();
@@ -490,6 +490,65 @@ impl Reads {
         CmdRow::new(slug, name, t, self.live.running(slug, &t.id), summary)
     }
 
+    /// `GET /api/tickets?scope=find`: tickets of every board together, newest first, a page at a time, from the index in
+    /// memory. `q`: every word must be in the title, description or id (any order and case); finished tickets count too
+    /// then. `after`: `next` of the page before (`<id>/<board>`: two boards can have the same id).
+    fn find(&self, query: &str, boards: &[(String, Value)]) -> Answer {
+        let status = param(query, "status").filter(|s| !s.is_empty());
+        if let Some(s) = status.as_deref().filter(|s| !STATUSES.contains(s)) {
+            return error(400, format!("status must be one of {} (not {s})", STATUSES.join(", ")));
+        }
+        let words: Vec<String> = param(query, "q").unwrap_or_default().to_lowercase().split_whitespace().map(str::to_string).collect();
+        let tool = param(query, "tool").as_deref() == Some("1");
+        let after = param(query, "after").unwrap_or_default();
+        let after = after.split_once('/');
+        let limit = param(query, "limit").and_then(|l| l.parse::<usize>().ok()).filter(|l| *l > 0).unwrap_or(FIND_PAGE).min(FIND_MAX);
+        let lists: Vec<_> = boards.iter().map(|(slug, name)| (slug, name, self.index.list(slug))).collect();
+        let mut found: Vec<(&Tk, usize)> = Vec::new();
+        for (b, (_, _, list)) in lists.iter().enumerate() {
+            for &i in list.newest() {
+                let t = list.at(i);
+                let column = status.as_deref().map_or(!words.is_empty() || t.status != "done", |s| t.status == s);
+                if !column || (t.tool && !tool) {
+                    continue;
+                }
+                if !words.is_empty() {
+                    let text = format!("{}\n{}\n{}", t.id, t.title, t.body).to_lowercase();
+                    if !words.iter().all(|w| text.contains(w.as_str())) {
+                        continue;
+                    }
+                }
+                found.push((t, b));
+            }
+        }
+        let place = |x: &(&Tk, usize)| (x.0.id.clone(), lists[x.1].0.clone());
+        found.sort_by_cached_key(|x| std::cmp::Reverse(place(x)));
+        let total = found.len();
+        let from = after.map_or(0, |(id, board)| found.partition_point(|x| place(x) >= (id.to_string(), board.to_string())));
+        let page = &found[from..total.min(from + limit)];
+        let next = (from + page.len() < total).then(|| page.last().map(place)).flatten().map(|(id, board)| format!("{id}/{board}"));
+        // Who sits there is an id: its handle is what a reader (and a mention) needs.
+        let bots = crate::team::bots::Store::new(self.index.root()).list(None).map(|r| r.bots).unwrap_or_default();
+        let mut seats: std::collections::HashMap<usize, (Map<String, Value>, super::desk::People)> = Default::default();
+        let rows: Vec<Value> = page
+            .iter()
+            .map(|(t, b)| {
+                let (slug, name, list) = &lists[*b];
+                let (profile, people) = seats.entry(*b).or_insert_with(|| (self.data().profile(slug).map(|p| p.record.0).unwrap_or_default(), self.index.people(slug)));
+                let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
+                let (attention, _) = attention_of(self.index.root(), slug, list, t, &*self.live, session.as_ref());
+                let who = people.sits(list, t, profile);
+                let handle = bots.iter().find(|b| b.id == who).map_or(who.as_str(), |b| b.profile.name.as_str());
+                json!({
+                    "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status,
+                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "who": who, "handle": handle,
+                    "parentId": t.parent_id,
+                })
+            })
+            .collect();
+        (200, json!({ "tickets": rows, "total": total, "next": next }))
+    }
+
     /// `GET /api/tickets`: the command bar's rows (scope=open, scope=done&q=…) or a light row per ticket.
     pub fn tickets(&self, query: &str) -> Answer {
         let profiles = self.data().list_profiles().unwrap_or_default();
@@ -533,7 +592,8 @@ impl Reads {
                 (200, Value::Array(search.best.iter().map(CmdRow::to_json).collect()))
             }
             Some("since") => self.since(query),
-            Some(_) => error(400, "scope must be open or done"),
+            Some("find") => self.find(query, &boards),
+            Some(_) => error(400, "scope must be open, done, find or since"),
             None => {
                 let mut out = Vec::new();
                 for (slug, name) in &boards {
@@ -552,6 +612,10 @@ impl Reads {
         }
     }
 }
+
+/// Tickets a page of `scope=find` holds, and at most.
+const FIND_PAGE: usize = 50;
+const FIND_MAX: usize = 200;
 
 #[cfg(test)]
 pub(super) mod tests {

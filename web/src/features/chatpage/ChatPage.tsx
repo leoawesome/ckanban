@@ -1,0 +1,94 @@
+// The Chat page (trial): the user talks to one main teammate for all boards, and opens and answers every ticket beside the
+// chat. Computers: teammates, chat, tickets. Phones: the chat, with teammates as chips and the tickets behind one line.
+// The server's side is contracts/api.md, "Chat page". This file only puts the parts in place.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { afterBackSteps, useBackEntry } from "../../app/backEntry";
+import { TeamIcon, TicketIcon } from "../../components/icons";
+import { LoadState } from "../../components/formParts";
+import type { ChatPageState, PageTicket } from "../../lib/api";
+import { ChatPane } from "./ChatPane";
+import type { ChatPlace } from "./place";
+import { TeammateList } from "./TeammateList";
+import { TicketsLine } from "./TicketsLine";
+import { TicketsSide } from "./TicketsSide";
+import { useAllTickets } from "./useAllTickets";
+import type { ChatPageData } from "./useChatPage";
+
+/** Both sides and a chat of 560px: what the drawing needs. Narrower (or beside Files or Terminal), one side shows at a time. */
+const WIDE = 1280;
+
+/** Whether the page itself, without an open side panel, has room for three columns. */
+function useWide() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(() => window.innerWidth >= WIDE);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => { if (el.clientWidth) setWide(el.clientWidth >= WIDE); };
+    measure();
+    const o = new ResizeObserver(measure);
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
+  return { ref, wide };
+}
+
+export function ChatPage({ page, phone, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
+  page: ChatPageData;
+  phone: boolean;
+  /** A ticket is open over the page: the user isn't looking at the chat. */
+  covered: boolean;
+  place: ChatPlace;
+  onPlace: (p: ChatPlace) => void;
+  /** Opens a ticket as everywhere else: always on a phone, "Open full size" on a computer. */
+  onOpenTicket: (board: string, id: string) => void;
+  /** The teammate's own page under Team, by its handle; "": Team itself. */
+  onOpenTeammate: (handle: string) => void;
+}) {
+  const { state } = page;
+  return state ? <Page {...{ page, state, phone, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <LoadState error={null} rows={6} onRetry={page.reload} />;
+}
+
+function Page({ page, state, phone, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
+  const all = useAllTickets();
+  const { ref, wide } = useWide();
+  /** The one side a narrow window shows. */
+  const [side, setSide] = useState<"mates" | "tickets">("tickets");
+  const beside = !!place.ticket && !phone;
+  // Back closes the ticket beside the chat before it leaves the page. `keep`: a ticket opened over the page keeps it.
+  useBackEntry(beside, () => onPlace({ ...place, ticket: null }), { keep: true });
+  useEffect(() => { if (beside) setSide("tickets"); }, [place.ticket]);
+  // An address with a ticket on a phone, or a window that became one: the ticket opens over the chat, as from a row.
+  useEffect(() => {
+    if (!phone || !place.ticket) return;
+    const { board, id } = place.ticket;
+    onPlace({ ...place, ticket: null });
+    afterBackSteps(() => onOpenTicket(board, id));
+  }, [phone, place.ticket]);
+  const chat = state.chats.find((c) => c.bot === place.bot) ?? state.chats[0] ?? null;
+  // Its teammate was taken off the list or deleted: the address says so too.
+  const lost = place.bot !== null && chat?.bot !== place.bot;
+  useEffect(() => { if (lost) onPlace({ ...place, bot: null }); }, [lost]);
+  /** A ticket from a line of the chat or the list: beside the chat, on a phone as today. */
+  const open = (t: Pick<PageTicket, "board" | "id">) => {
+    if (phone) return onOpenTicket(t.board, t.id);
+    setSide("tickets");
+    onPlace({ ...place, ticket: { board: t.board, id: t.id } });
+  };
+  const list = <TeammateList page={page} chat={chat} tickets={all.tickets} phone={phone} onPick={(bot) => onPlace({ ...place, bot })} />;
+  const line = <TicketsLine all={all} onOpen={open} />;
+  const tickets = !phone && (wide || side === "tickets");
+  const other = !phone && !wide && (
+    <button type="button" className="btn chatp-other" onClick={() => setSide(tickets ? "mates" : "tickets")}>
+      {tickets ? <><TeamIcon size={16} aria-hidden /> Teammates</> : <><TicketIcon size={16} aria-hidden /> All tickets</>}
+    </button>
+  );
+  return (
+    <div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}`}>
+      {!phone && (wide || side === "mates") && list}
+      <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <>{list}{line}</>} side={other} ticket={place.ticket} covered={covered}
+        onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
+      {!phone && <TicketsSide all={all} ticket={place.ticket} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} onFullSize={onOpenTicket} />}
+    </div>
+  );
+}

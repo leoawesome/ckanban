@@ -26,7 +26,7 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 | `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
 | `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
 | `ckanban-board-helper` (`helper`) | helper | 9k | runloop, schedules |
-| `ckanban-board` (`src/`, top) | re-exports; `dreaming/` (the nightly run that improves what the teammates know, [README](src/dreaming/README.md)); `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 4.8k | all |
+| `ckanban-board` (`src/`, top) | re-exports; `chatpage/` (the Chat page's chats, news and hand-outs, [README](src/chatpage/README.md)); `dreaming/` (the nightly run that improves what the teammates know, [README](src/dreaming/README.md)); `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 4.8k | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
 lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.
@@ -629,6 +629,8 @@ Only the board's owner fires: the satellite starts none of its timers.
 - `jobs.rs`: create, change (the whole action), cancel, run now, the tick (late after 10 minutes, a pending restart
   holds commands), chains, `recover` before the first tick, a deleted ticket's jobs cancelled. A command runs on a
   thread of its own in its own process group (`script::run_command`); a restart waits for it.
+- `reminders.rs`: the third kind of job, set in a chat of the Chat page: at its time a line in that chat and a phone alert, no
+  AI. The chats and the alert (`helper/reminders.rs`) are above this crate, so `board_mode.rs` sets them as `Reminders`.
 - `loops.rs`: automations: view, validate, create, change, delete, copy, test, check (first check notes what is there,
   Ask Claude first through the side call, threads into their ticket, at most 20 new tickets a check, backoff), the
   tick. `ckanban call` reaches `/api/automation-call`: Rust checks the check's token and which tools it may use, and

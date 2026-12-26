@@ -13,6 +13,7 @@ use super::{Ctx, opt_str, req_str};
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
         "chat_ticket" => chat_ticket(a, cx).await,
+        "answer_ticket" => answer_ticket(a, cx).await,
         "ask_ticket" => ask_ticket(a, cx).await,
         "merge_into_main" => merge_into_main(a, cx).await,
         "land_milestone" => land_milestone(a, cx).await,
@@ -30,6 +31,15 @@ async fn chat_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let tk = cx.client.chat(&slug, req_str(a, "id")?, req_str(a, "message")?, cx.run_env(), cx.outside_source()).await?;
     let state = if t(&tk, "running") { format!("{} is working on it", ckanban_board::provider::ticket_ai_name(&tk)) } else { format!("Ticket is in {}", sh(&tk, "status")) };
     Ok(format!("Sent to {}. {state}; read the reply later with get_ticket or on the board.", sh(&tk, "id")))
+}
+
+/// The user's own message of this turn, passed on by the Chat page's teammate. Only the ticket goes to the board.
+async fn answer_ticket(a: &Value, cx: &Ctx) -> R<String> {
+    let id = req_str(a, "id")?;
+    let Some(bot) = cx.home_chat() else { return err("answer_ticket works in a teammate's chat on the Chat page, where the user types the answer") };
+    let slug = cx.slug(a).await?;
+    let r = cx.client.answer_ticket(bot, &slug, id).await?;
+    Ok(format!("Passed the user's message on to {} (\"{}\") as their answer: {}", sh(&r, "ticketId"), sh(&r, "title"), Value::from(sh(&r, "text"))))
 }
 
 async fn ask_ticket(a: &Value, cx: &Ctx) -> R<String> {

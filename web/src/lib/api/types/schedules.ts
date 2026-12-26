@@ -83,7 +83,8 @@ export interface AllBoards<T> { boards: BoardCount[]; rows: (T & { board: string
 /** What a one-time scheduled job does when it runs (src/schedules/jobs.ts). */
 export type JobAction =
   | { kind: "ticket"; title: string; body: string; mode: TicketMode }
-  | { kind: "command"; command: string; timeoutSec?: number; ifLate?: "skip" | "run" };
+  | { kind: "command"; command: string; timeoutSec?: number; ifLate?: "skip" | "run" }
+  | { kind: "reminder"; text: string };
 
 export type { JobState } from "../../../features/schedules/jobText";
 
@@ -96,7 +97,7 @@ export interface JobResult {
   message?: string;
 }
 
-/** Runs once at `at`: starts a ticket or runs a command. sourceTicketId: the ticket whose run scheduled it (null: the user). */
+/** Runs once at `at`: starts a ticket, runs a command, or reminds the user in a chat of the Chat page. sourceTicketId: the ticket whose run scheduled it (null: the user). */
 export interface Job {
   id: string;
   name: string;
@@ -104,6 +105,8 @@ export interface Job {
   action: JobAction;
   state: JobState;
   sourceTicketId: string | null;
+  /** A reminder's chat: the teammate's id, and its name when it was set. */
+  chat?: { bot: string; name: string };
   /** The scheduling ticket's title (saved with the job, so it stays once that ticket is deleted). */
   sourceTicketTitle?: string;
   /** In views: the scheduling ticket was deleted since (the job still runs at its time). */

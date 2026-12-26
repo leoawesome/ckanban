@@ -76,6 +76,8 @@ pub struct Stores {
 
 pub struct HelperCore {
     pub root: PathBuf,
+    /// Reminders the night holds (`reminders`).
+    pub(super) held_reminders: super::reminders::Held,
     st: Mutex<Stores>,
     pub board: Arc<dyn HelperBoard>,
     pub sender: Arc<dyn Sender>,
@@ -177,6 +179,7 @@ impl HelperCore {
         let m = MessageStore::new(root, now.clone(), Some(Arc::new(move || d.notify_one())));
         Arc::new(HelperCore {
             root: root.to_path_buf(),
+            held_reminders: Default::default(),
             st: Mutex::new(Stores { waits: w, messages: m, limit_window: None }),
             board,
             sender,
@@ -550,11 +553,16 @@ impl HelperCore {
     /// Night and the user didn't allow urgent alerts at night (helper.json `nightOptIn`): when the morning starts.
     /// None by day, when night alerts are allowed, or when the helper isn't on (no night hours then, as before).
     pub fn night_hold(&self, settings: &Value) -> Option<f64> {
+        self.night_hold_at(settings, self.now())
+    }
+
+    /// `night_hold` for a time to come, as the settings are now.
+    pub fn night_hold_at(&self, settings: &Value, ms: f64) -> Option<f64> {
         if !self.plugged(settings) {
             return None;
         }
         let sink = self.sink()?;
-        sink.morning(self.now()).filter(|_| !sink.night_allowed())
+        sink.morning(ms).filter(|_| !sink.night_allowed())
     }
 
     /// An urgent notify_user the board sent itself, with the helper on: the send is the alert's first step (sent,
@@ -871,6 +879,7 @@ impl HelperCore {
     /// Once a second: the merged usage-limit line, the 5-minute fallback and the 4-hour fallback digest.
     pub async fn tick(&self) {
         self.flush_limits().await;
+        self.morning_reminders().await;
         let now = self.now();
         let last = self.sink().and_then(|s| s.last_success_at());
         let open: Vec<Rec> = self.lock().waits.open().into_iter().filter(|r| ro(r, "toldAt").is_none()).collect();

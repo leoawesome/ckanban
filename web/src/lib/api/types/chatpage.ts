@@ -1,0 +1,90 @@
+// The Chat page (trial): one ongoing chat per teammate, for all boards (contracts/api.md, "Chat page").
+import type { Status } from "../../../features/board/columns";
+import type { QuickChat } from "./chat";
+
+/** GET /api/chat-page. `chats` is empty while the page is off. */
+export interface ChatPageState {
+  on: boolean;
+  /** The board the chats live on; jobs that fit no board become tickets there. Null: there is no board yet. */
+  home: string | null;
+  homeName: string | null;
+  /** The main teammate first, then whoever wrote last. */
+  chats: PageChat[];
+  /** The board's lines the user hasn't seen, all chats together: the Chat button's count. */
+  fresh: number;
+}
+
+export interface PageChat {
+  /** The teammate's id. Its face is `teammate:<bot>`, its live events carry the chat id `home<bot>` on the home board. */
+  bot: string;
+  handle: string;
+  label: string;
+  does: string;
+  main: boolean;
+  running: boolean;
+  /** The newest thing said; `what` only with "board". Null: nothing yet. */
+  last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder" } | null;
+  fresh: number;
+}
+
+/** GET /api/chat-page/chats/:bot: the newest entries before `before`, oldest first. */
+export interface PageChatView {
+  bot: string;
+  home: string;
+  /** The chat as the floating chat gets it (running, activity, accountBlock...). Null before the first message. */
+  chat: QuickChat | null;
+  entries: ChatEntry[];
+  /** Pass it as `before` for older entries; null at the beginning. */
+  older: string | null;
+  /** Every ticket the entries name, as it is now, by `<board>/<id>`. */
+  tickets: Record<string, PageTicket>;
+}
+
+export type ChatEntry = ChatSaid | ChatReply | ChatNews | ChatReminder;
+export interface ChatSaid {
+  uuid: string; at: string; kind: "user"; text: string;
+  /** Sent while a reply was on its way: it goes when that one is done. */
+  queued?: true;
+}
+export interface ChatReply {
+  uuid: string; at: string; kind: "reply";
+  /** Null with `incomplete`: the reply was cut off. `retry` sends the question again (only on the last one). */
+  text: string | null;
+  incomplete?: true;
+  retry?: string | null;
+  /** The tickets this reply handed out or wrote to. */
+  tickets: { board: string; ticketId: string; title: string }[];
+  /** What it saved for later, or took out ("No longer kept: ..."), in words. */
+  saved: string | null;
+}
+/** The board's own line about a ticket this chat handed out; how the ticket is now is in `tickets`. */
+export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }
+export interface ChatReminder { uuid: string; at: string; kind: "reminder"; what: "reminder"; text: string }
+
+/** `check`: ready to check. `waiting`: nothing runs and it needs nobody (Backlog, a pause). `gone`: deleted. */
+export type PageTicketState = "asks" | "check" | "stuck" | "working" | "waiting" | "done" | "gone";
+export interface PageTicket {
+  board: string;
+  boardName: string;
+  id: string;
+  /** Null when it is gone. */
+  title: string | null;
+  state: PageTicketState;
+  status: Status | null;
+  /** The Inbox's words for what it needs ("Needs your answer"), null when it needs nothing. */
+  label: string | null;
+  /** What it asks, in one line; of one at work, what it does now. */
+  ask: string | null;
+  /** Who sits at its desk: a teammate's id, or an AI's when no teammate does. */
+  who: string | null;
+  /** When it started to be so. */
+  at: string | null;
+  /** The teammate (id) whose chat handed it out. Only in the list of all tickets; null: no chat did. */
+  by?: string | null;
+}
+
+export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page that ends with it. */ before: string }
+/** GET .../search. `next` (null: the whole chat was read) goes into `from` to look further back, also when this part had no hit. */
+export interface PageChatSearch { hits: ChatSearchHit[]; more: boolean; next: string | null }
+/** What the user told a teammate to keep for this page. `undo`: the `target` of an undo that takes the last change back, null when there is none. */
+export interface ChatRules { revision: number; text: string; undo: number | null }

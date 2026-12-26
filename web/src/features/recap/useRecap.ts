@@ -19,7 +19,7 @@ const OPENING_MS = 3000;
 
 const load = (since: string) => api.recapSince(since, RECAP_ROWS);
 /** The address is a ticket or a message. */
-const isPage = (hash: string) => !!messagesRoute(hash) || /^#\/[^/?]+\/[^?]/.test(hash);
+const isPage = (hash: string) => !!messagesRoute(hash) || /^#\/[^~/?][^/?]*\/[^?]/.test(hash);
 
 /**
  * The "Since you left" window: on opening the page, on showing it again, and once a minute while it is on screen (a
@@ -34,7 +34,7 @@ const isPage = (hash: string) => !!messagesRoute(hash) || /^#\/[^/?]+\/[^?]/.tes
  *
  * Typing on the board only delays the window until the user stops. A request that got no answer is tried again soon.
  */
-export function useRecap(pageOpen: boolean, ticket: { board: string; id: string } | null) {
+export function useRecap(pageOpen: boolean, ticket: { board: string; id: string } | null, on = true) {
   const [shown, setShown] = useState<RecapShown | null>(null);
   const now = useRef(shown);
   now.current = shown;
@@ -51,6 +51,8 @@ export function useRecap(pageOpen: boolean, ticket: { board: string; id: string 
   const checkNow = useRef(() => {});
 
   useEffect(() => {
+    // The ticket beside the chat (app/ticketFrame.ts): the page around it asks.
+    if (!on) return;
     const store = browserStore();
     const visible = () => document.visibilityState === "visible";
     let asking = false;

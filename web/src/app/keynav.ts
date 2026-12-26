@@ -257,10 +257,12 @@ export function stepChat(ids: (string | null)[], current: string | null, delta: 
   return at < 0 ? undefined : ids[at];
 }
 
-/** The pages G then a letter opens, in the order the "Go to…" list shows them. `board`: only while a board is open. */
-export type GoPage = "board" | "schedules" | "automations" | "memory" | "dreaming" | "settings" | "connections" | "usage";
-export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true }[] = [
+/** The pages G then a letter opens, in the order the "Go to…" list shows them. `board`: only while a board is open;
+ *  `trial`: only while the Chat page is switched on. */
+export type GoPage = "board" | "chat" | "schedules" | "automations" | "memory" | "dreaming" | "settings" | "connections" | "usage";
+export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true; trial?: true }[] = [
   { id: "board", key: "B", label: "Board", board: true },
+  { id: "chat", key: "H", label: "Chat", board: true, trial: true },
   { id: "schedules", key: "S", label: "Schedules", board: true },
   { id: "automations", key: "A", label: "Automations", board: true },
   { id: "memory", key: "M", label: "Memory", board: true },
@@ -269,6 +271,9 @@ export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true }[
   { id: "connections", key: "C", label: "Connections" },
   { id: "usage", key: "U", label: "Usage" },
 ];
+
+/** The pages that are there now. */
+export const goPages = (board: boolean, chat: boolean) => GO_PAGES.filter((p) => (board || !p.board) && (chat || !p.trial));
 
 /** A page's keys as <Keys> and the ⌘K list show them: G then its letter. */
 export const goKeys = (id: GoPage): string[] => ["G", "then", GO_PAGES.find((p) => p.id === id)!.key];
@@ -282,10 +287,10 @@ export function isGoKey(e: PlainKeys & { shiftKey?: boolean }): boolean {
  * A key pressed while the "Go to…" list is open: the page to open, "close" for any other key (G and Esc too), or null for
  * one that leaves the list as it is (a modifier on its own, a held key repeating).
  */
-export function goStep(e: PlainKeys & { repeat?: boolean }, board: boolean): GoPage | "close" | null {
+export function goStep(e: PlainKeys & { repeat?: boolean }, board: boolean, chat = false): GoPage | "close" | null {
   if (e.repeat || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(e.key)) return null;
   if (!plain(e)) return "close";
-  return GO_PAGES.find((p) => p.key === e.key.toUpperCase() && (board || !p.board))?.id ?? "close";
+  return goPages(board, chat).find((p) => p.key === e.key.toUpperCase())?.id ?? "close";
 }
 
 /** V on the board: the "Needs you" filter on or off. */

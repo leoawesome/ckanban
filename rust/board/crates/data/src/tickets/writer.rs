@@ -91,6 +91,8 @@ pub struct Tickets {
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
     /// Tests: asked before each write to a ticket's folder, with the file; its error is the write's (a full disk).
     disk: std::sync::OnceLock<DiskCheck>,
+    /// The Chat page's ear (`tickets/chat_page.rs`), set by the server.
+    pub chat_page: std::sync::OnceLock<Arc<dyn super::chat_page::ChatPageHook>>,
 }
 
 /// A stand-in for a disk that refuses writes (`Tickets::stand_in_disk`).
@@ -135,6 +137,7 @@ impl Tickets {
             written: RwLock::new(Vec::new()),
             team: Default::default(),
             disk: Default::default(),
+            chat_page: Default::default(),
         })
     }
 

@@ -18,6 +18,28 @@ function someFailed(what: string, all: PromiseSettledResult<unknown>[]) {
 const sawRow = (i: InboxItem, now: Ticket | null | undefined): Saw =>
   (now?.running && now.attention?.kind === i.attention.kind ? {} : { sawStatus: "review" });
 
+/** Mark done from a row of any board's list, with the message and its Undo. `changed`: the lists that show it read again.
+ *  Returns whether the board took it. */
+export async function doneOnBoard(i: Pick<InboxItem, "id" | "profile" | "title">, saw: (now: Ticket | null) => Saw, changed: () => void): Promise<boolean> {
+  try {
+    const before = await api.ticket(i.profile, i.id).catch(() => null);
+    const tracked = !!before?.tracking?.on;
+    await api.updateTicket(i.profile, i.id, { status: "done", ...saw(before), ...(tracked ? { tracking: false } : {}) });
+    toast(<>{doneWords(before)}: <b>{i.title}</b></>, before && before.status !== "done" ? {
+      action: {
+        label: "Undo",
+        run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order, ...(tracked ? { tracking: true } : {}) }).then(changed,
+          (e) => tapFailed(e, "move", i.title, ` to ${COLUMNS.find((c) => c.id === before.status)?.label ?? before.status}`)); },
+      },
+    } : undefined);
+    return true;
+  } catch (e: any) {
+    tapFailed(e, "mark", i.title, " done");
+    changed();
+    return false;
+  }
+}
+
 /** Inbox triage on any board: Done, snooze all, Tracking only and open (moved from App.tsx). One snooze: useSnooze.tsx. */
 export function useInboxActions({
   loadInbox, loadTickets, move, openTicket, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, tickets, track,
@@ -43,21 +65,7 @@ export function useInboxActions({
     setInbox((l) => l.filter((x) => x !== i));
     setSnoozed((l) => l.filter((x) => x !== i));
     if (i.profile === slug) return move(i.id, "done", undefined, true, false, undefined, sawRow(i, tickets.find((t) => t.id === i.id))).finally(loadInbox);
-    try {
-      const before = await api.ticket(i.profile, i.id).catch(() => null);
-      const tracked = !!before?.tracking?.on;
-      await api.updateTicket(i.profile, i.id, { status: "done", ...sawRow(i, before), ...(tracked ? { tracking: false } : {}) });
-      toast(<>{doneWords(before)}: <b>{i.title}</b></>, before && before.status !== "done" ? {
-        action: {
-          label: "Undo",
-          run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order, ...(tracked ? { tracking: true } : {}) }).then(loadInbox,
-            (e) => tapFailed(e, "move", i.title, ` to ${COLUMNS.find((c) => c.id === before.status)?.label ?? before.status}`)); },
-        },
-      } : undefined);
-    } catch (e: any) {
-      tapFailed(e, "mark", i.title, " done");
-      loadInbox();
-    }
+    await doneOnBoard(i, (now) => sawRow(i, now), loadInbox);
   };
   /** Tracking only (a Need me row's ⋯): the row leaves at once; the message's Undo brings it back, with no alert. */
   const inboxTrack = (i: InboxItem) => {

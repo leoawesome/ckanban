@@ -1,0 +1,70 @@
+//! `/api/chat-page...` in board mode, after the board's gate (`answer_chatpage` in `rust/src/board_mode.rs`: Host,
+//! Origin, JSON body type, and that a chat is read and written by the user alone).
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::{ChatPage, Fail};
+use crate::index::routes::param;
+
+pub fn claims(parts: &[String]) -> bool {
+    parts.first().is_some_and(|p| p == "chat-page")
+}
+
+/// A chat's text and everything done in it is the user's alone; the settings and the ticket list follow the board's rule.
+/// `answer` is the teammate's own call, from its reply.
+pub fn private(parts: &[String]) -> bool {
+    parts.get(1).is_some_and(|p| p == "chats") && !from_reply(parts)
+}
+
+pub fn from_reply(parts: &[String]) -> bool {
+    parts.get(1).is_some_and(|p| p == "chats") && parts.get(3).is_some_and(|p| p == "answer")
+}
+
+/// The user's, and the teammate's own from its reply in that same chat: looking for older messages, and keeping a line.
+pub fn also_from_reply(method: &str, parts: &[String]) -> bool {
+    parts.get(1).is_some_and(|p| p == "chats") && parts.len() == 4 && matches!((method, parts[3].as_str()), ("GET", "search") | ("POST", "rules"))
+}
+
+/// The status and answer. Everything here reads or writes files, so it runs on the blocking pool.
+pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &str, body: &[u8]) -> (u16, Value) {
+    let (d, method, parts, query, body) = (d.clone(), method.to_string(), parts.to_vec(), query.to_string(), body.to_vec());
+    let r = tokio::task::spawn_blocking(move || {
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let sent = || serde_json::from_slice::<Value>(&body).ok().filter(Value::is_object).ok_or((400, "the body must be a JSON object".to_string()));
+        match (method.as_str(), &parts[1..]) {
+            ("GET", []) => d.view().map(|v| (200, v)),
+            ("PATCH", []) => d.change_settings(&sent()?).map(|v| (200, v)),
+            ("GET", ["tickets"]) => {
+                let since = param(&query, "since").and_then(|s| ckanban_core::time::parse_date(&s)).ok_or((400, "since is required (an ISO time)".to_string()))?;
+                Ok((200, d.all_tickets(&ckanban_core::time::iso(since))))
+            }
+            (m, ["chats", bot, rest @ ..]) => {
+                if !d.settings().map_err(|e| (500, e))?.0 {
+                    return Err((409, "The Chat page is off".to_string()));
+                }
+                let at = d.place(bot)?;
+                match (m, rest) {
+                    ("GET", []) => d.read(&at, param(&query, "before").as_deref(), param(&query, "limit").and_then(|l| l.parse().ok())).map(|v| (200, v)),
+                    ("PUT", []) => d.list_chat(&at, true).map(|v| (200, v)),
+                    ("DELETE", []) => d.list_chat(&at, false).map(|v| (200, v)),
+                    ("POST", ["messages"]) => d.send(&at, &sent()?).map(|v| (202, v)),
+                    ("POST", ["stop"]) => Ok((200, d.stop(&at))),
+                    ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
+                    ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
+                    ("GET", ["search"]) => d.search(&at, &param(&query, "q").unwrap_or_default(), param(&query, "from").filter(|f| !f.is_empty()).as_deref()).map(|v| (200, v)),
+                    ("GET", ["rules"]) => d.rules(&at).map(|v| (200, v)),
+                    ("PUT", ["rules"]) => d.save_rules(&at, &sent()?).map(|v| (200, v)),
+                    ("POST", ["rules"]) => d.keep_rule(&at, &sent()?).map(|v| (200, v)),
+                    ("POST", ["rules", "undo"]) => d.undo_rules(&at, &sent()?).map(|v| (200, v)),
+                    _ => Err((404, "not found".to_string())),
+                }
+            }
+            _ => Err((404, "not found".to_string())),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| Err::<(u16, Value), Fail>((500, e.to_string())));
+    r.unwrap_or_else(|(status, e)| (status, json!({ "error": e })))
+}

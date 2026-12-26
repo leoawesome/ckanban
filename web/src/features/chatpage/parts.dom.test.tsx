@@ -1,0 +1,303 @@
+// The list of all tickets, the phone's line and the undo of a row marked done, against a made-up server.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { settled, until as wait } from "../../lib/pageWait";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
+afterAll(() => GlobalRegistrator.unregister());
+Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
+mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+const { createElement, useState } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { TicketsSide } = await import("./TicketsSide");
+const { TicketsLine } = await import("./TicketsLine");
+const { useAllTickets } = await import("./useAllTickets");
+const { FRAME_ATTR, FRAME_GO } = await import("../../app/ticketFrame");
+/** The page in the frame: what it is told, and what it says. */
+type Told = { do: string; n: number; board?: string; id?: string; answer?: boolean };
+const told: Told[] = [];
+const inner = { postMessage: (m: { say: Told }) => { told.push(m.say); } };
+Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => inner });
+const say = (what: object, source: unknown = inner) => window.dispatchEvent(new MessageEvent("message", { data: { ckanban: "ckanban-ticket", say: what }, origin: location.origin, source: source as Window }));
+/** The ticket beside the chat is what shows, not the list. */
+const beside = () => !!get(".chatp-ticket:not([data-off])");
+const { Toaster } = await import("../../components/toast");
+type ToastHost = import("../../components/toast").ToastHost;
+type PageTicket = import("../../lib/api").PageTicket;
+
+const get = (s: string) => document.querySelector<HTMLElement>(s);
+const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+const row = (key: string) => get(`[data-ticket="${key}"]`);
+const words = () => all(".chatp-group, .chatp-title").map((e) => e.textContent);
+const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+const t = (board: string, id: string, state: PageTicket["state"], title: string, ask: string | null = null) =>
+  ({ board, boardName: board === "east" ? "Corner bakery" : "Flower shop", id, title, state, ask, who: "a".repeat(32), status: state === "done" ? "done" : "review", label: null, at: "2026-12-26T06:20:00.000Z", by: null }) as PageTicket;
+
+let tickets: PageTicket[] = [];
+let fail = false;
+let saveFails = false;
+/** Holds the save of a status until it is let go. */
+let hold: Promise<void> | null = null;
+const patches: { path: string; body: Record<string, unknown> }[] = [];
+const original = globalThis.fetch;
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  fail = saveFails = false;
+  hold = null;
+  patches.length = told.length = 0;
+  // Two boards with the same ticket id.
+  tickets = [t("east", "t_one", "asks", "Opening hours", "Until when?"), t("west", "t_one", "check", "Rose boxes", "Try this: Open the page."), t("east", "t_two", "check", "Gift wrap"),
+    t("east", "t_run", "working", "Pickup times"), t("west", "t_old", "done", "Bigger sign"), t("east", "t_wait", "waiting", "Paused one")];
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/chat-page/tickets") return fail ? Response.json({ error: "no" }, { status: 500 }) : Response.json({ tickets });
+    const m = /^\/api\/profiles\/(\w+)\/tickets\/(\w+)$/.exec(url.pathname);
+    if (m) {
+      const hit = tickets.find((x) => x.board === m[1] && x.id === m[2])!;
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patches.push({ path: `${m[1]}/${m[2]}`, body });
+        await hold;
+        if (saveFails) return Response.json({ error: "A run started." }, { status: 409 });
+        tickets = tickets.map((x) => (x === hit ? { ...x, status: body.status, state: body.status === "done" ? "done" as const : "check" as const } : x));
+      }
+      return Response.json({ id: m[2], title: hit.title, status: hit.status, order: 1, tags: [] });
+    }
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+});
+afterEach(() => {
+  root.unmount();
+  document.body.innerHTML = "";
+  globalThis.fetch = original;
+});
+const opened: string[] = [];
+let leaveSide = () => {};
+/** The side, until the page is left. */
+function Side() {
+  const [here, setHere] = useState(true);
+  leaveSide = () => setHere(false);
+  const tickets = useAllTickets();
+  const [ticket, setTicket] = useState<{ board: string; id: string } | null>(null);
+  return createElement("div", null, here && createElement(TicketsSide, { all: tickets, ticket, onOpen: (x) => setTicket({ board: x.board, id: x.id }), onBack: () => setTicket(null), onFullSize: (b, id) => { opened.push(`${b}/${id}`); } }), createElement(Toaster));
+}
+function Line() {
+  return createElement(TicketsLine, { all: useAllTickets(), onOpen: (x) => { opened.push(`${x.board}/${x.id}`); } });
+}
+const start = (what: () => ReturnType<typeof createElement>) => {
+  opened.length = 0;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root.render(createElement(what));
+};
+
+test("the groups come in order, without a paused ticket or an empty group, and one id on two boards is two rows", async () => {
+  start(Side);
+  await wait(() => row("east/t_one"));
+  expect(words()).toEqual(["Needs you 1", "Opening hours", "Ready to check 2", "Rose boxes", "Gift wrap", "Working 1", "Pickup times", "Done today 1", "Bigger sign"]);
+  expect(row("west/t_one")!.querySelector(".chatp-meta")!.textContent).toBe("Flower shop · Ready to check");
+  expect(all(".chatp-act").map((b) => b.getAttribute("aria-label"))).toEqual(["Answer: Opening hours", "Mark done: Rose boxes", "Mark done: Gift wrap"]);
+});
+
+test("nothing at all has a line, and a failed first read can be asked again", async () => {
+  tickets = [];
+  fail = true;
+  start(Side);
+  const again = await wait(() => all("button").find((b) => b.textContent?.includes("Retry")));
+  fail = false;
+  again.click();
+  await wait(() => get(".chatp-none"));
+});
+
+test("Mark done moves only that board's row, at once, and Undo brings it back", async () => {
+  start(Side);
+  await wait(() => row("west/t_one"));
+  let go = () => {};
+  hold = new Promise((r) => { go = r; });
+  all(".chatp-act").find((b) => b.getAttribute("aria-label") === "Mark done: Rose boxes")!.click();
+  // Before the board has answered.
+  await wait(() => words().includes("Done today 2"));
+  expect(words()).toContain("Ready to check 1");
+  expect(row("east/t_one")).not.toBeNull();
+  await wait(() => patches.length);
+  expect(patches[0]).toEqual({ path: "west/t_one", body: { status: "done", sawStatus: "review" } });
+  go();
+  const undo = await wait(() => all(".toast button").find((b) => b.textContent?.startsWith("Undo")));
+  undo.click();
+  await wait(() => words().includes("Ready to check 2"));
+  expect(patches[1]).toEqual({ path: "west/t_one", body: { status: "review", order: 1 } });
+});
+
+test("a Mark done the board refuses puts the row back", async () => {
+  saveFails = true;
+  start(Side);
+  await wait(() => row("east/t_two"));
+  all(".chatp-act").find((b) => b.getAttribute("aria-label") === "Mark done: Gift wrap")!.click();
+  await wait(() => patches.length && words().includes("Ready to check 2"));
+  expect(get(".toast")!.textContent).toContain("Gift wrap");
+});
+
+test("arrow keys go through the rows, d marks one done and the keyboard moves to the next", async () => {
+  start(Side);
+  const first = await wait(() => row("east/t_one"));
+  first.focus();
+  press("d");
+  press("ArrowDown");
+  expect(document.activeElement).toBe(row("west/t_one"));
+  press("d");
+  await wait(() => patches.length && document.activeElement === row("east/t_two"));
+  expect(patches.map((p) => p.path)).toEqual(["west/t_one"]);
+  press("End");
+  expect(document.activeElement).toBe(row("east/t_run")!.closest(".chatp-list")!.querySelector("section:last-child li:last-child .chatp-go"));
+});
+
+test("a long group draws 30 rows, then 30 more", async () => {
+  tickets = Array.from({ length: 70 }, (_, i) => t("east", `t_${i}`, "check", `Cake ${i}`));
+  start(Side);
+  await wait(() => row("east/t_0"));
+  expect(all(".chatp-go").length).toBe(30);
+  get(".show-more-row")!.click();
+  await wait(() => all(".chatp-go").length === 60);
+});
+
+test("the phone's line counts what matters, opens the sheet, and a ticket opens after the sheet closed", async () => {
+  window.happyDOM.setInnerWidth(390);
+  try {
+    start(Line);
+    const line = await wait(() => get(".chatp-line"));
+    expect(line.textContent).toBe("All tickets: 1 needs you, 2 to check, 1 working");
+    line.click();
+    (await wait(() => row("west/t_one"))).click();
+    await wait(() => opened.length);
+    expect([opened, get(".modal")]).toEqual([["west/t_one"], null]);
+  } finally {
+    window.happyDOM.setInnerWidth(1280);
+  }
+});
+
+test("the phone's line hides when only finished tickets are left", async () => {
+  tickets = [t("west", "t_old", "done", "Bigger sign")];
+  start(Line);
+  await settled(50);
+  expect(get(".chatp-line")).toBeNull();
+});
+
+test("a row opens the ticket in the frame, the next one goes to the same frame, and an old answer changes nothing", async () => {
+  start(Side);
+  (await wait(() => row("east/t_one"))).click();
+  const frame = await wait(() => get(`iframe[${FRAME_ATTR}]`));
+  expect(frame.getAttribute("src")).toBe("/#/east/t_one");
+  expect(get(".chatp-frame")!.getAttribute("aria-busy")).toBe("true");
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+  await wait(() => frame.title === "Ticket: Opening hours" && !get(".chatp-frame-wait"));
+  expect(told).toEqual([]);
+  all(".chatp-bar button")[0].click();
+  await wait(() => !beside());
+  expect(document.activeElement).toBe(row("east/t_one"));
+  row("west/t_one")!.click();
+  await wait(() => told.length === 2);
+  expect(told).toEqual([{ do: "close", n: 1 }, { do: "open", n: 2, board: "west", id: "t_one" }]);
+  // The answer to the close comes after the next ticket was asked for.
+  say({ do: "closed", n: 1 });
+  say({ do: "closed", n: 2 }, window);
+  await settled(30);
+  expect([beside(), get("iframe") === frame]).toEqual([true, true]);
+  say({ do: "shows", board: "west", id: "t_one", title: "Rose boxes", n: 2 });
+  say({ do: "closed", n: 2 });
+  await wait(() => !beside());
+});
+
+test("Answer asks for the keyboard in the form, and a link in the ticket is what full size opens", async () => {
+  start(Side);
+  await wait(() => row("east/t_one"));
+  get(".chatp-act")!.click();
+  await wait(() => beside());
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+  await wait(() => told.length);
+  expect(told).toEqual([{ do: "open", n: 1, board: "east", id: "t_one", answer: true }]);
+  say({ do: "shows", board: "west", id: "t_old", title: "Bigger sign", n: 1 });
+  await settled(30);
+  all(".chatp-bar button")[1].click();
+  await wait(() => opened.length);
+  expect([opened, beside()]).toEqual([["west/t_old"], false]);
+});
+
+test("with unsaved edits the ticket is asked first, and stays until it says closed", async () => {
+  start(Side);
+  (await wait(() => row("east/t_one"))).click();
+  await wait(() => beside());
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+  say({ do: "dirty", dirty: true, n: 0 });
+  await settled(30);
+  all(".chatp-bar button")[0].click();
+  await wait(() => told.length);
+  await settled(30);
+  expect([told, beside()]).toEqual([[{ do: "close", n: 1 }], true]);
+  say({ do: "dirty", dirty: false, n: 1 });
+  say({ do: "closed", n: 1 });
+  await wait(() => !beside());
+});
+
+test("Open full size with unsaved edits: one click, once the ticket closed; kept open, a later close only shows the list", async () => {
+  start(Side);
+  (await wait(() => row("east/t_one"))).click();
+  await wait(() => beside());
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+  say({ do: "dirty", dirty: true, n: 0 });
+  await settled(30);
+  const [back, full] = all(".chatp-bar button");
+  // Asked, and kept open.
+  full.click();
+  await wait(() => told.length === 1);
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 1 });
+  say({ do: "stays", n: 1 });
+  // The ticket's own way out, after saving.
+  say({ do: "dirty", dirty: false, n: 1 });
+  say({ do: "closed", n: 1 });
+  await wait(() => !beside());
+  await settled(30);
+  expect([opened, told.length, !!back]).toEqual([[], 1, true]);
+  // Asked again, and discarded.
+  row("east/t_one")!.click();
+  await wait(() => told.length === 2);
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 2 });
+  say({ do: "dirty", dirty: true, n: 2 });
+  await settled(30);
+  full.click();
+  await wait(() => told.length === 3);
+  expect([told[2], opened, beside()]).toEqual([{ do: "close", n: 3 }, [], true]);
+  say({ do: "dirty", dirty: false, n: 3 });
+  say({ do: "closed", n: 3 });
+  await wait(() => opened.length);
+  expect([opened, beside()]).toEqual([["east/t_one"], false]);
+});
+
+test("a page the ticket leads to goes to the board around it", async () => {
+  const went: unknown[] = [];
+  const on = (e: Event) => { went.push((e as CustomEvent).detail); };
+  window.addEventListener(FRAME_GO, on);
+  start(Side);
+  (await wait(() => row("east/t_one"))).click();
+  await wait(() => get("iframe"));
+  say({ do: "go", go: { page: "memory" }, n: 0 });
+  say({ do: "go", go: { page: "team" }, n: 0 }, window);
+  window.removeEventListener(FRAME_GO, on);
+  expect(went).toEqual([{ page: "memory" }]);
+});
+
+test("a message of the ticket shows on this page, also behind the list, and goes with the frame", async () => {
+  start(Side);
+  (await wait(() => row("west/t_one"))).click();
+  const frame = (await wait(() => get("iframe"))) as HTMLElement & { toasts: ToastHost };
+  let undone = 0;
+  say({ do: "shows", board: "west", id: "t_one", title: "Rose boxes", n: 0, first: true });
+  frame.toasts.toast("Deleted: Rose boxes", { action: { label: "Undo", run: () => { undone++; } } });
+  say({ do: "closed", n: 0 });
+  await wait(() => !beside());
+  const message = (words: string) => all(".toast:not(.leaving)").find((t) => t.querySelector(".toast-text")?.textContent === words);
+  (await wait(() => message("Deleted: Rose boxes"))).querySelector<HTMLElement>(".toast-action")!.click();
+  expect(undone).toBe(1);
+  frame.toasts.toast("Deleted again", { action: { label: "Undo", run: () => { undone++; } } });
+  await wait(() => message("Deleted again"));
+  leaveSide();
+  await wait(() => !message("Deleted again"));
+});

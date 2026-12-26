@@ -904,7 +904,8 @@ impl RunLoop {
             t = self.get(slug, id).unwrap_or(t);
         }
         // Kept with the message: which form it answers is known now, not when it is read.
-        opts.closes_form = self.form_answered_by(slug, &t, opts.from.as_ref());
+        // The Chat page's answer names the form itself (`chat_answer.rs`).
+        opts.closes_form = self.form_answered_by(slug, &t, opts.from.as_ref()).or(opts.closes_form.take());
         if let Some(active) = active {
             let stopping = active.st.lock().stop_requested;
             if stopping || self.shutting_down() {

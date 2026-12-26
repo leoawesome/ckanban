@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { onlyBaseLayers } from "../lib/layers";
 import { hasWords } from "../lib/typedWords";
+import { FRAME_ATTR } from "./ticketFrame";
 
 /**
  * An open page loads a new version by itself. A board built from source always calls its version "dev", so when the live
@@ -65,6 +66,19 @@ const OPEN = "[role=dialog], [role=alertdialog], dialog[open], .overlay, .side-p
 /** The open ticket itself, which the address keeps, and a phone's offer to turn on notifications, which comes again. */
 const KEPT = ".drawer-wrap > .panel, .push-prompt";
 
+/** The ticket beside the chat is this same app: what it says of itself (`shareQuiet`). Null: quiet, or not there. */
+type Told = Window & { ckNotQuiet?: () => string | null };
+const ticketFrame = () => document.querySelector<HTMLIFrameElement>(`iframe[${FRAME_ATTR}]`);
+function frameNotQuiet(frame: HTMLIFrameElement | null): string | null {
+  // A frame that shows the browser's own error page belongs to no site and can't be asked.
+  try { return (frame?.contentWindow as Told | null | undefined)?.ckNotQuiet?.() ?? null; } catch { return null; }
+}
+/** In that frame: lets the page around it ask. */
+export function shareQuiet(busy: () => boolean) {
+  listen();
+  (window as Told).ckNotQuiet = () => (busy() ? "unsaved work in the ticket" : notQuiet());
+}
+
 /** Why the page can't be loaded again now without a loss; null at a quiet moment. */
 export function notQuiet(now = Date.now()): string | null {
   if ([...document.querySelectorAll("input, textarea, [contenteditable]")].some(hasWords)) return "words in a field";
@@ -73,7 +87,10 @@ export function notQuiet(now = Date.now()): string | null {
   }
   if (!onlyBaseLayers()) return "a menu is open";
   // Keys and clicks in a page shown inside this one aren't heard here.
-  if (document.activeElement?.tagName === "IFRAME") return "a page inside this one is in use";
+  const frame = ticketFrame();
+  const inside = frameNotQuiet(frame);
+  if (inside) return inside;
+  if (document.activeElement?.tagName === "IFRAME" && document.activeElement !== frame) return "a page inside this one is in use";
   if ([...document.querySelectorAll<HTMLMediaElement>("video, audio")].some((m) => !m.paused && !m.ended)) return "a video or sound plays";
   // Held down (a drag); a release the page never heard doesn't count for ever.
   if (now - touchedAt < (held ? 60_000 : STILL_MS)) return "in use";

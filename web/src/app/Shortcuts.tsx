@@ -142,7 +142,10 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
   },
 ];
 
-export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+/** Pages that are only there while they are switched on. */
+const TRIAL = new Set(GO_PAGES.filter((p) => p.trial).map((p) => p.label));
+
+export function ShortcutsDialog({ chat, onClose }: { /** The Chat page is on. */ chat?: boolean; onClose: () => void }) {
   return (
     <Modal title="Keyboard shortcuts" onClose={onClose}>
       <div className="form shortcuts">
@@ -150,7 +153,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           <section key={g.title}>
             <h4>{g.title}</h4>
             <dl>
-              {g.keys.map(([keys, what]) => (
+              {g.keys.filter(([, what]) => chat || !TRIAL.has(what)).map(([keys, what]) => (
                 <div key={what} className="shortcut-row">
                   <dt><Keys keys={keys} /></dt>
                   <dd>{what}</dd>

@@ -311,6 +311,13 @@ export function leaveOldLayers(): boolean {
   return true;
 }
 
+/** The entry's layers are all open: a page wrote it, and that page still stands. False for a typed address, an entry
+ *  another address was opened over, and one reached with Forward after its page closed. */
+export function layersLive(state: unknown): boolean {
+  const l = layersOf(state);
+  return !!l.length && l.every((t) => live.some((x) => x.token === t));
+}
+
 /** Whether any layer has a history entry now (exitGuard.ts adds its guard only with none). */
 export function backLayersOpen(): boolean {
   return live.length > 0 || queued || ignore > 0;

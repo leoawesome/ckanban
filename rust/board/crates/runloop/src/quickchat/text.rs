@@ -124,6 +124,22 @@ pub fn localize_attachments(prompt: &str, dir: &Path) -> String {
     }
 }
 
+/// `localize_attachments` for the Chat page: the links stay as they were typed, and a note names the file behind each.
+pub fn name_attachments(prompt: &str, dir: &Path) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for c in URL_RE.captures_iter(prompt) {
+        let line = format!("- {} is {}", &c[0], dir.join(&c[1]).to_string_lossy());
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        return prompt.to_string();
+    }
+    let note = format!("The photos and files behind the links above, to open here. In a ticket, keep each link as the user sent it.\n{}", lines.join("\n"));
+    format!("{prompt}\n\n{}", crate::prompts::js::context("Photos and files", &note, &[]))
+}
+
 /// `DraftTracker`: the text Claude has written so far in the current message, from `--include-partial-messages`.
 #[derive(Debug, Default, Clone)]
 pub struct DraftTracker {
@@ -244,6 +260,15 @@ mod tests {
         let u = random_uuid();
         assert_eq!(u.len(), 36);
         assert_eq!(&u[14..15], "4");
+    }
+
+    #[test]
+    fn on_the_chat_page_a_photo_keeps_its_link_and_its_file_is_named_once() {
+        let url = format!("/api/attachments/{}.png", "a".repeat(32));
+        let got = name_attachments(&format!("See ![image]({url}) and {url}"), Path::new("/d"));
+        assert!(got.starts_with(&format!("See ![image]({url}) and {url}\n\n<ckanban-context")), "{got}");
+        assert_eq!(got.matches(&format!("is /d/{}.png", "a".repeat(32))).count(), 1, "{got}");
+        assert_eq!(name_attachments("Hi", Path::new("/d")), "Hi");
     }
 
     #[test]

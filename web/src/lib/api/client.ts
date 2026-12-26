@@ -22,6 +22,7 @@ import type { BoardWork, Health, Profile, RepoKind, SetupDetection, Snippet, Sni
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
+import type { ChatPageState, ChatRules, PageChatSearch, PageChatView, PageTicket } from "./types/chatpage";
 import type { DreamChange, DreamDay, DreamingState } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
@@ -30,7 +31,7 @@ import type { GuestOptions, GuestsView, PickedMention } from "./types/guests";
 import type { ClaudeDefaults, ProviderId } from "../models";
 import type { ClaudeAccounts, ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
-import type { FloatingAi } from "./types/floatingAis";
+import type { AccountBlock, FloatingAi } from "./types/floatingAis";
 import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, ConnectionsState, McpAddInput, McpConfig, McpState } from "./types/connections";
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
@@ -49,6 +50,7 @@ const query = (q: Record<string, number | undefined>) => {
   const s = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
   return s ? `?${s}` : "";
 };
+const pageChatAt = (bot: string) => `/api/chat-page/chats/${encodeURIComponent(bot)}`;
 const hud = (slug: string, id?: string) => `/api/profiles/${encodeURIComponent(slug)}/huddles${id ? `/${encodeURIComponent(id)}` : ""}`;
 
 const routineQuery = (offset: number, selected?: string, listOnly?: boolean) =>
@@ -424,6 +426,25 @@ export const api = {
   /** Undo (or redo) a change of the memory. */
   undoLearned: (slug: string, id: string, redo = false) =>
     req<Omit<MemoryChange, "undo">>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
+  /** The Chat page (trial): the switch, the chats and how many new lines they have. */
+  chatPage: () => req<ChatPageState>("GET", "/api/chat-page"),
+  setChatPage: (patch: { on?: boolean; home?: string }) => req<ChatPageState>("PATCH", "/api/chat-page", patch),
+  /** Every board's tickets that need the user, are ready to check or work now, and those done since `since`. */
+  pageTickets: (since: string) => req<{ tickets: PageTicket[] }>("GET", `/api/chat-page/tickets?since=${encodeURIComponent(since)}`),
+  pageChat: (bot: string, before?: string | null) => req<PageChatView>("GET", `${pageChatAt(bot)}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
+  /** Puts a teammate in the list of chats, or takes one without messages off it. */
+  listPageChat: (bot: string, on: boolean) => req<ChatPageState>(on ? "PUT" : "DELETE", pageChatAt(bot)),
+  /** `retry`: the last question again, after a reply that was cut off. */
+  /** `typed`: false for a suggested answer the user tapped. */
+  sendPageChat: (bot: string, m: { text: string; typed: boolean } | { retry: string }) => req<QuickChat | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m),
+  stopPageChat: (bot: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/stop`, {}),
+  /** The user has the chat in front of them: its new lines count no more. */
+  seenPageChat: (bot: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/seen`, {}),
+  searchPageChat: (bot: string, q: string, from?: string) =>
+    req<PageChatSearch>("GET", `${pageChatAt(bot)}/search?q=${encodeURIComponent(q)}${from ? `&from=${encodeURIComponent(from)}` : ""}`),
+  pageRules: (bot: string) => req<ChatRules>("GET", `${pageChatAt(bot)}/rules`),
+  savePageRules: (bot: string, revision: number, text: string) => req<ChatRules>("PUT", `${pageChatAt(bot)}/rules`, { revision, text }),
+  undoPageRules: (bot: string, revision: number, target: number) => req<ChatRules>("POST", `${pageChatAt(bot)}/rules/undo`, { revision, target }),
   /** Dreaming: its settings, a night running now and what the nights used. It covers every board. */
   dreaming: () => req<DreamingState>("GET", "/api/dreaming"),
   setDreaming: (patch: { at?: string; boards?: Record<string, boolean> }) => req<DreamingState>("PATCH", "/api/dreaming", patch),

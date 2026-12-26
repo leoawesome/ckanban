@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Job, commandResult, jobChip, jobDate, jobInstant, jobOffset, jobRelative, jobsToShow, jobWhen, localInput, proposedCancel, upcoming } from "./jobText";
+import { type Job, commandResult, jobChip, jobDate, jobDoes, jobRan, jobState, jobInstant, jobOffset, jobRelative, jobsToShow, jobWhen, localInput, proposedCancel, upcoming } from "./jobText";
 
 const NOW = new Date(2026, 9, 18, 22, 0).getTime(); // Sun 18 Oct 2026 22:00 local
 
@@ -96,4 +96,17 @@ test("device minutes round trip across midnight, fractional offsets and clock ch
     if (zone) process.env.TZ = zone;
     else delete process.env.TZ;
   }
+});
+
+test("a reminder: what it does, told, and told late", () => {
+  const r = { name: "Call the printer", at: "2026-10-20T14:00:00.000Z", action: { kind: "reminder" as const, text: "Call the printer" }, chat: { bot: "aa", name: "Pip" },
+    sourceTicketId: null, updatedAt: "2026-10-20T14:00:20.000Z", result: null };
+  expect(jobDoes({ ...r, state: "scheduled", firedAt: null })).toBe("Reminds you in the chat with Pip");
+  const told = { ...r, state: "done" as const, firedAt: "2026-10-20T14:00:20.000Z" };
+  expect(jobState(told)).toBe("Told");
+  expect(jobRan(told)).toBe(`Told ${jobDate(told.firedAt)}`);
+  const late = { ...told, firedAt: "2026-10-21T01:00:00.000Z" };
+  expect(jobRan(late)).toBe(`Told ${jobDate(late.firedAt)}, was due ${jobDate(r.at)}`);
+  expect(jobRan({ ...r, state: "cancelled", firedAt: null })).toBe(`Was due ${jobDate(r.at)}`);
+  expect(commandResult(told)).toBe(null);
 });

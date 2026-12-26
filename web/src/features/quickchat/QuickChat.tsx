@@ -1,3 +1,4 @@
+import { accountBlock, type Unsent } from "./accountBlock";
 import { findSent } from "../chat/findSent";
 import { checkAnswer, SendRecovery, useSendRecovery } from "../chat/SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
@@ -8,7 +9,7 @@ import { JumpLatest } from "../chat/JumpLatest";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
 import { ContextShare } from "../ticket/TicketMenu";
-import { api, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
+import { api, onReconnect, subscribe, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
 import { ChatComposer } from "../chat/ChatComposer";
 import { autoGrow, growRoom } from "../../lib/autoGrow";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -528,16 +529,6 @@ function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): 
     } else if (e.text || e.kind === "board" || showBox(e)) out.push({ kind: "entry", e, index });
   });
   return out;
-}
-
-/** Why a message didn't go, above the message box: the account's block, or any other refusal's words. */
-type Unsent = { text: string; info: Pick<AccountBlock, "error"> & Partial<AccountBlock> };
-
-/** A 409 that says whoever the chat is with can't answer now (AccountBlock), else null. */
-function accountBlock(e: unknown): AccountBlock | null {
-  const x = e as { status?: number; body?: unknown };
-  const b = x?.body as Partial<AccountBlock> | undefined;
-  return x?.status === 409 && b && typeof b.code === "string" && b.code.startsWith("account-") && typeof b.error === "string" ? (b as AccountBlock) : null;
 }
 
 const delivered = (entries: SessionEntry[], text: string) => entries.some((e) => e.role === "user" && norm(e.text) === norm(text));

@@ -22339,7 +22339,7 @@
    "path": "/api/tickets?scope=bad",
    "status": 400,
    "data": {
-    "error": "scope must be open or done"
+    "error": "scope must be open, done, find or since"
    }
   }
  },

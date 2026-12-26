@@ -9,6 +9,7 @@
 //! - `waits`, `messages`, `notify_settings`, `push`: the files.
 //! - `channels`, `webpush`: sending (the Mac banner, phone push, ntfy or a JSON address).
 //! - `notify`: Settings' notifications (the view, changes, the test sends).
+//! - `reminders`: the phone alert of a one-time reminder from the Chat page (no wait record, no Inbox message).
 //! - `routes`: `/api/messages...`, `/api/helper...`, `/api/notify...`, `/api/push...`, a ticket's `POST .../notify`.
 
 pub mod alerts;
@@ -21,6 +22,7 @@ pub mod messages;
 pub mod notify;
 pub mod notify_settings;
 pub mod push;
+pub mod reminders;
 pub mod routes;
 pub mod runner;
 pub mod send_alerts;

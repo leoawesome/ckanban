@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import type { Daemon } from "../test/contract/daemon";
 import type { Step } from "../test/contract/runs";
+import { type SampleTicket, sampleChats } from "./practice-chat";
 import { DREAM_BOARDS, sampleDays } from "./practice-dreaming";
 import { chatLine, encodeProjectDir, ticketText } from "./speedcheck/sample-files";
 import { chooseServer } from "./test-server";
@@ -26,6 +27,7 @@ const PIP = "a".repeat(32);
 const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after?: (d: Daemon) => Promise<void> }> = {
   mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
   feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
+  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news", tickets: chatPage },
   huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
 };
 
@@ -205,14 +207,19 @@ function mixed(b: Board): void {
   }
 }
 
-/** Dreaming's sample days, with the boards and tickets they name. */
-function dreams(b: Board, home: string): void {
+/** The boards beside the bakery, each with a folder of its own. */
+function moreBoards(home: string): void {
   DREAM_BOARDS.forEach(({ slug, name }, i) => {
     const path = join(ROOT, "folders", slug);
     mkdirSync(path, { recursive: true });
     mkdirSync(join(home, "profiles", slug), { recursive: true });
     writeFileSync(join(home, "profiles", slug, "profile.json"), JSON.stringify({ name, slug, path, baseBranch: "main", model: null, createdAt: `2026-09-0${i + 2}T08:00:00.000Z` }, null, 2) + "\n");
   });
+}
+
+/** Dreaming's sample days, with the boards and tickets they name. */
+function dreams(b: Board, home: string): void {
+  moreBoards(home);
   b.ticket("wrap", "Gift wrap as an extra", "done", { board: "flowers", hoursAgo: 30 });
   const card = (key: string, title: string, board: string, place: string, now: string, next: string) =>
     b.ticket(key, `Dreaming: ${title}`, "backlog", {
@@ -249,6 +256,61 @@ function feature(b: Board): void {
   b.ticket("hols", "Holiday opening hours on every page", "backlog", { hoursAgo: 50 });
 }
 
+/** The Chat page: tickets in every state on three boards, and two chats that handed them out. */
+function chatPage(b: Board): void {
+  moreBoards(b.home);
+  const on = (key: string, board: string, title: string): SampleTicket => ({ key, board, title });
+  const t = {
+    cart: on("cart", SLUG, "Cart keeps its cakes after a reload"),
+    hour: on("hour", SLUG, "Opening hours for the holidays"),
+    pays: on("pays", SLUG, "Some card payments fail"),
+    slot: on("slot", SLUG, "Let customers pick a pickup time"),
+    rose: on("rose", "flowers", "Valentine page with the rose boxes"),
+    bred: on("bred", "recipes", "Sourdough recipe in both sizes"),
+    sign: on("sign", SLUG, "Bigger text on the opening hours sign"),
+  };
+  const make = (x: SampleTicket, status: string, o: Parameters<Board["ticket"]>[3]) => b.ticket(x.key, x.title, status, { board: x.board, ...o });
+  make(t.hour, "review", {
+    hoursAgo: 1, chat: ["Put our holiday opening hours on the website.", "The page is ready. One thing I need from you before it goes live."],
+    form: [{ question: "Until when are we open on 24 December?", options: [{ label: "Until 14:00", recommended: true }, { label: "Until 17:00" }], multiSelect: false }],
+    fields: { outcome: "needs_input", lastActivity: "Waits for the closing time on 24 December." },
+  });
+  make(t.rose, "review", {
+    hoursAgo: 2, chat: ["Make a page for the rose boxes.", "The page shows the three boxes with prices."],
+    fields: { outcome: "done", lastActivity: "The page shows the three boxes with prices.", tryIt: tryIt("Open the Valentine page and pick a box.") },
+  });
+  make(t.pays, "review", {
+    hoursAgo: 8, chat: ["Find out why some card payments fail.", "I can't open the payment provider's log without a login."],
+    fields: { outcome: "blocked", lastActivity: "Needs a login for the payment provider to read its log." },
+  });
+  make(t.slot, "ready", { hoursAgo: 1, work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]) });
+  make(t.cart, "done", { hoursAgo: 0.4, fields: { lastActivity: "The cart stays as it was after a reload." } });
+  make(t.bred, "done", { hoursAgo: 26, fields: { lastActivity: "Both sizes are in the recipe." } });
+  make(t.sign, "done", { hoursAgo: 0.6, fields: { lastActivity: "Done and checked on phone and desktop." } });
+  // Tickets that no chat handed out: only in the list on the right.
+  b.ticket("wrap", "Gift wrap as an extra", "review", { board: "flowers", hoursAgo: 5, chat: ["Offer gift wrap.", "Gift wrap can be added to each order."], fields: { outcome: "done", tryIt: tryIt("Add gift wrap to an order.") } });
+  b.ticket("menu", "Print version of the cake menu", "backlog", { hoursAgo: 72 });
+  const day = 24 * 60;
+  sampleChats(b.home, SLUG, id, [
+    { bot: PIP, seenAgo: 30, said: [
+      { ago: 2 * day + 60, user: "Can you put the sourdough recipe in both sizes in the recipe book?", reply: "Started on Recipe book.", handed: [t.bred] },
+      { ago: 2 * day + 20, user: "website work goes to Codex from now on", reply: "OK, website work goes to @codex.", saved: "Website work goes to @codex" },
+      { ago: day + 90, user: "What needs me?", reply: "Nothing right now. The sourdough recipe is done." },
+      { ago: 9 * 60, user: "Some card payments fail since yesterday, find out why", reply: "Looking into it in a new ticket.", handed: [t.pays] },
+      { ago: 200, user: "Two things: the holiday opening hours have to be on the website, and I'd like a Valentine page with the rose boxes.", reply: "Both started: the hours on Corner bakery, the rose boxes on Flower shop.", handed: [t.hour, t.rose], took: 21 },
+      { ago: 90, user: "Let customers pick a time for their pickup. And the cart loses its cakes when I reload, that's the ticket from last week", reply: "The pickup time is a new ticket. The cart was done, so I opened it again with your words.", handed: [t.slot, t.cart], took: 18 },
+      { ago: 45, user: "Remind me in 25 minutes to call the printer", reply: "I'll remind you at the time you said." },
+    ], news: [
+      { ago: day + 200, what: "done", ticket: t.bred },
+      { ago: 8 * 60, what: "stuck", ticket: t.pays, text: "Needs a login for the payment provider to read its log." },
+      { ago: 60, what: "asks", ticket: t.hour, text: "Until when are we open on 24 December?" },
+      { ago: 25, what: "done", ticket: t.cart },
+      { ago: 20, what: "reminder", text: "Call the printer" },
+      { ago: 5, what: "ready", ticket: t.rose, text: "Open the Valentine page and pick a box." },
+    ] },
+  ]);
+}
+
 function huddleHost(b: Board): void {
   b.ticket("page", "New order page: is it ready for customers?", "review", {
     body: "Check the new order page together before it goes live.", hoursAgo: 2,
@@ -281,6 +343,14 @@ async function huddle(d: Daemon): Promise<void> {
   await send(d, "POST", `${base}/${h.id}/findings`, { action: "add", text: "The Pay button is hidden behind the keyboard on phones" });
 }
 
+/** The Chat page's chats are the user's alone, so this scene's address answers as to the user (practice-user.ts). */
+async function asUserSees(url: string): Promise<string> {
+  const { chromeLink } = await import("../test/contract/user-browser");
+  const p = Bun.spawn([chromeLink(), join(import.meta.dir, "practice-user.ts"), url, String(process.pid)], { stdout: "pipe", stderr: "inherit" });
+  const { value } = await p.stdout.getReader().read();
+  return new TextDecoder().decode(value).trim();
+}
+
 try {
   // Loaded now, with TMPDIR set, and only once it is known what to start.
   const { startAgentDaemon } = await import("../test/contract/huddle-bots");
@@ -307,7 +377,8 @@ try {
   if (stopping) await new Promise(() => {});
   writeFileSync(join(ROOT, "server.pid"), String(board.pid));
   await scene.after?.(board);
-  if (!stopping) console.log(`Practice board: ${board.url}/\nScene: ${name}. Stop it with: kill ${process.pid}`);
+  const page = name === "chat" ? await asUserSees(board.url) : board.url;
+  if (!stopping) console.log(`Practice board: ${page}/\nScene: ${name}. Stop it with: kill ${process.pid}`);
   await board.exited();
   if (!stopping) {
     console.error(`The practice board's server ended by itself:\n${board.log().split("\n").slice(-20).join("\n")}`);

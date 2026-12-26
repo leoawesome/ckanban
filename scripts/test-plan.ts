@@ -39,6 +39,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/prompts/src/team/", ["huddle", "board-extras", "memory", "teammates"]],
   ["rust/board/crates/base/src/team/", ["huddle", "board-extras"]],
   ["rust/board/src/dreaming/", ["dreaming"]],
+  ["rust/board/src/chatpage/", ["chatpage"]],
   ["rust/board/src/teammates/", ["teammates", "huddle", "schedule-runs-on"]],
   ["rust/board/crates/schedules/src/schedules/", ["schedule", "jobs", "automations"]],
   ["rust/board/crates/browsers/src/browsers/", ["browsers", "web-tab", "cli-remote-browser", "runs-control", "mcp"]],

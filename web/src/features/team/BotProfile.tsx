@@ -377,7 +377,7 @@ function Chat({ slug, id, home, onClose, reload }: Target & { home: Home; onClos
             disabled={!text.trim() || busy}
             onClick={() =>
               void run(async () => {
-                const reply = await post<{ accountBlock?: unknown }>(homePath(slug, id) + "/message", { text });
+                const reply = await post<{ accountBlock?: unknown }>(homePath(slug, id) + "/message", { text, typed: true });
                 if (reply.accountBlock) throw Error("Check the Agent’s sign-in and try again.");
                 setText("");
                 setBefore(undefined);
@@ -458,7 +458,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
   };
   return (
     <>
-      {head(<button type="button" className="btn primary" disabled={!home} onClick={() => setPanel("chat")}>Chat</button>)}
+      {head(<button type="button" className="btn primary" disabled={!home} onClick={() => (nav?.chat ? nav.chat(id) : setPanel("chat"))}>Chat</button>)}
       {error && (
         <p role="alert" className="tp-alert">
           {error}{" "}

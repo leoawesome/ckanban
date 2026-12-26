@@ -8,6 +8,7 @@
 //! - `rights`: who may change which ticket (`runRights`).
 //! - `routes`: the HTTP routes; `profiles`: the board routes; `files`: attachments, avatars, snippets; `norm`: tags,
 //!   titles, slugs, models; `shared_files`: deleting a ticket keeps the pasted files another ticket still refers to.
+//! - `chat_page`: what the Chat page hears of (a chat handed a ticket out, the user moved one).
 //! - `task_who`: who does a new task ("Who does tasks") and on which model.
 //! - `run_choice`: the model and effort of a ticket's runs: checking the ones named for a task, and what to show.
 //! - `send_cards`: messages an AI has ready for someone else (`offer_message`): the cards, what was approved, Always OK,
@@ -15,6 +16,7 @@
 //! - `sent_ids`: a message or a new ticket the page repeats goes in once.
 //! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
 
+pub mod chat_page;
 pub mod files;
 pub mod from_link;
 pub mod hooks;

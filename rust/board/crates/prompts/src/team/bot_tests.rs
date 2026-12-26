@@ -264,6 +264,12 @@ fn scoped_pages_and_selective_undo() -> io::Result<()> {
     assert!(blue.contains("mint tea") && !blue.contains("red only"));
     assert!(super::super::memory::for_run(&dir, "red", "codex", Some(&id), true).contains("red only"));
     assert!(store.page_history(&id, red, Some("../blue")).is_err());
+    // What it keeps for the Chat page is a page of its own: no ticket and no snapshot has it.
+    store.update(&id, Page::ChatPage, 0, "cakes go to Mia".into())?;
+    assert_eq!(store.get(&id, Page::ChatPage)?.text, "cakes go to Mia");
+    assert!(!super::super::memory::for_run(&dir, "red", "codex", Some(&id), true).contains("Mia"));
+    assert!(!store.snapshot(&id, "red")?.context().contains("Mia"));
+    assert_eq!(store.undo(&id, Page::ChatPage, 1, 1)?.text, "");
     Ok(())
 }
 

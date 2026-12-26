@@ -25,6 +25,8 @@ export const BotNavigation = createContext<{
   draft: (d: Draft) => void;
   schedules: (id: string) => void;
   connections: () => void;
+  /** The teammate's chat on the Chat page, while that page is on. */
+  chat?: (bot: string) => void;
 } | null>(null);
 export function homePath(slug: string, id?: string) {
   return "/api/profiles/" + encodeURIComponent(slug) + "/bot-homes" + (id ? "/" + encodeURIComponent(id) : "");

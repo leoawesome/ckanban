@@ -10,6 +10,7 @@ mod helper;
 mod helper_hidden_alerts;
 mod helper_main_question;
 mod helper_opened;
+mod helper_reminders;
 mod helper_runner;
 mod helper_urgent_message;
 mod launch_args;

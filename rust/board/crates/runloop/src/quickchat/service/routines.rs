@@ -198,6 +198,7 @@ impl QuickChats {
             }
             let m = me.clone();
             me.rt.spawn_blocking(move || {
+                m.page_tick();
                 if let Ok(roster) = Store::new(&m.dir.root).list(None) {
                     for b in roster.bots {
                         if let Err(e) = m.launch(&b.id, None) {
@@ -337,7 +338,7 @@ impl QuickChats {
         out["sources"] = activity.view(&out["look"]["last"]["details"]);
         out["hasChat"] = json!(
             self.get(slug, &format!("home{id}"))
-                .is_some_and(|c| home::count(&c) > 0)
+                .is_some_and(|c| home::count(&c) > home::page_turns(&c))
         );
         if out["hasChat"] == false {
             for k in JOBS {
@@ -379,9 +380,10 @@ impl QuickChats {
         let mut first = now;
         for p in self.dir.list_profiles()? {
             if let Some(slug) = p.slug()
+                && (manual.is_some() || !self.on_page(slug))
                 && self
                     .get(slug, &format!("home{id}"))
-                    .is_some_and(|c| home::count(&c) > 0)
+                    .is_some_and(|c| home::count(&c) > home::page_turns(&c))
             {
                 if manual.is_none()
                     && let Ok(turn) = self.turn(slug, &format!("home{id}"), 1)

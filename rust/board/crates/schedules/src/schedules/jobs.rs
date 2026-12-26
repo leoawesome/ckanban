@@ -1,5 +1,5 @@
 //! One-time jobs (`src/schedules/jobs.ts`): at a set time the board creates and starts a ticket, or runs a command
-//! with no Claude. A job seen more than LATE_AFTER_MS past its time is late: a ticket job still starts (its run decides
+//! with no Claude, or reminds the user in a chat (`reminders`). A job seen more than LATE_AFTER_MS past its time is late: a ticket job still starts (its run decides
 //! whether the work still makes sense); a command job is skipped unless its action says `ifLate: "run"`. Each fire is
 //! marked running before it starts, so a second tick or a restart never fires it again.
 
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::files::Obj;
+use super::reminders;
 use super::text::describe_at;
 use super::{Fail, Schedules, fail, now_iso, obj, st};
 pub use crate::tickets::hooks::CancelJobs;
@@ -52,7 +53,7 @@ impl Schedules {
     }
 
     /// `save_job` for a job that fires or ends. None: its file is gone with its board, so nothing is written or told.
-    fn save_kept(&self, slug: &str, j: &Obj) -> Option<Obj> {
+    pub(super) fn save_kept(&self, slug: &str, j: &Obj) -> Option<Obj> {
         let mut next = j.clone();
         next.insert("updatedAt".into(), now_iso().into());
         match self.files.save_kept_job(slug, &next) {
@@ -108,6 +109,9 @@ impl Schedules {
     fn view_with(&self, j: &Obj, title: impl Fn(&str) -> Option<String>) -> Value {
         let mut v = j.clone();
         v.insert("when".into(), describe_at(st(j, "at"), self.now()).into());
+        if let Some(w) = self.alert_when(j) {
+            v.insert("alertWhen".into(), w.into());
+        }
         if let Some(src) = j.get("sourceTicketId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             match title(src) {
                 Some(t) => {
@@ -211,7 +215,7 @@ impl Schedules {
             return Ok(b.clone());
         }
         let Some(a) = v.and_then(Value::as_object) else {
-            return Err(fail(400, "action is required: {kind: \"ticket\", title, body} or {kind: \"command\", command}"));
+            return Err(fail(400, "action is required: {kind: \"ticket\", title, body}, {kind: \"command\", command} or {kind: \"reminder\", text}"));
         };
         let text = |k: &str| a.get(k).and_then(Value::as_str);
         match text("kind") {
@@ -252,7 +256,8 @@ impl Schedules {
                 }
                 Ok(Value::Object(out))
             }
-            _ => Err(fail(400, "action.kind must be \"ticket\" or \"command\"")),
+            Some("reminder") => reminders::action(text("text")),
+            _ => Err(fail(400, "action.kind must be \"ticket\", \"command\" or \"reminder\"")),
         }
     }
 
@@ -316,16 +321,23 @@ impl Schedules {
         Ok(())
     }
 
-    pub fn create_job(&self, slug: &str, input: &Obj, source: Option<&str>, elsewhere: Option<usize>) -> Result<Obj, Fail> {
+    /// `live`: the caller, whose chat a reminder comes back to.
+    pub fn create_job(&self, slug: &str, input: &Obj, source: Option<&str>, elsewhere: Option<usize>, live: Option<&crate::runloop::live_pass::Live>) -> Result<Obj, Fail> {
         if self.files.board(slug).is_none() {
             return Err(fail(404, format!("board {slug} not found")));
         }
-        let name = input.get("name").and_then(Value::as_str).map(js::trim).unwrap_or("").to_string();
-        if name.is_empty() {
+        let mut name = input.get("name").and_then(Value::as_str).map(js::trim).unwrap_or("").to_string();
+        let reminder = reminders::is_reminder(input.get("action"));
+        // Asked first: elsewhere no other word about it helps.
+        let chat = if reminder { Some(self.reminder_chat(slug, live)?) } else { None };
+        if name.is_empty() && !reminder {
             return Err(fail(400, "name is required"));
         }
         let at = self.future_at(input.get("at"))?;
         let action = self.job_action(input.get("action"), None)?;
+        if name.is_empty() {
+            name = reminders::name(&action);
+        }
         self.check_chain(slug, &action, source, 0)?;
         if let Some(depth) = elsewhere.filter(|d| *d >= MAX_CHAIN && action.get("kind").and_then(Value::as_str) == Some("ticket")) {
             return Err(chain_end("this ticket", depth));
@@ -336,6 +348,9 @@ impl Schedules {
             "sourceTicketId": source, "createdAt": now, "updatedAt": now, "firedAt": null, "result": null,
         }));
         let mut j = j;
+        if let Some(c) = chat {
+            j.insert("chat".into(), c);
+        }
         // Kept with the job, so it can still say who scheduled it once that ticket is deleted.
         if let Some(t) = source.filter(|s| !s.is_empty()).and_then(|s| self.title_of(slug, s)) {
             j.insert("sourceTicketTitle".into(), t.into());
@@ -385,6 +400,14 @@ impl Schedules {
         }
         if input.contains_key("action") {
             let a = self.job_action(input.get("action"), j.get("action")).map_err(|(s, m)| if s == 400 { (400, format!("{m}: {WHOLE_ACTION}")) } else { (s, m) })?;
+            // Only a reminder has a chat to come back to.
+            if reminders::is_reminder(Some(&a)) != reminders::is_reminder(j.get("action")) {
+                return Err(fail(400, "a reminder stays a reminder, and another job can't become one: cancel it and make a new one"));
+            }
+            // A name made from the old words follows the new ones.
+            if reminders::is_reminder(Some(&a)) && !input.contains_key("name") && st(&j, "name") == reminders::name(&j["action"]) {
+                next.insert("name".into(), reminders::name(&a).into());
+            }
             let source = j.get("sourceTicketId").and_then(Value::as_str);
             let known = j.get("chainDepth").and_then(Value::as_u64).map_or(0, |d| d.saturating_sub(1) as usize);
             self.check_chain(slug, &a, source, known)?;
@@ -416,6 +439,9 @@ impl Schedules {
             return Err(fail(409, "This board is being deleted, so nothing new starts on it"));
         }
         let j = self.credit(self.open_job(slug, id)?, by, "run now");
+        if reminders::is_reminder(j.get("action")) && !self.can_remind() {
+            return Err(fail(503, "The board is still starting. Try again in a moment."));
+        }
         Ok(self.fire_job(slug, j, false))
     }
 
@@ -483,6 +509,9 @@ impl Schedules {
     }
 
     fn fire_job(self: &Arc<Self>, slug: &str, j: Obj, late: bool) -> Obj {
+        if reminders::is_reminder(j.get("action")) {
+            return self.fire_reminder(slug, j, late);
+        }
         let action = j.get("action").cloned().unwrap_or(Value::Null);
         let a = |k: &str| action.get(k).and_then(Value::as_str).unwrap_or("");
         let command = a("kind") == "command";
@@ -598,6 +627,7 @@ impl Schedules {
                     continue;
                 }
                 let list = self.d.tickets.list(&slug);
+                // A reminder makes no ticket, so it is told again (`fire_reminder`).
                 let made = list.tickets.iter().find(|t| t.s("jobId") == Some(st(&j, "id"))).map(|t| t.id.clone());
                 let mut next = j.clone();
                 match made {
@@ -632,8 +662,12 @@ impl Schedules {
                 if due.is_nan() || due > now {
                     continue;
                 }
-                let late = now - due > LATE_AFTER_MS;
                 let action = j.get("action");
+                let reminder = reminders::is_reminder(action);
+                if reminder && !self.can_remind() {
+                    continue;
+                }
+                let late = now - due > if reminder { reminders::SAY_DUE_AFTER_MS } else { LATE_AFTER_MS };
                 let command = action.and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("command");
                 let runs_late = action.and_then(|a| a.get("ifLate")).and_then(Value::as_str) == Some("run");
                 // A pending restart holds new work: a command waits for the next tick after it (a late one that would be

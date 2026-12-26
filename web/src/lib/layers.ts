@@ -124,6 +124,8 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, focusContainer 
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || e.defaultPrevented) return;
+      // The ticket beside the chat (app/ticketFrame.ts) is a part of the page around it: Tab goes on there.
+      if (document.documentElement.hasAttribute("data-in-ticket-frame") && el.matches(".drawer-wrap > .panel")) return;
       const f = focusables(el);
       if (!f.length) return;
       const first = f[0];

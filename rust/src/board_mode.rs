@@ -102,6 +102,8 @@ pub struct BoardMode {
     /// Lessons, links finder, recall, ticket and team usage (R12).
     pub extras: Arc<ckanban_board::extras::Extras>,
     pub dreaming: Arc<ckanban_board::dreaming::Dreaming>,
+    /// The Chat page (trial).
+    pub chatpage: Arc<ckanban_board::chatpage::ChatPage>,
     /// Schedules, one-time jobs and automations, and their timers (R10).
     pub schedules: Arc<ckanban_board::schedules::Schedules>,
     /// R9: devices, board browsers, named Chromes and the terminal.
@@ -231,7 +233,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let chats = QuickChats::new(root, core.bus.clone(), QuickChatOptions::from_env());
     chats.set_team(team.clone());
     let c = chats.clone();
-    let _ = tokio::task::spawn_blocking(move || c.recover()).await;
+    let _ = tokio::task::spawn_blocking(move || c.recover_chats()).await;
     let c = chats.clone();
     core.on_stop("quick chats", move || c.shutdown());
     if let Err(e) = mode::record_board(root, crashes) {
@@ -747,6 +749,56 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         },
     });
     dreaming.start();
+    let chatpage = ckanban_board::chatpage::ChatPage::new(ckanban_board::chatpage::Deps {
+        core: core.clone(),
+        team: team.clone(),
+        chats: chats.clone(),
+        schedules: schedules.clone(),
+        helper: helper.clone(),
+        runs: runs.clone(),
+    });
+    // What the page adds to a home chat's reply. Weak: the page holds the chats.
+    {
+        let of = |p: &Arc<ckanban_board::chatpage::ChatPage>| Arc::downgrade(p);
+        let (on, since, rules) = (of(&chatpage), of(&chatpage), of(&chatpage));
+        let (home, open) = (of(&chatpage), of(&chatpage));
+        chats.set_page(ckanban_board::quickchat::service::page::PageHooks {
+            on: Arc::new(move |slug: &str| on.upgrade().and_then(|p| p.home()).is_some_and(|h| h == slug)),
+            since: Arc::new(move |home: &str, bot: &str| since.upgrade().map(|p| p.since_last_reply(home, bot)).unwrap_or_default()),
+            rules: Arc::new(move |home: &str, bot: &str| rules.upgrade().map(|p| p.rules_text(home, bot)).unwrap_or_default()),
+            home: Arc::new(move || home.upgrade().and_then(|p| p.home())),
+            open: Arc::new(move |home: &str, bot: &str| open.upgrade().map(|p| p.open_text(home, bot)).unwrap_or_default()),
+        });
+        // Home replies a stop cut off, and messages that waited their turn: only now, so they get the page's texts.
+        let c = chats.clone();
+        tokio::task::spawn_blocking(move || c.recover_homes());
+    }
+    // A one-time reminder: which chat may set one, and its line and alert when it is due. The line is written here and
+    // now; the alert goes out on the runtime, since the timer calls this from a thread of its own.
+    {
+        let (of, page) = (Arc::downgrade(&chatpage), Arc::downgrade(&chatpage));
+        let (hc, rt) = (helper.core.clone(), tokio::runtime::Handle::current());
+        schedules.set_reminders(ckanban_board::schedules::reminders::Reminders {
+            chat: Arc::new(move |board: &str, id: &str| of.upgrade()?.chat_of(board, id)),
+            held: {
+                let hc = helper.core.clone();
+                Arc::new(move |ms: f64| hc.night_hold_at(&hc.settings(), ms))
+            },
+            tell: Arc::new(move |d: &ckanban_board::schedules::reminders::Due| {
+                let (hc, alert) = (hc.clone(), ckanban_board::helper::reminders::reminder(d.home, d.bot, d.job, d.text));
+                rt.spawn(async move {
+                    if let Some(e) = hc.remind(alert).await {
+                        eprintln!("[jobs] reminder: its phone alert: {e}");
+                    }
+                });
+                let at = ckanban_board::chatpage::Place { home: d.home.to_string(), bot: d.bot.to_string() };
+                page.upgrade().ok_or("the board is stopping")?.reminder_line(&at, d.job, d.text)
+            }),
+        });
+    }
+    // Which tickets a chat hands out is told by the ticket writes and the run loop.
+    let _ = core.tickets.chat_page.set(ckanban_board::chatpage::handed::Ear::new(&chatpage));
+    chatpage.start();
     let cf = Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root));
     let shares = crate::share::Shares::new(root, cf.clone(), core.bus.clone(), Arc::new(secrets_of(root)), Some(ckanban_board::extras::side_caller(Some(team.clone()))));
     Ok(Arc::new(BoardMode {
@@ -758,6 +810,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         agents,
         extras,
         dreaming,
+        chatpage,
         schedules,
         sessions,
         chats,
@@ -1590,6 +1643,86 @@ impl BoardMode {
         Ok(self.json(status, &v, status < 400))
     }
 
+    /// Whether a request to the Chat page comes from the user themselves, as its chats need it.
+    async fn chatpage_user(&self, h: &HeaderMap, peer: SocketAddr, via: Listener, mutation: bool) -> bool {
+        if h.contains_key(QUICK_CHAT_HEADER) || h.contains_key(write_routes::AGENT_HEADER) {
+            return false;
+        }
+        if !mutation {
+            return guard::user_reads(via, h, peer.port(), self.remote_port).await;
+        }
+        guard::user_on(via, h, peer.port(), self.remote_port).await
+    }
+
+    /// The Chat page (`ckanban_board::chatpage::routes`). The board's gate first, as for the team routes. A chat is read
+    /// and written by the user alone, as the private home chats are: no run, chat or script speaks for them. Only
+    /// `.../answer` is the teammate's own, from its reply in that chat (its pass). The settings follow Dreaming's rule.
+    #[allow(clippy::result_large_err)]
+    pub async fn answer_chatpage(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
+        use ckanban_board::chatpage::routes as cr;
+        let h = req.headers();
+        let Some(parts) = req.uri().path().strip_prefix("/api/").and_then(api_parts) else { return Err(req) };
+        if !cr::claims(&parts) || wants_upgrade(h) {
+            return Err(req);
+        }
+        let ours = |scheme: &str, v: &str| ["localhost", "127.0.0.1"].iter().any(|l| v == format!("{scheme}{l}:{}", self.public_port));
+        let host_ok = joined(h, HOST.as_str()).is_some_and(|host| ours("", &host));
+        let mutation = req.method() != Method::GET && req.method() != Method::HEAD;
+        let origin_ok = joined(h, ORIGIN.as_str()).is_none_or(|o| o.is_empty() || ours("http://", &o));
+        if !host_ok || (mutation && !origin_ok) {
+            return Ok(plain(StatusCode::FORBIDDEN, "forbidden"));
+        }
+        if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT) {
+            let ctype = joined(h, CONTENT_TYPE.as_str()).unwrap_or_default();
+            if crate::js::trim(ctype.split(';').next().unwrap_or("")).to_lowercase() != "application/json" {
+                return Ok(self.json(415, &json!({ "error": "content-type must be application/json" }), false));
+            }
+        }
+        let live = live_of(&req);
+        // The reply that asks runs in this very chat.
+        let own = || {
+            live.as_ref().is_some_and(|l| {
+                l.seat == ckanban_board::runloop::live_pass::Seat::Quick
+                    && parts.get(2).is_some_and(|bot| l.id == ckanban_board::quickchat::service::page::home_id(bot))
+                    && self.chatpage.home().is_some_and(|home| l.board == home)
+            })
+        };
+        if cr::from_reply(&parts) {
+            if !own() {
+                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer." }), false));
+            }
+        } else if cr::private(&parts) && !(cr::also_from_reply(req.method().as_str(), &parts) && own()) {
+            let is_user = self.chatpage_user(h, peer, via, mutation).await;
+            if !is_user {
+                return Ok(self.json(403, &json!({ "error": guard::refusal("The Chat page") }), false));
+            }
+        } else if mutation && live.is_none() && ([RUN_HEADER, HUDDLE_HEADER].iter().any(|n| request::has(h, n)) || !self.from_user(h, peer, via).await) {
+            return Ok(self.json(403, &json!({ "error": write_routes::stranger_refusal("Changing the Chat page").1 }), false));
+        }
+        // The settings are for whoever reads the boards; what was said last in each chat only for the user, also in the
+        // answer to a change.
+        let words = parts.len() > 1 || self.chatpage_user(h, peer, via, mutation).await;
+        let method = req.method().as_str().to_string();
+        let query = req.uri().query().unwrap_or("").to_string();
+        let body = if mutation {
+            match Limited::new(req.into_body(), MAX_BODY).collect().await {
+                Ok(b) => b.to_bytes(),
+                Err(e) if e.is::<http_body_util::LengthLimitError>() => return Ok(self.json(413, &json!({ "error": "request body too large" }), false)),
+                Err(_) => return Ok(plain(StatusCode::BAD_REQUEST, "bad request")),
+            }
+        } else {
+            Bytes::new()
+        };
+        let (status, mut v) = cr::answer(&self.chatpage, &method, &parts, &query, &body).await;
+        if !words {
+            ckanban_board::chatpage::ChatPage::hide_words(&mut v);
+        }
+        if mutation && status < 400 && parts.len() == 1 {
+            self.log_ai(live.as_ref(), Some("Changed the settings of the Chat page".to_string())).await;
+        }
+        Ok(self.json(status, &v, status < 400))
+    }
+
     /// The schedules, one-time jobs and automations routes and `POST /api/automation-call` (R10,
     /// `ckanban_board::schedules::routes`). Bun's gate first, as for the team routes.
     #[allow(clippy::result_large_err)]
@@ -2247,6 +2380,10 @@ impl BoardMode {
             Err(r) => r,
         };
         let req = match self.answer_dreaming(req, peer, via).await {
+            Ok(res) => return res,
+            Err(r) => r,
+        };
+        let req = match self.answer_chatpage(req, peer, via).await {
             Ok(res) => return res,
             Err(r) => r,
         };

@@ -458,6 +458,10 @@ impl Ctx {
         let (board, id) = self.env.get(client::QUICK_CHAT_ENV)?.split_once('/')?;
         (!board.is_empty() && !id.is_empty()).then_some((board, id))
     }
+    /// The teammate whose own ongoing chat this process runs in (chat id `home<teammate's id>`).
+    pub fn home_chat(&self) -> Option<&str> {
+        self.quick_chat()?.1.strip_prefix("home").filter(|b| !b.is_empty())
+    }
     /// An ask_ticket answer this process serves (`CKANBAN_ASK` = "<board>/<ticket>/<secret>"): the board and the one
     /// ticket it may read.
     pub fn ask(&self) -> Option<(&str, &str)> {
@@ -697,6 +701,13 @@ mod tests {
     }
 
     #[test]
+    fn a_teammates_own_chat_is_told_from_other_chats() {
+        assert_eq!(ctx(&[(client::QUICK_CHAT_ENV, "kanban/homeb1")]).home_chat(), Some("b1"));
+        assert_eq!(ctx(&[(client::QUICK_CHAT_ENV, "kanban/abc123")]).home_chat(), None);
+        assert_eq!(ctx(&[(RUN_ENV, "kanban/t_1"), (client::QUICK_CHAT_ENV, "kanban/homeb1")]).home_chat(), None);
+    }
+
+    #[test]
     fn client_name_from_initialize_or_meta() {
         assert_eq!(client_name_of(&serde_json::json!({ "clientInfo": { "name": "claude-code" } })).as_deref(), Some("claude-code"));
         let meta = serde_json::json!({ "_meta": { "io.modelcontextprotocol/clientInfo": { "name": "Claude AI" } } });
@@ -736,7 +747,7 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
-        assert_eq!(list.len(), 95);
+        assert_eq!(list.len(), 97);
         assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
         let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list(true))).unwrap();
         assert_eq!(own, list, "a run sees every tool");

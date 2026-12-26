@@ -36,6 +36,9 @@ pub mod provider {
 /// Dreaming: the nightly run that improves what the teammates know, its records, Undo and web API.
 pub mod dreaming;
 
+/// The Chat page (trial): one ongoing chat per teammate for all boards, and the news of the tickets it handed out.
+pub mod chatpage;
+
 /// A teammate's jobs, where it is right now, and deleting it with a hand-over.
 pub mod teammates;
 

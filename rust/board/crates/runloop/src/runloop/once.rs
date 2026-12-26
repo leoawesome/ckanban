@@ -1539,6 +1539,9 @@ impl RunLoop {
         }
         let nudge = chat.as_ref().is_some_and(|c| c.nudge);
         let prs = |cur: &Tk, urls: &[String]| crate::git::pr::add_prs(&Value::Object(cur.json.clone()), urls);
+        if quiet && result.as_ref().is_none_or(|r| r.status != "questions") {
+            self.tickets.only_replied(slug, id);
+        }
         if quiet && !refine && !nudge && let Some(r) = &result {
             let text = if r.status == "questions" { body.clone() } else { r.summary.clone() };
             self.note(slug, id, if !text.is_empty() { &text } else if !body.is_empty() { &body } else { "(no output)" });
@@ -1607,6 +1610,7 @@ impl RunLoop {
             let oc = if oc.as_str() == Some("needs_input") && took_back(&current, started_at) { &Value::Null } else { oc };
             let mut p = with(json!({ "status": st, "outcome": outcome_after_reply(oc), "badEndAt": current.get("badEndAt"), "error": null, "lastActivity": null }));
             says_close(&mut p, result.as_ref());
+            self.tickets.only_replied(slug, id);
             self.end_patch(slug, id, p);
             return Next::Done;
         }
@@ -1829,7 +1833,8 @@ impl RunLoop {
         }
     }
 
-    /// The ticket's own main ticket answered this form in a message a working run just read. Such a message closes no
+    /// The ticket's own main ticket, or the user from the Chat page (`from` None), answered this form in a message a
+    /// working run just read. Such a message closes no
     /// form in the chat itself (`closes_form`: it was sent mid-run), so it is recorded; by "main", not "user", or the AI
     /// would hear that the user pressed Skip. A message that starts a run closes the form by itself.
     pub(super) fn form_answered(&self, slug: &str, id: &str, form: &str, from: Option<&Value>) {
@@ -1844,7 +1849,8 @@ impl RunLoop {
         let form = form.to_string();
         let _ = self.tickets.update_with(slug, id, move |meta| {
             let mut c = meta.get("closedForms").and_then(Value::as_object).cloned().unwrap_or_default();
-            c.insert(form, json!({ "at": now_iso(), "by": "main", "ticketId": who, "run": run, "sessionId": sid }));
+            let by = if who.is_null() { "chat" } else { "main" };
+            c.insert(form, json!({ "at": now_iso(), "by": by, "ticketId": who, "run": run, "sessionId": sid }));
             Ok(obj(json!({ "closedForms": c })))
         });
     }

@@ -1,0 +1,309 @@
+// The chat as it goes on: what was said, the reply being written, and the message box. It is the floating chat's look and
+// parts (features/quickchat/QuickChat.tsx) over the Chat page's own address, which also carries the board's lines.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CloseIcon } from "../../components/icons";
+import { KeyHint } from "../../components/KeyHint";
+import { toast } from "../../components/toast";
+import { useChatFollow } from "../../hooks/useChatFollow";
+import { usePersistentState } from "../../hooks/usePersistentState";
+import { uploadTokens } from "../../lib/attachText";
+import { api, subscribe, type ChatSaid, type PageChat, type PageTicket, type QuickChat } from "../../lib/api";
+import { autoGrow, growRoom } from "../../lib/autoGrow";
+import { draftKey } from "../../lib/drafts";
+import { enterSends } from "../../lib/enterSends";
+import { useImagePaste } from "../../lib/imagePaste";
+import { expired, handoff as handoffOf, liveView, repeats, saved, withHandoff, type Handoff } from "../../lib/liveReply";
+import { norm } from "../../lib/pendingBubbles";
+import { AskAbout } from "../chat/AskAbout";
+import { ChatComposer } from "../chat/ChatComposer";
+import { gapOf } from "../chat/chatFollow";
+import { ErrorTurn, ReplyAnnouncer, Turn, useWorkingRing, WorkingRow } from "../chat/ConvTurn";
+import { JumpLatest } from "../chat/JumpLatest";
+import { UserMessage } from "../chat/MessageActions";
+import { QuickReplies } from "../chat/QuickReplies";
+import { quickReplies } from "../chat/quickReplyRules";
+import { checkAnswer, SendRecovery, useSendRecovery, type Failure } from "../chat/SendRecovery";
+import { Markdown } from "../chat/Transcript";
+import { accountBlock, type Unsent } from "../quickchat/accountBlock";
+import { ChatEntries, Queued, Words } from "./ChatEntries";
+import { chatRows, splitReplies } from "./chatRows";
+import { MateFace } from "./TicketRows";
+import type { PageChatData } from "./usePageChat";
+
+const HANDOFF_RETRY_MS = 500;
+/** This close to the top, the messages above come by themselves. */
+const OLDER_AT = 240;
+/** Closer to the end than this, the user has read what came last. */
+const AT_END = 60;
+
+/** A message on its way: `known`, the entries there were, so an older message with the same words isn't taken for it. */
+interface Pending { id: number; text: string; queued: boolean; sent: boolean; known: Set<string> }
+let seq = 0;
+
+export function LiveChat({ chat, home, data, phone, covered, current, onOpenTicket, onChange }: {
+  chat: PageChat;
+  home: string;
+  data: PageChatData;
+  phone: boolean;
+  covered: boolean;
+  current: string | null;
+  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  onChange: () => void;
+}) {
+  const { bot, label } = chat;
+  const { view, failed, older, reload, loadOlder } = data;
+  const live = view?.chat ?? null;
+  const running = view ? !!live?.running : chat.running;
+  const entries = useMemo(() => view?.entries ?? [], [view?.entries]);
+  const key = draftKey(home, `chatpage-${bot}`);
+  const [draft, setDraft] = usePersistentState<string>(key, () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const images = useImagePaste(setDraft, "inline", { key, text: draft, target: composer });
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [block, setBlock] = useState<Unsent | null>(null);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const sendingNow = useRef(false);
+  const recovery = useSendRecovery(key, draft, false);
+  /** A suggested answer put in the box to change (Edit): sent as it was, it isn't typed. */
+  const suggested = useRef("");
+
+  // The reply being written, and a finished one until its saved copy is there.
+  const [stream, setStream] = useState("");
+  const streamNow = useRef("");
+  streamNow.current = stream;
+  const [handoff, setHandoff] = useState<Handoff[]>([]);
+  const said = useMemo(() => entries.flatMap((e) => (e.kind === "reply" && e.text !== null ? [{ role: "assistant" as const, kind: "text", text: splitReplies(e.text).text }] : [])), [entries]);
+  const saidNow = useRef(said);
+  saidNow.current = said;
+  const finish = useCallback((text: string) => {
+    if (text) setHandoff((hs) => withHandoff(hs, handoffOf(text, saidNow.current.length)));
+    setStream("");
+  }, []);
+  useEffect(() => subscribe((e) => {
+    if (e.type !== "chat.draft" || e.profile !== home || e.id !== `home${bot}`) return;
+    if (e.text) return setStream(e.text);
+    finish(e.final || streamNow.current);
+    void reload();
+  }), [home, bot, reload, finish]);
+
+  const [startedAt, setStartedAt] = useState<string | null>(running ? live?.updatedAt ?? null : null);
+  const endedAt = useRef<number | null>(running ? null : Date.now());
+  const was = useRef(running);
+  useEffect(() => {
+    const ended = was.current && !running;
+    was.current = running;
+    endedAt.current = running ? null : Date.now();
+    setStartedAt(running ? (s) => s ?? new Date().toISOString() : null);
+    if (running) return;
+    setStopping(false);
+    finish(streamNow.current);
+    if (ended) void reload();
+  }, [running, reload, finish]);
+  const waiting = useMemo(() => handoff.filter((h) => !saved(said, h)), [handoff, said]);
+  useEffect(() => { if (waiting.length !== handoff.length) setHandoff(waiting); }, [waiting, handoff]);
+  const handingOff = handoff.length > 0;
+  useEffect(() => {
+    if (!handingOff) return;
+    const timer = setInterval(() => {
+      const at = Date.now();
+      setHandoff((hs) => (hs.some((h) => expired(h, at, endedAt.current)) ? hs.filter((h) => !expired(h, at, endedAt.current)) : hs));
+      void reload();
+    }, HANDOFF_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [handingOff, reload]);
+
+  // Sent messages leave as soon as the chat has them.
+  const shown = useMemo(() => {
+    const taken = new Set<string>();
+    return pending.filter((p) => {
+      const e = entries.find((x) => x.kind === "user" && !p.known.has(x.uuid) && !taken.has(x.uuid) && norm(x.text) === norm(p.text));
+      if (e) taken.add(e.uuid);
+      return !e;
+    });
+  }, [pending, entries]);
+  useEffect(() => { if (shown.length !== pending.length) setPending(shown); }, [shown, pending]);
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const { stickToBottom, lastGap, pressing, noteScroll } = useChatFollow(scroller, () => {});
+  const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  /** Where the log stood, to keep the same line in place when older messages come in above it. */
+  const stood = useRef({ first: "", last: "", height: 0, top: 0 });
+  const last = entries.at(-1);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const first = entries[0]?.uuid ?? "";
+    const { first: before, last: end, height, top } = stood.current;
+    if (before && first !== before && entries.some((e) => e.uuid === before)) el.scrollTop = el.scrollHeight - height + top;
+    else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
+    else if (end && last && (last.uuid !== end || stream)) setJump({ fresh: true });
+    lastGap.current = gapOf(el);
+    stood.current = { first, last: last?.uuid ?? "", height: el.scrollHeight, top: el.scrollTop };
+  }, [entries, shown, running, stream, waiting]);
+  // A first page that doesn't fill the log has nothing to scroll: the messages above come at once.
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && view?.older && older === "idle" && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + OLDER_AT) loadOlder();
+  }, [view, older, loadOlder]);
+  const toBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    stickToBottom.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    setJump(null);
+  };
+  useLayoutEffect(() => autoGrow(composer.current, 8, growRoom(composer.current)), [draft, phone]);
+
+  // The user has the chat in front of them, at its end: its lines count no more.
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  const reads = visible && atEnd && !covered && !!view;
+  useEffect(() => { if (reads && chat.fresh > 0) api.seenPageChat(bot).catch(() => {}); }, [reads, chat.fresh, bot]);
+
+  /** Sends the box, `given` (a tapped answer, Retry) without touching it, or a cut-off reply's question again (`token`). */
+  const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean } = {}) => {
+    const text = (o.given ?? (o.token ? "" : draft)).trim();
+    if (sendingNow.current || stopping) return;
+    if (!o.token && (!text || uploadTokens(text).length || (!o.tapped && (images.uploading || images.interrupted)))) return;
+    const fromBox = o.given === undefined && !o.token;
+    // The board keeps with the message whether the user typed it, so an AI's suggestion isn't taken for their own words.
+    const typed = o.retry ? !!o.retry.mode.typed : fromBox && text !== suggested.current;
+    const attempt = o.token ? undefined : recovery.start(text, { typed }, o.retry);
+    if (o.retry && !attempt) return;
+    sendingNow.current = true;
+    images.clearError();
+    stickToBottom.current = true;
+    const id = ++seq;
+    const before = draft;
+    if (!o.token) setPending((ps) => [...ps, { id, text, queued: running, sent: false, known: new Set(entries.map((e) => e.uuid)) }]);
+    if (fromBox) setDraft("");
+    setSending(true);
+    setBlock(null);
+    const gone = () => setPending((ps) => ps.filter((p) => p.id !== id));
+    try {
+      const r = await api.sendPageChat(bot, o.token ? { retry: o.token } : { text, typed });
+      if (!("id" in r) && r.accountBlock) throw Object.assign(new Error(r.accountBlock.error), { status: 409, body: r.accountBlock });
+      checkAnswer(r as QuickChat);
+      attempt?.success();
+      setPending((ps) => ps.map((p) => (p.id === id ? { ...p, sent: true } : p)));
+      void reload();
+    } catch (e: any) {
+      gone();
+      const b = accountBlock(e);
+      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, fromBox ? () => setDraft(before) : undefined)) return;
+      setBlock({ text, info: b ?? { error: e.message } });
+    } finally {
+      sendingNow.current = false;
+      setSending(false);
+      // Not after a tapped answer on a phone: it would open the keyboard.
+      if (document.activeElement === document.body && !(phone && !fromBox)) composer.current?.focus();
+    }
+  };
+  const stop = () => {
+    setStopping(true);
+    api.stopPageChat(bot).catch((e) => { setStopping(false); toast(e.message, { tone: "error" }); });
+  };
+
+  // What waits for this reply stands under it, also after the server has it.
+  const rows = useMemo(() => chatRows(entries.filter((e) => !(e.kind === "user" && e.queued))), [entries]);
+  const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
+  const lastRow = rows.at(-1);
+  const token = lastRow?.kind === "reply" && lastRow.e.incomplete ? lastRow.e.retry ?? null : null;
+  const streaming = !!stream || waiting.length > 0;
+  const busy = running || stopping || sending || streaming || shown.length > 0 || !!recovery.failure;
+  const replies = lastRow?.kind === "reply" && lastRow.e.text ? quickReplies({ replies: splitReplies(lastRow.e.text).replies, later: [], old: false, busy }) : [];
+  const edit = (words: string) => {
+    suggested.current = words.trim();
+    setDraft(words);
+    requestAnimationFrame(() => { composer.current?.focus(); composer.current?.setSelectionRange(words.length, words.length); });
+  };
+  const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
+  const notice = block ?? kept;
+  const activity = live?.activity && live.activity !== "Starting…" && !repeats(live.activity, [...waiting.map((h) => h.text), said.at(-1)?.text ?? ""]) ? live.activity : null;
+  const afterUser = lastRow?.kind === "user" || shown.some((p) => !p.queued);
+  useWorkingRing(scroller, running || !!stream);
+
+  return (
+    <div className="chat qc-thread">
+      <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const { gap } = noteScroll(el);
+          stood.current.height = el.scrollHeight;
+          stood.current.top = el.scrollTop;
+          setAtEnd(gap < AT_END);
+          if (gap < AT_END) setJump(null);
+          else if (gap > OLDER_AT) setJump((j) => j ?? { fresh: false });
+          if (el.scrollTop < OLDER_AT && older === "idle") loadOlder();
+        }}>
+        {!view && !failed && <div className="muted" role="status"><span className="spinner" /> Loading the chat…</div>}
+        {view?.older && (
+          <div className="load-earlier" role="status">
+            {older === "failed" ? <><span className="small">Couldn't load older messages. </span><button type="button" className="btn ghost small" onClick={loadOlder}>Retry</button></>
+              : <span className="muted small">{older === "loading" ? "Loading older messages…" : ""}</span>}
+          </div>
+        )}
+        {view && !entries.length && !shown.length && !running && !streaming && (
+          <div className="chatp-empty">
+            <MateFace who={bot} size={64} />
+            <b>Tell {label} what it looks after</b>
+            <p>It keeps that in mind, gives the work to tickets on any board, and tells you here when one needs you.</p>
+          </div>
+        )}
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} onOpenTicket={onOpenTicket} onChange={onChange}
+          retry={token ? { run: (t) => void send({ token: t }), off: busy } : undefined}
+          seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
+          under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
+            <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true })} onEdit={edit} />
+          </Turn>} />
+        {shown.filter((p) => !p.queued).map((p) => (
+          <UserMessage key={p.id} text={p.text} sending={!(p.sent && running)} seen={p.sent && running ? label : undefined} off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
+        ))}
+        {waiting.map((h, i) => <Turn key={h.at} start={afterUser && !i} className="live">{liveView(h.text).text && <Words text={liveView(h.text).text} />}</Turn>)}
+        {stream && <Turn start={afterUser && !waiting.length} className="live"><div aria-busy="true">{liveView(stream).text && <Words text={liveView(stream).text} writing />}</div></Turn>}
+        <ReplyAnnouncer live={!!stream} />
+        {running && !stream && <WorkingRow start={afterUser && !waiting.length} startedAt={startedAt} activity={stopping ? "Stopping…" : activity} />}
+        {queued.map((e) => <Queued key={e.uuid} text={e.text} entry={e.uuid} />)}
+        {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} />)}
+        {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
+      </div>
+      <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
+      {failed && (
+        <div className="banner warn inline recovery qc-read-error" role="status">
+          <span>{view ? "Couldn't refresh messages." : "Couldn't load messages."}</span>
+          <button type="button" className="btn small" onMouseDown={(e) => e.preventDefault()} onClick={() => void reload()}>Retry</button>
+        </div>
+      )}
+      {notice && (
+        <div className="banner inline qc-block send-recovery" role="alert">
+          <span>{notice.info.error}</span>
+          {notice === kept && (token || kept!.text) && (
+            <button type="button" className="btn small" disabled={sending} title="Goes on where the chat stopped"
+              onClick={() => void send(token ? { token } : { given: kept!.text })}>{sending ? "Trying…" : "Try again"}</button>
+          )}
+          {notice === block && <button type="button" className="icon-btn" onClick={() => setBlock(null)} aria-label="Dismiss"><CloseIcon size={14} /></button>}
+        </div>
+      )}
+      <SendRecovery failure={recovery.failure} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
+        dismiss={recovery.dismiss} focus={() => composer.current?.focus()} disabled={sending || stopping || images.uploading || images.interrupted} />
+      <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+        running={running} stopping={stopping} onStop={stop} onSend={() => void send()} sendOff={sending} context={null}
+        hint={<KeyHint keys="C" inset className="qc-compose-hint" />}
+        field={{
+          placeholder: `Message ${label}`,
+          "aria-label": `Message to ${label}`,
+          onKeyDown: (e) => {
+            if (!enterSends(e)) return;
+            e.preventDefault();
+            void send();
+          },
+        }} />
+    </div>
+  );
+}

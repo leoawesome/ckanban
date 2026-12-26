@@ -209,6 +209,9 @@ impl Who<'_> {
         if mark && out.is_err() {
             self.tickets.mark_started_by(slug, target, before);
         }
+        if out.is_ok() {
+            self.tickets.handed_out(c.live, slug, target);
+        }
         out
     }
 

@@ -131,6 +131,8 @@ pub struct Document {
 pub enum Page<'a> {
     Soul,
     BoardSoul(&'a str),
+    /// What the user told it to keep for the Chat page. Not part of `Snapshot`: only that page's turns get it.
+    ChatPage,
 }
 pub struct Role {
     pub name: String,
@@ -394,6 +396,7 @@ impl Store {
         }
         Ok(self.path().join(id).join(match page {
             Page::Soul => "soul.json".into(),
+            Page::ChatPage => "chat-page.json".into(),
             Page::BoardSoul(s) => format!("boards/{}/soul.json", key(s)?),
         }))
     }

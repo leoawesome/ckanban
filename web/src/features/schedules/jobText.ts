@@ -6,7 +6,9 @@ export type JobState = "scheduled" | "running" | "done" | "failed" | "cancelled"
 export interface Job {
   name: string;
   at: string;
-  action: { kind: "ticket" } | { kind: "command" };
+  action: { kind: "ticket" } | { kind: "command" } | { kind: "reminder"; text: string };
+  /** A reminder's chat on the Chat page: the teammate's id, and its name when it was set. */
+  chat?: { bot: string; name: string };
   state: JobState;
   sourceTicketId: string | null;
   updatedAt: string;
@@ -42,11 +44,26 @@ export function jobRelative(iso: string, now = Date.now()): string {
 /** "Tue 20 Oct 22:00 · in 2 days". */
 export const jobWhen = (iso: string, now = Date.now()) => `${jobDate(iso)} · ${jobRelative(iso, now)}`;
 
-export const jobDoes = (j: Job) => (j.action.kind === "ticket" ? "Starts a ticket" : "Runs a command");
+export const jobDoes = (j: Job) => j.action.kind === "ticket" ? "Starts a ticket" : j.action.kind === "command" ? "Runs a command"
+  : `Reminds you in the chat with ${j.chat?.name ?? "a teammate"}`;
+
+/** A reminder told this long after its time says when it was due (SAY_DUE_AFTER_MS in reminders.rs). */
+const SAY_DUE_AFTER_MS = 2 * 60_000;
+
+/** When a job that is over ran: "Ran Tue 20 Oct 22:00", "Told Wed 21 Oct 08:15, was due Tue 20 Oct 22:00", "Was due ...". */
+export function jobRan(j: Job): string {
+  if (!j.firedAt) return `Was due ${jobDate(j.at)}`;
+  if (j.action.kind !== "reminder") return `Ran ${jobDate(j.firedAt)}`;
+  const late = Date.parse(j.firedAt) - Date.parse(j.at) > SAY_DUE_AFTER_MS;
+  return `Told ${jobDate(j.firedAt)}${late ? `, was due ${jobDate(j.at)}` : ""}`;
+}
 
 export const STATE_LABEL: Record<JobState, string> = {
   scheduled: "Scheduled", running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", skipped: "Skipped",
 };
+
+/** A reminder that is over was told; it had nothing to do. */
+export const jobState = (j: Job) => (j.state === "done" && j.action.kind === "reminder" ? "Told" : STATE_LABEL[j.state]);
 
 /** Still to come (scheduled), soonest first. */
 export function upcoming<J extends Job>(jobs: J[], ticketId?: string | null): J[] {

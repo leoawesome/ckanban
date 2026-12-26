@@ -1,21 +1,24 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
-import { TeamIcon, BoardIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
+import { TeamIcon, BoardIcon, ChatIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
 
-/** The pages both layouts share, and "ask": a teammate's full-screen chat on a phone, opened from its face. */
-export type PhoneTab = "board" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
+/** The pages both layouts share, "chat" (the Chat page, while it is on), and "ask": a teammate's full-screen chat on a phone, opened from its face. */
+export type PhoneTab = "board" | "chat" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
-export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
+export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", chat: "Chat", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
 
 /** "7 waiting, 1 urgent": what the Inbox's badge means, after its name. Each ticket counts once. */
 export function inboxSays(total: number, urgent: number): string | undefined {
   return total ? `${total} waiting${urgent ? `, ${urgent} urgent` : ""}` : undefined;
 }
+
+/** "2 new": what the count on Chat means, on the phone bar and the dock. */
+export const chatSays = (fresh: number): string | undefined => (fresh ? `${fresh} new` : undefined);
 
 /** "3 new lessons": what the count on Memory means. */
 export const lessonsText = (n: number) => `${n} new ${n === 1 ? "lesson" : "lessons"}`;
@@ -32,10 +35,10 @@ export function menuTabSays(connections: number, scheduleFails: number, usage: s
 }
 
 /**
- * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu). Search and New ticket sit in
+ * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu), and Chat after Board while the Chat page is on. Search and New ticket sit in
  * the top bar; the chats open from the teammates' faces floating over the board (FloatingChats.tsx).
  */
-export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews }: {
+export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews, chat }: {
   /** The tab showing; null while a message's page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
@@ -47,6 +50,8 @@ export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews
   /** What in the Menu needs attention, in words (menuTabSays): shows the dot and joins the tab's name. */
   menuNews?: string;
   teamNews?: string;
+  /** The Chat page's new lines; undefined while the page is off (no tab). */
+  chat?: number;
 }) {
   // The badge and dot are decoration: each button's name says what they mean ("Inbox, 7 waiting, 1 urgent").
   const item = (label: string, icon: ReactNode, on: boolean, onClick: () => void, badge?: ReactNode, says?: string) => (
@@ -71,6 +76,8 @@ export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews
   return (
     <nav ref={nav} className="phone-nav" aria-label="Sections">
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
+      {chat !== undefined && item("Chat", <ChatIcon size={20} />, tab === "chat", () => onTab("chat"),
+        chat > 0 && <span className="pn-badge">{chat > 99 ? "99+" : chat}</span>, chatSays(chat))}
       {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
         inbox > 0 && <span className={`pn-badge${urgent > 0 ? " urgent" : ""}`}>{inbox > 99 ? "99+" : inbox}</span>,
         inboxSays(inbox, urgent))}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Job, type Ticket } from "../../lib/api";
-import { commandResult, jobDate, jobDoes, jobInstant, jobOffset, jobWhen, localInput, STATE_LABEL } from "./jobText";
+import { commandResult, jobDate, jobDoes, jobInstant, jobOffset, jobRan, jobState, jobWhen, localInput } from "./jobText";
 import { Pager, ListFeedback, useRoutinePage } from "./RoutinePage";
 import { useBadge, type BadgeReader } from "./jobBadges";
 import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, ownBoard, type BoardName } from "./boards";
@@ -143,33 +143,35 @@ export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true, on
   const [editing, setEditing] = useState(false);
   const { busy, err, act } = useJobAct();
   const open = job.state === "scheduled";
-  const what = job.action.kind === "ticket" ? job.action.title : job.action.command;
+  const reminder = job.action.kind === "reminder";
+  const what = job.action.kind === "ticket" ? job.action.title : job.action.kind === "command" ? job.action.command : null;
   return (
     <div className="sched-item job-item">
       <div className="mcp-row job-row">
         <div className="mcp-main">
           <div className="mcp-name">
-            <span>{job.name}</span>
-            <span className={`badge ${STATE_TONE[job.state]}`}>{job.state === "running" && <span className="spinner" />} {STATE_LABEL[job.state]}</span>
+            {/* A reminder is its words, all of them; its name may be cut. */}
+            <span>{job.action.kind === "reminder" ? job.action.text : job.name}</span>
+            <span className={`badge ${STATE_TONE[job.state]}`}>{job.state === "running" && <span className="spinner" />} {jobState(job)}</span>
           </div>
           <div className="sched-when" title={new Date(job.at).toLocaleString()}>
-            {open ? jobWhen(job.at) : job.firedAt ? <>Ran {jobDate(job.firedAt)}</> : <>Was due {jobDate(job.at)}</>}
+            {open ? jobWhen(job.at) : jobRan(job)}
           </div>
-          <div className="muted small job-does" title={what}>
-            {jobDoes(job)}: {job.action.kind === "command" ? <code>{what}</code> : what}
+          <div className="muted small job-does" title={what ?? undefined}>
+            {jobDoes(job)}{what !== null && ": "}{job.action.kind === "command" ? <code>{what}</code> : what}
           </div>
-          {showSource && <Source job={job} tickets={tickets} onOpenTicket={onOpenTicket} />}
+          {showSource && !reminder && <Source job={job} tickets={tickets} onOpenTicket={onOpenTicket} />}
           <ChangedBy job={job} tickets={tickets} onOpenTicket={onOpenTicket} />
           {!open && job.state !== "running" && <Result job={job} tickets={tickets} onOpenTicket={onOpenTicket} />}
           {err && <div className="form-error">{err}</div>}
         </div>
         {open && !editing && (
           <div className="mcp-actions job-actions">
-            <button className="btn small" disabled={!!busy} onClick={() => act("run", () => api.runJobNow(slug, job.id))}>
+            {!reminder && <button className="btn small" disabled={!!busy} onClick={() => act("run", () => api.runJobNow(slug, job.id))}>
               {busy === "run" ? "Starting…" : "Run now"}
-            </button>
+            </button>}
             <button className="btn small ghost" disabled={!!busy} onClick={() => setEditing(true)}>Change time</button>
-            <button className="btn small ghost danger" disabled={!!busy} onClick={onCancel}>Cancel job</button>
+            <button className="btn small ghost danger" disabled={!!busy} onClick={onCancel}>{reminder ? "Cancel reminder" : "Cancel job"}</button>
           </div>
         )}
       </div>
@@ -248,9 +250,9 @@ export function UpcomingJobs({ slug, scope = slug, boards, tick, tickets, filter
         </>
       )}
       {cancel && (
-        <ConfirmDialog title={`Cancel ${cancel.name}?`} cancelLabel="Keep it" confirmLabel="Cancel job" busyLabel="Cancelling…" onCancel={() => setCancel(null)}
+        <ConfirmDialog title={cancel.action.kind === "reminder" ? `Cancel the reminder "${cancel.name}"?` : `Cancel ${cancel.name}?`} cancelLabel="Keep it" confirmLabel={cancel.action.kind === "reminder" ? "Cancel reminder" : "Cancel job"} busyLabel="Cancelling…" onCancel={() => setCancel(null)}
           onConfirm={async () => { await api.cancelJob(cancel.board, cancel.id); setCancel(null); }}>
-          <p>It won't run. You can't bring it back.</p>
+          <p>{cancel.action.kind === "reminder" ? "You won't be reminded." : "It won't run."} You can't bring it back.</p>
         </ConfirmDialog>
       )}
     </div>

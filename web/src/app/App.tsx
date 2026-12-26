@@ -3,10 +3,10 @@ import { BotEditor } from "../features/team/BotProfile";
 import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
 import { BotNames, botNames } from "../hooks/botNames";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { afterBackSteps, backLayersOpen, keptLayers, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
+import { afterBackSteps, backLayersOpen, keptLayers, layersLive, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { keepPlacesForLoad, takePlacesAfterLoad } from "../features/chat/chatPlace";
-import { keepPlace, takePlace, useNewVersion } from "./newVersion";
+import { keepPlace, shareQuiet, takePlace, useNewVersion } from "./newVersion";
 import { anyLayerOpen, useAlertShuts } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
@@ -41,7 +41,7 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, inboxSays, type PhoneTab } from "./PhoneNav";
+import { chatSays, lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, inboxSays, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
 import { useAppBadge } from "../features/helper/appBadge";
@@ -131,13 +131,17 @@ import { hashMoved, helperApi, messagePageOf, messagesRoute, noticeDue, setHelpe
 import { backFromMessage, marker, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, readDismissed, saveDismissed, quiet, readLast, checkinOffer } from "./appState";
-import { focusedCardId, parseHash, hashFor, refocusCard } from "./hash";
+import { chatHash, chatRoute, focusedCardId, parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
 import { useSnooze } from "./useSnooze";
 import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
 import { goKeys, type GoPage } from "./keynav";
+import { closeFramedTicket, enterTicketFrame, FRAME_GO, frameGo, useTicketFrame, type FrameGo } from "./ticketFrame";
+import { FramedState } from "./FramedState";
+import { useChatPage } from "../features/chatpage/useChatPage";
+import { NO_PLACE, type ChatPlace } from "../features/chatpage/place";
 import { GoTo } from "./GoTo";
 import { useInbox } from "./useInbox";
 import { useBoardData } from "./useBoardData";
@@ -159,13 +163,19 @@ const MemoryPage = lazy(() => import("../features/team/MemoryPage").then((m) => 
 const DreamingPage = lazy(() => import("../features/dreaming/DreamingPage").then((m) => ({ default: m.DreamingPage }), () => ({
   default: () => <div className="empty">Couldn't load Dreaming. Reload the page.</div>,
 })));
-const isPage = (tab: PhoneTab): tab is "team" | "memory" | "dreaming" => tab === "team" || tab === "memory" || tab === "dreaming";
+const ChatPage = lazy(() => import("../features/chatpage/ChatPage").then((m) => ({ default: m.ChatPage }), () => ({
+  default: () => <div className="empty">Couldn't load Chat. Reload the page.</div>,
+})));
+const isPage = (tab: PhoneTab): tab is "chat" | "team" | "memory" | "dreaming" => tab === "chat" || tab === "team" || tab === "memory" || tab === "dreaming";
 type Routine = "schedules" | "automations";
+const NO_TICKETS: Ticket[] = [];
 /** What the page puts back after it loaded a new version by itself; the address has the board, the ticket and its tab. */
-type KeptPlace = { board: string; tab: PhoneTab; routine: Routine | null; team: TeamRequest; dream?: string | null; filters: FilterId[]; tags: string[] };
+type KeptPlace = { board: string; tab: PhoneTab; routine: Routine | null; team: TeamRequest; dream?: string | null; chat?: ChatPlace; filters: FilterId[]; tags: string[] };
 const isRoutine = (page: PhoneTab | Routine): page is Routine => page === "schedules" || page === "automations";
 /** The address in front names the Inbox (#/~messages), not one message. */
 const isInboxAddress = () => messagesRoute(location.hash)?.id === null;
+/** A first load on the Chat page's address. After a reload its entry still names the page's Back step: leaveOldPage opens it. */
+const startsOnChat = () => !!chatRoute() && !layersOf(history.state).length;
 /** Where a page was opened from. */
 interface PageFrom {
   tab: PhoneTab;
@@ -195,6 +205,8 @@ const PhonePanels = lazy(() => panelsModule().then((m) => ({ default: m.PhonePan
 
 
 export function App() {
+  /** This page is the ticket beside the chat (ticketFrame.ts): only the ticket, nothing of the board around it. */
+  const [framed] = useState(enterTicketFrame);
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [startSlug] = useState(() => parseHash().slug);
   const [slug, setSlug] = useState<string | null>(startSlug ?? readLast());
@@ -247,7 +259,7 @@ export function App() {
   const [setup, setSetup] = useState<{ slug: string; step: boolean } | null>(null);
   const setupShown = useRef(new Set<string>());
   useEffect(() => {
-    if (!slug || !mates?.needsFirst || setupShown.current.has(slug) || setupSkipped(slug)) return;
+    if (framed || !slug || !mates?.needsFirst || setupShown.current.has(slug) || setupSkipped(slug)) return;
     setupShown.current.add(slug);
     setSetup({ slug, step: true });
   }, [slug, mates?.needsFirst]);
@@ -387,7 +399,8 @@ export function App() {
   /** Opens the page (null: leaves it), and `link` picks an item on it: once the page is there, so on a phone Back closes
    *  the item first. */
   const setRoutine = useCallback((page: typeof routine, link?: () => void) => {
-    if (page) openRoutine.current(page, link);
+    if (page && framed) frameGo({ page });
+    else if (page) openRoutine.current(page, link);
     else changeRoutine(null);
   }, []);
   const openRoutine = useRef((_page: Routine, _link?: () => void) => {});
@@ -399,6 +412,7 @@ export function App() {
   // One-time scheduled jobs (Schedules → Upcoming, the chip on the ticket that scheduled them); jobFilter: one ticket's only.
   const [jobFilter, setJobFilter] = useState<string | null>(null);
   const openSchedules = useCallback((ticketId: string | null = null) => {
+    if (framed) return frameGo({ page: "schedules", ticket: ticketId });
     setRoutine("schedules", () => setJobFilter(ticketId));
   }, []);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
@@ -417,6 +431,7 @@ export function App() {
   useEffect(() => {
     const on = (e: Event) => {
       const id = (e as CustomEvent<{ loopId?: string }>).detail?.loopId ?? null;
+      if (framed) return frameGo({ page: "automations", loop: id });
       setRoutine("automations", () => setAutomationPick(id));
     };
     window.addEventListener(OPEN_AUTOMATIONS_EVENT, on);
@@ -432,14 +447,15 @@ export function App() {
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // The page showing, on both layouts ("ask", the full-screen chat, only on phones).
-  const [phoneTab, setPhoneTab] = useState<PhoneTab>(() => (isInboxAddress() ? "inbox" : "board"));
-  // Started on the Inbox's own address (#/~messages: a bookmark, an old link): the board goes under it, before the
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>(() => (isInboxAddress() ? "inbox" : startsOnChat() ? "chat" : "board"));
+  const [chatPlace, setChatPlace] = useState<ChatPlace>(() => chatRoute() ?? NO_PLACE);
+  // Started on the Inbox's or the Chat page's own address (a bookmark, an old link): the board goes under it, before the
   // page's Back step below.
-  useEffect(() => { if (isInboxAddress()) history.replaceState(null, "", hashFor(slug)); }, []);
+  useEffect(() => { if (isInboxAddress() || startsOnChat()) history.replaceState(null, "", hashFor(slug)); }, []);
   // The phone chat's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
   const connections = phoneTab === "connections";
-  useViewportFit(appRef, phone && phoneTab === "ask");
+  useViewportFit(appRef, phone && (phoneTab === "ask" || phoneTab === "chat"));
   // Phone Back (the gesture, browser Back, Ask's ‹) from any tab but Board goes to the Board tab, so the board is always
   // the last screen before leaving the app (exitGuard.ts takes over there). One entry for every other tab: switching
   // between them keeps it, the tab bar's Board goes back over it. `keep`: a ticket opened from the tab carries it.
@@ -467,10 +483,16 @@ export function App() {
   useEffect(() => { if (routineItem) { setRoutineItem(null); routineItem(); } }, [routineItem]);
   // A reload keeps the address but not the page: step back over what the page had added, or Back does nothing later.
   // The Inbox opens again: its entry says it was that page (ckInbox).
+  /** The Chat page, asked for by an address: opened once the entry under that address is in front. */
+  const chatNext = useRef<ChatPlace | null>(null);
+  const [chatAsked, askChat] = useState<{ place: ChatPlace } | null>(null);
   const leaveOldPage = useCallback(() => {
     if (parseHash().ticket || messagesRoute(location.hash)) return false;
     const inbox = !!history.state?.ckInbox;
+    const chat = chatRoute();
     if (!leaveOldLayers()) return false;
+    // Opened again by onHash, once the address of the entry under it is there.
+    if (chat) chatNext.current = chat;
     if (inbox) afterBackSteps(() => { if (!parseHash().ticket && !messagesRoute(location.hash)) setPhoneTab("inbox"); });
     return true;
   }, []);
@@ -486,6 +508,23 @@ export function App() {
   }, [paged, phoneTab, routine]);
   /** The day Dreaming shows; null: the newest. Kept while another page is open, so Back shows it again. */
   const [dreamDay, setDreamDay] = useState<string | null>(null);
+  /** The Chat page (trial): its switch, chats and count. */
+  const chatPage = useChatPage();
+  const chatShown = phoneTab === "chat" && !routine && !msgRoute && !openId;
+  const chatNow = useRef({ shown: chatShown, place: chatPlace, main: "" });
+  chatNow.current = { shown: chatShown, place: chatPlace, main: chatPage.state?.chats[0]?.bot ?? "" };
+  // Its address, on the page's own entry: a reload, Back and Forward find the teammate and the ticket. ckUnder: the app's
+  // board, which the address doesn't name (a ticket of another board may have been open over the page).
+  const writeChatAddress = useCallback(() => afterBackSteps(() => {
+    const { shown, place, main } = chatNow.current;
+    const at = chatRoute();
+    if (!shown && !at) return;
+    if (!layersLive(history.state) || parseHash().ticket || messagesRoute(location.hash)) return;
+    const { ckUnder, ...state } = history.state;
+    const next = shown ? chatHash(place, main) : hashFor(slugRef.current);
+    if (location.hash !== next) history.replaceState(shown ? { ...state, ckUnder: ckUnder ?? slugRef.current } : state, "", next);
+  }), []);
+  useEffect(writeChatAddress, [chatShown, chatPlace, chatPage.state?.chats[0]?.bot]);
   const [teamRequest, setTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const cameFrom = useRef<PageFrom | null>(null);
   /** What Team shows now (it reports it). */
@@ -509,7 +548,7 @@ export function App() {
   useSharesSync();
   // "push": opened from the Get started checklist, on the Phone push setting.
   const [notifications, setNotifications] = useState<boolean | "push">(false);
-  const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute, slug && openId ? { board: slug, id: openId } : null);
+  const { recap, closeRecap, refreshRecap } = useRecap(!!openId || !!msgRoute, slug && openId ? { board: slug, id: openId } : null, !framed);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
   // A tap on a "browser logged out" alert (#/<board>?browsers): open the Browsers window on that board.
@@ -542,7 +581,7 @@ export function App() {
     return () => window.removeEventListener(OPEN_BROWSERS_EVENT, show);
   }, []);
   // Phone notifications: tell the daemon while the board is on screen here, open tapped notifications' tickets.
-  useEffect(() => startPushClient(), []);
+  useEffect(() => (framed ? undefined : startPushClient()), []);
   const [version, setVersion] = useState<VersionInfo | null>(null);
   const versionRef = useRef(version);
   versionRef.current = version;
@@ -585,7 +624,7 @@ export function App() {
   // First visit with no boards yet: open New board straight away (it lists recent Claude Code folders).
   const autoOpened = useRef(false);
   useEffect(() => {
-    if (profiles?.length !== 0 || autoOpened.current) return;
+    if (framed || profiles?.length !== 0 || autoOpened.current) return;
     autoOpened.current = true;
     setProfileDialog("new");
   }, [profiles]);
@@ -653,6 +692,26 @@ export function App() {
       }
       settleMessagesEntry(history, location.hash, false);
       setMsgRoute(messagePageOf(location.hash));
+      const chat = chatRoute();
+      if (chat && !layersLive(history.state)) {
+        // Typed, a link, Forward onto a page that closed, or Back from an address opened over it: as with the Inbox, the
+        // page opens again from the entry under this one. An entry a page left goes back over all of that page's: two of
+        // them can have one address (the page and the ticket beside it), and a step between those says nothing.
+        chatNext.current ??= chat;
+        if (!pageDirty.current) return history.go(-(layersOf(history.state).length || 1));
+        history.replaceState(history.state, "", hashFor(slugRef.current));
+      } else if (chat) {
+        // Back from a ticket or an alert over the page: what it shows is still here.
+        const under = history.state.ckUnder;
+        if (typeof under === "string" && under !== slugRef.current) setSlug(under);
+        setOpenId(null);
+        stepped.current = false;
+        writeChatAddress();
+      }
+      if (chatNext.current) {
+        askChat({ place: chatNext.current });
+        chatNext.current = null;
+      }
       if (inboxNext.current) {
         inboxNext.current = false;
         askInbox((n) => n + 1);
@@ -695,13 +754,15 @@ export function App() {
 
   // Installed app (Android's back swipe): Back on the main screen shows a note first; a second Back closes the app.
   useEffect(() => startExitGuard({
-    enabled: () => window.matchMedia("(display-mode: standalone)").matches,
+    enabled: () => !framed && window.matchMedia("(display-mode: standalone)").matches,
     atMain: () => !location.hash.startsWith("#/~") && !parseHash().ticket && !anyLayerOpen(),
     warn: () => { toast(GUARD_NOTE, { ms: GUARD_MS }); },
   }), []);
 
   // Keep the URL in step with the board shown (replace, so switching boards doesn't pile up history).
   useEffect(() => {
+    // The Chat page's address names no board: the one under it is put right when the page is left.
+    if (chatRoute() && layersOf(history.state).length) boardUnder.current ??= "*";
     if (slug && !location.hash.startsWith("#/~") && parseHash().slug !== slug) {
       // A page stays open (Schedules) or steps back by itself: its Back step is kept, and the address under it is put right then.
       const layers = history.state?.ckDepth === undefined ? layersOf(history.state) : [];
@@ -726,7 +787,7 @@ export function App() {
     // The page under the ticket stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
     const state = { ckDepth, ckBoard: board, ...(origin ? { ckTicketFrom: origin } : messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
-    if (source || origin || pagedRef.current || kept.length) {
+    if (framed || source || origin || pagedRef.current || kept.length) {
       // Setting location.hash fires popstate before replaceState can preserve the page underneath.
       const previous = location.href;
       history.pushState(state, "", target);
@@ -770,6 +831,7 @@ export function App() {
 
   // Close returns to the page beneath the ticket chain. Browser Back still steps through tickets.
   const closeTicket = useCallback(() => {
+    if (framed) return closeFramedTicket(slug);
     if (history.state?.ckRecap || (phoneRef.current && history.state?.ckTicketFrom && !history.state.ckDepth)) return history.back();
     const steps = closeSteps(history.state, slug);
     if (steps > 0) {
@@ -813,13 +875,17 @@ export function App() {
 
   const newVersion = useNewVersion({
     // Typed or changed work the page itself knows of, the phone's search and chat, an open panel, a change on its way.
-    busy: () => settingsDirty || ticketDirty || !!setup || changesUnderway() || phoneSearch || phoneTab === "ask" || !!panels.state.open || !!phonePanel,
+    // In the frame never by itself: the page around it loads the new version, and the frame with it (newVersion.ts).
+    busy: () => framed || settingsDirty || ticketDirty || !!setup || changesUnderway() || phoneSearch || phoneTab === "ask" || !!panels.state.open || !!phonePanel,
     reload: () => {
-      if (slug) keepPlace({ board: slug, tab: phoneTab, routine, team: teamPlace.current, dream: dreamDay, filters: [...filters], tags: tagFilter } satisfies KeptPlace);
+      if (slug) keepPlace({ board: slug, tab: phoneTab, routine, team: teamPlace.current, dream: dreamDay, chat: chatPlace, filters: [...filters], tags: tagFilter } satisfies KeptPlace);
       keepPlacesForLoad();
       location.reload();
     },
   });
+  const frameBusy = useRef(false);
+  frameBusy.current = ticketDirty;
+  useEffect(() => { if (framed) shareQuiet(() => frameBusy.current || changesUnderway()); }, []);
   useEffect(() => onReconnect(() => {
     void loadAvatars(true);
     api.restartState().then(setRestart).catch(() => {});
@@ -850,7 +916,7 @@ export function App() {
   // The one "needs you" number: the top bar's "N need you", the app icon's badge (appBadge.ts) and anything else that
   // reacts to work waiting on the user read it from here.
   const needYou = inbox.length;
-  useAppBadge(inboxLoaded ? needYou : null);
+  useAppBadge(inboxLoaded && !framed ? needYou : null);
   // A snooze ends by itself: reload when the first one runs out (the server only counts it again then).
   useEffect(() => {
     if (!snoozed.length) return;
@@ -872,9 +938,10 @@ export function App() {
   }, []);
   // Sounds on this device (Notifications window): a new "need you" from the same list as the number above, and runs
   // that finish on the board shown. The same pass over the tickets tells the tab title a run ended.
-  const needYouKeys = useMemo(() => (inboxLoaded ? inbox.map((i) => `${i.profile}/${i.id}`) : null), [inbox, inboxLoaded]);
+  const needYouKeys = useMemo(() => (inboxLoaded && !framed ? inbox.map((i) => `${i.profile}/${i.id}`) : null), [inbox, inboxLoaded]);
   const runTickets = useMemo(() => tickets.filter((t) => onBoard(t)), [tickets]);
-  useBoardSounds({ needYouKeys, watching: slug && openId ? `${slug}/${openId}` : null, tickets: runTickets, board: slug, onRunsEnded });
+  const beside = phoneTab === "chat" && !phone && !routine && !msgRoute ? chatPlace.ticket : null;
+  useBoardSounds({ needYouKeys, watching: slug && openId ? `${slug}/${openId}` : beside && `${beside.board}/${beside.id}`, tickets: framed ? NO_TICKETS : runTickets, board: slug, onRunsEnded });
   // Cards reaching Done on the board shown: the "shipped" and "landed" moments (ship/shipEvents.ts onShip).
   useShipEvents({ tickets: runTickets, board: slug });
   useEffect(() => () => clearTimeout(ranOutTimer.current), []);
@@ -883,7 +950,7 @@ export function App() {
     pruneCardMemory(tickets.length, () => new Set(tickets.map((t) => t.id)));
   }, [tickets]);
   useEffect(() => {
-    document.title = `${ranOut ? "✓ " : ""}${needYou ? `(${needYou}) ` : ""}ckanban`;
+    if (!framed) document.title = `${ranOut ? "✓ " : ""}${needYou ? `(${needYou}) ` : ""}ckanban`;
   }, [needYou, ranOut]);
 
   // Another board: its own panels; a phone's full-screen panel closes.
@@ -922,13 +989,15 @@ export function App() {
   }, [msgRoute, switchBoard, routineShown, allBoards]);
   // The remembered board may be gone (deleted, or another ckanban on this port): wait until the board list confirms it.
   const slugKnown = !!slug && !!profiles?.some((p) => p.slug === slug);
-  const pickAllBoards = () => { if (!allBoards) leavePage.current(() => { unlinkRoutine(); setAllBoards(true); }); };
+  const pickAllBoards = () => { if (!allBoards && routineShown) leavePage.current(() => { unlinkRoutine(); setAllBoards(true); }); };
   const {
     live, goOpen, closeGo,
   } = useAppKeys({
-    board: slugKnown, newTicket, openChat: () => openAiChat(), openId, openPanel, phone, profileDialog, profiles,
+    board: slugKnown, chatOn: !!chatPage.state?.on, newTicket,
+    // The Chat page has no floating chats: C goes to its message box.
+    openChat: () => (chatShown ? document.querySelector<HTMLElement>(".chatp-chat .composer textarea")?.focus() : openAiChat()), openId, openPanel, phone, profileDialog, profiles,
     setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
-    slug, switchBoard: pickBoard, tickets,
+    slug, switchBoard: pickBoard, tickets, off: framed,
   });
 
   const runInTerminal = (text: string) => {
@@ -944,7 +1013,8 @@ export function App() {
 
   useEffect(() => {
     if (!slug || !slugKnown) return;
-    try {
+    // The frame's ticket can be another board's: the board used last stays the outer page's.
+    if (!framed) try {
       localStorage.setItem(LAST_PROFILE, slug);
     } catch {}
     setTickets([]);
@@ -998,6 +1068,7 @@ export function App() {
         // An urgent message (or its reminder) from the helper: a toast on the board. Open goes straight to its ticket
         // (marking the message read through ?read=), or to the Inbox when it is about no one ticket.
         if (e.type === "helper.message") {
+          if (framed) return;
           if ((e.level === "urgent" || e.level === "reminder") && messagesRoute(location.hash)?.id !== e.id) {
             const t = e.ticket;
             const go = () => { if (t) location.hash = `${hashFor(t.board, t.ticketId)}?read=${encodeURIComponent(e.id)}`; else askInbox((n) => n + 1); };
@@ -1052,12 +1123,12 @@ export function App() {
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
   // Shared from another app (Android): New ticket opens filled in, on the board used last.
-  const share = useShareIn(!!profile && !newTicket, (board) => {
+  const share = useShareIn(!framed && !!profile && !newTicket, (board) => {
     if (board && profiles?.some((p) => p.slug === board)) switchBoard(board);
     setNewTicket(true);
   });
   // A new ticket whose save never got an answer: New ticket opens by itself with it, unless the board has it.
-  const unsent = useUnsentTicket(share.settled && loadedSlug === slug && !!profile && !newTicket && !openId && !msgRoute && !profileDialog && !setup, (board) => {
+  const unsent = useUnsentTicket(!framed && share.settled && loadedSlug === slug && !!profile && !newTicket && !openId && !msgRoute && !profileDialog && !setup, (board) => {
     if (board !== slug && !switchBoard(board)) return;
     setNewTicket(true);
   });
@@ -1081,6 +1152,12 @@ export function App() {
   const savedAvatars = useSavedAvatars();
   const ticketsLoaded = !!slug && loadedSlug === slug;
   const open = tickets.find((t) => t.id === openId) ?? null;
+  // The frame: what the page around it asks and hears, and a ticket that went away while it was open here.
+  const seenOpen = useRef("");
+  if (open) seenOpen.current = hashFor(slug, open.id);
+  const wentAway = framed && ticketsLoaded && !open && !!openId && seenOpen.current === hashFor(slug, openId);
+  const nested = useTicketFrame(framed, { board: slug, id: openId, title: open?.title ?? null, covered: paged, dirty: ticketDirty,
+    leave: ticketDiscard.leave, drop: () => dropTicketEdit.current?.(), onAnswer: setWriteIn });
   // The floating panel (computers) sits just left of the open ticket panel, whose width the drawer reports.
   const windowWidth = useWindowWidth();
   const [ticketWidth, setTicketWidth] = useState(0);
@@ -1410,7 +1487,7 @@ export function App() {
   };
   // A navigation tab. A message's page covering the tabs is left by Back first, so no step of it stays behind. The
   // phone's Team page opens on the meetings while one is live, and on its cards when it is tapped again.
-  const showPhoneTab = (t: PhoneTab) => !phone && (t === "inbox" || t === "settings" || t === "connections") ? openPage(t, () => {}) : leavePage.current(() => {
+  const showPhoneTab = (t: PhoneTab) => framed && t !== "board" && t !== "ask" ? frameGo({ page: t }) : !phone && (t === "inbox" || t === "settings" || t === "connections") ? openPage(t, () => {}) : leavePage.current(() => {
     if (!msgRoute) return toTab.current(t);
     tabNext.current = t;
     leaveMessage();
@@ -1438,6 +1515,8 @@ export function App() {
    * what to show. From a ticket or an alert the page gets an entry of its own above that one.
    */
   const openPage = (page: Exclude<PhoneTab, "board"> | Routine, show: () => void) => {
+    // The side chat stays beside the ticket; every other page is the outer page's.
+    if (framed && page !== "ask") return frameGo({ page });
     // Schedules and Automations are two tabs of one page: going from one to the other is no step.
     const here = isRoutine(page) ? !!routine : phoneTab === page && !routine;
     const over = msgRoute || openId ? location.hash : null;
@@ -1500,6 +1579,7 @@ export function App() {
   };
   openRoutine.current = (page, link) => openPage(page, () => { if (link) setRoutineItem(() => link); });
   const openTeam = (r: TeamRequest = { action: "show", view: "teammates" }) => {
+    if (framed) return frameGo({ page: "team", request: r });
     // Already on Team: the teammate opens over its cards, so Back shows them again.
     const cards = phoneTab === "team" && !routine && !msgRoute && !openId;
     openPage("team", () => setTeamRequest({ ...r, ...(r.action === "open" && cards ? { cards } : {}), n: Date.now() }));
@@ -1519,6 +1599,7 @@ export function App() {
       if (placeKept.routine) setRoutine(placeKept.routine);
       else if (placeKept.tab === "team") openTeam(placeKept.team);
       else if (placeKept.tab === "memory") openMemory();
+      else if (placeKept.tab === "chat") openChatPage(placeKept.chat);
       else if (placeKept.tab === "dreaming") openPage("dreaming", () => setDreamDay(placeKept.dream ?? null));
       else if (placeKept.tab !== "board") showPhoneTab(placeKept.tab);
     });
@@ -1546,6 +1627,7 @@ export function App() {
   const showPage = (page: GoPage) => {
     switch (page) {
       case "memory": return openMemory();
+      case "chat": return openChatPage();
       case "dreaming": return openDreaming();
       case "schedules": return routine === "schedules" ? withoutTicket(() => openSchedules()) : openSchedules();
       case "automations": return routine === "automations" ? withoutTicket(() => setRoutine("automations")) : setRoutine("automations");
@@ -1555,6 +1637,37 @@ export function App() {
   };
   const openMemory = () => openPage("memory", () => {});
   const openDreaming = () => openPage("dreaming", () => setDreamDay(null));
+  // The ticket beside the chat leads to another page (TicketFrame.tsx passes it on).
+  const onFrameGo = useRef((_go: FrameGo) => {});
+  onFrameGo.current = (go) => {
+    if (go.page === "team") openTeam(go.request);
+    else if (go.page === "schedules") { if (go.bot) setRoutineBot(go.bot); openSchedules(go.ticket ?? null); }
+    else if (go.page === "automations") openAutomations(go.loop ?? undefined);
+    else if (go.page === "dreaming") openDreaming();
+    else if (go.page === "chat" && go.bot) void openMateChat(go.bot);
+    else showPhoneTab(go.page);
+  };
+  useEffect(() => {
+    const on = (e: Event) => onFrameGo.current((e as CustomEvent<FrameGo>).detail);
+    window.addEventListener(FRAME_GO, on);
+    return () => window.removeEventListener(FRAME_GO, on);
+  }, []);
+  const openChatPage = (place?: ChatPlace) => {
+    if (chatPage.state?.on !== false) openPage("chat", () => { if (place) setChatPlace(place); });
+  };
+  useEffect(() => { if (chatAsked) openChatPage(chatAsked.place); }, [chatAsked]);
+  /** A teammate's chat on the Chat page, added to its list first when it isn't there yet. */
+  const openMateChat = async (bot: string) => {
+    if (framed) return frameGo({ page: "chat", bot });
+    try {
+      if (!chatPage.state?.chats.some((c) => c.bot === bot)) chatPage.put(await api.listPageChat(bot, true));
+      openChatPage({ bot, ticket: null });
+    } catch (e) {
+      toast((e as Error).message, { tone: "error" });
+    }
+  };
+  // Switched off while it was open: the board.
+  useEffect(() => { if (chatPage.state?.on === false && phoneTab === "chat") setPhoneTab("board"); }, [chatPage.state?.on, phoneTab]);
 
   // ⌘K actions run the same handlers as their buttons, keys and menu items. An open ticket's own entries come first
   // (ticketActions.ts); with a card focused on the board, that card's.
@@ -1576,12 +1689,13 @@ export function App() {
       // A chat with any teammate, floating or not, and the chooser.
       ...(floatingAis.ais ?? []).map((a) => ({
         id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "full screen" : a.floating ? "floating" : "not floating"),
-        ...(askAi === a.id && !phone ? { keys: ["C"] } : {}), run: () => openAiChat(a.id),
+        ...(askAi === a.id && !phone ? { keys: ["C"] } : {}), run: () => (chatShown && a.id.startsWith("teammate:") ? void openMateChat(a.id.slice("teammate:".length)) : openAiChat(a.id)),
       })),
       { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
     ] : []),
     ...(profile ? [
       { id: "board", label: "Board", keys: goKeys("board"), icon: <BoardIcon size={14} />, run: () => goPage("board") },
+      ...(chatPage.state?.on ? [{ id: "chat-page", label: "Open Chat", keys: goKeys("chat"), icon: <ChatIcon size={14} />, hint: chatSays(chatPage.state.fresh) ?? "your teammates, on all boards", run: () => openChatPage() }] : []),
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, defaults", run: () => openTeam() },
       { id: "memory", label: "Open Memory", icon: <MemoryIcon size={14} />, hint: learnedNew ? lessonsText(learnedNew) : "what your teammates know", keys: goKeys("memory"), run: () => openMemory() },
       { id: "dreaming", label: "Open Dreaming", icon: <MoonIcon size={14} />, hint: "what the night learned and changed", keys: goKeys("dreaming"), run: () => openDreaming() },
@@ -1624,7 +1738,7 @@ export function App() {
   ];
 
   const boardPicker = profiles?.length ? (
-    <BoardPicker boards={profiles} current={slug} needYou={perBoard} routines={routineShown ? { tab: routine!, all: allBoards } : null}
+    <BoardPicker boards={profiles} current={slug} needYou={perBoard} routines={routineShown ? { tab: routine!, all: allBoards } : phoneTab === "chat" && !routine && !msgRoute ? { tab: null, all: true } : null}
       onPick={pickBoard} onPickAll={pickAllBoards} onNew={() => setProfileDialog("new")} />
   ) : null;
   const inboxOpen = phoneTab === "inbox" && !msgRoute;
@@ -1641,7 +1755,8 @@ export function App() {
         setRoutine(null); setBotDraft(d); void reloadMates(); setNewTicket(true);
       },
       connections: () => showPhoneTab("connections"),
-      schedules: id => { setRoutineBot(id); openSchedules(); },
+      schedules: id => { if (framed) return frameGo({ page: "schedules", bot: id }); setRoutineBot(id); openSchedules(); },
+      chat: chatPage.state?.on ? (bot) => void openMateChat(bot) : undefined,
     }}>
     <BotNames.Provider value={names}>
     <SetupNavigation.Provider value={setupVisit}>
@@ -1650,12 +1765,13 @@ export function App() {
     <PageTakesBack.Provider value={paged}>
     <KnownTags.Provider value={knownTags}>
     {/* A phone's message page draws its own header (‹ Inbox), so the board's top bar steps aside. */}
-    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
+    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && phoneTab === "chat" && !msgRoute && !routine ? " chat-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
       {ticketDiscard.dialog}
-      {goOpen && <GoTo board={slugKnown} onClose={closeGo} />}
+      {goOpen && <GoTo board={slugKnown} chat={!!chatPage.state?.on} onClose={closeGo} />}
       <HintLegend />
+      {!framed && <>
       <ShareBar phone={phone} open={open && slug ? { slug, id: open.id } : null} onOpen={openShared} />
       {!(open && profile) && <ShareBanner onOpen={openShared} />}
       <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
@@ -1696,11 +1812,13 @@ export function App() {
           <HeaderMenu icon={<MoreIcon />} items={desktopMore} footer={menuFooter} />
         </>}
       </header>
+      </>}
 
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
       <div className={`app-row${boardDown ? " board-down" : ""}`}>
       <div className="app-col">
 
+      {!framed && <>
       <BoardDownStrip state={downState} />
       <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
@@ -1745,11 +1863,17 @@ export function App() {
         </div>
       )}
 
-      {slug && ticketsLoaded && openId && (!open || open.status === "done" || familyMissing(tickets, openId, whole.current)) && (
-        <TicketLookup key={hashFor(slug, openId)} board={slug} id={openId} held={!!open}
+      </>}
+
+      {framed && !open && openId && (!profile || !ticketsLoaded || wentAway) && (
+        <FramedState key={hashFor(slug, openId)} board={slug!} id={openId} state={wentAway || (profiles && !profile) ? "missing" : "loading"} onOpen={openTicket} />
+      )}
+      {slug && ticketsLoaded && openId && !wentAway && (!open || open.status === "done" || familyMissing(tickets, openId, whole.current)) && (
+        <TicketLookup key={hashFor(slug, openId)} board={slug} id={openId} held={!!open} framed={framed ? openTicket : undefined}
           takeExtra={takeExtra} close={closeTicket} toInbox={() => withoutTicket(() => askInbox((n) => n + 1))} />
       )}
 
+      {!framed && <>
       {helper.status && noticeShown && !msgRoute && (
         <HelperNotice status={helper.status} onSettings={() => setNotifications(true)}
           onSeen={() => void helperApi.noticeSeen().then(setHelperStatus, () => {})} />
@@ -1803,12 +1927,16 @@ export function App() {
               onDeleted={() => { setPhoneTab("board"); setSlug(null); loadProfiles(); }} />
           </main>
         ) : isPage(phoneTab) ? (
-          <main className="team-page" aria-label={PHONE_TAB_NAMES[phoneTab]}>
+          <main className={`team-page${phoneTab === "chat" ? " chat-page" : ""}`} aria-label={PHONE_TAB_NAMES[phoneTab]}>
             <Suspense fallback={<div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
               {phoneTab === "team" ? (
                 <TeamPage key={profile.slug} slug={profile.slug} boardName={profile.name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
                   onOpenMemory={openMemory} onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)}
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
+              ) : phoneTab === "chat" ? (
+                // One page for every board, so no key.
+                <ChatPage page={chatPage} phone={phone} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id) => openTicket(id, board, true, true)}
+                  onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
               ) : phoneTab === "dreaming" ? (
                 // One night covers every board, so no key: it stays while a ticket of another board is open over it.
                 <DreamingPage board={profile} day={dreamDay} onDay={setDreamDay} onOpenTicket={(board, id) => openTicket(id, board, true, true)} />
@@ -1855,6 +1983,7 @@ export function App() {
           <ShipMoment board={slug} tickets={tickets} />
         </>
       )}
+      </>}
       {/* Keep the routine mounted behind phone chat so Back restores its selection and scroll. */}
       {phone && phoneTab === "ask" && !msgRoute && profile && (
         !phoneAi || !availableChats?.some(a => a.id === phoneAi) ? (
@@ -1866,10 +1995,10 @@ export function App() {
             ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         )
       )}
-      {phone && profile && (
+      {phone && profile && !framed && (
         <PhoneNav tab={msgRoute || routine ? null : phoneTab} urgent={urgentRows} inbox={total} onTab={showPhoneTab}
           onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew)}
-          teamNews={huddlesLive(liveHuddles)} />
+          teamNews={huddlesLive(liveHuddles)} chat={chatPage.state?.on ? chatPage.state.fresh : undefined} />
       )}
       {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
         usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
@@ -1907,6 +2036,8 @@ export function App() {
         <Dock onNew={() => setNewTicket(true)} places={[
           { id: "board", label: "Board", keys: goKeys("board"), on: !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
             onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
+          ...(chatPage.state?.on ? [{ id: "chat" as const, label: "Chat", keys: goKeys("chat"), on: phoneTab === "chat" && !routine && !msgRoute, onSelect: () => openChatPage(),
+            badge: chatPage.state.fresh || undefined, says: chatSays(chatPage.state.fresh) }] : []),
           { id: "schedules", label: "Schedules", keys: goKeys("schedules"), on: !!routine && !msgRoute, onSelect: () => openSchedules(),
             badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
           { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
@@ -1917,7 +2048,8 @@ export function App() {
         ]} />
       )}
       {/* Phones: the faces float over the board only (not over a ticket, a chat, another page or the search's results); a tap opens that chat full screen. */}
-      {profile && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel && !compactSearch)) && (
+      {/* Never on the Chat page: its chats are other ones. */}
+      {profile && !framed && phoneTab !== "chat" && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel && !compactSearch)) && (
         <FloatingChats sideChat={sideChat} profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);
@@ -1943,7 +2075,7 @@ export function App() {
       )}
       </div>
 
-      {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
+      {shortcuts && <ShortcutsDialog chat={!!chatPage.state?.on} onClose={() => setShortcuts(false)} />}
       {bugReport && <BugReportDialog onClose={() => setBugReport(false)} />}
       {boardSwitcher && profiles && (
         <BoardSwitcher profiles={profiles} current={slug} needYou={perBoard} onClose={() => setBoardSwitcher(false)}
@@ -2013,10 +2145,10 @@ export function App() {
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
       {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} familyHere={familyHere(tickets, open.id, whole.current)} onOpenTicket={openTicket} onOpenShared={openShared} onClose={closeTicket} moveTo={moveTo}
-        backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
+        backLabel={nested ? "Back to the ticket before" : history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         onWrite={writeIn === open.id ? () => setWriteIn(null) : undefined}
-        nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
+        nav={framed ? undefined : { prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current && !framed}
         onDirty={onTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
@@ -2097,10 +2229,12 @@ const matchLine = (n: number) => `${n} ${n === 1 ? "ticket matches" : "tickets m
 // A linked Done ticket and its family may be outside the loaded pages, and so may the finished
 // brothers of an open task left over in a finished feature (familyMissing). Keep one request
 // per opening, including when its own result turns an absent card into Done.
-function TicketLookup({ board, id, held, takeExtra, close, toInbox }: {
+function TicketLookup({ board, id, held, framed, takeExtra, close, toInbox }: {
   board: string;
   id: string;
   held: boolean;
+  /** Beside the chat (ticketFrame.ts): it says so in the ticket's place, and opens a ticket there. */
+  framed?: (id: string, board: string) => void;
   takeExtra: ReturnType<typeof useBoardData>["takeExtra"];
   close: () => void;
   toInbox: () => void;
@@ -2119,6 +2253,7 @@ function TicketLookup({ board, id, held, takeExtra, close, toInbox }: {
   }, [board, id, attempt, takeExtra]);
 
   if (held || result === "found") return null;
+  if (framed) return <FramedState board={board} id={id} state={result} onRetry={() => { setResult("loading"); retry(n => n + 1); }} onOpen={framed} />;
   const from = history.state?.ckTicketFrom;
   const alert = history.state?.ckAlertLink;
   const leave = () => {

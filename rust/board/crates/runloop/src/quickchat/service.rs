@@ -38,6 +38,7 @@ use crate::sessions::js;
 mod ticket_draft;
 mod title;
 mod home;
+pub mod page;
 mod routines;
 pub(crate) mod side;
 
@@ -174,6 +175,8 @@ pub struct QuickChats {
     /// board.
     connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
+    /// The Chat page's part of a home chat's reply (`page.rs`).
+    pub(super) page: std::sync::OnceLock<page::PageHooks>,
     claude_login: std::sync::OnceLock<Arc<dyn crate::provider::catalog::ClaudeLogin>>,
     browser_runs: std::sync::OnceLock<Weak<crate::runloop::RunLoop>>,
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
@@ -290,6 +293,7 @@ impl QuickChats {
                 key_env: std::sync::OnceLock::new(),
                 connections: std::sync::OnceLock::new(),
                 team: std::sync::OnceLock::new(),
+                page: std::sync::OnceLock::new(),
                 claude_login: std::sync::OnceLock::new(),
                 browser_runs: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
@@ -594,7 +598,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -630,7 +634,7 @@ impl QuickChats {
         });
         out.insert("activity".into(), activity.map_or(Value::Null, Value::String));
         let pending = c.get("pending").and_then(Value::as_array).map_or(0, Vec::len);
-        out.insert("waiting".into(), json!(pending + later));
+        out.insert("waiting".into(), json!(pending + later + page::queue(c).len()));
         Value::Object(out)
     }
 
@@ -858,7 +862,20 @@ impl QuickChats {
         let cid = s(&c, "id").unwrap_or("").to_string();
         let run = self.runs.lock().get(&key(slug, &cid)).cloned();
         if let Some(bot) = s(&c, "botId") {
-            if run.is_some() || needs_recovery(&c) {
+            let busy = run.is_some() || needs_recovery(&c);
+            // On the Chat page a message waits its turn: behind a reply, and behind what waits already.
+            if retry.is_none() && !next_run && !command && self.on_page(slug)
+                && let Some(saved) = self.line_up(slug, &cid, text_in, &writer, busy)?
+            {
+                drop(_w);
+                if !busy {
+                    self.page_next(slug, &cid, true);
+                }
+                let saved = self.get(slug, &cid).unwrap_or(saved);
+                self.emit(slug, &saved);
+                return Ok(self.view(slug, &saved));
+            }
+            if busy {
                 return fail(409, "Wait for this home reply to finish");
             }
             let conflict = |e: std::io::Error| ChatError { status: 409, message: e.to_string() };
@@ -881,6 +898,9 @@ impl QuickChats {
                 }
                 msg = text_in.to_owned();
                 self.begin_question(slug, &cid, &mut c, &msg, retry.as_deref()).map_err(conflict)?;
+                if retry.is_none() && let Some(p) = c.get_mut("homePending").and_then(Value::as_object_mut) {
+                    writer.mark(p);
+                }
             }
         }
         let mut next_run = next_run;
@@ -1039,11 +1059,13 @@ impl QuickChats {
             let ai = talk.ai;
             let mut c = c;
             let mut home_memory=None;
+            let mut page_note=None;
             if let Some(bot)=s(&c,"botId").map(str::to_owned) {
                 let (me,sl,cid,c0)=(self.clone(),slug.clone(),id.clone(),c.clone());
-                let (saved,memory)=tokio::task::spawn_blocking(move || me.prepare_home(&sl,&cid,&bot,&c0)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+                let (saved,memory,note)=tokio::task::spawn_blocking(move || me.prepare_home(&sl,&cid,&bot,&c0)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
                 c=saved;
                 home_memory=Some(memory);
+                page_note=note;
             }
             // A chat whose conversation is on another AI, or with another teammate, than it is with now carries on in a
             // new conversation and keeps the old one listed in `earlierSessions`, so it still shows above a "Fresh chat
@@ -1171,7 +1193,12 @@ impl QuickChats {
                 Some(note) => format!("{prompt}\n\n{note}"),
                 None => prompt,
             };
-            setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
+            let on_page = page_note.is_some();
+            setup.prompt = Some(match &page_note {
+                // The links stay as the user sent them, so they reach a ticket made from the message.
+                Some(note) => format!("{}\n\n{note}", text::name_attachments(&prompt, &self.attachments_dir())),
+                None => text::localize_attachments(&prompt, &self.attachments_dir()),
+            });
             run.state.lock().sent.start(run.writer.clone());
             let me = self.clone();
             let r = run.clone();
@@ -1328,7 +1355,12 @@ impl QuickChats {
                     {
                         if let Err(e) = me.record_turn(&run2.slug, &run2.id, &c2, reply, &mut patch) {
                             patch.insert("error".into(),json!(e.to_string()));
+                        } else if on_page {
+                            patch.insert("homePageTurns".into(), json!(home::page_turns(&c2) + 1));
                         }
+                    }
+                    if on_page {
+                        patch.insert("homeSize".into(), page::size_after(&c2, &out2.events));
                     }
                 }
                 me.patch(&run2.slug, &run2.id, patch)?;
@@ -1556,6 +1588,8 @@ impl QuickChats {
                         self.save(&run.slug, next);
                     }
                 }
+                // Never past a usage limit from here: that waits for its time (`page_tick`) or the user.
+                self.page_next_locked(&run.slug, &run.id, false);
             }
         }
         (gate.work_changed)();
@@ -1698,12 +1732,29 @@ impl QuickChats {
     /// After a restart: continue replies it cut off and send messages it held. Blocking (reads every board's chats
     /// once, a file at a time).
     pub fn recover(&self) {
+        self.recover_chats();
+        self.recover_homes();
+    }
+
+    /// The chats of the list; the teammates' home chats come later (`recover_homes`).
+    pub fn recover_chats(&self) {
+        self.recover_some(false);
+    }
+
+    /// The teammates' home chats: once the Chat page is there (`set_page`), so a reply that goes on gets the page's
+    /// texts, and what waits in line goes out.
+    pub fn recover_homes(&self) {
+        self.recover_some(true);
+        self.page_tick();
+    }
+
+    fn recover_some(&self, home: bool) {
         let Ok(profiles) = self.dir.list_profiles() else { return };
         for p in profiles {
             let Some(slug) = p.slug().map(str::to_string) else { continue };
             let all = self.index.all(&slug);
-            let homes = self.index.interrupted_homes(&slug);
-            for candidate in all.iter().chain(&homes) {
+            let homes = if home { self.index.interrupted_homes(&slug) } else { Vec::new() };
+            for candidate in all.iter().filter(|_| !home).chain(&homes) {
                 if !needs_recovery(candidate) {
                     continue;
                 }

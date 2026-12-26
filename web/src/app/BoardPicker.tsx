@@ -9,19 +9,20 @@ import { boardNeedLabel, tildePath } from "./appState";
 
 /**
  * The top bar's board dropdown, the only one in the app. While the Schedules page is open (`routines`) it also lists
- * "All boards" first and each board's number of items for the open tab.
+ * "All boards" first and each board's number of items for the open tab. The Chat page is always about all boards, without
+ * numbers; a pick there goes to that board.
  */
 export function BoardPicker({ boards, current, needYou, routines, onPick, onPickAll, onNew }: {
   boards: Profile[];
   current: string | null;
   needYou: Map<string, number>;
-  /** The Schedules page's open tab, and whether it shows every board; null on every other page. */
-  routines: { tab: "schedules" | "automations"; all: boolean } | null;
+  /** The Schedules page's open tab (null on the Chat page), and whether it shows every board; null on every other page. */
+  routines: { tab: "schedules" | "automations" | null; all: boolean } | null;
   onPick: (slug: string) => void;
   onPickAll: () => void;
   onNew: () => void;
 }) {
-  const counts = useBoardCounts(!routines ? null : routines.tab === "schedules" ? "schedules" : "loops");
+  const counts = useBoardCounts(!routines?.tab ? null : routines.tab === "schedules" ? "schedules" : "loops");
   const profile = boards.find((p) => p.slug === current);
   const count = (slug: string) => {
     if (!routines || !counts) return null;

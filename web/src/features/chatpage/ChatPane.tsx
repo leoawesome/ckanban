@@ -1,0 +1,89 @@
+// One teammate's chat: who it is with, what was said, and the message box.
+import { useState, type ReactNode } from "react";
+import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
+import { MoreSheet } from "../../app/PhoneNav";
+import { MemoryIcon, MoreIcon, SearchIcon, TeamIcon, TrashIcon } from "../../components/icons";
+import { toast } from "../../components/toast";
+import { api, type ChatSearchHit, type PageChat, type PageTicket } from "../../lib/api";
+import { ChatTeammate } from "../chat/ConvTurn";
+import { ChatRulesDialog } from "./ChatRulesDialog";
+import { ChatSearch } from "./ChatSearch";
+import { LiveChat } from "./LiveChat";
+import { PastChat } from "./PastChat";
+import type { ChatPlace } from "./place";
+import { MateFace } from "./TicketRows";
+import type { ChatPageData } from "./useChatPage";
+import { usePageChat } from "./usePageChat";
+
+export interface ChatPaneProps {
+  page: ChatPageData;
+  /** Null: there is no teammate yet. */
+  chat: PageChat | null;
+  phone: boolean;
+  /** Phones: the teammates' chips and the tickets' line, above the chat. */
+  top: ReactNode;
+  /** A narrow window: the button for the side that isn't showing. */
+  side?: ReactNode;
+  /** The ticket open beside the chat. */
+  ticket: ChatPlace["ticket"];
+  /** Something stands over the page: the user isn't looking at the chat. */
+  covered: boolean;
+  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpenTeammate: (handle: string) => void;
+}
+
+export function ChatPane(props: ChatPaneProps) {
+  const { chat, page, top, onOpenTeammate } = props;
+  const home = page.state?.home ?? null;
+  if (chat && home) return <MateChat {...props} chat={chat} home={home} />;
+  return (
+    <section className="chatp-chat" aria-label="Chat">
+      {top}
+      <div className="chatp-empty">
+        <b>{home ? "No teammate yet" : "No board yet"}</b>
+        <p>{home ? "Add a teammate first. The one your boards start with becomes your main teammate here." : "Make a board first. Your chats live on it."}</p>
+        {home && <button type="button" className="btn primary" onClick={() => onOpenTeammate("")}>Open Team</button>}
+      </div>
+    </section>
+  );
+}
+
+function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
+  const data = usePageChat(chat.bot, home);
+  const [dialog, setDialog] = useState<"search" | "rules" | "menu" | null>(null);
+  const [hit, setHit] = useState<ChatSearchHit | null>(null);
+  const current = ticket && !phone ? `${ticket.board}/${ticket.id}` : null;
+  const change = () => setDialog("rules");
+  const takeOff = () => api.listPageChat(chat.bot, false).then(page.put, (e) => toast((e as Error).message, { tone: "error" }));
+  const items: MenuItem[] = [
+    ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
+    { label: `What ${chat.label} keeps in mind`, icon: <MemoryIcon size={16} />, onSelect: change },
+    { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.handle) },
+    // A chat with messages stays in the list, and so does the main one.
+    ...(!chat.main && !chat.last && data.view && !data.view.entries.length ? [{ label: "Take off the list", icon: <TrashIcon size={16} />, onSelect: () => void takeOff() }] : []),
+  ];
+  return (
+    <section className="chatp-chat" aria-label={`Chat with ${chat.label}`}>
+      <ChatTeammate.Provider value={{ handle: chat.bot, name: chat.label }}>
+        {phone ? (
+          <div className="chatp-top">{top}<button type="button" className="icon-btn chatp-more" aria-label={`More for ${chat.label}`} aria-haspopup="dialog" onClick={() => setDialog("menu")}><MoreIcon size={20} /></button></div>
+        ) : (
+          <header className="chatp-head chatp-who">
+            <MateFace who={chat.bot} size={32} />
+            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{chat.main ? "Your main teammate, on all boards" : chat.does || "Works on all your boards"}</small></div>
+            {side}
+            <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} /></button>
+            <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />
+          </header>
+        )}
+        <div className="chatp-body">
+          {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} current={current} onOpenTicket={onOpenTicket} onChange={change} onNewest={() => setHit(null)} />
+            : <LiveChat chat={chat} home={home} data={data} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} onChange={change} />}
+        </div>
+      </ChatTeammate.Provider>
+      {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}
+      {dialog === "search" && <ChatSearch chat={chat} onClose={() => setDialog(null)} onPick={(h) => { setDialog(null); setHit(h); }} />}
+      {dialog === "rules" && <ChatRulesDialog chat={chat} onClose={() => setDialog(null)} />}
+    </section>
+  );
+}

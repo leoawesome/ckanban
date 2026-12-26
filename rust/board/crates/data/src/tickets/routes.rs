@@ -876,6 +876,7 @@ impl Writes {
                 }
                 let mut out = self.view_now(slug, &t.id);
                 out["reused"] = true.into();
+                self.tickets.handed_out(req.live.as_ref(), slug, &t.id);
                 out["runsOn"] = self.runs_on(slug, &t.id, &picked);
                 return Ok(Reply::Json(200, out));
             }
@@ -957,6 +958,7 @@ impl Writes {
         if !placed.is_empty() {
             out.insert("note".into(), placed.join(" ").into());
         }
+        self.tickets.handed_out(req.live.as_ref(), slug, &tid);
         Ok(Reply::Json(201, Value::Object(out)))
     }
 
@@ -1338,6 +1340,13 @@ impl Writes {
         let changer = rights.any();
         if !changer && target.status != "done" && t.status == "done" {
             self.tickets.note(slug, id, "Moved it to done by you.");
+        }
+        if target.status != t.status {
+            if !changer {
+                self.tickets.user_changed(slug, id);
+            } else if started_by.is_some() || t.status == "planning" {
+                self.tickets.handed_out(req.live.as_ref(), slug, id);
+            }
         }
         if changer {
             let what: Vec<String> = patch
@@ -1753,6 +1762,9 @@ impl Writes {
                 let t = done.map_err(|(s, e)| (if s == 409 { 409 } else { 404 }, e))?;
                 let t = Tk::from_json(t, false);
                 self.tickets.emit(slug, &t);
+                if req.live.is_none() {
+                    self.tickets.user_changed(slug, id);
+                }
                 Ok(Reply::Json(200, self.view(slug, &t)))
             }
             "schedule-delete-cards" => {

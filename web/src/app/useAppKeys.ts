@@ -9,12 +9,16 @@ import { cardGrid, firstCard, focusedCard, focusedCardId, focusCard, onStop } fr
 
 /** The board's window-wide keyboard shortcuts (moved from App.tsx). */
 export function useAppKeys({
-  board, newTicket, openChat, openId, openPanel, phone, profileDialog, profiles,
+  board, chatOn, newTicket, openChat, openId, openPanel, phone, profileDialog, profiles,
   setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
-  slug, switchBoard, tickets,
+  slug, switchBoard, tickets, off = false,
 }: {
+  /** The ticket beside the chat (ticketFrame.ts): the page around it has the keys. */
+  off?: boolean;
   /** A board is open: pages that need one are in the "Go to…" list. */
   board: boolean;
+  /** The Chat page is on: it is in that list too. */
+  chatOn: boolean;
   newTicket: boolean;
   /** C: the first floating AI's chat window. */
   openChat: () => void;
@@ -56,6 +60,8 @@ export function useAppKeys({
   }, []);
   const hasBoard = useRef(board);
   hasBoard.current = board;
+  const hasChat = useRef(chatOn);
+  hasChat.current = chatOn;
   // Capture: the key belongs to the list, so nothing under it (a card, the ticket panel, the Inbox) sees it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -63,7 +69,7 @@ export function useAppKeys({
       e.stopImmediatePropagation();
       // The browser's own ⌘ and Ctrl keys (copy, reload) still work.
       if (!e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
-      const step = goStep(e, hasBoard.current);
+      const step = goStep(e, hasBoard.current, hasChat.current);
       if (step) closeGo(step === "close" ? undefined : step);
     };
     window.addEventListener("keydown", onKey, true);
@@ -79,6 +85,7 @@ export function useAppKeys({
   // With a ticket panel open (and it has the keyboard) only N, ?, B, F, T, C, G, U, ⌘K and ⌘B; single keys stay quiet while
   // typing and inside the panel. Esc is handled by the panel and dialogs (one layer at a time, see layers.ts).
   useEffect(() => {
+    if (off) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "`") {
         e.preventDefault();

@@ -1,0 +1,128 @@
+// One teammate's chat as the Chat page shows it: its newest entries, older ones on demand, and every named ticket as it is now.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, onReconnect, subscribe, type ChatEntry, type PageChatView, type PageTicket } from "../../lib/api";
+
+/** Live updates come several at once: one read for all of them. */
+const GAP_MS = 500;
+
+export interface PageChatData {
+  /** Null until the first read. */
+  view: PageChatView | null;
+  /** The newest entries couldn't be read. */
+  failed: boolean;
+  older: "idle" | "loading" | "failed";
+  reload: () => Promise<PageChatView | null>;
+  loadOlder: () => void;
+}
+
+/** Entries that didn't change keep the objects on screen, so their rows aren't drawn again. */
+export function mergeNewest(prev: PageChatView | null, r: PageChatView): PageChatView {
+  if (!prev || prev.bot !== r.bot || prev.home !== r.home) return r;
+  const at = r.entries.length ? prev.entries.findIndex((e) => e.uuid === r.entries[0].uuid) : -1;
+  // More came than one read holds: what was above would leave a hole, so it is read again on the way up.
+  if (at < 0) return { ...r, entries: r.entries.map((e) => prev.entries.find((p) => same(p, e)) ?? e) };
+  const known = new Map(prev.entries.map((e) => [e.uuid, e]));
+  const entries = r.entries.map((e) => { const p = known.get(e.uuid); return p && same(p, e) ? p : e; });
+  return { ...r, entries: [...prev.entries.slice(0, at), ...entries], older: prev.older, tickets: { ...prev.tickets, ...r.tickets } };
+}
+const same = (a: ChatEntry, b: ChatEntry) => a.uuid === b.uuid && JSON.stringify(a) === JSON.stringify(b);
+
+const keyOf = (t: Pick<PageTicket, "board" | "id">) => `${t.board}/${t.id}`;
+
+/** `from`: the page that ends with a search's hit (its `before`); null: the newest, kept up to date. */
+export function usePageChat(bot: string, home: string | null, from: string | null = null): PageChatData {
+  const [view, setView] = useState<PageChatView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [older, setOlder] = useState<PageChatData["older"]>("idle");
+  const now = useRef<PageChatView | null>(null);
+  const put = useCallback((v: PageChatView | null) => { now.current = v; setView(v); }, []);
+  /** Which read answers count: a newer one, another chat or an unmount drops the ones on their way. */
+  const seq = useRef(0);
+  const olderBusy = useRef(false);
+  /** The pages above the newest one, by the `before` they were asked with, for a ticket whose state changes there. */
+  const pages = useRef<{ before: string; tickets: Set<string> }[]>([]);
+
+  const reload = useCallback(async () => {
+    const n = ++seq.current;
+    try {
+      const r = await api.pageChat(bot, from ?? undefined);
+      if (n !== seq.current) return null;
+      setFailed(false);
+      const next = mergeNewest(now.current, r);
+      // The entries above were left out: what is asked for next stands above the new ones.
+      if (next.older === r.older) pages.current = [];
+      put(next);
+      return r;
+    } catch {
+      if (n === seq.current) setFailed(true);
+      return null;
+    }
+  }, [bot, from, put]);
+
+  useLayoutEffect(() => {
+    put(null);
+    setFailed(false);
+    setOlder("idle");
+    pages.current = [];
+    olderBusy.current = false;
+    void reload();
+    return () => { seq.current++; };
+  }, [reload, home, put]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stale = new Set<string>();
+    const later = () => {
+      timer ??= setTimeout(async () => {
+        timer = null;
+        const asked = [...stale];
+        stale.clear();
+        const r = await reload();
+        if (!r) return;
+        // Tickets named only further up: each page that names one is asked again for its tickets alone.
+        const left = new Set(asked.filter((k) => !r.tickets[k]));
+        for (const p of pages.current.filter((x) => [...left].some((k) => x.tickets.has(k)))) {
+          const page = await api.pageChat(bot, p.before).catch(() => null);
+          const v = now.current;
+          if (page && v && v.bot === bot) put({ ...v, tickets: { ...v.tickets, ...page.tickets } });
+        }
+      }, GAP_MS);
+    };
+    const off = [onReconnect(() => void reload()), subscribe((e) => {
+      if (e.type === "ticket.updated" || e.type === "ticket.deleted") {
+        const k = `${e.profile}/${e.type === "ticket.updated" ? e.ticket.id : e.id}`;
+        if (!now.current?.tickets[k]) return;
+        stale.add(k);
+        later();
+      } else if (from !== null) return;
+      else if (e.type === "chatpage.updated" && e.bot === bot) later();
+      else if ((e.type === "chat.updated" || e.type === "chat.activity") && e.profile === home && e.id === `home${bot}`) {
+        // Whether it answers, and what it does now, show at once; what it said is read again.
+        const v = now.current;
+        if (v && e.type === "chat.updated" && e.chat) put({ ...v, chat: e.chat });
+        else if (v?.chat && e.type === "chat.activity") put({ ...v, chat: { ...v.chat, activity: e.activity } });
+        if (e.type === "chat.updated") later();
+      }
+    })];
+    return () => { off.forEach((f) => f()); if (timer) clearTimeout(timer); };
+  }, [bot, home, from, reload, put]);
+
+  const loadOlder = useCallback(() => {
+    const before = now.current?.older;
+    if (!before || olderBusy.current) return;
+    olderBusy.current = true;
+    setOlder("loading");
+    api.pageChat(bot, before).then((r) => {
+      const v = now.current;
+      if (!v || v.bot !== bot || v.older !== before) return;
+      pages.current.push({ before, tickets: new Set(Object.keys(r.tickets)) });
+      const known = new Set(v.entries.map((e) => e.uuid));
+      put({ ...v, entries: [...r.entries.filter((e) => !known.has(e.uuid)), ...v.entries], older: r.older, tickets: { ...r.tickets, ...v.tickets } });
+      setOlder("idle");
+    }, () => setOlder("failed")).finally(() => { olderBusy.current = false; });
+  }, [bot, put]);
+
+  return { view, failed, older, reload, loadOlder };
+}
+
+export { keyOf as ticketKey };

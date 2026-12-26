@@ -19,7 +19,8 @@
 // FAKE_PLAN_FILE=<path>: JSON [{match, tools?: [{name, input}], text?, status?}]. A turn whose message contains `match` (the first
 // that does) calls those tools (tool use ids tu_plan_<run>_<n>, unique per run) and adds `text` to its reply (ending with `status` when set); that turn's assistant messages
 // are saved in the transcript, so the chat shows forms, proposals and blocks (contract tests of the chat). With `results: true`
-// each call gets its tool result back, like the real CLI.
+// each call gets its tool result back, like the real CLI. `calls`: [{method, path, body?, waitFile?}] sent to the board by a quick chat
+// (never by a ticket's run) with its live pass, as the board's tools do; each answer is appended to FAKE_CALL_OUT.
 // FAKE_UUIDS=1: transcript lines carry a uuid and parentUuid like the real CLI's (rewind and fork need them).
 // FAKE_UUIDS=1: every line it saves in the transcript gets a uuid, like the real CLI's (rewind and fork cut there).
 // FAKE_TRANSCRIPT=1: it also thinks, runs a Bash call and posts to its huddle, and writes what it emits to the transcript.
@@ -261,7 +262,7 @@ if (process.env.FAKE_SCRIPT_DIR && process.env.CKANBAN_TICKET && !sideCall) {
     }
   }
 }
-type Plan = { match: string; tools?: { name: string; input: unknown }[]; text?: string; status?: string; results?: boolean };
+type Plan = { match: string; tools?: { name: string; input: unknown }[]; text?: string; status?: string; results?: boolean; calls?: { method: string; path: string; body?: unknown; waitFile?: string }[] };
 function planFor(msg: string | null): Plan | null {
   const f = process.env.FAKE_PLAN_FILE;
   if (!f || msg === null || !existsSync(f)) return null;
@@ -367,6 +368,18 @@ if (accountCredit) {
   emit(creditEvent(sessionId));
   await Bun.sleep(Number(process.env.FAKE_CREDIT_MS ?? 2500));
   emit({ type: "assistant", message: { content: [{ type: "text", text: "Working on extra credit." }] } });
+}
+
+if (process.env.CKANBAN_QUICK_CHAT && !sideCall) {
+  for (const c of plan?.calls ?? []) {
+    if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
+    const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
+      method: c.method,
+      headers: { "x-ckanban-quick-chat": process.env.CKANBAN_QUICK_CHAT, "x-ckanban-team-pass": process.env.CKANBAN_TEAM_TOKEN ?? "", "content-type": "application/json" },
+      body: c.method === "GET" ? undefined : JSON.stringify(c.body ?? {}),
+    }).catch((e) => new Response(String(e), { status: 599 }));
+    if (process.env.FAKE_CALL_OUT) appendFileSync(process.env.FAKE_CALL_OUT, JSON.stringify({ method: c.method, path: c.path, status: res.status, text: await res.text() }) + "\n");
+  }
 }
 
 // The step's work (FAKE_SCRIPT_DIR): files, shell commands, outputs, board calls, then an optional wait.

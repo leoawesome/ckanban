@@ -89,7 +89,7 @@ describe("create, change, cancel", () => {
     expect(await err({ name: "x", at: "2026-02-31 10:00", action: ticketJob() })).toStartWith("at must be a date and time like");
     expect(await err({ name: "x", at: "2020-01-01 10:00", action: ticketJob() })).toEndWith("is in the past: pick a time from now on");
     expect(await err({ name: "x", at })).toStartWith("action is required");
-    expect(await err({ name: "x", at, action: { kind: "email" } })).toBe('action.kind must be "ticket" or "command"');
+    expect(await err({ name: "x", at, action: { kind: "email" } })).toBe('action.kind must be "ticket", "command" or "reminder"');
     expect(await err({ name: "x", at, action: { kind: "ticket", body: "b" } })).toBe("a ticket job needs a title");
     expect(await err({ name: "x", at, action: { kind: "ticket", title: "t", body: "  " } })).toStartWith("a ticket job needs a body");
     expect(await err({ name: "x", at, action: { kind: "command", command: " " } })).toBe("a command job needs a command");

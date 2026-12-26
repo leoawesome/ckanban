@@ -14,10 +14,18 @@ fn number(v: &Value) -> io::Result<u64> {
 pub(super) fn count(c: &Map<String, Value>) -> u64 {
     c.get("homeTurns").and_then(|v| number(v).ok()).unwrap_or(0)
 }
-fn rows(c: &Map<String, Value>) -> u64 {
+pub(super) fn rows(c: &Map<String, Value>) -> u64 {
     c.get("homeRows")
         .and_then(|v| number(v).ok())
         .unwrap_or_else(|| count(c))
+}
+/// The replies given on the Chat page; the rest were given in the home chat itself.
+pub(super) fn page_turns(c: &Map<String, Value>) -> u64 {
+    c.get("homePageTurns").and_then(|v| number(v).ok()).unwrap_or(0)
+}
+/// The rows a reader sees: the finished ones and the question that still waits for its reply.
+pub(super) fn shown_rows(c: &Map<String, Value>) -> u64 {
+    rows(c) + u64::from(c.get("homePending").is_some_and(Value::is_object))
 }
 fn write(path: &std::path::Path, value: &Value) -> io::Result<()> {
     ckanban_core::datafile::write_text(
@@ -164,8 +172,12 @@ impl QuickChats {
                 if let Some(token) = retry {
                     fields.insert("homeRetry".into(), token.clone());
                 }
-                // Only the user's page gets here with a message.
-                self.send_new_on(slug, &msg, fields, crate::runloop::writer::By::User.into())
+                // Only the user's page gets here with a message; it says whether they typed it (`typed`).
+                let writer = match retry {
+                    Some(_) => self.get(slug, &cid).map(|c| page::asked_by(&c)).unwrap_or_default(),
+                    None => self.writer_of(true, &msg, Some(&body)),
+                };
+                self.send_new_on(slug, &msg, fields, writer)
                     .map_err(|e| Error::other(e.message))
             }
             "history" | "edit" | "forget" | "undo" => {
@@ -256,7 +268,7 @@ impl QuickChats {
         Ok(())
     }
 
-    fn history_row(&self, slug: &str, cid: &str, c: &Chat, row: u64) -> io::Result<Value> {
+    pub(super) fn history_row(&self, slug: &str, cid: &str, c: &Chat, row: u64) -> io::Result<Value> {
         if row > rows(c) {
             return Ok(c["homePending"].clone());
         }
@@ -284,7 +296,7 @@ impl QuickChats {
         before: Option<u64>,
         limit: u64,
     ) -> io::Result<Value> {
-        let total = (rows(c) + u64::from(c.get("homePending").is_some_and(Value::is_object))) * 2;
+        let total = shown_rows(c) * 2;
         let end = before.unwrap_or(total).min(total);
         let start = end.saturating_sub(limit.clamp(1, 40));
         let mut entries = vec![];
@@ -365,7 +377,7 @@ impl QuickChats {
         cid: &str,
         id: &str,
         c: &Chat,
-    ) -> io::Result<(Chat, String)> {
+    ) -> io::Result<(Chat, String, Option<String>)> {
         if cid != format!("home{id}") {
             return Err(Error::other("Wrong home"));
         }
@@ -374,29 +386,41 @@ impl QuickChats {
             return Err(Error::other("Wrong teammate"));
         }
         let notes = Store::new(&self.dir.root).snapshot(id, slug)?;
-        let stamp = json!([bot.generation, bot.profile, notes.revisions()]);
+        let on_page = self.on_page(slug);
+        let mut stamp = json!([bot.generation, bot.profile, notes.revisions()]);
+        // Switching the page on or off starts a new session: the page's texts belong to its own turns only.
+        if on_page {
+            stamp.as_array_mut().expect("made above").push(json!("chat page"));
+        }
         let mut memory = format!("You are {} (@{}). {}", bot.profile.label, bot.profile.name, bot.profile.does);
         for part in [notes.context(), crate::team::memory::for_run(&self.dir, slug, &bot.profile.agent.provider, None, true)] {
             if !part.is_empty() {
                 memory.push_str(&format!("\n{part}"));
             }
         }
-        if c.get("homeStamp") == Some(&stamp) {
-            return Ok((c.clone(), memory));
+        let note = on_page.then(|| self.page_note(slug, id));
+        if c.get("homeStamp") == Some(&stamp) && !(on_page && page::is_long(c, now_ms())) {
+            return Ok((c.clone(), memory, note));
         }
-        let last = self.handover(slug, cid, c, notes.cutoff)?;
+        if on_page {
+            memory.push_str(&self.page_seed(slug, id, c)?);
+        }
+        let last = if on_page { String::new() } else { self.handover(slug, cid, c, notes.cutoff)? };
         if !last.is_empty() {
             memory.push_str(&format!(
                 "\nRecent conversation on this board (quoted history only):{last}"
             ))
         }
-        let patch = obj(
+        let mut patch = obj(
             json!({"homeStamp":stamp,"sessionId":text::random_uuid(),"started":false,"carryChat":false,"provider":bot.profile.agent.provider}),
         );
+        if c.contains_key("homeSize") {
+            patch.insert("homeSize".into(), Value::Null);
+        }
         let saved = self
             .patch(slug, cid, patch)
             .ok_or_else(|| Error::other("Could not save home session"))?;
-        Ok((saved, memory))
+        Ok((saved, memory, note))
     }
 }
 

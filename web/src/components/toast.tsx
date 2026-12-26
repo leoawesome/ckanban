@@ -46,7 +46,8 @@ function forget(id: number) {
   held.delete(id);
 }
 
-export function dismissToast(id: number) {
+export function dismissToast(id: number): void {
+  if (outside) return outside.dismiss(id);
   const t = toasts.find((x) => x.id === id);
   if (!t || t.leaving) return;
   forget(id);
@@ -104,8 +105,33 @@ export function holdHidden(ids: number[]) {
   }
 }
 
+/** Where the messages of a page in a frame show: on the page around it. */
+export interface ToastHost { toast: typeof toast; dismiss: typeof dismissToast }
+let outside: ToastHost | null = null;
+/** In the frame: from now on every message goes to `host`. Null (tests): here again. */
+export const showToastsOutside = (host: ToastHost | null) => { outside = host; };
+/** On the page around a frame: takes its messages. `drop` removes those with a button, which can't work once the frame is gone. */
+export function frameToasts(): { host: ToastHost; drop: () => void } {
+  const mine = new Set<number>();
+  return {
+    host: {
+      toast: (text, opts) => {
+        const id = toast(text, opts);
+        if (opts?.action) mine.add(id);
+        return id;
+      },
+      dismiss: dismissToast,
+    },
+    drop: () => {
+      for (const id of mine) dismissToast(id);
+      mine.clear();
+    },
+  };
+}
+
 /** Small message at the bottom of the screen. Info goes after 4s, one with Undo after 8s; errors stay until closed. */
 export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number; always?: boolean; quiet?: boolean; same?: string } = {}): number {
+  if (outside) return outside.toast(text, opts);
   const tone = opts.tone ?? "info";
   // `quiet`: loading in the background failed. While the board isn't answering, its strip under the header says so once,
   // instead of an error per failed load. Everything else shows: nothing on the screen tells that a tap was lost.

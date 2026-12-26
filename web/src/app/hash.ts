@@ -1,3 +1,4 @@
+import { NO_PLACE, type ChatPlace } from "../features/chatpage/place";
 import { type CardPos } from "./keynav";
 
 /**
@@ -17,6 +18,30 @@ export function parseHash(hash = location.hash): { slug: string | null; ticket: 
 export function hashFor(slug: string | null, ticket?: string | null): string {
   if (!slug) return "#/";
   return `#/${encodeURIComponent(slug)}${ticket ? `/${encodeURIComponent(ticket)}` : ""}`;
+}
+
+const CHAT_HASH = "#/~chat";
+
+/** What a Chat page address shows: #/~chat, #/~chat/<teammate> or #/~chat/<teammate>/<board>/<ticket>. Null: another address. */
+export function chatRoute(hash = location.hash): ChatPlace | null {
+  const path = hash.replace(/\?.*$/, "");
+  if (path !== CHAT_HASH && !path.startsWith(`${CHAT_HASH}/`)) return null;
+  const [bot, board, id] = path.slice(CHAT_HASH.length + 1).split("/").map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  });
+  if (!bot) return NO_PLACE;
+  return { bot, ticket: board && id ? { board, id } : null };
+}
+
+/** `main`: the teammate to name when a ticket stands beside the main one's chat (the address needs a name before it). */
+export function chatHash({ bot, ticket }: ChatPlace, main?: string): string {
+  const who = bot ?? (ticket ? main : null);
+  if (!who) return CHAT_HASH;
+  return [CHAT_HASH, who, ...(ticket ? [ticket.board, ticket.id] : [])].map((p, i) => (i ? encodeURIComponent(p) : p)).join("/");
 }
 
 /** Where the arrow keys stop: the cards, the Tracking row's own button and Done's "See all". */

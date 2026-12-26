@@ -1,3 +1,4 @@
+import { inTicketFrame } from "./ticketFrame";
 import type { useAppKeys } from "./useAppKeys";
 import { snoozeAgainBody } from "../lib/snooze";
 import { useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
@@ -77,7 +78,10 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
         const label = leaves ? placeLabel(boardColumnOf(saved)) : COLUMNS.find((c) => c.id === status)?.label ?? status;
         // Done is a shipping moment (ship/ShipMoment.tsx): this toast is its "Shipped", with Undo.
         toast(status === "done" ? <>{doneWords(before)}: <b>{before.title}</b></> : <>Moved to {label}: <b>{before.title}</b></>, {
-          action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false, false, leaves ? { tracking: before.tracking, snoozed: before.snoozed } : undefined); } },
+          action: { label: "Undo", run: () => {
+            if (slugRef.current === board) return void move(id, before.status, before.order, false, false, leaves ? { tracking: before.tracking, snoozed: before.snoozed } : undefined);
+            elsewhere(board, id, before.title, { status: before.status, order: before.order, ...(leaves && before.tracking?.on ? { tracking: true } : {}) });
+          } },
         });
       }
     } catch (e: any) {
@@ -92,6 +96,13 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
       // Its id goes along: a Done card beyond the first page comes back where it was.
       loadTickets(board, [id]).catch(() => {});
     }
+  };
+
+  /** Undo beside the chat, where the next ticket is often on another board: that board gets it without being shown. */
+  const elsewhere = (board: string, id: string, title: string, back: Parameters<typeof api.updateTicket>[2]) => {
+    if (!inTicketFrame()) return;
+    noteOwnAction(`${board}/${id}`);
+    api.updateTicket(board, id, back).catch((e) => tapFailed(e, "undo the change to", title));
   };
 
   // D on a focused Review card; focus stays at the same spot on the board for the next key.
@@ -109,7 +120,7 @@ export function useCardMoves({ bringBack, live, loadTickets, setTickets, slug, s
     setTickets((ts) => ts.map((x) => (x.id === id ? { ...x, pinnedAt: on ? new Date().toISOString() : null } : x)));
     api.updateTicket(board, id, { pinned: on }).then(() => {
       if (undo) toast(<>{on ? "Pinned" : "Unpinned"} <b>{t.title}</b></>, {
-        action: { label: "Undo", run: () => { if (slugRef.current === board) pin(id, !on, false); } },
+        action: { label: "Undo", run: () => (slugRef.current === board ? pin(id, !on, false) : elsewhere(board, id, t.title, { pinned: !on })) },
       });
     }, (e) => {
       tapFailed(e, on ? "pin" : "unpin", t.title);

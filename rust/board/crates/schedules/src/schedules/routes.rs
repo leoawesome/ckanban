@@ -304,7 +304,7 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             }
             let by = by.as_deref();
             if n == 3 && m == "POST" {
-                let j = s.create_job(slug, &body(r)?, by, source_depth(s, r, slug))?;
+                let j = s.create_job(slug, &body(r)?, by, source_depth(s, r, slug), r.live.as_ref())?;
                 noted(&format!("Scheduled the job \"{}\"", super::st(&j, "name")));
                 return Ok((201, Some(s.job_view(slug, &j))));
             }

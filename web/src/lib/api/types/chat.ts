@@ -87,6 +87,8 @@ export interface SessionSummary {
   openQuestions: number;
   /** The newest form without an answer in the chat, by its entry's uuid; also after it was skipped or closed. */
   openFormId?: string | null;
+  /** When it was asked; missing in a summary an older version saved. */
+  openFormAt?: string | null;
   pendingProposal: { title: string; description: string } | null;
   /** The pending card's id (its propose_ticket call), only with a pending proposal. */
   pendingProposalId?: string;

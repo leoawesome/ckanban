@@ -1,0 +1,293 @@
+//! The chats: which teammates are in the list, one chat's entries (messages, replies and the board's lines, by time) and
+//! sending. The messages are the teammate's home chat on the chats' home board (`QuickChats::page_*`).
+
+use std::cmp::Ordering;
+
+use ckanban_core::time;
+use serde_json::{Map, Value, json};
+
+use super::{ChatPage, Fail, Place, lines, news::quote};
+
+const PAGE: usize = 30;
+const PAGE_MAX: usize = 60;
+
+/// The open tickets a new session is told about at most.
+const OPEN_MAX: usize = 30;
+
+/// Where an entry stands: its time, then its rank among entries of the same time. Every entry has its own.
+pub(super) type Spot = (f64, String);
+
+/// Entries found going back in a chat: newest first, each with its spot and the row it came from (0: a line).
+pub(super) struct Found {
+    pub entries: Vec<(Spot, u64, Value)>,
+    /// The row the reading began at.
+    pub top: u64,
+    /// The cursor for what is older; None at the beginning of the chat.
+    pub older: Option<String>,
+}
+
+fn older(a: &Spot, b: &Spot) -> Ordering {
+    a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+}
+
+/// `before`: the spot of the oldest entry sent, and the newest row that may still have an older one.
+fn cursor(s: &str) -> Option<(Spot, u64)> {
+    let mut p = s.splitn(3, '~');
+    let ms: f64 = p.next()?.parse().ok()?;
+    let row = p.next()?.parse().ok()?;
+    Some(((ms, p.next()?.to_string()), row))
+}
+
+impl ChatPage {
+    pub(crate) fn place(&self, bot: &str) -> Result<Place, Fail> {
+        let (_, home) = self.settings().map_err(|e| (500, e))?;
+        let home = home.ok_or((404, "There is no board yet".to_string()))?.0;
+        let known = self.d.chats.page_bots().map_err(|e| (500, e.to_string()))?.0.iter().any(|b| b.id == bot);
+        // A teammate that was deleted keeps its chat to read.
+        if !known && self.d.chats.page_rows(&home, bot) == 0 {
+            return Err((404, "no such teammate".into()));
+        }
+        Ok(Place { home, bot: bot.to_string() })
+    }
+
+    /// `view` without what was said last, for a caller that isn't the user: a chat's words are the user's alone.
+    pub fn hide_words(v: &mut Value) {
+        for c in v["chats"].as_array_mut().into_iter().flatten() {
+            c["last"] = Value::Null;
+        }
+    }
+
+    /// `GET /api/chat-page` (blocking).
+    pub fn view(&self) -> Result<Value, Fail> {
+        let (on, home) = self.settings().map_err(|e| (500, e))?;
+        let mut chats: Vec<Value> = Vec::new();
+        if let (true, Some((home, _))) = (on, &home) {
+            let (bots, main) = self.d.chats.page_bots().map_err(|e| (500, e.to_string()))?;
+            let added = self.object("settings.json")?["added"].as_array().cloned().unwrap_or_default();
+            let written = self.d.chats.page_written(home);
+            for b in &bots {
+                let is_main = main.as_ref() == Some(&b.id);
+                let listed = is_main || written.contains(&b.id) || added.iter().any(|a| a.as_str() == Some(&b.id));
+                if !listed {
+                    continue;
+                }
+                let at = Place { home: home.clone(), bot: b.id.clone() };
+                let last = self.last(&at);
+                chats.push(json!({
+                    "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": is_main,
+                    "running": self.d.chats.is_running(home, &crate::quickchat::service::page::home_id(&b.id)),
+                    "last": last, "fresh": self.fresh(&at),
+                }));
+            }
+            // The main one first, then whoever wrote last.
+            let when = |c: &Value| c["last"]["at"].as_str().unwrap_or("").to_string();
+            chats.sort_by(|a, b| b["main"].as_bool().cmp(&a["main"].as_bool()).then_with(|| when(b).cmp(&when(a))));
+        }
+        let fresh: u64 = chats.iter().filter_map(|c| c["fresh"].as_u64()).sum();
+        Ok(json!({ "on": on, "home": home.as_ref().map(|h| &h.0), "homeName": home.as_ref().map(|h| &h.1), "chats": chats, "fresh": fresh }))
+    }
+
+    /// The newest thing in a chat, for the list: `{at, from: "you"|"teammate"|"board", text}`.
+    fn last(&self, at: &Place) -> Value {
+        let n = self.d.chats.page_rows(&at.home, &at.bot);
+        if let Some(q) = self.d.chats.page_queue(&at.home, &at.bot).pop() {
+            let text: String = q["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+            return json!({ "at": q["at"], "from": "you", "text": text });
+        }
+        let row = (n > 0).then(|| self.d.chats.page_row(&at.home, &at.bot, n).ok()).flatten();
+        let short = |t: &Value| t.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect::<String>();
+        let said = row.map(|r| {
+            let from = if r["assistant"].is_string() { "teammate" } else { "you" };
+            json!({ "at": r["at"], "from": from, "text": short(if from == "you" { &r["user"] } else { &r["assistant"] }) })
+        });
+        let line = self.lines.newest(at, 1, lines::is_news).pop();
+        match (said, line) {
+            (s, Some(l)) if s.as_ref().is_none_or(|s| l["at"].as_str() > s["at"].as_str()) => {
+                let words = if l["what"] == "reminder" { &l["text"] } else { &l["title"] };
+                json!({ "at": l["at"], "from": "board", "what": l["what"], "text": short(words) })
+            }
+            (s, _) => s.unwrap_or(Value::Null),
+        }
+    }
+
+    /// The board's lines the user hasn't seen: those after the time in `seen.json`.
+    fn fresh(&self, at: &Place) -> usize {
+        let from = self.files.load("seen.json").ok().and_then(|v| v[&at.home][&at.bot].as_f64()).unwrap_or(0.0);
+        self.lines.since(at, from).iter().filter(|l| lines::is_news(l) && lines::ms(l) > from).count()
+    }
+
+    /// `POST .../seen`: the user has the chat in front of them.
+    pub fn seen(&self, at: &Place) -> Result<Value, Fail> {
+        {
+            let _l = self.lock.lock();
+            let mut v = self.object("seen.json")?;
+            if !v[&at.home].is_object() {
+                v[&at.home] = json!({});
+            }
+            v[&at.home][&at.bot] = json!(time::now_ms());
+            self.files.save("seen.json", &v).map_err(|e| (500, e))?;
+        }
+        self.emit(Some(&at.bot));
+        Ok(json!({ "ok": true }))
+    }
+
+    /// `PUT` and `DELETE /api/chat-page/chats/:bot`: a teammate the user added to the list, or took off it. A chat with
+    /// messages stays in the list.
+    pub fn list_chat(&self, at: &Place, on: bool) -> Result<Value, Fail> {
+        {
+            let _l = self.lock.lock();
+            let mut v = self.object("settings.json")?;
+            let mut l = v["added"].as_array().cloned().unwrap_or_default();
+            l.retain(|b| b.as_str() != Some(&at.bot));
+            if on {
+                l.push(at.bot.clone().into());
+            }
+            v["added"] = Value::Array(l);
+            self.files.save("settings.json", &v).map_err(|e| (500, e))?;
+        }
+        self.emit(None);
+        self.view()
+    }
+
+    /// `GET /api/chat-page/chats/:bot?before=&limit=` (blocking): the newest entries before `before`, oldest first.
+    pub fn read(&self, at: &Place, before: Option<&str>, limit: Option<usize>) -> Result<Value, Fail> {
+        let chat = self.d.chats.page_view(&at.home, &at.bot);
+        let running = chat.as_ref().is_some_and(|c| c["running"] == true);
+        let found = self.back(at, before, limit.unwrap_or(PAGE).clamp(1, PAGE_MAX), running)?;
+        let mut entries: Vec<Value> = found.entries.into_iter().rev().map(|f| f.2).collect();
+        // What waits its turn comes after everything else, also after a line written since: it is answered last.
+        if before.is_none_or(str::is_empty) {
+            for q in self.d.chats.page_queue(&at.home, &at.bot) {
+                entries.push(json!({ "uuid": format!("{}-{}", at.bot, q["id"].as_str().unwrap_or("")), "at": q["at"], "kind": "user", "text": q["text"], "queued": true }));
+            }
+        }
+        let tickets = self.named_in(&entries);
+        Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets }))
+    }
+
+    /// Reads back from `before` (none: the newest) until it has `limit` entries. `running`: the last question has a
+    /// reply on its way.
+    pub(super) fn back(&self, at: &Place, before: Option<&str>, limit: usize, running: bool) -> Result<Found, Fail> {
+        let rows = self.d.chats.page_rows(&at.home, &at.bot);
+        let (end, top) = match before.filter(|b| !b.is_empty()) {
+            None => ((f64::INFINITY, String::new()), rows),
+            Some(b) => cursor(b).map(|(s, r)| (s, r.min(rows))).ok_or((400, "before isn't a place in this chat".to_string()))?,
+        };
+        let within = |s: &Spot| older(s, &end) == Ordering::Less;
+        // (spot, row it came from, entry). One more than asked tells whether there is anything older.
+        let mut found: Vec<(Spot, u64, Value)> = Vec::new();
+        let mut row = top;
+        while row > 0 && found.len() <= limit {
+            let r = self.d.chats.page_row(&at.home, &at.bot, row).map_err(|e| (500, e.to_string()))?;
+            let done = time::value_ms(r.get("at")).unwrap_or(0.0);
+            let asked = r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done);
+            let uuid = |k: &str| format!("{}-{row}-{k}", at.bot);
+            let answered = r["assistant"].is_string();
+            if answered || !(running && row == rows) {
+                let spot = (if answered { done } else { asked }, format!("a{row:012}1"));
+                if within(&spot) {
+                    let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(spot.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
+                    if answered {
+                        self.add_marks(at, asked, done, &mut e);
+                    } else {
+                        e["incomplete"] = true.into();
+                        e["retry"] = if row == rows { r["token"].clone() } else { Value::Null };
+                    }
+                    found.push((spot, row, e));
+                }
+            }
+            let spot = (asked, format!("a{row:012}0"));
+            if r["user"].is_string() && within(&spot) {
+                found.push((spot, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
+            }
+            row -= 1;
+        }
+        let spot = |l: &Value| (lines::ms(l), format!("b{}", l["uuid"].as_str().unwrap_or("")));
+        for l in self.lines.newest(at, limit + 1, |l| lines::is_news(l) && within(&spot(l))) {
+            let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
+                "what": l["what"], "board": l["board"], "ticketId": l["ticketId"], "title": l["title"], "text": l["text"] });
+            found.push((spot(&l), 0, e));
+        }
+        found.sort_by(|a, b| older(&b.0, &a.0));
+        let more = found.len() > limit;
+        found.truncate(limit);
+        // The rows still to read: the oldest one sent (its question may not be), or the one below what was read.
+        let next = found.iter().filter(|f| f.1 > 0).map(|f| f.1).min().unwrap_or(top);
+        let cut = found.last().filter(|_| more).map(|f| format!("{}~{next}~{}", f.0.0, f.0.1));
+        Ok(Found { entries: found, top, older: cut })
+    }
+
+    /// The open tickets this chat handed out, for a session that starts anew, last changed first; "" for none.
+    pub fn open_text(&self, home: &str, bot: &str) -> String {
+        if self.home().as_deref() != Some(home) {
+            return String::new();
+        }
+        let mut open: Vec<(String, String, String)> = Vec::new();
+        for ((board, id), who) in self.handed() {
+            if who != bot {
+                continue;
+            }
+            if let Some(t) = self.d.core.index.list(&board).get(&id).filter(|t| t.status != "done") {
+                open.push((t.s("updatedAt").unwrap_or("").to_string(), board, id));
+            }
+        }
+        open.sort_by(|a, b| b.cmp(a));
+        let bots = self.d.chats.page_bots().map(|b| b.0).unwrap_or_default();
+        let handle = |id: &str| bots.iter().find(|b| b.id == id).map_or(id.to_string(), |b| b.profile.name.clone());
+        let mut out: Vec<String> = open
+            .iter()
+            .take(OPEN_MAX)
+            .map(|(_, board, id)| {
+                let t = self.ticket(board, id);
+                let ask = t["ask"].as_str().map(|a| format!(": {}", quote(a))).unwrap_or_default();
+                format!("- {id} on board {board} [{}] {}, @{}{ask}", t["state"].as_str().unwrap_or(""), quote(t["title"].as_str().unwrap_or("")), handle(t["who"].as_str().unwrap_or("")))
+            })
+            .collect();
+        if open.len() > OPEN_MAX {
+            out.push(format!("...and {} more", open.len() - OPEN_MAX));
+        }
+        out.join("\n")
+    }
+
+    /// What a reply handed out and saved: the lines written between its question and its end.
+    fn add_marks(&self, at: &Place, from: f64, to: f64, e: &mut Value) {
+        for l in self.lines.since(at, from).iter().take_while(|l| lines::ms(l) <= to) {
+            match l["what"].as_str() {
+                Some("handed") => {
+                    let t = json!({ "board": l["board"], "ticketId": l["ticketId"], "title": l["title"] });
+                    let list = e["tickets"].as_array_mut().expect("made above");
+                    if !list.contains(&t) {
+                        list.push(t);
+                    }
+                }
+                Some("saved") => {
+                    let text = l["text"].as_str().unwrap_or("");
+                    e["saved"] = e["saved"].as_str().map_or(text.to_string(), |s| format!("{s}\n{text}")).into();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The tickets these entries name, each as it is now: `{"<board>/<id>": ticket}`.
+    fn named_in(&self, entries: &[Value]) -> Value {
+        let mut out = Map::new();
+        for t in entries.iter().flat_map(|e| std::iter::once(e).chain(e["tickets"].as_array().into_iter().flatten())) {
+            if let (Some(b), Some(id)) = (t["board"].as_str(), t["ticketId"].as_str()) {
+                out.entry(format!("{b}/{id}")).or_insert_with(|| self.ticket(b, id));
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// `POST .../messages` `{text, typed}` or `{retry}`: 202 with the chat, or `{accountBlock}`.
+    pub fn send(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
+        let m = if body["retry"].is_string() { json!({ "retry": body["retry"] }) } else { json!({ "text": body["text"], "typed": body["typed"] }) };
+        self.d.chats.page_send(&at.home, &at.bot, m).map_err(|e| (409, e.to_string()))
+    }
+
+    pub fn stop(&self, at: &Place) -> Value {
+        self.d.chats.stop(&at.home, &crate::quickchat::service::page::home_id(&at.bot));
+        json!({ "ok": true })
+    }
+}
