@@ -2243,6 +2243,10 @@ mod keep_tests {
     }
 
     fn board() -> (tempfile::TempDir, Arc<Core>, Arc<RunLoop>) {
+        board_with(Arc::new(ColdBig))
+    }
+
+    fn board_with(sessions: Arc<dyn SessionInfo>) -> (tempfile::TempDir, Arc<Core>, Arc<RunLoop>) {
         let d = tempfile::tempdir().unwrap();
         let project = d.path().join("project");
         std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
@@ -2259,7 +2263,7 @@ mod keep_tests {
             bus: core.bus.clone(),
             families: Families::new(core.tickets.clone(), core.reads.clone()),
             git,
-            sessions: Arc::new(ColdBig),
+            sessions,
             huddles: Arc::new(StandIn),
             browsers: None,
             devices: Arc::new(StandIn),
@@ -2298,6 +2302,34 @@ mod keep_tests {
         let id = main_ticket(&core);
         let _ = runs.chat("b", &id, "carry on", ChatOptions::default());
         assert!(started_fresh(&core, &id), "without keep the cold, big chat starts fresh as before");
+    }
+
+    /// Right after a start the board hasn't looked at any session yet: the wake reads the size itself (t_20261226_5bmk).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_wake_right_after_a_restart_knows_the_chats_size() {
+        struct NotReadYet;
+        impl SessionInfo for NotReadYet {
+            fn summary(&self, _: &str) -> Option<Value> {
+                None
+            }
+            fn summary_now(&self, id: &str) -> Option<Value> {
+                ColdBig.summary(id)
+            }
+            fn version(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn entries(&self, _: &str) -> Vec<Value> {
+                Vec::new()
+            }
+        }
+        let (_d, core, runs) = board_with(Arc::new(NotReadYet));
+        for main in [true, false] {
+            let id = main_ticket(&core);
+            let wait = json!({ "dueAt": "2099-01-01T00:00:00.000Z", "note": "check it live", "setAt": "2026-01-01T00:00:00.000Z", "wait": { "kind": "restart" } });
+            core.tickets.patch("b", &id, obj(json!({ "main": main, "outcome": "done", "followUp": wait }))).unwrap();
+            let _ = runs.wake_follow_up("b", &id, false);
+            assert!(started_fresh(&core, &id), "main: {main}");
+        }
     }
 
     /// The check after a late restart: a plain ticket's cold, big chat isn't reread in full for it (t_20261226_5bmk).

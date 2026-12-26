@@ -183,6 +183,11 @@ impl RunLoop {
 
     /// `wakeFollowUp`: wake the conversation for its follow-up. manual: the user's Follow up now.
     pub fn wake_follow_up(&self, slug: &str, id: &str, manual: bool) -> Result<Arc<Tk>, RunError> {
+        // `auto_fresh` asks for the chat's size under the lock below: read here if the board hasn't since its start (kept
+        // from then on), so no transcript is parsed while the lock is held.
+        if let Some(s) = self.get(slug, id).as_deref().and_then(|t| t.s("sessionId")).filter(|s| !s.is_empty()) {
+            let _ = self.sessions.summary_now(s);
+        }
         // One decision: the button and the watcher can't both wake it.
         let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;

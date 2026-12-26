@@ -508,7 +508,9 @@ impl RunLoop {
         if t.is("freshSession") || !t.is("sessionId") || !(self.seeds_from_status(slug, &t) || late_check()) {
             return t;
         }
-        let Some(cache) = ts(&t, "sessionId").and_then(|s| self.sessions.summary(s)).and_then(|s| s.get("cache").cloned()).filter(|c| c.is_object()) else { return t };
+        // Right after a start the watcher hasn't looked at the chat yet; `wake_follow_up` has read it for this.
+        let summary = |s: &str| if follow_up { self.sessions.summary_now(s) } else { self.sessions.summary(s) };
+        let Some(cache) = ts(&t, "sessionId").and_then(summary).and_then(|s| s.get("cache").cloned()).filter(|c| c.is_object()) else { return t };
         let at = cache.get("at").and_then(Value::as_str).and_then(ckanban_core::time::parse_date);
         let ttl = match cache.get("ttl").and_then(Value::as_str) {
             Some("5m") => 300_000.0,
