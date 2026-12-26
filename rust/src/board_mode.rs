@@ -3017,6 +3017,9 @@ fn team_words(method: &str, parts: &[String], body: &[u8]) -> String {
         ("jobs", ..) => "Changed which teammate does which job".into(),
         _ => format!("Changed the team ({method} /{})", parts[2..].join("/")),
     };
+    if what.is_empty() {
+        return what;
+    }
     let what: String = what.trim().chars().take(200).collect();
     format!("{what} (board {})", p(1))
 }

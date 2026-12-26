@@ -101,6 +101,7 @@ test("instructions are read first, saved for one place, kept in the history with
     expect(words).toContain("Changed the instructions of the teammate @maple (chat_page)");
     expect(words).toContain("Took back a change of the instructions of the teammate @maple (everywhere)");
     expect(words).not.toContain("(instructions @maple)");
+    expect(notes.map((n: any) => n.text ?? n.body ?? "").filter((t: string) => /^\s*(\(|\.|$)/.test(t))).toEqual([]);
 
     // A caller that only claims to be a chat can't.
     const fake = await startMcp(d, { env: { CKANBAN_QUICK_CHAT: `red/home${id}` } });
