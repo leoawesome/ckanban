@@ -5,6 +5,8 @@
 //! - `GET /api/profiles/:p/tickets/:id/usage` and `.../activity[?before=<byte>]` (`src/api/ticket-info.ts`).
 //! - `GET /api/team-usage` (`src/api/system.ts`).
 //! - `GET /api/plan`: the plan's windows now, the dollar → plan % rates and how many tickets work (`plan.rs`).
+//! - `GET /api/plan/sessions[?session=&offset=&limit=&fresh=1]`: which tickets and chats used a 5-hour window
+//!   (`plan_use.rs`).
 
 use std::sync::Arc;
 
@@ -17,7 +19,7 @@ use crate::runs::side_call::read_side_spend;
 /// Whether these routes answer the request (`parts`: the decoded path after `/api/`).
 pub fn claims(method: &str, parts: &[String]) -> bool {
     let p = |i: usize| parts.get(i).map(String::as_str);
-    if p(0) == Some("team-usage") || (p(0) == Some("plan") && parts.len() == 1) {
+    if p(0) == Some("team-usage") || (p(0) == Some("plan") && (parts.len() == 1 || (parts.len() == 2 && p(1) == Some("sessions")))) {
         return method == "GET";
     }
     if p(0) != Some("profiles") || parts.len() < 3 {
@@ -42,7 +44,20 @@ pub struct Call<'a> {
     pub before: Option<String>,
     /// The plan usage answer (`usage.get()`), for a ticket's Usage tab.
     pub plan: &'a (dyn Fn() -> BoxFuture<'static, Value> + Send + Sync),
+    /// What `/api/plan/sessions` asks; None where it isn't answered (a shared ticket).
+    pub sessions: Option<Sessions>,
 }
+
+pub struct Sessions {
+    pub query: super::plan_use::Query,
+    /// `fresh=1`.
+    pub fresh: bool,
+    /// Whether a quick chat or Chat page chat answers now: (board, chat).
+    pub chat_running: Arc<dyn Fn(&str, &str) -> bool + Send + Sync>,
+}
+
+/// How long Refresh waits for the background job's next pass; the list shows what it had when that takes longer.
+const FRESH_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub struct Answer {
     pub status: u16,
@@ -61,6 +76,23 @@ pub async fn answer(x: &Arc<Extras>, c: &Call<'_>) -> Answer {
     if c.parts[0] == "team-usage" {
         let x = x.clone();
         return match tokio::task::spawn_blocking(move || x.team_usage()).await {
+            Ok(v) => ok(v),
+            Err(e) => fail(500, e.to_string()),
+        };
+    }
+    if c.parts[0] == "plan" && c.parts.len() == 2 {
+        let Some(ask) = &c.sessions else { return fail(404, "not found") };
+        // The session going on now is brought up to date in the background while a screen shows it.
+        if ask.query.session.is_none() || ask.fresh {
+            let mut passes = x.plan.passes.subscribe();
+            x.plan.wanted.notify_one();
+            if ask.fresh {
+                let _ = tokio::time::timeout(FRESH_WAIT, passes.changed()).await;
+            }
+        }
+        let (x, q, chats) = (x.clone(), ask.query.clone(), ask.chat_running.clone());
+        return match tokio::task::spawn_blocking(move || x.plan_sessions(&q, ckanban_core::time::now_ms(), &*chats)).await {
+            Ok(v) if v["gone"] == true => fail(404, "that 5-hour session isn't kept any more"),
             Ok(v) => ok(v),
             Err(e) => fail(500, e.to_string()),
         };

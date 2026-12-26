@@ -1589,7 +1589,16 @@ impl BoardMode {
             Box::pin(async move { v })
         };
         let before = query_value(req.uri().query(), "before");
-        let call = xr::Call { method: &method, parts: &parts, count_only, before, user: &user, plan: &plan };
+        let ask = |k: &str| query_value(req.uri().query(), k);
+        let query = ckanban_board::extras::plan_use::Query {
+            session: ask("session").filter(|x| !x.is_empty()),
+            offset: ask("offset").and_then(|x| x.parse().ok()).unwrap_or(0),
+            limit: ask("limit").and_then(|x| x.parse().ok()),
+        };
+        let chats = self.chats.clone();
+        let chat_running: Arc<dyn Fn(&str, &str) -> bool + Send + Sync> = Arc::new(move |slug, id| chats.is_running(slug, id));
+        let sessions = Some(xr::Sessions { query, fresh: ask("fresh").as_deref() == Some("1"), chat_running });
+        let call = xr::Call { method: &method, parts: &parts, count_only, before, user: &user, plan: &plan, sessions };
         let a = xr::answer(&self.extras, &call).await;
         if mutation && a.status < 400 {
             let what = match parts.get(3).map(String::as_str) {

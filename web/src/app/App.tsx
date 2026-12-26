@@ -59,6 +59,7 @@ import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingA
 import { aiName, askFace, cantLine, chatBots } from "../features/quickchat/floatingAis";
 import { copyHistoricFaces, loadAvatars, useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
+import type { UseTarget } from "../features/usage/PlanSessions";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
 import { useUsageAlert } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
@@ -1692,6 +1693,33 @@ export function App() {
       toast((e as Error).message, { tone: "error" });
     }
   };
+  /** A quick chat of any board, from "What used the 5 hours": it opens once that board is shown. */
+  const [chatWanted, setChatWanted] = useState<{ board: string; chat: QuickChat } | null>(null);
+  useEffect(() => {
+    if (!chatWanted || chatWanted.board !== slug) return;
+    // The chat of a teammate that is gone shows in the window of the one asked by default.
+    const face = !chatWanted.chat.face || chatWanted.chat.goneTeammate ? askAi : chatWanted.chat.face;
+    if (!face) return;
+    setChatWanted(null);
+    // The Chat page has no chat windows: they float over the board.
+    if (!phone && phoneTab === "chat") showPhoneTab("board");
+    sideActions.current.open({ ...chatWanted.chat, face });
+  }, [chatWanted, slug, askAi]);
+  /** A row of "What used the 5 hours": its ticket or chat, on any board. */
+  const openUse = async (to: UseTarget) => {
+    if (to.kind === "ticket") return openShared(to.board, to.id);
+    if (to.kind === "chatPage") {
+      if (!chatPage.state?.on) return void toast("The Chat page is off. Turn it on under Team, Defaults.");
+      return afterBackSteps(() => void openMateChat(to.bot!));
+    }
+    try {
+      const chat = await api.chat1(to.board, to.id);
+      if (chat.ticketId) return openShared(to.board, chat.ticketId);
+      afterBackSteps(() => { if (switchBoard(to.board)) setChatWanted({ board: to.board, chat }); });
+    } catch (e) {
+      toast(`Couldn't open the chat: ${(e as Error).message}`, { tone: "error" });
+    }
+  };
   // Switched off while it was open: the board.
   useEffect(() => { if (chatPage.state?.on === false && phoneTab === "chat") setPhoneTab("board"); }, [chatPage.state?.on, phoneTab]);
 
@@ -1777,7 +1805,7 @@ export function App() {
     note: pill ? <RestartNote note={pill} /> : null,
     row: <>
       <InboxButton named total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
-      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} meters={windowWidth < 1440 ? 1 : 2} />
+      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} meters={windowWidth < 1440 ? 1 : 2} />
       <HeaderMenu icon={<MoreIcon />} items={chatMore} footer={menuFooter} />
     </>,
     corner: <>
@@ -1792,7 +1820,7 @@ export function App() {
           },
         }, ...chatMore]} />
       </div>
-      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} popupOnly />
+      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} popupOnly />
     </>,
   } : undefined;
   // The dock's red count: cards in this board's Need me.
@@ -1832,7 +1860,7 @@ export function App() {
           {profile && (msgRoute || (!routine && phoneTab !== "board" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{PHONE_TAB_NAMES[msgRoute ? "inbox" : phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
-        <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken}
+        <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse}
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
         {pill && <RestartNote note={pill} />}
         {profile && !msgRoute && !routine && (phoneTab === "board" && (!phone || compactSearch)) && (
@@ -2051,7 +2079,7 @@ export function App() {
           teamNews={huddlesLive(liveHuddles)} chat={chatPage.state?.on ? chatPage.state.fresh : undefined} />
       )}
       {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
-        usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
+        usage={<UsageBox state={usage} onOpenUse={(to) => { setMenuOpen(false); openUse(to); }} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
       {phoneAccess && (
         <PhoneAccessDialog start={phoneAccess === "cloudflare" ? "cloudflare" : undefined} onClose={() => setPhoneAccess(false)}
           onOpenTicket={openFromDialog(() => setPhoneAccess(false))} />

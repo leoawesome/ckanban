@@ -40,7 +40,7 @@ import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning,
 import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, RoutineRun, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { AlwaysOk, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
-import type { PlanTotals, TeamUsage } from "./types/usage";
+import type { PlanSessions, PlanTotals, TeamUsage } from "./types/usage";
 import type { ShareAddress, ShareMessage, ShareMessagePage, SharesState, ShareVia, ShareView } from "./types/share";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
@@ -127,6 +127,15 @@ export const api = {
   usage: (fresh = false) => req<UsageResult>("GET", `/api/usage${fresh ? "?fresh=1" : ""}`),
   /** The header's plan numbers: 5-hour and week % now, the dollar → % rates, tickets working. */
   planTotals: () => req<PlanTotals>("GET", "/api/plan"),
+  /** What used a 5-hour session (`session` null: the one going on). `fresh`: after a new plan check. */
+  planSessions: (session: string | null, { offset = 0, limit, fresh }: { offset?: number; limit?: number; fresh?: boolean } = {}) => {
+    const q = new URLSearchParams();
+    if (session) q.set("session", session);
+    if (offset) q.set("offset", String(offset));
+    if (limit) q.set("limit", String(limit));
+    if (fresh) q.set("fresh", "1");
+    return req<PlanSessions>("GET", `/api/plan/sessions${q.size ? `?${q}` : ""}`);
+  },
   version: () => req<VersionInfo>("GET", "/api/version"),
   /** Update now: the user only; 202 started, 200 with `alreadyRunning` when one runs or waits for its restart. */
   updateNow: () => req<UpdateInstall & { alreadyRunning: boolean }>("POST", "/api/update", {}),

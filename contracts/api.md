@@ -313,6 +313,7 @@ Text messages are JSON with `t`; a binary message is one JPEG, always right afte
 | GET | `/api/usage` | query `fresh=1` asks Anthropic now (still at most one call a minute) | 200 `UsageView` (usage-cache.ts), see "Plan usage" below | |
 | GET | `/api/spend` | | 200 `SpendIndex.recent()` (spend.ts): `{ day, costUsd, boards }`, see "Today's spend" below | |
 | GET | `/api/plan` | | 200 `{plans: {claude: {fiveHour, week}}, working, fetchedAt, error?, stale?}`, each window `{utilization, resetsAt, pctPerUsd}`, see "Plan %" below | |
+| GET | `/api/plan/sessions` | `?session=&offset=&limit=&fresh=1` | 200 `{ready: false}` or `{ready: true, session, earlier, later, known, rows, total, biggest, rest}`, see "What used the 5 hours" below | 404 session not kept |
 | GET | `/api/team-usage` | | 200 `{teammates: {name: Usage}, templates: {name: Usage}}`, `Usage {huddles, lastUsed, costUsd, recent: [{board, huddle, ticket, title, at, costUsd}]}` (newest first, at most 5), over every board's huddles, closed ones included | |
 | GET | `/api/awake` | | 200 `{held: boolean}` | |
 | GET | `/api/disk` | | 200 `{freeBytes, low, lowBelowBytes, checkedAt}`: free space on the disk holding the data folder (and the ticket copies), read with `statvfs` and kept a minute; `low` is `freeBytes < lowBelowBytes` (10 GB); `freeBytes` null (not low) when it can't be read. `CKANBAN_FAKE_FREE_GB` replaces the reading (tests) | |
@@ -389,6 +390,25 @@ agents and its side calls. Where it is served:
   with enough activity; null without history: show dollars), `working` (tickets running), `fullUntil` (ISO: until when
   Claude tickets wait for a limit, the earliest reset over every account that may take over, as in the tickets'
   `limit.resetAt`; null while Claude can work) and `credit` ("Use extra credit": on, only new tickets wait).
+- What used the 5 hours (`GET /api/plan/sessions`): the tickets and chats that used one 5-hour session, on every board.
+  `ready: false`: the board still reads its logs after a start, ask again. `session` (query): an id from `earlier` or
+  `later`; without it the one going on now (`session: null` when none is). Only that one and those that ended within
+  7 days; another id gives 404. `earlier` and `later` are the ids beside it (`later: "now"` for the current one; null: no
+  further). `session: {id, current, start, end, percent, seenAt}`, `percent` as Claude last said. Parts with the same
+  reset time (an account left and used again) are one session.
+  - `rows`: biggest share first, `offset` and `limit` (5 when missing, at most 200) of `total`: `{kind: "ticket" | "chat" |
+    "chatPage", board, boardName, id, title, bot, percent, working, parts}`. A ticket below a main ticket counts in the
+    row of the highest main ticket above it; `parts: [{id, title, percent, working, own}]` then has the main ticket's own
+    work first (`own`, also at 0) and each ticket below it that ran. `parts` is empty for one that ran alone. `biggest`:
+    the biggest row's percent.
+  - `rest: {percent, kinds}`: everything on this computer that has no row. `kinds` names what is in it, biggest first:
+    `alerts`, `dreaming`, `huddles`, `trials` (sessions that tickets started themselves), `deleted`, `terminal`.
+  - `known: false`: the session's cost isn't known (yet); then no rows and `rest: null`.
+  - The shares are estimates: Claude gives one percentage for the account, and cost splits it. In a finished session the
+    rows and the rest add up to `percent`. In the current one a ticket's share is its Usage tab's `now`, and use since
+    `seenAt` counts too, so they can add up to a little more.
+  - Asking for the current session makes the background job catch up soon (through the usage cache, so Anthropic isn't
+    asked more often); `fresh=1` waits up to 8 seconds for it.
 The history is `plan-windows.json` in the data folder (see data-files.md); limits that stop work stay in dollars.
 
 **Today's spend (`GET /api/spend`).** `{ day: "YYYY-MM-DD" (local), costUsd, boards: { slug, name, costUsd }[] }`,
@@ -3314,7 +3334,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - The JSON content-type rule runs after the attachments routes but before everything else, so a non-JSON POST to an
   unknown path gets 415, not 404.
 - Many routes don't check the number of path segments: `/api/claude/projects/x`, `/api/claude/defaults/x`,
-  `/api/pick-folder/x`, `/api/events/x`, `/api/version/x`, `/api/usage/x`, `/api/spend/x`, `/api/team-usage/x`, `/api/plan/x`,
+  `/api/pick-folder/x`, `/api/events/x`, `/api/version/x`, `/api/usage/x`, `/api/spend/x`, `/api/team-usage/x`,
   `/api/health/x`, `/api/inbox/x`, `/api/notify/test/x`, `/api/push/<anything>/...`, `/api/debug/profile/x`, and ticket
   actions such as `.../tickets/:id/activity/x`, `/family/x`, `/seen/x`, `/chat/x`, `/move/x`, `/stop/x`, `/plan/x`,
   `/comments/x` answer as if the extra segments weren't there.

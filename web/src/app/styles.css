@@ -3919,6 +3919,55 @@ button.pill:hover { color: var(--text); }
 .plan-sep { height: 1px; margin: var(--sp-2h) var(--sp-3); background: var(--border); }
 .plan-foot { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding-top: var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 .plan-runs { flex: 1; min-width: 0; }
+.plan-use-link {
+  display: flex; align-items: center; gap: var(--sp-2h); width: 100%; min-height: var(--tap-desk); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-md);
+  background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer;
+}
+.plan-use-link > span { flex: 1; }
+.plan-use-link > svg, .plan-use-row > svg { flex: none; color: var(--muted); }
+:is(.plan-use-link, button.plan-use-row):hover { background: var(--surface-2); }
+:is(.plan-use-link, button.plan-use-row):active { background: var(--accent-soft); }
+
+/* What used the 5 hours: its own view over the popup or the Menu. Back, the session with its two arrows, then a row per ticket. */
+.plan-use-back { width: 28px; height: 28px; }
+.plan-use .plan-head h4 { flex: none; }
+.plan-use .plan-updated { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-refresh.is-busy svg { animation: spin 1s linear infinite; }
+.plan-use-when { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-2); border-radius: var(--r-md); background: var(--surface-2); }
+.plan-use-when .icon-btn { width: var(--tap-desk); height: var(--tap-desk); color: var(--text); }
+.plan-use-when .icon-btn:hover { background: var(--surface); }
+.plan-use-when .icon-btn[aria-disabled="true"] { opacity: 0.35; background: none; cursor: default; }
+.plan-use-when p { flex: 1; min-width: 0; margin: 0; text-align: center; line-height: 1.35; }
+.plan-use-when b { display: block; font-size: var(--fs-sm); }
+.plan-use-when p span { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-use-body { transition: opacity var(--dur-fast); }
+.plan-use-body.is-loading { opacity: 0.5; }
+.plan-use .load-error { margin: var(--sp-3) 0; }
+.plan-use-none { margin: 0; padding: var(--sp-5) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
+.plan-use-list, .plan-use-parts { list-style: none; margin: 0; padding: 0; }
+.plan-use-parts { padding-left: var(--sp-5); }
+.plan-use-row {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: center; width: 100%; min-height: var(--tap-desk);
+  padding: var(--sp-3); border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left;
+}
+button.plan-use-row { cursor: pointer; }
+.plan-use-row > svg { transition: transform var(--dur-fast); }
+.plan-use-row[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.plan-use-text { min-width: 0; }
+.plan-use-title { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-use-sub { display: block; font-size: var(--fs-xs); color: var(--muted); }
+.plan-use-sub em { font-style: normal; font-weight: 600; color: var(--info); }
+.plan-use-row > b { font-variant-numeric: tabular-nums; }
+.plan-use-row .usage-bar { grid-column: 2 / 4; height: 4px; margin: var(--sp-2) 0 0; }
+.plan-use-row .usage-bar i { background: var(--accent); }
+.plan-use-row:is(.part, .rest) .plan-use-title { font-weight: 400; }
+.plan-use-row.rest .plan-use-text { grid-column: 2; }
+.plan-use-more { width: 100%; min-height: var(--tap-desk); margin: var(--sp-3) 0 var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-sm); }
+.plan-use-note { margin: var(--sp-3) 0 0; padding: var(--sp-3h) var(--sp-3) 0; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.plan-use-ghost { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-3); }
+.plan-use-ghost > i { display: block; width: 70%; height: 9px; border-radius: var(--r-sm); background: var(--border); animation: skeleton-pulse 1.4s ease-in-out infinite; }
+.plan-use-ghost > i + i { width: 40%; }
+@media (prefers-reduced-motion: reduce) { .plan-use-ghost > i, .plan-refresh.is-busy svg { animation: none; } .plan-use-row > svg { transition: none; } }
 /* branched tickets: the copied conversation is dimmed, a divider marks the branch point */
 .inherited { opacity: 0.55; }
 .inherited:hover, .inherited:focus-within { opacity: 0.85; }
@@ -5626,6 +5675,19 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box .plan-chip { white-space: normal; }
   .usage-box .plan-cell-reset { font-size: var(--fs-xs); white-space: normal; }
   .usage-box .plan-foot { margin-top: 0; padding-block: var(--sp-3); }
+  .plan-use-link { min-height: var(--tap); padding: 0; border-top: 1px solid var(--border); border-radius: 0; font-size: var(--fs-md); }
+  /* What used the 5 hours has the sheet to itself. */
+  .menu-content:has(.plan-use) > :not(.usage-box) { display: none; }
+  /* One height for every session, so the arrows stay under the thumb. */
+  .phone-menu:has(.plan-use) { height: 88dvh; }
+  .plan-use .plan-head { margin: 0; }
+  .plan-use :is(.plan-use-back, .plan-use-when .icon-btn) { width: var(--tap); height: var(--tap); }
+  .plan-use .plan-head h4 { color: var(--text); font-size: var(--fs-md); }
+  .plan-use-when b, .plan-use-row { font-size: var(--fs-md); }
+  .plan-use-row { min-height: var(--tap); padding-block: var(--sp-3h); }
+  .plan-use-row .plan-use-title { white-space: normal; overflow-wrap: anywhere; }
+  .plan-use-more { min-height: var(--tap); font-size: var(--fs-md); }
+  .plan-use .load-error .link-btn { min-height: var(--tap); }
 
   /* Shared phone sheets. */
   .sheet-grip { width: 40px; height: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); }

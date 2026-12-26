@@ -92,7 +92,7 @@ impl Shares {
                     let p = plan.clone();
                     Box::pin(async move { p })
                 };
-                let r = extras::answer(&b.extras, &extras::Call { method: "GET", parts: &parts, count_only: false, before: None, user: &user, plan: &plan }).await;
+                let r = extras::answer(&b.extras, &extras::Call { method: "GET", parts: &parts, count_only: false, before: None, sessions: None, user: &user, plan: &plan }).await;
                 let (status, v) = (r.status, r.value);
                 let v = self.trimmed(b, who, v).await?;
                 self.ok(who, status, v).await

@@ -1,4 +1,5 @@
-import { RefreshIcon } from "../../components/icons";
+import type { RefObject } from "react";
+import { ChevronRightIcon, RefreshIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
 import { machine } from "../../lib/host";
 import { useNow } from "../../hooks/useNow";
@@ -120,8 +121,11 @@ export function PlanHead({ state }: { state: UsageState }) {
   );
 }
 
-export function PlanList({ state, rows, board }: {
+export function PlanList({ state, rows, board, onUse, useLink }: {
   state: UsageState; rows: PlanRow[]; board?: BoardRuns | null;
+  /** Opens "What used the 5 hours" (PlanSessions.tsx). */
+  onUse: () => void;
+  useLink?: RefObject<HTMLButtonElement>;
 }) {
   const now = useNow();
   const error = usageError(state.usage);
@@ -137,6 +141,11 @@ export function PlanList({ state, rows, board }: {
       {!state.usage && !claude.some((r) => r.short || r.long) && <p className="muted small">Loading…</p>}
       <ul className="plan-rows" aria-label="Plan usage per AI">
         {claude.map((r) => <Row key={r.key} row={r} now={now} />)}
+        <li>
+          <button ref={useLink} type="button" className="plan-use-link" onClick={onUse}>
+            <span>What used the 5 hours</span><ChevronRightIcon size={14} aria-hidden />
+          </button>
+        </li>
         {others.length > 0 && <li className="plan-sep" aria-hidden />}
         {others.map((r) => <Row key={r.key} row={r} now={now} />)}
       </ul>

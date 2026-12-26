@@ -604,8 +604,12 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
   this Mac's cost per session; parts never overlap, so changing windows counts each moment once; windows open
   tickets use are kept). Every answer the usage cache gets is recorded; request paths read the cached answer only. Tickets, cards, features, huddles and schedules get their % from memory
   (`meter()`); request paths never read transcripts.
+- `plan_use.rs`: "What used the 5 hours" (`GET /api/plan/sessions`). The plan's background job also keeps an index from
+  Claude session to ticket or chat (`refresh_uses`), a board again only when its tickets, huddles or chats changed;
+  requests answer from memory. The ids come from the ticket and chat files; only the Chat page's own logs are read, new
+  lines only.
 - `routes.rs`: in board mode Rust answers `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the
-  owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage` and `GET /api/plan`.
+  owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage`, `GET /api/plan` and `GET /api/plan/sessions`.
 
 Huddle agents' lessons come from R11a's `Huddles::set_learn` hook (wired in `board_mode.rs`). Checked: `tests/all/extras.rs` against Bun's
 answers in `tests/fixtures/extras.json` (new answers: "Fixture tables" below), and

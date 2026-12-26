@@ -10,6 +10,7 @@ pub mod linker;
 pub mod mockups;
 pub mod noise;
 pub mod plan;
+pub mod plan_use;
 pub mod recall;
 pub mod routes;
 pub mod usage;
@@ -122,6 +123,8 @@ pub struct Extras {
     pub run_logs: usage::RunLogIndex,
     /// Plan % (window history, transcript index, the cards' numbers): `plan.rs`.
     pub plan: Arc<plan::PlanMeter>,
+    /// Whose sessions the plan's use is (`plan_use.rs`): the files it is read from.
+    uses: plan_use::UseFiles,
     pub huddles: usage::HuddleFiles,
     /// One recall index per board (R7a's run prompts call `recall`).
     recall: Mutex<HashMap<String, Arc<recall::RecallIndex>>>,
@@ -169,6 +172,7 @@ impl Extras {
             linker,
             run_logs: usage::RunLogIndex::new(),
             plan: Arc::new(plan::PlanMeter::new(&root, usage::claude_projects_dir())),
+            uses: plan_use::UseFiles::default(),
             huddles: usage::HuddleFiles::new(&root),
             recall: Mutex::new(HashMap::new()),
             comments: Default::default(),

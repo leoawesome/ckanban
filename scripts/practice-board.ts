@@ -16,6 +16,7 @@ import type { Daemon } from "../test/contract/daemon";
 import type { Step } from "../test/contract/runs";
 import { type SampleTicket, sampleChats } from "./practice-chat";
 import { DREAM_BOARDS, sampleDays } from "./practice-dreaming";
+import { sampleChat, sampleUse, sessionId, usageAnswer } from "./practice-usage";
 import { chatLine, encodeProjectDir, ticketText } from "./speedcheck/sample-files";
 import { chooseServer } from "./test-server";
 
@@ -28,6 +29,7 @@ const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after
   mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
   feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
   chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news", tickets: chatPage },
+  usage: { about: "Plan usage: what used the 5-hour limit now and in earlier sessions, on three boards", tickets: usage },
   huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
 };
 
@@ -243,13 +245,13 @@ async function planning(d: Daemon): Promise<void> {
 
 function feature(b: Board): void {
   const task = (key: string, title: string, status: string, o: Parameters<Board["ticket"]>[3] = {}) =>
-    b.ticket(key, title, status, { ...o, fields: { teammate: PIP, tool: true, partOf: id("shop"), parentId: id("shop"), planKey: key, startedBy: "ai", ...o.fields } });
+    b.ticket(key, title, status, { ...o, fields: { earlierSessions: [{ sessionId: sessionId(key) }], teammate: PIP, tool: true, partOf: id("shop"), parentId: id("shop"), planKey: key, startedBy: "ai", ...o.fields } });
   b.ticket("shop", "Online shop: order a cake and pick it up", "review", {
     body: "Customers order a cake online, pay by card and pick it up in the shop.", hoursAgo: 4,
     chat: ["Build an online shop for our cakes.", "I split this into six tasks. The cake list and the cart are done; the pickup times and the card payment are being built now."],
     // Its own short check-in when the plan starts.
     work: { waitFile: undefined, text: "The pickup times and the card payment are at work. The order email comes next.", summary: "Two tasks done, two at work, two to come.", tryIt: "Open the shop page and put a cake in the cart." },
-    fields: { main: true, outcome: "done", lastActivity: "Two tasks done, two at work, two to come.", plan: { state: "running" } },
+    fields: { main: true, earlierSessions: [{ sessionId: sessionId("main") }], outcome: "done", lastActivity: "Two tasks done, two at work, two to come.", plan: { state: "running" } },
   });
   task("list", "List the cakes with photos and prices", "done", { hoursAgo: 3, fields: { kind: "build", lastActivity: "The page shows all 24 cakes." } });
   task("cart", "Cart that keeps its cakes", "done", { hoursAgo: 2, fields: { kind: "build", lastActivity: "The cart stays as it was after a reload." } });
@@ -258,6 +260,37 @@ function feature(b: Board): void {
   task("send", "Email with the order and the pickup time", "backlog", { hoursAgo: 1, fields: { kind: "build", dependsOn: ["slot", "card"] } });
   task("walk", "Order a cake on a phone from start to end", "backlog", { hoursAgo: 1, fields: { kind: "test", dependsOn: ["send"] } });
   b.ticket("hols", "Holiday opening hours on every page", "backlog", { hoursAgo: 50 });
+}
+
+/** The stand-in for Anthropic's usage answer (scene `usage`). */
+let planResets = "";
+const planUse = name === "usage" ? usageAnswer(() => ({ percent: 46, resetsAt: planResets })) : null;
+
+/** Many tickets and chats that used Claude's 5-hour limit, in the session going on now and in earlier ones. */
+function usage(b: Board): void {
+  moreBoards(b.home);
+  feature(b);
+  const one = (key: string, title: string, board: string, o: Parameters<Board["ticket"]>[3] = {}) =>
+    b.ticket(key, title, "done", { board, hoursAgo: 2, ...o, fields: { sessionId: sessionId(key), sessionStarted: true, ...o.fields } });
+  one("rose", "Valentine page with the rose boxes, their prices and a picture of each box", "flowers");
+  one("bred", "Sourdough recipe in both sizes", "recipes");
+  one("sign", "Bigger text on the opening hours sign", SLUG);
+  one("wrap", "Gift wrap as an extra", "flowers");
+  one("tags", "Price tags with the new logo", SLUG);
+  one("icon", "Allergy icons on every cake", SLUG);
+  one("foot", "Old prices removed from the footer", SLUG);
+  sampleChat(b.home, SLUG, "ovenchat", "Which oven setting for the lemon tart?", sessionId("oven"));
+  sampleChat(b.home, "flowers", "vasechat", "Names for the new vases", sessionId("vase"));
+  const s = sessionId;
+  const windows = [
+    { ended: 160, percent: 71, used: { [s("rose")]: 22, [s("sign")]: 9, [s("gone")]: 4 } },
+    { ended: 27, percent: 94, used: { [s("bred")]: 21, [s("list")]: 16, [s("cart")]: 8, [s("vase")]: 2, [s("term")]: 5 } },
+    { ended: 3, percent: 62, used: { [s("list")]: 9, [s("cart")]: 11, [s("main")]: 3, [s("rose")]: 12, [s("oven")]: 1.2, [s("term")]: 2 } },
+    { ended: -2, percent: 46, used: {
+      [s("main")]: 3, [s("slot")]: 9, [s("card")]: 7, [s("cart")]: 1, [s("rose")]: 8, [s("oven")]: 5, [s("bred")]: 4, [s("sign")]: 2.6, [s("vase")]: 1.2, [s("wrap")]: 0.7, [s("tags")]: 0.5, [s("icon")]: 0.02, [s("foot")]: 0.3, [s("term")]: 3 } },
+  ];
+  planResets = sampleUse(b.home, b.claudeDir, windows);
+  planUse?.signIn(b.claudeDir);
 }
 
 /** A made-up design for a question's Preview: a page with a coloured cover, longer than the window. */
@@ -385,7 +418,7 @@ try {
     cmd: command(server),
     // The stand-in saves its replies, with ids, like the real one: Rewind and Fork need both.
     // It would answer a wake of the Chat page with a line that says nothing, so none comes.
-    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1", CKANBAN_CHAT_WAKE_MS: "86400000" },
+    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1", CKANBAN_CHAT_WAKE_MS: "86400000", ...(planUse ? { CKANBAN_USAGE_URL: planUse.url } : {}) },
     before({ home, claudeDir, project }) {
       // Belt and braces: never a real folder.
       for (const p of [home, claudeDir, project]) if (!realpathSync(p).startsWith(`${ROOT}/`)) throw new Error(`refusing to use ${p}`);

@@ -63,6 +63,8 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/src/share/", ["share-"]],
   ["rust/src/mask.rs", ["share-hidden", "passes"]],
   ["rust/board/crates/runloop/src/runloop/share.rs", ["share-messages", "share-people"]],
+  // Plan usage and a ticket's Usage tab.
+  ["rust/board/crates/sessions/src/extras/", ["board-extras", "plan-sessions"]],
   ["rust/src/outside/claude_signin.rs", ["claude-signin"]],
   ["rust/src/outside/signin/", ["claude-signin"]],
   ["rust/src/mcp/", ["mcp", "connections", "passes", "cli-", "run-plan"]],

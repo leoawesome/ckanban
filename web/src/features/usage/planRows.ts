@@ -31,10 +31,10 @@ export interface PlanRow {
 }
 
 const DAY = 24 * 3600_000;
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n: number) => String(n).padStart(2, "0");
-const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 function inWords(ms: number): string {
   const m = Math.max(1, Math.round(ms / 60_000));
@@ -44,7 +44,7 @@ function inWords(ms: number): string {
 }
 
 /** Local calendar days from `now`'s day to `at`'s day (0 = today); rounded so a daylight-saving shift doesn't matter. */
-function calendarDays(at: Date, now: number): number {
+export function calendarDays(at: Date, now: number): number {
   const n = new Date(now);
   const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   return Math.round((start(at) - start(n)) / DAY);

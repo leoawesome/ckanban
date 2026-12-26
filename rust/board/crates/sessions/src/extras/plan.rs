@@ -105,13 +105,24 @@ fn round6(x: f64) -> f64 {
 
 // ---------- the transcript index ----------
 
+struct Msg {
+    minute: i64,
+    session: Arc<str>,
+    cost: f64,
+    /// When the file it counts for was made (ms). A copied conversation (Branch, the context check) holds the same
+    /// messages under another session: they count for the file made first, whichever is read first.
+    born: f64,
+}
+
 #[derive(Default)]
 pub struct LogIndex {
     files: HashMap<PathBuf, u64>,
     total: BTreeMap<i64, f64>,
     sessions: HashMap<Arc<str>, BTreeMap<i64, f64>>,
-    /// Each message once (Claude Code writes a line per content block, each with the usage): its minute, session, cost.
-    msgs: HashMap<u64, (i64, Arc<str>, f64)>,
+    /// Each message once (Claude Code writes a line per content block, each with the usage).
+    msgs: HashMap<u64, Msg>,
+    /// Sessions a program started (`claude -p`, as the board does), not a person in a terminal.
+    headless: HashSet<Arc<str>>,
     /// The index holds every message from here on (ms); infinite before the first scan.
     pub horizon: f64,
     pub scanned: bool,
@@ -133,6 +144,7 @@ impl LogIndex {
         for f in &names {
             let Ok(m) = std::fs::metadata(f) else { continue };
             let size = m.len();
+            let born = m.created().or_else(|_| m.modified()).map(ckanban_core::time::system_ms).unwrap_or(f64::INFINITY);
             let offset = match self.files.get(f) {
                 Some(o) => *o,
                 None => {
@@ -157,7 +169,7 @@ impl LogIndex {
             })
             .unwrap_or(offset);
             for l in &lines {
-                self.add_line(l, horizon);
+                self.add_line(l, horizon, born);
             }
             self.files.insert(f.clone(), next);
         }
@@ -179,11 +191,14 @@ impl LogIndex {
             *b = b.split_off(&cut);
         }
         self.sessions.retain(|_, b| !b.is_empty());
-        self.msgs.retain(|_, (m, _, _)| *m >= cut);
+        let live = &self.sessions;
+        self.headless.retain(|x| live.contains_key(x));
+        self.msgs.retain(|_, m| m.minute >= cut);
         self.horizon = horizon;
     }
 
-    pub fn add_line(&mut self, line: &str, horizon: f64) {
+    /// `born`: when the line's file was made (ms).
+    pub fn add_line(&mut self, line: &str, horizon: f64, born: f64) {
         let Ok(j) = serde_json::from_str::<Value>(line) else { return };
         let Some(m) = j.get("message") else { return };
         if s(&j, "type") != "assistant" || !ckanban_core::jsnum::truthy(m.get("usage")) {
@@ -204,21 +219,49 @@ impl LogIndex {
             Some((k, _)) => k.clone(),
             None => Arc::from(s(&j, "sessionId")),
         };
+        if s(&j, "entrypoint").starts_with("sdk") && !self.headless.contains(&session) {
+            self.headless.insert(session.clone());
+        }
         let (minute, sess, delta) = match self.msgs.get_mut(&key) {
             Some(e) => {
-                let d = cost - e.2;
-                e.2 = cost;
-                (e.0, e.1.clone(), d)
+                if born < e.born {
+                    e.born = born;
+                    if e.session != session {
+                        if let Some(c) = self.sessions.get_mut(&e.session).and_then(|b| b.get_mut(&e.minute)) {
+                            *c -= e.cost;
+                        }
+                        *self.sessions.entry(session.clone()).or_default().entry(e.minute).or_insert(0.0) += e.cost;
+                        e.session = session;
+                    }
+                }
+                let d = cost - e.cost;
+                e.cost = cost;
+                (e.minute, e.session.clone(), d)
             }
             None => {
                 let minute = (t / MINUTE).floor() as i64;
-                self.msgs.insert(key, (minute, session.clone(), cost));
+                self.msgs.insert(key, Msg { minute, session: session.clone(), cost, born });
                 (minute, session, cost)
             }
         };
         self.read += 1;
         *self.total.entry(minute).or_insert(0.0) += delta;
         *self.sessions.entry(sess).or_default().entry(minute).or_insert(0.0) += delta;
+    }
+
+    /// Whether a program started this session.
+    pub fn headless(&self, session: &str) -> bool {
+        self.headless.contains(session)
+    }
+
+    /// The folder under `projects/` (it names the folder Claude ran in) of each of these sessions still indexed.
+    pub fn folders(&self, of: &HashSet<&str>) -> HashMap<String, String> {
+        let folder = |f: &Path| f.parent().and_then(Path::file_name).map(|d| d.to_string_lossy().into_owned());
+        self.files
+            .keys()
+            .filter_map(|f| f.file_stem().and_then(|x| x.to_str()).filter(|x| of.contains(x)).map(|x| (x, f)))
+            .filter_map(|(sid, f)| Some((sid.to_string(), folder(f)?)))
+            .collect()
     }
 
     /// This Mac's cost between `start` and `end` (ms), in all and per session.
@@ -478,7 +521,7 @@ impl History {
     }
 
     /// The window `w` (a part of the list) belongs to.
-    fn group_of<'a>(groups: &'a [Group], w: &Win) -> Option<&'a Group> {
+    pub(super) fn group_of<'a>(groups: &'a [Group], w: &Win) -> Option<&'a Group> {
         groups.iter().find(|g| g.resets == w.resets)
     }
 
@@ -593,6 +636,8 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
     let groups = h.groups(k);
     // For dollars in a window where this Mac's transcripts show nothing (rate 0): the recent rate, else unknown.
     let recent = std::cell::OnceCell::new();
+    // Every part of the window going on now counts (an account left and used again).
+    let current = h.current(k, now).map(|w| w.resets);
     for w in h.list(k) {
         let Some(_) = w.machine else { continue };
         let inside = |t: f64| w.start <= t && t < w.end;
@@ -610,8 +655,8 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
             }
         }
         let mine = (own + side + helpers) * rate;
-        if inside(now) {
-            out.now = Some(mine);
+        if current == Some(w.resets) {
+            *out.now.get_or_insert(0.0) += mine;
         }
         if own + side + helpers + cli_sum == 0.0 {
             continue;
@@ -741,9 +786,9 @@ fn side_entries(file: &Path) -> Vec<(f64, f64)> {
 
 // ---------- the meter ----------
 
-type Stamp = (u64, Option<SystemTime>);
+pub(super) type Stamp = (u64, Option<SystemTime>);
 
-fn stamp(p: &Path) -> Stamp {
+pub(super) fn stamp(p: &Path) -> Stamp {
     std::fs::metadata(p).map(|m| (m.len(), m.modified().ok())).unwrap_or((0, None))
 }
 
@@ -773,6 +818,12 @@ pub struct PlanMeter {
     /// were worked out once.
     pinned: RwLock<Option<Arc<HashSet<String>>>>,
     read: AtomicU64,
+    /// Whose sessions they are, for "What used the 5 hours" (`plan_use.rs`). None until worked out once.
+    pub(super) uses: RwLock<Option<Arc<super::plan_use::UseIndex>>>,
+    /// A screen shows the list: the background job makes its next pass now.
+    pub(super) wanted: tokio::sync::Notify,
+    /// Passes made, for Refresh to wait for the next one.
+    pub(super) passes: tokio::sync::watch::Sender<u64>,
 }
 
 static METER: OnceLock<Arc<PlanMeter>> = OnceLock::new();
@@ -806,7 +857,15 @@ impl PlanMeter {
             side: Mutex::new(HashMap::new()),
             pinned: RwLock::new(None),
             read: AtomicU64::new(0),
+            uses: RwLock::new(None),
+            wanted: tokio::sync::Notify::new(),
+            passes: tokio::sync::watch::channel(0).0,
         }
+    }
+
+    /// Runs `f` on the transcript index. Only for the background job: the index is locked while transcripts are read.
+    pub(super) fn with_index<T>(&self, f: impl FnOnce(&LogIndex) -> T) -> T {
+        f(&self.index.lock())
     }
 
     pub fn history(&self) -> Arc<History> {
@@ -878,7 +937,7 @@ impl PlanMeter {
         self.families.read().get(&(slug.to_string(), id.to_string())).cloned().unwrap_or(Value::Null)
     }
 
-    fn side_of(&self, file: &Path) -> Arc<Vec<(f64, f64)>> {
+    pub(super) fn side_of(&self, file: &Path) -> Arc<Vec<(f64, f64)>> {
         let st = stamp(file);
         if let Some((s, v)) = self.side.lock().get(file)
             && *s == st
@@ -897,10 +956,8 @@ impl Extras {
         let dir = ckanban_core::DataDir::new(self.root());
         let activity = self.run_logs.entries(&dir.activity_path(slug, id));
         let mut own: HashSet<String> = activity.iter().filter_map(|e| e.pointer("/event/session_id").and_then(Value::as_str)).filter(|x| !x.is_empty()).map(str::to_string).collect();
-        if let Some(t) = self.core.index.ticket(slug, id)
-            && let Some(sid) = t.s("sessionId").filter(|x| !x.is_empty())
-        {
-            own.insert(sid.to_string());
+        if let Some(t) = self.core.index.ticket(slug, id) {
+            own.extend(super::plan_use::saved_sessions(&t.json).map(str::to_string));
         }
         Sources { own, helpers: helper_sessions(huddles, id), side: self.plan.side_of(&dir.side_spend_path(slug, id)).to_vec(), runs: ticket_runs(&activity) }
     }
@@ -1048,21 +1105,34 @@ impl Extras {
         let task = tokio::spawn(async move {
             // Let the board finish starting first; the first plan check waits longer so a short-lived daemon (tests,
             // the speed check) never asks Anthropic on its own.
-            tokio::time::sleep(Duration::from_secs(20)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+                _ = x.plan.wanted.notified() => {}
+            }
             // Cards get their numbers from the saved history at once; the first transcript read can take a while.
             let x0 = x.clone();
-            let _ = tokio::task::spawn_blocking(move || x0.refresh_cards(ckanban_core::time::now_ms())).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let now = ckanban_core::time::now_ms();
+                x0.refresh_uses(now);
+                x0.refresh_cards(now);
+            })
+            .await;
             let started = ckanban_core::time::now_ms();
             let (mut last_plan, mut last_scan) = (started - 7.0 * MINUTE, f64::NEG_INFINITY);
             // Messages read when the plan was last asked, and the last answer recorded.
             let mut read_at_ask: Option<u64> = None;
             let mut recorded = String::new();
+            let mut asked = false;
             loop {
                 let now = ckanban_core::time::now_ms();
                 let active = !x.core.services.runs.running_tickets().is_empty();
                 let (plan_every, scan_every) = if active { (10.0 * MINUTE, MINUTE) } else { (30.0 * MINUTE, 5.0 * MINUTE) };
                 let mut answer = None;
-                if now - last_plan >= plan_every {
+                // A screen that shows the list: the usage cache decides whether Anthropic is really asked (at most
+                // every 4 minutes).
+                if asked {
+                    answer = Some(plan(true).await);
+                } else if now - last_plan >= plan_every {
                     last_plan = now;
                     // While idle, ask only when something ran on this Mac since the last ask.
                     let read = x.plan.messages_read();
@@ -1075,6 +1145,7 @@ impl Extras {
                     Some(a) => Some(a),
                     None => Some(plan(false).await).filter(|a| a.get("windows").is_some() && s(a, "fetchedAt") != recorded),
                 };
+                asked = false;
                 if let Some(a) = &answer {
                     recorded = s(a, "fetchedAt").to_string();
                 }
@@ -1084,11 +1155,20 @@ impl Extras {
                     let _ = tokio::task::spawn_blocking(move || {
                         let now = ckanban_core::time::now_ms();
                         x2.plan.tick(answer.as_ref(), now);
+                        x2.refresh_uses(now);
                         x2.refresh_cards(now);
                     })
                     .await;
+                    x.plan.passes.send_modify(|n| *n += 1);
                 }
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                    _ = x.plan.wanted.notified() => {
+                        asked = true;
+                        // However many screens ask, at most one pass every few seconds.
+                        tokio::time::sleep(Duration::from_millis(500).max(Duration::from_secs(5).saturating_sub(Duration::from_millis((ckanban_core::time::now_ms() - last_scan).max(0.0) as u64)))).await;
+                    }
+                }
             }
         });
         self.core.on_stop("plan meter", move || task.abort());
@@ -1149,6 +1229,33 @@ mod tests {
         idx.scan(d.path(), now);
         assert_eq!(idx.between(ms("2026-12-01T09:00:00.000Z"), now).0, 4.5);
         assert_eq!(idx.between(ms("2026-12-01T10:30:00.000Z"), now).0, 3.0);
+    }
+
+    /// The board copies a conversation under a new id (Branch, the context check): the copy holds the same messages.
+    #[test]
+    fn a_copied_conversation_keeps_its_cost_with_the_original() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("proj");
+        std::fs::create_dir_all(&p).unwrap();
+        let now = ms("2026-12-06T12:00:00.000Z");
+        let (l1, l2) = (|s: &str| line(s, "m1", "2026-12-06T10:00:30.000Z", 1000), |s: &str| line(s, "m2", "2026-12-06T10:05:30.000Z", 2000));
+        std::fs::write(p.join("old.jsonl"), format!("{}\n", l1("old"))).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        // Whatever order the folder lists them in, one of these copies would come before the original.
+        for i in 0..8 {
+            std::fs::write(p.join(format!("copy{i}.jsonl")), format!("{}\n", l1(&format!("copy{i}")))).unwrap();
+        }
+        let mut idx = LogIndex::new();
+        idx.scan(d.path(), now);
+        let day = |idx: &LogIndex| idx.between(now - 5.0 * HOUR, now);
+        let (total, by) = day(&idx);
+        assert_eq!(by.keys().collect::<Vec<_>>(), ["old"]);
+        // A copy read before the original's newest line gives it back when that line is read.
+        idx.add_line(&l2("copy1"), now - DAY, now);
+        idx.add_line(&l2("old"), now - DAY, now - DAY);
+        let (both, by) = day(&idx);
+        assert_eq!(by.keys().collect::<Vec<_>>(), ["old"]);
+        assert!((both - total * 3.0).abs() < 1e-6 && (by["old"] - both).abs() < 1e-6);
     }
 
     fn answer(five: f64, five_end: &str, week: f64, week_end: &str, at: &str) -> Value {
@@ -1276,11 +1383,12 @@ mod tests {
         assert!((week("a") - 80.0 / 3.0).abs() < 1e-9);
         assert!((week("a2") - 40.0 / 3.0).abs() < 1e-9);
         assert!((week("b") - 5.0).abs() < 1e-9);
-        // The Usage tab's window and the share's `now` are the same part.
+        // The share's `now` counts every part of the window going on: A's first one too.
         let cur = h.current(Kind::Week, now).unwrap();
         assert_eq!(cur.resets, ms("2026-12-05T00:00:00.000Z"));
         assert!((share(&h, Kind::Week, &src("a2"), now).now.unwrap() - 40.0 / 3.0).abs() < 1e-9);
-        assert_eq!(share(&h, Kind::Week, &src("a"), now).now, Some(0.0));
+        assert!((share(&h, Kind::Week, &src("a"), now).now.unwrap() - 80.0 / 3.0).abs() < 1e-9);
+        assert_eq!(share(&h, Kind::Week, &src("b"), now).now, Some(0.0));
     }
 
     #[test]

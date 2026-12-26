@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useLayer } from "../../lib/layers";
 import { runStatusText } from "../board/boardStats";
 import type { UsageState } from "../../hooks/useUsage";
 import { useWantUsage } from "../../hooks/useProviders";
+import { PlanSessions, type UseTarget } from "./PlanSessions";
 import { PlanHead, PlanList, UsageMeters, usePlanRows, type BoardRuns } from "./PlanUsage";
 
 export type { BoardRuns } from "./PlanUsage";
@@ -15,7 +16,7 @@ export type UsageRequest = { at: number };
  * 5-hour and longer window, a note when Claude is full and the board runs.
  * `board`: undefined without a board or on the Chat page (all boards), null while its tickets load (no count is shown then).
  */
-export function StatusPill({ state, board, openRequest, onTaken, meters, popupOnly }: {
+export function StatusPill({ state, board, openRequest, onTaken, meters, popupOnly, onOpenUse }: {
   state: UsageState; board?: BoardRuns | null; openRequest?: UsageRequest | null;
   /** The request was heard: forget it, or the popup opens again where the meters are drawn next. */
   onTaken?: () => void;
@@ -23,6 +24,8 @@ export function StatusPill({ state, board, openRequest, onTaken, meters, popupOn
   meters?: number;
   /** No button here: only a request opens the popup (the Chat page in a narrow window). */
   popupOnly?: boolean;
+  /** A row of "What used the 5 hours" was picked: the popup has closed. */
+  onOpenUse: (to: UseTarget) => void;
 }) {
   const { rows } = usePlanRows(state);
   const [open, setOpen] = useState(false);
@@ -68,35 +71,56 @@ export function StatusPill({ state, board, openRequest, onTaken, meters, popupOn
       )}
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Plan usage">
-          <PopList state={state} rows={rows} board={board} />
+          <PopList state={state} rows={rows} board={board} onOpenUse={(to) => { close(); onOpenUse(to); }} />
         </div>
       )}
     </div>
   );
 }
 
-/** The list view; mounted only while the popup is open, so the server polls the meters that poll only while wanted. */
-function PopList({ state, rows, board }: {
-  state: UsageState; rows: ReturnType<typeof usePlanRows>["rows"];
-  board?: BoardRuns | null;
-}) {
+/**
+ * The plans per AI, or over them "What used the 5 hours", with one step back to where its link was. Mounted only while
+ * the popup or the Menu is open, so the server polls the meters that poll only while wanted.
+ */
+function PlanViews({ children, onOpenUse }: { children: (openUse: () => void, link: RefObject<HTMLButtonElement>) => ReactNode; onOpenUse: (to: UseTarget) => void }) {
   useWantUsage();
+  const [use, setUse] = useState(false);
+  const link = useRef<HTMLButtonElement>(null);
+  const returned = useRef(false);
+  useEffect(() => {
+    if (use || !returned.current) return;
+    returned.current = false;
+    link.current?.focus();
+  }, [use]);
+  if (use) return <PlanSessions onBack={() => { returned.current = true; setUse(false); }} onOpen={onOpenUse} />;
+  return children(() => setUse(true), link);
+}
+
+function PopList({ state, rows, board, onOpenUse }: {
+  state: UsageState; rows: ReturnType<typeof usePlanRows>["rows"];
+  board?: BoardRuns | null; onOpenUse: (to: UseTarget) => void;
+}) {
   return (
-    <>
-      <PlanHead state={state} />
-      <PlanList state={state} rows={rows} board={board} />
-    </>
+    <PlanViews onOpenUse={onOpenUse}>
+      {(openUse, link) => <>
+        <PlanHead state={state} />
+        <PlanList state={state} rows={rows} board={board} onUse={openUse} useLink={link} />
+      </>}
+    </PlanViews>
   );
 }
 
 /** The same list at the top of the phone's Menu; mounted only while Menu is open, as PopList. */
-export function UsageBox({ state, board }: { state: UsageState; board?: BoardRuns | null }) {
-  useWantUsage();
+export function UsageBox({ state, board, onOpenUse }: { state: UsageState; board?: BoardRuns | null; onOpenUse: (to: UseTarget) => void }) {
   const { rows } = usePlanRows(state);
   return (
     <section className="usage-box" aria-label="Plan usage">
-      <PlanHead state={state} />
-      <div className="usage-box-list"><PlanList state={state} rows={rows} board={board} /></div>
+      <PlanViews onOpenUse={onOpenUse}>
+        {(openUse, link) => <>
+          <PlanHead state={state} />
+          <div className="usage-box-list"><PlanList state={state} rows={rows} board={board} onUse={openUse} useLink={link} /></div>
+        </>}
+      </PlanViews>
     </section>
   );
 }
