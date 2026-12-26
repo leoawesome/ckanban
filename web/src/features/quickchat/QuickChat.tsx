@@ -7,6 +7,7 @@ import { AskAbout } from "../chat/AskAbout";
 import { JumpLatest } from "../chat/JumpLatest";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
+import { ContextShare } from "../ticket/TicketMenu";
 import { api, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
 import { ChatComposer } from "../chat/ChatComposer";
 import { autoGrow, growRoom } from "../../lib/autoGrow";
@@ -16,7 +17,7 @@ import { browserStore, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
 import { enterSends } from "../../lib/enterSends";
-import { PenIcon, ChevronLeftIcon, ClockIcon, CloseIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
+import { PenIcon, ChevronLeftIcon, ClockIcon, CloseIcon, InfoIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
 import { afterBackSteps } from "../../app/backEntry";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -116,6 +117,8 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   // Changes when the user picks a chat (not when a new chat gets its id), so the open thread keeps its state then.
   const [threadKey, setThreadKey] = useState(0);
   const [sheet, setSheet] = useState<"list" | "menu" | null>(null);
+  /** When ⋯ > Context was last picked: opens the panel in the thread. */
+  const [contextRequest, setContextRequest] = useState(0);
   const [renaming, setRenaming] = useState<QuickChat | null>(null);
   const [deleting, setDeleting] = useState<QuickChat | null>(null);
   const [review, setReview] = useState<QuickChat | null>(null);
@@ -248,6 +251,8 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   };
 
   const history = () => setSheet("list");
+  // The phone's message box has no ring, so its panel opens from here. A chat that became a ticket has no box to open it.
+  const showsContext = phone && !!current && !orphan && !current.ticketId && bot === "claude";
   const actions = [
     { label: "Chat history", icon: <ClockIcon size={16} />, onSelect: history },
     ...(current && !orphan ? [
@@ -257,6 +262,8 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
           if (current.running || !current.started) return toast(current.running ? `Wait for ${name}'s reply to finish.` : `Send ${name} a message first.`);
           setReview(current);
         } },
+      ...(showsContext ? [{ label: "Context", title: `How much ${name} is holding in mind`, icon: <InfoIcon size={16} />,
+        badge: <ContextShare slug={slug} id={current.id} kind="chat" />, onSelect: () => setContextRequest(Date.now()) }] : []),
       { label: "Rename chat", icon: <PenIcon size={16} />, onSelect: () => setRenaming(current) },
       { label: "Delete chat", icon: <TrashIcon size={16} />, danger: true, onSelect: () => setDeleting(current) },
     ] : []),
@@ -281,7 +288,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
         if (c.face !== ai) return onSwitchAi(c.face);
         setChats(cs => [c, ...(cs ?? []).filter(x => x.id !== c.id)]);
         pick(c.id);
-      }} key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={!orphan && bot === "claude"} name={orphan ? "Earlier reply" : name} chat={current} phone={phone} onCreating={creating} onCreated={created}
+      }} key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={!orphan && bot === "claude"} name={orphan ? "Earlier reply" : name} chat={current} phone={phone} contextRequest={contextRequest} onCreating={creating} onCreated={created}
       onForked={(c) => {
         setChats((cs) => [c, ...(cs ?? []).filter((x) => x.id !== c.id)]);
         pick(c.id);
@@ -552,7 +559,7 @@ function mergeTail(prev: ConversationPage | null, r: ConversationPage): Conversa
 }
 
 /** One chat's conversation and message box (chat null: a new chat, made by its first message). */
-function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claudeAi, name, chat, phone, onCreating, onCreated, onForked, onOpenTicket, onNew }: {
+function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claudeAi, name, chat, phone, contextRequest, onCreating, onCreated, onForked, onOpenTicket, onNew }: {
   slug: string;
   available: boolean;
   targets: FloatingAi[];
@@ -566,6 +573,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
   name: string;
   chat: QuickChat | null;
   phone: boolean;
+  contextRequest: number;
   onCreating: () => void;
   onCreated: (c: QuickChat, open: boolean) => void;
   /** Fork from here made this chat: open it. */
@@ -1275,7 +1283,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
               }
             },
           }}
-          context={chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} quietBelow={phone ? 80 : undefined} />}
+          context={chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} openRequest={contextRequest} />}
           meta={<span className="muted small composer-hint composer-keys">Enter to send · Shift+Enter for a new line</span>}
         />
       )}

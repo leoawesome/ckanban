@@ -142,7 +142,7 @@ export function TicketMenu({ shareAs, pin, nav, runSettings, ticket, working, li
         title="Send it to the Backlog of another board, with its title, description, tags and how it starts" onClick={pick(onMoveToBoard)} />,
       ticket.prUrl && ticket.status === "review" && <Row icon={<RefreshIcon size={16} />} label="Check PR status now" onClick={pick(onCheckPr)} />,
       onContext && <Row icon={<InfoIcon size={16} />} label="Context" title={`How much ${ai} is holding in mind`}
-        end={slug && <ContextShare slug={slug} ticketId={ticket.id} />} onClick={pick(onContext)} />,
+        end={slug && <ContextShare slug={slug} id={ticket.id} />} onClick={pick(onContext)} />,
       copyRow("id", "Copy ID", ticket.id),
       ticket.branch && copyRow("branch", "Copy branch", ticket.branch),
     ],
@@ -193,7 +193,7 @@ function Row({ icon, label, title, off, on, keyName, end, danger, className, onC
 }
 
 /** The share of its memory the chat uses, from the last check; nothing before the first one. */
-function ContextShare({ slug, ticketId }: { slug: string; ticketId: string }) {
-  const share = useChatMemory(slug, ticketId, true);
+export function ContextShare({ slug, id, kind }: { slug: string; id: string; kind?: "ticket" | "chat" }) {
+  const share = useChatMemory(slug, id, true, kind);
   return share && <span className="menu-value">{share}</span>;
 }

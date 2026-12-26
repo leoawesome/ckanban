@@ -17,14 +17,14 @@ function useHelperLine(slug: string, ticketId: string): { line: string; msg?: st
 }
 
 /** How full the chat's memory is ("38%"), from the last check only (the Context panel itself checks); null before one. */
-export function useChatMemory(slug: string, ticketId: string, on: boolean): string | null {
+export function useChatMemory(slug: string, id: string, on: boolean, kind: "ticket" | "chat" = "ticket"): string | null {
   const [ctx, setCtx] = useState<ContextView | null>(null);
   useEffect(() => {
     if (!on) return;
     let live = true;
-    api.ticketContext(slug, ticketId, false).then((v) => live && setCtx(v), () => {});
+    (kind === "ticket" ? api.ticketContext(slug, id) : api.chatContext(slug, id)).then((v) => live && setCtx(v), () => {});
     return () => { live = false; };
-  }, [slug, ticketId, on]);
+  }, [slug, id, on, kind]);
   return ctx?.result ? chipText(ctx) : null;
 }
 

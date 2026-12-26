@@ -11,18 +11,16 @@ import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 
 /**
- * The chat footer's Context chip ("N% used", "Context" before the first check) and its panel: how full Claude's memory
+ * The message box's Context chip on a computer ("N% used", "Context" before the first check) and its panel: how full Claude's memory
  * for this chat is and what fills it (Claude Code's `/context`, run by the daemon on a throwaway copy of the chat).
- * A popover on desktop, a bottom sheet on a phone. It loads the last result when shown and checks only when opened
+ * A popover on desktop, a bottom sheet on a phone, which has no chip: there the chat's ⋯ menu shows the share and opens it. It loads the last result when shown and checks only when opened
  * without one, or on Refresh; the daemon refreshes it after each run of a chat that was checked. Whatever happens
  * here, the chat keeps working: every failure stays inside the panel.
  * openRequest: a Date.now() stamp; a new one opens the panel from elsewhere (the ticket ⋯ menu, the old-chat line).
  * ai: who answers, in the words ("@rex"); another AI (Codex, Gemini, Grok) reports only its total, shown on one line.
  */
-export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = SOMEONE.who }: {
+export function ContextChip({ slug, kind, id, openRequest = 0, ai = SOMEONE.who }: {
   slug: string; kind: "ticket" | "chat"; id: string; openRequest?: number; ai?: string;
-  /** Hide the chip until this share is used (the panel still opens on a request): the phone message box shows it only from 80%. */
-  quietBelow?: number;
 }) {
   const [view, setView] = useState<ContextView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,15 +105,15 @@ export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = 
   const report = view?.result?.report ?? null;
   const pct = report ? Math.min(100, Math.max(0, report.percent)) : 0;
   return (
-    <div className={`ctx${quietBelow !== undefined && pct < quietBelow ? " ctx-quiet" : ""}`} ref={root}>
+    <div className="ctx" ref={root}>
       {/* A small ring filled to the share used, then "34%" ("Context" before the first check); accent when nearly full. */}
-      <button ref={chip} className={`ctx-chip${report ? " has-percent" : ""}${pct >= 80 ? " warn" : ""}`} aria-haspopup="dialog" aria-expanded={open}
+      {!phone && <button ref={chip} className={`ctx-chip${report ? " has-percent" : ""}${pct >= 80 ? " warn" : ""}`} aria-haspopup="dialog" aria-expanded={open}
         aria-label={report ? `Context: ${chipText(view)} used. ${totalOnly(report) ? "Show how full it is" : "Show what fills it"}` : `Context: show how much ${ai} is holding in mind`}
         title={report ? `${ai} is holding ${tokenText(report.used)} of ${tokenText(report.window)} in mind for this chat` : `How much ${ai} is holding in mind for this chat`}
         onClick={() => setOpen((v) => !v)}>
         <span className="ctx-ring" aria-hidden style={{ "--p": pct } as React.CSSProperties} />
         {kind !== "ticket" && chipText(view)}
-      </button>
+      </button>}
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
           <div className="ctx-pop" role="dialog" aria-label={`How much ${ai} is holding in mind`}>

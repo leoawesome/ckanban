@@ -1962,7 +1962,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             onClick={() => setContextLocal(Date.now())}>{old.line}</button>
         )}
         context={(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude}
-          openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
+          openRequest={Math.max(contextRequest, contextLocal)} />}
       />
       {sheetTask && (
         <TaskSheet slug={slug} task={sheetTask} onClose={sheet.close} onOpenFull={() => onOpenTicket(sheetTask.id)}>
