@@ -2,9 +2,9 @@
 
 Short answers to what people ask before installing ckanban. This file is the one source for these answers: the README links here and the landing page reuses them.
 
-### Is it safe to let it run Claude on my code?
+### Is it safe to let AI teammates work on my code?
 
-Runs use Claude Code with `--permission-mode bypassPermissions`, so Claude can run any command in the ticket's folder without asking you first. Only add folders you are happy for Claude to change. When your project has version history (git), each ticket works in its own copy of the folder, so your main folder isn't touched until you merge.
+Teammates work without asking you first, whichever AI they run on (Claude Code runs with `--permission-mode bypassPermissions`; Codex, Gemini and Grok with their own version of it). They start in the ticket's folder but can run any command on your computer that you could, so only give the board folders and work you trust an AI with. When your project has version history (git), each ticket works in its own copy of the folder, so its changes normally stay out of your main folder until you merge. With *Work in my folder directly* on, or without version history, they change the folder itself.
 
 ### What happens if my project has no version history?
 

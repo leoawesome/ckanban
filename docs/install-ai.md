@@ -61,7 +61,7 @@ Tell them:
 - Board switcher (top left) → **New board…** → pick a project folder (or Browse…). One board per folder.
 - The first board asks them to make their first teammate: a face, a name and the AI it runs on.
 - **New ticket** → describe the task and pick who starts. The teammate asks questions first and proposes a clear ticket, or does the work right away. **Save for later** parks it in Backlog.
-- Runs use `--permission-mode bypassPermissions`: teammates can run any command in that folder without asking. Only create boards for folders they trust an AI to change.
+- Teammates, whichever AI they run on, can run any command on that computer without asking, starting in that folder. Only create boards for folders, and give them work, that they trust an AI with.
 
 ## Updating, restarting, uninstalling
 

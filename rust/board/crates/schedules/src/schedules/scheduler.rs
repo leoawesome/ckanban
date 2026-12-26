@@ -66,7 +66,7 @@ impl Schedules {
 
     fn next_run_at(&self, expr: &str) -> Option<String> {
         let c = cron::parse(expr).ok()?;
-        cron::next_run(&c, self.now()).map(ckanban_core::time::iso)
+        cron::next_fire(&c, self.now()).map(ckanban_core::time::iso)
     }
 
     /// `activeTicket`: the schedule's previous ticket while it is still queued or running.

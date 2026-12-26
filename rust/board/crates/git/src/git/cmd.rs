@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,14 @@ impl RunResult {
     }
 }
 
+/// After a command with a limit ended or was killed, how long its output pipes may stay open at the least (something it
+/// left behind may hold them).
+const PIPE_GRACE: Duration = Duration::from_secs(2);
+
 /// `run(cmd, cwd, env, timeoutMs)`: the command's exit code and output. A command that can't start is code -1 with the
-/// reason in stderr; one killed after `timeout` is code -1 with "timed out after Ns" added to stderr.
+/// reason in stderr; one killed after `timeout` is code -1 with "timed out after Ns" added to stderr. The limit
+/// holds for the helpers the command starts too (`git fetch` leaves the talking to `git-remote-https` or `ssh`): they
+/// share a process group of their own and are killed with it, so a silent server can't hold the caller.
 pub async fn run(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: Option<Duration>) -> RunResult {
     run_input(cmd, cwd, env, timeout, None).await
 }
@@ -47,9 +53,13 @@ pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if timeout.is_some() {
+        c.process_group(0);
+    }
     for (k, v) in env {
         c.env(k, v);
     }
+    let started = Instant::now();
     let mut child = match c.spawn() {
         Ok(ch) => ch,
         Err(e) => return RunResult { code: -1, stdout: String::new(), stderr: spawn_error(bin, cwd, &e) },
@@ -61,32 +71,41 @@ pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: 
             let _ = stdin.write_all(&bytes).await;
         });
     }
-    let mut out = child.stdout.take().expect("piped");
-    let mut err = child.stderr.take().expect("piped");
-    let read_out = tokio::spawn(async move {
-        let mut b = Vec::new();
-        let _ = out.read_to_end(&mut b).await;
-        b
-    });
-    let read_err = tokio::spawn(async move {
-        let mut b = Vec::new();
-        let _ = err.read_to_end(&mut b).await;
-        b
-    });
+    let (read_out, out) = pump(child.stdout.take().expect("piped"));
+    let (read_err, err) = pump(child.stderr.take().expect("piped"));
     let mut timed_out = false;
     let status = match timeout {
         Some(t) => match tokio::time::timeout(t, child.wait()).await {
             Ok(s) => s.ok(),
             Err(_) => {
                 timed_out = true;
+                if let Some(pid) = child.id() {
+                    // SAFETY: kill(2) on the process group started above; its leader isn't collected yet, so the id is ours.
+                    unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+                }
                 let _ = child.start_kill();
                 child.wait().await.ok()
             }
         },
         None => child.wait().await.ok(),
     };
-    let stdout = String::from_utf8_lossy(&read_out.await.unwrap_or_default()).into_owned();
-    let mut stderr = String::from_utf8_lossy(&read_err.await.unwrap_or_default()).into_owned();
+    let (stop_out, stop_err) = (read_out.abort_handle(), read_err.abort_handle());
+    let read = async {
+        let _ = read_out.await;
+        let _ = read_err.await;
+    };
+    match timeout {
+        // What was left behind still holds a pipe: keep what came and stop reading.
+        Some(t) => {
+            if tokio::time::timeout(t.saturating_sub(started.elapsed()).max(PIPE_GRACE), read).await.is_err() {
+                stop_out.abort();
+                stop_err.abort();
+            }
+        }
+        None => read.await,
+    }
+    let stdout = String::from_utf8_lossy(&out.lock()).into_owned();
+    let mut stderr = String::from_utf8_lossy(&err.lock()).into_owned();
     if timed_out {
         let secs = timeout.map(|t| (t.as_millis() as f64 / 1000.0).round() as u64).unwrap_or(0);
         if !stderr.is_empty() && !stderr.ends_with('\n') {
@@ -97,6 +116,22 @@ pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: 
     }
     let code = status.map(exit_code).unwrap_or(-1);
     RunResult { code, stdout, stderr }
+}
+
+/// Reads `r` to its end into a shared buffer, so what came is there even when the reader is stopped before the end.
+fn pump(mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> (tokio::task::JoinHandle<()>, Arc<parking_lot::Mutex<Vec<u8>>>) {
+    let buf = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let into = buf.clone();
+    let task = tokio::spawn(async move {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match r.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => into.lock().extend_from_slice(&chunk[..n]),
+            }
+        }
+    });
+    (task, buf)
 }
 
 /// The exit code; a signal death is 128 + the signal, as a shell says it (callers only test for 0).
@@ -310,6 +345,80 @@ mod tests {
         assert_eq!(r.code, -1);
         assert_eq!(r.stderr, "partial\ntimed out after 5s");
         assert!(started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
+    }
+
+    /// Whether the process `pid` is gone, looked at for up to 5 s (a killed one is a zombie until its new parent collects it).
+    async fn is_gone(pid: i32) -> bool {
+        for _ in 0..100 {
+            // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    /// `git fetch` leaves the talking to a helper (`git-remote-https`, `ssh`) that keeps the output pipe open.
+    #[tokio::test]
+    async fn a_timeout_ends_the_helpers_of_the_command_too() {
+        let d = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let r = run(&["sh", "-c", "sleep 40 & echo $!; echo partial >&2; wait"], d.path(), &[], Some(Duration::from_secs(5))).await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "held by the helper for {took:?}");
+        assert_eq!((r.code, r.stderr.as_str()), (-1, "partial\ntimed out after 5s"));
+        let helper: i32 = r.stdout.trim().parse().expect("the helper's process id");
+        assert!(is_gone(helper).await, "the helper {helper} still runs");
+    }
+
+    /// The real case: an online copy that takes the connection and never says a word.
+    #[tokio::test]
+    async fn a_fetch_from_a_silent_server_ends_at_the_timeout() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/shop.git", silent.local_addr().unwrap());
+        let d = tempfile::tempdir().unwrap();
+        assert!(run(&["git", "init", "-q"], d.path(), &[], None).await.ok());
+        let started = Instant::now();
+        let r = run(&["git", "fetch", "--quiet", &url, "main"], d.path(), &[("GIT_TERMINAL_PROMPT", "0"), ("no_proxy", "*")], Some(Duration::from_secs(5))).await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "held for {took:?}");
+        assert!(r.code == -1 && r.stderr.ends_with("timed out after 5s"), "{r:?}");
+    }
+
+    /// The command itself ended in time, but something it left behind keeps the pipe open: its answer counts.
+    #[tokio::test]
+    async fn a_helper_left_behind_does_not_outlast_the_timeout() {
+        let d = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let r = run(&["sh", "-c", "sleep 40 & echo done"], d.path(), &[], Some(Duration::from_secs(5))).await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "held by the helper for {took:?}");
+        assert_eq!(r, RunResult { code: 0, stdout: "done\n".into(), stderr: String::new() });
+    }
+
+    /// Only a command with a limit gets a process group of its own; one without stays in the board's.
+    #[tokio::test]
+    async fn only_a_command_with_a_timeout_leaves_the_boards_process_group() {
+        let d = tempfile::tempdir().unwrap();
+        // SAFETY: getpgrp(2) only reads.
+        let ours = unsafe { libc::getpgrp() }.to_string();
+        let group = async |t| run(&["sh", "-c", "ps -o pgid= -p $$"], d.path(), &[], t).await.out().to_string();
+        assert_eq!(group(None).await, ours);
+        assert_ne!(group(Some(Duration::from_secs(60))).await, ours);
+    }
+
+    #[tokio::test]
+    async fn a_fetch_with_a_timeout_still_works() {
+        let d = tempfile::tempdir().unwrap();
+        let limit = Some(Duration::from_secs(60));
+        let script = "git init -q --bare online.git && git init -q shop && cd shop && git -c user.name=Sam -c user.email=sam@example.com commit -q --allow-empty -m first && git push -q ../online.git HEAD:refs/heads/main && cd .. && git init -q copy && git -C copy remote add origin ../online.git";
+        let made = run(&["sh", "-c", script], d.path(), &[], None).await;
+        assert!(made.ok(), "{}", made.stderr);
+        let copy = d.path().join("copy");
+        let r = run(&["git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"], &copy, &[], limit).await;
+        assert!(r.ok(), "{}", r.stderr);
+        assert!(run(&["git", "rev-parse", "--verify", "origin/main"], &copy, &[], limit).await.ok());
     }
 
     #[tokio::test]

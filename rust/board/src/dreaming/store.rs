@@ -53,7 +53,7 @@ pub fn cron_of(at: &str) -> Option<String> {
 }
 
 pub fn next_at(at: &str, now: f64) -> Option<f64> {
-    crate::schedules::cron::next_run(&crate::schedules::cron::parse(&cron_of(at)?).ok()?, now)
+    crate::schedules::cron::next_fire(&crate::schedules::cron::parse(&cron_of(at)?).ok()?, now)
 }
 
 #[derive(Clone)]

@@ -208,6 +208,11 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 /// JS `MakeDate(MakeDay(y, mon, d), MakeTime(h, mi, 0, 0))` in local time, then `UTC()`: overflowing fields carry, a
 /// time in a DST gap moves forward (the offset before the change), a repeated time takes its first occurrence.
 fn ms_of(p: Parts) -> f64 {
+    moments_of(p).0
+}
+
+/// The first and the last moment a local time happens: the same one, but for a time the clocks go back over.
+fn moments_of(p: Parts) -> (f64, f64) {
     let y = p.y + p.mon.div_euclid(12);
     let m = p.mon.rem_euclid(12) + 1;
     // The local time as if it were UTC, in ms.
@@ -220,7 +225,8 @@ fn ms_of(p: Parts) -> f64 {
     };
     let mut hits: Vec<f64> = [before, after].into_iter().filter_map(fits).collect();
     hits.sort_by(|a, b| a.total_cmp(b));
-    hits.first().copied().unwrap_or(naive - before as f64 * 1000.0)
+    let gap = naive - before as f64 * 1000.0;
+    (hits.first().copied().unwrap_or(gap), hits.last().copied().unwrap_or(gap))
 }
 
 fn day_matches(c: &Cron, ms: f64) -> bool {
@@ -231,7 +237,15 @@ fn day_matches(c: &Cron, ms: f64) -> bool {
     if !c.dom_any && !c.dow_any { dom || dow } else { dom && dow }
 }
 
-/// `nextRun`: the first fire time strictly after `after` (to the minute), in epoch ms, or None within ~5 years.
+/// When a schedule fires next: `next_run`, and always after `after`. In the second round of an hour that comes twice
+/// (the clocks went back) `next_run` answers with a time of the first round, already past, and the scheduler would fire
+/// at every look; here it is the same clock time in the second round.
+pub fn next_fire(c: &Cron, after: f64) -> Option<f64> {
+    next_run(c, after).map(|t| if t > after { t } else { moments_of(parts_of(t)).1 })
+}
+
+/// `nextRun`: the first fire time after `after` (to the minute), in epoch ms, or None within ~5 years. As Bun answered
+/// it (recorded in `gate.json`), also in a repeated hour, where it can be before `after`: to fire, use `next_fire`.
 pub fn next_run(c: &Cron, after: f64) -> Option<f64> {
     // d.setSeconds(0, 0); d.setMinutes(d.getMinutes() + 1)
     let mut p = parts_of(after);
@@ -404,6 +418,72 @@ mod tests {
         assert_eq!(describe("5 */2 * * *"), "Every 2 hours at :05");
         assert_eq!(describe("0 9 1 * *"), "Monthly on day 1 at 09:00");
         assert_eq!(describe("0 9 * * 1,3"), "Every Monday, Wednesday at 09:00");
+    }
+
+    /// The hour that comes twice when the clocks go back: from its second time on, the next run is after now, so a
+    /// schedule fires once and not at every look. In processes of their own, since the time zone counts for the whole
+    /// process.
+    #[test]
+    fn the_next_run_is_after_now_in_the_repeated_hour() {
+        let Ok(zone) = std::env::var("CKANBAN_TEST_REPEATED_HOUR") else {
+            for zone in ["Europe/Berlin", "America/New_York", "Australia/Lord_Howe"] {
+                let test = format!("{}::the_next_run_is_after_now_in_the_repeated_hour", module_path!().split_once("::").unwrap().1);
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", &test, "--nocapture"])
+                    .env("CKANBAN_TEST_REPEATED_HOUR", zone)
+                    .env("TZ", zone)
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(out.status.success() && said.contains("1 passed"), "{zone}: {said}{}", String::from_utf8_lossy(&out.stderr));
+            }
+            return;
+        };
+        let ms = |iso: &str| crate::runloop::followup::iso_ms(iso);
+        let next = |expr: &str, after: &str| ckanban_core::time::iso(next_fire(&parse(expr).unwrap(), ms(after)).unwrap());
+        // (now, schedule, next run), in UTC; the local times are beside them.
+        let cases: &[(&str, &str, &str)] = match zone.as_str() {
+            // 03:00 goes back to 02:00 at 01:00 UTC on 31 Oct 2027.
+            "Europe/Berlin" => &[
+                ("2027-10-31T01:10:00.000Z", "30 2 * * *", "2027-10-31T01:30:00.000Z"), // second 02:10, second 02:30
+                ("2027-10-31T01:10:00.000Z", "*/30 * * * *", "2027-10-31T01:30:00.000Z"),
+                ("2027-10-31T01:30:20.000Z", "30 2 * * *", "2027-11-01T01:30:00.000Z"), // fired: tomorrow
+                ("2027-10-31T01:30:20.000Z", "*/30 * * * *", "2027-10-31T02:00:00.000Z"), // 03:00
+                ("2027-10-31T01:10:00.000Z", "0 9 * * *", "2027-10-31T08:00:00.000Z"),
+                // As before: from the first 02:10, and from a day before.
+                ("2027-10-31T00:10:00.000Z", "30 2 * * *", "2027-10-31T00:30:00.000Z"),
+                ("2027-10-30T12:00:00.000Z", "30 2 * * *", "2027-10-31T00:30:00.000Z"),
+            ],
+            // 02:00 goes back to 01:00 at 06:00 UTC on 7 Nov 2027.
+            "America/New_York" => &[
+                ("2027-11-07T06:10:00.000Z", "30 1 * * *", "2027-11-07T06:30:00.000Z"),
+                ("2027-11-07T06:30:20.000Z", "30 1 * * *", "2027-11-08T06:30:00.000Z"),
+                ("2027-11-07T06:30:20.000Z", "*/30 * * * *", "2027-11-07T07:00:00.000Z"),
+            ],
+            // 02:00 goes back to 01:30 only, at 15:00 UTC on 3 Apr 2027.
+            _ => &[
+                ("2027-04-03T15:05:00.000Z", "45 1 * * *", "2027-04-03T15:15:00.000Z"), // second 01:35, second 01:45
+                ("2027-04-03T15:15:20.000Z", "45 1 * * *", "2027-04-04T15:15:00.000Z"),
+                ("2027-04-03T15:15:20.000Z", "*/15 * * * *", "2027-04-03T15:30:00.000Z"), // 02:00
+            ],
+        };
+        for (now, expr, want) in cases {
+            assert_eq!(next(expr, now), *want, "{zone}: {expr} from {now}");
+        }
+        // The scheduler's look every 30 s, for 30 hours from ten minutes into the repeated time: each slot once.
+        let start = ms(cases[0].0);
+        for (expr, runs) in [(cases[0].1, 2), ("*/30 * * * *", 60)] {
+            let c = parse(expr).unwrap();
+            let (mut due, mut fired) = (next_fire(&c, start).unwrap(), 0);
+            for look in 0..=30 * 120 {
+                let now = start + look as f64 * 30_000.0;
+                if due <= now {
+                    fired += 1;
+                    due = next_fire(&c, now).unwrap();
+                }
+            }
+            assert_eq!(fired, runs, "{zone}: {expr} in 30 hours");
+        }
     }
 
     #[test]
