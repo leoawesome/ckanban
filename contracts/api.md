@@ -422,7 +422,8 @@ agents and its side calls. Where it is served:
     work first (`own`, also at 0) and each ticket below it that ran. `parts` is empty for one that ran alone. `biggest`:
     the biggest row's percent.
   - `rest: {percent, kinds}`: everything on this computer that has no row. `kinds` names what is in it, biggest first:
-    `alerts`, `dreaming`, `huddles`, `trials` (sessions that tickets started themselves), `deleted`, `terminal`.
+    `alerts`, `dreaming`, `huddles`, `trials` (sessions that tickets started themselves), `deleted`, `terminal`. Empty in the first minute after a start,
+    until the board has read its logs.
   - `known: false`: the session's cost isn't known (yet); then no rows and `rest: null`.
   - The shares are estimates: Claude gives one percentage for the account, and cost splits it. In a finished session the
     rows and the rest add up to `percent`. In the current one a ticket's share is its Usage tab's `now`, and use since

@@ -123,6 +123,8 @@ pub struct UseIndex {
     pub dreaming: Spent,
     /// Sessions of no board: where they came from.
     pub other: HashMap<String, &'static str>,
+    /// The transcripts were read since the start, so `other` is known.
+    pub traced: bool,
 }
 
 /// Where a session that is no ticket's or chat's came from. `folder`: its folder under `projects/`, the path Claude
@@ -218,6 +220,7 @@ impl Extras {
         out.alerts = self.plan.side_of(&dir.helper_spend());
         out.dreaming = dreaming_nights(&self.root().join("dreaming/settings.json"));
         let unowned: HashSet<&str> = known.into_iter().filter(|x| out.whose(x).is_none()).collect();
+        out.traced = self.plan.with_index(|i| i.scanned);
         let (folders, headless) = self.plan.with_index(|i| (i.folders(&unowned), unowned.iter().filter(|x| i.headless(x)).map(|x| x.to_string()).collect::<HashSet<_>>()));
         let ticket = |id: &str| lists.iter().any(|l| l.get(id).is_some());
         out.other = folders.into_iter().map(|(x, f)| { let src = source_of(&f, headless.contains(&x), &ticket); (x, src) }).collect();
@@ -484,7 +487,7 @@ fn answer(h: &History, u: &UseIndex, q: &Query, now: f64, list: &dyn Fn(&str) ->
     out["rows"] = page.map(|r| row_json(r, u, rate, x.current, running)).collect();
     let mut kinds: Vec<(&str, f64)> = other.into_iter().filter(|(_, c)| *c > 0.0).collect();
     kinds.sort_by(|a, b| b.1.total_cmp(&a.1));
-    out["rest"] = json!({ "percent": pct((sp.machine + sp.beside - rowed).max(0.0) * rate), "kinds": kinds.iter().map(|k| k.0).collect::<Vec<_>>() });
+    out["rest"] = json!({ "percent": pct((sp.machine + sp.beside - rowed).max(0.0) * rate), "kinds": if u.traced { kinds.iter().map(|k| k.0).collect::<Vec<_>>() } else { Vec::new() } });
     out
 }
 
@@ -553,7 +556,7 @@ mod tests {
         b.tickets.insert("s-gone".into(), Arc::from("gone"));
         b.chats = vec![Chat { id: "c1".into(), title: "Why is the export slow?".into(), bot: None }, Chat { id: "home1".into(), title: "Pip".into(), bot: Some("pip".into()) }];
         b.chat_of = HashMap::from([("s-chat".into(), 0), ("s-pip".into(), 1), ("s-one".into(), 0)]);
-        UseIndex { boards: vec![Arc::new(b)], other: HashMap::from([("s-term".into(), TERMINAL)]), ..Default::default() }
+        UseIndex { boards: vec![Arc::new(b)], other: HashMap::from([("s-term".into(), TERMINAL)]), traced: true, ..Default::default() }
     }
 
     fn ask(h: &History, u: &UseIndex, q: Query) -> Value {
@@ -600,6 +603,17 @@ mod tests {
         let v = ask(&five(vec![day(3, 50.0, 20.0, &one)]), &u, Query { session: Some("2026-12-27T08:00:00.000Z".into()), ..Default::default() });
         assert_eq!(brief(&v), [("one".to_string(), 16.0)]);
         assert_eq!(v["rest"], json!({ "percent": 34, "kinds": ["alerts", "terminal", "deleted"] }));
+    }
+
+    #[test]
+    fn right_after_a_start_the_last_row_names_nothing() {
+        // The saved windows are there, but where the unknown sessions came from isn't read yet: alerts alone would mislead.
+        let mut u = index(&board(tickets()));
+        u.alerts = Arc::new(vec![(ms("2026-12-27T09:00:00.000Z"), 1.0)]);
+        u.other.clear();
+        u.traced = false;
+        let v = ask(&five(vec![day(8, 20.0, 20.0, &[("s-one", 8.0), ("s-term", 12.0)])]), &u, Query::default());
+        assert_eq!(v["rest"], json!({ "percent": 13, "kinds": [] }));
     }
 
     #[test]
