@@ -428,12 +428,10 @@ export const api = {
     req<Omit<MemoryChange, "undo">>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
   /** The Chat page (trial): the switch, the chats and how many new lines they have. */
   chatPage: () => req<ChatPageState>("GET", "/api/chat-page"),
-  setChatPage: (patch: { on?: boolean; home?: string }) => req<ChatPageState>("PATCH", "/api/chat-page", patch),
+  setChatPage: (patch: { on?: boolean; home?: string; main?: string }) => req<ChatPageState>("PATCH", "/api/chat-page", patch),
   /** Every board's tickets that need the user, are ready to check or work now, and those done since `since`. */
   pageTickets: (since: string) => req<{ tickets: PageTicket[] }>("GET", `/api/chat-page/tickets?since=${encodeURIComponent(since)}`),
   pageChat: (bot: string, before?: string | null) => req<PageChatView>("GET", `${pageChatAt(bot)}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  /** Puts a teammate in the list of chats, or takes one without messages off it. */
-  listPageChat: (bot: string, on: boolean) => req<ChatPageState>(on ? "PUT" : "DELETE", pageChatAt(bot)),
   /** `retry`: the last question again, after a reply that was cut off. */
   /** `typed`: false for a suggested answer the user tapped. */
   sendPageChat: (bot: string, m: { text: string; typed: boolean } | { retry: string }) => req<QuickChat | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m),

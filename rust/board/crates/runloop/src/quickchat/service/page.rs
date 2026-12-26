@@ -47,6 +47,12 @@ impl QuickChats {
         Ok((r.bots, r.default))
     }
 
+    /// `page_bots`, each on what it runs on board `slug`, the chats' home.
+    pub fn page_bots_on(&self, slug: &str) -> io::Result<(Vec<Bot>, Option<String>)> {
+        let r = Store::new(&self.dir.root).list_on(slug)?;
+        Ok((r.bots, r.default))
+    }
+
     /// The teammates who have a chat on this board with at least one message (names only, one folder listing).
     pub fn page_written(&self, slug: &str) -> Vec<String> {
         std::fs::read_dir(self.chats_dir(slug))

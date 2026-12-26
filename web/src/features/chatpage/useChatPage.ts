@@ -29,7 +29,7 @@ export function useChatPage(): ChatPageData {
     const soon = () => { timer.current ??= setTimeout(() => { timer.current = null; reload(); }, GAP_MS); };
     reload();
     const off = [subscribe((e) => {
-      if (e.type === "chatpage.updated" || (e.type === "chat.updated" && e.profile === home.current && e.id.startsWith("home"))) soon();
+      if (e.type === "chatpage.updated" || e.type === "core-agent.updated" || (e.type === "profile.updated" && e.slug === home.current) || (e.type === "chat.updated" && e.profile === home.current && e.id.startsWith("home"))) soon();
     }), onReconnect(reload)];
     return () => {
       off.forEach((f) => f());

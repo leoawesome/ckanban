@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
-import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
 import { type Mcp, startMcp } from "./mcp";
 import { asUser } from "./user-browser";
 
@@ -145,6 +145,28 @@ test("due while the board was off: once, and it says when it was due; cut off wh
   expect(sent("Order the flour")).toHaveLength(1);
   expect(sent("Call the printer")).toHaveLength(before);
   expect(await lines("Call the printer")).toHaveLength(1);
+}, 60_000);
+
+test("a hidden teammate's reminder stands in the main teammate's chat, where the user sees it, and its alert opens that one", async () => {
+  let rex = "";
+  await restart(() => {
+    const moss = fixtureBot(d, "moss", { provider: "claude" });
+    rex = fixtureBot(d, "rex", { provider: "claude" });
+    const f = join(d.home, "bots-v1/active/index.json");
+    const list = JSON.parse(readFileSync(f, "utf8"));
+    writeFileSync(f, JSON.stringify({ ...list, routing: { core: defaultId, boards: {}, hidden: [moss] } }));
+    saved("hide0001", "Collect the ribbons", { at: soon(4_000), chat: { bot: moss, name: "Moss" } });
+  });
+  // The main one of this page, which isn't the default teammate.
+  expect((await d.api("PATCH", "/api/chat-page", { main: rex })).status).toBe(200);
+  await over("hide0001");
+  await until(() => sent("Collect the ribbons").length, 10_000, "the alert");
+  const page = (await asUser(d.url, "GET", "/api/chat-page")).data;
+  expect(page.chats.map((c: any) => c.bot)).toEqual([rex, defaultId]);
+  expect(page.chats[0].last).toMatchObject({ what: "reminder", text: "Collect the ribbons" });
+  expect(await lines("Collect the ribbons")).toEqual([]);
+  expect(sent("Collect the ribbons").map((a) => a.url)).toEqual([expect.stringMatching(new RegExp(`/#/~chat/${rex}$`))]);
+  await d.api("PATCH", "/api/chat-page", { main: defaultId });
 }, 60_000);
 
 test("with the page off an open reminder still comes; with its board deleted it doesn't", async () => {

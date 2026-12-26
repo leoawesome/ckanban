@@ -1,4 +1,4 @@
-//! The chats: which teammates are in the list, one chat's entries (messages, replies and the board's lines, by time) and
+//! The chats: the list of teammates, one chat's entries (messages, replies and the board's lines, by time) and
 //! sending. The messages are the teammate's home chat on the chats' home board (`QuickChats::page_*`).
 
 use std::cmp::Ordering;
@@ -6,7 +6,8 @@ use std::cmp::Ordering;
 use ckanban_core::time;
 use serde_json::{Map, Value, json};
 
-use super::{ChatPage, Fail, Place, lines, news::quote};
+use super::{ChatPage, Fail, Place, lines, news::quote, tickets::Ais};
+use crate::team::people::runs_on_json;
 
 const PAGE: usize = 30;
 const PAGE_MAX: usize = 60;
@@ -38,6 +39,19 @@ fn cursor(s: &str) -> Option<(Spot, u64)> {
     Some(((ms, p.next()?.to_string()), row))
 }
 
+/// The list's order: the main teammate, those with news or a reply on its way, the other chats, and the ones without a
+/// word yet as they came. The newest first in the second and third group.
+fn in_order(a: &Value, b: &Value) -> Ordering {
+    let group = |c: &Value| match () {
+        _ if c["main"] == true => 0,
+        _ if c["fresh"].as_u64() > Some(0) || c["running"] == true => 1,
+        _ if !c["last"].is_null() => 2,
+        _ => 3,
+    };
+    let when = |c: &Value| c["last"]["at"].as_str().unwrap_or("").to_string();
+    group(a).cmp(&group(b)).then_with(|| when(b).cmp(&when(a)))
+}
+
 impl ChatPage {
     pub(crate) fn place(&self, bot: &str) -> Result<Place, Fail> {
         let (_, home) = self.settings().map_err(|e| (500, e))?;
@@ -62,26 +76,26 @@ impl ChatPage {
         let (on, home) = self.settings().map_err(|e| (500, e))?;
         let mut chats: Vec<Value> = Vec::new();
         if let (true, Some((home, _))) = (on, &home) {
-            let (bots, main) = self.d.chats.page_bots().map_err(|e| (500, e.to_string()))?;
-            let added = self.object("settings.json")?["added"].as_array().cloned().unwrap_or_default();
-            let written = self.d.chats.page_written(home);
+            // The board's own models can't be read: everybody stays in the list, with the shared ones.
+            let (mut bots, main) = self.d.chats.page_bots_on(home).or_else(|_| self.d.chats.page_bots()).map_err(|e| (500, e.to_string()))?;
+            let main = self.main_of(&bots, main);
+            // As the Team page has them, for those nobody has talked to yet.
+            bots.sort_by(|a, b| a.profile.name.cmp(&b.profile.name));
+            let (ais, seen) = (self.ais(), self.files.load("seen.json").unwrap_or_default());
+            // Two folder listings say who has a chat: nothing is read for the others.
+            let (written, told) = (self.d.chats.page_written(home), self.lines.chats(home));
             for b in &bots {
-                let is_main = main.as_ref() == Some(&b.id);
-                let listed = is_main || written.contains(&b.id) || added.iter().any(|a| a.as_str() == Some(&b.id));
-                if !listed {
-                    continue;
-                }
                 let at = Place { home: home.clone(), bot: b.id.clone() };
-                let last = self.last(&at);
+                let quiet = !written.contains(&b.id) && !told.contains(&b.id);
+                let (last, fresh) = if quiet { (Value::Null, 0) } else { (self.last(&at), self.fresh(&at, &seen)) };
+                let agent = &b.profile.agent;
                 chats.push(json!({
-                    "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": is_main,
+                    "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": main.as_ref() == Some(&b.id),
                     "running": self.d.chats.is_running(home, &crate::quickchat::service::page::home_id(&b.id)),
-                    "last": last, "fresh": self.fresh(&at),
+                    "last": last, "fresh": fresh, "runsOn": runs_on_json(&ais, &agent.provider, agent.model.as_deref(), agent.effort.as_deref()),
                 }));
             }
-            // The main one first, then whoever wrote last.
-            let when = |c: &Value| c["last"]["at"].as_str().unwrap_or("").to_string();
-            chats.sort_by(|a, b| b["main"].as_bool().cmp(&a["main"].as_bool()).then_with(|| when(b).cmp(&when(a))));
+            chats.sort_by(in_order);
         }
         let fresh: u64 = chats.iter().filter_map(|c| c["fresh"].as_u64()).sum();
         Ok(json!({ "on": on, "home": home.as_ref().map(|h| &h.0), "homeName": home.as_ref().map(|h| &h.1), "chats": chats, "fresh": fresh }))
@@ -111,8 +125,8 @@ impl ChatPage {
     }
 
     /// The board's lines the user hasn't seen: those after the time in `seen.json`.
-    fn fresh(&self, at: &Place) -> usize {
-        let from = self.files.load("seen.json").ok().and_then(|v| v[&at.home][&at.bot].as_f64()).unwrap_or(0.0);
+    fn fresh(&self, at: &Place, seen: &Value) -> usize {
+        let from = seen[&at.home][&at.bot].as_f64().unwrap_or(0.0);
         self.lines.since(at, from).iter().filter(|l| lines::is_news(l) && lines::ms(l) > from).count()
     }
 
@@ -131,8 +145,8 @@ impl ChatPage {
         Ok(json!({ "ok": true }))
     }
 
-    /// `PUT` and `DELETE /api/chat-page/chats/:bot`: a teammate the user added to the list, or took off it. A chat with
-    /// messages stays in the list.
+    /// `PUT` and `DELETE /api/chat-page/chats/:bot`, for a page from before every teammate was in the list: it is noted
+    /// as before (`added`), and changes the list no more.
     pub fn list_chat(&self, at: &Place, on: bool) -> Result<Value, Fail> {
         {
             let _l = self.lock.lock();
@@ -271,10 +285,10 @@ impl ChatPage {
 
     /// The tickets these entries name, each as it is now: `{"<board>/<id>": ticket}`.
     fn named_in(&self, entries: &[Value]) -> Value {
-        let mut out = Map::new();
+        let (mut out, ais) = (Map::new(), Ais::new());
         for t in entries.iter().flat_map(|e| std::iter::once(e).chain(e["tickets"].as_array().into_iter().flatten())) {
             if let (Some(b), Some(id)) = (t["board"].as_str(), t["ticketId"].as_str()) {
-                out.entry(format!("{b}/{id}")).or_insert_with(|| self.ticket(b, id));
+                out.entry(format!("{b}/{id}")).or_insert_with(|| self.ticket_with(b, id, &ais));
             }
         }
         Value::Object(out)
@@ -289,5 +303,26 @@ impl ChatPage {
     pub fn stop(&self, at: &Place) -> Value {
         self.d.chats.stop(&at.home, &crate::quickchat::service::page::home_id(&at.bot));
         json!({ "ok": true })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_main_one_then_news_and_replies_then_chats_then_the_quiet_ones_as_they_came() {
+        let c = |bot: &str, main: bool, fresh: u64, running: bool, at: Option<&str>| json!({ "bot": bot, "main": main, "fresh": fresh, "running": running, "last": at.map(|a| json!({ "at": a })) });
+        let mut l = vec![
+            c("ada", false, 0, false, None),
+            c("bo", false, 0, false, Some("2026-12-03")),
+            c("cy", false, 1, false, Some("2026-12-01")),
+            c("di", false, 0, false, None),
+            c("ed", false, 0, true, Some("2026-12-02")),
+            c("flo", false, 0, false, Some("2026-12-04")),
+            c("pip", true, 0, false, None),
+        ];
+        l.sort_by(in_order);
+        assert_eq!(l.iter().map(|c| c["bot"].as_str().unwrap()).collect::<Vec<_>>(), ["pip", "ed", "cy", "flo", "bo", "ada", "di"]);
     }
 }

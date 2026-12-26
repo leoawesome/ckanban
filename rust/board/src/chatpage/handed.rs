@@ -1,5 +1,6 @@
 //! Which chat handed out which ticket, and what that chat was last told of it:
 //! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at}}}}`.
+//! `at` is when the ticket became this chat's; writing to it again doesn't move it.
 //! A ticket reports to the chat that handed it out last, also long after it was done, so entries stay (one is about 200
 //! bytes: 5,000 tickets are a megabyte, read and written whole; split it by home before it gets there).
 //!
@@ -23,6 +24,8 @@ pub type Key = (String, String);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub at: Place,
+    /// Since when it is this chat's ticket.
+    pub since: String,
     /// What the chat was told last (`news::Now`), "" for nothing to tell. None: nobody noted it, so it is taken as told.
     pub told: Option<String>,
     /// When.
@@ -37,7 +40,7 @@ fn read(v: &Value) -> Record {
         for (k, x) in l.as_object().into_iter().flatten() {
             if let (Some((b, id)), Some(bot)) = (k.split_once('/'), x["bot"].as_str()) {
                 let told = &x["told"];
-                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into() };
+                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into() };
                 out.insert((b.into(), id.into()), e);
             }
         }
@@ -89,9 +92,12 @@ impl ChatPage {
         let mut new = false;
         self.change_handed(|v| {
             let now = time::iso(time::now_ms());
-            let mut old = Value::Null;
-            for l in v.as_object_mut().into_iter().flatten().filter_map(|(_, l)| l.as_object_mut()) {
+            let (mut old, mut since) = (Value::Null, Value::Null);
+            for (home, l) in v.as_object_mut().into_iter().flatten().filter_map(|(h, l)| Some((h, l.as_object_mut()?))) {
                 if let Some(e) = l.shift_remove(&name) {
+                    if *home == at.home && e["bot"] == at.bot.as_str() {
+                        since = e["at"].clone();
+                    }
                     old = e;
                 }
             }
@@ -100,7 +106,8 @@ impl ChatPage {
             }
             new = !old["told"].is_object();
             let told = if new { json!({ "state": state, "at": now }) } else { old["told"].clone() };
-            v[&at.home][&name] = json!({ "bot": at.bot, "at": now, "told": told });
+            let since = if since.is_string() { since } else { json!(now) };
+            v[&at.home][&name] = json!({ "bot": at.bot, "at": since, "told": told });
             true
         })?;
         if new {

@@ -226,7 +226,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
   const notice = block ?? kept;
   const activity = live?.activity && live.activity !== "Starting…" && !repeats(live.activity, [...waiting.map((h) => h.text), said.at(-1)?.text ?? ""]) ? live.activity : null;
-  const afterUser = lastRow?.kind === "user" || shown.some((p) => !p.queued);
+  // A reply after the board's news gets its name line too, as it has once it is saved.
+  const afterUser = lastRow?.kind !== "reply" || shown.some((p) => !p.queued);
   useWorkingRing(scroller, running || !!stream);
 
   return (

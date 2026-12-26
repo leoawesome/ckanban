@@ -1,4 +1,7 @@
-import type { PageTicket, PageTicketState } from "../../lib/api";
+import { createContext } from "react";
+import type { PageChat, PageTicket, PageTicketState } from "../../lib/api";
+import type { RunsOn } from "../../lib/api/types/chatpage";
+import { modelWords } from "./modelWords";
 
 /** The list's groups, in order. A ticket that got stuck needs the user as much as one that asks. */
 export const GROUPS = [
@@ -26,6 +29,24 @@ export function countGroups(tickets: PageTicket[], by?: string): Record<GroupId,
     if (g && (by === undefined || t.by === by)) n[g]++;
   }
   return n;
+}
+
+/** The page's teammates, for the names and models beside a ticket. */
+export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { runsOn?: RunsOn | null };
+export const MatesContext = createContext<readonly Mate[]>([]);
+
+/** Who is on a ticket, for its row: nothing for the main teammate, "Olive", or "Pip on Sonnet 5.6" when it has a model of its own. */
+export function rowWho(t: PageTicket, mates: readonly Mate[]): string | null {
+  const m = mates.find((x) => x.bot === t.who);
+  if (t.runsOn) return m ? `${m.label} on ${modelWords(t.runsOn)}` : modelWords(t.runsOn);
+  return m && !m.main ? m.label : null;
+}
+
+/** Over the open ticket: its teammate, and the model that answers there. */
+export function openWho(t: PageTicket | undefined, mates: readonly Mate[]): { name: string; model: string | null } | null {
+  const m = t && mates.find((x) => x.bot === t.who);
+  const on = t?.runsOn ?? m?.runsOn;
+  return m ? { name: m.label, model: on ? modelWords(on) : null } : null;
 }
 
 export const needsText = (n: number) => `${n} ${n === 1 ? "needs" : "need"} you`;

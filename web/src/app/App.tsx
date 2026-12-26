@@ -1674,11 +1674,11 @@ export function App() {
     if (chatPage.state?.on !== false) openPage("chat", () => { if (place) setChatPlace(place); });
   };
   useEffect(() => { if (chatAsked) openChatPage(chatAsked.place); }, [chatAsked]);
-  /** A teammate's chat on the Chat page, added to its list first when it isn't there yet. */
+  /** A teammate's chat on the Chat page. One made a moment ago may not be in the list yet: read it again first. */
   const openMateChat = async (bot: string) => {
     if (framed) return frameGo({ page: "chat", bot });
     try {
-      if (!chatPage.state?.chats.some((c) => c.bot === bot)) chatPage.put(await api.listPageChat(bot, true));
+      if (!chatPage.state?.chats.some((c) => c.bot === bot)) chatPage.put(await api.chatPage());
       openChatPage({ bot, ticket: null });
     } catch (e) {
       toast((e as Error).message, { tone: "error" });

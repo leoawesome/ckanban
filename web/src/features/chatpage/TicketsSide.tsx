@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { ChevronLeftIcon, MaximizeIcon } from "../../components/icons";
 import type { PageTicket } from "../../lib/api";
 import type { ChatPlace } from "./place";
 import { TicketFrame, type FrameHandle } from "./TicketFrame";
 import { TicketList } from "./TicketList";
+import { MatesContext, openWho } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
 /**
@@ -23,6 +24,7 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
 }) {
   const side = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const mates = useContext(MatesContext);
   const frame = useRef<FrameHandle | null>(null);
   /** The ticket opened with Answer; the frame puts the keyboard in its form. */
   const [answer, setAnswer] = useState<string | null>(null);
@@ -83,11 +85,13 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
     leave();
     openFull(ticket);
   };
+  const shows = ticket ?? last.current;
+  const who = openWho(shows ? all.tickets?.find((t) => keyOf(t) === keyOf(shows)) : undefined, mates);
   return (
     <aside className="chatp-side" aria-label={open ? "Ticket" : "All tickets"} hidden={away} ref={side}>
       {/* Hidden, not taken away: the list keeps its scroll place and the frame its page. */}
       <div className="chatp-all" data-off={open || undefined} ref={list} tabIndex={-1}>
-        <header className="chatp-head"><h2>All tickets</h2><small>Every board</small></header>
+        <header className="chatp-head"><h2>All tickets</h2></header>
         <div className="chatp-scroll">
           <TicketList all={all} onOpen={(t, wantsAnswer) => { setAnswer(wantsAnswer ? keyOf(t) : null); keys.current = false; onOpen(t); }} />
         </div>
@@ -96,7 +100,8 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack, onFullSize }: {
         <div className="chatp-ticket" data-off={!open || undefined} onKeyDown={onKeyDown}>
           <div className="chatp-bar">
             <button type="button" className="btn ghost icon-label" onClick={() => { keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> All tickets</button>
-            <button type="button" className="btn ghost icon-label" onClick={full}><MaximizeIcon size={14} /> Open full size</button>
+            {who && <small>with <b>{who.name}</b>{who.model && ` · ${who.model}`}</small>}
+            <button type="button" className="icon-btn" aria-label="Open full size" title="Open full size" onClick={full}><MaximizeIcon size={16} /></button>
           </div>
           <TicketFrame ticket={ticket} answer={answer} handle={frame} onShows={onOpen} onClosed={closed} onStays={() => { fullNext.current = null; }} />
         </div>

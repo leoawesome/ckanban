@@ -17,7 +17,7 @@ const { TicketLinkContext, ticketFinder } = await import("../../lib/ticketLinkCo
 
 const PIP = "a".repeat(32), MOSS = "b".repeat(32);
 const at = new Date().toISOString();
-const mate = (bot: string, label: string, more: object = {}) => ({ bot, handle: label.toLowerCase(), label, does: "", main: bot === PIP, running: false, last: null, fresh: 0, ...more });
+const mate = (bot: string, label: string, more: object = {}) => ({ bot, handle: label.toLowerCase(), label, does: "", main: bot === PIP, running: false, last: null, fresh: 0, runsOn: { ai: "claude", aiName: "Claude", model: "opus", effort: "high", modelLabel: "Claude Opus 5.6" }, ...more });
 const ticket = (id: string, state: string, more: object = {}) => ({ board: "shop", boardName: "Flower shop", id, title: id, state, status: "review", label: null, ask: null, who: PIP, at, by: PIP, ...more });
 const said = (uuid: string, text: string, more: object = {}) => ({ uuid, at, kind: "user", text, ...more });
 const reply = (uuid: string, text: string | null, more: object = {}) => ({ uuid, at, kind: "reply", text, tickets: [], saved: null, ...more });
@@ -87,26 +87,96 @@ test("the teammates: who is main, the last line, and what needs the user", async
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
   await until(() => rows()[0]?.textContent!.includes("1 needs you"));
-  expect(rows()[0].textContent).toMatch(/Pip.*Main.*On it\.(?!.*CKANBAN).*1 needs you.*2/);
+  expect(rows()[0].textContent).toMatch(/Pip.*your main teammate.*Opus 5.6.*On it\.(?!.*CKANBAN).*1 needs you.*2/);
   expect(rows()[1].textContent).toContain("Ready to check: Rose boxes");
   rows()[1].click();
   await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss");
   expect(place.bot).toBe(MOSS);
 });
 
-test("a teammate without messages can be taken off the list, the main one can't", async () => {
+test("the model stands in the list and in the header; a quiet teammate says what it does, and nobody is taken off", async () => {
+  const codex = { ai: "codex", aiName: "Codex", model: null, effort: null, modelLabel: "Codex GPT-6.1 Sol" };
+  chats.push(mate(MOSS, "Moss", { does: "Sorts customer mail", runsOn: codex }), mate("c".repeat(32), "Rosa"));
+  await open();
+  const rows = [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
+  expect(rows[1].textContent).toMatch(/Moss.*Codex default.*Sorts customer mail/);
+  expect(rows[2].textContent).toContain("No messages yet");
+  expect(document.querySelector(".chatp-who small")!.textContent).toBe("Opus 5.6 · your main teammate, on all boards");
+  rows[1].click();
+  (await until(() => button("More for Moss"))).click(); await settled();
+  expect(document.querySelector(".chatp-who small")!.textContent).toBe("Codex default · Sorts customer mail");
+  expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["What Moss keeps in mind", "Open Moss in Team", "Make main"]);
+});
+
+test("Make main puts that teammate on top, keeps its chat open, and isn't there on the main one", async () => {
   chats.push(mate(MOSS, "Moss"));
+  answers["PATCH "] = () => { chats = [mate(MOSS, "Moss", { main: true }), mate(PIP, "Pip", { main: false })]; return Response.json({ on: true, home: "shop", homeName: "", chats, fresh: 0 }); };
   await open();
   button("More for Pip").click(); await settled();
-  expect(button("Take off the list")).toBeUndefined();
-  button("More for Pip").click(); await settled();
-  [...document.querySelectorAll<HTMLElement>(".chatp-mate")][1].click();
-  await until(() => button("More for Moss"));
-  button("More for Moss").click();
-  answers[`DELETE chats/${MOSS}`] = () => Response.json({ on: true, home: "shop", homeName: "", chats: [mate(PIP, "Pip")], fresh: 0 });
-  (await until(() => button("Take off the list"))).click();
-  await until(() => button("More for Pip"));
-  expect(place.bot).toBeNull();
+  expect(button("Make main")).toBeUndefined();
+  document.querySelectorAll<HTMLElement>(".chatp-mate")[1].click();
+  (await until(() => button("More for Moss"))).click();
+  (await until(() => button("Make main"))).click();
+  await until(() => document.querySelector(".chatp-mate b")!.textContent === "Moss");
+  expect(sent("/api/chat-page")).toEqual([{ main: MOSS }]);
+  expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Moss");
+  expect(document.querySelector(".chatp-who small")!.textContent).toContain("your main teammate");
+});
+
+test("another main teammate, picked in another window, doesn't take the open chat away", async () => {
+  chats.push(mate(MOSS, "Moss"));
+  await open();
+  chats = [mate(MOSS, "Moss", { main: true }), mate(PIP, "Pip", { main: false })];
+  await event({ type: "chatpage.updated", bot: null });
+  await until(() => document.querySelector(".chatp-mate b")!.textContent === "Moss");
+  expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Pip");
+});
+
+test("a board from before the models: names alone", async () => {
+  chats = [mate(PIP, "Pip", { runsOn: undefined })];
+  await open();
+  expect(document.querySelector(".chatp-model")).toBeNull();
+  expect(document.querySelector(".chatp-who small")!.textContent).toBe("your main teammate, on all boards");
+});
+
+test("the order holds still under the pointer and follows once it is gone", async () => {
+  const ROSA = "c".repeat(32);
+  chats.push(mate(MOSS, "Moss"), mate(ROSA, "Rosa"));
+  await open();
+  const names = () => [...document.querySelectorAll(".chatp-mate b")].map((b) => b.textContent).join(" ");
+  const box = document.querySelector(".chatp-mates-list")!;
+  const move = (type: string, from: Element, to: Element) => { from.dispatchEvent(new PointerEvent(type, { bubbles: true, relatedTarget: to } as any)); };
+  move("pointerover", box, document.body);
+  await settled();
+  chats = [chats[0], mate(ROSA, "Rosa", { fresh: 1 }), chats[1]];
+  await event({ type: "chatpage.updated", bot: ROSA });
+  await until(() => document.querySelector(".chatp-mate .chatp-fresh"));
+  expect(names()).toBe("Pip Moss Rosa");
+  move("pointerout", box, document.body);
+  await until(() => names() === "Pip Rosa Moss");
+});
+
+test("+ opens the new teammate window at once", async () => {
+  await open();
+  button("New teammate").click();
+  await until(() => document.querySelector(".modal"));
+  expect(button("Add teammate")).toBeDefined();
+});
+
+test("on a phone the button names who is open and counts the others' news; the sheet switches the chat", async () => {
+  chats = [mate(PIP, "Pip", { fresh: 5 }), mate(MOSS, "Moss", { fresh: 2 })];
+  await open({ phone: true });
+  const top = document.querySelector<HTMLElement>(".chatp-open")!;
+  expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, Opus 5.6. 2 new from others");
+  expect(document.querySelector(".chatp-mate")).toBeNull();
+  top.click();
+  (await until(() => document.querySelectorAll<HTMLElement>(".modal .chatp-mate")[1])).click();
+  await until(() => place.bot === MOSS);
+  expect(document.querySelector(".modal")).toBeNull();
+  document.querySelector<HTMLElement>(".chatp-open")!.click();
+  (await until(() => button("New teammate"))).click();
+  await until(() => button("Add teammate"));
+  expect(document.querySelectorAll(".modal")).toHaveLength(1);
 });
 
 test("a ticket shows its state now, once with a button: Answer opens it beside the chat", async () => {
@@ -114,7 +184,10 @@ test("a ticket shows its state now, once with a button: Answer opens it beside t
     { uuid: "n1", at, kind: "news", what: "asks", ...named("Hours"), text: "" }];
   tickets = [ticket("Hours", "asks", { ask: "Open on Sunday?" }), ticket("Old", "gone", { title: null })];
   await open();
-  await until(() => page().includes("A ticket has a question for you."));
+  await until(() => document.querySelectorAll(".chat-log .tk").length === 3);
+  // The state once on each row, and the time only on the board's own line.
+  expect([...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent)).toEqual(["Needs you", "Deleted", "Needs you"]);
+  expect(document.querySelectorAll(".chat-log .tk-time")).toHaveLength(1);
   expect(page().match(/Open on Sunday\?/g)).toHaveLength(1);
   expect(document.querySelectorAll(".chat-log .tk .btn")).toHaveLength(1);
   const gone = document.querySelector(".tk.gone")!;
@@ -125,6 +198,16 @@ test("a ticket shows its state now, once with a button: Answer opens it beside t
   await until(() => place.ticket);
   expect(place.ticket).toEqual({ board: "shop", id: "Hours" });
   expect(opened).toEqual([]);
+});
+
+test("an older line of the board tells what happened, the newest one how the ticket is now; only answers have a face", async () => {
+  entries = [reply("r1", "Started."), { uuid: "n1", at, kind: "news", what: "asks", ...named("Hours"), text: "" }, said("u1", "Until 14:00"),
+    { uuid: "n2", at, kind: "news", what: "ready", ...named("Hours"), text: "" }, reply("r2", "Have a look.")];
+  tickets = [ticket("Hours", "working")];
+  await open();
+  await until(() => document.querySelectorAll(".chat-log .tk").length === 2);
+  expect([...document.querySelectorAll(".chat-log .tk-state")].map((e) => e.textContent)).toEqual(["Asked you", "Working"]);
+  expect([...document.querySelectorAll(".chat-log .turn")].map((e) => !!e.querySelector(".turn-av"))).toEqual([true, false, false, true]);
 });
 
 test("on a phone the ticket opens over the page", async () => {

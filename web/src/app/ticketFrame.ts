@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { hashFor, parseHash } from "./hash";
 import { afterBackSteps } from "./backEntry";
+import { watchScrolling } from "../lib/scrollLine";
 import { showToastsOutside, type ToastHost } from "../components/toast";
 import type { TeamRequest } from "../features/team/Team";
 
@@ -54,6 +55,8 @@ export const heardFromFrame = (e: MessageEvent, frame: HTMLIFrameElement | null)
 export const FRAME_GO = "ckanban:frame-go";
 
 let heardN = 0;
+/** Its scroll bars look like the Chat page's (styles.css). */
+let unwatch = () => {};
 const sayOut = (say: { [K in FromFrame["do"]]: Omit<Extract<FromFrame, { do: K }>, "n"> }[FromFrame["do"]]) =>
   window.parent.postMessage(wrap({ ...say, n: heardN }), location.origin);
 /** In the frame: the outer page opens this. */
@@ -92,6 +95,8 @@ export function enterTicketFrame(): boolean {
   if (root.hasAttribute(IN_FRAME)) return true;
   root.setAttribute(IN_FRAME, "");
   showToastsOutside((window.frameElement as Element & { toasts?: ToastHost }).toasts ?? null);
+  unwatch();
+  unwatch = watchScrolling();
   heardN = 0;
   entries = [{ state: null, url: location.href }];
   at = 0;
@@ -125,6 +130,7 @@ export function leaveTicketFrame() {
   for (const k of Object.keys(PRIVATE)) delete (history as unknown as Record<string, unknown>)[k];
   document.documentElement.removeAttribute(IN_FRAME);
   showToastsOutside(null);
+  unwatch();
   window.removeEventListener("click", onLink);
 }
 

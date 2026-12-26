@@ -2,7 +2,7 @@
 import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
-import { MemoryIcon, MoreIcon, SearchIcon, TeamIcon, TrashIcon } from "../../components/icons";
+import { MemoryIcon, MoreIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api, type ChatSearchHit, type PageChat, type PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
@@ -12,6 +12,7 @@ import { ChatSearch } from "./ChatSearch";
 import { LiveChat } from "./LiveChat";
 import { PastChat } from "./PastChat";
 import type { ChatPlace } from "./place";
+import { modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import type { ChatPageData } from "./useChatPage";
 import { usePageChat } from "./usePageChat";
@@ -21,7 +22,7 @@ export interface ChatPaneProps {
   /** Null: there is no teammate yet. */
   chat: PageChat | null;
   phone: boolean;
-  /** Phones: the teammates' chips and the tickets' line, above the chat. */
+  /** Phones: who is open and the tickets' line, in one row above the chat. */
   top: ReactNode;
   /** A narrow window: the button for the side that isn't showing. */
   side?: ReactNode;
@@ -40,10 +41,10 @@ export function ChatPane(props: ChatPaneProps) {
   if (chat && home) return <MateChat {...props} chat={chat} home={home} />;
   return (
     <section className="chatp-chat" aria-label="Chat">
-      {top}
+      {top && <div className="chatp-top">{top}</div>}
       <div className="chatp-empty">
         <b>{home ? "No teammate yet" : "No board yet"}</b>
-        <p>{home ? "Add a teammate first. The one your boards start with becomes your main teammate here." : "Make a board first. Your chats live on it."}</p>
+        <p>{home ? "Add a teammate first. The one your boards start with is your main teammate here, until you pick another." : "Make a board first. Your chats live on it."}</p>
         {home && <button type="button" className="btn primary" onClick={() => onOpenTeammate("")}>Open Team</button>}
       </div>
     </section>
@@ -61,13 +62,17 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   openTicket.current = onOpenTicket;
   const links = useMemo<TicketLinks | null>(() => all && { ...all, open: (id, board) => openTicket.current({ board, id }), names: true }, [all]);
   const change = () => setDialog("rules");
-  const takeOff = () => api.listPageChat(chat.bot, false).then(page.put, (e) => toast((e as Error).message, { tone: "error" }));
+  const model = modelWords(chat.runsOn);
+  /** For this page only: the default teammate, who gets new tickets, stays. */
+  const makeMain = () => api.setChatPage({ main: chat.bot }).then((s) => {
+    page.put(s);
+    toast(`${chat.label} is your main teammate on this page`);
+  }, (e) => toast((e as Error).message, { tone: "error" }));
   const items: MenuItem[] = [
     ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
     { label: `What ${chat.label} keeps in mind`, icon: <MemoryIcon size={16} />, onSelect: change },
     { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.bot) },
-    // A chat with messages stays in the list, and so does the main one.
-    ...(!chat.main && !chat.last && data.view && !data.view.entries.length ? [{ label: "Take off the list", icon: <TrashIcon size={16} />, onSelect: () => void takeOff() }] : []),
+    ...(chat.main ? [] : [{ label: "Make main", icon: <StarIcon size={16} />, onSelect: () => void makeMain() }]),
   ];
   return (
     <section className="chatp-chat" aria-label={`Chat with ${chat.label}`}>
@@ -77,7 +82,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         ) : (
           <header className="chatp-head chatp-who">
             <MateFace who={chat.bot} size={32} />
-            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{chat.main ? "Your main teammate, on all boards" : chat.does || "Works on all your boards"}</small></div>
+            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{model && <><b>{model}</b> · </>}{chat.main ? "your main teammate, on all boards" : chat.does || "works on all your boards"}</small></div>
             {side}
             <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} /></button>
             <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />

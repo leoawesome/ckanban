@@ -55,6 +55,12 @@ impl Lines {
         (safe(&at.home) && safe(&at.bot)).then(|| self.dir.join(&at.home).join(&at.bot))
     }
 
+    /// The teammates with lines on this board (names only, one folder listing).
+    pub fn chats(&self, home: &str) -> Vec<String> {
+        let dir = safe(home).then(|| self.dir.join(home));
+        dir.and_then(|d| std::fs::read_dir(d).ok()).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default()
+    }
+
     /// The months with lines, newest first (names only).
     fn months(&self, at: &Place) -> Vec<PathBuf> {
         let Some(dir) = self.folder(at) else { return Vec::new() };

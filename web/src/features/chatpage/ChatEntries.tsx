@@ -8,8 +8,8 @@ import { ReplyActions, TimeDivider, Turn } from "../chat/ConvTurn";
 import { UserMessage } from "../chat/MessageActions";
 import { Markdown } from "../chat/Transcript";
 import { replyText } from "../ticket/simplifyText";
-import { newestRows, newsText, ruleChanged, splitReplies, withoutIds, type ChatRow } from "./chatRows";
-import { TicketRows } from "./TicketRows";
+import { newestRows, ruleChanged, splitReplies, withoutIds, type ChatRow } from "./chatRows";
+import { NewsTime, TicketRows } from "./TicketRows";
 
 /** Drawn again only when the words change: live text comes many times a second. */
 export const Words = memo(function Words({ text, writing }: { text: string; writing?: boolean }) {
@@ -41,8 +41,10 @@ export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, o
   );
   return rows.map((r, i) => {
     const mark = r.kind === "news" ? r.list.some((n) => n.uuid === hit) : r.uuid === hit;
+    // One face for each answer, on its name line; the board's lines and reminders have none.
+    const start = r.kind === "reply" && (r.layout.start || rows[i - 1]?.kind !== "reply");
     const turn = (inner: ReactNode) => (
-      <Turn start={r.layout.start} at={r.at} entry={r.uuid} className={mark ? "chatp-hit" : undefined}>{inner}</Turn>
+      <Turn start={start} avatar={start ? undefined : null} name={r.kind === "news" ? "The board" : undefined} at={r.at} entry={r.uuid} className={mark ? "chatp-hit" : undefined}>{inner}</Turn>
     );
     return (
       <Fragment key={r.uuid}>
@@ -71,8 +73,8 @@ export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, o
             )}
             {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => withoutIds(shownReply(r.e.text!))} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
           </>,
-        ) : r.kind === "news" ? turn(<><Words text={newsText(r.list)} />{list(r)}</>)
-          : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span></div>)}
+        ) : r.kind === "news" ? turn(list(r))
+          : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span><NewsTime at={r.at} /></div>)}
         {i === rows.length - 1 && under}
       </Fragment>
     );

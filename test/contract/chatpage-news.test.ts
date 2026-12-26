@@ -1,11 +1,11 @@
 /** The Chat page tells what happens in the tickets a chat handed out, once each, and passes on the user's own answers (contracts/api.md, "Chat page"). */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
-import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
 import { Scripts, type Step, scriptDir, settled, view } from "./runs";
 import { asUser } from "./user-browser";
 
@@ -248,6 +248,52 @@ test("a task of a feature that hasn't started stays in Backlog, where its featur
   expect((await asUser(d.url, "POST", `${T("one")}/${POND}/plan`, { action: "start" })).status).toBe(200);
   await until(async () => (await view(d, "one", POND_TASK)).status === "ready", 15_000, "the feature takes up its task");
 }, 60_000);
+
+test("a message to the ticket in the same reply doesn't make it this chat's for an answer that doesn't name it", async () => {
+  const works = s.gate("window");
+  const id = (await d.api("POST", T("two"), { title: "Window sign", body: s.set("window", [form("Which font?"), form("Which font, then?"), { ...done, waitFile: works.file }, done, done]), status: "ready", mode: "auto" })).data.id;
+  await settled(d, "two", id, (t) => t.session?.openQuestions === 1);
+  const write: Call = { method: "POST", path: `${T("two")}/${id}/chat`, body: { text: "The user is about to answer" } };
+  const r = await say("The round one", [write, answer("two", id)]);
+  expect(r.map((x) => x.status)).toEqual([202, 409]);
+  expect(r[1].data.error).toContain("wasn't handed out by this chat");
+  // It is this chat's from the next message on, also when the teammate writes to it again first.
+  await settled(d, "two", id, (t) => !t.running && t.session?.openQuestions === 1);
+  // (The run its message starts goes on working, so the question is still there.)
+  const again = await say("The square one", [write, answer("two", id)]);
+  works.release();
+  expect(again.map((x) => x.status)).toEqual([202, 200]);
+}, 90_000);
+
+test("a hidden teammate's ticket asks in the main teammate's chat, and in its own again once it is shown", async () => {
+  const moss = fixtureBot(d, "moss", { provider: "claude" });
+  const hide = (hidden: string[]) => {
+    const f = join(d.home, "bots-v1/active/index.json");
+    const list = JSON.parse(readFileSync(f, "utf8"));
+    writeFileSync(`${f}.new`, JSON.stringify({ ...list, revision: list.revision + 1, routing: { core: defaultId, boards: {}, hidden } }));
+    renameSync(`${f}.new`, f);
+  };
+  const gate = s.gate("moss");
+  const text = "Moss, start the fern job";
+  s.set("ferns", [{ ...form("Which pot?"), waitFile: gate.file }, form("Which shelf?"), done]);
+  writeFileSync(plan, JSON.stringify([{ match: text, calls: [{ method: "POST", path: T("one"), body: { title: "Ferns", body: "[fake:ferns]", status: "ready", mode: "auto" } }] }]));
+  expect((await asUser(d.url, "POST", `/api/chat-page/chats/${moss}/messages`, { text, typed: true })).status).toBe(202);
+  const at = (bot: string) => { const dir = file(`one/${bot}`); return existsSync(dir) ? readdirSync(dir).sort().flatMap((f) => readJsonl(join(dir, f))).filter((l: any) => l.title === "Ferns") : []; };
+  const id = await until(() => at(moss)[0]?.ticketId, 30_000, "the fern ticket");
+  try {
+    hide([moss]);
+    gate.release();
+    await until(() => at(defaultId).length, 25_000, "the question in the main teammate's chat");
+    await quiet();
+    expect(at(defaultId).map((l: any) => [l.what, l.text])).toEqual([["asks", "Which pot?"]]);
+    expect(at(moss).map((l: any) => l.what)).toEqual(["handed"]);
+    // Only the news moved: the ticket is still its own, so the next question comes there once it is back.
+    hide([]);
+    await asUser(d.url, "POST", `${T("one")}/${id}/chat`, { text: "The blue pot", typed: true });
+    await until(() => at(moss).some((l: any) => l.text === "Which shelf?"), 25_000, "the next question in its own chat");
+    expect(at(defaultId)).toHaveLength(1);
+  } finally { gate.release(); hide([]); }
+}, 120_000);
 
 test("a floating chat's message moves nothing and keeps its words, also from the same teammate", async () => {
   const id = await parked("two", "Gift tags", "Which tag?");

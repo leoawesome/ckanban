@@ -4,7 +4,13 @@
 use serde_json::{Map, Value, json};
 
 use super::ChatPage;
+use crate::index::desk::People;
+use crate::index::store::BoardList;
+use crate::index::ticket::Tk;
 use crate::index::view::attention_of;
+use crate::provider::choice::{AiInfo, offline_ais};
+use crate::team::ai::ai_label;
+use crate::team::people::runs_on_json;
 
 /// The finished tickets of today the list shows at most; the counts say how many there are.
 const DONE_MAX: usize = 60;
@@ -18,15 +24,39 @@ pub fn state_of(attention_kind: &str) -> &'static str {
     }
 }
 
+/// The AIs with their models' names, asked for at most once for a whole list, and only when a ticket needs them.
+pub type Ais = std::cell::OnceCell<Vec<AiInfo>>;
+
 impl ChatPage {
+    /// The AIs as the board knows them already. Never waits for one to answer: until the first look at them a model
+    /// other than Claude's has its plain id as its name.
+    pub(super) fn ais(&self) -> Vec<AiInfo> {
+        self.d.runs.ai_infos_kept().unwrap_or_else(offline_ais)
+    }
+
+    /// `runsOn` of a ticket that runs on something else than its teammate; null for all others.
+    fn runs_on(&self, list: &BoardList, t: &Tk, profile: &Map<String, Value>, people: &People, ais: &Ais) -> Value {
+        let Some(r) = people.runs_apart(list, t, profile) else { return Value::Null };
+        let ais = ais.get_or_init(|| self.ais());
+        // "opus" and the name of today's Opus are the same model to the user.
+        if r.mate.is_some_and(|(ai, model)| ai_label(ais, ai, model.as_deref()) == ai_label(ais, &r.ai, r.model.as_deref())) {
+            return Value::Null;
+        }
+        runs_on_json(ais, &r.ai, r.model.as_deref(), r.effort.as_deref())
+    }
+
     /// One ticket as a line shows it; `state` `gone` when it was deleted.
     pub fn ticket(&self, board: &str, id: &str) -> Value {
+        self.ticket_with(board, id, &Ais::new())
+    }
+
+    pub(super) fn ticket_with(&self, board: &str, id: &str, ais: &Ais) -> Value {
         let index = &self.d.core.index;
         let list = index.list(board);
         let profile = self.data().profile(board).map(|p| p.record.0).unwrap_or_default();
         let name = profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(board).to_string();
         let Some(t) = list.get(id) else {
-            return json!({ "board": board, "boardName": name, "id": id, "title": null, "state": "gone", "status": null, "label": null, "ask": null, "who": null, "at": null });
+            return json!({ "board": board, "boardName": name, "id": id, "title": null, "state": "gone", "status": null, "label": null, "ask": null, "who": null, "at": null, "runsOn": null });
         };
         let live = &*self.d.core.reads.live;
         let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
@@ -38,10 +68,11 @@ impl ChatPage {
             None if works() => ("working", t.get("runStartedAt").cloned().unwrap_or(Value::Null)),
             None => ("waiting", t.get("updatedAt").cloned().unwrap_or(Value::Null)),
         };
+        let people = index.people(board);
         json!({
             "board": board, "boardName": name, "id": id, "title": t.title, "state": state, "status": t.status,
             "label": attention["label"], "ask": crate::index::routes::ask_of(t, &attention, session.as_ref()),
-            "who": index.people(board).sits(&list, t, &profile), "at": at,
+            "who": people.sits(&list, t, &profile), "at": at, "runsOn": self.runs_on(&list, t, &profile, &people, ais),
         })
     }
 
@@ -53,6 +84,7 @@ impl ChatPage {
         let mut out: Vec<Value> = Vec::new();
         let mut seen: std::collections::HashSet<(String, String)> = Default::default();
         let mut boards: std::collections::HashMap<String, (Map<String, Value>, crate::index::desk::People)> = Default::default();
+        let ais = Ais::new();
         let mut row = |r: &Value, state: &str, label: Value, line: Value, at: Value| {
             let (Some(slug), Some(id)) = (r["profile"].as_str(), r["id"].as_str()) else { return };
             if !seen.insert((slug.into(), id.into())) {
@@ -64,6 +96,7 @@ impl ChatPage {
             out.push(json!({
                 "board": slug, "boardName": r["profileName"], "id": id, "title": t.title, "state": state, "status": t.status,
                 "label": label, "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),
+                "runsOn": self.runs_on(&list, t, profile, people, &ais),
             }));
         };
         if let (_, Value::Array(rows)) = reads.inbox() {

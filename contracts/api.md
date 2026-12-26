@@ -2300,10 +2300,10 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/chat-page` | | 200 `{on, home, homeName, chats, fresh}` (below) | |
-| PATCH | `/api/chat-page` | any of `{on, home}`: a boolean, a board's slug | 200 the new `GET` answer | 403, 400 wrong type, 404 no such board (nothing changed) |
+| PATCH | `/api/chat-page` | any of `{on, home, main}`: a boolean, a board's slug, a teammate's id | 200 the new `GET` answer | 403, 400 wrong type, 404 no such board or teammate, also a hidden one (nothing changed) |
 | GET | `/api/chat-page/tickets` | query `since` (ISO time; the page sends its own midnight) | 200 `{tickets}`: every board's tickets that need the user, are ready to check or work now, and the ones done after `since` (at most 60) | 400 |
 | GET | `/api/chat-page/chats/:bot` | query `before?` (an `older`), `limit?` (30, at most 60) | 200 `{bot, home, chat, entries, older, tickets}` (below) | 403, 404 no such teammate, 409 the page is off, 400 not a place in this chat |
-| PUT, DELETE | `/api/chat-page/chats/:bot` | `{}` / | 200 the `GET /api/chat-page` answer: the teammate is in the list, or no longer (a chat with messages stays) | same |
+| PUT, DELETE | `/api/chat-page/chats/:bot` | `{}` / | 200 the `GET /api/chat-page` answer. For a page from before every teammate was in the list: it is saved (`added`), and the list stays the same | same |
 | POST | `/api/chat-page/chats/:bot/messages` | `{text, typed?}` (`typed: true`: the user typed the words; without it they count as a suggested answer the user tapped, and the logs say `by: "button"`; photos and files as links to `/api/attachments/...`, as in every chat), or `{retry}` with a reply's token | 202 the chat, or `{accountBlock}` when its AI can't answer now (nothing was sent). While it answers, the message waits its turn: it is saved, and goes out by itself as its own turn, also after a stop, a restart or a usage limit (then the question the limit stopped goes first) | same |
 | POST | `/api/chat-page/chats/:bot/stop` | `{}` | 200 `{ok}`: the reply stops | same |
 | POST | `/api/chat-page/chats/:bot/seen` | `{}` | 200 `{ok}`: the lines up to now count no more | same |
@@ -2326,13 +2326,19 @@ after the message was written (a form by its own time, also while the run still 
 ```json
 {"on": true, "home": "personal", "homeName": "Personal", "fresh": 2,
  "chats": [{"bot": "3f…", "handle": "pip", "label": "Pip", "does": "", "main": true, "running": false, "fresh": 2,
+            "runsOn": {"ai": "claude", "aiName": "Claude", "model": "opus", "effort": "high", "modelLabel": "Claude Opus 5.6"},
             "last": {"at": "2026-12-26T08:16:55.576Z", "from": "board", "what": "ready", "text": "Valentine page with the rose boxes"}}]}
 ```
 
 - `home`: the board the chats live on, and where work that fits no board becomes a ticket. Switching the page on
   without one saves the first board; when it was deleted, it is the first board there is. Chats don't move with it: another home shows that board's chats, and picking the old one brings them back.
-- `chats`: empty while the page is off. The main teammate (the default one) is always there and comes first; the others are those
-  with messages and those the user added, whoever wrote last on top. `last.from`: `you`, `teammate` or `board`.
+- `main` in the settings makes a teammate the main one of this page only; the default teammate, who gets new tickets, stays as it is.
+  Never picked, or the picked one is hidden or deleted: the default one is main here (a hidden one is again once it is shown).
+- `chats`: empty while the page is off. Every teammate that isn't hidden: the main one first; then those with
+  `fresh` lines or a reply on its way (`running`), then the other chats, both with whoever wrote last on top; then those without a
+  word yet (`last` null), by handle as on the Team page. A hidden teammate's chat is kept and comes back with it; meanwhile
+  its reminders and its tickets' news stand in the main teammate's chat.
+  `last.from`: `you`, `teammate` or `board`. `runsOn`: as in "One list of teammates", on the chats' home board.
 - `fresh`: the board's lines after the last `seen`. Replies don't count.
 
 A chat's `entries` are oldest first; `older` (null at the beginning) goes into `before` for the page above. Each has `uuid`, `at` and `kind`:
@@ -2347,7 +2353,8 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
   What a reply writes to a ticket (ticket `POST .../chat`) reaches it as `Message from @pip on the Chat page: <text>`, with the history line
   `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. It moves a Backlog ticket to Planning, as the user's own
   does, but not a main ticket whose work had started. A floating chat's message is named by its chat and moves nothing.
-- `reminder`: `text`; a late one ends with "(was due Tue 20 Oct 17:00)". Set as a one-time job, see "Jobs".
+- `reminder`: `text`; a late one ends with "(was due Tue 20 Oct 17:00)". Set as a one-time job, see "Jobs". When its teammate was hidden
+  or deleted since, it stands in the main teammate's chat, and its alert opens that one.
 
 `chat` is the chat as `GET /api/profiles/:slug/chats/:id` gives it (null before the first message). `tickets` has every ticket the entries
 name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists the same shape:
@@ -2360,6 +2367,8 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
 - `state`: `asks`, `check`, `stuck` (blocked, failed, at a limit, stalled), `working`, `done`, `waiting` (nothing runs and it needs nobody) or `gone`
   (deleted: the other fields are null). `label` and `ask` are the Inbox's words; snoozed tickets aren't in the list. `who` sits at its desk.
 - `by` (only in the list): the teammate whose chat handed it out, else null.
+- `runsOn`: what the ticket runs on, in the same shape, only when that isn't its teammate's AI and model: a `model` picked for this
+  ticket, or a conversation that goes on where the teammate ran before. Else null (also when only the effort differs).
 
 Event: `chatpage.updated` `{bot}` when a chat gets a line or was seen (`bot` null: the settings or the list of chats changed).
 

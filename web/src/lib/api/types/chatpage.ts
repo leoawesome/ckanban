@@ -1,6 +1,10 @@
 // The Chat page (trial): one ongoing chat per teammate, for all boards (contracts/api.md, "Chat page").
 import type { Status } from "../../../features/board/columns";
 import type { QuickChat } from "./chat";
+import type { BoardTeammate } from "./teammates";
+
+/** What a teammate or a ticket runs on, in the Team list's shape. */
+export type RunsOn = BoardTeammate["runsOn"];
 
 /** GET /api/chat-page. `chats` is empty while the page is off. */
 export interface ChatPageState {
@@ -8,7 +12,7 @@ export interface ChatPageState {
   /** The board the chats live on; jobs that fit no board become tickets there. Null: there is no board yet. */
   home: string | null;
   homeName: string | null;
-  /** The main teammate first, then whoever wrote last. */
+  /** Every teammate: the main one, those with news or a reply on its way, the other chats by time, then the ones without a word yet. */
   chats: PageChat[];
   /** The board's lines the user hasn't seen, all chats together: the Chat button's count. */
   fresh: number;
@@ -20,7 +24,10 @@ export interface PageChat {
   handle: string;
   label: string;
   does: string;
+  /** The page's own main teammate, else the default one. */
   main: boolean;
+  /** On the chats' home board. */
+  runsOn: RunsOn;
   running: boolean;
   /** The newest thing said; `what` only with "board". Null: nothing yet. */
   last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder" } | null;
@@ -79,6 +86,8 @@ export interface PageTicket {
   who: string | null;
   /** When it started to be so. */
   at: string | null;
+  /** Only when it runs on something else than the teammate at its desk (its own model). */
+  runsOn?: RunsOn | null;
   /** The teammate (id) whose chat handed it out. Only in the list of all tickets; null: no chat did. */
   by?: string | null;
 }

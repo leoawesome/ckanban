@@ -1,11 +1,15 @@
-// The chat's rows from its entries: whose turn, the day marks, the board's news in a row as one, and which row of a ticket is
+// The chat's rows from its entries: whose turn, the day marks, the board's news in a row together, and which row of a ticket is
 // its newest (only that one has buttons). No React here, so the tests need no page.
 import type { ChatEntry, ChatNews, ChatReminder, ChatReply, ChatSaid, PageTicket } from "../../lib/api";
 import { plainPreview } from "../../lib/time";
 import { dividerLabel, layoutTurns, type TurnLayout } from "../chat/chatTurns";
 
 /** One ticket in a row: where it is, and its title as the entry had it. */
-export interface NamedTicket { key: string; board: string; id: string; title: string }
+export interface NamedTicket {
+  key: string; board: string; id: string; title: string;
+  /** The board's line: what it said, and when. */
+  news?: { what: ChatNews["what"]; at: string };
+}
 export type ChatRow = { uuid: string; at: string; layout: TurnLayout; tickets: NamedTicket[] } & (
   | { kind: "user"; e: ChatSaid }
   | { kind: "reply"; e: ChatReply }
@@ -17,6 +21,7 @@ const named = (t: { board: string; ticketId: string; title: string }): NamedTick
 
 export function chatRows(entries: ChatEntry[], now = Date.now()): ChatRow[] {
   const rows: Omit<ChatRow, "layout">[] = [];
+  const told = (e: ChatNews): NamedTicket => ({ ...named(e), news: { what: e.what, at: e.at } });
   for (const e of entries) {
     const last = rows.at(-1) as ChatRow | undefined;
     if (e.kind === "news") {
@@ -24,8 +29,8 @@ export function chatRows(entries: ChatEntry[], now = Date.now()): ChatRow[] {
         last.list.push(e);
         last.at = e.at;
         // Each ticket once, where its newest line stands.
-        last.tickets = [...last.tickets.filter((t) => t.key !== named(e).key), named(e)];
-      } else rows.push({ uuid: e.uuid, at: e.at, kind: "news", list: [e], tickets: [named(e)] } as Omit<ChatRow, "layout">);
+        last.tickets = [...last.tickets.filter((t) => t.key !== named(e).key), told(e)];
+      } else rows.push({ uuid: e.uuid, at: e.at, kind: "news", list: [e], tickets: [told(e)] } as Omit<ChatRow, "layout">);
     } else rows.push({ uuid: e.uuid, at: e.at, kind: e.kind, e, tickets: e.kind === "reply" ? e.tickets.map(named) : [] } as Omit<ChatRow, "layout">);
   }
   const layout = layoutTurns(rows.map((r) => ({ speaker: r.kind === "user" ? "user" : "teammate", at: r.at, reply: r.kind === "reply" })), now);
@@ -39,21 +44,8 @@ export function newestRows(rows: ChatRow[]): Map<string, string> {
   return at;
 }
 
-const ONE: Record<ChatNews["what"], string> = {
-  asks: "A ticket has a question for you.", ready: "A ticket is ready to check.", stuck: "A ticket got stuck.", done: "A ticket is done.",
-};
-const MANY: Record<ChatNews["what"], (n: number) => string> = {
-  asks: (n) => `${n} tickets have a question for you.`, ready: (n) => `${n} tickets are ready to check.`,
-  stuck: (n) => `${n} tickets got stuck.`, done: (n) => `${n} tickets are done.`,
-};
-/** What the board says above its tickets. The sentence tells what happened; the rows under it, how it is now. */
-export function newsText(list: ChatNews[]): string {
-  const newest = new Map(list.map((n) => [`${n.board}/${n.ticketId}`, n.what]));
-  const kinds = new Set(newest.values());
-  if (newest.size === 1) return ONE[list.at(-1)!.what];
-  const [kind] = kinds;
-  return kinds.size === 1 ? MANY[kind](newest.size) : `News from ${newest.size} tickets.`;
-}
+/** What an older line of the board told: a newer one says how the ticket is now. */
+export const PAST_WORDS: Record<ChatNews["what"], string> = { asks: "Asked you", ready: "Was ready to check", stuck: "Got stuck", done: "Done" };
 
 const REPLIES = /<ckanban-replies\s*>([\s\S]*?)<\/ckanban-replies\s*>/g;
 /** A reply's words and the answers it suggests: until the server cuts its hidden block out, it stands in the text. */

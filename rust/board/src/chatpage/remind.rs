@@ -15,6 +15,17 @@ impl ChatPage {
         Some((known.id, known.profile.label))
     }
 
+    /// Where a reminder or news for `bot`'s chat stands: there, or in the main teammate's chat while `bot` is hidden or
+    /// deleted. Its own chat isn't on the page then, so nobody would see it.
+    pub fn seen_place(&self, home: &str, bot: &str) -> Place {
+        let to = self.d.chats.page_bots().ok().filter(|(bots, _)| !bots.iter().any(|b| b.id == bot)).and_then(|(bots, default)| {
+            let main = self.main_of(&bots, default);
+            let main = bots.iter().find(|b| Some(&b.id) == main.as_ref());
+            main.or(bots.first()).map(|b| b.id.clone())
+        });
+        Place { home: home.into(), bot: to.unwrap_or_else(|| bot.into()) }
+    }
+
     /// The line of a reminder; `job` is its id, so a second fire after a restart writes nothing.
     pub fn reminder_line(&self, at: &Place, job: &str, text: &str) -> Result<(), String> {
         self.write_line(at, Line { what: "reminder".into(), text: text.into(), key: Some(format!("reminder:{job}")), ..Line::default() }).map(|_| ())

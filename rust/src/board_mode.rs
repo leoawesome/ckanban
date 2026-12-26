@@ -785,14 +785,15 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
                 Arc::new(move |ms: f64| hc.night_hold_at(&hc.settings(), ms))
             },
             tell: Arc::new(move |d: &ckanban_board::schedules::reminders::Due| {
-                let (hc, alert) = (hc.clone(), ckanban_board::helper::reminders::reminder(d.home, d.bot, d.job, d.text));
+                let page = page.upgrade().ok_or("the board is stopping")?;
+                let at = page.seen_place(d.home, d.bot);
+                let (hc, alert) = (hc.clone(), ckanban_board::helper::reminders::reminder(&at.home, &at.bot, d.job, d.text));
                 rt.spawn(async move {
                     if let Some(e) = hc.remind(alert).await {
                         eprintln!("[jobs] reminder: its phone alert: {e}");
                     }
                 });
-                let at = ckanban_board::chatpage::Place { home: d.home.to_string(), bot: d.bot.to_string() };
-                page.upgrade().ok_or("the board is stopping")?.reminder_line(&at, d.job, d.text)
+                page.reminder_line(&at, d.job, d.text)
             }),
         });
     }

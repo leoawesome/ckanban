@@ -53,16 +53,20 @@ pub fn faces(root: &std::path::Path) -> Map<String, Value> {
     v.and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
+/// What a teammate or a ticket runs on, as every list shows it (`runsOn`).
+pub fn runs_on_json(ais: &[AiInfo], ai: &str, model: Option<&str>, effort: Option<&str>) -> Value {
+    json!({ "ai": ai, "aiName": provider_name(ai), "model": model, "effort": effort, "modelLabel": ai::ai_label(ais, ai, model) })
+}
+
 fn one(p: &Obj, ais: &[AiInfo], faces: &Map<String, Value>, work: &Work, default: Option<&str>) -> Value {
     let name = text(p, "name").unwrap_or("");
     let ai = text(p, "provider").and_then(choice::ai_id).unwrap_or(CLAUDE);
-    let model = text(p, "model");
     json!({
         "name": name,
         "label": label(p),
         "does": does(p),
         "face": face(p, faces),
-        "runsOn": { "ai": ai, "aiName": provider_name(ai), "model": model, "effort": text(p, "effort"), "modelLabel": ai::ai_label(ais, ai, model) },
+        "runsOn": runs_on_json(ais, ai, text(p, "model"), text(p, "effort")),
         "aiOf": presets::ai_of(p),
         "scope": text(p, "source"),
         "version": text(p, "updatedAt"),

@@ -4,7 +4,8 @@
 //! Told exactly once: `handed.json` keeps per ticket what its chat was told last (`told.state`, with the identity of the
 //! question or the run). A line is written when the state of now is another one and has held for 5 seconds, as the
 //! alerts wait. A crash between the line and `told` is caught by the line's key. At board start every handed-out ticket
-//! is compared once, so nothing that happened meanwhile is lost.
+//! is compared once, so nothing that happened meanwhile is lost. While the chat's teammate is hidden or deleted, the line
+//! stands in the main teammate's chat (`seen_place`); the ticket stays the hidden one's.
 //!
 //! Bus events only mark tickets to look at; the looking is on a 1-second tick on the blocking pool.
 
@@ -431,7 +432,7 @@ impl ChatPage {
                 let title = self.d.core.index.list(&k.0).get(&k.1).map(|t| t.title.clone()).unwrap_or_default();
                 // Another time the same state comes back it was told something else in between, at another time.
                 let once = format!("{id}:{state}@{}", e.told_at);
-                self.write_line(&e.at, Line { what: what.into(), ticket: Some(k.clone()), title, text, key: Some(once) }).map(|_| ())
+                self.write_line(&self.seen_place(&e.at.home, &e.at.bot), Line { what: what.into(), ticket: Some(k.clone()), title, text, key: Some(once) }).map(|_| ())
             }
             _ => Ok(()),
         }

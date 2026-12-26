@@ -1,4 +1,4 @@
-//! The switch, the chats' home board, which chats are in the list and what the user has seen: `<data>/chat-page/`
+//! The switch, the chats' home board, the page's own main teammate and what the user has seen: `<data>/chat-page/`
 //! (`contracts/data-files.md`, "Chat page").
 
 use std::path::{Path, PathBuf};
@@ -7,6 +7,7 @@ use ckanban_core::datafile::{self, Format, Layout, Replace};
 use serde_json::{Value, json};
 
 use super::{ChatPage, Fail};
+use crate::team::bots::Bot;
 
 const PRETTY: Format = Format { layout: Layout::Indent(2), newline: true, replace: Replace::Atomic, private: false };
 const COMPACT: Format = Format { layout: Layout::Compact, newline: true, replace: Replace::Atomic, private: false };
@@ -50,6 +51,13 @@ impl ChatPage {
         Ok((v["on"] == true, home))
     }
 
+    /// The main teammate of this page: the one the user picked here (`main`), else, also while that one is hidden or
+    /// deleted, the default teammate. `bots` and `default`: as `page_bots` gives them.
+    pub(crate) fn main_of(&self, bots: &[Bot], default: Option<String>) -> Option<String> {
+        let picked = self.files.load("settings.json").ok().and_then(|v| v["main"].as_str().map(str::to_string));
+        picked.filter(|m| bots.iter().any(|b| b.id == *m)).or(default)
+    }
+
     /// The chats' home while the page is on; None: everything here keeps still.
     pub fn home(&self) -> Option<String> {
         match self.settings() {
@@ -73,6 +81,15 @@ impl ChatPage {
         {
             return Err((404, format!("board {h} not found")));
         }
+        let main = match body.get("main") {
+            None => None,
+            Some(v) => Some(v.as_str().ok_or((400, "main must be a teammate's id".to_string()))?),
+        };
+        if let Some(m) = main
+            && !self.d.chats.page_bots().map_err(|e| (500, e.to_string()))?.0.iter().any(|b| b.id == m)
+        {
+            return Err((404, "no such teammate".to_string()));
+        }
         let was = {
             let _l = self.lock.lock();
             let mut v = self.object("settings.json")?;
@@ -82,6 +99,9 @@ impl ChatPage {
             }
             if let Some(h) = home {
                 v["home"] = h.into();
+            }
+            if let Some(m) = main {
+                v["main"] = m.into();
             }
             // The first board becomes the chats' home for good: another one may be first later.
             if v["on"] == true {

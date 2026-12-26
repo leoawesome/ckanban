@@ -249,6 +249,14 @@ impl Store {
         };
         Ok(Self::project(i, slug, &g, &b, false))
     }
+    /// Everybody on what they run on board `slug`, with the default one of all boards.
+    pub fn list_on(&self, slug: &str) -> io::Result<Roster> {
+        let i = self.current()?;
+        let g = self.scope(None)?;
+        let b = self.scope(Some(slug))?;
+        let default = Self::default_id(&i, None, &g, &Scope::default());
+        Ok(Roster { default, ..Self::project(i, Some(slug), &g, &b, false) })
+    }
     fn default_id(i: &Index, slug: Option<&str>, g: &Scope, b: &Scope) -> Option<String> {
         // A stored null explicitly clears an inherited migration override.
         let local = slug.and_then(|s| i.routing.boards.get(s));

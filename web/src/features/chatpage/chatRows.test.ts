@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import type { ChatEntry, ChatNews } from "../../lib/api";
-import { chatRows, newestRows, newsText, oneLine, splitReplies, withoutIds } from "./chatRows";
+import { chatRows, newestRows, oneLine, splitReplies, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
 const news = (uuid: string, what: ChatNews["what"], ticketId: string, min = 5): ChatNews => ({ uuid, at: at(min), kind: "news", what, board: "shop", ticketId, title: ticketId, text: "" });
 const reply = (uuid: string, tickets: string[], min = 10): ChatEntry => ({ uuid, at: at(min), kind: "reply", text: "Done.", tickets: tickets.map((t) => ({ board: "shop", ticketId: t, title: t })), saved: null });
 
-test("news in a row is one line that names each ticket once, where its newest news stands", () => {
+test("news in a row stands together and names each ticket once, where its newest news stands", () => {
   const rows = chatRows([reply("r", ["a"]), news("1", "asks", "a"), news("2", "ready", "b"), news("3", "ready", "a")], NOW);
   expect(rows.map((r) => [r.kind, r.tickets.map((t) => t.id)])).toEqual([["reply", ["a"]], ["news", ["b", "a"]]]);
   expect(rows[0].layout.divider).toBeTruthy();
@@ -23,12 +23,9 @@ test("only a ticket's last row is its newest one", () => {
   expect([at.get("shop/a"), at.get("shop/b")]).toEqual(["n", "r"]);
 });
 
-test("what the news says counts tickets, by the newest line of each", () => {
-  expect(newsText([news("1", "ready", "a")])).toBe("A ticket is ready to check.");
-  expect(newsText([news("1", "asks", "a"), news("2", "ready", "a")])).toBe("A ticket is ready to check.");
-  expect(newsText([news("1", "asks", "a"), news("2", "asks", "b"), news("3", "asks", "a")])).toBe("2 tickets have a question for you.");
-  expect(newsText([news("1", "asks", "a"), news("2", "done", "b")])).toBe("News from 2 tickets.");
-  expect(newsText([news("1", "asks", "a"), news("2", "asks", "b"), news("3", "ready", "a"), news("4", "ready", "b")])).toBe("2 tickets are ready to check.");
+test("each ticket in the news keeps what its newest line said, and when", () => {
+  const [row] = chatRows([news("1", "asks", "a", 9), news("2", "done", "b", 8), news("3", "ready", "a", 7)], NOW);
+  expect(row.tickets.map((t) => [t.id, t.news?.what, t.news?.at])).toEqual([["b", "done", at(8)], ["a", "ready", at(7)]]);
 });
 
 test("suggested answers leave the text, at most three, also cut off or broken", () => {

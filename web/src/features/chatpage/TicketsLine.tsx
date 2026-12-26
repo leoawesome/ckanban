@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { afterBackSteps } from "../../app/backEntry";
-import { ChevronDownIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import type { PageTicket } from "../../lib/api";
 import { TicketList } from "./TicketList";
 import { countGroups, needsText } from "./ticketWords";
 import type { AllTickets } from "./useAllTickets";
 
-/** Phones: "1 needs you, 2 working" in one line; a tap opens all tickets as a sheet. */
+/** Phones: what matters most of all tickets ("1 needs you") in the row on top; a tap opens them all as a sheet. */
 export function TicketsLine({ all, onOpen }: { all: AllTickets; onOpen: (t: Pick<PageTicket, "board" | "id">) => void }) {
   const [open, setOpen] = useState(false);
   const n = countGroups(all.tickets ?? []);
@@ -21,8 +20,8 @@ export function TicketsLine({ all, onOpen }: { all: AllTickets; onOpen: (t: Pick
       {parts.length > 0 && (
         <button type="button" className="chatp-line" aria-haspopup="dialog" onClick={() => setOpen(true)}>
           <span className="sr-only">All tickets: </span>
-          {parts.map((p, i) => <span key={p.id} className={`is-${p.id}`}><i aria-hidden />{p.text}{i < parts.length - 1 && <span className="sr-only">, </span>}</span>)}
-          <ChevronDownIcon size={14} />
+          <span className={`is-${parts[0].id}`}><i aria-hidden />{parts[0].text}</span>
+          {parts.slice(1).map((p) => <span key={p.id} className="sr-only">, {p.text}</span>)}
         </button>
       )}
       {open && (

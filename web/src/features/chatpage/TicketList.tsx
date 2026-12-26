@@ -1,15 +1,14 @@
-import { useRef, type KeyboardEvent } from "react";
-import { EmptySeat } from "../desk/DeskFace";
-import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
+import { useContext, useRef, useState, type KeyboardEvent } from "react";
 import { LoadNotice, ShowMore, usePaged } from "../helper/Inbox";
 import { focusStop, stepStop } from "../helper/inboxStops";
 import { noteOwnAction } from "../helper/sounds";
 import { maySetDone } from "../share/store";
 import { doneOnBoard } from "../../app/useInboxActions";
 import { LoadState } from "../../components/formParts";
+import { ChevronRightIcon } from "../../components/icons";
 import { useSafeClear } from "../../hooks/useSafeClear";
 import type { PageTicket } from "../../lib/api";
-import { GROUPS, groupOf, STATE_WORDS, type GroupId } from "./ticketWords";
+import { GROUPS, groupOf, MatesContext, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
 /** The server sends at most this many done ones (DONE_MAX in tickets.rs). */
@@ -18,20 +17,18 @@ const DONE_MAX = 60;
 /** What a click on a row or its button wants: `answer` puts the keyboard in the ticket's form or message box. */
 export type OpenRow = (t: PageTicket, answer: boolean) => void;
 
-function Face({ who }: { who: string }) {
-  return <AvatarFace look={useAvatar(who)} size={28} />;
-}
-
 function Row({ t, leaving, onOpen, onDone }: { t: PageTicket; leaving: boolean; onOpen: OpenRow; onDone: (t: PageTicket) => void }) {
+  const place = [t.boardName, rowWho(t, useContext(MatesContext))].filter(Boolean).join(" · ");
+  const act = t.state === "asks" || t.state === "check";
   return (
     <li className={`chatp-row${leaving ? " leaving" : ""}`}>
-      <div className="chatp-row-in">
+      <div className={`chatp-row-in${act ? " has-act" : ""}`}>
         <button type="button" className="chatp-go" data-ticket={keyOf(t)} onClick={() => onOpen(t, false)}>
-          {t.who ? <Face who={t.who} /> : <EmptySeat size={28} />}
           <span className="chatp-words">
             <span className="chatp-title">{t.title}</span>
             {t.ask && <span className="chatp-ask">{t.ask}</span>}
-            <span className="chatp-meta">{t.boardName} · <span className={`chatp-state is-${t.state}`}>{STATE_WORDS[t.state]}</span></span>
+            {/* The tile says the state; only a stuck one differs from its tile's name. */}
+            <span className="chatp-meta">{t.state === "stuck" && <><b className="chatp-stuck">{STATE_WORDS.stuck}</b> · </>}{place}</span>
           </span>
         </button>
         {t.state === "asks" && <button type="button" className="btn primary chatp-act" aria-label={`Answer: ${t.title}`} onClick={() => onOpen(t, true)}>Answer</button>}
@@ -42,14 +39,15 @@ function Row({ t, leaving, onOpen, onDone }: { t: PageTicket; leaving: boolean; 
 }
 
 /**
- * Every board's tickets in their groups: the right side on a computer, the sheet on a phone. A group shows 30 rows, then
- * 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done as in the Inbox.
+ * Every board's tickets in the board's tiles, one for each group: the right side on a computer, the sheet on a phone. Done
+ * today is folded until a click. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done as in the Inbox.
  */
 export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }) {
   const { page, more } = usePaged();
   const { clear, busy, leaving } = useSafeClear();
+  const [doneOpen, setDoneOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const stops = () => [...(box.current?.querySelectorAll<HTMLButtonElement>(".chatp-go, .show-more-row") ?? [])];
+  const stops = () => [...(box.current?.querySelectorAll<HTMLButtonElement>(".chatp-go, .show-more-row, .chatp-fold") ?? [])];
   const at = () => {
     const el = document.activeElement;
     const row = el?.closest(".chatp-row")?.querySelector(".chatp-go") ?? el;
@@ -98,9 +96,15 @@ export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }
         const list = groups.get(id);
         if (!list) return null;
         const shown = page(id, list);
+        const folds = id === "done";
+        const name = <><i aria-hidden />{title} <b>{folds && list.length >= DONE_MAX ? `${DONE_MAX}+` : list.length}</b></>;
+        const head = <h3 className={`chatp-group is-${id}`} id={`chatp-g-${id}`}>
+          {folds ? <button type="button" className="chatp-fold" aria-expanded={doneOpen} onClick={() => setDoneOpen((o) => !o)}>{name}<ChevronRightIcon size={14} aria-hidden /></button> : name}
+        </h3>;
+        if (folds && !doneOpen) return <section key={id} className="chatp-tile is-done" aria-labelledby={`chatp-g-${id}`}>{head}</section>;
         return (
-          <section key={id} aria-labelledby={`chatp-g-${id}`}>
-            <h3 className={`chatp-group is-${id}`} id={`chatp-g-${id}`}><i aria-hidden />{title} <b>{id === "done" && list.length >= DONE_MAX ? `${DONE_MAX}+` : list.length}</b></h3>
+          <section key={id} className={`chatp-tile is-${id}`} aria-labelledby={`chatp-g-${id}`}>
+            {head}
             <ul>{shown.map((t) => <Row key={keyOf(t)} t={t} leaving={leaving(keyOf(t))} onOpen={open} onDone={(x) => void finish(x)} />)}</ul>
             <ShowMore total={list.length} shown={shown.length} onClick={(e) => {
               const i = stops().indexOf(e.currentTarget);

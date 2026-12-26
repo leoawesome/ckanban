@@ -111,14 +111,20 @@ impl ChatPage {
         let q = self.question(slug, &seen)?;
         let speaker = self.speaker(slug, id).unwrap_or_else(|| seen.t.clone());
         let record = self.record().map_err(|e| (500, e))?;
+        let before = |when: &str| time::parse_date(when).is_some_and(|m| m <= turn.typed as f64);
         let entry = record.get(&(slug.to_string(), speaker.id.clone())).filter(|e| e.at == *at);
-        if entry.is_none() && !names(&turn.text, &seen.t) {
+        let named = names(&turn.text, &seen.t);
+        if entry.is_none() && !named {
             return Err(no(409, NOT_THIS_CHAT));
         }
         // Answered a message since, the same question still stands: the chat was told of it before the user wrote.
-        let told_before = entry.is_some_and(|e| e.told.as_deref() == Some(&q.state) && time::parse_date(&e.told_at).is_some_and(|m| m <= turn.typed as f64));
+        let told_before = entry.is_some_and(|e| e.told.as_deref() == Some(&q.state) && before(&e.told_at));
         if q.asked > turn.typed as f64 && !told_before {
             return Err(no(409, ASKED_LATER));
+        }
+        // It became this chat's in this very reply: a message to the ticket can't stand in for the user naming it.
+        if !named && !entry.is_some_and(|e| before(&e.since)) {
+            return Err(no(409, NOT_THIS_CHAT));
         }
         // Taken before it is sent, so two calls at once send it once; given back when it didn't go in.
         {

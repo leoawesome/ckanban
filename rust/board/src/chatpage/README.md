@@ -5,7 +5,7 @@ The Chat page (trial): the user talks to one main teammate for all boards, it ha
 A chat is the teammate's home chat (`crates/runloop/src/quickchat/service/home.rs`) on one board, the chats' home. This folder adds what is around the messages. `Place` (home board, teammate's id) names a chat everywhere.
 
 - `mod.rs`: `ChatPage`, its services (`Deps`) and `write_line`, the one way a line gets into a chat.
-- `settings.rs`: the switch and the home board. `ChatPage::home()` is None while the page is off: ask it first in anything that acts by itself.
+- `settings.rs`: the switch, the home board and the page's own main teammate (`main_of`: the picked one, else the default one). `ChatPage::home()` is None while the page is off: ask it first in anything that acts by itself.
 - `chats.rs`: the list of chats, one chat's entries and sending. The turn itself (the line of waiting messages, the page's rule, the start of a new session when the chat is long) is in `quickchat/service/page.rs`. Messages (rows of the home chat) and lines come from two places and are put together by time; a page is read from the newest back, and `older` names the place where the next one starts.
 - `lines.rs`: the board's lines, one file per chat and month, only ever added to. A line's `key` says what it stands for, so the same event is never written twice. A line keeps what happened; how the ticket is now is asked fresh (`tickets.rs`).
 - `tickets.rs`: a ticket's state in the page's words, and the list of all tickets. Both use the Inbox's own rules from the index in memory.

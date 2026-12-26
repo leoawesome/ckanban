@@ -93,9 +93,17 @@ const start = (what: () => ReturnType<typeof createElement>) => {
 test("the groups come in order, without a paused ticket or an empty group, and one id on two boards is two rows", async () => {
   start(Side);
   await wait(() => row("east/t_one"));
-  expect(words()).toEqual(["Needs you 1", "Opening hours", "Ready to check 2", "Rose boxes", "Gift wrap", "Working 1", "Pickup times", "Done today 1", "Bigger sign"]);
-  expect(row("west/t_one")!.querySelector(".chatp-meta")!.textContent).toBe("Flower shop · Ready to check");
+  expect(words()).toEqual(["Needs you 1", "Opening hours", "Ready to check 2", "Rose boxes", "Gift wrap", "Working 1", "Pickup times", "Done today 1"]);
+  // The tile says the state; the row only where it is.
+  expect(row("west/t_one")!.querySelector(".chatp-meta")!.textContent).toBe("Flower shop");
   expect(all(".chatp-act").map((b) => b.getAttribute("aria-label"))).toEqual(["Answer: Opening hours", "Mark done: Rose boxes", "Mark done: Gift wrap"]);
+});
+
+test("a stuck ticket says so in the tile of those that need the user", async () => {
+  tickets = [t("east", "t_bad", "stuck", "Card payments", "No login.")];
+  start(Side);
+  await wait(() => row("east/t_bad"));
+  expect([words()[0], row("east/t_bad")!.querySelector(".chatp-meta")!.textContent]).toEqual(["Needs you 1", "Stuck · Corner bakery"]);
 });
 
 test("nothing at all has a line, and a failed first read can be asked again", async () => {
@@ -146,8 +154,15 @@ test("arrow keys go through the rows, d marks one done and the keyboard moves to
   press("d");
   await wait(() => patches.length && document.activeElement === row("east/t_two"));
   expect(patches.map((p) => p.path)).toEqual(["west/t_one"]);
+  // Done today is a stop too: folded until it is opened.
   press("End");
-  expect(document.activeElement).toBe(row("east/t_run")!.closest(".chatp-list")!.querySelector("section:last-child li:last-child .chatp-go"));
+  const fold = get(".chatp-fold")!;
+  expect([document.activeElement === fold, fold.getAttribute("aria-expanded"), row("west/t_old")]).toEqual([true, "false", null]);
+  fold.click();
+  await wait(() => row("west/t_old"));
+  press("End");
+  expect((document.activeElement as HTMLElement).closest("section")).toBe(fold.closest("section"));
+  expect(document.activeElement!.className).toBe("chatp-go");
 });
 
 test("a long group draws 30 rows, then 30 more", async () => {

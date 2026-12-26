@@ -178,6 +178,14 @@ pub struct People {
     unset: parking_lot::Mutex<HashMap<String, Option<&'static str>>>,
 }
 
+/// What a ticket runs on, beside what its teammate runs on (None: nobody sits there).
+pub struct TicketRun {
+    pub ai: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mate: Option<(&'static str, Option<String>)>,
+}
+
 /// A permanent teammate ID pins the owner. Its saved provider is a snapshot.
 /// Legacy tickets without an ID still use their original assignment rules.
 pub fn personal_agent<'a>(t: &Tk, who: &'a Who) -> Option<&'a Map<String, Value>> {
@@ -236,6 +244,24 @@ impl People {
             return seat.unwrap_or_default();
         }
         seat.or_else(|| t.s("teammate").filter(|n| !n.is_empty()).map(str::to_string)).unwrap_or_else(|| ai_of(list, t, profile).to_string())
+    }
+
+    /// What ticket `t` runs on when that isn't its teammate's AI and model. A ticket's own model is its `model`; a
+    /// permanent teammate leaves a copy of its own there (`Seat::fields`), so the copy alone is nothing to tell. From memory.
+    pub fn runs_apart(&self, list: &BoardList, t: &Tk, profile: &Map<String, Value>) -> Option<TicketRun> {
+        let who = self.who.as_deref();
+        // Not started yet, and its teammate moved to another AI: it goes along.
+        if who.is_some_and(|w| agent_change(t, w).is_some()) {
+            return None;
+        }
+        let text = |v: Option<&str>| v.filter(|s| !s.is_empty()).map(str::to_string);
+        let mate = who.and_then(|w| at_desk(list, t, Some(profile), w, &|r| self.ai_for(r))).and_then(|s| s.row).and_then(|r| Some((self.ai_for(r)?, text(r.get("model").and_then(Value::as_str)))));
+        let (ai, model) = (ai_of(list, t, profile).to_string(), text(t.s("model")));
+        let same = match &mate {
+            Some((theirs, m)) => *theirs == ai && (model.is_none() || *m == model),
+            None => model.is_none(),
+        };
+        (!same).then(|| TicketRun { ai, model, effort: text(t.s("effort")), mate })
     }
 
     /// The handle now of who was called `name` at `at` (an ISO time): a teammate renamed since has its new one, and an
