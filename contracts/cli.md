@@ -934,7 +934,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look), `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `label` string, `scope`* string (global), `instructions` string |  |
+| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global) |  |
 | `manage_teammate` | `action`* string (list\|settings\|instructions\|write_instructions\|undo_instructions\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|avatar\|hide\|restore), `name` string, `place` string (everywhere\|board\|chat_page), `text` string, `target` integer, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `ai` string, `animal` string, `tile` string, `revision` integer |  |
 | `open_memory` | `id` string, `query` string, `profile` string, `changes` boolean | yes |
 | `keep_for_chat` | `text` string, `instead` string |  |
