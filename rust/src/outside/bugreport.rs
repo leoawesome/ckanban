@@ -8,8 +8,9 @@
 //!   its address, 200 with an error and the fallback address when gh failed. `preview: true` sends nothing and answers
 //!   the exact title and text (`build_issue_body`, as for the real one).
 //!
-//! The issue is public. The ticket's details and log go along only when `include` names them (an AI or the command that
-//! leaves `include` out sends neither), and as the last preview showed them: both change while a chat goes on.
+//! The issue is public. The ticket's details and log go along only when the report names them (`include` from the
+//! window, `attach` from an AI or the command; a report that names nothing sends the version only). For an AI or the
+//! command they go as the last preview showed them: both change while a chat goes on.
 //!
 //! Scrubbing hides the data folder, the home folder, tokens and secret-looking values (`maskSecrets`); the router also
 //! masks the saved keys in the answer. The run log is read page by page from the end (at most 8 pages of 512 KB), off
@@ -569,7 +570,8 @@ impl BugReports {
         // An AI or the command names the ticket's parts in `attach`. `include` alone doesn't count from them: a program
         // from before `attach` puts everything in it without being asked.
         let attach: Vec<String> = if source == "ui" { Vec::new() } else { ["ticket", "log"].map(String::from).into_iter().filter(|p| names("attach").is_some_and(|a| a.contains(p))).collect() };
-        let include = if source == "ui" { names("include") } else { Some(std::iter::once("env".to_string()).chain(attach.iter().cloned()).collect()) };
+        // The window always names its parts. A request that names none sends the version only.
+        let include = if source == "ui" { names("include").or_else(|| Some(vec!["env".to_string()])) } else { Some(std::iter::once("env".to_string()).chain(attach.iter().cloned()).collect()) };
         // What gets published can't be taken back: anything but a clear no is a preview.
         let mut preview = preview_path || !matches!(b.get("preview"), None | Some(Value::Null | Value::Bool(false)));
         let mut unseen = false;
@@ -715,6 +717,39 @@ mod tests {
         let other = parts(&["bug-report", "x"]);
         let c = Call { method: "POST", parts: &other, query: "", body: b"{}", local: true, from_run: false, user: &user };
         assert_eq!(r.answer(&c).await, Some(Answer::error(404, "not found")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A report is public: one that names no parts sends the version only, whatever ticket it names. The window always
+    /// names its parts.
+    #[tokio::test]
+    async fn a_report_that_names_no_parts_sends_only_the_version() {
+        let root = tmp();
+        let d = DataDir::new(&root);
+        std::fs::create_dir_all(d.ticket_dir("b", "t_1")).unwrap();
+        std::fs::write(d.profile_file("b"), r#"{"name":"Board B","slug":"b"}"#).unwrap();
+        std::fs::write(d.ticket_file("b", "t_1"), "---\nid: t_1\ntitle: Secret plan\nstatus: review\nrunCount: 1\n---\nThe hidden description\n").unwrap();
+        let ev = json!({"at": "2026-11-17T10:11:12.000Z", "run": 1, "event": {"type": "result", "subtype": "success", "result": "The hidden result"}});
+        std::fs::write(d.ticket_dir("b", "t_1").join("activity.jsonl"), format!("{ev}\n")).unwrap();
+        let ok = || GhOut { code: 0, stdout: "https://github.com/leoawesome/ckanban/issues/12\n".into(), stderr: String::new() };
+        let (gh, calls) = fake_gh((0..6).map(|_| ok()).collect());
+        let r = BugReports::with(root.clone(), None, "/Users/me".into(), gh);
+        let user = |_: &str| Ok(());
+        let submit = vec!["bug-report".to_string()];
+        let mut sent = Vec::new();
+        for extra in ["", r#","source":"ui""#, r#","include":null"#, r#","include":"ticket""#, r#","include":[]"#, r#","include":["env","ticket","log"]"#] {
+            let body = format!(r#"{{"title":"It broke","description":"What I saw","profile":"b","ticketId":"t_1"{extra}}}"#);
+            let c = Call { method: "POST", parts: &submit, query: "", body: body.as_bytes(), local: true, from_run: false, user: &user };
+            let Some(Answer::Json(201, _)) = r.answer(&c).await else { panic!("{extra}") };
+            sent.push(calls.lock().last().unwrap()[7].clone());
+        }
+        let private = |b: &str| ["t_1", "Secret plan", "Board B", "hidden"].iter().any(|w| b.contains(w));
+        for b in &sent[..4] {
+            assert!(b.contains("What I saw") && b.contains("- ckanban: ") && !private(b), "{b}");
+        }
+        // An empty list stays empty; the window's own list sends what it names.
+        assert!(!sent[4].contains("- ckanban: ") && !private(&sent[4]), "{}", sent[4]);
+        assert!(sent[5].contains("Secret plan") && sent[5].contains("The hidden result"), "{}", sent[5]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

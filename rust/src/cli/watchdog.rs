@@ -2,7 +2,8 @@
 //! exit 78 and the run count climbing, as on 5 Dec 2026), unload and load the job again.
 //!
 //! launchd runs `watchdog` every minute (the `io.ckanban.watchdog` job, launchd.rs); each run checks once and exits.
-//! - The daemon answers on its port: healthy, the state is reset.
+//! - The daemon answers on its port: healthy, the state is reset. Any program that takes the connection counts; only
+//!   `fix` also asks who it is (`on_port`).
 //! - Its job isn't loaded at all: the user stopped it on purpose (or uninstalled): nothing. Unless the watchdog's own
 //!   reload unloaded it and couldn't load it again (`unloadedByWatchdog`): then it is down like any other case.
 //! - A restart is under way (the `daemon-restarting` marker, written by `ckanban restart` and by the daemon as it
@@ -320,6 +321,36 @@ fn answers(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok()
 }
 
+/// How long `fix` and `open` wait for the port's health answer.
+const HEALTH_WAIT: Duration = Duration::from_secs(3);
+
+/// Who answers `GET /api/health` on the port.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum OnPort {
+    Board,
+    /// An answer that isn't ckanban's (no `"claude":` in it, the same look as install.sh).
+    Other,
+    /// Nobody, or no answer in time: a slow or stopping board looks like this too, so it is never called another program.
+    Silent,
+}
+
+pub(super) fn on_port(port: u16) -> OnPort {
+    match super::http::send(port, &format!("localhost:{port}"), "GET", "/api/health", &[], None, Some(HEALTH_WAIT)) {
+        None => OnPort::Silent,
+        Some(a) if String::from_utf8_lossy(&a.body).contains("\"claude\":") => OnPort::Board,
+        Some(_) => OnPort::Other,
+    }
+}
+
+/// What `fix` says when another program has the board's port.
+pub(super) fn port_taken(port: u16, root: &Path) -> String {
+    let free = if port == 7790 { 7791 } else { 7790 };
+    format!(
+        "Another program uses port {port}, so the board can't start. Close it, or set another port in {}, for example \"port\": {free}, then run: ckanban restart",
+        root.join("config.json").display()
+    )
+}
+
 /// What launchd says about the job, in plain words.
 fn job_words(job: &Job) -> String {
     let failing = job.last_exit.as_deref().is_some_and(|e| !e.starts_with("0") && !e.starts_with("(never exited)"));
@@ -417,12 +448,16 @@ fn check(fix: bool, root: &Path, port: u16) -> u8 {
         write_state(root, next);
     };
     match action {
+        Action::Healthy if fix && on_port(port) == OnPort::Other => {
+            out(&port_taken(port, root));
+            return 1;
+        }
         Action::Healthy => say(&format!("The board is running fine at {url}. Nothing to fix.")),
         Action::NotLoaded | Action::Restarting | Action::Waiting { .. } | Action::GaveUp => {}
         Action::Load => {
             let plist = launchd::plist_path_of(&label);
             if !plist.exists() {
-                out("The board isn't set up to run in the background. Run: ckanban install");
+                out(launchd::NOT_SET_UP);
                 return 1;
             }
             out("The board was stopped. Starting it again...");
@@ -500,6 +535,13 @@ fn fix_result(port: u16, url: &str, root: &Path, r: Result<(), String>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_port_example_is_never_the_port_that_is_taken() {
+        let said = port_taken(7777, Path::new("/d"));
+        assert_eq!(said, "Another program uses port 7777, so the board can't start. Close it, or set another port in /d/config.json, for example \"port\": 7790, then run: ckanban restart");
+        assert!(port_taken(7790, Path::new("/d")).contains("\"port\": 7791"));
+    }
 
     const STUCK: &str = "gui/501/io.ckanban.daemon = {\n\tactive count = 0\n\tpath = /Users/x/Library/LaunchAgents/io.ckanban.daemon.plist\n\ttype = LaunchAgent\n\tstate = spawn scheduled\n\n\tprogram = /x/ckanban-rs\n\targuments = {\n\t\t/x/ckanban-rs\n\t\tstart\n\t}\n\n\tenvironment = {\n\t\tstate = nested\n\t}\n\n\truns = 41\n\tlast exit code = 78: EX_CONFIG\n}\n";
     const RUNNING: &str = "gui/501/io.ckanban.daemon = {\n\tstate = running\n\truns = 1\n\tpid = 5\n\tlast exit code = (never exited)\n}\n";

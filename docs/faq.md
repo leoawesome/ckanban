@@ -38,13 +38,24 @@ In plain files on your Mac, under `~/.claude-kanban/`: tickets, chats, run logs,
 
 ### What leaves my machine?
 
-Your code and prompts go to the maker of the AI a teammate runs on, through your own copy of it, the same as when you use it yourself: Anthropic for Claude Code, OpenAI for Codex, Google for Gemini, xAI for Grok. ckanban itself only contacts: GitHub's releases page to check for updates (at most every 6 hours), Anthropic to show your Claude plan usage in the header, GitHub through `gh` to read and merge your pull requests, and your project's own online copy (if it has one) to get its latest version when a ticket starts.
+Your code and prompts go to the maker of the AI a teammate runs on, through your own copy of it, the same as when you use it yourself: Anthropic for Claude Code, OpenAI for Codex, Google for Gemini, xAI for Grok.
+
+By itself, ckanban contacts only these. None of them gets your prompts, and your code goes only to your project's own online copy:
+
+- GitHub's releases page, to check for a new ckanban (when the board is open, at most every 6 hours).
+- The pages where new versions of your installed AI programs are listed: npm, Homebrew or the maker's own (at start and every 6 hours).
+- The makers of the AIs you are signed in to (Anthropic, OpenAI, Google, xAI), with your own sign-in for that AI, to show how much of your plan is used and which models you have.
+- The services connected to your Claude Code or to a board, through Claude Code, to see whether each connection still works (at start and every 10 minutes).
+- GitHub through `gh`, to read, open and merge your pull requests.
+- Your project's own online copy (if it has one), to get its latest version when a ticket starts and to send a feature's finished work there.
+
+What your teammates do while they work, such as opening a website or installing a package, comes on top of this.
 
 Claude teammates can publish pages to your own claude.ai account, private to you at first. This is on by default; switch off *Artifacts* in Board settings to stop it. A message of yours with a claude.ai artifact link still lets them work on such pages.
 
 ### What is only sent when I turn it on?
 
-Notifications to a phone go through the browser's own push service (Apple, Google or Mozilla), encrypted, and only to devices where you turned them on. A webhook or ntfy address gets a short message only if you set one. MCP connections you add, and bug reports (you see and can untick everything before it is filed on GitHub) also only happen when you use them. Automations you set up contact the services you connect, on their timer, and with *Ask your teammate first* each new item's text goes to Claude.
+Notifications to a phone go through the browser's own push service (Apple, Google or Mozilla), encrypted, and only to devices where you turned them on. A webhook or ntfy address gets a short message only if you set one. Phone access and links to a shared ticket go through Tailscale or Cloudflare, and only while you have them on. Bug reports are filed on GitHub only when you send one (you see and can untick everything first). MCP connections are contacted once you add them. Automations you set up contact the services you connect, on their timer, and with *Ask your teammate first* each new item's text goes to Claude.
 
 ### What does it cost?
 
@@ -64,4 +75,4 @@ Run `ckanban update` in a terminal; the board shows a banner when a new version 
 
 ### How do I uninstall?
 
-Run `ckanban uninstall && rm ~/.local/bin/ckanban`. Uninstall stops the background service, turns off phone access and removes ckanban from Claude Code and Codex. Your boards stay in `~/.claude-kanban/`; delete that folder too to remove everything.
+Run `ckanban uninstall && rm ~/.local/bin/ckanban`. Uninstall stops the background service, turns off phone access and removes ckanban from Claude Code and Codex. Your boards stay in `~/.claude-kanban/` (uninstall says where they and the program are); delete that folder too to remove everything.

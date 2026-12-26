@@ -52,7 +52,7 @@ systemctl --user status ckanban --no-pager | head -3                    # Linux
 Expected: a version number, JSON like `{"claude":true,"git":true,"gh":true,"pty":true}`, and `state = running` (Mac) or `active (running)` (Linux). On Linux, if the user wants the board to keep running after they log out, suggest `loginctl enable-linger`. In that JSON nothing has to be true for the board to work: `"claude"` only says whether Claude Code was found (`false` is fine for a user with another AI), `git` and `gh` are optional, and `"pty":false` only means the built-in terminal is off. What counts is `/api/providers`: at least one of `claude`, `codex`, `gemini` and `grok` must have `"installed":true`, and `"signedIn"` not `false` (`null` means the board can't tell yet).
 
 - The AI the user has shows `"installed":false` → the service cannot find its program (`claude`, `codex`, `agy` or `grok`) on its PATH. Make sure the program works in the user's shell, then re-run `~/.local/bin/ckanban install` from that shell (it records the current PATH). `"signedIn":false` → the user signs in to that AI themselves.
-- `curl` fails to connect → check `~/.claude-kanban/daemon.log`. If port 7777 is in use by something else, tell the user. To use another port, set `"port": 7790` (for example) in `~/.claude-kanban/config.json`, run `ckanban restart`, and open that port instead.
+- `curl` fails to connect → check `~/.claude-kanban/daemon.log`. If port 7777 is in use by something else (`ckanban fix` says so), tell the user. To use another port, set `"port": 7790` (for example) in `~/.claude-kanban/config.json`, run `ckanban restart`, and open that port instead.
 
 ## 5. Hand over to the user
 

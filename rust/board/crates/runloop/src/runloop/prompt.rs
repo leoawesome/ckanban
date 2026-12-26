@@ -449,6 +449,7 @@ impl RunLoop {
             "freshAuto": null,
             "freshFromPlanning": null,
             "chatRules": null,
+            "descriptionSent": null,
             "error": null,
             "earlierSessions": list,
         }));

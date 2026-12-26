@@ -523,6 +523,12 @@ removes the whole folder (`Store.deleteTicket`).
   startFrom, chrome, browsers`; `chrome` and `browsers` only from a schedule's pick).
 - **Retired fields:** `dontTouch` and `dontTouchCheck` (the removed "Don't touch" list) may still be in old ticket
   files; they are left as they are and ignored. `body` is not in the front matter.
+- **Description sent:** `descriptionSent` (`"<session id>|<digest>"`) says which description the ticket's conversation last
+  got. The run writes it when the AI starts on a prompt that holds the whole description: a first run or task run, a
+  fresh session's prompt, a fresh chat's context, a Planning message, and a "sent back" prompt that brings a changed
+  one. A ticket sent back in the same conversation with another digest gets the new description once. A rewind, its
+  undo and a lost session set it to null; a summary of the conversation doesn't. Without a value for this conversation
+  (older tickets, after a rewind or a hand-off) the next "sent back" says nothing and writes it, so a later change is told.
 - **Ticket Resume** sets `plan.ticketOnly: true` on a stuck main plan. While the ticket is stopped or this flag is
   set, the stuck plan cannot dispatch children or clear its own reason. New user chat or explicit plan start or
   resume clears the flag. Paused plans keep their existing state without a flag.

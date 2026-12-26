@@ -46,6 +46,10 @@ pub struct Ticket {
     /// the run. Read only when `ai_name` is set.
     #[serde(skip)]
     pub ai_browser: bool,
+    /// The description differs from the one this conversation last got (`descriptionSent`): a ticket sent back brings
+    /// the new one along. Set by the run.
+    #[serde(skip)]
+    pub description_changed: bool,
     /// Legacy run context. It no longer affects prompts.
     #[serde(skip)]
     pub after_review: bool,

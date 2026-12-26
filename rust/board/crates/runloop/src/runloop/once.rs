@@ -52,6 +52,8 @@ struct Prep {
     /// The prompt says that the restart its follow-up waited for happened: that follow-up (`setAt`) is over once the
     /// run starts.
     restart_told: Option<String>,
+    /// The prompt holds the whole description: its digest, saved (`descriptionSent`) once the AI has the prompt.
+    described: Option<String>,
 }
 
 /// Whether a ticket whose session file is missing had a session that started (so it was lost, and the next run
@@ -92,6 +94,8 @@ struct Live {
     /// A new conversation's id as the board saved it, until the first event that names the conversation: a provider
     /// that picks its own ids (Codex) gets the real one saved as the ticket's `sessionId` then.
     new_conversation: Option<String>,
+    /// The conversation and the digest of the description its prompt holds, until the AI starts on it (`Prep::described`).
+    described: Option<(String, String)>,
     /// Where the run's time goes: its tool calls' time by kind (`tool_time.rs`), saved as the ticket's `runTools`.
     tools: super::tool_time::ToolClock,
 }
@@ -614,6 +618,16 @@ impl RunLoop {
             folder: profile.get("path").and_then(Value::as_str).unwrap_or("").into(),
             base_branch: profile.get("baseBranch").and_then(Value::as_str).unwrap_or("").into(),
         };
+        // The description as this prompt has it, before its attachments' addresses change. Whether this conversation got
+        // another one before: only known when `descriptionSent` is about it (not for older tickets).
+        let digest = crate::prompts::chat::description_digest(&t.body);
+        let had = session.existed && ts(&t, "descriptionSent").is_some_and(|m| m.starts_with(&crate::prompts::chat::description_mark(&session.session_id, "")));
+        pticket.description_changed = had && ts(&t, "descriptionSent") != Some(crate::prompts::chat::description_mark(&session.session_id, &digest).as_str());
+        // Whether the prompt holds the whole description and leaves it in the conversation: a Planning message and a fresh
+        // chat's context do (a slash command's go into that turn's instructions instead, a task's message has none), and
+        // every work prompt but an unchanged "sent back" (below).
+        let mut described = resume.is_none()
+            && chat.as_ref().is_none_or(|c| c.slash.is_none() && (fresh_chat || (!c.raw && refine && !matches!(&role, Some(RunRole::Tool(_))))));
         let resume_none = resume.is_none();
         let mut prompt = match resume {
             Some(r) => r,
@@ -698,6 +712,8 @@ impl RunLoop {
                     };
                     crate::prompts::chat::first_run_prompt(&pticket, &ctx)
                 } else {
+                    // Nothing known yet (an older ticket, after a rewind or a hand-off): noted from here on, so the next change is told.
+                    described = pticket.description_changed || !had;
                     crate::prompts::chat::resume_prompt(&pticket, &comments, &out_s, false, artifacts, repo, session.in_place, Some(&home), role.as_ref())
                 };
                 let body = if one_session_start {
@@ -800,7 +816,7 @@ impl RunLoop {
         // The prompt carries the lost session's old chat (`fresh_chat_context` / `fresh_prompt` add it when the log has
         // messages of it).
         let carried = t.is("carryChat") && resume_none && (fresh_chat || (chat.is_none() && fresh_prompt)) && self.carried_chat(slug, &t).is_some();
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried, restart_told })
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried, restart_told, described: described.then_some(digest) })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -908,6 +924,7 @@ impl RunLoop {
             provider: prep.provider.clone(),
             model: String::new(),
             new_conversation,
+            described: prep.described.clone().map(|d| (session.session_id.clone(), d)),
             tools: Default::default(),
         }));
         // The AI of the ticket's conversation, saved when its first conversation starts (a Planning chat counts): it
@@ -1100,12 +1117,23 @@ impl RunLoop {
         };
         // A new conversation: the id the provider gives it, saved before any resume (Claude takes the board's id,
         // so nothing is written for it).
+        let mut started = None;
         if let Some(asked) = new_conversation
             && let Some(real) = provider.conversation_id(std::slice::from_ref(ev))
         {
             live.lock().new_conversation = None;
             if real != asked && self.get(slug, id).is_some_and(|t| t.s("sessionId") == Some(asked.as_str())) {
                 self.patch_quiet(slug, id, obj(json!({ "sessionId": real })));
+            }
+            started = Some(real);
+        }
+        // The AI started on a prompt with the whole description: noted now and not before, so a run that never started
+        // doesn't count as having told it.
+        if ty == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("init") {
+            let told = live.lock().described.take();
+            if let Some((asked, digest)) = told {
+                let sid = started.unwrap_or(asked);
+                self.patch_quiet(slug, id, obj(json!({ "descriptionSent": crate::prompts::chat::description_mark(&sid, &digest) })));
             }
         }
         self.account_note(slug, id, ev);
@@ -2222,6 +2250,116 @@ mod one_session_prompt_tests {
         // A conversation that doesn't exist yet always gets them.
         let (fresh, _) = prompt_of(&runs, &id, Some(act("Hi")), false).await;
         assert!(fresh.contains(full_marker));
+    }
+
+    /// `prompt_of` in the conversation `sid`, with the AI answering: what it got is noted as in a real run.
+    async fn sent(runs: &Arc<RunLoop>, id: &str, chat: Option<Chat>, existed: bool, sid: &str) -> String {
+        let st = RunSt { chat, ..Default::default() };
+        let run = Arc::new(ActiveRun { slug: "b".into(), id: id.into(), no_edit: false, st: Mutex::new(st), done: watch::channel(false).0 });
+        let dir = runs.board_path("b").map(PathBuf::from).unwrap();
+        let session = Session { dir, session_id: sid.into(), existed, is_git: false, repo: RepoKind::Plain, in_place: true };
+        let (me, pv) = (runs.clone(), runs.provider.clone());
+        let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None, pv)).await.unwrap().unwrap();
+        if let Some(d) = &p.described {
+            runs.patch_quiet("b", id, obj(json!({ "descriptionSent": crate::prompts::chat::description_mark(sid, d) })));
+        }
+        p.prompt
+    }
+
+    /// A ticket sent back brings its description once when it changed since this conversation last got it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ticket_sent_back_brings_its_changed_description_once() {
+        const NEWS: &str = "The description changed since you last got it. This is the current one; it replaces the old one, so check your plan and any work under way against it:\n";
+        let (_d, core, runs) = board();
+        let parent = make(&core, json!({ "main": true, "status": "in_progress" }));
+        let kinds = [
+            ("plain", json!({ "status": "in_progress" })),
+            ("main", json!({ "status": "in_progress", "main": true })),
+            ("task", json!({ "status": "in_progress", "tool": true, "parentId": parent, "kind": "build" })),
+        ];
+        let body = |id: &str, text: &str| core.tickets.patch("b", id, obj(json!({ "body": text }))).unwrap();
+        for (kind, fields) in kinds {
+            let id = make(&core, fields);
+            let first = sent(&runs, &id, None, false, "s-1").await;
+            assert!(first.contains("Change one line.") && !first.contains(NEWS), "{kind}: {first}");
+            core.tickets.patch("b", &id, obj(json!({ "runCount": 1, "sessionStarted": true }))).unwrap();
+
+            // Unchanged: today's prompt.
+            let today = sent(&runs, &id, None, true, "s-1").await;
+            assert!(today.contains("- (no new comments; continue the task)\n\nContinue working on the ticket") && !today.contains("Change one line."), "{kind}: {today}");
+
+            // Changed: the new text goes along, between the feedback and "Continue working", and nothing else is new.
+            body(&id, "Change two lines instead.");
+            let changed = sent(&runs, &id, None, true, "s-1").await;
+            assert_eq!(changed.replace(&format!("{NEWS}Change two lines instead.\n\n"), ""), today, "{kind}");
+            assert_eq!(changed.matches("Change two lines instead.").count(), 1, "{kind}: {changed}");
+            // Sent back again: it has it.
+            assert_eq!(sent(&runs, &id, None, true, "s-1").await, today, "{kind}");
+
+            // Emptied.
+            body(&id, "");
+            assert!(sent(&runs, &id, None, true, "s-1").await.contains(&format!("{NEWS}(empty)\n\nContinue working")), "{kind}");
+
+            // Another conversation, or a ticket from before the field: nothing is known, so nothing is said the first time,
+            // but from then on a change is told.
+            body(&id, "A third text.");
+            assert_eq!(sent(&runs, &id, None, true, "s-2").await, today, "{kind}");
+            core.tickets.patch("b", &id, obj(json!({ "descriptionSent": null }))).unwrap();
+            assert_eq!(sent(&runs, &id, None, true, "s-1").await, today, "{kind}");
+            body(&id, "A fourth text.");
+            assert!(sent(&runs, &id, None, true, "s-1").await.contains(&format!("{NEWS}A fourth text.\n\nContinue working")), "{kind}: known since the last one");
+        }
+    }
+
+    /// A rewind may cut off the message that held the description, and a lost conversation is gone: the board forgets.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rewind_or_a_lost_session_forgets_which_description_was_sent() {
+        let (_d, core, runs) = board();
+        let had = || make(&core, json!({ "status": "review", "runCount": 1, "sessionId": "s-1", "sessionStarted": true, "descriptionSent": "s-1|0123456789abcdef" }));
+        let forgot = |id: &str| core.tickets.get("b", id).unwrap().s("descriptionSent").is_none();
+        let id = had();
+        assert!(!forgot(&id));
+        runs.rewound("b", &id, false, None, None).unwrap();
+        assert!(forgot(&id), "rewind");
+        let id = had();
+        runs.continue_lost("b", &core.tickets.get("b", &id).unwrap(), "Claude").unwrap();
+        assert!(forgot(&id), "lost session");
+    }
+
+    /// Every prompt that holds the whole description counts as having told it, and no other does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_board_notes_which_prompts_held_the_description() {
+        let (_d, core, runs) = board();
+        let told = |id: &str| core.tickets.get("b", id).unwrap().s("descriptionSent").map(str::to_string);
+        let refine = |text: &str| Chat { mode: "refine".into(), ..act(text) };
+        let ran = json!({ "status": "review", "runCount": 1, "sessionStarted": true });
+        let parent = make(&core, json!({ "main": true, "status": "in_progress" }));
+        let task = json!({ "status": "review", "runCount": 1, "sessionStarted": true, "tool": true, "parentId": parent, "kind": "build" });
+        let cases = [
+            ("first run", json!({ "status": "in_progress" }), None, false, true),
+            ("fresh session", json!({ "status": "in_progress", "runCount": 2, "freshSession": true }), None, false, true),
+            ("one session", json!({ "status": "ready", "runCount": 2, "sessionStarted": true, "oneSessionStart": true }), None, true, true),
+            ("planning message", json!({ "status": "planning" }), Some(refine("Hi")), false, true),
+            ("fresh chat", json!({ "status": "review", "runCount": 2, "freshSession": true }), Some(act("Hi")), false, true),
+            ("message in Review", ran.clone(), Some(act("Hi")), true, false),
+            ("raw message", ran, Some(Chat { raw: true, ..act("Hi") }), true, false),
+            // Its context goes into that turn's instructions, not into the conversation.
+            ("slash command", json!({ "status": "planning" }), Some(Chat { slash: Some("prompt".into()), ..refine("/review") }), true, false),
+            ("message to a task", task, Some(refine("Hi")), true, false),
+        ];
+        for (what, fields, chat, existed, want) in cases {
+            let id = make(&core, fields);
+            let prompt = sent(&runs, &id, chat, existed, "s-1").await;
+            assert_eq!(prompt.contains("Change one line."), want, "{what}: {prompt}");
+            assert_eq!(told(&id).is_some_and(|m| m.starts_with("s-1|")), want, "{what}");
+        }
+        // The short note of a second Planning message holds it too.
+        let id = make(&core, json!({ "status": "planning", "sessionStarted": true }));
+        sent(&runs, &id, Some(refine("Hi")), true, "s-1").await;
+        let before = told(&id);
+        core.tickets.patch("b", &id, obj(json!({ "body": "Rewritten." }))).unwrap();
+        let brief = sent(&runs, &id, Some(refine("And now?")), true, "s-1").await;
+        assert!(brief.contains("Rewritten.") && told(&id) != before, "{brief}");
     }
 
     /// Tracking only: a question the run ends with shows no alert, so a message to a tracked ticket says so, with the

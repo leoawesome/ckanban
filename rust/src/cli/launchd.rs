@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::agents::{Agent, Registry};
+use super::watchdog::{OnPort, on_port};
 use super::{board_port, home, out};
 
 pub const LABEL: &str = "io.ckanban.daemon";
@@ -549,7 +550,15 @@ pub fn restart_waiting(n: u32) -> String {
     )
 }
 
+/// What `open` and `fix` say when the background service was never set up, or was uninstalled.
+pub(super) const NOT_SET_UP: &str = "The board isn't set up to run in the background. Run: ckanban install";
+
+/// `ckanban open`. Without the service it opens only a board that answers (started by hand).
 pub fn open() -> u8 {
+    if !plist_path().exists() && !loaded(&label()) && on_port(board_port()) != OnPort::Board {
+        out(NOT_SET_UP);
+        return 1;
+    }
     sh("open", &[&board_url()]);
     0
 }
@@ -615,7 +624,17 @@ pub fn uninstall() -> u8 {
     super::watchdog::remove_files(&crate::settings::data_root());
     remove_menu_app();
     out("Uninstalled ckanban daemon");
+    say_what_stays();
     0
+}
+
+/// `uninstall`'s last line: the boards and the program aren't removed.
+pub(super) fn say_what_stays() {
+    let boards = crate::settings::data_root();
+    match ckanban_core::this_program() {
+        Ok(exe) => out(&format!("Your boards stay in {} and the program in {}.", boards.display(), exe.display())),
+        Err(_) => out(&format!("Your boards stay in {}.", boards.display())),
+    }
 }
 
 /// `uninstall`'s steps before the background job goes, the same on every system: phone access off, the MCP removed

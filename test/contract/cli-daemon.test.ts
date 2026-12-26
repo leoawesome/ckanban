@@ -6,7 +6,7 @@
 // could reach launchctl first checks that the stub is the one PATH finds, so a broken sandbox fails instead of
 // touching the real LaunchAgents folder.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_CMD, startDaemon } from "./daemon";
@@ -185,12 +185,36 @@ describe("restart", () => {
 describe("open and update", () => {
   test("open runs `open http://localhost:<port>` and exits 0 whatever open returns", async () => {
     assertSandboxed();
+    mkdirSync(join(sb.home, "Library", "LaunchAgents"), { recursive: true });
+    writeFileSync(plistPath(), "<plist/>");
     for (const exit of ["0", "3"]) {
       const before = sb.calls().length;
       const r = await sb.run(["open"], { env: { CKANBAN_PORT: "7799", OPEN_EXIT: exit } });
       expect(r).toEqual({ code: 0, stdout: "", stderr: "" });
       expect(newCalls(before)).toEqual(["open http://localhost:7799"]);
     }
+  });
+
+  test("open without a background service: says what to run, unless a board started by hand answers", async () => {
+    assertSandboxed();
+    rmSync(plistPath(), { force: true });
+    const notSetUp = { code: 1, stdout: "The board isn't set up to run in the background. Run: ckanban install\n", stderr: "" };
+    let before = sb.calls().length;
+    expect(await sb.run(["open"])).toEqual(notSetUp);
+    expect(newCalls(before).filter((c) => c.startsWith("open "))).toEqual([]);
+
+    // Another program on the port isn't the board either.
+    const other = fakeBoard();
+    before = sb.calls().length;
+    expect(await sb.run(["open"], { env: { CKANBAN_PORT: String(other.port) } })).toEqual(notSetUp);
+    expect(newCalls(before).filter((c) => c.startsWith("open "))).toEqual([]);
+
+    // `ckanban start` in a terminal: no service, but the board answers.
+    other.reset(() => ({ json: { claude: false, git: true, gh: false, pty: true } }));
+    before = sb.calls().length;
+    expect(await sb.run(["open"], { env: { CKANBAN_PORT: String(other.port) } })).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(newCalls(before)).toContain(`open http://localhost:${other.port}`);
+    other.stop();
   });
 
   // The Rust CLI (ckanban-rs) is built from source too until the release binary is Rust (P4).
@@ -307,6 +331,9 @@ describe("mcp install, uninstall, status", () => {
 });
 
 describe("uninstall", () => {
+  /** What it says last: what stays, and where. */
+  const done = () => `Uninstalled ckanban daemon\nYour boards stay in ${sb.data} and the program in ${realpathSync(Bun.which(CLI_CMD[0])!)}.\n`;
+
   test("removes the MCP entries, boots the job out, deletes the plist, keeps the boards", async () => {
     assertSandboxed();
     mkdirSync(join(sb.home, "Library", "LaunchAgents"), { recursive: true });
@@ -316,7 +343,7 @@ describe("uninstall", () => {
     writeFileSync(join(sb.codexDir, "config.toml"), `[other]\nx = 1\n\n[mcp_servers.ckanban]\ncommand = "/x"\nargs = ["mcp"]\n`);
     const before = sb.calls().length;
     const r = await sb.run(["uninstall"]);
-    expect(r).toEqual({ code: 0, stdout: "Uninstalled ckanban daemon\n", stderr: "" });
+    expect(r).toEqual({ code: 0, stdout: done(), stderr: "" });
     expect(newCalls(before)).toEqual(["claude mcp remove ckanban --scope user", `launchctl bootout ${WATCHDOG}`, `launchctl bootout ${JOB}`]);
     expect(existsSync(plistPath())).toBe(false);
     expect(existsSync(watchdogPlist())).toBe(false);
@@ -331,7 +358,7 @@ describe("uninstall", () => {
     const r = await sb.run(["uninstall"], { env: { CLAUDE_EXIT: "1", CLAUDE_STDERR: "boom", LAUNCHCTL_BOOTOUT: "3" } });
     expect(r).toEqual({
       code: 0,
-      stdout: "Uninstalled ckanban daemon\n",
+      stdout: done(),
       stderr: `Couldn't remove ckanban from Claude Code (claude mcp remove failed: boom); run "ckanban mcp uninstall --claude" later.\n`,
     });
     expect(newCalls(before)).toEqual(["claude mcp remove ckanban --scope user", `launchctl bootout ${WATCHDOG}`, `launchctl bootout ${JOB}`]);
@@ -343,7 +370,7 @@ describe("uninstall", () => {
     writeFileSync(join(sb.codexDir, "config.toml"), "");
     const before = sb.calls().length;
     const r = await sb.run(["uninstall"], { env: { CKANBAN_CLAUDE_BIN: join(sb.root, "no-such-claude") } });
-    expect(r).toEqual({ code: 0, stdout: "Uninstalled ckanban daemon\n", stderr: "" });
+    expect(r).toEqual({ code: 0, stdout: done(), stderr: "" });
     expect(newCalls(before)).toEqual([`launchctl bootout ${WATCHDOG}`, `launchctl bootout ${JOB}`]);
   });
 });

@@ -4,6 +4,7 @@
 //      CKANBAN_NO_DAEMON=1 (don't start the background service)  CKANBAN_NO_MENUBAR=1 (skip the menu bar app)
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { assetName, binDir, installBinary, installMenuApp, isInstalled, isMenuApp, noBuildMessage } from "../lib/install.js";
 
@@ -42,43 +43,66 @@ async function setup() {
   const version = process.env.CKANBAN_VERSION || pkg.version;
   // The menu bar app is a Mac app.
   const menuApp = !mac || process.env.CKANBAN_NO_MENUBAR ? null : await installMenuApp({ version });
-  let started = true;
-  let board = "http://localhost:7777";
-  if (!process.env.CKANBAN_NO_DAEMON) {
-    if (mac) {
-      if (run(["install"]) !== 0) process.exit(1);
-      // Its first start turns "Open at login" on; the user can untick it in its menu.
-      if (menuApp && isMenuApp(menuApp)) spawnSync("open", [menuApp], { stdio: "ignore" });
-      await new Promise((r) => setTimeout(r, 1000));
-      run(["open"]);
-    } else {
-      // `ckanban install` prints "Board: <address>" when the service started (another port in config.json counts).
-      const r = spawnSync(app, ["install"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
-      process.stdout.write(r.stdout ?? "");
-      if (r.status !== 0) process.exit(1);
-      const url = /^Board: (\S+)$/m.exec(r.stdout ?? "")?.[1];
-      if (url) board = url;
-      started = !!url && (await boardUp(board));
-      if (started) run(["open"]);
-    }
+  if (process.env.CKANBAN_NO_DAEMON) {
+    warnPath();
+    console.log("\nDone. Start the board with: ckanban install");
+    return;
   }
+  await startBoard(menuApp);
+}
+
+/** Sets up the background service, waits until the board answers, then opens it and says "Done". */
+async function startBoard(menuApp = null) {
+  // `ckanban install` prints "Board: <address>" when the service started (another port in config.json counts).
+  const r = spawnSync(app, ["install"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
+  process.stdout.write(r.stdout ?? "");
+  if (r.status !== 0) process.exit(1);
+  const url = /^Board: (\S+)$/m.exec(r.stdout ?? "")?.[1];
+  const board = url ?? "http://localhost:7777";
+  // Linux without systemd starts no service, so there is no address and nothing to wait for.
+  const started = (mac || !!url) && (await boardUp(board));
+  if (!started && mac) {
+    throw new Error(`Installed ckanban, but the board did not respond at ${board}. Check ${join(process.env.CKANBAN_HOME || join(homedir(), ".claude-kanban"), "daemon.log")} and try ${app} fix.`);
+  }
+  if (started) {
+    // Its first start turns "Open at login" on; the user can untick it in its menu.
+    if (menuApp && isMenuApp(menuApp)) spawnSync("open", [menuApp], { stdio: "ignore" });
+    run(["open"]);
+  }
+  warnPath();
+  const port = board.split(":").pop();
+  const ssh = process.env.SSH_CONNECTION ? `\nFrom your own computer: ssh -L ${port}:localhost:${port} you@server, then open ${board}` : "";
+  console.log(!started ? `\nDone. Start the board with: ckanban start (keep that terminal open), then open ${board}`
+    : `\nDone. Board: ${board}${ssh}\nUpdate later with: ckanban update`);
+}
+
+function warnPath() {
   if (!(process.env.PATH ?? "").split(":").includes(dir)) {
     console.warn(`! ${dir} is not on your PATH. Add this to ${mac ? "~/.zshrc" : "~/.bashrc"}:  export PATH="${dir}:$PATH"`);
   }
-  const port = board.split(":").pop();
-  const ssh = process.env.SSH_CONNECTION ? `\nFrom your own computer: ssh -L ${port}:localhost:${port} you@server, then open ${board}` : "";
-  console.log(process.env.CKANBAN_NO_DAEMON ? "\nDone. Start the board with: ckanban install"
-    : !started ? `\nDone. Start the board with: ckanban start (keep that terminal open), then open ${board}`
-    : `\nDone. Board: ${board}${ssh}\nUpdate later with: ckanban update`);
+}
+
+/** Plain `npx ckanban` with the program there: opens the board, or first sets up a service that was uninstalled. */
+async function openBoard() {
+  const r = spawnSync(app, ["open"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
+  if (r.status !== 0 && !process.env.CKANBAN_NO_DAEMON && (r.stdout ?? "").includes("Run: ckanban install")) {
+    await startBoard();
+    return 0;
+  }
+  process.stdout.write(r.stdout ?? "");
+  return r.status ?? 1;
 }
 
 const mac = process.platform === "darwin";
 
-/** Linux: whether the board answers at `board` (started by the systemd service), trying for up to 10 s. */
+/** Whether ckanban itself (not another program on its port) answers at `board`: 20 tries a second apart, as install.sh. */
 async function boardUp(board) {
-  for (let i = 0; i < 10; i++) {
+  // The board listens on 127.0.0.1 only; "localhost" can mean ::1 to an older Node.
+  const health = `${board.replace("//localhost:", "//127.0.0.1:")}/api/health`;
+  for (let i = 0; i < 20; i++) {
     try {
-      if ((await fetch(`${board}/api/health`, { signal: AbortSignal.timeout(2000) })).ok) return true;
+      const r = await fetch(health, { signal: AbortSignal.timeout(2000) });
+      if (r.ok && (await r.text()).includes('"claude":')) return true;
     } catch {}
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -96,7 +120,7 @@ try {
     if (args.length === 0) process.exit(0);
   }
   // Already installed: plain `npx ckanban` opens the board, anything else goes to the app.
-  process.exit(run(args.length ? args : ["open"]));
+  process.exit(args.length ? run(args) : await openBoard());
 } catch (e) {
   console.error(`✗ ${e instanceof Error ? e.message : e}`);
   process.exit(1);

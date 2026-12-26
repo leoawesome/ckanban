@@ -120,8 +120,10 @@ impl RunLoop {
         };
         p.insert("rewindUndo".into(), undo.unwrap_or(Value::Null));
         p.insert("lastActivityAt".into(), Value::Null);
-        // The cut may drop the message that carried the chat rules: the next one sends them in full.
+        // The cut may drop the message that carried the chat rules: the next one sends them in full. The description too:
+        // nobody knows which one is left in it.
         p.insert("chatRules".into(), Value::Null);
+        p.insert("descriptionSent".into(), Value::Null);
         self.patch(slug, id, p)
     }
 
@@ -183,7 +185,7 @@ impl RunLoop {
             }
         };
         self.recoverable(slug, id)?;
-        let mut p = obj(json!({ "rewindUndo": null, "lastActivity": null, "chatRules": null }));
+        let mut p = obj(json!({ "rewindUndo": null, "lastActivity": null, "chatRules": null, "descriptionSent": null }));
         if switch.is_some() || u.get("newSessionId").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
             p.extend(obj(json!({ "sessionId": u_sid, "sessionStarted": true, "freshSession": false })));
         }

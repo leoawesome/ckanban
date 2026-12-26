@@ -105,6 +105,7 @@ for (const scenario of ["folder", "wrong id", "wrong executable", "linked parent
       }
       writeFileSync(join(home, "board"), `#!/bin/sh
 echo "board $1" >> "$HOME/actions"
+[ "$1" = install ] && echo "Board: http://localhost:7791"
 if [ "$1" = install ] && [ "$CHANGE" = yes ]; then
   rm "$HOME/Applications/ckanban status.app/Contents/Info.plist"
 fi
@@ -117,6 +118,7 @@ exit 0
         const file = name => readFileSync(process.env.HOME + "/" + name);
         const assets = { [assetName()]: file("board"), [MENU_ZIP]: file("menu.zip") };
         assets.SHA256SUMS = Object.entries(assets).map(([key, data]) => sha256(data) + "  " + key).join("\\n");
+        assets.health = '{"claude":true,"git":true,"gh":false,"pty":true}';
         globalThis.fetch = async url => new Response(assets[url.split("/").pop()]);
         globalThis.setTimeout = callback => callback(); // No real service to wait for.
         await import("./npm/bin/ckanban.js");
@@ -154,7 +156,7 @@ function onLinux(more: { root?: boolean; ssh?: boolean; noService?: boolean }) {
       process.getuid = () => ${more.root ? 0 : 501};
       const { sha256 } = await import("./npm/lib/install.js");
       const app = readFileSync(process.env.HOME + "/board");
-      globalThis.fetch = async (url) => new Response(url.endsWith("SHA256SUMS") ? sha256(app) + "  ckanban-linux-x64" : app);
+      globalThis.fetch = async (url) => new Response(url.endsWith("SHA256SUMS") ? sha256(app) + "  ckanban-linux-x64" : url.endsWith("/api/health") ? '{"claude":true}' : app);
       await import("./npm/bin/ckanban.js");
     `], { env: { ...env, HOME: home, CKANBAN_BIN_DIR: join(home, "bin"), CKANBAN_NO_DAEMON: "", ...(more.ssh ? { SSH_CONNECTION: "10.0.0.1 5 10.0.0.2 22" } : {}) } });
     expect(r.exitCode).toBe(0);
@@ -172,4 +174,89 @@ test("npx ckanban on Linux: says root and ssh only when they are so", () => {
   expect(ssh.err).not.toContain("root");
   expect(ssh.out).toContain("Done. Board: http://localhost:7791\nFrom your own computer: ssh -L 7791:localhost:7791 you@server, then open http://localhost:7791\nUpdate later");
   expect(onLinux({ ssh: true, noService: true }).out).toContain("Done. Start the board with: ckanban start");
+});
+
+/**
+ * `npx ckanban` on a pretend Mac whose board uses port 18790. `health`: what answers there (null: nothing).
+ * `installed`: the program is there already; `service`: the background service is set up (else `open` says so).
+ */
+function onMac(more: { health: string | null; installed?: boolean; service?: boolean; noDaemon?: boolean; args?: string[] }) {
+  const home = mkdtempSync(join(tmpdir(), "npm-mac-"));
+  try {
+    writeFileSync(join(home, "board"), `#!/bin/sh
+[ "$1" = --version ] || echo "board $*" >> "$HOME/actions"
+case "$1" in
+  install) touch "$HOME/service"; echo "Board: http://localhost:18790";;
+  open) [ -f "$HOME/service" ] || { echo "The board isn't set up to run in the background. Run: ckanban install"; exit 1; };;
+esac
+exit 0
+`, { mode: 0o755 });
+    if (more.service) writeFileSync(join(home, "service"), "");
+    if (more.installed) {
+      mkdirSync(join(home, "bin"));
+      writeFileSync(join(home, "bin/ckanban"), readFileSync(join(home, "board")), { mode: 0o755 });
+    }
+    const { SSH_CONNECTION: _, ...env } = process.env;
+    const r = Bun.spawnSync(["node", "--input-type=module", "-e", `
+      import { appendFileSync, readFileSync } from "node:fs";
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      process.argv = [process.argv[0], "ckanban", ...JSON.parse(process.env.NPX_ARGS)];
+      const { assetName, sha256 } = await import("./npm/lib/install.js");
+      const app = readFileSync(process.env.HOME + "/board");
+      const health = JSON.parse(process.env.HEALTH);
+      globalThis.setTimeout = (callback) => void queueMicrotask(callback); // No real waits.
+      globalThis.fetch = async (url) => {
+        if (url.endsWith("/api/health")) {
+          appendFileSync(process.env.HOME + "/actions", "asked " + url + "\\n");
+          if (health === null) throw new Error("refused");
+          return new Response(health);
+        }
+        return new Response(url.endsWith("SHA256SUMS") ? sha256(app) + "  " + assetName() : app);
+      };
+      await import("./npm/bin/ckanban.js");
+    `], { env: { ...env, HOME: home, CKANBAN_HOME: "", CKANBAN_VERSION: "", CKANBAN_BIN_DIR: join(home, "bin"), CKANBAN_NO_DAEMON: more.noDaemon ? "1" : "", CKANBAN_NO_MENUBAR: "1",
+      HEALTH: JSON.stringify(more.health), NPX_ARGS: JSON.stringify(more.args ?? []) } });
+    const actions = existsSync(join(home, "actions")) ? readFileSync(join(home, "actions"), "utf8").trim().split("\n") : [];
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), home,
+      board: actions.filter((a) => a.startsWith("board ")), asked: [...new Set(actions.filter((a) => a.startsWith("asked ")))] };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+const HEALTHY = '{"claude":false,"git":true,"gh":false,"pty":true}';
+
+test("npx ckanban on a Mac: Done with the board's own port once the board answers there", () => {
+  const r = onMac({ health: HEALTHY });
+  expect(r.code).toBe(0);
+  expect(r.board).toEqual(["board install", "board open"]);
+  expect(r.asked).toEqual(["asked http://127.0.0.1:18790/api/health"]);
+  expect(r.out).toContain("Done. Board: http://localhost:18790\n");
+});
+
+test("npx ckanban on a Mac: no board, or another program on its port: says so, no browser, no Done", () => {
+  for (const health of [null, "<h1>My shop</h1>", '{"ok":true}']) {
+    const r = onMac({ health });
+    expect(r.code).toBe(1);
+    expect(r.board).toEqual(["board install"]);
+    expect(r.out).not.toContain("Done.");
+    expect(r.err).toContain(`Installed ckanban, but the board did not respond at http://localhost:18790. Check ${r.home}/.claude-kanban/daemon.log and try ${r.home}/bin/ckanban fix.`);
+  }
+});
+
+test("npx ckanban after ckanban uninstall sets the service up again; with a service it only opens", () => {
+  const again = onMac({ health: HEALTHY, installed: true });
+  expect(again.code).toBe(0);
+  expect(again.board).toEqual(["board open", "board install", "board open"]);
+  expect(again.out).not.toContain("Run: ckanban install");
+  expect(again.out).toContain("Done. Board: http://localhost:18790\n");
+
+  const there = onMac({ health: HEALTHY, installed: true, service: true });
+  expect({ code: there.code, board: there.board, out: there.out }).toEqual({ code: 0, board: ["board open"], out: "" });
+
+  // Told not to start the service: only what `open` says. A command typed out is passed on as it is.
+  for (const more of [{ noDaemon: true }, { args: ["open"] }]) {
+    const r = onMac({ health: HEALTHY, installed: true, ...more });
+    expect({ code: r.code, board: r.board }).toEqual({ code: 1, board: ["board open"] });
+    expect(r.out).toContain("Run: ckanban install");
+  }
 });

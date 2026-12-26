@@ -13,7 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::launchd::{board_url, daemon_path_dirs, graceful_restart, restart_waiting, run_limited, uninstall_extras};
+use super::launchd::{NOT_SET_UP, board_url, daemon_path_dirs, graceful_restart, restart_waiting, run_limited, say_what_stays, uninstall_extras};
+use super::watchdog::{OnPort, on_port, port_taken};
 use super::{board_port, home, out};
 
 /// The variable the unit sets, so the board knows systemd starts it again after it exits.
@@ -291,13 +292,19 @@ pub fn uninstall() -> u8 {
         systemctl(&["daemon-reload"]);
     }
     out("Uninstalled ckanban daemon");
+    say_what_stays();
     0
 }
 
-/// `ckanban fix`: the board answers, or the service is started again, or it says how to start it.
+/// `ckanban fix`: the board answers, or another program has its port, or the service is started again, or it says how to start it.
 pub fn fix() -> u8 {
     let url = board_url();
     if board_answers() {
+        let port = board_port();
+        if on_port(port) == OnPort::Other {
+            out(&port_taken(port, &crate::settings::data_root()));
+            return 1;
+        }
         out(&format!("The board is running fine at {url}. Nothing to fix."));
         return 0;
     }
@@ -318,8 +325,13 @@ pub fn fix() -> u8 {
     1
 }
 
-/// `ckanban open`: the board in the default browser (`xdg-open`), else its address.
+/// `ckanban open`: the board in the default browser (`xdg-open`), else its address. Without the service it opens only a
+/// board that answers (started by hand).
 pub fn open() -> u8 {
+    if !unit_path().exists() && on_port(board_port()) != OnPort::Board {
+        out(NOT_SET_UP);
+        return 1;
+    }
     let url = board_url();
     if run_limited("xdg-open", &[&url], Duration::from_secs(10), false).0 != 0 {
         out(&format!("Open the board at {url}"));

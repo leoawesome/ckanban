@@ -180,6 +180,17 @@ pub fn resume_prompt(
         None if repo == "remote" && !in_place => "If a pull request already exists, push new commits to the same branch to update it.".into(),
         None => land_rule(repo, in_place || !can_commit(repo), false, home),
     };
+    // With the note a remote agent's text needs, as in the first prompt: this may be the first text of its that the AI sees.
+    let changed = if t.description_changed {
+        cat!(
+            remote_agent_note(t),
+            "The description changed since you last got it. This is the current one; it replaces the old one, so check your plan and any work under way against it:\n",
+            body_or(t, "(empty)"),
+            "\n\n",
+        )
+    } else {
+        String::new()
+    };
     let files = review_file_rule(output_dir);
     let files = if matches!(role, Some(RunRole::Tool(_))) { files.replace(FILE_LINK_RULE, FILE_PATH_RULE) } else { files };
     context(
@@ -192,6 +203,7 @@ pub fn resume_prompt(
             "\n",
             notes_section(&notes),
             "\n",
+            changed,
             interview,
             "Continue working on the ticket, addressing the feedback. ",
             how,
@@ -806,6 +818,16 @@ pub fn chat_rules_key(session_id: &str, full: &str, text: &str) -> String {
     format!("{session_id}|{}", &digest[..16])
 }
 
+/// The description as a conversation got it, as a short digest (without the blank space around it, which no prompt sends).
+pub fn description_digest(body: &str) -> String {
+    crate::chat::sha256::hex(js::trim(body).as_bytes())[..16].to_string()
+}
+
+/// Which description a conversation last got (`descriptionSent` on the ticket): its session and `description_digest`.
+pub fn description_mark(session_id: &str, digest: &str) -> String {
+    format!("{session_id}|{digest}")
+}
+
 /// A chat message in a conversation that already has the board's full chat rules (`chat_rules_key` matched): the
 /// typed text with a short note instead of the ~14,000 characters of rules again. The full note comes back when
 /// the session or the rules change, or after the conversation was summarized (`compact_boundary`).
@@ -1172,6 +1194,17 @@ mod tests {
         for words in ["before you look for the user's own things", "messages, mail, calendar", "parts missing or none at all", "say whose account it is and what you couldn't look up", "you were given a link to are fine to read"] {
             assert_eq!(SENDER_RULE.matches(words).count(), 1, "{words}");
         }
+    }
+
+    /// A remote agent's new description comes with the same warning as in a first prompt.
+    #[test]
+    fn a_changed_description_from_a_remote_agent_comes_with_its_warning() {
+        let mut t = crate::prompts::types::Ticket { id: "t1".into(), title: "T".into(), body: "New text".into(), remote_agent_edit: Some("Helper".into()), ..Default::default() };
+        let sent_back = |t: &crate::prompts::types::Ticket| super::resume_prompt(t, &[], "/o", false, false, "none", false, None, None);
+        assert!(!sent_back(&t).contains("remote agent"));
+        t.description_changed = true;
+        let p = sent_back(&t);
+        assert!(p.contains("changed by the remote agent \"Helper\"") && p.contains("against it:\nNew text\n\nContinue working"), "{p}");
     }
 
     #[test]

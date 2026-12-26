@@ -26,7 +26,8 @@ let fb: FakeBoard;
 
 beforeAll(() => {
   sb = sandbox("ck-cli-watchdog-");
-  fb = fakeBoard();
+  // What the board says at /api/health: `fix` tells it from another program by "claude".
+  fb = fakeBoard((r) => (r.path === "/api/health" ? { json: { claude: true, git: true, gh: false, pty: true } } : undefined));
 });
 
 afterAll(() => {
@@ -251,6 +252,42 @@ describe("fix", () => {
     reset();
     const r = await sb.run(["fix"], { env: { CKANBAN_PORT: String(fb.port) } });
     expect(r).toEqual({ code: 0, stdout: `The board is running fine at http://localhost:${fb.port}. Nothing to fix.\n`, stderr: "" });
+  });
+
+  test("another program has the port: says so and the way out, exit 1; a page that is no health answer counts too", async () => {
+    assertSandboxed();
+    const other = fakeBoard();
+    const said = `Another program uses port ${other.port}, so the board can't start. Close it, or set another port in ${file("config.json")}, for example "port": 7790, then run: ckanban restart\n`;
+    try {
+      for (const answer of [undefined, { text: "<h1>My shop</h1>" }, { json: { ok: true } }]) {
+        reset();
+        other.reset(() => answer);
+        const r = await sb.run(["fix"], { env: { CKANBAN_PORT: String(other.port) } });
+        expect(r).toEqual({ code: 1, stdout: said, stderr: "" });
+        expect(other.seen.map((x) => `${x.method} ${x.path}`)).toEqual(["GET /api/health"]);
+      }
+      // The every-minute watchdog asks nothing and stays quiet, as before.
+      reset();
+      other.reset(() => undefined);
+      expect(await sb.run(["watchdog"], { env: { CKANBAN_PORT: String(other.port) } })).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(other.seen).toEqual([]);
+    } finally {
+      other.stop();
+    }
+  });
+
+  test("no answer in time, or a connection that closes: never called another program", async () => {
+    assertSandboxed();
+    for (const closes of [false, true]) {
+      reset();
+      const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open: (s) => void (closes && s.end()), data() {} } });
+      try {
+        const r = await sb.run(["fix"], { env: { CKANBAN_PORT: String(silent.port) } });
+        expect(r).toEqual({ code: 0, stdout: `The board is running fine at http://localhost:${silent.port}. Nothing to fix.\n`, stderr: "" });
+      } finally {
+        silent.stop(true);
+      }
+    }
   });
 
   test("sets up a missing watchdog job from the daemon's plist (never rewriting it); then leaves it be", async () => {
