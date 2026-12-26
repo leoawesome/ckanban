@@ -1057,10 +1057,13 @@ impl Writes {
         if one_session && status_in != Some("ready") {
             return Err(bad("oneSession goes with status \"ready\" (starting the work)"));
         }
+        // Start work pressed on the page (only it says what it showed) with no design settled: what else was sent is
+        // saved, and the ticket's teammate settles the design instead of the user reading an error.
+        let mut settle = None;
         if matches!(status_in, Some("ready" | "in_progress")) {
-            // An own move may save the design in the same request.
+            // The design may come with the same request: an own move, or the page's "Apply & start work".
             let mut plan = target.clone();
-            if own {
+            if own || saw.is_some() {
                 if let Some(title) = b.get("title").and_then(Value::as_str) {
                     Arc::make_mut(&mut plan).title = title.into();
                 }
@@ -1068,7 +1071,15 @@ impl Writes {
                     Arc::make_mut(&mut plan).body = body.into();
                 }
             }
-            self.tickets.check_start(slug, &plan).map_err(bad)?;
+            if let Err(why) = self.tickets.check_start_asked(slug, &plan) {
+                if saw.is_none() || target.tool || self.tickets.check_design(slug, &plan).is_ok() {
+                    return Err(bad(why));
+                }
+                settle = Some(why);
+                for k in super::start::START_FIELDS {
+                    b.shift_remove(k);
+                }
+            }
         }
         // A run's own move to Ready waits for its reply to end (`apply_self_move` closes a finished huddle then); a
         // huddle that still holds the start refuses it now, so Claude hears why.
@@ -1385,6 +1396,12 @@ impl Writes {
             if !what.is_empty() {
                 self.tickets.note(slug, id, &say(&what));
             }
+        }
+        if let Some(why) = settle {
+            if !hooks.fix_design(slug, id) {
+                return Err(bad(why));
+            }
+            return Ok(Reply::Json(200, self.view_now(slug, id)));
         }
         let mut out = if started_by.is_none() { self.view(slug, &t) } else { self.view_now(slug, id) };
         // Queue after validation and edits so a start is bound to the updated plan.

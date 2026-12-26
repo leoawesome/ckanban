@@ -926,12 +926,18 @@ impl Tickets {
             if current.status == "in_progress" && status.as_deref() == Some("ready") && (current.main || current.is("oneSessionStart")) {
                 return Ok(current);
             }
-            self.check_start(slug, &current).map_err(bad)?;
+            // The plan as this change saves it: the design may come with the start.
+            let mut plan = current.clone();
             if from_plan {
-                if clean.contains_key("title") || clean.contains_key("body") {
-                    let field = |k: &str| clean.get(k).and_then(Value::as_str);
-                    super::start::design_for(super::from_link::on(&current.json), field("title").unwrap_or(&current.title), field("body").unwrap_or(&current.body), &self.ticket_dir(slug, id).join("outputs/mockups")).map_err(bad)?;
+                if let Some(title) = clean.get("title").and_then(Value::as_str) {
+                    Arc::make_mut(&mut plan).title = title.into();
                 }
+                if let Some(body) = clean.get("body").and_then(Value::as_str) {
+                    Arc::make_mut(&mut plan).body = body.into();
+                }
+            }
+            self.check_start(slug, &plan).map_err(bad)?;
+            if from_plan {
                 status = Some("ready".into());
             }
         }

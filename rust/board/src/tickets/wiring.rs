@@ -208,6 +208,9 @@ impl BoardHooks for Wired {
             f.runs_handle().fresh_for_work(slug, id, choice);
         }
     }
+    fn fix_design(&self, slug: &str, id: &str) -> bool {
+        self.families.as_ref().is_some_and(|f| f.runs_handle().fix_design(slug, id))
+    }
     fn after_update(&self, slug: &str, id: &str, new_status: Option<&str>, by_user: bool, was_running: bool) -> BoxFuture<'_, ()> {
         let (slug, id, done) = (slug.to_string(), id.to_string(), new_status == Some("done"));
         let status = new_status.map(str::to_string);

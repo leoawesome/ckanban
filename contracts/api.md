@@ -2901,6 +2901,12 @@ Notes:
   nobody at work. A main ticket's tasks and a message waiting to be sent don't count. With another status the move happens: sending a ticket back from
   Review or In Progress restarts it. Left out (AIs, the command line, pages from before Dec 2026): the move happens. It
   is never saved.
+- A start (`status` `ready` or `in_progress`) of a ticket in Backlog, Planning, Need me or Done that changes a screen but
+  names no design under `## Target design` is refused with 400 and the reason. A design is a non-empty `.html` file in a
+  ticket's `outputs/mockups`, one straight in the ticket's own `outputs` or `outputs/mockups` (its file name alone is
+  enough while the section names one page), or "User skipped mockups" with "Agreed design: ...". With `sawStatus` (pressed on the page) there is no error:
+  the rest is saved, the ticket is in Planning, and the board asks its teammate there to settle the design and start the
+  work; 200 with the ticket. The same happens when the plan loses its design while the ticket waits in Ready.
 - `body` with `expectedBody`: 409 when the description is no longer `expectedBody`, unless it already is `body` (the same
   save sent again; saved keys left out count as equal).
 - `tracking` (Tracking only; the user or a run): `true` stores `tracking: {on: true, since}` (kept when it is already on, unless a follow-up's request is showing: then `since` is renewed and the ticket goes quiet again); `false` removes it. Nothing else clears it: edits, messages, runs, outcomes and moves (Done included, and the move by hand that clears `snooze`) keep it. A tracked ticket has no `attention` (Need me, counts, badge, Inbox) and the helper sends it no alert, reminder or `notify_user` message (`reason: "tracking"`), except a follow-up: when one wakes it the board writes `tracking.wokeAt` (a missed one counts by `followUp.missedAt`), and the ticket asks as usual until the user opens it (`POST .../seen` without `auto` writes `tracking.seenAt`). Turning it off shows what it waits on now in Need me without a sound or push for it. While it is quiet, a chat message to it carries a note for the AI that a question it ends with shows no alert (not a follow-up's wake or a slash command).

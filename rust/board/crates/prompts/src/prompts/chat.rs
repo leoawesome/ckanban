@@ -561,6 +561,11 @@ pub fn interrupted_prompt() -> String {
     context("Reply interrupted by daemon restart; the reply continues", "The board restarted while you were replying, so your last reply was cut off and the user never saw its end. Continue from where you stopped: finish what you were doing and give the user your full reply. Keep following the instructions you were given earlier in this conversation (same mode, same rules, same way to end).", &[])
 }
 
+/// The work should start, but the ticket names no design the board accepts (`RunLoop::fix_design`). `why`: the check's words.
+pub fn design_missing_prompt(why: &str) -> String {
+    context("The design isn't settled yet; the teammate looks at it", &format!("This ticket was asked to start its work, but the board can't start it yet: {why}\nThe ask to start still counts, so settle this now and don't show the user the board's message. When the user did choose a design, or did skip mockups, save it that way under ## Target design (copy the chosen file if it is somewhere else), or correct the Screen changes line if no screen changes. Then call `move_ticket` on this ticket with status ready. When the user hasn't chosen a design yet, never write that they did: show them the options and ask in this reply."), &[])
+}
+
 pub const GO_AHEAD_RULE: &str = "A change to this ticket's own work (fix, revert or adjust what it already did) is not follow-up work. When ready to resume work, call `move_ticket` on this ticket with status ready yourself instead of asking them to move it, and say in your reply that the work is starting. Settle your open questions first.";
 
 pub const OFF_TOPIC_RULE: &str = "When the user asks for something unrelated to this ticket's work (off topic), prefer a ticket of its own to folding it into this one: create it with `create_ticket` (status backlog unless they want it started) and say in your reply where it went. When it fits an open feature (this ticket's own feature first; `list_tickets` marks them), pass that feature's id as `partOf`; otherwise pass `main: true` so it stands on its own card.";

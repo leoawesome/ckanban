@@ -51,6 +51,10 @@ pub trait PlanRuns: Send + Sync {
     fn auto_fresh(&self, _slug: &str, _id: &str) {}
     /// A ticket moved from Planning to work may start the work in a fresh chat (see `RunLoop::fresh_for_work`).
     fn fresh_for_work(&self, _slug: &str, _id: &str, _choice: Option<bool>) {}
+    /// See `RunLoop::fix_design`.
+    fn fix_design(&self, _slug: &str, _id: &str) -> bool {
+        false
+    }
     /// A ticket moved to Planning starts its interview (`autoRefine`).
     fn auto_refine(&self, _slug: &str, _id: &str) {}
     /// A notification for the user (`notify`).

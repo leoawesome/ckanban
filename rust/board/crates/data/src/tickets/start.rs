@@ -4,7 +4,7 @@
 use super::writer::Tickets;
 use crate::index::ticket::Tk;
 use serde_json::{Map, Value};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 pub const NEED_START: &str = "Still in Planning. Ask the user to say “start building” or press Start work. Wait until the main ticket is In Progress before creating implementation tasks.";
 /// The status the page showed when the user pressed (`PATCH`, never saved); AIs, the CLI and older pages send none.
@@ -77,8 +77,18 @@ fn needs_design(title: &str, body: &str) -> Option<String> {
     if no {
         return None;
     }
-    let sentence = legacy(title).or_else(|| legacy(body))?;
+    let (title, body) = (without_files(title), without_files(body));
+    let sentence = legacy(&title).or_else(|| legacy(&body))?;
     Some(format!("{} reads as a screen change. {SAVE_DESIGN}; if no screen changes, write “Screen changes: no” on its own line.", quote(sentence)))
+}
+
+/// The text without the file names in it: "chat-page-redesign.html" asks for no redesign.
+fn without_files(text: &str) -> String {
+    const KINDS: [&str; 14] = ["html", "htm", "md", "txt", "json", "png", "jpg", "jpeg", "svg", "pdf", "css", "ts", "tsx", "rs"];
+    let edge = |c: char| !c.is_alphanumeric();
+    text.split_inclusive(char::is_whitespace)
+        .filter(|w| !w.trim_matches(edge).rsplit_once('.').is_some_and(|(name, kind)| !name.is_empty() && KINDS.contains(&kind.to_ascii_lowercase().as_str())))
+        .collect()
 }
 
 /// The sentence of an older ticket that speaks of a screen.
@@ -227,6 +237,7 @@ fn design(title: &str, body: &str, dir: &Path, folder: &str) -> Result<(), Strin
     // A named mockup that is gone or empty says more than some other page the section mentions.
     let mut unusable = None;
     let mut elsewhere = None;
+    let mut near: Vec<PathBuf> = vec![];
     let tickets = dir.ancestors().nth(3).unwrap_or(dir);
     // A smaller heading ("### Phone") is still part of the section; after a plain "Target design" line any heading ends it.
     let inside = match level(heading) { 0 => usize::MAX, n => n.max(2) };
@@ -236,18 +247,26 @@ fn design(title: &str, body: &str, dir: &Path, folder: &str) -> Result<(), Strin
         skipped |= says_skipped(&words);
         agreed |= says_agreed(&words, lines.peek().map(|l| plain(l)).as_deref());
         for name in named_pages(line, &tickets.to_string_lossy()) {
-            match mockup(tickets, name) {
+            match mockup(tickets, dir, name) {
                 Mockup::Chosen => return Ok(()),
+                Mockup::Near(page) => {
+                    if !near.contains(&page) {
+                        near.push(page);
+                    }
+                }
                 Mockup::Missing => { unusable.get_or_insert_with(|| format!("“{name}” doesn't exist")); }
                 Mockup::Empty => { unusable.get_or_insert_with(|| format!("“{name}” is empty")); }
                 Mockup::Elsewhere => { elsewhere.get_or_insert(name); }
             }
         }
     }
-    if skipped && agreed {
+    // One page is the choice; several short names ("a.html or b.html, the user picks later") may still be the options.
+    if (skipped && agreed) || near.len() == 1 {
         return Ok(());
     }
-    Err(if let Some(file) = unusable {
+    Err(if near.len() > 1 {
+        format!("## Target design names {} pages without their full paths, so the chosen one isn't clear. {SAVE_DESIGN}.", near.len())
+    } else if let Some(file) = unusable {
         format!("the mockup {file}. {SAVE_DESIGN}.")
     } else if let Some(name) = elsewhere {
         format!("“{name}” isn't a mockup saved on a ticket of this board. Copy the chosen file into {folder} and save its full path there under ## Target design.")
@@ -282,17 +301,20 @@ fn named_pages<'a>(line: &'a str, tickets: &str) -> Vec<&'a str> {
 
 enum Mockup {
     Chosen,
+    /// A page of this ticket (`own_page`), as the real file.
+    Near(PathBuf),
     Missing,
     Empty,
     Elsewhere,
 }
 
 /// Looks at this one path only. Both the written path and the file it really leads to (links followed) must be
-/// `<ticket>/outputs/mockups/<name>.html` in the board's tickets folder.
-fn mockup(tickets: &Path, name: &str) -> Mockup {
+/// `<ticket>/outputs/mockups/<name>.html` in the board's tickets folder. A page straight in this ticket's own outputs
+/// counts too, where a teammate often saves it (`own_page`).
+fn mockup(tickets: &Path, dir: &Path, name: &str) -> Mockup {
     let path = Path::new(name);
     if !in_mockups(path, tickets) {
-        return Mockup::Elsewhere;
+        return own_page(tickets, dir, path).unwrap_or(Mockup::Elsewhere);
     }
     let Ok(real) = path.canonicalize() else { return Mockup::Missing };
     if !tickets.canonicalize().is_ok_and(|t| in_mockups(&real, &t)) {
@@ -304,6 +326,27 @@ fn mockup(tickets: &Path, name: &str) -> Mockup {
         Ok(_) => Mockup::Elsewhere,
         Err(_) => Mockup::Missing,
     }
+}
+
+/// A page in this ticket's own `outputs` or `outputs/mockups` (`dir`), named by its full path, by its place in the
+/// ticket's folder or by its file name alone. None: no such file, or it really is somewhere else.
+fn own_page(tickets: &Path, dir: &Path, path: &Path) -> Option<Mockup> {
+    if path.extension().is_none_or(|e| e != "html") || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    let outputs = dir.parent()?;
+    let real_outputs = outputs.canonicalize().ok()?;
+    if !real_outputs.starts_with(tickets.canonicalize().ok()?) {
+        return None;
+    }
+    // An absolute path stays as it is in each of them.
+    let real = [dir.join(path), outputs.join(path), outputs.parent()?.join(path)].iter().find_map(|p| p.canonicalize().ok())?;
+    let folder = real.parent()?;
+    if real.extension().is_none_or(|e| e != "html") || (folder != real_outputs && folder != real_outputs.join("mockups")) {
+        return None;
+    }
+    let m = real.metadata().ok().filter(|m| m.is_file())?;
+    Some(if m.len() > 0 { Mockup::Near(real) } else { Mockup::Empty })
 }
 
 fn in_mockups(path: &Path, tickets: &Path) -> bool {
@@ -341,6 +384,13 @@ impl Tickets {
         Err("Check the task's parent links before starting work.".into())
     }
 
+    /// `check_start` for a move that is asked for now. A ticket in Need me or Done takes up new work too: it is checked as
+    /// it will be in Ready, so who asks hears it at once and the run doesn't fail afterwards.
+    pub fn check_start_asked(&self, slug: &str, t: &Tk) -> Result<(), String> {
+        self.check_start(slug, t)?;
+        if !t.tool && matches!(t.status.as_str(), "review" | "done") { self.check_design(slug, t) } else { Ok(()) }
+    }
+
     pub fn check_start(&self, slug: &str, t: &Tk) -> Result<(), String> {
         if t.tool || (t.part_of.is_some() && !t.main && t.kind.is_some()) {
             self.check_task(slug, t.parent_link().map(|(p, _)| p), t.s("kind"))?;
@@ -356,7 +406,6 @@ impl Tickets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
         design_for(false, title, body, dir)
@@ -520,10 +569,11 @@ mod tests {
             format!("{d}/deep/x.html"),
             format!("{d}/../x.html"),
             format!("{d}/../mockups/a.html"),
+            format!("{}/t_1/outputs/../files/mockups/x.html", tickets.display()),
             format!("{}/../../other/tickets/t_9/outputs/mockups/a.html", tickets.display()),
             format!("{}/../../../away/x.html", tickets.display()),
             format!("{}/t_1/files/mockups/x.html", tickets.display()),
-            "a.html".into(),
+            "x-files.html".into(),
         ] {
             let e = check(&bad).unwrap_err();
             assert!(e.contains(&format!("“{bad}”")) && e.contains("isn't a mockup saved on a ticket of this board"), "{bad}: {e}");
@@ -628,6 +678,59 @@ mod tests {
             "User skipped mockups\nAgreed design:\nScreen changes: yes",
         ] {
             assert!(check(opposite).is_err(), "{opposite}");
+        }
+    }
+
+    #[test]
+    fn a_page_in_the_tickets_own_outputs_counts_and_nothing_further_out() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = mockups(tmp.path(), "b", "t_1");
+        let out = dir.parent().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
+        std::fs::write(out.join("look.html"), "<main>").unwrap();
+        std::fs::write(dir.join("a.html"), "<main>").unwrap();
+        let full = out.join("look.html").display().to_string();
+        for good in ["`look.html` in the outputs folder", "a.html", "outputs/look.html", "mockups/a.html", "outputs/mockups/a.html", &full] {
+            assert_eq!(check(good), Ok(()), "{good}");
+        }
+        assert_eq!(check("look.html, and again outputs/look.html"), Ok(()));
+        assert!(check("look.html or a.html, Leo picks later").unwrap_err().contains("names 2 pages"));
+        let other = mockups(tmp.path(), "b", "t_2");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.parent().unwrap().join("theirs.html"), "<main>").unwrap();
+        std::fs::write(tmp.path().join("away.html"), "<main>").unwrap();
+        std::fs::write(out.join("empty.html"), "").unwrap();
+        std::fs::create_dir_all(out.join("logs")).unwrap();
+        std::fs::write(out.join("logs/report.html"), "<main>").unwrap();
+        std::fs::write(out.parent().unwrap().join("ticket.html"), "<main>").unwrap();
+        symlink(tmp.path().join("away.html"), out.join("link.html")).unwrap();
+        let theirs = other.parent().unwrap().join("theirs.html").display().to_string();
+        let away = tmp.path().join("away.html").display().to_string();
+        let up = format!("{}/../../t_2/outputs/theirs.html", out.display());
+        for bad in ["gone.html", "theirs.html", "empty.html", "link.html", "logs/report.html", "ticket.html", "../../t_2/outputs/theirs.html", &theirs, &away, &up] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+        // The ticket's whole outputs folder leads out of the board.
+        let far = tmp.path().join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        std::fs::write(far.join("look.html"), "<main>").unwrap();
+        let t3 = dir.ancestors().nth(3).unwrap().join("t_3");
+        std::fs::create_dir_all(&t3).unwrap();
+        symlink(&far, t3.join("outputs")).unwrap();
+        assert!(design("Improve UI", "## Target design\nlook.html", &t3.join("outputs/mockups")).is_err());
+    }
+
+    #[test]
+    fn a_file_name_is_no_screen_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("t_1/outputs/mockups");
+        for ok in ["The error named “chat-page-redesign.html” and stopped", "See /a/outputs/ui.png.", "It is in (redesign.md)"] {
+            assert_eq!(design("Fix the start check", ok, &dir), Ok(()), "{ok}");
+        }
+        for change in ["The redesign in chat-page.html goes live", "Look at a.html. New button for the list", "Check the UI/UX"] {
+            assert!(design("Fix the start check", change, &dir).is_err(), "{change}");
         }
     }
 

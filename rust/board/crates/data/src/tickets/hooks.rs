@@ -159,6 +159,11 @@ pub trait BoardHooks: Send + Sync {
     /// A move from Planning (or Backlog) to Ready, before the status is written: the work may start in a fresh chat
     /// (`choice`: the user's tick sent with "Apply & start work"; None: decided by the planning chat's size) (R7a).
     fn fresh_for_work(&self, _slug: &str, _id: &str, _choice: Option<bool>) {}
+    /// The user pressed Start work and the design isn't settled: the ticket's teammate settles it in Planning and then
+    /// starts the work. False: it couldn't be told.
+    fn fix_design(&self, _slug: &str, _id: &str) -> bool {
+        false
+    }
     /// After a delete or a move away: what the run loop keeps for the ticket goes.
     fn after_delete(&self, _slug: &str, _id: &str) {}
     /// A board's settings changed: work waiting for a slot may start (`dispatch`).

@@ -616,6 +616,8 @@ impl RunLoop {
                     self.note(&slug, &id, &crate::tickets::huddle_gate::user_message(&h));
                 } else if let Err((_, reason)) = self.tickets.start_from_chat(&slug, &id, &token) {
                     self.note(&slug, &id, &reason);
+                    self.clear_start(&slug, &id, &token);
+                    self.fix_design(&slug, &id);
                 } else {
                     continue;
                 }
@@ -656,7 +658,12 @@ impl RunLoop {
             if !t.tool && matches!(t.status.as_str(), "planning" | "backlog") {
                 return Err(RunError::conflict(crate::tickets::start::NEED_START));
             }
-            self.tickets.check_start(slug, &t).map_err(RunError::conflict)?;
+            if let Err(why) = self.tickets.check_start_asked(slug, &t) {
+                if self.fix_design(slug, id) {
+                    return self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")));
+                }
+                return Err(RunError::conflict(why));
+            }
         }
         self.patch(slug, id, obj(json!({ "status": "ready", "outcome": null, "error": null })))?;
         self.dispatch(slug);

@@ -189,3 +189,73 @@ test("a run can stop itself and cancel its pending move", async () => {
   expect(s.out("ownstop")[0].data.selfMove).toBe("backlog");
   expect(t).toMatchObject({ outcome: "stopped", status: "review" });
 }, 60_000);
+
+// A Done ticket takes up more work: its teammate writes the plan and asks for the start in the same run.
+const folder = (id: string) => join(d.home, "profiles", slug, "tickets", id, "outputs");
+const plan = (marker: string, target: string) => `${marker}\n## Scope\nScreen changes: yes\n\n## Target design\n${target}`;
+const write = (body: string) => ({ ...ready, body: { body } });
+async function finished(name: string, steps: Parameters<Scripts["set"]>[1], title = "List UI"): Promise<{ id: string; marker: string }> {
+  const marker = s.set(name, steps);
+  const r = await d.api("POST", T, { title, main: true, status: "planning", mode: "auto", body: `${marker}\n${design}` });
+  await settled(d, slug, r.data.id, t => !!t.runEndedAt);
+  expect((await card(r.data.id, "done")).data.status).toBe("done");
+  return { id: r.data.id, marker };
+}
+const worked = (name: string, n: number) => until(() => s.runs(name).length >= n, 20_000, `run ${n} of ${name}`);
+
+test("a chosen mockup in the ticket's own outputs starts the work, also named by its file name alone", async () => {
+  const name = "photo";
+  const { id, marker } = await finished(name, [{ outputs: { "page-redesign.html": "<main>B</main>" } }]);
+  s.set(name, [
+    { calls: [write(plan(marker, "Look B, one page (`page-redesign.html` in the outputs folder, picked by Leo).")), ready], text: "It starts as soon as this reply ends." },
+    { calls: [{ method: "GET", path: `${T}/{ticket}` }] },
+  ]);
+  await chat(id, "Go on with the loop");
+  await worked(name, 3);
+  const t = await settled(d, slug, id);
+  expect(s.out(name).map(o => o.status)).toEqual([200, 200, 200]);
+  expect(s.out(name)[2].data.status).toBe("in_progress");
+  expect(t.error ?? null).toBeNull();
+  expect(t.status).not.toBe("planning");
+}, 60_000);
+
+test("a Done ticket's own start hears in the same run that the design is missing", async () => {
+  const name = "told";
+  const { id, marker } = await finished(name, [{}]);
+  s.set(name, [{ calls: [write(plan(marker, "/elsewhere/look.html")), ready, write(plan(marker, "Option B")), ready, { ...ready, body: { status: "done" } }] }]);
+  await chat(id, "Go on");
+  await until(() => s.out(name).length === 5);
+  const out = s.out(name);
+  expect(out.map(o => o.status)).toEqual([200, 400, 200, 400, 200]);
+  expect(out[1].data.error).toContain("isn't a mockup");
+  expect(out[3].data.error).toContain("no mockup path");
+  const t = await settled(d, slug, id);
+  expect(t.status).toBe("done");
+  expect(t.error ?? null).toBeNull();
+  expect(s.runs(name)).toHaveLength(2);
+}, 60_000);
+
+for (const from of ["planning", "done"]) {
+  test(`Start work pressed in ${from} without a saved design: the teammate settles it and starts, with no error`, async () => {
+    const name = `press${from}`;
+    const { id, marker } = await finished(name, [{}]);
+    await d.api("PATCH", `${T}/${id}`, { body: plan(marker, "To do") });
+    if (from === "planning") {
+      s.set(name, [{}, {}]);
+      await card(id, "planning");
+    }
+    await settled(d, slug, id);
+    const before = s.runs(name).length;
+    s.set(name, [{ calls: [ready, write(plan(marker, design.split("\n").slice(1).join("\n"))), ready] }, {}]);
+    const r = await d.api("PATCH", `${T}/${id}`, { status: "ready", sawStatus: from });
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({ status: "planning", running: true });
+    await worked(name, before + 2);
+    expect(s.runs(name)[before].prompt).toContain("## Target design has no mockup path");
+    // Not started before the design was there.
+    expect(s.out(name).map(o => o.status)).toEqual([400, 200, 200]);
+    const t = await settled(d, slug, id);
+    expect(t.status).not.toBe("planning");
+    expect(t.error ?? null).toBeNull();
+  }, 60_000);
+}

@@ -1003,6 +1003,9 @@ impl RunLoop {
                 // The plan or chosen mockup could have changed while waiting in Ready.
                 // A queued task stays queued until its main ticket has started.
                 if !t.tool && t.status == "ready" {
+                    if self.fix_design(slug, id) {
+                        return None;
+                    }
                     let _ = self.tickets.update_with_file(slug, id, |file| {
                         if file.meta.get("status") != t.get("status") || file.meta.get("title") != t.get("title") || file.body != t.body {
                             return Ok(Map::new());
@@ -1229,6 +1232,33 @@ impl RunLoop {
         let _ = run.done.send(true);
     }
 
+    /// The design of a ticket that should start isn't settled (or not where the board looks): its teammate is told in
+    /// Planning, settles it and asks for the start again, instead of a run that shows as failed. That start is checked
+    /// while it is asked for, so this comes back only when the plan changes once more. False: nothing to settle, or the
+    /// teammate couldn't be told (the ticket then stays as it was).
+    pub fn fix_design(&self, slug: &str, id: &str) -> bool {
+        let _g = self.decide.lock();
+        let Some(t) = self.get(slug, id).filter(|t| !t.tool && !matches!(t.status.as_str(), "in_progress")) else { return false };
+        let Err(why) = self.tickets.check_design(slug, &t) else { return false };
+        let mut p = crate::index::desk::leave_online(&t.json);
+        p.extend(obj(json!({ "status": "planning", "error": null, "refineStarted": true })));
+        if t.status != "planning" && self.patch(slug, id, p).is_err() {
+            return false;
+        }
+        let why = why.strip_prefix("Still in Planning: ").unwrap_or(&why);
+        let opts = ChatOptions { from_planner: true, writer: super::writer::By::Board.into(), ..Default::default() };
+        match self.chat_now(slug, id, &crate::prompts::chat::design_missing_prompt(why), opts) {
+            Ok(_) => true,
+            Err(e) => {
+                eprintln!("[board] couldn't ask {slug}/{id} to settle its design: {}", e.message);
+                if t.status != "planning" {
+                    let _ = self.patch(slug, id, obj(json!({ "status": t.status })));
+                }
+                false
+            }
+        }
+    }
+
     // A newer reply may already own a different request.
     pub(super) fn clear_start(&self, slug: &str, id: &str, token: &Value) {
         if token.is_null() { return; }
@@ -1290,6 +1320,10 @@ impl RunLoop {
                         me.clear_start(&r.slug, &r.id, &token);
                     }
                     me.note(&r.slug, &r.id, &format!("Couldn't move it to {status}: {e}"));
+                    // It has told the user that it goes on.
+                    if status == "ready" {
+                        me.fix_design(&r.slug, &r.id);
+                    }
                 }
             }
         })
@@ -1330,6 +1364,7 @@ impl RunLoop {
                 let patch = obj(json!({ "status": "ready" }));
                 if let Err((_, e)) = me.tickets.update(&r.slug, &r.id, &patch, false) {
                     me.note(&r.slug, &r.id, &format!("Couldn't start the work as one session: {e}"));
+                    me.fix_design(&r.slug, &r.id);
                 }
             }
         })
@@ -2074,9 +2109,14 @@ mod self_move_tests {
         assert!(!b.runs.is_running("b", &task));
         assert!(b.runs.requeue("b", &task).is_err());
         assert!(b.runs.start("b", &main, None, None).is_some());
+        // Its design went while it waited in Ready: no failed run, its teammate settles it in Planning.
         let (ui, _) = ended(&b, json!({"title":"Improve UI", "status":"ready"}));
-        assert!(b.runs.start("b", &ui, None, None).unwrap().contains("Target design"));
-        assert_eq!(status(&b, &ui), "planning");
+        assert_eq!(b.runs.start("b", &ui, None, None), None);
+        let t = b.core.tickets.get("b", &ui).unwrap();
+        assert_eq!((t.status.as_str(), t.is("error"), t.is("outcome")), ("planning", false, false));
+        assert!(b.runs.is_running("b", &ui));
+        let told = b.runs.run_of("b", &ui).unwrap().chat().unwrap();
+        assert!(told.text.contains("Target design") && told.refine() && !told.user, "{}", told.text);
         let hooks = RunHooks { runs: b.runs.clone() };
         run.st.lock().chat = Some(Chat { user:true, mode:"refine".into(), text:"go ahead with the design".into(), ..Default::default() });
         b.runs.state.lock().runs.insert(RunLoop::key("b", &main), run.clone());

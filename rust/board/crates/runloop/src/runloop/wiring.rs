@@ -201,6 +201,9 @@ impl PlanRuns for RunLoop {
     fn fresh_for_work(&self, slug: &str, id: &str, choice: Option<bool>) {
         RunLoop::fresh_for_work(self, slug, id, choice);
     }
+    fn fix_design(&self, slug: &str, id: &str) -> bool {
+        RunLoop::fix_design(self, slug, id)
+    }
     fn notify(&self, title: &str, body: &str, slug: &str, id: &str) {
         // The helper's Mac-only notice (P1b): the banner, or this Mac's browser; a click opens the ticket.
         match self.mac_only.get() {
