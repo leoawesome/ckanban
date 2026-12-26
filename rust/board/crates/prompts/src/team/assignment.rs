@@ -92,7 +92,7 @@ impl Team {
         if b.as_object().is_none_or(|o| {
             o.keys().any(|k| !matches!(k.as_str(), "scope" | "name" | "handle" | "label" | "does" | "provider" | "model" | "effort" | "revision"))
         }) {
-            return Err(Fail::new(400, "Use teammate profile fields only. Edit Soul separately."));
+            return Err(Fail::new(400, "Use teammate profile fields only. Write its instructions with action write_instructions."));
         }
         let _guard = self.naming_closed();
         let s = self.registry();

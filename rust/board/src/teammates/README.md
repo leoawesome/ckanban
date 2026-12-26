@@ -10,6 +10,7 @@ the top crate because it needs runs, huddles, schedules and the helper together.
   `prompts/src/team/jobs.rs` (`job_refusal`, `job_off`); a refused saved pick stays saved and shows the reason.
 - `jobs.rs`: the board's jobs and `PUT jobs`. Who does one and on what AI: `team/jobs.rs` (`Team::job_run`), which
   `extras::side_caller` asks before each background call. A new background call names its job in `SideCallInput::job`.
+- `instructions.rs`: an AI reads, writes and takes back a teammate's instructions (`manage_teammate`), with the revision it read.
 - `now.rs`: places and counts, from memory only (`BoardList::seated`, the live runs, `Huddles::seats`,
   `activity::now`). Keep it so: `GET /teammates` asks it for every teammate.
 - `handover.rs`: everything that needs somebody before a teammate goes. Shown by one route, asked again by the other.

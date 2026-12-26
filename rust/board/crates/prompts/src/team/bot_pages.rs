@@ -15,6 +15,9 @@ struct Head {
     at: u64,
     #[serde(default)]
     kind: String,
+    /// Which AI made the change. None: the user on the page, or a change from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
 }
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -105,7 +108,11 @@ impl Store {
         };
         let mut rows = vec![];
         loop {
-            rows.push(json!({"revision":h.doc.revision,"text":h.doc.text,"kind":h.kind,"at":h.at}));
+            let mut row = json!({"revision":h.doc.revision,"text":h.doc.text,"kind":h.kind,"at":h.at});
+            if let Some(by) = &h.by {
+                row["by"] = by.as_str().into();
+            }
+            rows.push(row);
             if rows.len() == 10 {
                 break;
             }
@@ -130,9 +137,17 @@ impl Store {
             revision,
             text,
             if forget { "forget" } else { "edit" },
+            None,
         )
     }
+    /// A change by an AI: `by` says which one, and stays in the history.
+    pub fn edit_by(&self, id: &str, page: Page, revision: u64, text: String, by: Option<&str>) -> io::Result<Document> {
+        self.publish(id, page, revision, text, "edit", by)
+    }
     pub fn undo(&self, id: &str, page: Page, revision: u64, target: u64) -> io::Result<Document> {
+        self.undo_by(id, page, revision, target, None)
+    }
+    pub fn undo_by(&self, id: &str, page: Page, revision: u64, target: u64, by: Option<&str>) -> io::Result<Document> {
         let path = self.file(id, page)?;
         let mut h = head(&path)?;
         let current = h.doc.text.clone();
@@ -152,6 +167,7 @@ impl Store {
                     revision,
                     format!("{}{tail}", prev.doc.text),
                     "undo",
+                    by,
                 );
             }
             h = prev;
@@ -165,6 +181,7 @@ impl Store {
         revision: u64,
         text: String,
         kind: &str,
+        by: Option<&str>,
     ) -> io::Result<Document> {
         let path = self.file(id, page)?;
         if text.len() > 64000 {
@@ -207,6 +224,7 @@ impl Store {
             at,
             cutoff,
             kind: kind.into(),
+            by: by.map(str::to_owned),
         };
         replace(&path, old.as_ref(), &next)?;
         Ok(next.doc)

@@ -23,7 +23,7 @@ impl Teammates {
         files::save_avatars(&self.core.root, &next).map_err(|(_, e)| e)
     }
 
-    pub(super) fn manage(self: &Arc<Self>, slug: &str, b: &Value) -> Result<Value, Refused> {
+    pub(super) fn manage(self: &Arc<Self>, slug: &str, b: &Value, by: Option<&str>) -> Result<Value, Refused> {
         let text = |k: &str| b.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| refused(400, format!("{k} is required")));
         let name = || text("name").map(|s| s.trim().trim_start_matches('@'));
         let scope = b.get("scope").map(|v| Level::of(Some(v)).ok_or_else(|| refused(400, "scope must be board or global"))).transpose()?;
@@ -31,6 +31,9 @@ impl Teammates {
         // An omitted scope never authorizes a change to all boards.
         let level = level.or(Some("board"));
         let action = text("action")?;
+        if matches!(action, "instructions" | "write_instructions" | "undo_instructions") {
+            return self.instructions(slug, action, name()?, b, by);
+        }
         if self.team.personal_enabled() {
             match action {
                 "settings" => return self.team.who(slug).choice(name()?).cloned().map(Value::Object).ok_or_else(|| refused(404, "Choose a saved teammate")),

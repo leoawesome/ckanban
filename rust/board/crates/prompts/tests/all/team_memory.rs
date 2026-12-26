@@ -47,7 +47,7 @@ impl World {
         let parts: Vec<String> = format!("profiles/b/memory{path}").split('/').map(String::from).collect();
         assert!(routes::claims(method, &parts));
         let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
-        let a = routes::answer(&self.team, &routes::Call { method, parts: &parts, scope: None, by_ai: chat.is_some(), ticket: chat.flatten().map(String::from), body: &body });
+        let a = routes::answer(&self.team, &routes::Call { method, parts: &parts, scope: None, by_ai: chat.is_some(), ticket: chat.flatten().map(String::from), by: None, body: &body });
         (a.status, a.value)
     }
     fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -249,7 +249,7 @@ fn the_memory_routes_list_add_edit_and_forget_rules() {
     assert_eq!(w.call("PUT", &format!("/{id}"), json!({})).0, 400);
     for p in ["..", "../../learned-rules.md", "Bad Name", ""] {
         let parts: Vec<String> = ["profiles", "b", "memory", p].map(String::from).to_vec();
-        let a = routes::answer(&w.team, &routes::Call { method: "GET", parts: &parts, scope: None, by_ai: false, ticket: None, body: b"" });
+        let a = routes::answer(&w.team, &routes::Call { method: "GET", parts: &parts, scope: None, by_ai: false, ticket: None, by: None, body: b"" });
         assert_eq!(a.status, 404, "{p}");
     }
     assert_eq!(w.call("PATCH", "", json!({})).0, 404);

@@ -1028,6 +1028,7 @@ These files are local to one OS user. There is no new login, connection or exter
 - The private home is `active/<id>/`. soul.json holds {revision, text}: the instructions only this
   teammate gets, also under boards/<slug>/ for one board. Use `get` and `update` with Page::Soul or BoardSoul.
   chat-page.json (Page::ChatPage) holds what the user told it to keep for the Chat page; only that page's turns get it.
+  Each also holds `previous`, `at`, `kind` (edit, forget, undo) and, for a change by an AI, `by` (which one).
   A missing page starts at revision zero. memory.json beside it (until Dec 2026) is moved into the shared
   facts at start and copied to `memory-backup/`. Never fall back to a name. Registry and page writes check revisions separately, prepare a private
   temporary file, then check the old file identity under its lock and rename. First writes use exclusive

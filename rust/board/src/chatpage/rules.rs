@@ -96,7 +96,7 @@ impl ChatPage {
                 }
                 lines.push(format!("- {k}"));
             }
-            self.bots().edit(&at.bot, Page::ChatPage, d.revision, lines.join("\n"), false).map_err(fail)?;
+            self.bots().edit_by(&at.bot, Page::ChatPage, d.revision, lines.join("\n"), Some("by the teammate, in this chat")).map_err(fail)?;
         }
         let text = match (keep, gone) {
             (Some(new), Some(old)) => format!("{new} (instead of: {old})"),

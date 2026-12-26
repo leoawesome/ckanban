@@ -1402,6 +1402,10 @@ impl BoardMode {
         }
         let by_ai = live.is_some() || crate::identify::names_someone(h) || [ASK_HEADER, write_routes::AGENT_HEADER].iter().any(|n| has(n));
         let ticket = live.as_ref().and_then(|l| l.ticket()).map(str::to_string);
+        let by = match &live {
+            Some(l) => Some(format!("{} on {}", l.by(), l.board)),
+            None => (by_ai || h.get(write_routes::SOURCE_HEADER).is_some_and(|s| s == "mcp")).then(|| "by an AI outside the board".to_string()),
+        };
         let scope = query_param(req.uri().query().unwrap_or(""), "scope");
         let body: Bytes = if wants_body {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1432,10 +1436,13 @@ impl BoardMode {
                     status: 409, success: false, value: serde_json::json!({ "error": "Refresh this page before changing a teammate." }),
                 };
             }
-            let call = team::routes::Call { method: &method, parts: &parts, scope, by_ai, ticket, body: &body };
+            let call = team::routes::Call { method: &method, parts: &parts, scope, by_ai, ticket, by, body: &body };
             let a = if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) };
             if a.success && mutation && let Some(l) = &live {
-                tickets.log_change(Some(l), &team_words(&method, &parts, &body));
+                let words = team_words(&method, &parts, &body);
+                if !words.is_empty() {
+                    tickets.log_change(Some(l), &words);
+                }
             }
             a
         })
@@ -2990,6 +2997,12 @@ fn team_words(method: &str, parts: &[String], body: &[u8]) -> String {
         ("memory", "PUT", ..) => format!("Changed {} in the memory: {}", p(3), text("text")),
         ("memory", ..) => format!("Saved to the memory: {}", text("text")),
         ("teammates", _, "create", _) => format!("Created the teammate @{}", text("name")),
+        // Only a look: nothing changed.
+        ("teammates", _, "manage", _) if text("action") == "instructions" => String::new(),
+        ("teammates", _, "manage", _) if matches!(text("action").as_str(), "write_instructions" | "undo_instructions") => {
+            let verb = if text("action") == "undo_instructions" { "Took back a change of" } else { "Changed" };
+            format!("{verb} the instructions of the teammate {} ({})", text("name"), text("place"))
+        }
         ("teammates", _, "manage", _) => format!("Changed a teammate ({} {})", text("action"), text("name")),
         ("teammates", _, "default", _) => format!("Made @{} the default teammate", text("name")),
         ("teammates", _, "first", _) => "Set up the first teammate".into(),

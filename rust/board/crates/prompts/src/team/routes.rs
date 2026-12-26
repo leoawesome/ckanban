@@ -28,6 +28,8 @@ pub struct Call<'a> {
     pub by_ai: bool,
     /// The ticket of the run or chat that sent it.
     pub ticket: Option<String>,
+    /// Which AI sent it, in words for a history line. None: the user.
+    pub by: Option<String>,
     /// The body as sent (read only for POST, PUT and PATCH).
     pub body: &'a [u8],
 }

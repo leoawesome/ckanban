@@ -19,7 +19,7 @@ fn call(team: &Team, method: &str, path: &str, body: Value, by_ai: bool) -> (u16
     let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
     assert!(routes::claims(method, &parts), "{method} {path} is a team route");
     let text = if body.is_null() { String::new() } else { body.to_string() };
-    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, by_ai, ticket: None, body: text.as_bytes() });
+    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, by_ai, ticket: None, by: None, body: text.as_bytes() });
     (a.status, a.value)
 }
 
@@ -290,7 +290,7 @@ fn the_gallery_lists_entries_with_this_boards_ai_and_adds_teammates_from_them() 
     assert_eq!(designer["have"], json!({ "name": "designer", "scope": "board" }));
     // Undo is a plain delete.
     let parts: Vec<String> = ["profiles", "b", "huddle-presets", "designer-2"].map(String::from).to_vec();
-    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), by_ai: false, ticket: None, body: b"" });
+    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), by_ai: false, ticket: None, by: None, body: b"" });
     assert_eq!(a.status, 200, "{}", a.value);
     assert_eq!(read(&root.join("huddle-presets.json")), json!([]));
 

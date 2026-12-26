@@ -10,6 +10,7 @@
 
 pub mod delete;
 pub mod handover;
+mod instructions;
 pub mod jobs;
 mod manage;
 pub mod now;
@@ -147,7 +148,7 @@ impl Teammates {
             return Err(refused(409, "Use hide or restore to keep existing work."));
         }
         match ask {
-            Ask::Manage => self.manage(slug, &body(call)?),
+            Ask::Manage => self.manage(slug, &body(call)?, call.by.as_deref()),
             Ask::List => self.list(slug),
             Ask::Default => {
                 let a = routes::answer(&self.team, call);

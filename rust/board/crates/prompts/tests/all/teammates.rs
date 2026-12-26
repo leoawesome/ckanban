@@ -261,7 +261,7 @@ fn a_new_data_folder_gets_no_teammates_and_its_marker() {
 fn call(team: &Team, method: &str, path: &str, body: Value) -> (u16, Value) {
     let parts: Vec<String> = path.split('/').map(String::from).collect();
     assert!(routes::claims(method, &parts), "{method} {path}");
-    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, by_ai: false, ticket: None, body: body.to_string().as_bytes() });
+    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, by_ai: false, ticket: None, by: None, body: body.to_string().as_bytes() });
     (a.status, a.value)
 }
 
