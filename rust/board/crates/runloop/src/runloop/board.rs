@@ -880,9 +880,12 @@ impl RunLoop {
                 }
             }
         }
-        // The user chats on a Backlog card: it is being shaped now, so it shows in Planning.
+        // The user chats on a Backlog card, there or through the Chat page: it is being shaped now, so it shows in
+        // Planning, where its questions are heard. A parked main ticket whose work had started isn't shaped again: only
+        // the user's own message takes it up (`unpark_main` above). A task stays too: its feature starts what is in Backlog.
+        let shaped = user || (opts.chat_page && !t.tool && !(t.main && t.is("plan")));
         let parent_active = t.parent_id.as_deref().and_then(|p| self.get(slug, p)).is_some_and(|p| crate::index::attention::plan_active(&p));
-        if t.status == "backlog" && user && !opts.follow_up && !local && !parent_active {
+        if t.status == "backlog" && shaped && !opts.follow_up && !local && !parent_active {
             let mut p = obj(json!({ "status": "planning", "refineStarted": true }));
             p.extend(self.conversation_mark(slug, &t));
             t = self.patch(slug, id, p)?;

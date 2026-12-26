@@ -18,6 +18,8 @@ export interface TicketLinks {
   open(id: string, board: string): void;
   /** The board the page shows: ids from other boards carry their board's name. */
   board: string | null;
+  /** The Chat page: "Cake menu (t_…)" shows as a link on the title, without the id (ticketChips.ts). */
+  names?: boolean;
 }
 
 export const TicketLinkContext = createContext<TicketLinks | null>(null);

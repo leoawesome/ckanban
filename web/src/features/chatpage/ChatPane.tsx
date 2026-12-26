@@ -1,10 +1,11 @@
 // One teammate's chat: who it is with, what was said, and the message box.
-import { useState, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
 import { MemoryIcon, MoreIcon, SearchIcon, TeamIcon, TrashIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api, type ChatSearchHit, type PageChat, type PageTicket } from "../../lib/api";
+import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
 import { ChatTeammate } from "../chat/ConvTurn";
 import { ChatRulesDialog } from "./ChatRulesDialog";
 import { ChatSearch } from "./ChatSearch";
@@ -54,6 +55,11 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const [dialog, setDialog] = useState<"search" | "rules" | "menu" | null>(null);
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
   const current = ticket && !phone ? `${ticket.board}/${ticket.id}` : null;
+  // A ticket named in a message opens as its rows do. The value stays the same while the page redraws, so the messages don't.
+  const all = useContext(TicketLinkContext);
+  const openTicket = useRef(onOpenTicket);
+  openTicket.current = onOpenTicket;
+  const links = useMemo<TicketLinks | null>(() => all && { ...all, open: (id, board) => openTicket.current({ board, id }), names: true }, [all]);
   const change = () => setDialog("rules");
   const takeOff = () => api.listPageChat(chat.bot, false).then(page.put, (e) => toast((e as Error).message, { tone: "error" }));
   const items: MenuItem[] = [
@@ -77,10 +83,10 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
             <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />
           </header>
         )}
-        <div className="chatp-body">
+        <TicketLinkContext.Provider value={links}><div className="chatp-body">
           {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} current={current} onOpenTicket={onOpenTicket} onChange={change} onNewest={() => setHit(null)} />
             : <LiveChat chat={chat} home={home} data={data} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} onChange={change} />}
-        </div>
+        </div></TicketLinkContext.Provider>
       </ChatTeammate.Provider>
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}
       {dialog === "search" && <ChatSearch chat={chat} onClose={() => setDialog(null)} onPick={(h) => { setDialog(null); setHit(h); }} />}

@@ -57,7 +57,7 @@ const PURIFY = {
 const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 
 /** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
-type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null };
+type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null; names: boolean };
 
 function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>, wholeLinks?: boolean, look?: boolean): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
@@ -82,7 +82,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   fileCards(doc);
   if (files?.size) fileChips(doc, files, names);
   shortAddresses(doc, { drafts: !!drafts, whole: !!wholeLinks, tickets });
-  if (tickets) ticketChips(doc, tickets.found, tickets.board);
+  if (tickets) ticketChips(doc, tickets.found, tickets.board, tickets.names);
   if (!names) foldPaths(doc);
   diagramBlocks(doc, writing, guarded);
   copyBars(doc);
@@ -514,7 +514,8 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
     return () => { live = false; };
   }, [tickets, ids.join(" ")]);
   const board = tickets?.board ?? null;
-  const shown = useMemo(() => (tickets && ids.length ? { found, board } : undefined), [tickets, ids.length > 0, found, board]);
+  const byName = !!tickets?.names;
+  const shown = useMemo(() => (tickets && ids.length ? { found, board, names: byName } : undefined), [tickets, ids.length > 0, found, board, byName]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
   const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names, wholeLinks, look), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names, wholeLinks, look]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);

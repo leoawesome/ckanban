@@ -489,7 +489,7 @@ impl ChatPage {
 }
 
 /// Another's words inside the board's text: one line in quotes, that can't close the quote or open a tag.
-pub(super) fn quote(s: &str) -> String {
+pub fn quote(s: &str) -> String {
     let one = s.split_whitespace().collect::<Vec<_>>().join(" ").replace('<', "‹").replace('>', "›");
     let cut: String = one.chars().take(QUOTE_MAX).collect();
     json!(if cut.len() < one.len() { format!("{cut}…") } else { cut }).to_string()

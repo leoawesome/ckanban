@@ -14,6 +14,9 @@ const at = "2026-12-01T08:00:00.000Z";
 const SAME = "t_20261201_same";
 const MAIN = "t_20261201_main";
 const TASK = "t_20261201_task";
+const SHOP = "t_20261201_shop";
+const POND = "t_20261201_pond";
+const POND_TASK = "t_20261201_pump";
 const form = (question: string): Step => ({ status: "questions", summary: "Asked.", text: "One question.", tools: [{ id: `tu_${question.replaceAll(/\W/g, "")}`, name: "mcp__ckanban__ask_questions", input: { questions: [{ question, options: [{ label: "Red" }, { label: "Blue" }] }] } }] });
 const done: Step = { status: "done", summary: "Read it.", text: "Read it.", tryIt: "Open the page" };
 type Call = { method: string; path: string; body?: unknown };
@@ -25,17 +28,17 @@ let plan: string;
 let out: string;
 const file = (n: string) => join(d.home, "chat-page", n);
 const T = (board: string) => `/api/profiles/${board}/tickets`;
+const seed = (home: string, board: string, id: string, title: string, script: string, more = "", status = "planning") => {
+  const dir = join(home, "profiles", board, "tickets", id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "ticket.md"), `---\nid: ${id}\ntitle: ${title}\ncreatedAt: ${at}\nupdatedAt: ${at}\norder: 1\nmode: auto\nstatus: ${status}\n${more}---\n[fake:${script}]\n`);
+};
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "ck-contract-news-"));
   s = new Scripts(scriptDir(root));
   plan = join(root, "plan.json");
   out = join(root, "out.jsonl");
-  const seed = (home: string, board: string, id: string, title: string, script: string, more = "", status = "planning") => {
-    const dir = join(home, "profiles", board, "tickets", id);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "ticket.md"), `---\nid: ${id}\ntitle: ${title}\ncreatedAt: ${at}\nupdatedAt: ${at}\norder: 1\nmode: auto\nstatus: ${status}\n${more}---\n[fake:${script}]\n`);
-  };
   d = await startRoomDaemon({
     env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200" },
     before({ home, project }) {
@@ -48,6 +51,7 @@ beforeAll(async () => {
       }
       seed(home, "one", MAIN, "Garden feature", "garden", "main: true\n", "review");
       seed(home, "one", TASK, "Dig the beds", "dig", `tool: true\nkind: build\npartOf: ${MAIN}\n`);
+      seed(home, "one", SHOP, "Shop feature", "shop", 'main: true\nplan: {"state":"paused"}\n', "backlog");
     },
   });
 }, 60_000);
@@ -184,6 +188,83 @@ test("one message answers two tickets, each on its own board", async () => {
   await told(2, SAME, "two");
   expect(news(SAME, "two")).toEqual([["asks", "Which street?"], ["asks", "Which house?"]]);
 }, 90_000);
+
+/** A quiet Backlog ticket whose run asks `question`. */
+const parked = async (board: string, title: string, question: string): Promise<string> => {
+  const r = await d.api("POST", T(board), { title, body: s.set(title.toLowerCase().replaceAll(" ", "-"), [form(question), done]), status: "backlog", mode: "auto" });
+  expect(r.status, r.text).toBe(201);
+  return r.data.id;
+};
+const history = (board: string, id: string): string[] => readJsonl(join(d.home, `profiles/${board}/tickets`, id, "comments.jsonl")).map((c: any) => c.text).filter((t: string) => t.startsWith("Message sent"));
+const inList = async (id: string) => (await asUser(d.url, "GET", `/api/chat-page/tickets?since=${encodeURIComponent(at)}`)).data.tickets.find((t: any) => t.id === id);
+
+test("a Backlog ticket the chat writes to is shaped now, so its question is heard; the message names the teammate", async () => {
+  const id = await parked("two", "Paper bags", "Which bag?");
+  expect(await inList(id)).toBeUndefined();
+  const [r] = await say("Get the paper bags going", [{ method: "POST", path: `${T("two")}/${id}/chat`, body: { text: "Please start on the bags" } }]);
+  expect(r.status, JSON.stringify(r.data).slice(0, 400)).toBe(202);
+  await settled(d, "two", id, (t) => t.session?.openQuestions === 1);
+  const t = await view(d, "two", id);
+  expect(t.status).toBe("planning");
+  expect(t.attention?.kind).toBe("questions");
+  expect(await inList(id)).toMatchObject({ state: "asks", ask: "Which bag?", status: "planning" });
+  await told(1, id);
+  await quiet();
+  expect(news(id)).toEqual([["asks", "Which bag?"]]);
+  const prompt = heard("paper-bags")[0];
+  expect(prompt.slice(0, 200)).toStartWith("Message from @pip on the Chat page: Please start on the bags");
+  expect(prompt).not.toContain(`home${defaultId}`);
+  expect(history("two", id)).toEqual(["Message sent by @pip on the Chat page."]);
+
+  // Still a teammate's message: a second one leaves the user's question open.
+  const [again] = await say("Tell the bags they are for bread", [{ method: "POST", path: `${T("two")}/${id}/chat`, body: { text: "They are for bread" } }]);
+  expect(again.status).toBe(202);
+  await until(() => heard("paper-bags").length === 2, 20_000, "its second run");
+  await settled(d, "two", id);
+  expect((await view(d, "two", id)).closedForms ?? {}).toEqual({});
+  const log = readFileSync(join(d.home, "profiles/two/tickets", id, "activity.jsonl"), "utf8").split("\n").filter((l) => l.includes("They are for bread") && l.includes('"by"'));
+  expect(log.length).toBeGreaterThan(0);
+  for (const l of log) expect(JSON.parse(l).by).toBe("ai");
+}, 90_000);
+
+test("a parked feature whose work had started isn't put back in Planning", async () => {
+  s.set("shop", [done]);
+  expect((await view(d, "one", SHOP)).plan?.state).toBe("paused");
+  const [r] = await say("Ask the shop feature how far it is", [{ method: "POST", path: `${T("one")}/${SHOP}/chat`, body: { text: "How far are you?" } }]);
+  expect(r.status).toBe(202);
+  await settled(d, "one", SHOP);
+  expect((await view(d, "one", SHOP)).status).not.toBe("planning");
+}, 60_000);
+
+test("a task of a feature that hasn't started stays in Backlog, where its feature starts it from", async () => {
+  // Added now: a feature that is there when the server starts has its plan running already.
+  s.set("pump", [done]);
+  s.set("pond", [done]);
+  seed(d.home, "one", POND, "Pond feature", "pond", "main: true\n");
+  seed(d.home, "one", POND_TASK, "Pick a pump", "pump", `tool: true\nkind: build\nparentId: ${POND}\n`, "backlog");
+  await until(async () => (await d.api("GET", `${T("one")}/${POND_TASK}`)).status === 200, 15_000, "the new tickets");
+  await say("Tell the pump task to take the small one", [{ method: "POST", path: `${T("one")}/${POND_TASK}/chat`, body: { text: "Take the small one" } }]);
+  expect((await view(d, "one", POND_TASK)).status).toBe("backlog");
+  expect((await asUser(d.url, "POST", `${T("one")}/${POND}/plan`, { action: "start" })).status).toBe(200);
+  await until(async () => (await view(d, "one", POND_TASK)).status === "ready", 15_000, "the feature takes up its task");
+}, 60_000);
+
+test("a floating chat's message moves nothing and keeps its words, also from the same teammate", async () => {
+  const id = await parked("two", "Gift tags", "Which tag?");
+  const before = readJsonl(out).length;
+  const text = "Get the gift tags going";
+  writeFileSync(plan, JSON.stringify([{ match: text, calls: [{ method: "POST", path: `${T("two")}/${id}/chat`, body: { text: "Please start on the tags" } }] }]));
+  const c = await asUser(d.url, "POST", "/api/profiles/one/chats", { text, ai: `teammate:${defaultId}` });
+  expect(c.status, c.text).toBe(201);
+  await until(() => readJsonl(out).length > before, 20_000, "the floating chat's call");
+  expect((readJsonl(out)[before] as any).status).toBe(202);
+  await settled(d, "two", id, (t) => t.session?.openQuestions === 1);
+  expect(heard("gift-tags")[0].slice(0, 200)).toStartWith(`Message from the quick chat ${c.data.id} on ONE: Please start on the tags`);
+  expect(history("two", id)).toEqual([`Message sent by the quick chat ${c.data.id} on ONE.`]);
+  expect((await view(d, "two", id)).status).toBe("backlog");
+  await quiet();
+  expect(news(id)).toEqual([]);
+}, 60_000);
 
 test("refused: a ticket of nobody's chat unless the message names it, and a question asked after the message", async () => {
   const other = (await d.api("POST", T("two"), { title: "Paper lanterns", body: s.set("lanterns", [form("How many?"), { ...done, waitFile: s.gate("lanterns").file }, done]), status: "ready", mode: "auto" })).data.id;

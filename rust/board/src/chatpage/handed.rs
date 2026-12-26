@@ -116,6 +116,11 @@ impl ChatPage {
         (self.home()? == live.board).then(|| Place { home: live.board.clone(), bot: bot.into() })
     }
 
+    /// A teammate as the tickets name it: "@pip".
+    pub(crate) fn name_of(&self, bot: &str) -> String {
+        self.d.chats.page_bots().ok().and_then(|(l, _)| l.into_iter().find(|b| b.id == bot)).map_or("a teammate".into(), |b| format!("@{}", b.profile.name))
+    }
+
     /// The ticket that speaks for this one: a task's main ticket, else itself.
     pub(crate) fn speaker(&self, board: &str, id: &str) -> Option<Arc<crate::index::ticket::Tk>> {
         let list = self.d.core.index.list(board);
@@ -159,6 +164,12 @@ impl ChatPageHook for Ear {
         if let Some(p) = self.0.upgrade() {
             p.watch.mark_replied(slug, id);
         }
+    }
+
+    fn writer(&self, live: &Live) -> Option<String> {
+        let p = self.0.upgrade()?;
+        let at = p.chat_by(live)?;
+        Some(p.name_of(&at.bot))
     }
 }
 

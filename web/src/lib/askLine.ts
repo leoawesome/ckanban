@@ -76,5 +76,7 @@ function bolds(block: string): string[] {
 export function askLine(md: string): string | null {
   const all = blocks(md).flatMap(bolds).filter((s) => longEnough(s) && !/[:：]$/.test(s));
   const ask = all.filter((s) => /[?？][)"'”’\]）」]*$/.test(s)).pop() ?? all.pop();
-  return ask ? [...ask].slice(0, MAX).join("") : null;
+  if (!ask) return null;
+  const letters = [...ask];
+  return letters.length > MAX ? `${letters.slice(0, MAX - 1).join("").trim()}…` : ask;
 }

@@ -8,7 +8,7 @@ import { ReplyActions, TimeDivider, Turn } from "../chat/ConvTurn";
 import { UserMessage } from "../chat/MessageActions";
 import { Markdown } from "../chat/Transcript";
 import { replyText } from "../ticket/simplifyText";
-import { newestRows, newsText, ruleChanged, splitReplies, type ChatRow } from "./chatRows";
+import { newestRows, newsText, ruleChanged, splitReplies, withoutIds, type ChatRow } from "./chatRows";
 import { TicketRows } from "./TicketRows";
 
 /** Drawn again only when the words change: live text comes many times a second. */
@@ -69,7 +69,7 @@ export function ChatEntries({ rows, tickets, current, hit, seen, onOpenTicket, o
                 <button type="button" className="link-btn" onClick={onChange}>Change</button>
               </div>
             )}
-            {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => shownReply(r.e.text!)} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
+            {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => withoutIds(shownReply(r.e.text!))} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
           </>,
         ) : r.kind === "news" ? turn(<><Words text={newsText(r.list)} />{list(r)}</>)
           : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span></div>)}

@@ -94,6 +94,10 @@ pub struct ChatOptions {
     pub still: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     pub peer: bool,
     pub from_planner: bool,
+    /// A teammate's reply on the Chat page passes on what the user asked there (`from_planner` is set too): a Backlog
+    /// ticket moves to Planning, as when the user writes in it. It counts as the user's for nothing else, so it isn't
+    /// kept with a queued message.
+    pub chat_page: bool,
     /// Sent by another ticket's Claude: `{ticketId, title}`.
     pub from: Option<Value>,
     pub slash: Option<String>,

@@ -133,7 +133,7 @@ impl ChatPage {
             }
             l.1.insert(to);
         }
-        let via = self.d.chats.page_bots().ok().and_then(|(l, _)| l.into_iter().find(|b| b.id == at.bot)).map_or("a teammate".to_string(), |b| format!("@{}", b.profile.name));
+        let via = self.name_of(&at.bot);
         let t = self.d.runs.answer_from_chat(slug, &q.to, &turn.text, turn.writer.clone(), &via).map_err(|e| {
             if let Some((_, l)) = self.passed.lock().get_mut(at) {
                 l.remove(&k);

@@ -82,7 +82,7 @@ const TRY_MISSING: &str = "No way to try this given. Check the work before you r
 /// else the start of its last reply, and a blocked or failed ticket why, as their cards do. Reads no file: all of it is in memory.
 pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
-    let short = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(super::ask::MAX).collect::<String>();
+    let short = |x: &str| super::ask::cut(&x.split_whitespace().collect::<Vec<_>>().join(" "));
     let said = || session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str();
     let reply = || Some(short(&super::ask::plain_line(&super::ask::without_result(said()?)))).filter(|x| !x.is_empty());
     if s("kind") == Some("review") {
@@ -537,11 +537,13 @@ impl Reads {
                 let (profile, people) = seats.entry(*b).or_insert_with(|| (self.data().profile(slug).map(|p| p.record.0).unwrap_or_default(), self.index.people(slug)));
                 let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
                 let (attention, _) = attention_of(self.index.root(), slug, list, t, &*self.live, session.as_ref());
+                // Work to check asks nothing: its state says enough.
+                let ask = (attention["kind"] != "review").then(|| ask_of(t, &attention, session.as_ref())).flatten();
                 let who = people.sits(list, t, profile);
                 let handle = bots.iter().find(|b| b.id == who).map_or(who.as_str(), |b| b.profile.name.as_str());
                 json!({
                     "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status,
-                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "who": who, "handle": handle,
+                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "who": who, "handle": handle,
                     "parentId": t.parent_id,
                 })
             })
@@ -652,6 +654,14 @@ pub(super) mod tests {
         // A main ticket that waits because of a task: that task's question is in another chat.
         let step = json!({ "kind": "questions", "label": "Cart asks a question", "step": "questions", "stepId": "t_2" });
         assert_eq!(ask_of(&t, &step, Some(&form(&["Which logo?"]))), None);
+    }
+
+    #[test]
+    fn a_long_question_ends_in_a_mark_and_one_that_fits_stays_whole() {
+        let t = tk(json!({ "id": "a", "status": "review", "outcome": "needs_input" }));
+        let of = |n: usize| ask_of(&t, &json!({ "kind": "questions", "label": "Answer 1 question" }), Some(&json!({ "openQuestions": 1, "openFormId": "f1", "openForm": [{ "question": "字".repeat(n) }] }))).unwrap();
+        assert_eq!(of(200), "字".repeat(200));
+        assert_eq!(of(201), format!("{}…", "字".repeat(199)));
     }
 
     #[test]

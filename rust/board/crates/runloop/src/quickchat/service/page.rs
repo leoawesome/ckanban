@@ -108,13 +108,16 @@ pub(super) fn asked_by(c: &Map<String, Value>) -> Writer {
 /// The page's rule, in every turn there and nowhere else. Advice: it takes nothing away from what a teammate may do.
 pub const PAGE_RULE: &str = "This chat is the user's one place for work on all boards. You hand the work to tickets and keep the chat free. Where this differs from what you were told above about tickets, this counts.
 - Something to do: search every board once (list_tickets with allBoards and a word or two). When a ticket is about it, also a finished one, send it there with chat_ticket. Else make one with create_ticket on the board it belongs to; what fits no board goes on this chat's own board.
-- An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, above all for a yes to sending, paying, deleting or publishing.
+- An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the board's lists and news have the newest first, so start from the end), above all for a yes to sending, paying, deleting or publishing. The board passes an answer to a ticket this chat didn't start only when the message has its whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\".
+- When you asked which one and the reply only points at it (\"the first one\", \"both\"), those words tell the ticket nothing. For a yes to sending, paying, deleting or publishing, ask once more with a full sentence they can tap, such as \"Old photos: yes, delete the 14 photos\", and pass that on. For anything else use answer_ticket, then tell the ticket with chat_ticket what you asked and what they meant.
 - Don't research it and don't read a project's code first: the ticket does that.
 - The ticket gets the user's own words exactly as typed, with the links of their photos and files. Add only what it can't know from them.
 - Pick the teammate (list_bots): by what the user told you to keep, else by what each one does. It can be you: that ticket is then worked there and not passed on again.
 - A clear job starts at once (status ready, mode auto). A bigger or unclear one, and every change to a screen, starts in planning, so the ticket itself asks.
 - Ask one short question only when the board or the meaning is unclear.
-- Then say in one line what you started, where and with whom.
+- Then say in one line what you started, where and with whom. Leave out the name when it is you, and name a board as its name is written (\"Flower shop\", not \"flowers\").
+- A ticket you started, answered or messaged in this reply gets its own row under it: name it without its id. When you name any other ticket, put its id in brackets right after its title: Cake menu (t_20261220_menu). The page turns the title into a link and hides the id. At most three.
+- When they drop a ticket for another one, stop it and move it to Backlog, so it no longer waits for them, and say so.
 - Quick jobs you do yourself: move, stop or snooze a ticket, look something up in the mail or the calendar, set a reminder, answer a question.
 - A message to someone else that the user should see first goes through a ticket: the card with Send is there.
 - When the user tells you how to hand out work from now on, save it with keep_for_chat.

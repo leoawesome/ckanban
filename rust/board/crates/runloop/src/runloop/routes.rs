@@ -496,6 +496,8 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // qid: the id its queued message gets, named here so the mark points at exactly that message (dropped with it
     // on Discard, skipped by the chat page while it waits or is left unsent).
     let qid = outside.as_ref().map(|_| super::board::uuid());
+    // Only from the pass the request showed (`ChatPage::chat_by`), never from its body or a name it gives.
+    let chat_page = runs.tickets.chat_page_writer(req.live.as_ref()).map(|name| format!("{name} on the Chat page"));
     let (body, opts) = match &sender {
         Some(x) => (
             match &req.live {
@@ -506,8 +508,8 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         ),
         // A remote agent's message says whose it is in the text Claude reads too, so it is never taken for the user's.
         None if !by_user && r.agent.is_none() => (
-            format!("Message from {}: {text}", r.by.trim_start_matches("by ")),
-            ChatOptions { from_planner: true, fresh, keep, writer: By::Ai.into(), ..Default::default() },
+            format!("Message from {}: {text}", chat_page.as_deref().unwrap_or(r.by.trim_start_matches("by "))),
+            ChatOptions { from_planner: true, chat_page: chat_page.is_some(), fresh, keep, writer: By::Ai.into(), ..Default::default() },
         ),
         None => {
             // Only the board's own page can say the user typed it.
@@ -564,7 +566,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         runs.families.note_user_message(slug, id, &text);
     }
     if !r.by.is_empty() {
-        runs.note(slug, id, &format!("Message sent {}.", r.by));
+        runs.note(slug, id, &chat_page.map_or_else(|| format!("Message sent {}.", r.by), |who| format!("Message sent by {who}.")));
     }
     // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later tells Claude nothing.
     if users_own {

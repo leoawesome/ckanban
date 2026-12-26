@@ -14,6 +14,8 @@ pub trait ChatPageHook: Send + Sync {
     fn stopped_by(&self, by: Option<&Live>, slug: &str, id: &str);
     /// The ticket's run only answered a message: the card goes back to where it was.
     fn only_replied(&self, slug: &str, id: &str);
+    /// Who writes when `live` is a reply on the Chat page: the teammate, as "@pip". None for every other caller.
+    fn writer(&self, live: &Live) -> Option<String>;
 }
 
 impl Tickets {
@@ -36,5 +38,8 @@ impl Tickets {
         if let Some(h) = self.chat_page.get() {
             h.only_replied(slug, id);
         }
+    }
+    pub fn chat_page_writer(&self, live: Option<&Live>) -> Option<String> {
+        self.chat_page.get()?.writer(live?)
     }
 }

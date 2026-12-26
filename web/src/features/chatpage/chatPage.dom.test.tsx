@@ -13,6 +13,7 @@ const { createRoot } = await import("react-dom/client");
 const { ChatPage } = await import("./ChatPage");
 const { useChatPage } = await import("./useChatPage");
 const { NO_PLACE } = await import("./place");
+const { TicketLinkContext, ticketFinder } = await import("../../lib/ticketLinkContext");
 
 const PIP = "a".repeat(32), MOSS = "b".repeat(32);
 const at = new Date().toISOString();
@@ -48,6 +49,11 @@ beforeEach(() => {
 });
 afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch = original; });
 
+/** The app's ticket links, around the page: they open the full ticket. */
+const boardLinks = {
+  ...ticketFinder(async (ids) => Object.fromEntries(ids.filter((i) => i === "t_20261220_menu").map((i) => [i, { board: "shop", boardName: "Flower shop", title: "Cake menu" }]))),
+  board: "east", open: (id: string, board: string) => { opened.push(`full ${board}/${id}`); },
+};
 let place: any;
 const opened: string[] = [];
 async function open(o: { phone?: boolean; covered?: boolean } = {}) {
@@ -59,7 +65,7 @@ async function open(o: { phone?: boolean; covered?: boolean } = {}) {
     place = p;
     return createElement(ChatPage, { page, phone: !!o.phone, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string) => opened.push(`${b}/${id}`), onOpenTeammate: (h: string) => opened.push(h) });
   }
-  root.render(createElement(Host));
+  root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host)));
   await until(() => document.querySelector(".chatp textarea"), 5000);
   await settled();
 }
@@ -128,6 +134,21 @@ test("on a phone the ticket opens over the page", async () => {
   (await until(() => button("Answer: Hours"))).click();
   await settled();
   expect([opened, place.ticket]).toEqual([["shop/Hours"], null]);
+});
+
+for (const phone of [false, true]) test(`a ticket named in a reply opens ${phone ? "over the chat on a phone" : "beside the chat"}, and Copy has no id`, async () => {
+  entries = [reply("r1", "**Cake menu** (t_20261220_menu) is ready.")];
+  await open({ phone });
+  const link = await until(() => document.querySelector<HTMLElement>(".chat-log a.tk-link"));
+  expect(document.querySelector(".chat-log .reply-text")!.textContent!.trim()).toBe("Cake menu is ready.");
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { copied = t; } } });
+  document.querySelector<HTMLElement>(".chat-log .reply-actions button")!.click();
+  await until(() => copied);
+  expect(copied).toBe("**Cake menu** is ready.");
+  link.click();
+  await settled();
+  expect([opened, place.ticket]).toEqual(phone ? [["shop/t_20261220_menu"], null] : [[], { board: "shop", id: "t_20261220_menu" }]);
 });
 
 test("a message sent while it answers waits under the reply, also once the server has it", async () => {

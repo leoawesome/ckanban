@@ -151,12 +151,12 @@ test("a question asked after the message, by a run that still works, is refused 
     // Typed first: the reply to it is going on.
     expect((await asUser(b.d.url, "POST", `${chat}/messages`, { text: "Yes, go on" })).status).toBe(202);
     const typed = Date.now();
-    await Bun.sleep(1500);
+    // The reply's own pass: on a busy computer the ticket's run could start first, and its pass is another one.
+    const env = await until(async () => readJsonl(b.d.env.FAKE_ARGS_FILE).find((x: any) => x.env?.CKANBAN_QUICK_CHAT)?.env as any, 20_000, "the reply to start");
     const made = await b.d.api("POST", T, { title: "Old shop", body: "[fake:shop]", status: "ready", mode: "auto" });
     const id = made.data.id;
     const v = await until(async () => { const t = (await b.d.api("GET", `${T}/${id}`)).data; return t.running && t.session?.openQuestions === 1 ? t : null; }, 20_000, "its question while it works");
     // The stand-in read its plan already, so the answer goes with the reply's own pass.
-    const env = readJsonl(b.d.env.FAKE_ARGS_FILE).find((x: any) => x.env?.CKANBAN_TEAM_TOKEN)?.env as any;
     const hand = { "x-ckanban-quick-chat": env.CKANBAN_QUICK_CHAT, "x-ckanban-team-pass": env.CKANBAN_TEAM_TOKEN };
     // This chat wrote to the ticket, so it is one of its own.
     writeFileSync(`${b.d.home}/chat-page/handed.json`, JSON.stringify({ one: { [`one/${id}`]: { bot: "a".repeat(32), at: new Date(typed).toISOString() } } }));

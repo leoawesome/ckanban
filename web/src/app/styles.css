@@ -8139,6 +8139,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .md a.path-chip { padding: var(--sp-4) 0; }
   /* Ticket links get the same taller tap area. */
   a.tk-link { padding: var(--sp-4) 0; }
+  /* Ticket names often stand under each other: the room is below, so no link reaches over the words of the one above. */
+  a.tk-name { padding: var(--sp-2) 0 var(--sp-5); }
   /* B10: the Tasks row's ⋯ and Open are finger-sized. */
   .ft-actions .row-more-btn, .ft-actions > .mini-link { min-width: var(--tap); min-height: var(--tap); }
 }

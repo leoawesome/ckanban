@@ -51,7 +51,8 @@ export function newsText(list: ChatNews[]): string {
   const newest = new Map(list.map((n) => [`${n.board}/${n.ticketId}`, n.what]));
   const kinds = new Set(newest.values());
   if (newest.size === 1) return ONE[list.at(-1)!.what];
-  return kinds.size === 1 ? MANY[list[0].what](newest.size) : `News from ${newest.size} tickets.`;
+  const [kind] = kinds;
+  return kinds.size === 1 ? MANY[kind](newest.size) : `News from ${newest.size} tickets.`;
 }
 
 const REPLIES = /<ckanban-replies\s*>([\s\S]*?)<\/ckanban-replies\s*>/g;
@@ -69,8 +70,11 @@ export function splitReplies(text: string): { text: string; replies: string[] } 
   return { text: text.replace(REPLIES, "").replace(/<ckanban-replies\s*>\s*(?:```(?:json)?\s*)?(?:\[[\s\S]*|$)/, "").trim(), replies };
 }
 
-/** A reply in one line, as the list and the search give it (cut short, so a hidden block may have no end). */
-export const oneLine = (text: string) => plainPreview(text.replace(/(<ckanban-|\s*CKANBAN_RESULT)[\s\S]*$/, ""));
+/** A reply without the ids after its tickets' titles ("Cake menu (t_…)"), as the chat shows it: for Copy and one-line views. */
+export const withoutIds = (text: string) => text.replace(/[^\S\n]*\(t_\d{8}_[a-z0-9]+\)/g, "");
+
+/** A reply in one line, as the list and the search give it (cut short, so a hidden block or an id may have no end). */
+export const oneLine = (text: string) => plainPreview(withoutIds(text.replace(/(<ckanban-|\s*CKANBAN_RESULT)[\s\S]*$/, "")).replace(/\s*\((?:t(?:_\w*)?)?(…?)$/, "$1"));
 
 /** The ticket as a row shows it before its state is read, or when the answer left it out. */
 export const unknownTicket = (t: NamedTicket): PageTicket =>

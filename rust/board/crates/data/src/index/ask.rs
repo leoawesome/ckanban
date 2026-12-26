@@ -3,7 +3,12 @@
 
 use super::text::js_trim;
 
-pub(super) const MAX: usize = 200;
+const MAX: usize = 200;
+
+/// At most `MAX` characters, the last one "…" when something was left out.
+pub(super) fn cut(text: &str) -> String {
+    crate::runs::result::cut(text, MAX)
+}
 
 /// A reply without the run's own result line, which is never shown.
 pub fn without_result(text: &str) -> String {
@@ -165,7 +170,7 @@ pub fn ask_line(md: &str) -> Option<String> {
     let mut all: Vec<String> = blocks(md).iter().flat_map(|b| bolds(b)).filter(|s| long_enough(s) && !s.ends_with([':', '：'])).collect();
     let asks = |s: &String| s.trim_end_matches([')', '"', '\'', '”', '’', ']', '）', '」']).ends_with(['?', '？']);
     let at = all.iter().rposition(asks).or(all.len().checked_sub(1))?;
-    Some(all.swap_remove(at).chars().take(MAX).collect())
+    Some(cut(&all.swap_remove(at)))
 }
 
 #[cfg(test)]
@@ -180,5 +185,12 @@ mod tests {
             assert_eq!(ask_line(c[1].as_str().unwrap()).as_deref(), c[2].as_str(), "{}", c[0]);
         }
         assert_eq!(ask_line(&format!("**Shall I {}?**", "🎂".repeat(300))).unwrap().chars().count(), 200);
+    }
+
+    #[test]
+    fn a_long_ask_ends_in_a_mark_and_one_that_fits_stays_whole() {
+        let bold = |n: usize| ask_line(&format!("**Shall I {}**", "字".repeat(n - 8))).unwrap();
+        assert_eq!(bold(200), format!("Shall I {}", "字".repeat(192)));
+        assert_eq!(bold(201), format!("Shall I {}…", "字".repeat(191)));
     }
 }

@@ -101,6 +101,7 @@ const WHO: [&str; 6] = [" by the run of t_", " by the chat of t_", " by the Plan
 pub fn board_line(text: &str) -> bool {
     BOARD_LINES.iter().any(|n| text.starts_with(n))
         || (DID.iter().any(|n| text.starts_with(n)) && WHO.iter().any(|w| text.contains(w)))
+        || (text.starts_with("Message sent by ") && text.ends_with(" on the Chat page."))
         || (text.starts_with("Waits for ") && text.contains(" at the latest: "))
         || (text.starts_with("Merged ") && text.contains(" into this ticket's copy"))
         || text.contains(" ran out of usage at ")
@@ -196,6 +197,8 @@ mod tests {
             "Planner moved it to done.",
             "Gathered into the feature \"Rednote\" (t_2) by the chat of t_3 (\"Rednote\") (user request).",
             "Changed tags by the run of t_3 (\"Rednote\").",
+            "Message sent by @pip on the Chat page.",
+            "Message sent by a teammate on the Chat page.",
             "Run stopped by user.",
             "Usage limit hit: 5pm\nIt continues then.",
             "(no output)",
@@ -206,7 +209,7 @@ mod tests {
         }
         assert_eq!(of(&[result.clone(), json!({ "author": "user", "text": "Planner: closed" }), json!({ "author": "ai", "from": "t_4", "text": "Note" })]), words);
         // An AI's own words that start like a board line.
-        for own in ["Created 3 mockups.", "Changed the price on the site.", "Message sent to Mei Ling.", "Plan for the week is ready."] {
+        for own in ["Created 3 mockups.", "Changed the price on the site.", "Message sent to Mei Ling.", "Message sent by @mei on Slack.", "Changed the button on the Chat page.", "Plan for the week is ready."] {
             assert_eq!(of(&[ai(own)]).as_deref(), Some(own));
         }
         assert_eq!(of(&[ai("Run failed (exit 1): The model is not supported.")]).as_deref(), Some("The model is not supported."));
