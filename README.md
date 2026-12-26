@@ -31,7 +31,7 @@
 - 📱 **Phone access.** Read the recap, answer questions in the Inbox and get urgent alerts on your phone.
 - 🌐 **Board browsers.** Choose which browsers a board can use, watch a task’s tab and open a window when you need to sign in.
 - 💬 **Quick chats.** Tap a teammate’s icon on your phone or computer. Use *Make ticket* to review a draft before adding it to the board.
-- 📎 **Files and tags.** Attach PDFs, Office, text and code files, preview them in Outputs, tap a file name in the chat to open it. Tag tickets and filter the board by tag with the *Tags* chip.
+- 📎 **Files and tags.** Attach PDFs, Office, audio, text and code files, preview them in Outputs, tap a file name in the chat to open it. Tag tickets and filter the board by tag with the *Tags* chip.
 - 💡 **Say it simpler.** Get any long reply again in simpler words. The board learns from your repeated corrections on its own, with *Undo* in *Memory → Clean-up and changes*.
 - ✅ **Review with PR checks.** See the diff, comment on lines, watch the PR's checks on the card, track automatic retries, or **Merge & done**.
 - 👥 **Team and Memory.** A page with your teammates and what each is doing now, and a page with everything they know, for every board or just one.

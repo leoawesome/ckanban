@@ -20,7 +20,7 @@ pub use ckanban_board_base::tickets::photos::*;
 // ---- Attachments ----
 
 pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
-pub const UNSUPPORTED: &str = "this kind of file can't be attached (images, PDF, Word, Excel, PowerPoint, text and code files can)";
+pub static UNSUPPORTED: LazyLock<String> = LazyLock::new(|| format!("this kind of file can't be attached ({KINDS} can)"));
 
 /// `REF_RE`: the UI URL or an absolute path into an attachments folder (`\b` after the name, ASCII like JS).
 static REF_RE: LazyLock<Regex> =
@@ -30,7 +30,7 @@ pub fn attachments_dir(root: &Path) -> PathBuf {
     root.join("attachments")
 }
 
-/// `opensInline`: images, PDF and text open in the browser; Office files download.
+/// `opensInline`: images, PDF, audio and text open in the browser; Office files download.
 pub fn opens_inline(name: &str) -> bool {
     !["docx", "xlsx", "pptx"].contains(&ext_of(name).as_str())
 }
@@ -39,7 +39,7 @@ pub fn opens_inline(name: &str) -> bool {
 pub fn upload_ext(content_type: &str, file_name: Option<&str>) -> Option<String> {
     let ext = file_name.filter(|n| n.contains('.')).map(ext_of).unwrap_or_default();
     if !ext.is_empty() {
-        if DOC_EXTS.contains(&ext.as_str()) || TEXT_EXTS.contains(&ext.as_str()) {
+        if DOC_EXTS.contains(&ext.as_str()) || is_audio(&ext) || TEXT_EXTS.contains(&ext.as_str()) {
             return Some(ext);
         }
         if ext == "jpeg" {
@@ -54,7 +54,7 @@ pub fn upload_ext(content_type: &str, file_name: Option<&str>) -> Option<String>
 
 /// `saveAttachment`: checked, then saved under a new `<32 hex>.<ext>` name.
 pub fn save_attachment(dir: &Path, ext: Option<&str>, bytes: &[u8]) -> Result<String, Refusal> {
-    let Some(ext) = ext.filter(|e| is_attachment_name(&format!("{}.{e}", "0".repeat(32)))) else { return Err((415, UNSUPPORTED.into())) };
+    let Some(ext) = ext.filter(|e| is_attachment_name(&format!("{}.{e}", "0".repeat(32)))) else { return Err((415, UNSUPPORTED.clone())) };
     if bytes.is_empty() {
         return Err(bad("file is empty"));
     }

@@ -120,7 +120,7 @@ impl Shares {
                 if holds_keys(&file.to_string_lossy()) {
                     return None;
                 }
-                self.send_file(who, &file, raw_headers(&file, param(a.query, "download").as_deref() == Some("1"))).await
+                self.send_file(who, &file, raw_headers(&file, param(a.query, "download").as_deref() == Some("1")), a.headers).await
             }
             (true, ["file"]) => {
                 let written = param(a.query, "path")?;
@@ -128,7 +128,7 @@ impl Shares {
                 let f = found.remove(&written)?;
                 if param(a.query, "raw").as_deref() == Some("1") {
                     let file = f.dir.join(&f.rel);
-                    return self.send_file(who, &file, raw_headers(&file, param(a.query, "download").as_deref() == Some("1"))).await;
+                    return self.send_file(who, &file, raw_headers(&file, param(a.query, "download").as_deref() == Some("1")), a.headers).await;
                 }
                 let (dir, rel) = (f.dir, f.rel);
                 let mut v = tokio::task::spawn_blocking(move || ckanban_board::git::files::read_file_for_view(&dir, &rel)).await.ok()?.ok()?;
@@ -205,7 +205,7 @@ impl Shares {
         let path = format!("/api/attachments/{name}{}", if info { "/info" } else { "" });
         match self.board_write(b, path, query(a.query, &["download", "name"])).await? {
             Reply::Json(status, v) => self.ok(who, status, v).await,
-            Reply::File(file, headers) => self.send_file(who, &file, headers).await,
+            Reply::File(file, headers) => self.send_file(who, &file, headers, a.headers).await,
             Reply::Empty(_) => None,
         }
     }

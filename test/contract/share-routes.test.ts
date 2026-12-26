@@ -243,6 +243,18 @@ test("files: what version history keeps, never .env, links out or files outside"
   await b.d.api("PATCH", T(b, id), { body: `Look: ![](${url})` });
   expect(JSON.stringify((await maya.get(at)).data)).toContain(url);
   expect((await maya.get(url)).status).toBe(200);
+  // A recording comes in parts, only once it is in the share.
+  const wav = `RIFF....WAVEfmt ${Array.from({ length: 4000 }, (_, n) => String(n).padStart(5, "0")).join("")}`;
+  const sent = await fetch(`${b.d.url}/api/attachments`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-file-name": "a.wav" }, body: wav });
+  const rec = ((await sent.json()) as any).url as string;
+  const part = (range: string) => maya.call("GET", rec, undefined, { headers: { range } });
+  expect((await part("bytes=0-1")).text).toBe(NOPE);
+  await b.d.api("PATCH", T(b, id), { body: `Listen: [a.wav](${rec})` });
+  await maya.get(at);
+  const got = await part("bytes=9000-18999");
+  expect([got.status, got.headers["content-range"], got.headers["content-length"], got.headers["content-type"]]).toEqual([206, `bytes 9000-18999/${wav.length}`, "10000", "audio/wav"]);
+  expect(got.text).toBe(wav.slice(9000, 19000));
+  expect([(await part(`bytes=${wav.length}-`)).status, (await maya.get(rec)).text]).toEqual([416, wav]);
 }, 60_000);
 
 test("sharing a sub-feature or one feature shows no name of the tickets above or beside it", async () => {

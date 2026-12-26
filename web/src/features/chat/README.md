@@ -34,3 +34,5 @@ Words selected in an AI's answer: `AskAbout.tsx` shows a small "Ask" button by t
 A task's side panel (`features/ticket/TaskSheet.tsx`) has file links of its own: a file opens over the panel. It has no tabs, so what a ticket's chat shows in Outputs opens there too, and "+N more files" unfolds in place.
 
 A ticket shared by link: people's messages come from `features/share/useShareChat.tsx`, placed between the entries; an entry with `share.ids` is drawn as those messages. `Transcript.tsx` drops links into the board when the reader isn't its owner (`lib/lookOnly.ts`), and the page of such a reader has its own chat (`features/sharepage/SharedChat.tsx`) built from this folder's rows.
+
+Recordings (`audioPlayer.ts`): the sound of a file card with a play button is kept outside the page, so a redrawn chat goes on playing; it stops once no card shows it.

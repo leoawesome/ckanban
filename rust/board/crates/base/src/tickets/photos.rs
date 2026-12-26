@@ -14,9 +14,20 @@ pub const TEXT_EXTS: [&str; 31] = [
     "txt", "md", "csv", "tsv", "json", "js", "jsx", "ts", "tsx", "py", "rb", "go", "java", "c", "h", "cpp", "cs", "php", "swift", "kt", "rs",
     "html", "css", "yaml", "yml", "xml", "toml", "ini", "log", "sql", "sh",
 ];
+/// Recordings and the type each is served as (Opus sound in a file is always inside Ogg).
+pub const AUDIO_TYPES: [(&str, &str); 5] =
+    [("mp3", "audio/mpeg"), ("m4a", "audio/mp4"), ("wav", "audio/wav"), ("ogg", "audio/ogg"), ("opus", "audio/ogg")];
+/// Every kind of file that can be attached, for the messages that refuse one.
+pub const KINDS: &str = "images, PDF, Word, Excel, PowerPoint, audio, text and code files";
+
+pub fn is_audio(ext: &str) -> bool {
+    AUDIO_TYPES.iter().any(|(e, _)| *e == ext)
+}
+
 pub fn ext_alt() -> String {
     let mut all: Vec<&str> = IMAGE_TYPES.iter().map(|(_, e)| *e).collect();
     all.extend(DOC_EXTS);
+    all.extend(AUDIO_TYPES.iter().map(|(e, _)| *e));
     all.extend(TEXT_EXTS);
     all.join("|")
 }
@@ -39,6 +50,9 @@ pub fn attachment_type(name: &str) -> Option<&'static str> {
     if let Some((t, _)) = IMAGE_TYPES.iter().find(|(_, e)| *e == ext) {
         return Some(t);
     }
+    if let Some((_, t)) = AUDIO_TYPES.iter().find(|(e, _)| *e == ext) {
+        return Some(t);
+    }
     Some(match ext.as_str() {
         "pdf" => "application/pdf",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -48,7 +62,7 @@ pub fn attachment_type(name: &str) -> Option<&'static str> {
     })
 }
 
-/// `looksLike`: the file's first bytes match its type.
+/// `looksLike`: the file's bytes match its type.
 pub fn looks_like(ext: &str, b: &[u8]) -> bool {
     let at = |i: usize, xs: &[u8]| xs.iter().enumerate().all(|(k, x)| b.get(i + k) == Some(x));
     match ext {
@@ -58,6 +72,7 @@ pub fn looks_like(ext: &str, b: &[u8]) -> bool {
         "webp" => at(0, &[0x52, 0x49, 0x46, 0x46]) && at(8, &[0x57, 0x45, 0x42, 0x50]),
         "pdf" => at(0, &[0x25, 0x50, 0x44, 0x46]),
         "docx" | "xlsx" | "pptx" => at(0, &[0x50, 0x4b, 0x03, 0x04]),
+        _ if is_audio(ext) => super::audio::looks_like_audio(ext, b),
         _ => TEXT_EXTS.contains(&ext) && !b[..b.len().min(8192)].contains(&0),
     }
 }

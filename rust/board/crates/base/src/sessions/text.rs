@@ -63,11 +63,17 @@ pub const IMAGES_NOTE: &str = "Images in this message are local files; open them
 pub const FILES_NOTE: &str = "Files attached to this message are local files. Open images, PDFs and text files with the Read tool. \
 For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has \
 (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. \
+The Read tool can't play audio files: work with them by their path, and say so if you can't tell what is in one. \
+If you can't read a file, tell the user which one.";
+/// The note before audio files could be attached (until 26 Dec 2026): earlier messages still end with it.
+const FILES_NOTE_BEFORE_AUDIO: &str = "Files attached to this message are local files. Open images, PDFs and text files with the Read tool. \
+For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has \
+(for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. \
 If you can't read a file, tell the user which one.";
 
 /// `text` without the note the board adds after a message with attachments: chats show what the user typed.
 pub fn without_attachment_note(text: &str) -> &str {
-    match [IMAGES_NOTE, FILES_NOTE].into_iter().find(|n| text.ends_with(n)) {
+    match [IMAGES_NOTE, FILES_NOTE, FILES_NOTE_BEFORE_AUDIO].into_iter().find(|n| text.ends_with(n)) {
         Some(n) => js::trim_end(&text[..text.len() - n.len()]),
         None => text,
     }
@@ -230,6 +236,13 @@ pub fn strip_replies(text: &str) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_attachment_note_is_hidden_in_its_old_and_new_words() {
+        for note in [FILES_NOTE, FILES_NOTE_BEFORE_AUDIO, IMAGES_NOTE] {
+            assert_eq!(without_attachment_note(&format!("Here is my voice\n\n{note}")), "Here is my voice");
+        }
+    }
 
     #[test]
     fn reads_like_bun() {

@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { ACCEPT, PHOTO_ACCEPT } from "../lib/attachText";
+import { ACCEPT, FILE_KINDS, PHOTO_ACCEPT } from "../lib/attachText";
 import { HeaderMenu, type MenuItem } from "../app/HeaderMenu";
 import { CropIcon, ImageIcon, PaperclipIcon, PlusIcon } from "./icons";
 import { api } from "../lib/api";
 import type { useImagePaste } from "../lib/imagePaste";
 import { MoreSheet } from "../app/PhoneNav";
 import { usePhone } from "../hooks/usePhone";
-
-const FILE_TYPES = "PDF, Word, Excel, PowerPoint, text or code";
 
 /**
  * "Attach" button next to a markdown box: opens the system picker and adds the chosen images and files like a paste.
@@ -51,7 +49,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
         {sheet && (
           <MoreSheet label="Add" onClose={() => setSheet(false)} items={[
             { label: "Photo", icon: <ImageIcon />, title: "Add photos from your gallery", onSelect: () => photo.current?.click() },
-            { label: "File", icon: <PaperclipIcon />, title: `Add a file: ${FILE_TYPES}`, onSelect: () => file.current?.click() },
+            { label: "File", icon: <PaperclipIcon />, title: `Add a file: ${FILE_KINDS}`, onSelect: () => file.current?.click() },
             ...(extra ?? []),
           ]} />
         )}
@@ -65,7 +63,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
       <div className="image-pick-group">
         <HeaderMenu theme={false} label={extra?.length ? "Add files or tools" : "Add files"} disabled={disabled}
           icon={<PlusIcon size={20} />} items={[
-            { label: "Attach images or files", icon: <PaperclipIcon />, title: FILE_TYPES, onSelect: () => file.current?.click() },
+            { label: "Attach images or files", icon: <PaperclipIcon />, title: FILE_KINDS, onSelect: () => file.current?.click() },
             ...(canShoot ? [{ label: SHOT, icon: <CropIcon />, onSelect: () => target.current && images.shoot(target.current) }] : []),
             ...(extra?.filter((item) => !item.off) ?? []),
           ]} />
@@ -87,7 +85,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
           <ImageIcon /> <span className="image-pick-label">Photo</span>
         </button>
         <button type="button" className={`btn small image-pick file-pick ${className}`} disabled={disabled}
-          aria-label="Add file" title={`Add a file: ${FILE_TYPES}`} onClick={() => file.current?.click()}>
+          aria-label="Add file" title={`Add a file: ${FILE_KINDS}`} onClick={() => file.current?.click()}>
           <PaperclipIcon />{split && <span className="image-pick-label">File</span>}
         </button>
         {input(photo, PHOTO_ACCEPT)}
@@ -99,7 +97,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
   return (
     <>
       <button type="button" className={`btn small image-pick ${className}`} disabled={disabled}
-        title={`Attach images or files: ${FILE_TYPES} (or paste / drop them into the text)`}
+        title={`Attach images or files: ${FILE_KINDS} (or paste / drop them into the text)`}
         onClick={() => file.current?.click()}>
         <PaperclipIcon /> <span className="image-pick-label">Attach</span>
       </button>

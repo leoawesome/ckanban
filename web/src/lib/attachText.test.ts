@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
-  ACCEPT, ATTACHMENT_SRC, PHOTO_ACCEPT, cleanFileName, draftAttachments, draftFiles, draftPhotos, FILE_EXTS, fileHolder, fileHref, fileKind, formatSize, MAX_ATTACHMENT_BYTES, refusal,
+  ACCEPT, ATTACHMENT_SRC, PHOTO_ACCEPT, cleanFileName, draftAttachments, draftFiles, draftPhotos, FILE_EXTS, fileHolder, fileHref, fileKind, formatSize, formatTime, MAX_ATTACHMENT_BYTES, refusal,
 } from "./attachText";
 
-// The server is the Rust binary now; these are the values and the name cleaner the Bun server had
-// (src/board/attachments.ts), so the UI stays pinned to them.
-const SERVER_EXTS = [
-  "pdf", "docx", "xlsx", "pptx",
-  "txt", "md", "csv", "tsv", "json", "js", "jsx", "ts", "tsx", "py", "rb", "go", "java", "c", "h", "cpp", "cs", "php",
-  "swift", "kt", "rs", "html", "css", "yaml", "yml", "xml", "toml", "ini", "log", "sql", "sh",
-];
+// The kinds of files as the server lists them, read from its source.
+const SERVER = readFileSync(resolve(import.meta.dir, "../../../rust/board/crates/base/src/tickets/photos.rs"), "utf8");
+const serverList = (name: string) => {
+  const body = new RegExp(`pub const ${name}: [^=]*=\\s*\\[([\\s\\S]*?)\\];`).exec(SERVER)![1];
+  return [...body.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]);
+};
+const SERVER_EXTS = [...serverList("DOC_EXTS"), ...serverList("AUDIO_TYPES"), ...serverList("TEXT_EXTS")];
+// The name cleaner the server has (clean_file_name in rust/board/crates/data/src/tickets/files.rs).
 const SERVER_MAX = 25 * 1024 * 1024;
 function serverClean(name: string): string {
   const out = name.replace(/\[/g, "(").replace(/]/g, ")").replace(/[<>`\\]/g, "")
@@ -21,10 +24,13 @@ const PDF = "0123456789abcdef0123456789abcdef.pdf";
 
 test("the UI allows the same files as the server", () => {
   expect(FILE_EXTS).toEqual(SERVER_EXTS);
+  for (const e of ["mp3", "m4a", "wav", "ogg", "opus"]) expect(SERVER_EXTS).toContain(e);
   expect(MAX_ATTACHMENT_BYTES).toBe(SERVER_MAX);
   for (const n of ["a[b]\nc.pdf", "<x>`y`\\z.md", "  ", `${"a".repeat(200)}.pdf`, "Q3 (final).docx"]) expect(cleanFileName(n)).toBe(serverClean(n));
   expect(ACCEPT).toContain(".pdf");
   expect(ACCEPT).toContain("image/png");
+  // Phones know recordings by type; the endings are there too.
+  for (const a of ["audio/*", ".mp3", ".m4a", ".wav", ".ogg", ".opus"]) expect(ACCEPT.split(",")).toContain(a);
 });
 
 test("refusal explains files that can't be added", () => {
@@ -32,6 +38,8 @@ test("refusal explains files that can't be added", () => {
   expect(refusal({ name: "big.pdf", type: "application/pdf", size: 30 * 1024 * 1024 })).toBe("big.pdf: too large (max 25 MB)");
   expect(refusal({ name: "notes.md", type: "", size: 10 })).toBeNull();
   expect(refusal({ name: "image.png", type: "image/png", size: 10 })).toBeNull();
+  expect(refusal({ name: "Voice 251226_091204.mp3", type: "audio/mpeg", size: 10 })).toBeNull();
+  expect(refusal({ name: "song.flac", type: "audio/flac", size: 10 })).toContain("audio");
   expect(refusal({ name: "setup.exe", type: "application/x-msdownload", size: 10 })).not.toBeNull();
 });
 
@@ -50,6 +58,8 @@ test("file cards: kinds, sizes and links", () => {
   expect(fileKind("a.xlsx").cls).toBe("xls");
   expect(fileKind("a.pptx").type).toBe("PowerPoint");
   expect(fileKind("a.py")).toEqual({ tile: "PY", type: "Code", cls: "txt" });
+  expect(fileKind("a.opus")).toEqual({ tile: "OPUS", type: "Audio", cls: "audio" });
+  expect([0, 12.9, 305, 3725].map(formatTime)).toEqual(["0:00", "0:12", "5:05", "1:02:05"]);
   expect(formatSize(2.4 * 1024 * 1024)).toBe("2.4 MB");
   expect(formatSize(86 * 1024)).toBe("86 KB");
   expect(fileHref(PDF, "Q3 contract.pdf", true)).toBe(`/api/attachments/${PDF}?download=1&name=Q3%20contract.pdf`);

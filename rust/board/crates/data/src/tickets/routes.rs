@@ -2151,7 +2151,7 @@ impl Writes {
         let dir = files::attachments_dir(&self.root());
         if req.method == "POST" {
             if !files::is_image_type(&req.content_type) && req.content_type != "application/octet-stream" {
-                return err((415, files::UNSUPPORTED.into()));
+                return err((415, files::UNSUPPORTED.clone()));
             }
             let name = req.file_name.as_deref().filter(|n| !n.is_empty());
             let ext = files::upload_ext(&req.content_type, name);

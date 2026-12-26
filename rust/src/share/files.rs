@@ -5,6 +5,7 @@
 //! missing, an error, a name that doesn't match) is a no.
 
 use std::collections::{HashMap, HashSet};
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,15 +13,16 @@ use std::time::Duration;
 use bytes::Bytes;
 use ckanban_board::git::files::{self, FileRoot};
 use http_body_util::{BodyExt, StreamBody};
-use hyper::Response;
+use hyper::{HeaderMap, Response};
 use hyper::body::Frame;
 use hyper::header::{CONTENT_LENGTH, HeaderName, HeaderValue};
 use serde_json::Value;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::keyfiles::holds_keys;
 use super::{Shares, Visitor};
 use crate::board_mode::BoardMode;
+use crate::ranges::{self, Wanted};
 use crate::web::{Body, full};
 
 /// A text larger than this isn't sent: it is read whole to hide keys in it.
@@ -105,8 +107,9 @@ fn paths_of(files: &Value) -> HashSet<String> {
 }
 
 impl Shares {
-    /// One file, keys in a text hidden. A picture or another binary goes out piece by piece while the person is in.
-    pub(super) async fn send_file(self: &Arc<Self>, who: &Visitor, file: &Path, headers: Vec<(String, String)>) -> Option<Response<Body>> {
+    /// One file, keys in a text hidden. A picture, a recording or another binary goes out piece by piece while the
+    /// person is in, and only the part `asked` names; a text always whole, since hiding keys changes its length.
+    pub(super) async fn send_file(self: &Arc<Self>, who: &Visitor, file: &Path, headers: Vec<(String, String)>, asked: &HeaderMap) -> Option<Response<Body>> {
         let meta = tokio::fs::metadata(file).await.ok().filter(|m| m.is_file())?;
         let mut f = tokio::fs::File::open(file).await.ok()?;
         let mut head = vec![0u8; 8192];
@@ -119,26 +122,30 @@ impl Shares {
         }
         head.truncate(n);
         let kind = headers.iter().find(|(k, _)| k == "content-type").map(|(_, v)| v.as_str()).unwrap_or_default();
-        let binary = head.contains(&0) || kind.starts_with("application/pdf") || (kind.starts_with("image/") && !kind.contains("svg"));
+        let binary = head.contains(&0) || kind.starts_with("application/pdf") || kind.starts_with("audio/") || (kind.starts_with("image/") && !kind.contains("svg"));
         let mut res = if binary {
+            let (from, len) = match ranges::wanted(asked, meta.len()) {
+                Wanted::Whole => (0, meta.len()),
+                Wanted::Part(a, b) => (a, b - a + 1),
+                Wanted::Outside => return Some(ranges::outside(meta.len())),
+            };
+            f.seek(SeekFrom::Start(from)).await.ok()?;
             let (me, sid, pid) = (self.clone(), who.share.id.clone(), who.person.id.clone());
-            let stream = futures_util::stream::unfold((f, Some(head)), move |(mut f, head)| {
+            let stream = futures_util::stream::unfold(f.take(len), move |mut f| {
                 let still = me.is_in(&sid, &pid);
                 async move {
                     if !still {
                         return None;
                     }
-                    if let Some(h) = head.filter(|h| !h.is_empty()) {
-                        return Some((Ok::<_, hyper::Error>(Frame::data(Bytes::from(h))), (f, None)));
-                    }
                     let mut buf = vec![0u8; 64 * 1024];
                     let n = f.read(&mut buf).await.ok().filter(|n| *n > 0)?;
                     buf.truncate(n);
-                    Some((Ok(Frame::data(Bytes::from(buf))), (f, None)))
+                    Some((Ok::<_, hyper::Error>(Frame::data(Bytes::from(buf))), f))
                 }
             });
             let mut r = Response::new(StreamBody::new(stream).boxed());
-            r.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(meta.len()));
+            r.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(len));
+            ranges::mark(&mut r, ranges::wanted(asked, meta.len()), meta.len());
             r
         } else {
             if meta.len() > TEXT_MAX {

@@ -481,7 +481,7 @@ Handled before the JSON content-type rule.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | POST | `/api/attachments` | raw bytes; `content-type` an image type from `IMAGE_TYPES` or `application/octet-stream`; header `x-file-name` | 201 `{url: "/api/attachments/<name>", path}`, and `incomplete: true` when a JPEG or PNG clearly stops before its end (it is saved as it came) | 415 other type; `AttachmentError` status (size etc.) |
-| GET | `/api/attachments/:name` | query `download` (present), `name` (shown file name) | 200 file bytes with its type, `nosniff`, `content-security-policy: sandbox`, `cache-control: private, max-age=31536000, immutable`; `content-disposition` attachment for downloads and Office files, inline when only `name` is given | 404 not found |
+| GET | `/api/attachments/:name` | query `download` (present), `name` (shown file name); header `range` (one `bytes` part) | 200 file bytes with its type, `nosniff`, `content-security-policy: sandbox`, `cache-control: private, max-age=31536000, immutable`; `content-disposition` attachment for downloads and Office files, inline when only `name` is given; `accept-ranges: bytes`. With `range`: 206 with that part and `content-range` (several parts, another unit or `if-range`: the whole file) | 404 not found; 416 with `content-range: bytes */<size>` for a part the file doesn't have |
 | GET | `/api/attachments/:name/info` | | 200 `{size}` | 404 |
 | GET | `/api/attachments/:uploadId/arrived` | the `x-upload-id` of an upload | 200 `{bytes}`: how many bytes of it have reached the board, `null` when no such upload is open (never seen, saved, or broken off). The page goes by this and by the `upload.arrived` event before it gives up a try that looks still: a browser counts bytes as sent once they are in its own send buffer | |
 | GET | `/api/screenshot` | | 200 `{available}`: true only on a Mac, on the board's own port, from a loopback caller with no forwarding header (`x-forwarded-for`, `forwarded`, `x-real-ip`, `cf-connecting-ip`, `tailscale-user-login`) | |
@@ -494,7 +494,8 @@ found"}`, also for `/info`.
   extension comes from `x-file-name` when it has one, else from the image type), `400 file is empty`,
   `400 file is not a valid <EXT> file` (first bytes don't match: PNG/JPEG/GIF/WebP/PDF magic, a zip for Office files,
   no NUL in the first 8 KB of text), `413 file is larger than 25 MB` (exactly 25 MB is accepted).
-- Served types: images with their type, PDF and Office files with theirs, every text or code kind (`.html` too) as
+- Recordings (mp3, m4a, wav, ogg, opus) must hold that kind of sound; m4a without a sound track, or a video, is refused.
+- Served types: images with their type, PDF, Office files and recordings with theirs (`.opus` as `audio/ogg`), every text or code kind (`.html` too) as
   `text/plain; charset=utf-8`.
 - Attachments are files of the data folder, not of a ticket: deleting a ticket deletes the ones its description,
   comments, queued messages and chat transcript refer to; moving a ticket to another board keeps the same names.

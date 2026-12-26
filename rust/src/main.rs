@@ -24,6 +24,7 @@ mod outside;
 mod parent_watch;
 mod passes;
 mod phone;
+mod ranges;
 mod remote_agents;
 mod routes;
 mod screenshot;

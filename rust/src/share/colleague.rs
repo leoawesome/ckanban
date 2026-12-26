@@ -274,7 +274,7 @@ impl Shares {
         let kind = text(CONTENT_TYPE.as_str()).split(';').next().unwrap_or_default().trim().to_lowercase();
         let name = files::decode_uri_component(&text("x-file-name")).filter(|n| !n.is_empty());
         if !files::is_image_type(&kind) && kind != "application/octet-stream" {
-            return Some(answer(415, &json!({ "error": files::UNSUPPORTED })));
+            return Some(answer(415, &json!({ "error": *files::UNSUPPORTED })));
         }
         if self.store.full("upload", &v.person.id, 20, now_ms()) {
             return Some(too_often());

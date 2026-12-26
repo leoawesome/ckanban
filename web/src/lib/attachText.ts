@@ -1,18 +1,22 @@
 /** What can be attached and how attachments look in markdown (kept free of React/DOM so they can be unit tested). */
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-/** Same lists as src/board/attachments.ts (a test keeps them in sync). */
+/** Same lists as rust/board/crates/base/src/tickets/photos.rs (a test keeps them in sync). */
 export const DOC_EXTS = ["pdf", "docx", "xlsx", "pptx"];
+export const AUDIO_EXTS = ["mp3", "m4a", "wav", "ogg", "opus"];
 export const TEXT_EXTS = [
   "txt", "md", "csv", "tsv", "json", "js", "jsx", "ts", "tsx", "py", "rb", "go", "java", "c", "h", "cpp", "cs", "php",
   "swift", "kt", "rs", "html", "css", "yaml", "yml", "xml", "toml", "ini", "log", "sql", "sh",
 ];
-export const FILE_EXTS = [...DOC_EXTS, ...TEXT_EXTS];
+export const FILE_EXTS = [...DOC_EXTS, ...AUDIO_EXTS, ...TEXT_EXTS];
+/** The kinds besides images, for the picker's hints. */
+export const FILE_KINDS = "PDF, Word, Excel, PowerPoint, audio, text or code";
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp"];
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-/** The file picker's `accept`: images plus the file extensions. */
-export const ACCEPT = ["image/png", "image/jpeg", "image/gif", "image/webp", ...FILE_EXTS.map((e) => `.${e}`)].join(",");
+/** The file picker's `accept`: images plus the file extensions. `audio/*` too: phones know recordings by type and may
+ *  grey out an ending they don't know (.opus); `refusal` turns down the other sound files. */
+export const ACCEPT = ["image/png", "image/jpeg", "image/gif", "image/webp", "audio/*", ...FILE_EXTS.map((e) => `.${e}`)].join(",");
 
 /** The phone's Photo button: images only, so phones open the photo gallery straight away instead of a Camera / Files sheet. */
 export const PHOTO_ACCEPT = "image/*";
@@ -24,7 +28,7 @@ export const isImageFile = (f: { name: string; type: string }) => IMAGE_TYPES.in
 /** Why a file can't be attached, or null when it can. */
 export function refusal(f: { name: string; type: string; size: number }): string | null {
   if (!isImageFile(f) && !FILE_EXTS.includes(extOf(f.name))) {
-    return `${f.name || "file"}: this kind of file can't be added (images, PDF, Word, Excel, PowerPoint, text and code files can)`;
+    return `${f.name || "file"}: this kind of file can't be added (images, PDF, Word, Excel, PowerPoint, audio, text and code files can)`;
   }
   if (f.size > MAX_ATTACHMENT_BYTES) return `${f.name || "file"}: too large (max 25 MB)`;
   if (f.size === 0) return `${f.name || "file"}: the file is empty`;
@@ -42,6 +46,8 @@ export function cleanFileName(name: string): string {
   return out || "file";
 }
 
+export const isAudio = (name: string) => AUDIO_EXTS.includes(extOf(name));
+
 export type FileKind = { tile: string; type: string; cls: string };
 
 /** The card's tile text, the type word under the name, and its colour class. */
@@ -52,12 +58,21 @@ export function fileKind(name: string): FileKind {
   if (ext === "xlsx") return { tile: "XLS", type: "Excel", cls: "xls" };
   if (ext === "pptx") return { tile: "PPT", type: "PowerPoint", cls: "ppt" };
   if (IMAGE_EXTS.includes(ext)) return { tile: "IMG", type: "Image", cls: "img" };
+  if (isAudio(name)) return { tile: ext.toUpperCase(), type: "Audio", cls: "audio" };
   if (ext === "md" || ext === "txt" || ext === "log") return { tile: ext.toUpperCase(), type: "Text", cls: "txt" };
   return { tile: ext.toUpperCase().slice(0, 4) || "FILE", type: ext === "csv" || ext === "tsv" ? "Table" : "Code", cls: "txt" };
 }
 
-/** Opens in a new tab (PDF, images, text) rather than downloading (Office files). */
+/** Opens in a new tab (PDF, images, audio, text) rather than downloading (Office files). */
 export const opensInline = (name: string) => !["docx", "xlsx", "pptx"].includes(extOf(name));
+
+/** Seconds as "0:47" or "1:02:05". */
+export function formatTime(seconds: number): string {
+  const s = Math.floor(seconds);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}:${two(s % 60)}` : `${Math.floor(m / 60)}:${two(m % 60)}:${two(s % 60)}`;
+}
 
 export function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;

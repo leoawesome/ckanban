@@ -1,8 +1,8 @@
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
-import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
+import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, isAudio, opensInline } from "../../lib/attachText";
 import { keepInside } from "./outsideText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
 import { useLookOnly } from "../../lib/lookOnly";
@@ -10,6 +10,7 @@ import { MAX_LINKED_IDS, TicketLinkContext, type TicketHit } from "../../lib/tic
 import { ticketIdsIn } from "../board/ticketLinks";
 import { ticketChips } from "./ticketChips";
 import { shortAddresses, ticketsInAddresses } from "./shortAddress";
+import { audioLeft, paintAudio, seekAudio, toggleAudio } from "./audioPlayer";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
 import { PhotoViewer } from "../../components/PhotoViewer";
@@ -336,9 +337,14 @@ function copied(bar: HTMLButtonElement, ok: boolean, idle: string) {
   }, ok ? 1500 : 2500));
 }
 
+/** Play and Pause of a recording's button (as PauseIcon in components/icons.tsx); its class says which one shows. */
+const PLAYER_ICONS = '<svg class="icon play" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l8 5-8 5z" fill="currentColor"/></svg>'
+  + '<svg class="icon pause" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>';
+
 /**
  * Links to attached files become cards: type tile, name, "PDF · 2.4 MB" (the size is filled in after render)
- * and a Download button. Clicking opens PDFs, images and text in a new tab and downloads Office files.
+ * and a Download button. Clicking opens PDFs, images and text in a new tab and downloads Office files. A recording has a
+ * play button in the tile's place and, once played, a slider (audioPlayer.ts).
  */
 function fileCards(doc: Document) {
   doc.querySelectorAll("a").forEach((a) => {
@@ -356,6 +362,34 @@ function fileCards(doc: Document) {
     const card = el("span", "file-card");
     card.dataset.stored = stored;
     card.dataset.type = kind.type;
+    const dl = el("a", "file-btn", "⤓") as HTMLAnchorElement;
+    dl.href = fileHref(stored, name, true);
+    dl.setAttribute("download", name);
+    dl.title = "Download";
+    dl.setAttribute("aria-label", `Download ${name}`);
+    if (isAudio(stored)) {
+      card.classList.add("audio");
+      card.dataset.name = name;
+      card.dataset.type = "Audio";
+      const play = el("button", "audio-play") as HTMLButtonElement;
+      play.type = "button";
+      play.setAttribute("aria-label", `Play ${name}`);
+      play.innerHTML = PLAYER_ICONS;
+      const label = el("span", "file-name", name);
+      label.title = name;
+      const note = el("span", "file-size audio-note");
+      note.setAttribute("role", "status");
+      const words = el("span", "file-meta");
+      words.append(label, el("span", "file-size", "Audio"), note);
+      const slider = el("input", "") as HTMLInputElement;
+      for (const [k, v] of [["type", "range"], ["min", "0"], ["max", "1"], ["step", "1"], ["value", "0"], ["aria-label", `Position in ${name}`]]) slider.setAttribute(k, v);
+      const seek = el("span", "audio-seek");
+      seek.hidden = true;
+      seek.append(slider, el("span", "audio-time"));
+      card.append(play, words, dl, seek);
+      a.replaceWith(card);
+      return;
+    }
     const open = el("a", "file-open") as HTMLAnchorElement;
     open.href = fileHref(stored, name);
     if (opensInline(stored)) {
@@ -366,11 +400,6 @@ function fileCards(doc: Document) {
     const meta = el("span", "file-meta");
     meta.append(el("span", "file-name", name), el("span", "file-size", kind.type));
     open.append(el("span", `file-tile ${kind.cls}`, kind.tile), meta);
-    const dl = el("a", "file-btn", "⤓") as HTMLAnchorElement;
-    dl.href = fileHref(stored, name, true);
-    dl.setAttribute("download", name);
-    dl.title = "Download";
-    dl.setAttribute("aria-label", `Download ${name}`);
     card.append(open, dl);
     a.replaceWith(card);
   });
@@ -493,6 +522,11 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => fillSizes(ref.current), [html]);
+  // New cards show what already plays, before anyone sees them; the sound itself is never part of the page.
+  useLayoutEffect(() => {
+    paintAudio(ref.current);
+    return audioLeft;
+  }, [html]);
   useEffect(() => {
     void drawDiagrams(ref.current);
     return redrawOnTheme(ref.current);
@@ -500,8 +534,19 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   return (
     <>
     <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }}
-      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".code-copy, .draft-copy, .path-chip, .tk-link, .path-fold-btn, .diagram")) e.stopPropagation(); }}
+      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".file-card.audio, .code-copy, .draft-copy, .path-chip, .tk-link, .path-fold-btn, .diagram")) e.stopPropagation(); }}
+      onInput={(e) => {
+        const slider = e.target as HTMLInputElement;
+        const card = slider.closest<HTMLElement>(".file-card.audio");
+        if (card) seekAudio(card.dataset.stored!, Number(slider.value));
+      }}
       onClick={(e) => {
+        const recording = (e.target as HTMLElement).closest<HTMLElement>(".file-card.audio");
+        if (recording) {
+          e.stopPropagation(); // e.g. a click on the ticket description opens its editor
+          if ((e.target as HTMLElement).closest(".audio-play")) toggleAudio(recording.dataset.stored!);
+          return;
+        }
         const srcBtn = (e.target as HTMLElement).closest(".diagram-src-btn");
         if (srcBtn) {
           e.stopPropagation();

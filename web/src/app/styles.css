@@ -3260,6 +3260,23 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
   .chat-composer .draft-files .file-btn { width: var(--tap); height: var(--tap); }
 }
 .file-btn:hover { background: var(--surface-2); color: var(--text); }
+/* A recording (Transcript.tsx, audioPlayer.ts): a round play button in the tile's place; the slider's row shows once it
+   was played, in its own card only. */
+.file-card.audio { flex-wrap: wrap; vertical-align: top; column-gap: var(--sp-3); padding: var(--sp-2h) var(--sp-1) var(--sp-2h) var(--sp-3); }
+.file-card.audio .file-btn { width: var(--tap); height: var(--tap); }
+.file-card.audio [hidden] { display: none; }
+.audio-play {
+  flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: 50%;
+  background: var(--accent-strong); color: var(--on-accent); cursor: pointer; touch-action: manipulation; transition: transform var(--dur-fast) var(--ease-out);
+}
+.audio-play:active { transform: scale(0.94); }
+.audio-play .pause, .audio-play.on .play { display: none; }
+.audio-play.on .pause { display: block; }
+.audio-seek { flex: 1 0 100%; display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding-right: var(--sp-3); }
+.audio-seek input { flex: 1; min-width: 0; height: var(--tap); margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.audio-time { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .audio-play { transition: none; } .audio-play:active { transform: none; } }
+.chat-log .conv-msg.user .file-card.audio :focus-visible { outline-color: var(--accent); }
 .file-cards { display: flex; flex-wrap: wrap; gap: var(--sp-2h); }
 .file-cards .file-card { margin: 0; }
 .draft-files { padding: var(--sp-1) 0; }

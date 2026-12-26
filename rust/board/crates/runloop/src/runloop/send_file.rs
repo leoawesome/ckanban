@@ -74,7 +74,7 @@ fn copy_checked(path: &str, roots: &[PathBuf], outputs: &Path, attach: &Path, be
     }
     let name = files::clean_file_name(&real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let Some(ext) = files::upload_ext("application/octet-stream", Some(&name)) else {
-        return Err((415, format!("The chat can't show this kind of file (images, PDF, Word, Excel, PowerPoint, text and code files can). {}", fallback(path, &outputs))));
+        return Err((415, format!("The chat can't show this kind of file ({} can). {}", files::KINDS, fallback(path, &outputs))));
     };
     if meta.len() as usize > files::MAX_ATTACHMENT_BYTES {
         return Err((

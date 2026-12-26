@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
+use ckanban_board::tickets::files::ext_alt;
 use ckanban_core::DataDir;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -39,17 +40,14 @@ const SHOWN_MAX: usize = 50;
 /// Pages of the log (512 KB each) read at most for a report.
 const REPORT_LOG_PAGES: usize = 8;
 
-/// `ATTACHMENT_NAME_SRC`'s extensions (`src/board/attachments.ts`: images, documents, text and code).
-const EXTS: &str = "png|jpg|gif|webp|pdf|docx|xlsx|pptx|txt|md|csv|tsv|json|js|jsx|ts|tsx|py|rb|go|java|c|h|cpp|cs|php|swift|kt|rs|html|css|yaml|yml|xml|toml|ini|log|sql|sh";
-
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?-u:\b)(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})(?-u:\b)").unwrap()
 });
 static ATTACHMENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\S*?attachments/([0-9a-f]{32}\.(?:png|jpg|gif|webp))(?-u:\b)").unwrap());
 static IMAGE_MD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"!\[[^\]]*\]\(\s*<?\S*?attachments/([0-9a-f]{32}\.(?:png|jpg|gif|webp))>?\s*\)").unwrap());
-static FILE_MD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\[[^\]]*\]\(\s*<?\S*?attachments/([0-9a-f]{{32}}\.(?:{EXTS}))(?-u:\b)>?\s*\)")).unwrap());
-static FILE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\S*?attachments/([0-9a-f]{{32}}\.(?:{EXTS}))(?-u:\b)")).unwrap());
+static FILE_MD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\[[^\]]*\]\(\s*<?\S*?attachments/([0-9a-f]{{32}}\.(?:{}))(?-u:\b)>?\s*\)", ext_alt())).unwrap());
+static FILE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\S*?attachments/([0-9a-f]{{32}}\.(?:{}))(?-u:\b)", ext_alt())).unwrap());
 
 /// `scrub`: hides the data folder, the home folder and anything that looks like a secret or token.
 pub fn scrub(text: &str, data_root: Option<&str>, home: &str) -> String {

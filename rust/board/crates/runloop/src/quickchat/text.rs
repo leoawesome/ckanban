@@ -11,6 +11,8 @@ use serde_json::Value;
 use crate::prompts::rules::WRITING_RULE;
 use crate::runs::js as rjs;
 use crate::sessions::js;
+pub use crate::sessions::text::{FILES_NOTE, IMAGES_NOTE};
+use crate::tickets::files::{ext_alt, image_type_of};
 
 /// Longest title (UTF-16 units), from Rename or the first message.
 pub const TITLE_MAX: usize = 80;
@@ -87,18 +89,9 @@ pub fn quick_chat_keys_note(names: &[String]) -> String {
     format!("{saved} {}", *crate::prompts::rules::QUICK_CHAT_PLAIN_WORDS)
 }
 
-const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "gif", "webp"];
-const FILE_EXTS: [&str; 35] = [
-    "pdf", "docx", "xlsx", "pptx", "txt", "md", "csv", "tsv", "json", "js", "jsx", "ts", "tsx", "py", "rb", "go", "java", "c", "h",
-    "cpp", "cs", "php", "swift", "kt", "rs", "html", "css", "yaml", "yml", "xml", "toml", "ini", "log", "sql", "sh",
-];
-pub const IMAGES_NOTE: &str = "Images in this message are local files; open them with the Read tool to see them.";
-pub const FILES_NOTE: &str = "Files attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. If you can't read a file, tell the user which one.";
-
 /// `URL_RE`: the UI's attachment URL, the name as the first group.
 static URL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    let alt = IMAGE_EXTS.iter().chain(FILE_EXTS.iter()).copied().collect::<Vec<_>>().join("|");
-    Regex::new(&format!(r"/api/attachments/([0-9a-f]{{32}}\.(?:{alt}))\b")).unwrap()
+    Regex::new(&format!(r"/api/attachments/([0-9a-f]{{32}}\.(?:{}))\b", ext_alt())).unwrap()
 });
 
 /// `localizeUrls`: the UI's attachment URLs become paths in the attachments folder (no note: a slash command must stay
@@ -119,7 +112,7 @@ pub fn localize_attachments(prompt: &str, dir: &Path) -> String {
     let out = URL_RE.replace_all(prompt, |c: &Captures| {
         let name = &c[1];
         let ext = name.rsplit('.').next().unwrap_or("");
-        if !IMAGE_EXTS.contains(&ext) {
+        if image_type_of(ext).is_none() {
             files = true;
         }
         dir.join(name).to_string_lossy().into_owned()

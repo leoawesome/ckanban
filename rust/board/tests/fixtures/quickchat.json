@@ -113,11 +113,11 @@
       },
       {
         "prompt": "two /api/attachments/0123456789abcdef0123456789abcdef.png and /api/attachments/0123456789abcdef0123456789abcdef.pdf",
-        "expect": "\"two /data/attachments/0123456789abcdef0123456789abcdef.png and /data/attachments/0123456789abcdef0123456789abcdef.pdf\\n\\nFiles attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. If you can't read a file, tell the user which one.\""
+        "expect": "\"two /data/attachments/0123456789abcdef0123456789abcdef.png and /data/attachments/0123456789abcdef0123456789abcdef.pdf\\n\\nFiles attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. The Read tool can't play audio files: work with them by their path, and say so if you can't tell what is in one. If you can't read a file, tell the user which one.\""
       },
       {
         "prompt": "/api/attachments/0123456789abcdef0123456789abcdef.jsx and /api/attachments/0123456789abcdef0123456789abcdef.js",
-        "expect": "\"/data/attachments/0123456789abcdef0123456789abcdef.jsx and /data/attachments/0123456789abcdef0123456789abcdef.js\\n\\nFiles attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. If you can't read a file, tell the user which one.\""
+        "expect": "\"/data/attachments/0123456789abcdef0123456789abcdef.jsx and /data/attachments/0123456789abcdef0123456789abcdef.js\\n\\nFiles attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. The Read tool can't play audio files: work with them by their path, and say so if you can't tell what is in one. If you can't read a file, tell the user which one.\""
       },
       {
         "prompt": "<ckanban-context>x</ckanban-context> /api/attachments/0123456789abcdef0123456789abcdef.webp",
@@ -125,7 +125,7 @@
       },
       {
         "prompt": "head /api/attachments/0123456789abcdef0123456789abcdef.txt\n<ckanban-context>a</ckanban-context>\n<ckanban-context>b</ckanban-context>",
-        "expect": "\"head /data/attachments/0123456789abcdef0123456789abcdef.txt\\n<ckanban-context>a</ckanban-context>\\n<ckanban-context>b\\nFiles attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. If you can't read a file, tell the user which one.\\n</ckanban-context>\""
+        "expect": "\"head /data/attachments/0123456789abcdef0123456789abcdef.txt\\n<ckanban-context>a</ckanban-context>\\n<ckanban-context>b\\nFiles attached to this message are local files. Open images, PDFs and text files with the Read tool. For Word, Excel or PowerPoint files, convert them to text yourself with what this computer already has (for example unzip the file and read its XML, textutil on macOS, python or pandoc); don't ask the user to install anything. The Read tool can't play audio files: work with them by their path, and say so if you can't tell what is in one. If you can't read a file, tell the user which one.\\n</ckanban-context>\""
       },
       {
         "prompt": "bad /api/attachments/0123456789abcdef0123456789abcde.png",

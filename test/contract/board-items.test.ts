@@ -151,8 +151,40 @@ describe("attachments", () => {
     expect(served.headers.get("content-security-policy")).toBe("sandbox");
   });
 
+  test("recordings: checked, kept byte for byte, and sent whole or in parts", async () => {
+    const put = (file: string, body: Uint8Array | string) => raw("POST", "/api/attachments", body as any, { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(file) });
+    // Six MPEG layer 3 frames (128 kbit/s, 44.1 kHz) after an ID3 tag.
+    const frame = new Uint8Array(417).fill(0x55);
+    frame.set([0xff, 0xfb, 0x90, 0x00]);
+    const mp3 = new Uint8Array(10 + 6 * 417);
+    mp3.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
+    for (let i = 0; i < 6; i++) mp3.set(frame, 10 + i * 417);
+    const up = await put("Voice 1.mp3", mp3);
+    expect(up.status).toBe(201);
+    const { url: at, path } = json(up.bytes);
+    expect(at).toMatch(/\.mp3$/);
+    expect(new Uint8Array(readFileSync(path))).toEqual(mp3);
+    const whole = await raw("GET", at);
+    expect([whole.status, whole.headers.get("content-type"), whole.headers.get("accept-ranges"), whole.headers.get("content-range")]).toEqual([200, "audio/mpeg", "bytes", null]);
+    expect(new Uint8Array(whole.bytes)).toEqual(mp3);
+    const size = mp3.length;
+    for (const [range, from, to] of [["bytes=0-1", 0, 1], ["bytes=5-1000", 5, 1000], ["bytes=2000-", 2000, size - 1], ["bytes=-7", size - 7, size - 1], ["bytes=9-999999", 9, size - 1]] as const) {
+      const r = await raw("GET", `${at}?name=x.mp3`, undefined, { range });
+      expect([range, r.status, r.headers.get("content-range"), r.headers.get("content-length"), r.headers.get("content-type")]).toEqual([range, 206, `bytes ${from}-${to}/${size}`, String(to - from + 1), "audio/mpeg"]);
+      expect(new Uint8Array(r.bytes)).toEqual(mp3.slice(from, to + 1));
+    }
+    for (const range of [`bytes=${size}-`, "bytes=5-2", "bytes=-0"]) {
+      const r = await raw("GET", at, undefined, { range });
+      expect([range, r.status, r.headers.get("content-range"), r.bytes.length]).toEqual([range, 416, `bytes */${size}`, 0]);
+    }
+    for (const ext of ["mp3", "m4a", "wav", "ogg", "opus"]) {
+      const r = await put(`words.${ext}`, "just words, no sound");
+      expect([ext, r.status, json(r.bytes)]).toEqual([ext, 400, { error: `file is not a valid ${ext.toUpperCase()} file` }]);
+    }
+  });
+
   test("refused uploads: type, kind of file, empty, fake bytes, over 25 MB", async () => {
-    const unsupported = "this kind of file can't be attached (images, PDF, Word, Excel, PowerPoint, text and code files can)";
+    const unsupported = "this kind of file can't be attached (images, PDF, Word, Excel, PowerPoint, audio, text and code files can)";
     const plain = await raw("POST", "/api/attachments", "hi", { "content-type": "text/plain", "x-file-name": "x.txt" });
     expect([plain.status, json(plain.bytes)]).toEqual([415, { error: unsupported }]);
     const exe = await raw("POST", "/api/attachments", "MZ", { "content-type": "application/octet-stream", "x-file-name": "x.exe" });

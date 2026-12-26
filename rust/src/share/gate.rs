@@ -48,6 +48,7 @@ const BOARD_HEADERS: [&str; 8] = [RUN_HEADER, HUDDLE_HEADER, "x-ckanban-quick-ch
 pub(super) struct Asked<'a> {
     pub get: bool,
     pub query: &'a str,
+    pub headers: &'a HeaderMap,
     pub native: &'a Native,
 }
 
@@ -301,7 +302,8 @@ impl ShareGate {
             return None;
         }
         let query = req.uri().query().unwrap_or_default().to_string();
-        let a = Asked { get, query: &query, native: &self.native };
+        let headers = req.headers().clone();
+        let a = Asked { get, query: &query, headers: &headers, native: &self.native };
         match p {
             ["avatars"] if get => me.read_avatars(&b, first).await,
             ["attachments", name] if get && is_id(name) => me.read_attachment(&b, &who, name, false, &a).await,

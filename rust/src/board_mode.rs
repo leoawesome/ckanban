@@ -1796,6 +1796,7 @@ impl BoardMode {
         let agent_id = header(crate::remote_agents::ID_HEADER);
         let agent = header(write_routes::AGENT_HEADER).map(|n| percent_encoding::percent_decode_str(&n).decode_utf8_lossy().into_owned()).filter(|n| !n.trim().is_empty());
         let headers = h.clone();
+        let part_headers: hyper::HeaderMap = [hyper::header::RANGE, hyper::header::IF_RANGE].into_iter().filter_map(|n| h.get(&n).cloned().map(|v| (n, v))).collect();
         let method = req.method().as_str().to_string();
         let query = req.uri().query().unwrap_or("").to_string();
         // Uploads may be 25 MB; anything bigger is refused by the route (413) without reading it all.
@@ -1905,10 +1906,8 @@ impl BoardMode {
                 *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::NO_CONTENT);
                 r
             }
-            Reply::File(file, headers) => match tokio::fs::read(&file).await {
-                Ok(bytes) => {
-                    use http_body_util::Full;
-                    let mut r = Response::new(Full::new(bytes::Bytes::from(bytes)).map_err(|never| match never {}).boxed());
+            Reply::File(file, headers) => match crate::ranges::file(&file, &part_headers).await {
+                Ok(mut r) => {
                     for (k, v) in headers {
                         if let (Ok(k), Ok(v)) = (hyper::header::HeaderName::from_bytes(k.as_bytes()), hyper::header::HeaderValue::from_str(&v)) {
                             r.headers_mut().insert(k, v);
