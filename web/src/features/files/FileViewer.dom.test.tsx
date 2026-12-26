@@ -7,6 +7,9 @@ afterAll(() => GlobalRegistrator.unregister());
 
 mock.module("./PdfView", () => ({ PdfView: () => null }));
 const actual = await import("../../lib/api/index");
+Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
+/** What the board answers for a path, for the tests in which a file changes; the rest have the fixed answers below. */
+const served = new Map<string, () => Promise<object>>();
 const launches: PromiseWithResolvers<void>[] = [];
 const openFile = mock((_slug: string, _path: string) => {
   const launch = Promise.withResolvers<void>();
@@ -17,7 +20,7 @@ mock.module("../../lib/api", () => ({
   ...actual,
   api: {
     ...actual.api, openFile,
-    ticketFile: async (_slug: string, _id: string, path: string) => path.startsWith("/out/")
+    ticketFile: async (_slug: string, _id: string, path: string) => served.has(path) ? served.get(path)!() : path.startsWith("/out/")
       ? { path: path.slice("/out/sample/outputs/".length), root: "outputs", dir: "/out/sample/outputs", size: 9, tooLarge: path.endsWith("big.html"), content: path.endsWith("big.html") ? null : "words" }
       : path === "src/a.html" || path === "src/prices.pdf" ? { path, root: "project", dir: "/p", size: 9, tooLarge: false, content: "words" }
       : ({ path, root: "project", size: 9000000, tooLarge: path === "large.txt", content: null }),
@@ -322,6 +325,142 @@ test("a half-written comment: the cross, Escape in the page and another link ask
     expect([asks(), shown()]).toEqual([null, null]);
   } finally {
     window.innerWidth = width;
+    act(() => root.unmount());
+  }
+});
+
+test("a file open beside its ticket is read again when the reply ends and when it is opened again", async () => {
+  const { CK } = await import("./mockParts");
+  const width = window.innerWidth;
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { copied = t; } } });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let view!: (path: string, of?: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  let reads = 0;
+  const serve = (path: string, answer: () => object | Promise<object>) => served.set(path, async () => { reads++; return { path, root: "project", dir: "/p", size: 9, tooLarge: false, content: null, ...await answer() }; });
+  const run = (running: boolean, id = "sample") => act(async () => { actual.showTicket("demo", { id, running } as never); await Bun.sleep(0); });
+  const body = () => document.querySelector(".file-viewer .output-body")!;
+  const warning = () => document.querySelector(".file-viewer [role=alert]")?.textContent ?? null;
+  const open = (path: string, of?: string) => act(async () => { view(path, of); await Bun.sleep(0); });
+  try {
+    window.innerWidth = 1280;
+    await act(async () => root.render(createElement(FileLinksProvider, { slug: "demo", ticketId: "sample", ticket: { id: "sample", running: true } as never, panel: { current: null }, children: createElement(Trigger) })));
+
+    let words = "six jars";
+    serve("notes.txt", () => ({ content: words, size: words.length }));
+    await open("notes.txt");
+    expect(body().textContent).toBe("six jars");
+    body().scrollTop = 40;
+    const drawn = body().firstChild;
+    words = "nine jars";
+    // Not at every step of the reply, only at its end.
+    await run(true);
+    expect([body().textContent, reads]).toEqual(["six jars", 1]);
+    await run(false);
+    expect([body().textContent, body().scrollTop, body().firstChild === drawn, reads]).toEqual(["nine jars", 40, true, 2]);
+    // Later news of the ticket, or another ticket's end, reads nothing.
+    await run(false);
+    await run(true, "other");
+    await run(false, "other");
+    expect(reads).toBe(2);
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>(".file-viewer .output-bar button")].find((b) => b.textContent!.trim() === "Copy")!.click());
+    expect(copied).toBe("nine jars");
+
+    // Open on the open file reads it too. The answer that comes last to an older question doesn't count.
+    const slow = Promise.withResolvers<object>();
+    serve("notes.txt", () => slow.promise);
+    await open("notes.txt");
+    expect(body().textContent).toBe("nine jars");
+    serve("notes.txt", () => ({ content: "ten jars" }));
+    await open("notes.txt");
+    await act(async () => { slow.resolve({ content: "older" }); await Bun.sleep(0); });
+    expect(body().textContent).toBe("ten jars");
+
+    // Can't be read any more: the text stays and it says so, until it can.
+    serve("notes.txt", () => Promise.reject(new Error("no such file")));
+    await run(true);
+    await run(false);
+    expect([body().textContent, warning()]).toEqual(["ten jars", "Couldn't read the file again: no such file"]);
+    serve("notes.txt", () => ({ content: "ten jars" }));
+    await open("notes.txt");
+    expect([body().textContent, warning()]).toEqual(["ten jars", null]);
+
+    // A page: a half-written comment stays while the page under it is new.
+    let html = "<p>old price</p>";
+    serve("price.html", () => ({ content: html }));
+    await open("price.html");
+    const frame = () => document.querySelector("iframe")!;
+    await act(async () => {
+      const e = new Event("message");
+      Object.assign(e, { data: { ck: CK, type: "pick", rect: { x: 0, y: 0, w: 9, h: 9 }, part: { kind: "text", words: "old price", near: "", selector: "#price", key: "text|old price|" } } });
+      Object.defineProperty(e, "source", { value: frame().contentWindow });
+      window.dispatchEvent(e);
+    });
+    const note = () => document.querySelector<HTMLTextAreaElement>(".mc-note");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note()!, "Make it green");
+      note()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    html = "<p>new price</p>";
+    await run(true);
+    await run(false);
+    expect(frame().getAttribute("srcdoc")).toContain("new price");
+    expect([note()?.value, document.querySelector("[role=alertdialog]")]).toEqual(["Make it green", null]);
+    await open("price.html");
+    expect(note()?.value).toBe("Make it green");
+    await act(async () => document.querySelector<HTMLButtonElement>(".file-viewer .output-back")!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((b) => b.textContent === "Discard")!.click());
+
+    // A task's file goes by the task's reply. A picture is fetched anew when its size changed, and always on Open.
+    let size = 5;
+    serve("cake.png", () => ({ size }));
+    await open("cake.png", "t_9");
+    const src = () => document.querySelector(".output-image img")!.getAttribute("src");
+    const first = src();
+    await run(true);
+    await run(false);
+    expect(src()).toBe(first);
+    await run(true, "t_9");
+    await run(false, "t_9");
+    expect(src()).toBe(first);
+    size = 6;
+    await run(true, "t_9");
+    await run(false, "t_9");
+    const second = src();
+    expect(second).not.toBe(first);
+    await open("cake.png", "t_9");
+    expect(src()).not.toBe(second);
+  } finally {
+    window.innerWidth = width;
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    served.clear();
+    act(() => root.unmount());
+  }
+});
+
+test("someone a ticket was shared with asks for the file once", async () => {
+  const { LookOnly } = await import("../../lib/lookOnly");
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let view!: (path: string) => void;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  let reads = 0;
+  served.set("notes.txt", async () => { reads++; return { path: "notes.txt", root: "project", dir: "/p", size: 1, tooLarge: false, content: "a" }; });
+  try {
+    await act(async () => root.render(createElement(LookOnly.Provider, { value: "Rosa" }, createElement(FileLinksProvider, { slug: "demo", ticketId: "sample", panel: { current: null }, children: createElement(Trigger) }))));
+    await act(async () => view("notes.txt"));
+    await act(async () => { actual.showTicket("demo", { id: "sample", running: true } as never); actual.showTicket("demo", { id: "sample", running: false } as never); });
+    await act(async () => view("notes.txt"));
+    expect(reads).toBe(1);
+  } finally {
+    served.clear();
     act(() => root.unmount());
   }
 });

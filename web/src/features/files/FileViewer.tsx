@@ -1,7 +1,7 @@
 import { useLookOnly } from "../../lib/lookOnly";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { api, copy, type FileRootName, type Ticket, type TicketFile } from "../../lib/api";
+import { api, copy, onReconnect, subscribe, type FileRootName, type Ticket, type TicketFile } from "../../lib/api";
 import { formatSize } from "../../lib/attachText";
 import { fileFinder, FileLinkContext, type FileLinks } from "../../lib/fileLinkContext";
 import { CheckIcon, ChevronLeftIcon, CloseIcon, CopyIcon } from "../../components/icons";
@@ -57,12 +57,14 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
   now.current = viewing;
   /** The open file's own way out: it asks about a half-written comment. */
   const leave = useRef<Leave | null>(null);
+  /** Reads the open file again. Null on the page of someone it was shared with, which asks once. */
+  const again = useRef<(() => void) | null>(null);
   const links = useMemo<FileLinks>(() => ({
     find: fileFinder(async (paths) => Object.keys((await api.findFiles(slug, ticketId, paths)).found)),
     open: (path, from) => {
       const of = from === ticketId ? undefined : from;
-      // The file that is open already stays, with what is written there.
-      if (now.current?.path === path && now.current.of === of) return;
+      // The file that is open already stays, with what is written there: only its text is read again.
+      if (now.current?.path === path && now.current.of === of) return again.current?.();
       const go = () => setViewing({ path, of });
       if (leave.current) leave.current(go);
       else go();
@@ -77,7 +79,7 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
     <FileLinkContext.Provider value={links}>
       {children}
       {viewing && createPortal(
-        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} chatId={ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} leaveRef={leave} onClose={() => setViewing(null)} />,
+        <FileViewer key={`${viewing.of ?? ""} ${viewing.path}`} slug={slug} ticketId={viewing.of ?? ticketId} chatId={ticketId} ticket={viewing.of ? undefined : ticket} back={back} width={width} path={viewing.path} leaveRef={leave} againRef={again} onClose={() => setViewing(null)} />,
         panel.current ?? document.body,
       )}
     </FileLinkContext.Provider>
@@ -86,13 +88,18 @@ export function FileLinksProvider({ slug, ticketId, ticket, back, ticketWidth, v
 
 type Leave = (go: () => void) => void;
 
-function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRef, onClose }: {
+const sameFile = (a: TicketFile, b: TicketFile) =>
+  a.content === b.content && a.size === b.size && a.tooLarge === b.tooLarge && a.root === b.root && a.dir === b.dir && a.path === b.path;
+
+function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRef, againRef, onClose }: {
   slug: string; ticketId: string;
   /** The ticket whose chat this was opened from: comments on a page go there, also for a file of one of its tasks. */
   chatId: string;
   ticket?: Ticket; back?: string; path: string; onClose: () => void;
   /** Gets this file's way out, for a link that opens another file in its place. */
   leaveRef: MutableRefObject<Leave | null>;
+  /** Gets the way to read this file again, for a link that opens it a second time. */
+  againRef: MutableRefObject<(() => void) | null>;
   /** Its width beside the ticket; null: over the ticket. */
   width: number | null;
 }) {
@@ -100,23 +107,67 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
   const look = useLookOnly();
   const [file, setFile] = useState<TicketFile | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Why the newest try to read it again failed: the text it had stays under it. */
+  const [againError, setAgainError] = useState<string | null>(null);
+  /** Counts the pictures and PDFs asked for: a new number skips the browser's own copy. */
+  const [version, setVersion] = useState(0);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const launchAttempt = useRef(0);
   const [copied, setCopied] = useState(false);
   const phone = usePhone();
 
-  useEffect(() => {
-    let live = true;
+  const shownFile = useRef<TicketFile | null>(null);
+  const reads = useRef(0);
+  /** Reads the file, the first time or again. Only the newest question's answer counts; the same text changes nothing. */
+  const read = async () => {
+    const n = ++reads.current;
     const load = async () => {
       const f = await api.ticketFile(slug, ticketId, path);
       const name = outputName(ticket, path, f);
       // A page or document over the size limit of a project file (pictures inside it) still shows, as in Outputs.
       const whole = f.tooLarge && name && (HTML.test(name) || MARKDOWN.test(name)) ? await api.outputText(slug, ticketId, name) : null;
-      if (live) setFile(whole === null ? f : { ...f, tooLarge: false, content: whole });
+      return whole === null ? f : { ...f, tooLarge: false, content: whole };
     };
-    load().catch((e) => { if (live) setError(e.message); });
-    return () => { live = false; };
+    try {
+      const f = await load();
+      if (n !== reads.current) return;
+      const old = shownFile.current;
+      setError(null);
+      setAgainError(null);
+      if (old && sameFile(old, f)) return;
+      shownFile.current = f;
+      setFile(f);
+      // A picture or PDF shows by its address, with no text to compare.
+      if (old && old.size !== f.size) setVersion((v) => v + 1);
+    } catch (e) {
+      if (n === reads.current) (shownFile.current ? setAgainError : setError)((e as Error).message);
+    }
+  };
+  const readNow = useRef(read);
+  readNow.current = read;
+  useEffect(() => {
+    void readNow.current();
+    return () => { reads.current++; };
   }, [slug, ticketId, path]);
+
+  // The AI may have changed it: read again when its ticket's reply ends (once, not at every step) and after a lost
+  // connection, which may have hidden that end. Not for someone it was shared with.
+  const running = useRef(ticket?.running);
+  useEffect(() => {
+    if (look) return;
+    againRef.current = () => {
+      setVersion((v) => v + 1);
+      void readNow.current();
+    };
+    const off = subscribe((e) => {
+      if (e.type !== "ticket.updated" || e.profile !== slug || e.ticket.id !== ticketId) return;
+      const ended = running.current !== false && !e.ticket.running;
+      running.current = !!e.ticket.running;
+      if (ended) void readNow.current();
+    });
+    const offRe = onReconnect(() => void readNow.current());
+    return () => { againRef.current = null; off(); offRe(); };
+  }, [slug, ticketId, look]);
 
   const close = () => comments.leave(onClose);
   // Beside the ticket it is a companion, not a window on top: Esc closes it first, every other key stays the ticket's.
@@ -164,7 +215,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  const raw = api.ticketFileUrl(slug, ticketId, path);
+  const raw = `${api.ticketFileUrl(slug, ticketId, path)}${version ? `&v=${version}` : ""}`;
   const download = api.ticketFileUrl(slug, ticketId, path, true);
   const folder = file ? file.path.split("/").slice(0, -1).join("/") : "";
 
@@ -209,11 +260,12 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
         )}
         {ticket && shared && !look && <ShareMenu slug={slug} ticket={ticket} name={shared} variant="button" plain={comments.on} text={text} />}
       </div>
+      {againError && <div className="banner error inline file-viewer-again" role="alert">Couldn't read the file again: {againError}</div>}
       <div ref={body} className="output-body" tabIndex={kind === "html" || kind === "pdf" ? -1 : 0}>
         {error ? <div className="banner error inline" role="alert">Couldn't open this file: {error}</div>
           : !file ? <div className="muted">Loading…</div>
           : kind === "image" ? <div className="output-image"><img src={raw} alt={name} /></div>
-          : kind === "pdf" ? <PdfView url={raw} name={name} downloadUrl={download} />
+          : kind === "pdf" ? <PdfView key={version} url={raw} name={name} downloadUrl={download} />
           : text === null ? noPreview
           : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" ref={frame} srcDoc={comments.doc} title={`Preview of ${name}`} />
           : kind === "md" ? <Markdown text={text} wholeLinks />

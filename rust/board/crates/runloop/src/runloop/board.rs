@@ -360,6 +360,8 @@ pub struct RunLoop {
     pub(super) work_now: Mutex<Option<(super::teammate::WorkKey, Arc<super::teammate::WorkNow>)>>,
     /// Chat guests working or waiting, by `<board>/<ticket>/<guest>` (`guest.rs`).
     pub(super) guest_jobs: Mutex<HashMap<String, super::guest::Slot>>,
+    /// The boards being deleted now (`closing.rs`): nothing starts there.
+    pub(super) closing: Mutex<std::collections::HashSet<String>>,
     /// The latest try of each ticket that waits for the online copy, by "slug/id" (`online_wait.rs`).
     pub(super) online_tries: Mutex<HashMap<String, super::online_wait::Try>>,
     /// The tickets with an approved message on its way to their AI (`send_cards.rs`).
@@ -478,6 +480,7 @@ impl RunLoop {
             catalog: std::sync::OnceLock::new(),
             team: std::sync::OnceLock::new(),
             guest_jobs: Mutex::new(HashMap::new()),
+            closing: Mutex::default(),
             online_tries: Mutex::new(HashMap::new()),
             send_due: Default::default(),
             work_now: Mutex::new(None),
@@ -984,6 +987,9 @@ impl RunLoop {
         if self.is_running(slug, id) {
             return Some("A teammate is already working on this ticket".into());
         }
+        if self.closing(slug) {
+            return Some(super::closing::CLOSING.into());
+        }
         let ticket = self.get(slug, id);
         if let Some(t) = &ticket {
             if !t.tool && matches!(t.status.as_str(), "planning" | "backlog") && chat.is_none() {
@@ -1059,8 +1065,8 @@ impl RunLoop {
             }
             // The run's copy, on its own task once nothing uses it: a task's clone whose work is merged into the
             // feature copy goes (`git/feature_clone.rs`), else build output is freed in task clones and tickets
-            // outside a feature (`git/build_free.rs`).
-            if !me.shutting_down() {
+            // outside a feature (`git/build_free.rs`). Not for a board that is being deleted: its copies stay as they are.
+            if !me.shutting_down() && !me.closing(&r.slug) {
                 me.git.tidy_copy_after_run(&r.slug, &r.id);
             }
             me.end_ending(&r);
@@ -1500,7 +1506,7 @@ impl RunLoop {
     /// One step of `drainQueue` before its run: true when a next turn begins.
     fn next_turn(&self, run: &Arc<ActiveRun>) -> bool {
         let _g = self.decide.lock();
-        if self.shutting_down() || self.restart_pending() {
+        if self.shutting_down() || self.restart_pending() || self.closing(&run.slug) {
             return false;
         }
         let Some(t) = self.get(&run.slug, &run.id) else { return false };

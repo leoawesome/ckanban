@@ -1,8 +1,9 @@
 //! The board routes that write (`src/api/profiles.ts`): `POST /api/profiles` (a new board), `PATCH` and `DELETE
-//! /api/profiles/:p` (`detect-setup` is R6's, in `git::routes`). `profile.json` is written pretty with a final newline,
+//! /api/profiles/:p`, `GET /api/profiles/:p/working` (`detect-setup` is R6's, in `git::routes`). `profile.json` is written pretty with a final newline,
 //! keys in Bun's order (a changed key keeps its place, a new one goes last), and `profile.updated` goes out.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use ckanban_core::DataDir;
 use ckanban_core::home::Profile;
@@ -11,6 +12,7 @@ use ckanban_core::record::JsonRecord;
 use serde_json::{Map, Value, json};
 
 use super::files::{drop_snippet_scope, js_string};
+use super::hooks::BoardHooks;
 use super::norm::{TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
 use crate::provider::{CLAUDE, known_provider, provider_help, provider_name};
 use crate::tickets::norm::{OTHER_AIS, provider_setting_keys};
@@ -325,7 +327,7 @@ pub fn setting_names() -> Vec<&'static str> {
 }
 
 /// What comes before an AI's deletion of board `slug`: without `force` it hears what would go (Err); with it, every
-/// title is written down and the work going on there is stopped.
+/// title is written down (`stop_everything` then stops the work).
 fn delete_by_ai(w: &Writes, req: &Req, live: &crate::runloop::live_pass::Live, slug: &str, name: &str) -> Result<(), Refusal> {
     use super::routes::{ask_force, count, forced, names};
     /// Titles shown in the answer; the record has them all.
@@ -339,20 +341,153 @@ fn delete_by_ai(w: &Writes, req: &Req, live: &crate::runloop::live_pass::Live, s
             lost.push(format!("its {}: {}{more}", count(list.tickets.len(), "ticket"), names(list.tickets.iter().take(SHOWN).map(|t| (t.id.as_str(), t.title.as_str())))));
         }
         lost.extend(w.would_lose(slug, &list.tickets));
-        lost.extend(hooks.working(slug).iter().filter(|x| x["kind"] == "quickChat").map(|x| format!("the quick chat {} (\"{}\") is replying", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""))));
+        lost.extend(hooks.board_work(slug).iter().filter_map(|x| {
+            let (id, title) = (x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""));
+            match x["kind"].as_str() {
+                Some("quickChat") => Some(format!("the quick chat {id} (\"{title}\") is replying")),
+                Some("job") => Some(format!("the command of job {id} (\"{title}\") is running")),
+                _ => None,
+            }
+        }));
         return if lost.is_empty() { w.tickets.log_deletion(live, slug, true, &format!("Deleted the board \"{name}\""), &[]) } else { Err(ask_force(&format!("the board \"{name}\" ({slug})"), &lost)) };
     }
     let gone: Vec<(String, String)> = list.tickets.iter().map(|t| (t.id.clone(), t.title.clone())).collect();
-    w.tickets.log_deletion(live, slug, true, &format!("Deleted the board \"{name}\" with its {}", count(gone.len(), "ticket")), &gone)?;
-    for x in hooks.working(slug) {
-        let id = x["id"].as_str().unwrap_or("");
-        match x["kind"].as_str() {
-            Some("run") => super::writer::block(hooks.stop_run(slug, id, None)),
-            Some("huddle") => hooks.close_huddles(slug, id),
-            _ => {}
+    w.tickets.log_deletion(live, slug, true, &format!("Deleted the board \"{name}\" with its {}", count(gone.len(), "ticket")), &gone)
+}
+
+/// How long a deletion waits for the board's work to end.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// The work by name: "“Oak table”", "the quick chat “…”", "the command “…”". A ticket counts once, also with a visitor
+/// or a meeting at work in it.
+fn work_names(work: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for x in work {
+        let title = x["title"].as_str().filter(|t| !t.is_empty()).map(|t| format!("“{t}”"));
+        let name = match x["kind"].as_str() {
+            Some("quickChat") => title.map_or("a quick chat".into(), |t| format!("the quick chat {t}")),
+            Some("job") => title.map_or("a command".into(), |t| format!("the command {t}")),
+            _ => title.unwrap_or("a ticket".into()),
+        };
+        if !out.contains(&name) {
+            out.push(name);
         }
     }
-    Ok(())
+    out
+}
+
+/// "“Oak table”, “Shelf” and 3 more".
+fn few(names: &[String]) -> String {
+    match names {
+        [] => "something".into(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    }
+}
+
+/// Why a person's deletion without `force` is refused.
+fn works_now(work: &[Value]) -> String {
+    let names = work_names(work);
+    let verb = match (names.len(), work.first().and_then(|x| x["kind"].as_str())) {
+        (0 | 1, Some("job")) => "is running",
+        (0 | 1, _) => "is working",
+        _ => "are working",
+    };
+    let line = few(&names);
+    let mut c = line.chars();
+    let line: String = c.next().map(|a| a.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    format!("{line} {verb}. Nothing was deleted.")
+}
+
+/// Stops everything that works on the board and waits for its end, at most `wait`; for a person's deletion and an
+/// AI's. The board is held (`hold_board`), so nothing new starts, but it looks again after every stop all the same.
+/// Err: something didn't end; what was stopped stays stopped, and nothing was deleted. No lock is held here.
+fn stop_everything(hooks: &dyn BoardHooks, slug: &str, wait: Duration) -> Result<(), Refusal> {
+    let end = Instant::now() + wait;
+    let mut asked: Option<(Instant, Vec<Value>)> = None;
+    loop {
+        let left = hooks.board_left(slug);
+        if left.is_empty() {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            let secs = wait.as_secs();
+            return Err((409, format!("Couldn't stop {} in {secs} seconds. Nothing was deleted. Try again in a moment.", few(&work_names(&left)))));
+        }
+        // Asked again for something new, and now and then for what is still there (it may have been starting).
+        if asked.as_ref().is_none_or(|(at, was)| at.elapsed() > Duration::from_secs(2) || left.iter().any(|x| !was.contains(x))) {
+            hooks.stop_board(slug);
+            asked = Some((Instant::now(), left));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Lets work start on the board again, however its deletion ends.
+struct Held<'a>(&'a dyn BoardHooks, &'a str);
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.release_board(self.1);
+    }
+}
+
+/// `DELETE /api/profiles/:p`: what works there ends first, then the board's folder goes.
+fn delete(w: &Writes, req: &Req, data: &DataDir, slug: &str, name: &str) -> Result<Reply, Refusal> {
+    use super::routes::forced;
+    let hooks = w.tickets.hooks();
+    if !hooks.hold_board(slug) {
+        return Err((409, format!("The board \"{name}\" is being deleted already.")));
+    }
+    let _held = Held(&*hooks, slug);
+    if let Some(live) = &req.live {
+        delete_by_ai(w, req, live, slug, name)?;
+    } else {
+        let work = hooks.board_work(slug);
+        if !work.is_empty() {
+            if !forced(req)? {
+                return Err((409, works_now(&work)));
+            }
+            // A program a run started that doesn't say so may not stop everybody's work.
+            req.live_or("Stopping what works on a board to delete it", &*req.from_user)?;
+        }
+    }
+    if let Err(e) = stop_everything(&*hooks, slug, STOP_WAIT) {
+        if let Some(live) = &req.live {
+            let _ = w.tickets.log_deletion(live, slug, true, &format!("That deletion of the board \"{name}\" didn't happen: {}", e.1), &[]);
+        }
+        return Err(e);
+    }
+    let dir = data.profile_dir(slug);
+    let mut gone = std::fs::remove_dir_all(&dir);
+    // A file written while the folder went (a line of a run just over) makes it fail: once more, a moment later.
+    for _ in 0..3 {
+        if gone.as_ref().err().is_none_or(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        gone = std::fs::remove_dir_all(&dir);
+    }
+    w.tickets.forget_board(slug);
+    drop_snippet_scope(w.tickets.root(), slug, &w.tickets.bus);
+    hooks.kill_shells(slug);
+    // Something that started between the last look and the deletion.
+    if !hooks.board_left(slug).is_empty() {
+        hooks.stop_board(slug);
+    }
+    w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": null }));
+    if let (Some(live), Err(e)) = (&req.live, gone)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        let _ = w.tickets.log_deletion(live, slug, true, &format!("That deletion stopped partway ({e}): some files of the board \"{name}\" are still there"), &[]);
+    }
+    Ok(Reply::Empty(204))
+}
+
+/// `GET /api/profiles/:p/working`: what works on the board now, for the question before it is deleted.
+pub fn working(w: &Writes, slug: &str) -> Reply {
+    Reply::Json(200, json!({ "working": w.tickets.hooks().board_work(slug) }))
 }
 
 /// `PATCH`/`DELETE /api/profiles/:p`.
@@ -363,22 +498,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     req.no_strangers("Changing a board's settings")?;
     let folder = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     if req.method == "DELETE" {
-        if let Some(live) = &req.live {
-            delete_by_ai(w, req, live, slug, &js_string(profile.get("name"), slug))?;
-        } else if w.reads.live.board_running(slug) > 0 {
-            return Err((409, "board has running tickets".into()));
-        }
-        let gone = std::fs::remove_dir_all(data.profile_dir(slug));
-        w.tickets.forget_board(slug);
-        drop_snippet_scope(&root, slug, &w.tickets.bus);
-        w.tickets.hooks().kill_shells(slug);
-        w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": null }));
-        if let (Some(live), Err(e)) = (&req.live, gone)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            let _ = w.tickets.log_deletion(live, slug, true, &format!("That deletion stopped partway ({e}): some files of the board \"{}\" are still there", js_string(profile.get("name"), slug)), &[]);
-        }
-        return Ok(Reply::Empty(204));
+        return delete(w, req, &data, slug, &js_string(profile.get("name"), slug));
     }
     let mut b = body_obj(req)?;
     let shared = b.contains_key("teamDefaults");
@@ -632,4 +752,57 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
     }
     Ok(Reply::Json(200, Value::Object(saved)))
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Work that ends `after` this many asks to stop, and then lets one more piece start (`next`).
+    struct Work {
+        asks: AtomicUsize,
+        after: usize,
+        next: bool,
+    }
+    impl BoardHooks for Work {
+        fn working(&self, _: &str) -> Vec<Value> {
+            let n = self.asks.load(Ordering::SeqCst);
+            if n < self.after {
+                vec![json!({ "kind": "run", "id": "t_1", "title": "Oak table" })]
+            } else if self.next && n == self.after {
+                vec![json!({ "kind": "run", "id": "t_2", "title": "Shelf" })]
+            } else {
+                Vec::new()
+            }
+        }
+        fn stop_board(&self, _: &str) {
+            self.asks.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn it_looks_again_after_a_stop_and_gives_up_in_plain_words() {
+        let work = |after, next| Work { asks: AtomicUsize::new(0), after, next };
+        let w = work(1, true);
+        assert_eq!(stop_everything(&w, "b", Duration::from_secs(5)), Ok(()));
+        assert_eq!(w.asks.load(Ordering::SeqCst), 2, "what started after the first stop is stopped too");
+        let quiet = work(0, false);
+        assert_eq!(stop_everything(&quiet, "b", Duration::ZERO), Ok(()));
+        assert_eq!(quiet.asks.load(Ordering::SeqCst), 0);
+        let stuck = stop_everything(&work(99, false), "b", Duration::from_secs(1)).unwrap_err();
+        assert_eq!(stuck, (409, "Couldn't stop “Oak table” in 1 seconds. Nothing was deleted. Try again in a moment.".into()));
+    }
+
+    #[test]
+    fn the_refusal_names_the_work() {
+        let x = |kind: &str, title: Value| json!({ "kind": kind, "title": title });
+        let says = |w: &[Value]| works_now(w).replace(" Nothing was deleted.", "");
+        assert_eq!(says(&[x("run", "Oak table".into()), x("visitor", "Oak table".into())]), "“Oak table” is working.");
+        assert_eq!(says(&[x("run", Value::Null)]), "A ticket is working.");
+        assert_eq!(says(&[x("job", "Backup".into())]), "The command “Backup” is running.");
+        assert_eq!(says(&[x("run", "A".into()), x("quickChat", "Hi".into())]), "“A” and the quick chat “Hi” are working.");
+        let many: Vec<Value> = ["A", "B", "C", "D"].map(|t| x("run", t.into())).to_vec();
+        assert_eq!(says(&many), "“A”, “B” and 2 more are working.");
+    }
 }

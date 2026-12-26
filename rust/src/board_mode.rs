@@ -410,6 +410,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         runs: Some(Arc::new(RunHooks { runs: runs.clone() })),
         schedules: Some(schedules.clone()),
         helper: helper_runner.clone(),
+        chats: Some(chats.clone()),
     }));
     // Once per start, in the background: cards a plain ticket's own run made as part of itself before such cards
     // became its tasks turn into tasks (`own_cards_to_tasks`). Later starts find none left.

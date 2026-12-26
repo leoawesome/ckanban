@@ -115,6 +115,27 @@ impl Files {
         std::fs::read_to_string(file?).ok().and_then(|t| parse(&t))
     }
 
+    /// Saves a job that is there already. False: its file is gone (its board was deleted), and nothing was written. No
+    /// folder is made, so a deletion going on right now can't be undone by it.
+    pub fn save_kept_job(&self, slug: &str, j: &Obj) -> Result<bool, String> {
+        let id = s(j, "id").to_string();
+        let file = self.dir.job(slug, &id).ok_or("bad job id")?;
+        let dir = self.dir.jobs_dir(slug);
+        let mut d = self.jobs.lock();
+        let before = d.mtime(&dir);
+        if !file.exists() {
+            return Ok(false);
+        }
+        // As `atomic_write`, which would make the folder again.
+        let tmp = dir.join(format!("{id}.json.tmp-{}", ckanban_core::atomic::new_id()));
+        if let Err(e) = std::fs::write(&tmp, pretty(j)).and_then(|()| std::fs::rename(&tmp, &file)) {
+            let _ = std::fs::remove_file(&tmp);
+            return if file.exists() { Err(e.to_string()) } else { Ok(false) };
+        }
+        d.saved(&dir, &format!("{id}.json"), Some(j.clone()), before);
+        Ok(true)
+    }
+
     // ---- schedules ----
 
     /// The board's rows for a page read. Files are read with no lock held; Err says the folder can't be read.
@@ -253,6 +274,10 @@ impl Files {
         st
     }
     pub fn save_loop_state(&self, slug: &str, id: &str, st: &Obj) -> Result<(), String> {
+        // A check that ends after its board was deleted doesn't bring the board's folder back.
+        if !self.dir.profile_dir(slug).exists() {
+            return Err(format!("board {slug} is gone"));
+        }
         let mut t = to_text(&Value::Object(st.clone()), Layout::Compact);
         t.push('\n');
         write(&self.dir.loop_state(slug, id), &t)

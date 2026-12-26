@@ -40,6 +40,7 @@ export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = "Ca
 
   const confirm = async () => {
     setBusy(true);
+    setErr(null);
     try {
       await onConfirm();
     } catch (e: any) {

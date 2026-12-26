@@ -373,7 +373,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   top?: ReactNode;
   /** Need me only: cards that just left it on their own. */
   traces?: Trace[];
-  /** A search matched cards elsewhere but none here: the tile folds to its header, so the matches come up the page. */
+  /** A search found no card here: the tile folds to its header, so matches elsewhere come up the page. */
   noMatch?: boolean;
   /** Need me and In Progress, while loading: empty when last seen here (quietTiles.ts), so its low row waits, not grey cards. */
   quiet?: boolean;
@@ -577,16 +577,16 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
           )}
           {!peek && !loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
           {/* Need me and In Progress, empty: only while the last card's shipping moment plays (just the header), then their calm row. */}
-          {empty && phone && (filtered ? <div className="col-empty"><div className="col-empty-title">No matching tickets</div></div> : id !== "review" && id !== "in_progress" && (
+          {empty && phone && id !== "review" && id !== "in_progress" && (
             <div className="col-empty">
               <div className="col-empty-icon" aria-hidden>{PHONE_EMPTY_ICON[id]}</div>
               <div className="col-empty-title">{PHONE_EMPTY[id].title}</div>
               {PHONE_EMPTY[id].text && <div className="col-empty-text">{PHONE_EMPTY[id].text}</div>}
               {id === "backlog" && <button className="btn primary" onClick={() => onAdd(id)}>New ticket</button>}
             </div>
-          ))}
-          {empty && !phone && (filtered || (id !== "review" && id !== "in_progress")) && (
-            <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered || id === "review" ? "No matching tickets" : EMPTY_HINT[id]}</div>
+          )}
+          {empty && !phone && id !== "review" && id !== "in_progress" && (
+            <div className={claude ? "column-drop-hint" : "column-empty"}>{EMPTY_HINT[id]}</div>
           )}
         </div>
       </SortableContext>}
@@ -985,9 +985,9 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     revealed.current = key;
     card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
-  // While a search matches cards somewhere, tiles without one fold to their header (when nothing matches, every tile
-  // keeps saying so).
-  const anyMatch = filtered && !loading && [...byColumn.values()].some((l) => l.length > 0);
+  // While a search matches cards somewhere, tiles without one fold to their header; all of them once it is sure that
+  // nothing matches (App's row over the board says that, once).
+  const folds = filtered && !loading && (!filter?.incomplete || [...byColumn.values()].some((l) => l.length > 0));
 
   // Need me and In Progress as this device last saw them on this board, for the next time it loads. A search shows only part.
   const nowQuiet = (["review", "in_progress"] as const).filter((id) => !byColumn.get(id)?.length && !(id === "in_progress" && byColumn.get("ready")?.length)).join();
@@ -1004,7 +1004,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && dragging && comesBack(dragging) ? (dragging.tracking?.on ? "Tracking only goes off" : "The snooze ends") : undefined} top={c.id === "backlog" ? backlogTop : undefined}
         waitsElsewhere={c.id === "review" && [...byColumn].some(([place, list]) => place !== "review" && list.some((t) => t.attention))}
         worksElsewhere={c.id === "in_progress" && !!byColumn.get("review")?.some((t) => t.running || !!t.familyWorking)}
-        traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
+        traces={c.id === "review" ? traces : undefined} noMatch={folds && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
         collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
     );

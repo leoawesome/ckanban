@@ -1,6 +1,7 @@
 // Words and counts for the Board settings window (BoardSettingsDialog): its five sections, each section's one-line
 // summary in the side list, the unsaved-change count and the footer's lines. Plain helpers, no React, so tests can
 // import them.
+import type { BoardWork } from "../../lib/api";
 import { PROVIDERS, TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
 import { rowCounts, rowKey } from "./taskWho";
 
@@ -31,6 +32,22 @@ export function deleteQuestion(tickets: number | null): string {
   const what = tickets === 0 ? "" : tickets === 1 ? "1 ticket with its chat and the files made in it, and "
     : `${tickets ?? "all"} tickets with their chats and the files made in them, and `;
   return `Deletes ${what}this board's schedules, meetings and memory. This can't be undone.`;
+}
+
+/** What works on the board and is stopped with its deletion; "" when nothing does. A ticket counts once, also with a
+ * visitor in it, and a meeting once, however many teammates work there. */
+export function workLine(work: BoardWork[]): string {
+  const ids: Record<"ticket" | "quick chat" | "meeting" | "command", Set<string | undefined>> =
+    { ticket: new Set(), "quick chat": new Set(), meeting: new Set(), command: new Set() };
+  for (const w of work) {
+    const word = w.kind === "quickChat" ? "quick chat" : w.kind === "huddle" ? "meeting" : w.kind === "job" ? "command" : "ticket";
+    ids[word].add(w.kind === "huddle" ? w.huddle : w.id);
+  }
+  const parts = Object.entries(ids).filter(([, s]) => s.size).map(([word, s]) => ({ word, n: s.size, text: `${s.size} ${word}${s.size === 1 ? "" : "s"}` }));
+  if (!parts.length) return "";
+  const list = parts.length === 1 ? parts[0].text : `${parts.slice(0, -1).map(p => p.text).join(", ")} and ${parts[parts.length - 1].text}`;
+  const one = parts.length === 1 && parts[0].n === 1;
+  return `${list} ${one ? "is" : "are"} ${parts.every(p => p.word === "command") ? "running" : "working"} and will be stopped.`;
 }
 
 /** One setting as the window compares it: its section and its value (anything JSON can hold). */

@@ -34,6 +34,8 @@ pub struct Wired {
     pub schedules: Option<Arc<crate::schedules::Schedules>>,
     /// P1a: the helper (a helper-rule card's Add), set once board mode has made it.
     pub helper: Arc<std::sync::OnceLock<Arc<crate::helper::runner::HelperRunner>>>,
+    /// R7b: the quick chats, to stop them with their board.
+    pub chats: Option<Arc<crate::quickchat::QuickChats>>,
 }
 
 impl BoardHooks for Wired {
@@ -80,6 +82,46 @@ impl BoardHooks for Wired {
     }
     fn working(&self, slug: &str) -> Vec<Value> {
         self.runs.as_ref().map(|r| r.runs.active_list().into_iter().filter(|w| w["board"] == slug).collect()).unwrap_or_default()
+    }
+
+    fn board_work(&self, slug: &str) -> Vec<Value> {
+        let mut out = self.working(slug);
+        out.extend(self.schedules.iter().flat_map(|s| s.running_jobs(slug)));
+        out
+    }
+    fn hold_board(&self, slug: &str) -> bool {
+        self.runs.as_ref().is_none_or(|r| r.runs.hold_board(slug))
+    }
+    fn release_board(&self, slug: &str) {
+        if let Some(r) = &self.runs {
+            r.runs.release_board(slug);
+        }
+    }
+    fn stop_board(&self, slug: &str) {
+        // The meetings first: a teammate's end hands nothing to a ticket any more.
+        if let Some(h) = &self.huddles {
+            h.op(|h| h.stop_board(slug));
+        }
+        if let Some(r) = &self.runs {
+            r.runs.stop_board(slug);
+        }
+        if let Some(c) = &self.chats {
+            for x in c.working().iter().filter(|x| x["board"] == slug) {
+                c.stop(slug, x["id"].as_str().unwrap_or(""));
+            }
+        }
+        if let Some(s) = &self.schedules {
+            s.stop_board(slug);
+        }
+    }
+    fn board_left(&self, slug: &str) -> Vec<Value> {
+        let mut out = self.board_work(slug);
+        let more = self.huddles.iter().flat_map(|h| h.left_on_board(slug)).filter(|x| !out.contains(x)).collect::<Vec<_>>();
+        out.extend(more);
+        if self.runs.as_ref().is_some_and(|r| r.runs.ending_on(slug)) {
+            out.push(json!({ "kind": "run", "title": null, "board": slug }));
+        }
+        out
     }
 
     fn run_state(&self, slug: &str, id: &str) -> super::hooks::RunState {

@@ -45,3 +45,15 @@ test("a run that can't be undone says why, without a stray dot", async () => {
   expect([...document.querySelector(".run-card")!.children].map((c) => c.textContent)).toEqual(["Run finished", "The folder is too big."]);
   expect(document.querySelector(".run-card")!.textContent).not.toContain("·");
 });
+
+test("a run too old to undo still says that its list may have another ticket's files", async () => {
+  await draw({ state: "expired", overlapped: true });
+  expect(document.querySelector(".run-card-note.warn")?.textContent).toContain(WARNING);
+  expect(document.querySelector(".run-card")!.textContent).toContain("Too old to undo");
+  expect(document.querySelector(".run-card-btn")).toBeNull();
+});
+
+test("a run too old to undo that was alone in the folder has no warning", async () => {
+  await draw({ state: "expired" });
+  expect(document.querySelector(".run-card-note")).toBeNull();
+});

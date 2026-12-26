@@ -2,7 +2,7 @@
 // same saved settings, with one Save each. Board settings has one row about teammates that opens Team.
 import { Select } from "../../components/Select";
 import { useEffect, useRef, useState } from "react";
-import { api, type Profile } from "../../lib/api";
+import { api, type BoardWork, type Profile } from "../../lib/api";
 import { useKeepFocusVisible } from "../../hooks/useKeepFocusVisible";
 import { tildePath } from "../../app/appState";
 import { useProviders } from "../../hooks/useProviders";
@@ -20,7 +20,7 @@ import { useBoardForm } from "./useBoardForm";
 import { Fold, Group } from "./settingsParts";
 import { TeamRow } from "./WhoRows";
 import { botNames } from "../../hooks/botNames";
-import { deleteQuestion, FOLDER_NOTE, folderRefusal, foldsHold, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText } from "./boardSettingsText";
+import { deleteQuestion, FOLDER_NOTE, folderRefusal, foldsHold, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText, workLine } from "./boardSettingsText";
 
 type Defaults = Awaited<ReturnType<typeof api.teamDefaults>>;
 type BoardProps = {
@@ -93,6 +93,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   const list = useProviders();
   const [justSaved, setJustSaved] = useState(false);
   const [ticketCount, setTicketCount] = useState<number | null>(null);
+  const [atWork, setAtWork] = useState<BoardWork[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteName, setDeleteName] = useState("");
   // The board as last saved: the "only when changed" fields (done check, big-change lines) compare against it. The
@@ -223,7 +224,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
                 <ChecksSection f={f} slug={profile.slug} />
                 <BoardAiGroups f={f} mates={team.list} />
               </Fold>
-              <DeleteGroup ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />
+              <DeleteGroup ticketCount={ticketCount} onDelete={() => { setAtWork([]); setConfirmDelete(true); api.boardWork(profile.slug).then(setAtWork).catch(() => {}); }} />
             </> : <>
             <h3 className="sr-only">{shared ? "Settings for all boards" : `Settings for ${board.name}`}</h3>
             <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own."
@@ -253,10 +254,20 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
           confirmLabel="Delete board"
           busyLabel="Deleting…"
           onCancel={() => { setConfirmDelete(false); setDeleteName(""); }}
-          onConfirm={async () => { await api.deleteProfile(profile.slug); page.onDeleted(); }}
+          onConfirm={async () => {
+            try {
+              // `force` only for what the window said: work that started since is refused, then shown for a second press.
+              await api.deleteProfile(profile.slug, !!workLine(atWork));
+            } catch (e) {
+              await api.boardWork(profile.slug).then(setAtWork).catch(() => {});
+              throw e;
+            }
+            page.onDeleted();
+          }}
           confirmDisabled={deleteName.trim() !== profile.name.trim()}
         >
           <p>{deleteQuestion(ticketCount)}</p>
+          <div role="status">{workLine(atWork) && <p><b>{workLine(atWork)}</b></p>}</div>
           <p className="muted">Your folder <code>{profile.path}</code>, its version history and your Claude Code chats are not touched.</p>
           <label className="confirm-type">
             <span>Type <b>{profile.name}</b> to delete it</span>

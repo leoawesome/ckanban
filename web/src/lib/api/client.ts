@@ -17,7 +17,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
   const parts = Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`);
   return parts.length ? `?${parts.join("&")}` : "";
 };
-import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
+import type { BoardWork, Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
@@ -258,7 +258,9 @@ export const api = {
   saveTeamDefaults: (slug: string, teamDefaults: Partial<Profile>) => req<Partial<Profile>>("PATCH", `/api/profiles/${slug}`, { teamDefaults }),
   smallDefault: (slug: string, smallJob: string, shared: boolean) => req<void>("PATCH", `/api/profiles/${slug}`, { smallJob, ...(shared ? { teamDefaults: {} } : {}) }),
   updateProfile: (slug: string, p: Partial<Profile>) => req<Profile>("PATCH", `/api/profiles/${slug}`, p),
-  deleteProfile: (slug: string) => req<void>("DELETE", `/api/profiles/${slug}`),
+  /** `force`: also stops what works there (`boardWork`); without it the server refuses (409) while something does. */
+  deleteProfile: (slug: string, force = false) => req<void>("DELETE", `/api/profiles/${slug}${force ? "?force=1" : ""}`),
+  boardWork: (slug: string) => req<{ working: BoardWork[] }>("GET", `/api/profiles/${slug}/working`).then((r) => r.working),
   detectSetup: (slug: string) => req<SetupDetection>("POST", `/api/profiles/${slug}/detect-setup`),
   /** The done check the board suggests for the folder; an empty command when none was found. */
   detectCheck: (slug: string) => req<{ command: string; from: string | null }>("POST", `/api/profiles/${slug}/detect-check`, {}),

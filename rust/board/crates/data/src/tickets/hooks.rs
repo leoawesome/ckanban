@@ -93,11 +93,27 @@ pub trait BoardHooks: Send + Sync {
     fn cancel_jobs(&self, _slug: &str, _job_ids: &[String], _titles: &std::collections::HashMap<String, String>, _by: Option<&str>) -> Vec<Value> {
         Vec::new()
     }
-    /// The ticket's run, if any (R7a).
     /// Everything that works on board `slug` now (`RunLoop::active_list`): runs, visitors, quick chats, huddles.
     fn working(&self, _slug: &str) -> Vec<Value> {
         Vec::new()
     }
+    /// `working` and the board's running command jobs (kind "job"): what a deletion of the board stops.
+    fn board_work(&self, slug: &str) -> Vec<Value> {
+        self.working(slug)
+    }
+    /// The board is being deleted: nothing new starts there until `release_board`. False: it is being deleted already.
+    fn hold_board(&self, _slug: &str) -> bool {
+        true
+    }
+    fn release_board(&self, _slug: &str) {}
+    /// Asks everything on the board to stop, and doesn't wait. Called again while something hasn't ended.
+    fn stop_board(&self, _slug: &str) {}
+    /// What of the board hasn't ended yet: `board_work`, and what is no work any more but still has a process or writes
+    /// its end down (a teammate between two turns of a meeting, a run just over).
+    fn board_left(&self, slug: &str) -> Vec<Value> {
+        self.board_work(slug)
+    }
+    /// The ticket's run, if any (R7a).
     fn run_state(&self, _slug: &str, _id: &str) -> RunState {
         RunState::default()
     }

@@ -657,6 +657,9 @@ impl Schedules {
         let _g = self.fire_lock.lock();
         let now = self.now();
         for (slug, _) in self.files.boards() {
+            if self.d.runs.closing(&slug) {
+                continue;
+            }
             for listed in self.files.list_schedules(&slug) {
                 // The file as it is now: a schedule paused, changed or deleted since the list was read isn't brought back.
                 let Some(s) = self.files.get_schedule(&slug, st(&listed, "id")) else { continue };

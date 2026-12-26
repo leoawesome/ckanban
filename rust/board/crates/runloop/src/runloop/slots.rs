@@ -221,7 +221,7 @@ impl RunLoop {
     /// `dispatch`: replies waiting for a slot first (oldest first), then Ready tickets in order.
     pub fn dispatch(&self, slug: &str) {
         let _g = self.decide.lock();
-        if self.restart_pending() || self.shutting_down() {
+        if self.restart_pending() || self.shutting_down() || self.closing(slug) {
             return;
         }
         let Some(profile) = self.profile(slug) else { return };

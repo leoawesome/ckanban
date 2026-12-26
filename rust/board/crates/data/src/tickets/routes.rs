@@ -218,7 +218,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::runloop_wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::chat_wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if super::upper_routes::chat_extras_wanted(m, rest) => true,
-        ("GET", ["profiles", _, "commands"]) | ("GET", ["profiles", _, "new-tickets", _]) => true,
+        ("GET", ["profiles", _, "commands" | "working"]) | ("GET", ["profiles", _, "new-tickets", _]) => true,
         ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards" | "proposal-cards" | "idea-cards", _]) => {
             true
         }
@@ -422,6 +422,9 @@ impl Writes {
                     return Some(super::profiles::routes(self, req, slug).unwrap_or_else(err));
                 }
                 if p.len() == 3 {
+                    if p[2] == "working" {
+                        return Some(super::profiles::working(self, slug));
+                    }
                     if p[2] == "commands" {
                         return Some(super::upper_routes::board_commands(&self.profile(slug).unwrap_or_default()));
                     }

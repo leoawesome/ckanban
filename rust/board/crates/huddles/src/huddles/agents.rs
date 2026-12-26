@@ -1353,6 +1353,23 @@ impl HuddleRunner for Agents {
             .collect()
     }
 
+    fn on_board(&self, slug: &str) -> Vec<String> {
+        let prefix = format!("{slug}/");
+        self.runs.lock().keys().filter(|k| k.starts_with(&prefix)).cloned().collect()
+    }
+
+    fn stop_board(&self, slug: &str) {
+        let prefix = format!("{slug}/");
+        let runs: Vec<Arc<AgentRun>> = self.runs.lock().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, r)| r.clone()).collect();
+        for run in runs {
+            let mut st = run.st.lock();
+            st.stop_requested = true;
+            if let Some(h) = &st.handle {
+                h.stop();
+            }
+        }
+    }
+
     fn turn_cost(&self, slug: &str, hid: &str, handle: &str) -> f64 {
         self.run(slug, hid, handle).and_then(|r| r.st.lock().turn.as_ref().map(|t| t.values().sum())).unwrap_or(0.0)
     }

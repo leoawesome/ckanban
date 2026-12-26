@@ -591,6 +591,9 @@ impl Schedules {
         }
         let _done = Done(&self.ticking);
         for (slug, _) in self.files.boards() {
+            if self.d.runs.closing(&slug) {
+                continue;
+            }
             for l in self.files.list_loops(&slug) {
                 if l.get("enabled") != Some(&Value::Bool(true)) {
                     continue;

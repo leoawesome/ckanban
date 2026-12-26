@@ -6,7 +6,7 @@ use super::text::js_trim;
 pub(super) const MAX: usize = 200;
 
 /// A reply without the run's own result line, which is never shown.
-pub(super) fn without_result(text: &str) -> String {
+pub fn without_result(text: &str) -> String {
     text.split('\n').filter(|l| !l.contains("CKANBAN_RESULT:")).collect::<Vec<_>>().join("\n")
 }
 

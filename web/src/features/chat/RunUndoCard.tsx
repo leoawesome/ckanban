@@ -109,7 +109,7 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
         <button type="button" className="btn ghost small run-card-more" onClick={() => setAll(true)}>Show all {count}</button>
       )}
       {beyond > 0 && shown.length === files.length && <div className="run-card-meta">and {beyond} more</div>}
-      {run.overlapped && can && (
+      {run.overlapped && (can || run.state === "expired") && (
         <div className="run-card-note warn">{overlapText(run)}</div>
       )}
       {note && (

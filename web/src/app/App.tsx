@@ -1200,6 +1200,8 @@ export function App() {
   }, [lookup, ticketsLoaded, takeExtra]);
   // A search can find more finished cards than one answer holds: Done counts the rest and loads them as it does its own.
   const foundMore = lookup && result?.request === lookup && !activeFilters.length ? result.more : 0;
+  // Known only once Done was searched too. The tiles then fold (Board) and one row over them says it (ChatLine).
+  const noneFound = filtering && ticketsLoaded && !doneStatus && shownTickets.length + foundMore === 0;
   const [foundLoading, setFoundLoading] = useState(false);
   const loadMoreFound = useCallback(() => {
     if (!result || foundLoading) return;
@@ -1817,15 +1819,15 @@ export function App() {
             </Suspense>
           </main>
         ) : <>
-          {!phone && (activeFilters.length > 0 || !!typedWords) && <div className="silver-results">
+          {!phone && (activeFilters.length > 0 || !!typedWords || noneFound) && <div className="silver-results">
             {/* The tiles count the matches; the field's x takes a search off. */}
             {activeFilters.length > 0 && <>
               <span><b>{activeFilters.map((f) => f.label).join(", ")}</b></span>
               <button className="link-btn" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
             </>}
-            <ChatLine text={typedWords} className="silver-results-chats" onOpen={() => setCommandBar(typedWords)} />
+            <ChatLine text={typedWords} className="silver-results-chats" none={noneFound ? { filtered: tagsWanted.length + activeFilters.length > 0 } : undefined} onOpen={() => setCommandBar(typedWords)} />
           </div>}
-          {phone && <ChatLine text={typedWords} className="board-search-status" onOpen={() => setCommandBar(typedWords)} />}
+          {phone && <ChatLine text={typedWords} className="board-search-status" none={noneFound ? { filtered: tagsWanted.length + activeFilters.length > 0, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined} onOpen={() => setCommandBar(typedWords)} />}
           {/* Keep feedback available when phone search is folded. */}
           <div className={doneStatus ? "board-search-status" : "sr-only"}>
             <span role="status">{doneStatus || (filtering ? matchLine(shownTickets.length + foundMore) : "")}</span>

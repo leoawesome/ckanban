@@ -215,3 +215,64 @@ test("Small jobs saved under a teammate's older name shows that teammate, and pi
   await settled(20);
   expect(all("button").some((b) => b.textContent === "Save" && !(b as HTMLButtonElement).disabled)).toBe(false);
 });
+
+/** Opens the delete window of a board where `working` works, and answers its deletions with `answers`, in order. */
+const deleteWindow = async (working: unknown[], answers: Response[]) => {
+  const now = { working }, asked: string[] = [];
+  const base = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { asked.push(path); return answers.shift()!; }
+    if (path.endsWith("/working")) return Response.json({ working: now.working });
+    return base(path, init);
+  }) as unknown as typeof fetch;
+  let gone = 0;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root.render(createElement(BoardSettingsDialog, { profile: board as never, onDirty: () => {}, onClose() {}, onSaved() {}, onDeleted() { gone++; } }));
+  (await wait(() => all("button").find((b) => b.textContent!.startsWith("Delete board")))).click();
+  const text = () => document.querySelector(".confirm-body")?.textContent ?? "";
+  await wait(text);
+  await type(document.querySelector<HTMLInputElement>(".confirm-type input")!, "Shop");
+  const press = async () => { document.querySelector<HTMLButtonElement>(".confirm-actions .btn.danger")!.click(); await settled(20); };
+  return { now, asked, text, press, gone: () => gone };
+};
+const oak = { kind: "run", id: "t_1", title: "Oak table" };
+
+test("the delete window says what works on the board, and only then stops it", async () => {
+  const w = await deleteWindow([oak], [new Response(null, { status: 204 })]);
+  await wait(() => w.text().includes("1 ticket is working and will be stopped."));
+  await w.press();
+  expect(w.asked).toEqual(["/api/profiles/shop?force=1"]);
+  expect(w.gone()).toBe(1);
+});
+
+test("a quiet board has no such line, and is deleted without stopping anything", async () => {
+  const w = await deleteWindow([], [new Response(null, { status: 204 })]);
+  expect(w.text()).not.toContain("will be stopped");
+  await w.press();
+  expect(w.asked).toEqual(["/api/profiles/shop"]);
+  expect(w.gone()).toBe(1);
+});
+
+test("work that started meanwhile: the refusal and the line show, and the second press stops it", async () => {
+  const w = await deleteWindow([], [Response.json({ error: "“Oak table” is working. Nothing was deleted." }, { status: 409 }), new Response(null, { status: 204 })]);
+  w.now.working = [oak];
+  await w.press();
+  await wait(() => w.text().includes("1 ticket is working and will be stopped."));
+  expect(document.querySelector(".confirm-body .form-error")!.textContent).toBe("“Oak table” is working. Nothing was deleted.");
+  expect(w.gone()).toBe(0);
+  await w.press();
+  expect(w.asked).toEqual(["/api/profiles/shop", "/api/profiles/shop?force=1"]);
+  expect(w.gone()).toBe(1);
+});
+
+test("the old refusal is gone while the board is being deleted", async () => {
+  const w = await deleteWindow([oak], [Response.json({ error: "Couldn't stop “Oak table”." }, { status: 409 })]);
+  await wait(() => w.text().includes("will be stopped"));
+  await w.press();
+  expect(w.text()).toContain("Couldn't stop");
+  const base = globalThis.fetch;
+  globalThis.fetch = ((path: string, init?: RequestInit) => (init?.method === "DELETE" ? new Promise(() => {}) : base(path, init))) as unknown as typeof fetch;
+  await w.press();
+  expect(w.text()).not.toContain("Couldn't stop");
+  expect(document.querySelector(".confirm-actions .btn.danger")!.textContent).toBe("Deleting…");
+});

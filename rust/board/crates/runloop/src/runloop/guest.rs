@@ -656,6 +656,10 @@ pub struct Slot {
     /// The turn running now.
     pub current: Option<String>,
     pub queue: VecDeque<Job>,
+    /// The turn's process, once it started.
+    pub handle: Option<Arc<crate::provider::RunHandle>>,
+    /// Its board is being deleted: a turn still starting ends as soon as its process is there.
+    pub stop: bool,
 }
 
 /// A message to a guest, as it waits for its turn.
@@ -961,6 +965,9 @@ impl RunLoop {
             return Ok(turn);
         }
         let full = format!("{slug}/{id}/{}", pick.key);
+        if self.closing(slug) {
+            return Err(RunError::conflict(super::closing::CLOSING));
+        }
         // The stub is written under the jobs lock, so the running turn never looks for a waiting turn not written yet
         // (this lock is taken before the board's, never after).
         let mut jobs = self.guest_jobs.lock();
@@ -996,6 +1003,9 @@ impl RunLoop {
     /// A held turn goes in its guest's line (`guest_held`): it runs now when the guest is free, else after its turn.
     pub(super) fn guest_enqueue(&self, slug: &str, id: &str, mut job: Job, who: &str) -> Result<(), RunError> {
         let full = format!("{slug}/{id}/{}", job.pick.key);
+        if self.closing(slug) {
+            return Err(RunError::conflict(super::closing::CLOSING));
+        }
         let mut jobs = self.guest_jobs.lock();
         let slot = jobs.entry(full.clone()).or_default();
         let busy = slot.current.is_some();
@@ -1071,6 +1081,25 @@ impl RunLoop {
                     return;
                 }
             }
+        }
+    }
+
+    /// The board is being deleted: its visitors' answers stop and their waiting messages are dropped (each says so on
+    /// its ticket, for a board that stays after all). Doesn't wait for the ends.
+    pub(super) fn stop_guests(&self, slug: &str) {
+        let pre = format!("{slug}/");
+        let mut dropped: Vec<(String, Job)> = Vec::new();
+        for (key, slot) in self.guest_jobs.lock().iter_mut().filter(|(k, _)| k.starts_with(&pre)) {
+            slot.stop = true;
+            if let Some(h) = &slot.handle {
+                h.stop();
+            }
+            dropped.extend(slot.queue.drain(..).map(|j| (key.clone(), j)));
+        }
+        for (key, j) in dropped {
+            let id = key.split('/').nth(1).unwrap_or("");
+            let end = obj(json!({ "status": "cut", "statusLine": format!("{} was stopped before it answered.", who_name(&j.pick)), "endedAt": ckanban_core::time::iso(self.now()) }));
+            self.guest_patch(slug, id, &j.turn, end, None, None);
         }
     }
 
@@ -1519,6 +1548,13 @@ impl RunLoop {
             Arc::new(move || me.guest_cut(&s, &i, &key, &who))
         };
         self.asks.lock().push((handle.clone(), cut, None));
+        let full = format!("{slug}/{id}/{}", job.pick.key);
+        if let Some(slot) = self.guest_jobs.lock().get_mut(&full) {
+            slot.handle = Some(handle.clone());
+            if slot.stop {
+                handle.stop();
+            }
+        }
         let out = tokio::select! {
             o = handle.wait() => Some(o),
             _ = tokio::time::sleep(Duration::from_millis(GUEST_TIMEOUT_MS)) => None,
@@ -1529,6 +1565,9 @@ impl RunLoop {
         }
         let out = handle.wait().await;
         self.asks.lock().retain(|(h, _, _)| !Arc::ptr_eq(h, &handle));
+        if let Some(slot) = self.guest_jobs.lock().get_mut(&full) {
+            slot.handle = None;
+        }
         drop(work);
         drop(tx);
         let _ = writer.await;

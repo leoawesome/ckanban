@@ -634,12 +634,24 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .filter-chips { display: flex; gap: var(--sp-2h); flex-wrap: wrap; }
 /* A phone's search field and its Done button share a row; a computer lays them out in the bar as before. */
 .board-search-row { display: contents; }
-.board-search-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5) 0; }
+.board-search-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-3) var(--sp-6) 0; }
 .board-search-status .btn { min-height: var(--tap); }
-/* The board search's chat line: a row of its own on a phone, in the results row on a desktop. */
+/* The board search's chat line, with what it says when no ticket is found: a row of its own on a phone, in the results
+   row on a desktop. */
 .chat-line { display: inline-flex; align-items: center; gap: var(--sp-2); }
+:is(.board-search-status, .silver-results-chats) > [role="status"] { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+.none-found { color: var(--text); }
+/* A long word is cut, the sentence around it isn't. */
+.none-word { display: inline-flex; align-items: baseline; max-width: 100%; }
+.none-word > b { min-width: 0; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .silver-results-chats { display: flex; align-items: center; gap: var(--sp-3); }
-@media (max-width: 720px) { .chat-line { min-height: var(--tap); } }
+@media (max-width: 720px) {
+  .board-search-status { padding-inline: max(var(--sp-4), env(safe-area-inset-left)) max(var(--sp-4), env(safe-area-inset-right)); }
+  .chat-line { min-height: var(--tap); }
+  /* The sentence, then its buttons side by side. */
+  .board-search-status:has(> .none-found) { gap: 0 var(--sp-5); }
+  .none-found { flex-basis: 100%; }
+}
 .chip {
   display: inline-flex; align-items: center; gap: var(--sp-2h); border: 1px solid var(--border-strong); background: var(--surface);
   border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-3h); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; color: var(--muted);
@@ -6091,6 +6103,7 @@ a.tk-link:hover { text-decoration-style: solid; }
   .file-viewer .output-back { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
   .output-binary a { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
 }
+.banner.inline.file-viewer-again { margin: var(--sp-3) var(--sp-5) 0; }
 .file-viewer-where {
   flex: none; padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -9727,7 +9740,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .silver-header .search.has-tags:focus-within { border-color: var(--accent); }
 .silver-header .search.has-tags input { min-width: calc(var(--tap) + var(--sp-7)); min-height: 0; padding: 0; background: transparent; outline: none; box-shadow: none; }
 .silver-results:empty { display: none; }
-.silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-5); color: var(--muted); }
+.silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-6); color: var(--muted); }
+/* Room over and under it only while it says something: a word without a chat message has no line. */
+.silver-results:has(> :not(.sr-only)) { padding-block: var(--sp-3) var(--sp-2); }
 .silver-header button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
 :is(.silver-header,.phone-nav,.dock) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (min-width: 721px) {
@@ -9868,7 +9883,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    (4px) whole. The tile's header gives that room, so the cards sit --sp-3 under it as before. */
 .board.bento .column-body { flex: none; max-height: calc(min(640px, 72vh) + var(--sp-2)); overflow-y: auto; padding: var(--sp-2) var(--sp-3) var(--sp-3); gap: var(--sp-3); min-height: 0; }
 .board.bento .column.peek .column-body { max-height: none; overflow: visible; }
-/* A search matched other tiles but none here: just the header line, so the matches come up the page. */
+/* A search found nothing here: just the header line, so matches in other tiles come up the page. */
 .board.bento .column.no-match .tile-head { padding-bottom: var(--sp-4); }
 .tile-more { align-self: flex-start; min-height: var(--tap); padding: 0 var(--sp-3); border-radius: var(--r-sm); color: var(--tile-c); font-weight: 600; }
 /* A folded tile: its count and name in one row. */

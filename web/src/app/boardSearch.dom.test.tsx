@@ -51,7 +51,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     await wait(() => requests.length === 1);
     requests[0].reply(Response.json({ error: "Unavailable" }, { status: 503 }));
     await settled(30);
-    expect(has("No matching tickets")).toBe(false);
+    expect(has("No tickets here match")).toBe(false);
     expect(has("0 tickets match")).toBe(false);
     expect(has("Couldn’t search Done")).toBe(true);
     retry()!.click();
@@ -63,7 +63,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     type("Missing");
     await wait(() => requests.length === 3);
     requests[2].reply(page([]));
-    await wait(() => has("No matching tickets"));
+    await wait(() => has("No tickets here match"));
     expect(has("0 tickets match")).toBe(true);
     type("#gem");
     await wait(() => requests.length === 4);
@@ -88,11 +88,11 @@ test("Done search keeps partial results and retries without reporting a false ze
     await wait(() => requests.length === 7);
     expect(requests[6].url.pathname).toContain("/west/");
     requests[6].reply(page([]));
-    await wait(() => has("No matching tickets"));
+    await wait(() => has("No tickets here match"));
     requests[5].reply(page([quartz]));
     await settled(30);
     expect(has("Quartz finished")).toBe(false);
-    expect(has("No matching tickets")).toBe(true);
+    expect(has("No tickets here match")).toBe(true);
     document.querySelector<HTMLButtonElement>('[aria-label="Schedules"]')!.click();
     const tab = () => document.querySelector('.routine-page > header .segmented [aria-pressed="true"]')?.textContent;
     const dockOn = () => document.querySelector('.dock [aria-label="Schedules"]')?.getAttribute("aria-current");
@@ -187,7 +187,7 @@ test("search by ID: a running ticket is found, before pinned cards that only men
     expect(document.querySelector('[data-ticket="t_20261224_wwww"]')!.textContent).toContain("Queued · #2");
     await search("t_20261223_zzzz");
     expect(document.querySelector(".sortable-card")).toBeNull();
-    expect(document.body.textContent).toContain("No matching tickets");
+    expect(document.body.textContent).toContain("No tickets here match “t_20261223_zzzz”");
   });
 });
 
@@ -222,7 +222,7 @@ for (const width of [1280, 390]) test(`chats have the typed word: one line says 
   let indexing = true;
   await searchedBoard(width, [ticket("t_20261201_aaaa", { title: "Boxes", tags: ["shop"] })], () => [], async (search) => {
     await search("Rosa #shop");
-    expect(chatLine()!.textContent).toBe("In chats: 2 messages");
+    expect(chatLine()!.textContent).toBe("2 chat messages on all boards");
     // Asked once for the words as typed, without the tag.
     expect(asked).toEqual(["Rosa"]);
     chatLine()!.click();
@@ -236,10 +236,11 @@ for (const width of [1280, 390]) test(`chats have the typed word: one line says 
     expect((await find(".cmdbar input") as HTMLInputElement).value).toBe("");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
     await until(() => !document.querySelector(".cmdbar"));
+    // No chat has it either, or the chat search fails: the way to every board.
     await search("nobody");
-    expect(chatLine()).toBeNull();
+    expect(chatLine()!.textContent).toBe("Search all boards");
     await search("broken");
-    expect(chatLine()).toBeNull();
+    expect(chatLine()!.textContent).toBe("Search all boards");
     const before = asked.length;
     await search("R");
     expect(asked.length).toBe(before);
@@ -247,12 +248,51 @@ for (const width of [1280, 390]) test(`chats have the typed word: one line says 
     await search("later");
     expect(document.body.textContent).toContain("Still reading older chats");
     indexing = false;
-    await until(() => chatLine()?.textContent === "In chats: 1 message", 5000);
+    await until(() => chatLine()?.textContent === "1 chat message on all boards", 5000);
     expect(document.body.textContent).not.toContain("till reading older chats");
   }, (q) => {
     asked.push(q);
     return q === "Rosa" ? found(2) : q === "later" ? found(indexing ? 0 : 1, indexing) : q === "broken" ? Response.json({ error: "Unavailable" }, { status: 503 }) : found(0);
   });
+}, 15000);
+
+const foundRow = () => document.querySelector(".none-found")?.textContent ?? null;
+const rowButtons = () => [...document.querySelector(".none-found")!.parentElement!.querySelectorAll("button")].map((b) => b.textContent);
+
+for (const width of [1280, 390]) test(`nothing found: the tiles fold and one row says it, with one way on (${width}px)`, async () => {
+  const clear = width < 720 ? ["Clear search"] : [];
+  await searchedBoard(width, [ticket("t_20261201_aaaa", { title: "Boxes", tags: ["shop"] })], () => [], async (search) => {
+    await search("bloom");
+    expect([foundRow(), rowButtons()]).toEqual(["No tickets here match “bloom”", ["15 chat messages on all boards", ...clear]]);
+    expect(document.querySelector(".column:not(.no-match)")).toBeNull();
+    expect(document.querySelector(".column-body")).toBeNull();
+    // Told once: the row's words are not in a live region, the count is.
+    expect(document.querySelector(".none-found")!.closest("[role=status]")).toBeNull();
+    expect([...document.querySelectorAll("[role=status]")].filter((e) => e.textContent === "0 tickets match")).toHaveLength(1);
+    // A tag beside the word can be what hides it.
+    await search("bloom #shop");
+    expect(foundRow()).toBe("No tickets here match “bloom” with this filter");
+    // A typing mistake: the search over all boards forgives it.
+    await search("Boxse");
+    expect([foundRow(), rowButtons()]).toEqual(["No tickets here match “Boxse”", ["Search all boards", ...clear]]);
+    document.querySelector<HTMLButtonElement>(".none-found ~ * button")!.click();
+    const input = await find(".cmdbar input") as HTMLInputElement;
+    expect(input.value).toBe("Boxse");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    await until(() => !document.querySelector(".cmdbar"));
+    // Only a tag: no words to look for elsewhere.
+    await search("#garden");
+    expect([foundRow(), rowButtons()]).toEqual(["No tickets match this filter", width < 720 ? ["Clear filters"] : []]);
+    // A match: no row, its tile open, and the chat line still says where its messages are.
+    await search("Boxes");
+    expect([foundRow(), cardsIn("review"), chatLine()!.textContent]).toEqual([null, ["t_20261201_aaaa"], "1 chat message on all boards"]);
+    if (width < 720) {
+      await search("bloom");
+      [...document.querySelectorAll<HTMLButtonElement>(".app-col button")].find((b) => b.textContent === "Clear search")!.click();
+      await until(() => cardsIn("review").length === 1 && !foundRow());
+      expect(document.querySelector<HTMLInputElement>(".search input")!.value).toBe("");
+    }
+  }, (q) => found(q === "bloom" ? 15 : q === "Boxes" ? 1 : 0));
 }, 15000);
 
 test("phone: All boards keeps the typed words", async () => {

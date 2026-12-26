@@ -135,11 +135,14 @@ fn shown_text(e: &Value) -> Option<(bool, String)> {
     };
     let text = e.get("text").and_then(Value::as_str).unwrap_or("");
     let text = text.split("<ckanban-context").next().unwrap_or("");
-    let text = js::trim(text);
-    if text.is_empty() {
-        return None;
-    }
-    Some((user, text.to_string()))
+    without_result_line(text).map(|t| (user, t))
+}
+
+/// The text without a run's own result line, which the chat never shows; None when nothing else is in it.
+fn without_result_line(text: &str) -> Option<String> {
+    let text = crate::index::ask::without_result(text);
+    let text = js::trim(&text);
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// The messages worth searching among a session's parsed entries.
@@ -238,7 +241,10 @@ impl ChatIndex {
                 let Ok(raw) = std::fs::read(e.path()) else { continue };
                 match serde_json::from_slice::<Doc>(&raw) {
                     Ok(d) if d.format == FORMAT => {
-                        found.insert(sid.to_string(), Session { v: d.v, at: 0.0, msgs: Arc::new(d.msgs) });
+                        // Files saved before the result line was left out still hold it (the same format, so no chat
+                        // is parsed again for it).
+                        let msgs = d.msgs.into_iter().filter_map(|m| if m.text.contains("CKANBAN_RESULT:") { without_result_line(&m.text).map(|text| Msg { text, ..m }) } else { Some(m) }).collect();
+                        found.insert(sid.to_string(), Session { v: d.v, at: 0.0, msgs: Arc::new(msgs) });
                     }
                     // An older format or a broken file: parsed again in the pass.
                     _ => {}
@@ -463,6 +469,29 @@ mod tests {
         assert_eq!(m[0].text, "hello there");
         assert!(m[0].user && !m[1].user);
         assert!(messages(&[msg("   ")]).is_empty());
+    }
+
+    #[test]
+    fn the_hidden_result_line_is_left_out_of_new_text_and_of_saved_files() {
+        let line = r#"CKANBAN_RESULT: {"status":"done","summary":"Status page built"}"#;
+        let m = messages(&[msg(&format!("The page is built.\n\n{line}")), msg(line)]);
+        assert_eq!(m.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["The page is built."]);
+        // A file an older version saved, in the same format.
+        let d = tempfile::tempdir().unwrap();
+        let saved = json!({ "format": 1, "v": "1:1", "msgs": [
+            { "uuid": "a", "at": "1", "user": false, "text": format!("The page is built.\n\n{line}") },
+            { "uuid": "b", "at": "2", "user": false, "text": line },
+            { "uuid": "c", "at": "3", "user": true, "text": "  as it was" },
+        ] });
+        std::fs::write(d.path().join("s1.json"), saved.to_string()).unwrap();
+        let files = crate::provider::claude_files(Some(d.path()));
+        let cache = SessionCache::with_files(files.clone(), None, Arc::new(|| 0.0), Arc::new(|s: &str| s.to_string()));
+        let ix = ChatIndex::new(files, cache, Some(d.path().to_path_buf()));
+        ix.load();
+        let st = ix.state.lock();
+        let s = &st.sessions["s1"];
+        assert_eq!(s.msgs.iter().map(|m| (m.uuid.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("a", "The page is built."), ("c", "  as it was")]);
+        assert_eq!(s.v, "1:1", "its chat isn't parsed again");
     }
 
     #[test]

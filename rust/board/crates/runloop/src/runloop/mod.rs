@@ -38,6 +38,7 @@ pub mod leaving;
 pub mod seat;
 mod recovery;
 mod slots;
+mod closing;
 mod history;
 pub mod undo;
 mod review_size;

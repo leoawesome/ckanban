@@ -35,6 +35,15 @@ export interface VersionHistory {
   repo: RepoKind | null;
 }
 
+/** One thing at work on a board, as `GET /api/profiles/:slug/working` lists it. */
+export interface BoardWork {
+  kind: "run" | "visitor" | "question" | "huddle" | "quickChat" | "job" | (string & {});
+  id?: string;
+  title?: string | null;
+  /** The meeting a teammate works in (kind "huddle"; `id` is its ticket). */
+  huddle?: string;
+}
+
 export interface Profile {
   name: string;
   slug: string;

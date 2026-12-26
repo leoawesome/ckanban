@@ -240,11 +240,12 @@ test("a search folds tiles with no match to their header and brings the first ma
     expect(seen.length).toBe(1);
     expect(seen[0].closest(".col-backlog")).not.toBeNull();
     expect(document.activeElement).toBe(field);
-    // Nothing matches anywhere: every tile keeps saying so.
+    // Nothing matches anywhere: every tile folds (App's row over the board says it; Need me was folded already).
     show("nothing");
     await settle();
-    expect(document.querySelector(".no-match")).toBeNull();
-    expect(document.querySelector(".col-in_progress")?.textContent).toContain("No matching tickets");
+    expect(document.querySelectorAll(".column.no-match")).toHaveLength(4);
+    expect(document.querySelector(".column-body")).toBeNull();
+    expect(document.body.textContent).not.toContain("No matching tickets");
   } finally {
     Element.prototype.scrollIntoView = original;
   }
@@ -386,7 +387,7 @@ test("empty In Progress is one calm blue row that stays a drop target, and a sta
   expect(row()).toBeNull();
   expect(document.querySelector(".col-in_progress .column-body")?.textContent).toBe("");
   await until(row);
-  // A search keeps the full tile with its "No matching tickets".
+  // Under a search it folds to its header like the others, not to the calm row.
   render("done", "zzz");
   expect(row()).toBeNull();
 });
@@ -565,7 +566,7 @@ test("a queued ticket keeps In Progress from counting as empty, and a search or 
   leave();
   boardOf("shop", null);
   expect(quietTiles()).toEqual(["review", "in_progress"]);
-  // Under a search an empty tile says "No matching tickets", never its calm row.
+  // Under a search an empty tile is never its calm row.
   draw([], { slug: "shop", loading: true, filtered: true, filter });
   expect(quietTiles()).toEqual([]);
 });

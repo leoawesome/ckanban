@@ -104,6 +104,12 @@ pub trait HuddleRunner: Send + Sync {
     fn busy(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Every helper of the board with a process, by the same keys: also between two turns or on its way out.
+    fn on_board(&self, _slug: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// The board is being deleted: every helper's run there ends. Doesn't wait.
+    fn stop_board(&self, _slug: &str) {}
     /// What a helper's turn in progress cost so far.
     fn turn_cost(&self, _slug: &str, _hid: &str, _handle: &str) -> f64 {
         0.0
@@ -2591,6 +2597,21 @@ impl Huddles {
 
     /// `stopAll`: every helper's run and the huddle's reply runs end; routing stops until resumed.
     pub fn stop_all(&self, slug: &str, hid: &str) -> R<Obj> {
+        self.stop_seats(slug, hid, "Huddle agents stopped by @you. The tickets' own runs keep going.", "the user stopped it")
+    }
+
+    /// The board is being deleted: its open meetings are stopped (the user can resume them if the board stays) and every
+    /// helper's process ends. Closes nothing, so no helper's copy of the folder goes. Doesn't wait.
+    pub fn stop_board(&self, slug: &str) {
+        for hid in self.files.open(slug).iter().filter(|h| s(h, "status") == "live").map(|h| s(h, "id").to_string()).collect::<Vec<_>>() {
+            if let Err(e) = self.stop_seats(slug, &hid, "Huddle agents stopped: the board was being deleted.", "its board was being deleted") {
+                eprintln!("stopping huddle {slug}/{hid}: {}", e.message);
+            }
+        }
+        self.runner().stop_board(slug);
+    }
+
+    fn stop_seats(&self, slug: &str, hid: &str, text: &str, why: &str) -> R<Obj> {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
         let runner = self.runner();
@@ -2606,10 +2627,10 @@ impl Huddles {
                 }
             }
         })?;
-        self.system(slug, hid, "Huddle agents stopped by @you. The tickets' own runs keep going.", &[])?;
+        self.system(slug, hid, text, &[])?;
         self.user_acted(slug, hid)?;
         if is_auto(&h) {
-            runner.auto_ended(self, slug, hid, "user", "the user stopped it");
+            runner.auto_ended(self, slug, hid, "user", why);
         }
         self.get(slug, hid)
     }
@@ -3010,7 +3031,21 @@ pub(super) fn spawn_blocking(f: impl FnOnce() + Send + 'static) {
 impl Huddles {
     /// The teammates that work in a huddle now, for `RunLoop::active_list`: `id` is the huddle's ticket.
     pub fn working_now(&self) -> Vec<Value> {
-        let mut keys = self.runner().busy();
+        self.listed(self.runner().busy())
+    }
+
+    /// `working_now` for one board, with the teammates that only have a process left, also when the huddle's file is gone
+    /// (its board was just deleted): that process must still be stopped.
+    pub fn left_on_board(&self, slug: &str) -> Vec<Value> {
+        let keys = self.runner().on_board(slug);
+        let known = self.listed(keys.clone());
+        if known.is_empty() && !keys.is_empty() {
+            return vec![json!({ "kind": "huddle", "title": null, "board": slug, "carriesOn": false })];
+        }
+        known
+    }
+
+    fn listed(&self, mut keys: Vec<String>) -> Vec<Value> {
         keys.sort();
         keys.iter()
             .filter_map(|k| {

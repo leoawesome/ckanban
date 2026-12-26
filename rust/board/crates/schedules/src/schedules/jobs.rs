@@ -51,6 +51,44 @@ impl Schedules {
         next
     }
 
+    /// `save_job` for a job that fires or ends. None: its file is gone with its board, so nothing is written or told.
+    fn save_kept(&self, slug: &str, j: &Obj) -> Option<Obj> {
+        let mut next = j.clone();
+        next.insert("updatedAt".into(), now_iso().into());
+        match self.files.save_kept_job(slug, &next) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => eprintln!("[jobs] can't save {slug}/{}: {e}", st(j, "id")),
+        }
+        self.emit(json!({ "type": "job.updated", "profile": slug, "id": st(j, "id"), "job": next }));
+        Some(next)
+    }
+
+    /// The board's commands running now, as `RunLoop::active_list` lists work.
+    pub fn running_jobs(&self, slug: &str) -> Vec<Value> {
+        let mut ids: Vec<String> = self.inflight.lock().iter().filter(|(_, b)| *b == slug).map(|(id, _)| id.clone()).collect();
+        ids.sort();
+        ids.into_iter()
+            .map(|id| {
+                let title = self.files.get_job(slug, &id).map(|j| st(&j, "name").to_string());
+                json!({ "kind": "job", "title": title, "board": slug, "id": id, "carriesOn": false })
+            })
+            .collect()
+    }
+
+    /// The board is being deleted: its commands stop, each with all it started (SIGTERM, 5 s later SIGKILL). Doesn't
+    /// wait for their end.
+    pub fn stop_board(&self, slug: &str) {
+        let ids: Vec<String> = self.inflight.lock().iter().filter(|(_, b)| *b == slug).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            // One just starting has no stopper yet: the caller asks again.
+            let Some(stop) = self.stops.lock().get(&id).cloned() else { continue };
+            if self.board_stops.lock().insert(id) {
+                stop.stop();
+            }
+        }
+    }
+
     pub fn get_job(&self, slug: &str, id: &str) -> Result<Obj, Fail> {
         self.files.get_job(slug, id).ok_or_else(|| fail(404, format!("job {id} not found")))
     }
@@ -374,6 +412,9 @@ impl Schedules {
     pub fn run_job_now(self: &Arc<Self>, slug: &str, id: &str, by: Option<&str>) -> Result<Obj, Fail> {
         let _g = self.job_lock.lock();
         self.recover_once();
+        if self.d.runs.closing(slug) {
+            return Err(fail(409, "This board is being deleted, so nothing new starts on it"));
+        }
         let j = self.credit(self.open_job(slug, id)?, by, "run now");
         Ok(self.fire_job(slug, j, false))
     }
@@ -384,7 +425,8 @@ impl Schedules {
         let mut f = j.clone();
         f.insert("state".into(), "failed".into());
         f.insert("result".into(), Value::Object(result.clone()));
-        let saved = self.save_job(slug, &f);
+        // Its board was deleted meanwhile: nobody to tell.
+        let Some(saved) = self.save_kept(slug, &f) else { return f };
         let source = j.get("sourceTicketId").and_then(Value::as_str).filter(|s| !s.is_empty());
         let command = j.get("action").and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("command");
         if !command {
@@ -448,7 +490,7 @@ impl Schedules {
             let mut s = j.clone();
             s.insert("state".into(), "skipped".into());
             s.insert("result".into(), json!({ "message": format!("skipped: the computer was off at {}", format_at(st(&j, "at"))) }));
-            return self.save_job(slug, &s);
+            return self.save_kept(slug, &s).unwrap_or(s);
         }
         let fired_at = now_iso();
         let mut r = j.clone();
@@ -456,7 +498,7 @@ impl Schedules {
         r.insert("firedAt".into(), fired_at.clone().into());
         r.insert("result".into(), Value::Null);
         // Saved before anything starts: a second tick or a restart finds it running and leaves it alone.
-        let running = self.save_job(slug, &r);
+        let Some(running) = self.save_kept(slug, &r) else { return r };
         let failed = |m: String| self.job_failed(slug, &running, obj(json!({ "message": m })));
         let folder: PathBuf = match self.board_folder(slug) {
             Ok(p) => p,
@@ -485,7 +527,7 @@ impl Schedules {
                     let mut done = running.clone();
                     done.insert("state".into(), "done".into());
                     done.insert("result".into(), json!({ "ticketId": t.id }));
-                    self.save_job(slug, &done)
+                    self.save_kept(slug, &done).unwrap_or(done)
                 }
                 Err((_, e)) => {
                     eprintln!("job {slug}/{} ({}) could not create its ticket: {e}", st(&j, "id"), st(&j, "name"));
@@ -514,11 +556,16 @@ impl Schedules {
                 m2.stops.lock().insert(key, s);
             });
             let ok = result.get("exitCode") == Some(&Value::from(0)) && result.get("timedOut") == Some(&Value::Bool(false)) && !result.contains_key("message");
-            if ok {
+            let stopped = me.board_stops.lock().remove(&id);
+            if ok || stopped {
                 let mut done = running2.clone();
-                done.insert("state".into(), "done".into());
+                done.insert("state".into(), if ok { "done" } else { "cancelled" }.into());
                 done.insert("result".into(), Value::Object(result));
-                me.save_job(&slug2, &done);
+                // Seen only when the board stays after all: the user stopped it, so it is no failure to tell about.
+                if !ok {
+                    done["result"]["message"] = "stopped because its board was being deleted".into();
+                }
+                me.save_kept(&slug2, &done);
             } else {
                 me.job_failed(&slug2, &running2, result);
             }
@@ -574,6 +621,9 @@ impl Schedules {
         self.recover_once();
         let now = self.now();
         for (slug, _) in self.files.boards() {
+            if self.d.runs.closing(&slug) {
+                continue;
+            }
             for j in self.files.open_jobs(&slug) {
                 if !is_open(&j) {
                     continue;

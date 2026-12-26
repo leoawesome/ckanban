@@ -133,8 +133,14 @@ function useChatSearch(text: string, more = false) {
 /**
  * One line under the board's search: how many chat messages, on every board, have the typed words. A click opens ⌘K
  * with them. No line without a match, or when the chat search fails (⌘K has its Retry).
+ * `none`: the board has no ticket for it. The line then says so (the tiles are folded) and always has its button, to the
+ * chats or else to the search over all boards, which forgives typing mistakes; without words only the sentence.
  */
-export function ChatLine({ text, className = "", onOpen }: { text: string; className?: string; onOpen: () => void }) {
+export function ChatLine({ text, className = "", none, onOpen }: {
+  text: string; className?: string; onOpen: () => void;
+  /** `filtered`: a tag or filter is on too. `clear`: phones, where the tiles' "Clear filters" is folded away. */
+  none?: { filtered: boolean; clear?: () => void };
+}) {
   const { data, pending, failed, retry } = useChatSearch(text);
   const indexing = !!data?.indexing;
   useEffect(() => {
@@ -145,13 +151,22 @@ export function ChatLine({ text, className = "", onOpen }: { text: string; class
   const total = failed ? 0 : data?.total ?? 0;
   const reading = !failed && indexing;
   return (
-    <div role="status" className={total || reading ? className : "sr-only"}>
-      {total > 0 && (
-        <button type="button" className="link-btn chat-line" title="Chat messages on every board" onClick={onOpen}>
-          <ChatIcon size={14} />In chats: {total} message{total === 1 ? "" : "s"}
-        </button>
+    <div className={none || total || reading ? className : "sr-only"}>
+      {/* Outside the live region: a screen reader hears "0 tickets match" from the board's own line. */}
+      {none && (
+        <span className="none-found">
+          {text ? <>No tickets here match <span className="none-word">“<b title={text}>{text}</b>”</span>{none.filtered && " with this filter"}</> : "No tickets match this filter"}
+        </span>
       )}
-      {reading && <span>{total > 0 ? "still reading older chats" : "Still reading older chats"}</span>}
+      <span role="status">
+        {(total > 0 || (none && text)) && (
+          <button type="button" className="link-btn chat-line" onClick={onOpen}>
+            {total > 0 ? <><ChatIcon size={14} />{total} chat message{total === 1 ? "" : "s"} on all boards</> : "Search all boards"}
+          </button>
+        )}
+        {reading && <span>{total > 0 ? "still reading older chats" : "Still reading older chats"}</span>}
+      </span>
+      {none?.clear && <button type="button" className="link-btn chat-line" onClick={none.clear}>{text ? "Clear search" : "Clear filters"}</button>}
     </div>
   );
 }

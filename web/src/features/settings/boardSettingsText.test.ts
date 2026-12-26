@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiSummary, boardFields, changes, deleteHelp, deleteQuestion, generalSummary, problemText, SECTIONS, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
+import { aiSummary, boardFields, changes, deleteHelp, deleteQuestion, generalSummary, problemText, SECTIONS, unsavedText, workSummary, workLine, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
@@ -93,4 +93,20 @@ test("deleting a board names what goes, for any number of tickets", () => {
   expect(deleteHelp(1)).toBe(`Deletes its 1 ticket with its chat and files. ${folder}`);
   expect(deleteHelp(0)).toBe(`It has no tickets. ${folder}`);
   expect(deleteHelp(null)).toBe(`Deletes all its tickets with their chats and files. ${folder}`);
+});
+
+test("what works on a board and stops with it, before the board is deleted", () => {
+  const run = (id: string) => ({ kind: "run", id });
+  expect(workLine([])).toBe("");
+  expect(workLine([run("t_1")])).toBe("1 ticket is working and will be stopped.");
+  expect(workLine([run("t_1"), run("t_2"), run("t_3")])).toBe("3 tickets are working and will be stopped.");
+  // A visitor and a side question belong to their ticket: it counts once.
+  expect(workLine([run("t_1"), { kind: "visitor", id: "t_1" }, { kind: "question", id: "t_1" }])).toBe("1 ticket is working and will be stopped.");
+  expect(workLine([{ kind: "quickChat", id: "q_1" }])).toBe("1 quick chat is working and will be stopped.");
+  // Two teammates at work in one meeting are one meeting.
+  expect(workLine([{ kind: "huddle", id: "t_1", huddle: "h_1" }, { kind: "huddle", id: "t_1", huddle: "h_1" }])).toBe("1 meeting is working and will be stopped.");
+  expect(workLine([{ kind: "job", id: "j_1" }])).toBe("1 command is running and will be stopped.");
+  expect(workLine([{ kind: "job", id: "j_1" }, { kind: "job", id: "j_2" }])).toBe("2 commands are running and will be stopped.");
+  expect(workLine([run("t_1"), run("t_2"), { kind: "quickChat", id: "q_1" }, { kind: "job", id: "j_1" }]))
+    .toBe("2 tickets, 1 quick chat and 1 command are working and will be stopped.");
 });

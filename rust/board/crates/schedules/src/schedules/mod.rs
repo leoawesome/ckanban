@@ -22,6 +22,8 @@ pub mod jobs;
 pub mod loops;
 #[cfg(test)]
 mod loops_tests;
+#[cfg(test)]
+mod jobs_tests;
 mod pages;
 pub mod passbook;
 pub mod runs_on;
@@ -33,7 +35,7 @@ pub mod script;
 pub mod sha256;
 pub mod text;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -121,6 +123,8 @@ pub struct Schedules {
     /// Commands still running: id -> board.
     inflight: Mutex<HashMap<String, String>>,
     stops: Mutex<HashMap<String, script::Stopper>>,
+    /// Commands stopped because their board is being deleted (`stop_board`).
+    board_stops: Mutex<HashSet<String>>,
     /// One check or edit of an automation at a time, per `<slug>/<id>`.
     loop_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     grants: Mutex<HashMap<String, Grant>>,
@@ -194,6 +198,7 @@ impl Schedules {
             job_lock: Mutex::new(()),
             inflight: Mutex::new(HashMap::new()),
             stops: Mutex::new(HashMap::new()),
+            board_stops: Mutex::default(),
             loop_locks: Mutex::new(HashMap::new()),
             grants: Mutex::new(HashMap::new()),
             ticking: AtomicBool::new(false),
