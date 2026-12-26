@@ -277,7 +277,8 @@ export const api = {
   /** The done check the board suggests for the folder; an empty command when none was found. */
   detectCheck: (slug: string) => req<{ command: string; from: string | null }>("POST", `/api/profiles/${slug}/detect-check`, {}),
   /** The user's answer when the done check came back: try again, or mark the ticket done anyway. */
-  doneCheck: (slug: string, id: string, action: "retry" | "override") => req<Ticket>("POST", `/api/profiles/${slug}/tickets/${id}/done-check`, { action }),
+  /** `answers`, here and below: the question the tap stood under (the Chat page); 409 when the ticket has moved on. */
+  doneCheck: (slug: string, id: string, action: "retry" | "override", answers?: string) => req<Ticket>("POST", `/api/profiles/${slug}/tickets/${id}/done-check`, { action, answers }),
   /** How many tickets the board has (all, open, Done column cards), without sending them. */
   ticketCount: (slug: string) => req<{ total: number; open: number; doneTotal: number }>("GET", `${t(slug)}?scope=count`),
   /**
@@ -584,7 +585,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; freshChat?: boolean; oneSession?: true; sawStatus?: Status }, signal?: AbortSignal, limit?: number) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; tracking?: boolean; freshChat?: boolean; oneSession?: true; sawStatus?: Status; answers?: string }, signal?: AbortSignal, limit?: number) =>
 {
     const asked = patch.status === "done" ? beforeDone?.(slug, id) : null;
     const save = () => req<Ticket>("PATCH", t(slug, id), patch, signal, limit);
@@ -706,7 +707,7 @@ export const api = {
   /** Whoever rests starts again by itself, at its reset. */
   deskWait: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/wait`, {}),
   /** "Try now": whoever rests starts at once, with the messages that wait for it. */
-  deskTryNow: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/try-now`, {}),
+  deskTryNow: (slug: string, id: string, answers?: string) => req<Ticket>("POST", `${t(slug, id)}/desk/try-now`, { answers }),
   /** Rewind: what going back to one of the user's messages would change (files null: they can't be changed back, filesReason says why). */
   rewindPreview: (slug: string, id: string, uuid: string) =>
     req<{ blocked: string | null; files: { path: string; status: "A" | "D" | "M" }[] | null; filesReason: "no-history" | "no-snapshot" | null; stays?: Stays }>(

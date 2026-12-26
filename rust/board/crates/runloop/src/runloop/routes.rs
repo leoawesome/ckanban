@@ -79,6 +79,16 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
 fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest: &[&str]) -> Result<Reply, Refusal> {
     let view = |id: &str| w.view_now_pub(slug, id);
     let m = req.method.as_str();
+    // A tap on the Chat page counts only for the question it stood under.
+    if matches!(rest, ["done-check"] | ["desk", "try-now"])
+        && let Some(asked) = body_obj(req).unwrap_or_default().get("answers").and_then(Value::as_str)
+        && let Some(t) = runs.tickets.get(slug, id)
+    {
+        let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s));
+        if let Some(no) = crate::index::reply_here::moved_on(&t, session.as_ref(), runs.is_running(slug, id), Some(asked)) {
+            return Err(no);
+        }
+    }
     match rest {
         ["chat"] => chat(runs, w, req, slug, id),
         ["done-check"] => {

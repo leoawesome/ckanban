@@ -13,6 +13,7 @@ pub mod chats;
 pub mod handed;
 pub mod lines;
 pub mod news;
+pub mod others;
 pub mod remind;
 pub mod routes;
 pub mod rules;

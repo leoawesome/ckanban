@@ -425,7 +425,7 @@ pub fn asks_user(t: &Tk, s: Option<&Value>, schedules: &dyn Fn() -> HashSet<Stri
 /// (`tickets/proposal_write.rs`); it waits only when it didn't: the description was edited by hand before it arrived
 /// (`cardWrite.skipped`), or it moves the ticket in its family. A card that wrote the ticket, that the user undid, or
 /// whose text the ticket changed from since it wrote, asks nothing.
-fn proposal_pending(t: &Tk, s: Option<&Value>) -> bool {
+pub(super) fn proposal_pending(t: &Tk, s: Option<&Value>) -> bool {
     let p = get(s, "pendingProposal");
     if !truthy(p) {
         return false;

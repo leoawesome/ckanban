@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { QUICK_PRESS_MS } from "./quickReplyRules";
 
 /**
@@ -41,18 +41,21 @@ export function useTapOrHold(onTap: (text: string) => void, onEdit: (text: strin
 /**
  * Suggested reply chips under Claude's latest message, like other chat apps: a tap sends the reply at once (the chips go
  * away as it shows as the user's message). The first chip, the likely answer, gets a soft highlight. A press and hold
- * (or right-click) puts it in the message box to edit first.
+ * (or right-click) puts it in the message box to edit first. `main`: a button before them that is the likely step instead.
  */
-export function QuickReplies({ replies, onTap, onEdit }: {
+export function QuickReplies({ replies, main, disabled, onTap, onEdit }: {
   replies: string[];
+  main?: ReactNode;
+  disabled?: boolean;
   onTap: (text: string) => void;
   onEdit: (text: string) => void;
 }) {
   const handlers = useTapOrHold(onTap, onEdit);
   return (
-    <div className="quick-row" role="group" aria-label="Suggested replies">
+    <div className="quick-row" role="group" aria-label={main ? "Quick buttons" : "Suggested replies"}>
+      {main}
       {replies.map((r, i) => (
-        <button key={r} type="button" className={i === 0 ? "quick-reply likely" : "quick-reply"} aria-label={`Send “${r}”`} {...handlers(r)}>
+        <button key={r} type="button" disabled={disabled} className={i === 0 && !main ? "quick-reply likely" : "quick-reply"} aria-label={`Send “${r}”`} {...handlers(r)}>
           {r}
         </button>
       ))}

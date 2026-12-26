@@ -10,7 +10,7 @@ import { useSafeClear } from "../../hooks/useSafeClear";
 import type { PageTicket } from "../../lib/api";
 import { AnswerHere } from "./AnswerHere";
 import { setListed, useListed, useRowAnswer } from "./answers";
-import { GROUPS, groupOf, MatesContext, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
+import { askWords, GROUPS, groupOf, MatesContext, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
 /** The server sends at most this many done ones (DONE_MAX in tickets.rs). */
@@ -22,17 +22,20 @@ export type OpenRow = (t: PageTicket, answer: boolean) => void;
 function Row({ t, leaving, onOpen, onDone }: { t: PageTicket; leaving: boolean; onOpen: OpenRow; onDone: (t: PageTicket) => void }) {
   const place = [t.boardName, rowWho(t, useContext(MatesContext))].filter(Boolean).join(" · ");
   const key = keyOf(t);
-  const { open: question, said, state } = useRowAnswer(t);
+  const { open: question, there, said, state } = useRowAnswer(t);
   const asking = useListed() === key && !!question;
-  const answers = state === "asks" || (state === "stuck" && !!question);
-  const act = answers || state === "check";
+  /** Its one button stands in the row: there is nothing to open first. */
+  const alone = question?.words === false ? question : null;
+  const answers = !alone && (state === "asks" || there || (state === "stuck" && !!question));
+  const ask = askWords(t);
+  const act = answers || !!alone || state === "check";
   return (
     <li className={`chatp-row${leaving ? " leaving" : ""}`}>
       <div className={`chatp-row-in${act ? " has-act" : ""}`}>
         <button type="button" className="chatp-go" data-ticket={key} onClick={() => onOpen(t, false)}>
           <span className="chatp-words">
             <span className="chatp-title">{t.title}</span>
-            {t.ask && !(said || (asking && question.form)) && <span className="chatp-ask">{t.ask}</span>}
+            {ask && !(said || (asking && question.form)) && <span className="chatp-ask">{ask}</span>}
             {said && <span className="chatp-ask">{said}</span>}
             {/* The tile says the state; only a stuck one differs from its tile's name. */}
             <span className="chatp-meta">{state === "stuck" && <><b className="chatp-stuck">{STATE_WORDS.stuck}</b> · </>}{place}</span>
@@ -42,8 +45,9 @@ function Row({ t, leaving, onOpen, onDone }: { t: PageTicket; leaving: boolean; 
         {answers && <button type="button" className={`btn chatp-act${asking ? "" : " primary"}`} aria-expanded={question ? asking : undefined} aria-label={`${asking ? "Close" : "Answer"}: ${t.title}`}
           onClick={() => (question ? setListed(asking ? null : key) : onOpen(t, true))}>{asking ? "Close" : "Answer"}</button>}
         {state === "check" && <button type="button" className="btn chatp-act" aria-label={`Mark done: ${t.title}`} onClick={() => onDone(t)}>Mark done</button>}
+        {alone && <div className="chatp-alone"><AnswerHere t={t} answer={alone} /></div>}
       </div>
-      {asking && <div className="chatp-row-answer"><AnswerHere t={t} answer={question} asked onDone={() => setListed(null)} /></div>}
+      {asking && !alone && <div className="chatp-row-answer"><AnswerHere t={t} answer={question} asked onDone={() => setListed(null)} /></div>}
     </li>
   );
 }

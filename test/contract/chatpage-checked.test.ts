@@ -223,8 +223,10 @@ test("a tapped reply answers the ticket, and the ticket's log says it was tapped
     writeFileSync(b.plan, JSON.stringify([{ match: words, calls: [{ method: "POST", path: `${chat}/answer`, body: { board: "one", ticketId: id } }] }]));
     expect((await asUser(b.d.url, "POST", `${chat}/messages`, { text: words, typed: false })).status).toBe(202);
     await until(() => b.s.runs("cakes").length === 2, 20_000, "the ticket to go on");
-    const log = readFileSync(join(b.d.home, "profiles/one/tickets", id, "activity.jsonl"), "utf8").split("\n").filter((l) => l.includes(words) && l.includes('"by"')).map((l) => JSON.parse(l).by);
-    expect(new Set(log)).toEqual(new Set(["button"]));
+    const log = () => readFileSync(join(b.d.home, "profiles/one/tickets", id, "activity.jsonl"), "utf8").split("\n").filter((l) => l.includes(words) && l.includes('"by"')).map((l) => JSON.parse(l).by);
+    // The run starts a moment before its line is in the log.
+    await until(() => log().length, 10_000, "the answer in the log");
+    expect(new Set(log())).toEqual(new Set(["button"]));
   } finally { await b.d.stop(); }
 }, 60_000);
 test("a tapped reply stays a tapped one while it waits its turn", async () => {

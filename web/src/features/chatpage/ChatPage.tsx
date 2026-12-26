@@ -5,16 +5,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { TeamIcon, TicketIcon } from "../../components/icons";
 import { LoadState } from "../../components/formParts";
-import type { ChatPageState, PageTicket } from "../../lib/api";
+import type { ChatPageState } from "../../lib/api";
 import { ChatCorner, type ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
-import type { ChatPlace } from "./place";
+import type { ChatPlace, TicketToOpen } from "./place";
 import { TeammateButton, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
 import { MatesContext } from "./ticketWords";
 import { TicketsSide } from "./TicketsSide";
-import { useAllTickets } from "./useAllTickets";
+import { keyOf, useAllTickets } from "./useAllTickets";
 import type { ChatPageData } from "./useChatPage";
 import { watchScrolling } from "../../lib/scrollLine";
 
@@ -50,7 +50,7 @@ export function ChatPage({ page, phone, tools, web, onCloseWeb, covered, place, 
   place: ChatPlace;
   onPlace: (p: ChatPlace) => void;
   /** Opens a ticket as everywhere else: on a phone. */
-  onOpenTicket: (board: string, id: string) => void;
+  onOpenTicket: (board: string, id: string, asked?: boolean) => void;
   /** The teammate's own page under Team, by its permanent id (`bot`), as Team knows it; "": Team itself. */
   onOpenTeammate: (bot: string) => void;
 }) {
@@ -86,10 +86,12 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
   // Its teammate was taken off the list or deleted: the address says so too.
   const lost = place.bot !== null && chat?.bot !== place.bot;
   useEffect(() => { if (lost) onPlace({ ...place, bot: null }); }, [lost]);
+  const [asked, setAsked] = useState<{ key: string } | null>(null);
   /** A ticket from a line of the chat or the list: beside the chat, on a phone as today. */
-  const open = (t: Pick<PageTicket, "board" | "id">) => {
-    if (phone) return onOpenTicket(t.board, t.id);
+  const open = (t: TicketToOpen) => {
+    if (phone) return onOpenTicket(t.board, t.id, t.asked);
     if (web) onCloseWeb();
+    setAsked(t.asked ? { key: keyOf(t) } : null);
     setSide("tickets");
     onPlace({ ...place, ticket: { board: t.board, id: t.id } });
   };
@@ -111,7 +113,7 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
       {!phone && (wide || side === "mates") && list}
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
         onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
-      {!phone && <TicketsSide all={all} ticket={place.ticket} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
+      {!phone && <TicketsSide all={all} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} onClose={onCloseWeb} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
     </div></MatesContext.Provider>

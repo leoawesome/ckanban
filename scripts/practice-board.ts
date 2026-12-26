@@ -310,6 +310,8 @@ function chatPage(b: Board): void {
     slot: on("slot", SLUG, "Let customers pick a pickup time"),
     rose: on("rose", "flowers", "Valentine page with the rose boxes"),
     bred: on("bred", "recipes", "Sourdough recipe in both sizes"),
+    card: on("card", SLUG, "Gift cards for the shop and online"),
+    flyr: on("flyr", SLUG, "Flyer for the spring market"),
     sign: on("sign", SLUG, "Bigger text on the opening hours sign"),
     tags: on("tags", SLUG, "Price tags with the new logo"),
   };
@@ -337,6 +339,15 @@ function chatPage(b: Board): void {
     hoursAgo: 8, chat: ["Find out why some card payments fail.", "I can't open the payment provider's log without a login."],
     fields: { outcome: "blocked", lastActivity: "Needs a login for the payment provider to read its log." },
   });
+  const plan = "## Goal\nCustomers buy a gift card for 25, 50 or 100 euros, online and in the shop.\n";
+  make(t.card, "planning", {
+    hoursAgo: 0.1, body: plan, chat: ["Plan the gift cards with me.", 'The plan is ready: three fixed amounts, online and in the shop.\n\n**Press Start work and I build it in one go.**\n\n<ckanban-replies>["Start work", "Change something first"]</ckanban-replies>'],
+    fields: { cardWrite: JSON.stringify({ uuid: "tu_card", before: { title: "Gift cards", body: "" } }) },
+  });
+  make(t.flyr, "review", {
+    hoursAgo: 0.2, chat: ["Make a flyer for the spring market.", "I start with the picture."],
+    fields: { outcome: "failed", error: JSON.stringify("The run stopped because the connection was lost.") },
+  });
   make(t.slot, "ready", { hoursAgo: 1, work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]) });
   make(t.cart, "done", { hoursAgo: 0.4, fields: { lastActivity: "The cart stays as it was after a reload." } });
   make(t.bred, "done", { hoursAgo: 26, fields: { lastActivity: "Both sizes are in the recipe." } });
@@ -355,6 +366,7 @@ function chatPage(b: Board): void {
       { ago: 90, user: "Let customers pick a time for their pickup. And the cart loses its cakes when I reload, that's the ticket from last week", reply: "The pickup time is a new ticket. The cart was done, so I opened it again with your words.", handed: [t.slot, t.cart], took: 18 },
       { ago: 70, user: "The price tags still have the old logo", reply: "The new logo goes on them in a new ticket.", handed: [t.tags] },
       { ago: 45, user: "Remind me in 25 minutes to call the printer", reply: "I'll remind you at the time you said." },
+      { ago: 28, user: "Plan gift cards, and make a flyer for the spring market", reply: "Both are new tickets: one plans the gift cards, one makes the flyer.", handed: [t.card, t.flyr] },
       { ago: 15, user: "The text on the opening hours sign is too small", reply: "Making it bigger in a new ticket.", handed: [t.sign] },
     ], news: [
       { ago: day + 200, what: "done", ticket: t.bred },
@@ -364,7 +376,9 @@ function chatPage(b: Board): void {
       { ago: 20, what: "reminder", text: "Call the printer" },
       { ago: 18, what: "ready", ticket: t.tags, text: "Open the price tags and print one." },
       { ago: 9, what: "done", ticket: t.sign },
+      { ago: 7, what: "stuck", ticket: t.flyr, text: "The run stopped because the connection was lost." },
       { ago: 5, what: "asks", ticket: t.rose, text: "Which cover do you want on the page?" },
+      { ago: 4, what: "asks", ticket: t.card, text: "Press Start work and I build it in one go." },
     ] },
   ]);
 }

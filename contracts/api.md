@@ -185,7 +185,7 @@ it is 409 only at 30 times, or at twice once the chain is full (100 links are ke
 
 Most ticket routes return a `TicketView`: a `Ticket` plus these fields (built by `view()` in http.ts): `running`,
 `holdsSlot`, `resumeCommand`, `session` (`SessionSummary`, session.ts, or null; with a pending ticket proposal it
-also has `pendingProposalId`, the card's id), `links`, `outputDir`, `shareJobs`,
+also has `pendingProposalId`, the card's id; with suggested replies under the newest reply `replies`; `smallJob: true` when the newest plan is a small job), `links`, `outputDir`, `shareJobs`,
 `canCopyFile`, `terminalOpen`, `recovery`, `devices`, `signInPause`, `chromeAbove`, `browsersAbove`, `folderWait`, `taskFolderWait` (main tickets), `folderShare`, `sameFiles`, `userWait`,
 `attention`, `snoozed`, `huddleBusy`, `huddleLine`, `costUsd`, `planUsed`; for a main ticket also `familyWorking`,
 `stepsRunning`, `familyCard` (with `plan`, the feature's plan %, and `finish`, `{id, from, by, late, guess, after?}[]` of the tasks running now, left out when none runs or one of them has no finish time, and `finishAll`, `{from, by, late, guess}` for when all its tasks are usually done, left out with fewer than 2 tasks at work or too few past features); for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
@@ -2394,12 +2394,18 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
   reply that was cut off has `text` null and `incomplete`, and the last one a `retry` token; its `tickets` and `saved` are what came before the next question.
 - `news`: `what` (`asks`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
   board without an AI, once for each event that holds for 5 seconds, whatever the alert settings are, for the tickets this chat handed out
-  last. A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A ticket is
+  last (for others see below). A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A ticket is
   handed out when a reply in the chat makes, starts, moves on or writes to it (a task counts for its main ticket).
   What a reply writes to a ticket (ticket `POST .../chat`) reaches it as `Message from @pip on the Chat page: <text>`, with the history line
   `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. It moves a Backlog ticket to Planning, as the user's own
   does, but not a main ticket whose work had started. Neither moves a task: its feature starts it from Backlog. A floating chat's message is named by its chat and moves nothing.
-- A `ready` or `stuck` line also wakes the teammate once: the board starts a reply by itself, in which it looks at the ticket, moves it to
+- A ticket no chat handed out has only `asks` and `stuck` lines, in the main teammate's chat: for what the Inbox lists as waiting on the user
+  (a question, a card or key, a message to send, a huddle's ask, a colleague's message, a failed or blocked run, a limit, a stalled run, a
+  missed follow-up), not for work to check or a plain reply, and not while it is snoozed or on Tracking only. Such a line doesn't make the
+  ticket that chat's: `by` stays null, it wakes nobody, and `.../answer` takes it for a ticket this chat didn't hand out. Once a chat hands it
+  out, its next news stands there. What waits when the page is switched on, on a new board, or at the first start with this rule gets
+  no line; what such a ticket asks next does. Another main teammate gets the lines from then on, none of the old.
+- A `ready` or `stuck` line of a ticket this chat handed out also wakes the teammate once: the board starts a reply by itself, in which it looks at the ticket, moves it to
   Done, sends it on or tells the user in one line. Tickets that end close together (20 seconds apart, 2 minutes in all) share one wake. No wake for a
   question, a ticket that is Done or was stopped, or one that goes on by itself (a follow-up, a limit's reset), nor while the page is
   off. A wake is no message of the user: it is no `user` entry, and `.../answer` is 409 in it. With nothing to tell it leaves no `reply` entry
@@ -2422,12 +2428,17 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
 - `runsOn`: what the ticket runs on, in the same shape, only when that isn't its teammate's AI and model: a `model` picked for this
   ticket, or a conversation that goes on where the teammate ran before. Else null (also when only the effort differs).
 
-- `answer`: what the user can answer without opening the ticket, else null: `{ticketId, id, form}`. `ticketId` is the chat that gets the
+- `answer`: what the user can answer without opening the ticket, else null: `{ticketId, id, form, buttons, words?}`. `ticketId` is the chat that gets the
   answer (a task's, when the ticket waits for its task). `form` is the open questions form, `{key, questions}` with every question and choice
   (`key`: under which the page keeps its picks, the first of the forms asked one after another); null when the ticket asked in words, or
   stopped and goes on after a reply. A message that waits for its Send, a key, a connection and a card have none: they need the ticket.
   The page sends the answer as the ticket's own form does, `POST .../tickets/<ticketId>/chat`, with `answers: <id>`: when that question was
   answered or replaced meanwhile the board refuses it with 409 and writes nothing.
+  `buttons` are the quick buttons the ticket's own chat shows now, the main one first: `{do: "start", oneSession?}` (Start work; only in
+  Planning, never while a plan waits that the user has to read first), `{do: "retry"}` (its run failed), `{do: "say", text}` (a suggested reply),
+  and alone, with `words: false` (nothing to write), `{do: "check"}` (the done check failed twice), `{do: "tryNow"}` (a usage limit) or `{do: "open"}` (a card in the ticket has to be read first). The page does
+  each through the ticket's own route (`PATCH .../tickets/:id`, `/chat`, `/done-check`, `/desk/try-now`), with `answers: <id>` in the body: 409 "The
+  ticket has moved on, so this tap did nothing." when that isn't the ticket's question any more. `answers` only ever refuses; who may call is as before.
 
 Event: `chatpage.updated` `{bot}` when a chat gets a line or was seen (`bot` null: the settings or the list of chats changed).
 

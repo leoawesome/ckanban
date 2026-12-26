@@ -96,8 +96,12 @@ export interface PageTicket {
 }
 
 /** `ticketId`: the chat that gets the answer (a task's, when the task asks). `id` goes back with it, so an older question can't
- *  be answered. `form`: the open form, `key` as the ticket saves its picks under; null: it asks in words. */
-export interface TicketAnswer { ticketId: string; id: string; form: { key: string; questions: Question[] } | null }
+ *  be answered. `form`: the open form, `key` as the ticket saves its picks under; null: it asks in words. `buttons`: the quick
+ *  buttons its own chat shows now, the main one first. `words` false: nothing to write, only its button. */
+export interface TicketAnswer { ticketId: string; id: string; form: { key: string; questions: Question[] } | null; buttons?: QuickButton[]; words?: false }
+/** `say`: a suggested reply. `retry`: after a failed run. `check`: the done check again. `tryNow`: at a usage limit.
+ *  `open`: a card has to be read first, so the ticket opens at it. */
+export type QuickButton = { do: "start"; oneSession?: true } | { do: "say"; text: string } | { do: "retry" | "check" | "tryNow" | "open" };
 
 export interface ChatSearchHit { uuid: string; at: string; kind: ChatEntry["kind"]; text: string; /** `before` of the page with it and up to 6 newer entries. */ before: string }
 /** GET .../search. `next` (null: the whole chat was read) goes into `from` to look further back, also when this part had no hit. */

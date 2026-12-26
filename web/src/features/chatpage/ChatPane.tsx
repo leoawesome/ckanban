@@ -16,6 +16,7 @@ import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import type { ChatPageData } from "./useChatPage";
 import { usePageChat } from "./usePageChat";
+import type { TicketToOpen } from "./place";
 
 export interface ChatPaneProps {
   page: ChatPageData;
@@ -30,7 +31,7 @@ export interface ChatPaneProps {
   ticket: ChatPlace["ticket"];
   /** Something stands over the page: the user isn't looking at the chat. */
   covered: boolean;
-  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpenTicket: (t: TicketToOpen) => void;
   /** By its permanent id (`bot`), as Team knows it; "": the Team page. */
   onOpenTeammate: (bot: string) => void;
 }

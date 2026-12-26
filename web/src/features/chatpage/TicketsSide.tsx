@@ -10,6 +10,7 @@ import { TicketFrame, type FrameHandle } from "./TicketFrame";
 import { TicketList } from "./TicketList";
 import { MatesContext, openWho } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
+import type { TicketToOpen } from "./place";
 
 /** The rows of the list. */
 const rowsIn = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLElement>(".chatp-go") ?? [])];
@@ -26,12 +27,14 @@ const isLow = () => window.matchMedia("(max-height: 480px)").matches;
  * The right side on a computer: all tickets of every board, which a click turns into the ticket. The browser's Back is
  * the page's (ChatPage.tsx): it takes `ticket` away, and unsaved edits still ask, because the frame then keeps it.
  */
-export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
+export function TicketsSide({ all, ticket, asked, away, onOpen, onBack }: {
   all: AllTickets;
   ticket: ChatPlace["ticket"];
+  /** A ticket the chat opened with its Answer; a new object for each press. */
+  asked?: { key: string } | null;
   /** A narrow page shows the teammates in its place. It stays there, hidden: a ticket keeps what is typed in it. */
   away?: boolean;
-  onOpen: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpen: (t: TicketToOpen) => void;
   /** Back to the list. */
   onBack: () => void;
 }) {
@@ -104,6 +107,7 @@ export function TicketsSide({ all, ticket, away, onOpen, onBack }: {
     held.current = null;
     if (!row.isConnected && document.activeElement === document.body) (rowsIn(list.current)[stood.current.at] ?? list.current)?.focus({ preventScroll: true });
   }, [all.tickets]);
+  useEffect(() => { if (asked) setAnswer(asked.key); }, [asked]);
   // A click in the chat opens another ticket: that isn't Answer any more.
   useEffect(() => { if (ticket) setAnswer((a) => (a === keyOf(ticket) ? a : null)); }, [ticket?.board, ticket?.id]);
 

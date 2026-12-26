@@ -48,14 +48,14 @@ export type Saw = { sawStatus?: Status };
  */
 export const sawNeedMe = (t: Ticket | undefined): Saw => (t && !t.running && placeOf(t) === "review" ? { sawStatus: "review" } : {});
 
-/** Moves a ticket to another status, once. */
+/** Moves a ticket to another status, once. `how`: what a start from outside the ticket's chat says with it. */
 export const sendStatus = (slug: string, ticket: { id: string; status?: Status }, status: Status,
-  kind: Underway = status === "planning" ? "plan" : status === "ready" || status === "in_progress" ? "start" : "status") =>
+  kind: Underway = status === "planning" ? "plan" : status === "ready" || status === "in_progress" ? "start" : "status", how: { oneSession?: true; answers?: string } = {}) =>
   once(slug, ticket.id, kind, async () => {
     let moved = false;
     const off = subscribe((e) => { if (e.type === "ticket.updated" && e.profile === slug && e.ticket.id === ticket.id && e.ticket.status !== ticket.status) moved = true; });
     try {
-      const saved = await api.updateTicket(slug, ticket.id, { status, ...sawStatus(status, ticket.status) }, undefined, START_LIMIT_MS);
+      const saved = await api.updateTicket(slug, ticket.id, { status, ...sawStatus(status, ticket.status), ...how }, undefined, START_LIMIT_MS);
       // The button must not come back for the moment until the live update. One that came first is newer than this answer.
       if (saved?.id === ticket.id && !moved) showTicket(slug, saved);
     } finally {

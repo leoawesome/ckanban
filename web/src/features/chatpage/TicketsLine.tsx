@@ -5,6 +5,7 @@ import type { PageTicket } from "../../lib/api";
 import { TicketList } from "./TicketList";
 import { countGroups, needsText } from "./ticketWords";
 import type { AllTickets } from "./useAllTickets";
+import type { TicketToOpen } from "./place";
 
 /**
  * Phones: what matters most of all tickets ("1 needs you") in the row on top; a tap opens them all as a sheet. A ticket
@@ -14,7 +15,7 @@ export function TicketsLine({ all, covered, onOpen }: {
   all: AllTickets;
   /** A ticket is open over the page. */
   covered: boolean;
-  onOpen: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpen: (t: TicketToOpen) => void;
 }) {
   const [open, setOpen] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -52,7 +53,7 @@ export function TicketsLine({ all, covered, onOpen }: {
       {open && (
         <Modal title="All tickets" subtitle="Every board" onClose={() => setOpen(false)} focusDialog className="chatp-sheet">
           {/* The sheet's Back step goes first, so the ticket opens over the chat. */}
-          <div ref={list}><TicketList all={all} onOpen={(t) => { back.current = scroller()?.scrollTop ?? 0; setOpen(false); afterBackSteps(() => onOpen(t)); }} /></div>
+          <div ref={list}><TicketList all={all} onOpen={(t, asked) => { back.current = scroller()?.scrollTop ?? 0; setOpen(false); afterBackSteps(() => onOpen({ board: t.board, id: t.id, asked })); }} /></div>
         </Modal>
       )}
     </>

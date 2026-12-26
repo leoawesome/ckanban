@@ -127,6 +127,10 @@ impl ChatPage {
         })?;
         if new {
             self.watch.forget(&key);
+            // Until now it was nobody's (`others.rs`). The ticket is this chat's also when that can't be saved.
+            if let Err(e) = self.save_other(&key, None) {
+                eprintln!("[board] chat page: {name}: {e}");
+            }
         }
         let turn = self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms).or(wake.map(|w| w.ms)).map(|ms| format!("handed:{ms}:{name}"));
         self.write_line(at, Line { what: "handed".into(), ticket: Some(key), title: title.into(), key: turn, ..Line::default() }).map(|_| ())

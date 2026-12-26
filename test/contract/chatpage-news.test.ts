@@ -397,6 +397,40 @@ test("a row carries what the ticket asks, to answer it in place; an older questi
   await quiet();
 }, 90_000);
 
+test("a planned ticket's row has the quick buttons of its chat; Start work starts it once, an older tap does nothing", async () => {
+  const id = "t_20261201_plan";
+  s.set("plan", [
+    { text: 'The plan is ready.\n<ckanban-replies>["Start work", "Change something first"]</ckanban-replies>' },
+    { text: 'Changed.\n<ckanban-replies>["Start work", "Change something else"]</ckanban-replies>' },
+    { ...done, waitFile: s.gate("plan").file },
+  ]);
+  seed(d.home, "one", id, "Plan the stall", "plan");
+  await until(async () => (await d.api("GET", `${T("one")}/${id}`)).status === 200, 10_000, "the ticket");
+  const ui = { headers: { "x-ckanban-source": "ui" } };
+  const say = (text: string, answers?: string) => asUser(d.url, "POST", `${T("one")}/${id}/chat`, { text, typed: false, answers }, ui);
+  const row = async () => (await asUser(d.url, "GET", `/api/chat-page/tickets?since=${encodeURIComponent(at)}`)).data.tickets.find((t: any) => t.id === id);
+  const offered = (word: string) => until(async () => { const r = await row(); return r?.answer?.buttons?.some((b: any) => b.text === word) ? r.answer : null; }, 30_000, word);
+  expect((await say("[fake:plan] Plan it")).status).toBe(202);
+  const first = await offered("Change something first");
+  expect(first).toEqual({ ticketId: id, id: expect.stringMatching(/^words:/), form: null, buttons: [{ do: "start" }, { do: "say", text: "Change something first" }] });
+  expect((await say("Change something first", first.id)).status).toBe(202);
+  const now = await offered("Change something else");
+  const start = (answers: string) => asUser(d.url, "PATCH", `${T("one")}/${id}`, { status: "ready", sawStatus: "planning", answers }, ui);
+  const runs = heard("plan").length;
+  const late = await start(first.id);
+  expect([late.status, late.data.error]).toEqual([409, "The ticket has moved on, so this tap did nothing."]);
+  expect((await view(d, "one", id)).status).toBe("planning");
+  expect((await start(now.id)).status).toBe(200);
+  await until(async () => heard("plan").length === runs + 1 && (await row())?.state === "working", 20_000, "the work");
+  // The same tap once more: it works already.
+  expect((await start(now.id)).status).toBe(409);
+  for (const path of ["done-check", "desk/try-now"]) expect((await asUser(d.url, "POST", `${T("one")}/${id}/${path}`, { action: "retry", answers: now.id }, ui)).data.error).toBe("The ticket has moved on, so this tap did nothing.");
+  s.gate("plan").release();
+  await settled(d, "one", id, (t) => t.status === "review");
+  expect(heard("plan")).toHaveLength(runs + 1);
+  await quiet();
+}, 120_000);
+
 test("what the user does themselves is no news", async () => {
   await until(async () => (await view(d, "two", ids.Roses)).status === "review", 5_000, "Roses in Review");
   const before = news(ids.Roses);

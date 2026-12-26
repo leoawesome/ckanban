@@ -41,7 +41,7 @@ pub static COLLEAGUES: std::sync::OnceLock<Arc<dyn Colleagues>> = std::sync::Onc
 
 /// The attention of a shared ticket a colleague waits on. It comes before the ticket's own, also while its run works
 /// or it only tracks, and a snooze doesn't hide it.
-fn colleague_waits(slug: &str, id: &str) -> Option<Value> {
+pub fn colleague_waits(slug: &str, id: &str) -> Option<Value> {
     let (label, since) = COLLEAGUES.get()?.waits(slug, id)?;
     Some(json!({ "kind": "share", "label": label, "since": since }))
 }

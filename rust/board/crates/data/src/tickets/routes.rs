@@ -1008,6 +1008,17 @@ impl Writes {
         }
         let saw = b.shift_remove("sawStatus").filter(Value::is_string);
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+        // A tap on the Chat page counts only for the question it stood under.
+        if let Some(asked) = b.shift_remove("answers").filter(|v| !v.is_null()) {
+            let asked = asked.as_str().ok_or_else(|| bad("answers must be a question's id"))?;
+            let live = &*self.reads.live;
+            let session = target.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
+            let shown = saw.as_ref().and_then(Value::as_str).unwrap_or(&target.status);
+            let asked = if shown == target.status { asked } else { "" };
+            if let Some(no) = crate::index::reply_here::moved_on(&target, session.as_ref(), live.running(slug, id), Some(asked)) {
+                return Err(no);
+            }
+        }
         // Before the huddle question: a repeated start has nothing to ask.
         if super::start::repeated(saw.as_ref(), b.get("status"), &target.status) {
             for k in super::start::START_FIELDS {

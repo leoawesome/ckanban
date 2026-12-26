@@ -3,6 +3,7 @@ import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/a
 import { ChatEntries } from "./ChatEntries";
 import { chatRows } from "./chatRows";
 import { usePageChat } from "./usePageChat";
+import type { TicketToOpen } from "./place";
 
 /** The chat where a search found something: that message with up to 6 newer ones below it, older ones above it, and the way back to the newest. */
 export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChange, onNewest }: {
@@ -12,7 +13,7 @@ export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChan
   /** The newest entries, as the live chat has them: a ticket they name has its state there. */
   newer: ChatEntry[];
   current: string | null;
-  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpenTicket: (t: TicketToOpen) => void;
   onChange: () => void;
   onNewest: () => void;
 }) {

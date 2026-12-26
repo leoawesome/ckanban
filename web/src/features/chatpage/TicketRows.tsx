@@ -8,7 +8,8 @@ import { AnswerHere } from "./AnswerHere";
 import { useListed, useRowAnswer } from "./answers";
 import { unknownTicket, type NamedTicket, type TicketPlace } from "./chatRows";
 import { markDone } from "./markDone";
-import { MatesContext, rowWho, STATE_WORDS } from "./ticketWords";
+import { askWords, MatesContext, rowWho, STATE_WORDS } from "./ticketWords";
+import type { TicketToOpen } from "./place";
 
 export function MateFace({ who, size }: { who: string; size: number }) {
   return <AvatarFace look={useAvatar(who)} size={size} />;
@@ -47,7 +48,7 @@ export function TicketRows({ list, tickets, place, current, round = 0, onHold, o
   round?: number;
   /** The user went into this ticket's question, or out of it. */
   onHold?: (key: string, inside: boolean) => void;
-  onOpen: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpen: (t: TicketToOpen) => void;
 }) {
   return (
     <ul className="tks">
@@ -61,7 +62,7 @@ export function TicketRows({ list, tickets, place, current, round = 0, onHold, o
 }
 
 /** An older place: the chat shows how the ticket is further down. */
-function TicketName({ n, now, onOpen }: { n: NamedTicket; now: PageTicket | undefined; onOpen: (t: Pick<PageTicket, "board" | "id">) => void }) {
+function TicketName({ n, now, onOpen }: { n: NamedTicket; now: PageTicket | undefined; onOpen: (t: TicketToOpen) => void }) {
   const title = now?.title ?? n.title;
   return (
     <li className={`tk name${now?.state === "gone" ? " gone" : ""}`}>
@@ -73,25 +74,27 @@ function TicketName({ n, now, onOpen }: { n: NamedTicket; now: PageTicket | unde
 
 function TicketRow({ n, now, current, round, onHold, onOpen }: {
   n: NamedTicket; now: PageTicket | undefined; current: boolean; round: number; onHold?: (key: string, inside: boolean) => void;
-  onOpen: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpen: (t: TicketToOpen) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const mates = useContext(MatesContext);
   const t = now ?? unknownTicket(n);
-  const { open: question, said, state } = useRowAnswer(t);
+  const { open: question, there, said, state } = useRowAnswer(t);
   const listed = useListed() === n.key;
   const settled = useSettled(t.at, !!n.news);
   const title = t.title ?? n.title;
   const gone = t.state === "gone";
   const open = () => onOpen({ board: t.board, id: t.id });
+  /** Into its card, form or box. */
+  const answerThere = () => onOpen({ board: t.board, id: t.id, asked: true });
   /** The question stands here. Once on the page: not while the ticket beside the chat or the list shows it. */
   const here = question && !current && !listed && settled ? question : null;
   // Answered, or gone another way: nothing is left to hold.
   useEffect(() => (here ? () => onHold?.(n.key, false) : undefined), [!here]);
   // A form says its question itself.
-  const ask = !said && (state === "asks" || state === "stuck" || state === "check") && !here?.form ? t.ask : null;
+  const ask = !said && (state === "asks" || state === "stuck" || state === "check") && !here?.form ? askWords(t) : null;
   const act = gone || here ? null
-    : state === "asks" && !current && !listed ? <button type="button" className="btn primary" aria-label={`Answer: ${title}`} onClick={open}>Answer</button>
+    : (state === "asks" || there) && !current && !listed ? <button type="button" className="btn primary" aria-label={`Answer: ${title}`} onClick={answerThere}>Answer</button>
     : state === "check" ? <button type="button" className="btn" disabled={busy} aria-label={`Mark done: ${title}`}
         onClick={() => { setBusy(true); void markDone({ board: t.board, id: t.id, title }).finally(() => setBusy(false)); }}>Mark done</button>
     : null;

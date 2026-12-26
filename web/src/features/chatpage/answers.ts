@@ -5,8 +5,8 @@ import type { PageTicket, PageTicketState, TicketAnswer } from "../../lib/api";
 import { ANSWERED_PREFIX, browserStore, forget, loadSaved, save } from "../../lib/drafts";
 import { keyOf } from "./useAllTickets";
 
-/** `text` null: skipped. */
-interface Sent { id: string; text: string | null }
+/** `text` null: skipped. `pressed`: `text` is the button he pressed. */
+interface Sent { id: string; text: string | null; pressed?: true }
 
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((f) => f());
@@ -26,7 +26,9 @@ const sentFor = (key: string) => here.get(key) ?? loadSaved<Sent>(browserStore()
 export interface RowAnswer {
   /** The question as it can be answered here; null: not here, or it is answered. */
   open: TicketAnswer | null;
-  /** "You answered: ..." */
+  /** A card in the ticket has to be read first: Answer opens it there. */
+  there: boolean;
+  /** "You answered: ...", "You pressed Start work." */
   said: string | null;
   /** The board may still say "Needs you" for a moment after the answer. */
   state: PageTicketState;
@@ -35,8 +37,9 @@ export interface RowAnswer {
 export function rowAnswer(t: PageTicket, sent: Sent | null): RowAnswer {
   const same = !!sent && t.answer?.id === sent.id;
   const goesOn = !!sent && !t.answer && (t.state === "working" || t.state === "waiting");
-  const said = !sent || !(same || goesOn) ? null : sent.text === null ? "You skipped this question." : `You answered: ${sent.text}`;
-  return { open: same ? null : t.answer ?? null, said, state: same ? (sent.text === null ? "waiting" : "working") : t.state };
+  const said = !sent || !(same || goesOn) ? null : sent.text === null ? "You skipped this question." : sent.pressed ? `You pressed ${sent.text}.` : `You answered: ${sent.text}`;
+  const there = !same && !!t.answer?.buttons?.some((b) => b.do === "open");
+  return { open: same || there ? null : t.answer ?? null, there, said, state: same ? (sent.text === null ? "waiting" : "working") : t.state };
 }
 export function useRowAnswer(t: PageTicket): RowAnswer {
   const key = keyOf(t);

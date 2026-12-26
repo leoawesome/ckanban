@@ -722,6 +722,13 @@ impl SessionCache {
                 o.insert(k.into(), v.clone());
             }
         }
+        if let Some(v) = pending.get("smallJob") {
+            o.insert("smallJob".into(), v.clone());
+        }
+        if let Some(r) = pending.get("replies").and_then(Value::as_array) {
+            let said = r.iter().filter_map(Value::as_str).map(|t| if self.summary_file.is_some() { (self.mask)(t) } else { t.into() });
+            o.insert("replies".into(), said.map(Value::String).collect());
+        }
         for k in ["pendingProposal", "pendingTeammates", "pendingSquads", "pendingAutomations"] {
             o.insert(k.into(), get(k));
             if k == "pendingProposal"

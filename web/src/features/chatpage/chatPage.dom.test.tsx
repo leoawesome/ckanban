@@ -14,6 +14,7 @@ const { ChatPage } = await import("./ChatPage");
 const { useChatPage } = await import("./useChatPage");
 const { Toaster } = await import("../../components/toast");
 const { NO_PLACE } = await import("./place");
+const { RETRY } = await import("../chat/ChatParts");
 const { TicketLinkContext, ticketFinder } = await import("../../lib/ticketLinkContext");
 
 const PIP = "a".repeat(32), MOSS = "b".repeat(32);
@@ -68,7 +69,7 @@ async function open(o: { phone?: boolean; covered?: boolean } = {}) {
     const page = useChatPage();
     const [p, setPlace] = useState(NO_PLACE);
     place = p;
-    return createElement(ChatPage, { page, phone: !!o.phone, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string) => opened.push(`${b}/${id}`), onOpenTeammate: (h: string) => opened.push(h) });
+    return createElement(ChatPage, { page, phone: !!o.phone, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string, asked?: boolean) => opened.push(`${b}/${id}${asked ? " at its card" : ""}`), onOpenTeammate: (h: string) => opened.push(h) });
   }
   root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host), createElement(Toaster)));
   await until(() => document.querySelector(".chatp textarea"), 5000);
@@ -318,7 +319,7 @@ test("on a phone the ticket opens over the page", async () => {
   await open({ phone: true });
   (await until(() => button("Answer: Hours"))).click();
   await settled();
-  expect([opened, place.ticket]).toEqual([["shop/Hours"], null]);
+  expect([opened, place.ticket]).toEqual([["shop/Hours at its card"], null]);
 });
 
 const COVER = { question: "Which cover?", options: [{ label: "Pink roses", recommended: true }, { label: "Green leaves" }], multiSelect: false };
@@ -380,6 +381,97 @@ test("a question in words has a text box, with the ticket's own unsent message i
   await until(() => page().includes("You answered: The login is in the safe"));
   // A task asked: its own chat gets the answer, as typed words.
   expect(sent("/tickets/Task/chat")[0]).toMatchObject({ text: "The login is in the safe", typed: true, answers: "words:1" });
+});
+
+const plan = (buttons: object[], more: object = {}) => ticket("Plan", "asks", { status: "planning", label: "New reply", ask: "Press Start work and I'll build it.", answer: { ticketId: "Plan", id: "words:1", form: null, buttons, ...more } });
+const START = [{ do: "start", oneSession: true }, { do: "say", text: "Change something first" }];
+const quick = () => [...document.querySelectorAll(".chat-log .quick-row button")].map((b) => b.textContent);
+
+test("Start work in the row starts the ticket with one tap, for the question it stood under", async () => {
+  entries = [newsOf("n1", "Plan")];
+  tickets = [plan(START)];
+  let go = () => {};
+  answers["PATCH shop/tickets/Plan"] = () => new Promise<Response>((r) => { go = () => r(Response.json({ id: "Plan", status: "ready" })); });
+  await open();
+  await until(() => quick().length);
+  expect(quick()).toEqual(["Start work", "Change something first"]);
+  expect(document.querySelector(".chat-log .tk-reply textarea")).not.toBeNull();
+  // One main button: Send isn't a second one.
+  expect([...document.querySelectorAll(".chat-log .tk .btn.primary")].map((b) => b.textContent)).toEqual(["Start work"]);
+  button("Start work").click();
+  await until(() => quick()[0] === "Starting…");
+  button("Starting…").click();
+  go();
+  await until(() => page().includes("You pressed Start work."));
+  expect(sent("/tickets/Plan")).toEqual([{ status: "ready", sawStatus: "planning", oneSession: true, answers: "words:1" }]);
+  expect([states(), quick(), sent("/tickets/Plan/chat")]).toEqual([["Working"], [], []]);
+});
+
+test("a tap on a ticket that has moved on starts nothing, and the row says so", async () => {
+  entries = [newsOf("n1", "Plan")];
+  tickets = [plan(START)];
+  answers["PATCH shop/tickets/Plan"] = () => Response.json({ error: "The ticket has moved on, so this tap did nothing." }, { status: 409 });
+  await open();
+  (await until(() => button("Start work"))).click();
+  await until(() => document.querySelector(".tk-answer [role=alert]")?.textContent?.includes("has moved on"));
+  expect(page()).not.toContain("You pressed");
+});
+
+test("a suggested reply goes out as a tapped one and leaves what he is typing; held, it goes into the box", async () => {
+  entries = [newsOf("n1", "Plan")];
+  tickets = [plan(START)];
+  localStorage.setItem("ckanban.draft.shop.Plan", JSON.stringify({ v: { typed: "Half a" }, at: Date.now() }));
+  answers["POST shop/tickets/Plan/chat"] = () => Response.json({ error: "Not now." }, { status: 409 });
+  await open();
+  (await until(() => button("Send “Change something first”"))).click();
+  await until(() => page().includes("Not now."));
+  expect(sent("/tickets/Plan/chat")[0]).toMatchObject({ text: "Change something first", typed: false, answers: "words:1" });
+  const words = () => document.querySelector<HTMLTextAreaElement>(".chat-log .tk-reply textarea")!.value;
+  expect(words()).toBe("Half a");
+  button("Send “Change something first”").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await until(() => words() === "Change something first");
+  expect(sent("/tickets/Plan/chat")).toHaveLength(1);
+});
+
+for (const [what, label, call, body] of [
+  ["retry", "Try again", "/tickets/Plan/chat", { text: RETRY, typed: false }],
+  ["check", "Try again", "/tickets/Plan/done-check", { action: "retry" }],
+  ["tryNow", "Try now", "/tickets/Plan/desk/try-now", {}],
+] as const) test(`a stopped ticket goes on from its row: ${what}`, async () => {
+  entries = [{ ...newsOf("n1", "Plan"), what: "stuck" }];
+  tickets = [{ ...plan([{ do: what }], what === "retry" ? {} : { words: false }), state: "stuck", ask: null, label: "Limit hit" }];
+  all = tickets;
+  answers[`POST shop${call}`] = () => Response.json({ id: "Plan" });
+  await open();
+  await until(() => quick().length);
+  // Without a text box nothing has to be opened first: the list has the button too.
+  expect([!!document.querySelector(".chat-log .tk-reply"), !!document.querySelector(".chatp-row .quick-row")]).toEqual(what === "retry" ? [true, false] : [false, true]);
+  if (what !== "retry") expect(document.querySelector(".chat-log .tk-ask")!.textContent).toBe("Limit hit");
+  document.querySelector<HTMLElement>(".chat-log .quick-row button")!.click();
+  await until(() => page().includes(`You pressed ${label}.`));
+  expect(sent(call)[0]).toMatchObject({ ...body, answers: "words:1" });
+});
+
+test("what has to be read first opens the ticket at its card", async () => {
+  entries = [newsOf("n1", "Plan")];
+  tickets = [ticket("Plan", "asks", { label: "Review proposal", ask: null })];
+  await open({ phone: true });
+  (await until(() => button("Answer: Plan"))).click();
+  await settled();
+  expect(opened).toEqual(["shop/Plan at its card"]);
+});
+
+for (const where of [".chat-log", ".chatp-row"]) test(`a stuck ticket with a card to read opens at it, without a box: ${where}`, async () => {
+  entries = [{ ...newsOf("n1", "Plan"), what: "stuck" }];
+  tickets = [{ ...plan([{ do: "open" }], { words: false }), state: "stuck", ask: "I wrote a plan." }];
+  all = tickets;
+  const phone = where === ".chat-log";
+  await open({ phone });
+  const answer = await until(() => [...document.querySelectorAll<HTMLElement>(`${where} button`)].find((b) => b.getAttribute("aria-label") === "Answer: Plan"));
+  expect(document.querySelector(".tk-answer")).toBeNull();
+  answer.click();
+  await until(() => place.ticket ?? opened[0]);
+  expect([opened, place.ticket]).toEqual(phone ? [["shop/Plan at its card"], null] : [[], { board: "shop", id: "Plan" }]);
 });
 
 test("the question stands once: in the ticket beside the chat, or in the list, else in the chat", async () => {

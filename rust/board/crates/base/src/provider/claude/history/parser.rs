@@ -692,6 +692,15 @@ pub fn closes_form(e: &Value) -> bool {
     answers(e) && !truthy(e.get("keepsForm")) && (!truthy(e.get("steer")) || str_at(e, "text").is_some_and(|t| t.trim_start().starts_with("My answers:\n")))
 }
 
+/// The suggested replies under the newest reply, while only the AI's own steps come after it (the page's `quickReplies` in
+/// `web/src/features/chat/quickReplyRules.ts` decides the same).
+fn suggested(entries: &[Value]) -> Option<Value> {
+    let own = |e: &Value| str_at(e, "role") == Some("assistant") && str_at(e, "kind") != Some("board") && !["huddleId", "peer", "share", "commandOutput"].iter().any(|k| truthy(e.get(*k)));
+    let e = entries.iter().rev().take_while(|e| own(e)).find(|e| str_at(e, "kind") == Some("text") && truthy(e.get("text")))?;
+    let r = e.get("replies")?.as_array().filter(|r| !r.is_empty())?;
+    Some(r.iter().take(3).cloned().collect())
+}
+
 pub fn pending_since(entries: &[Value]) -> Obj {
     let last = |f: fn(&Value) -> bool| entries.iter().rposition(f).map_or(0, |i| i + 1);
     let after: Vec<&Value> = entries[last(answers)..].iter().collect();
@@ -720,6 +729,13 @@ pub fn pending_since(entries: &[Value]) -> Obj {
     // undone (`cardWrite`, tickets/proposal_write.rs) from one still waiting. Only with a pending card.
     if let Some(e) = card {
         o.insert("pendingProposalId".into(), e.get("uuid").cloned().unwrap_or(Value::Null));
+    }
+    // The newest plan is a small job, for a Start work outside the ticket's chat. Only then.
+    if all.iter().rev().find_map(|e| e.get("proposal").filter(|p| truthy(Some(p)))).is_some_and(|p| p.get("oneSession") == Some(&Value::Bool(true))) {
+        o.insert("smallJob".into(), Value::Bool(true));
+    }
+    if let Some(r) = suggested(entries) {
+        o.insert("replies".into(), r);
     }
     o.insert("pendingTeammates".into(), uuids(&after, "teammate"));
     o.insert("pendingSquads".into(), uuids(&after, "squad"));
@@ -777,6 +793,20 @@ mod tests {
         assert_eq!(pending_since(&list)["pendingKeys"], json!(["k2"]));
         // No key box: nothing pending.
         assert_eq!(pending_since(&[entry("u", "user", json!({}))])["pendingKeys"], json!([]));
+    }
+
+    #[test]
+    fn suggested_replies_stand_only_under_the_newest_reply() {
+        let r = |uuid: &str| entry(uuid, "assistant", json!({"replies": ["Go ahead", "Shorter"]}));
+        let tool = json!({"uuid": "t", "role": "assistant", "kind": "tool", "text": "Bash", "at": ""});
+        assert_eq!(pending_since(&[r("a"), tool.clone()])["replies"], json!(["Go ahead", "Shorter"]));
+        for later in [entry("u", "user", json!({})), entry("b", "assistant", json!({})), json!({"uuid": "n", "role": "assistant", "kind": "board", "text": "Note", "at": ""}), entry("h", "user", json!({"huddleId": "h"}))] {
+            assert_eq!(pending_since(&[r("a"), later]).get("replies"), None);
+        }
+        // The newest plan is a small job, also after the user wrote again.
+        let plan = |uuid: &str, one: Value| entry(uuid, "assistant", json!({"proposal": {"title": "x", "oneSession": one}}));
+        assert_eq!(pending_since(&[plan("p", json!(true)), entry("u", "user", json!({}))])["smallJob"], json!(true));
+        assert_eq!(pending_since(&[plan("p", json!(true)), plan("q", Value::Null)]).get("smallJob"), None);
     }
 
     #[test]

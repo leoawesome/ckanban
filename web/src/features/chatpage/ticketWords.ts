@@ -50,4 +50,7 @@ export function openWho(t: PageTicket | undefined, mates: readonly Mate[]): { na
   return m ? { name: m.label, model: on ? modelWords(on) : null } : null;
 }
 
+/** What it asks. One with only a button to press says why it stopped. */
+export const askWords = (t: PageTicket): string | null => t.ask ?? (t.answer?.words === false ? t.label : null);
+
 export const needsText = (n: number) => `${n} ${n === 1 ? "needs" : "need"} you`;

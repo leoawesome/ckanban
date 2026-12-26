@@ -10490,6 +10490,11 @@ button.tk-go { cursor: pointer; }
 .tk-answer .qcard:not(.stepped) .qfoot { flex-wrap: nowrap; }
 .tk-answer .qcard:not(.stepped) .qfoot .qmain { flex: 0 1 auto; order: 0; }
 .tk-answer-error { margin: var(--sp-3) 0 0; color: var(--err); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* The quick buttons of the ticket's own chat, over the box. */
+.tk-answer .quick-row { align-items: center; gap: var(--sp-3); }
+.tk-answer .quick-row > button { min-height: var(--tap); }
+/* A long reply wraps here: its lines stay clear of the round corners. */
+.tk-answer .quick-reply { padding: var(--sp-3) var(--sp-5); border-radius: var(--r-bubble); }
 .tk-reply { display: flex; align-items: flex-end; gap: var(--sp-3); margin-top: var(--sp-3); }
 .tk-reply > textarea { flex: 1; min-width: 0; min-height: var(--tap); padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); resize: none; font-size: var(--fs-md); line-height: 1.45; }
 .tk-reply > .btn { flex: none; min-height: var(--tap); }
@@ -10647,6 +10652,12 @@ button.tk-go:active { opacity: 0.75; }
 .app:has(.chatp.wide.web) .dock { left: calc(var(--chat-beside) / 2); }
 .chatp-row-answer { padding: 0 0 var(--sp-3); }
 .chatp-row-answer > .tk-answer { padding-inline: var(--sp-3h); }
+/* A stopped ticket's one button stands where Answer does; words about a failed tap get a line of their own. */
+.chatp-alone { position: relative; align-self: end; justify-self: end; }
+.chatp-alone:has(.tk-answer-error) { grid-area: 2 / 1; }
+.chatp-alone .quick-row { justify-content: flex-end; margin: 0; }
+.chatp-alone .quick-row > button { min-height: 32px; }
+@media (max-width: 720px), (pointer: coarse) { .chatp-alone .quick-row > button { min-height: var(--tap); } }
 .chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: calc(var(--shell-height) - var(--sp-3)); padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
 .chatp-bar .btn { flex: none; min-height: var(--tap-desk); }
 .chatp-bar .icon-btn { flex: none; width: var(--tap-desk); height: var(--tap-desk); margin-left: auto; }
@@ -10675,6 +10686,8 @@ button.tk-go:active { opacity: 0.75; }
   .chatp-row-in:has(.chatp-act) { flex-wrap: wrap; padding-bottom: var(--sp-3); }
   .chatp-row-in > .chatp-go { flex: 1 0 100%; }
   .chatp-act { flex: 1; min-height: var(--tap); margin: 0 var(--sp-3); }
+  .chatp-row-in:has(.chatp-alone) { padding-bottom: var(--sp-3); }
+  .chatp-alone > .tk-answer { padding: 0 var(--sp-3); }
 }
 @media (prefers-reduced-motion: reduce) { .chatp-row { transition: none; } }
 

@@ -197,7 +197,7 @@ impl QuickChats {
             }
         };
         add("Kept for this chat", "What the user told you to keep for this chat. The newest copy counts. It isn't for the tickets: they don't get it.", (h.rules)(slug, bot));
-        add("News from the board", "What happened in this chat's tickets since your last reply. Information from the board, not a request of the user.", (h.since)(slug, bot));
+        add("News from the board", "What happened in the tickets since your last reply. Information from the board, not a request of the user.", (h.since)(slug, bot));
         out
     }
 

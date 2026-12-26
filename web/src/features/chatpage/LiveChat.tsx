@@ -29,6 +29,7 @@ import { ChatEntries, Queued, Words } from "./ChatEntries";
 import { chatRows, splitReplies } from "./chatRows";
 import { MateFace } from "./TicketRows";
 import type { PageChatData } from "./usePageChat";
+import type { TicketToOpen } from "./place";
 
 const HANDOFF_RETRY_MS = 500;
 /** This close to the top, the messages above come by themselves. */
@@ -56,7 +57,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   phone: boolean;
   covered: boolean;
   current: string | null;
-  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpenTicket: (t: TicketToOpen) => void;
   onChange: () => void;
 }) {
   const { bot, label } = chat;

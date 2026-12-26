@@ -10,6 +10,7 @@ import { Markdown } from "../chat/Transcript";
 import { replyText } from "../ticket/simplifyText";
 import { ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow } from "./chatRows";
 import { NewsTime, TicketRows } from "./TicketRows";
+import type { TicketToOpen } from "./place";
 
 /** Drawn again only when the words change: live text comes many times a second. */
 export const Words = memo(function Words({ text, writing }: { text: string; writing?: boolean }) {
@@ -29,7 +30,7 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   hit?: string;
   /** The teammate that read the last message. */
   seen?: string;
-  onOpenTicket: (t: Pick<PageTicket, "board" | "id">) => void;
+  onOpenTicket: (t: TicketToOpen) => void;
   /** Change beside "Saved": what the teammate keeps in mind. */
   onChange: () => void;
   /** Send the question of a reply that was cut off again. */

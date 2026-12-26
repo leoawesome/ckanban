@@ -2024,7 +2024,7 @@ export function App() {
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
               ) : phoneTab === "chat" ? (
                 // One page for every board, so no key.
-                <ChatPage page={chatPage} phone={phone} tools={chatTools} web={webOpen} onCloseWeb={() => setWebOpen(false)} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id) => openTicket(id, board, true, true)}
+                <ChatPage page={chatPage} phone={phone} tools={chatTools} web={webOpen} onCloseWeb={() => setWebOpen(false)} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
                   onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
               ) : phoneTab === "dreaming" ? (
                 // One night covers every board, so no key: it stays while a ticket of another board is open over it.
