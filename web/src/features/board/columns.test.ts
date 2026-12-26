@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Status } from "./columns";
-import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, needsMe, nextCheck, nextInColumn, regroupByColumn, STATUS_MENU, staysPut } from "./columns";
+import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, needsMe, nextCheck, nextInColumn, placeOf, regroupByColumn, STATUS_MENU, staysPut } from "./columns";
 import { opensNewTab } from "../../lib/links";
 
 const tk = (id: string, status: Status, order: number, extra: { slotWait?: { at: string }; pinnedAt?: string | null } = {}) => ({ id, status, order, ...extra });
@@ -190,6 +190,21 @@ test("a ticket resting at the usage limit that goes on by itself stands in In Pr
   expect(at({}, "done")).toBe("done");
   expect(at({}, "planning")).toBe("planning");
   expect(at({ tracking: { on: true } })).toBe("tracking");
+});
+
+test("finished work that only waits for the board's restart rests in Tracking, not in Need me", () => {
+  const waits = { ...tk("w", "review", 0), outcome: "done", followUp: { dueAt: "2026-12-27T02:00:00.000Z", wait: { kind: "restart" } } };
+  const at = (more: object) => placeOf({ ...waits, ...more });
+  expect(at({})).toBe("tracking");
+  // The server names what the user must do: it leads Need me as ever.
+  expect(at({ attention: { kind: "questions", since: "" } })).toBe("review");
+  expect(at({ outcome: "blocked", attention: { kind: "blocked", since: "" } })).toBe("review");
+  // An open pull request needs the user: the server says so.
+  expect(at({ attention: { kind: "review", since: "" } })).toBe("review");
+  expect(at({ followUp: { ...waits.followUp, wait: { kind: "pr" } } })).toBe("review");
+  expect(at({ followUp: null })).toBe("review");
+  expect(at({ running: true })).toBe("review");
+  expect(at({ status: "done" })).toBe("done");
 });
 
 const eye = { tracking: { on: true as const, since: "2026-12-22T00:00:00.000Z" } };

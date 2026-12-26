@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 
 use serde_json::{Map, Value, json};
 
-use super::attention::tracking_on;
+use super::attention::{tracking_on, waits_for_restart};
 use super::card::{family_working, steps_running};
 use super::store::BoardList;
 use super::text::{is_chinese, is_space, len16, slice16};
@@ -36,6 +36,7 @@ pub struct CmdRow {
     /// Set for open rows only (`with_place`).
     pub tracking: bool,
     pub family_works: bool,
+    pub waits_for_restart: bool,
     /// Set for a hidden tool ticket: its main ticket (None inside: it has none).
     pub main_ticket: Option<Option<(String, String)>>,
 }
@@ -55,6 +56,7 @@ impl CmdRow {
             pr_url: t.get("prUrl").cloned().unwrap_or(Value::Null),
             tracking: false,
             family_works: false,
+            waits_for_restart: false,
             main_ticket: None,
         }
     }
@@ -71,7 +73,7 @@ impl CmdRow {
         m.insert("body".into(), self.body.clone().into());
         m.insert("summary".into(), self.summary.clone().into());
         m.insert("prUrl".into(), self.pr_url.clone());
-        for (key, on) in [("tracking", self.tracking), ("familyWorks", self.family_works)] {
+        for (key, on) in [("tracking", self.tracking), ("familyWorks", self.family_works), ("waitsForRestart", self.waits_for_restart)] {
             if on {
                 m.insert(key.into(), true.into());
             }
@@ -87,6 +89,7 @@ impl CmdRow {
 /// ticket whose tasks work, so its card can sit in In Progress (`familyBusy`). Whether it waits on the user comes from the Inbox.
 pub fn with_place(mut row: CmdRow, t: &Tk, list: &BoardList, running: &dyn Fn(&str) -> bool) -> CmdRow {
     row.tracking = tracking_on(t);
+    row.waits_for_restart = waits_for_restart(t);
     row.family_works = t.main
         && match t.status.as_str() {
             "review" | "planning" => family_working(list, &t.id, running) > 0,
@@ -363,6 +366,11 @@ mod tests {
         assert_eq!(row("p", ""), (None, None));
         assert_eq!(row("p", "b"), (None, yes));
         assert_eq!(row("i", ""), (None, None));
+        // Finished and waiting for the board's restart: in the Tracking row.
+        let waits = json!({"id": "w", "title": "Waits", "status": "review", "outcome": "done", "followUp": {"wait": {"kind": "restart"}}});
+        let l = board(vec![waits]);
+        let w = with_place(CmdRow::new("b", &Value::Null, l.get("w").unwrap(), false, None), l.get("w").unwrap(), &l, &|_| false).to_json();
+        assert_eq!(w["waitsForRestart"], true);
     }
 
     #[test]

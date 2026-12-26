@@ -223,6 +223,8 @@ export interface TicketRow {
   prUrl: string | null;
   /** An open ticket on Tracking only. Open rows only, as familyWorks. */
   tracking?: true;
+  /** Finished, and waits for the board's restart (columns.ts waitsForRestart). */
+  waitsForRestart?: true;
   /** A main ticket whose tasks work (columns.ts familyBusy), so its card can sit in In Progress. */
   familyWorks?: true;
   /** A hidden tool ticket: its main ticket, over which the bar opens it. */

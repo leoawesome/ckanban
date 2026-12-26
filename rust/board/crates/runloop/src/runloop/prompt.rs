@@ -500,9 +500,12 @@ impl RunLoop {
         t.main || is_feature(&self.tickets.list(slug), t)
     }
 
-    /// `autoFresh`: a cold, large main or feature chat starts its next turn fresh. The ticket as it is now.
-    pub(super) fn auto_fresh(&self, slug: &str, t: Arc<Tk>) -> Arc<Tk> {
-        if t.is("freshSession") || !t.is("sessionId") || !self.seeds_from_status(slug, &t) {
+    /// `autoFresh`: a cold, large main or feature chat starts its next turn fresh. The ticket as it is now. So does any
+    /// other ticket's (not a task's) when its follow-up (`follow_up`) woke it for the restart it waited for: one check
+    /// doesn't need the whole chat read again.
+    pub(super) fn auto_fresh(&self, slug: &str, t: Arc<Tk>, follow_up: bool) -> Arc<Tk> {
+        let late_check = || follow_up && !t.tool && Self::log_of(&t).last().is_some_and(|e| e["kind"] == "woke" && e["waited"] == "restart");
+        if t.is("freshSession") || !t.is("sessionId") || !(self.seeds_from_status(slug, &t) || late_check()) {
             return t;
         }
         let Some(cache) = ts(&t, "sessionId").and_then(|s| self.sessions.summary(s)).and_then(|s| s.get("cache").cloned()).filter(|c| c.is_object()) else { return t };
@@ -526,8 +529,10 @@ impl RunLoop {
     /// `startFreshChat`: the next message starts a new session seeded with the ticket (the old one stays shown).
     pub fn start_fresh_chat(&self, slug: &str, id: &str, auto: bool) -> Result<Arc<Tk>, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
-        let text = if auto {
+        let text = if auto && self.seeds_from_status(slug, &t) {
             crate::runloop::rules::AUTO_FRESH_NOTE
+        } else if auto {
+            crate::runloop::rules::LATE_CHECK_NOTE
         } else if self.seeds_from_status(slug, &t) {
             "Started a fresh chat: your teammate starts from the status and can look up earlier messages."
         } else {

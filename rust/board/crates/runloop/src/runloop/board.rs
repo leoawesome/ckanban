@@ -936,7 +936,7 @@ impl RunLoop {
         }
         // A fresh chat would lose the open form another ticket's message must leave open.
         if !opts.peer && !opts.fresh && !opts.keep && opts.automation.is_none() && self.form_open_note(slug, &t, &text).is_empty() {
-            t = self.auto_fresh(slug, t);
+            t = self.auto_fresh(slug, t, opts.follow_up);
         }
         let mut m = obj(json!({ "text": text }));
         m.extend(opts.flags());
@@ -2298,5 +2298,34 @@ mod keep_tests {
         let id = main_ticket(&core);
         let _ = runs.chat("b", &id, "carry on", ChatOptions::default());
         assert!(started_fresh(&core, &id), "without keep the cold, big chat starts fresh as before");
+    }
+
+    /// The check after a late restart: a plain ticket's cold, big chat isn't reread in full for it (t_20261226_5bmk).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_check_after_a_late_restart_starts_fresh_on_a_plain_ticket() {
+        let (_d, core, runs) = board();
+        let plain = |tool: bool, waited: &str| {
+            let mut m = Map::new();
+            m.insert("title".into(), "Small".into());
+            m.insert("body".into(), "Change one line.".into());
+            let id = core.tickets.create("b", m).unwrap().id.clone();
+            let log = json!([{ "at": "2026-01-01T03:00:00.000Z", "kind": "woke", "waited": waited, "event": "The board restarted" }]);
+            core.tickets.patch("b", &id, obj(json!({ "status": "review", "outcome": "done", "sessionId": "s-old", "tool": tool, "followUpLog": log }))).unwrap();
+            id
+        };
+        let wake = || ChatOptions { follow_up: true, ..Default::default() };
+        let id = plain(false, "restart");
+        let _ = runs.chat("b", &id, "check it live", wake());
+        assert!(started_fresh(&core, &id));
+        // The user's own message, another wait and a task keep their chat, as before.
+        let id = plain(false, "restart");
+        let _ = runs.chat("b", &id, "and the colour?", ChatOptions::default());
+        assert!(!started_fresh(&core, &id), "a message");
+        let id = plain(false, "ticket");
+        let _ = runs.chat("b", &id, "check it", wake());
+        assert!(!started_fresh(&core, &id), "another wait");
+        let id = plain(true, "restart");
+        let _ = runs.chat("b", &id, "check it", wake());
+        assert!(!started_fresh(&core, &id), "a task");
     }
 }

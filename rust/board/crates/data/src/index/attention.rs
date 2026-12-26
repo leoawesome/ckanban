@@ -287,6 +287,14 @@ pub fn form_beside_plan(t: &Tk, s: Option<&Value>) -> bool {
     t.main && matches!(t.plan_state(), Some("running") | Some("finishing") | Some("paused")) && form_waiting(t, s).is_some()
 }
 
+/// Finished work whose follow-up waits for the board's restart: its teammate looks at it live and closes it by itself, so
+/// there is nothing to check yet. Only the plain "Ready for review" stays away; a question, a failure or a missed
+/// follow-up asks as ever, and so does an open pull request. The page's twin: `columns.ts waitsForRestart`.
+pub fn waits_for_restart(t: &Tk) -> bool {
+    let f = t.get("followUp");
+    t.status == "review" && t.outcome_is("done") && !t.is("prUrl") && get_str(get(f, "wait"), "kind") == Some("restart") && !truthy(get(f, "missedAt"))
+}
+
 fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<Attention> {
     let missed = get(t.get("followUp"), "missedAt");
     if truthy(missed) && !running {
@@ -360,7 +368,7 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if let Some(label) = card_waiting(t, s, o.schedules.as_ref()) {
         return Some(Attention::new("proposal", label, since));
     }
-    if t.status == "review" {
+    if t.status == "review" && !waits_for_restart(t) {
         return Some(Attention::new("review", if t.outcome_is("stopped") { "Stopped" } else { "Ready for review" }, since));
     }
     let last = get(s, "lastMessage");
@@ -593,6 +601,35 @@ mod tests {
         // Whoever answers, on whatever AI: the same words.
         let reply = Some(json!({"lastMessage": {"role": "assistant", "at": "x"}}));
         assert_eq!(at(json!({"id": "a", "status": "planning", "conversationProvider": "codex"}), reply).as_deref(), Some("New reply"));
+    }
+
+    // Bug t_20261226_5bmk: finished work that only waits for the board's restart said "Ready for review".
+    #[test]
+    fn finished_work_that_waits_for_the_restart_asks_nothing() {
+        let l = board(vec![]);
+        let at = |more: Value, s: Option<Value>, host: Option<Value>| {
+            let mut t = json!({"id": "a", "status": "review", "outcome": "done", "followUp": {"dueAt": "2026-12-27T02:00:00.000Z", "note": "check", "wait": {"kind": "restart"}}});
+            t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            ticket_attention(&l, &tk(t), s.as_ref(), false, host.as_ref(), &|_| false, &HashSet::new).map(|a| a.label)
+        };
+        assert_eq!(at(json!({}), None, None), None);
+        assert_eq!(at(json!({"tryIt": {"text": "After the restart, open the cart"}}), None, None), None);
+        // What only the user can do still shows, also while it waits.
+        assert_eq!(at(json!({}), Some(json!({"openQuestions": 1})), None).as_deref(), Some("Answer 1 question"));
+        assert_eq!(at(json!({"outcome": "needs_input"}), None, None).as_deref(), Some("Needs your answer"));
+        assert_eq!(at(json!({"outcome": "blocked"}), None, None).as_deref(), Some("Blocked"));
+        assert_eq!(at(json!({"outcome": "failed"}), None, None).as_deref(), Some("Run failed"));
+        assert_eq!(at(json!({"outcome": "stopped"}), None, None).as_deref(), Some("Stopped"));
+        assert_eq!(at(json!({}), Some(json!({"pendingKeys": ["k"]})), None).as_deref(), Some("Add keys"));
+        assert_eq!(at(json!({}), None, Some(json!({"tagged": 1}))).as_deref(), Some("Huddle: 1 for you"));
+        assert_eq!(at(json!({"prUrl": "https://github.com/a/b/pull/7"}), None, None).as_deref(), Some("Ready for review"));
+        // After the restart the follow-up is gone: a failed check, or work to look at, reaches the user.
+        assert_eq!(at(json!({"followUp": null, "outcome": "blocked"}), None, None).as_deref(), Some("Blocked"));
+        assert_eq!(at(json!({"followUp": null}), None, None).as_deref(), Some("Ready for review"));
+        assert_eq!(at(json!({"followUp": {"wait": {"kind": "restart"}, "missedAt": "m"}}), None, None).as_deref(), Some("Missed follow-up"));
+        // Another wait or only a time may need the user meanwhile (a pull request to merge): as before.
+        assert_eq!(at(json!({"followUp": {"wait": {"kind": "pr"}}}), None, None).as_deref(), Some("Ready for review"));
+        assert_eq!(at(json!({"followUp": {"dueAt": "2026-12-27T02:00:00.000Z"}}), None, None).as_deref(), Some("Ready for review"));
     }
 
     #[test]

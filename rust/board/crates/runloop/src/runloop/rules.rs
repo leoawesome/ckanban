@@ -67,6 +67,10 @@ pub const ONE_SESSION_MOVED: &str = "Didn't switch to one session: the card was 
 
 /// The chat note when a cold, large main or feature chat starts its next turn fresh.
 pub const AUTO_FRESH_NOTE: &str = "Started a fresh chat to keep this cheap: your teammate starts from the status and can look up earlier messages.";
+/// The same for the check after a late restart on any other ticket (`auto_fresh`).
+pub const LATE_CHECK_NOTE: &str = "Started a fresh chat to keep the check after the restart cheap: your teammate starts from the ticket and its last result and can look up earlier messages.";
+/// Added to that check's first prompt.
+pub const LATE_CHECK_LOOKUP: &str = "This chat's earlier messages are not in your context, because reading them all again for this check would be expensive. Look up a detail you need with the search_chat board tool (then read_chat on a result's ref); don't guess, and don't ask the user for something they already said there. If the check finds a fault, fix it yourself first.";
 /// Marks kept per ticket for messages from Claude sessions outside the board (outsideIn).
 pub const OUTSIDE_KEEP: usize = 30;
 

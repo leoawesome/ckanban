@@ -69,7 +69,7 @@ fn lost_candidate(t: &Tk) -> bool {
 
 /// Whether a chat message that starts a fresh session gets the fresh-chat context after it. A raw message (a
 /// follow-up, a huddle's or a restart's) is sent as written, except where the context is needed: a ticket seeded from
-/// its status, or one continuing a lost session (`carry`: its old chat goes with the first message, whatever it is).
+/// its status, one the board started fresh itself (`freshAuto`), or one continuing a lost session (`carry`: its old chat goes with the first message, whatever it is).
 fn fresh_context_for(raw: bool, seeds_from_status: bool, carry: bool) -> bool {
     !raw || seeds_from_status || carry
 }
@@ -555,7 +555,7 @@ impl RunLoop {
         let handoff_summary = if resume.is_none() && !session.existed { self.pending_handoff(slug, &t) } else { None };
         let handoff = handoff_summary.is_some();
         let fresh = t.is("freshSession") && chat.is_none() && !handoff;
-        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && fresh_context_for(chat.as_ref().is_some_and(|c| c.raw), self.seeds_from_status(slug, &t), t.is("carryChat"));
+        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && fresh_context_for(chat.as_ref().is_some_and(|c| c.raw), self.seeds_from_status(slug, &t) || t.is("freshAuto"), t.is("carryChat"));
         // The work's first run after a fresh start from Planning: a first run still gets the first-run prompt (its
         // rules, a main ticket's role), in the new session, with a line on where the planning chat is.
         let planning_fresh = t.is("freshFromPlanning") && t.is("freshSession") && !session.existed && !refine && !handoff;
@@ -634,7 +634,11 @@ impl RunLoop {
             None => {
                 let body = if let Some(c) = chat.as_ref().filter(|c| c.raw) {
                     let mut x = c.text.clone();
-                    if fresh_chat {
+                    if fresh_chat && t.is("freshAuto") && !t.is("carryChat") && !self.seeds_from_status(slug, &t) {
+                        // The check after a late restart: the ticket and all the rules, so it can also fix and land.
+                        let fresh = self.fresh_prompt(slug, &t, &pticket, repo, session.in_place, &out_s, &recall);
+                        x.push_str(&format!("\n\n{fresh}\n\n{}", super::rules::LATE_CHECK_LOOKUP));
+                    } else if fresh_chat {
                         x.push_str("\n\n");
                         x.push_str(&self.fresh_chat_context(slug, &t));
                     }
@@ -2144,6 +2148,21 @@ mod one_session_prompt_tests {
         // Without a lost session a raw message is still sent as written.
         assert!(!fresh_context_for(true, false, false));
         assert!(fresh_context_for(true, false, true) && fresh_context_for(false, false, false) && fresh_context_for(true, true, false));
+    }
+
+    /// The check after a late restart in a fresh chat knows what to check, the ticket, its last result and the rules for
+    /// where it works, so it can fix what it finds.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_check_in_a_fresh_chat_gets_the_ticket_and_the_rules() {
+        let (_d, core, runs) = board();
+        let id = make(&core, json!({ "status": "review", "outcome": "done", "runCount": 2, "sessionStarted": false, "freshSession": true, "freshAuto": true }));
+        runs.note("b", &id, "Built it; the restart is pending.");
+        let raw = Chat { text: "Follow-up: open the cart".into(), mode: "act".into(), raw: true, follow_up: true, ..Default::default() };
+        let (p, _) = prompt_of(&runs, &id, Some(raw), false).await;
+        assert!(p.starts_with("Follow-up: open the cart"), "{p}");
+        for part in ["Change one line.", "Built it; the restart is pending.", "# Where things stand", "# Rules", "search_chat"] {
+            assert!(p.contains(part), "{part} is missing: {p}");
+        }
     }
 
     /// A ticket from before `sessionStarted` whose file is gone is continued like any other once it has run; a new

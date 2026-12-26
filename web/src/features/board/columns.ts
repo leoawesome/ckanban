@@ -2,7 +2,7 @@ import { snoozeForever } from "../../lib/snooze";
 
 export type Status = "backlog" | "planning" | "ready" | "in_progress" | "review" | "done";
 
-/** Where a card shows: a column, or the Tracking row under In Progress (Tracking only is on, or it is snoozed, and nothing asks or works). */
+/** Where a card shows: a column, or the Tracking row under In Progress (Tracking only is on, it is snoozed or waits for the board's restart, and nothing asks or works). */
 export type Place = Status | "tracking";
 
 /** The ticket fields that place a card on the board (kept apart from api.ts so tests can load this file). */
@@ -15,13 +15,20 @@ interface Placed {
   plan?: { state: string } | null;
   /** Its last run's end, and for "limit" whether the board goes on by itself at the reset. */
   outcome?: string | null; limit?: { auto: boolean } | null;
-  followUp?: { dueAt: string; missedAt?: string | null } | null;
+  followUp?: { dueAt: string; missedAt?: string | null; wait?: { kind: string } | null } | null;
   /** Snoozed: what it waits for and until when (`attention` is null meanwhile, server-computed). */
   snoozed?: { attention: { kind: string }; until: string } | null;
 }
 
 /** Snoozed and not on Tracking only: the row, the card and the open ticket say "Snoozed"; with both, Tracking's own text shows. */
 export const saysSnoozed = <T extends Pick<Placed, "snoozed" | "tracking">>(t: T): t is T & { snoozed: NonNullable<T["snoozed"]> } => !!t.snoozed && !t.tracking?.on;
+
+/**
+ * Finished work that only waits for the board's restart: its teammate checks it then and closes it by itself, so it rests
+ * in the Tracking row. The server's rule is `index/attention.rs waits_for_restart`; whatever still asks has `attention`.
+ */
+export const waitsForRestart = (t: Pick<Placed, "status" | "outcome" | "followUp" | "attention" | "running">): boolean =>
+  t.status === "review" && t.outcome === "done" && t.followUp?.wait?.kind === "restart" && !t.followUp.missedAt && !t.attention && !t.running;
 
 /** Kinds that stop the AI until the user acts: they lead Need me (inboxOrder.ts WAITING_KINDS, kept in step). */
 const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle", "share"]);
@@ -118,6 +125,7 @@ export function placeOf(t: Placed): Place {
     if (t.status === "ready") return "ready";
     return t.running || t.status === "in_progress" || familyBusy(t) ? "in_progress" : "tracking";
   }
+  if (waitsForRestart(t) && !familyBusy(t)) return "tracking";
   return needsMe(t) ? "review" : familyBusy(t) || planGoesOn(t) || restsAtLimit(t) ? "in_progress" : t.status;
 }
 

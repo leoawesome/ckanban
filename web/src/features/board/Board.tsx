@@ -7,7 +7,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BOARD_COLUMNS, type Status, type Ticket } from "../../lib/api";
 import { Card } from "./Card";
-import { boardColumnOf, dropOrder, groupByColumn, leadFirst, leavesTracking, placeLabel, regroupByColumn, restsAtLimit, staysPut, type Place } from "./columns";
+import { boardColumnOf, dropOrder, groupByColumn, leadFirst, leavesTracking, placeLabel, regroupByColumn, restsAtLimit, staysPut, waitsForRestart, type Place } from "./columns";
 import { waitsWhereItWorks } from "./needMe";
 import { TrackingRow, useTrackingOpen, type TrackDrop } from "./TrackingRow";
 import { isOwnAction } from "../helper/sounds";
@@ -164,7 +164,9 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
   const ctxDone = ctx.onDone;
   const ctxAnswer = ctx.onAnswer;
   const ctxBack = ctx.onBack;
-  const back = useMemo(() => (column === "tracking" && ctxBack ? () => ctxBack(id) : undefined), [column, ctxBack, id]);
+  // It waits for the restart by itself: there is no Tracking only or snooze to take off.
+  const still = waitsForRestart(ticket) && !comesBack(ticket);
+  const back = useMemo(() => (column === "tracking" && !still && ctxBack ? () => ctxBack(id) : undefined), [column, still, ctxBack, id]);
   const asks = need || waitsWhereItWorks(ticket, column);
   const act = useMemo(() => (asks ? { open: () => ctxAnswer(id), done: ctxDone ? () => ctxDone(id) : undefined } : undefined), [asks, ctxAnswer, ctxDone, id]);
   return (

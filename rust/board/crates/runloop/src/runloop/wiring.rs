@@ -192,7 +192,7 @@ impl PlanRuns for RunLoop {
     }
     fn auto_fresh(&self, slug: &str, id: &str) {
         if let Some(t) = self.tickets.get(slug, id) {
-            RunLoop::auto_fresh(self, slug, t);
+            RunLoop::auto_fresh(self, slug, t, false);
         }
     }
     fn auto_refine(&self, slug: &str, id: &str) {

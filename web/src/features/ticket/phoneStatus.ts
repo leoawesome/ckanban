@@ -35,6 +35,7 @@ interface StatusTicket {
   familyWorking?: number;
   stepsRunning?: number;
   tracking?: { on: boolean } | null;
+  followUp?: { dueAt: string; missedAt?: string | null; wait?: { kind: string } | null } | null;
   snoozed?: { attention: { kind: string }; until: string } | null;
 }
 
