@@ -3,13 +3,14 @@
 import { hostKind } from "../../lib/host";
 import { AI_NAMES } from "../../lib/aiModels";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
-import { providerInfo, useProviders } from "../../hooks/useProviders";
+import { noListYet, providerInfo, reloadProviders, useProviders } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
+import { RefreshIcon } from "../../components/icons";
 import { aiUsable, type HelperKey } from "./AiSection";
 import { aiState } from "./aiSettingsText";
 import { smallJob } from "./WhoRows";
 import type { BoardTeammates } from "../../lib/api/types/teammates";
-import { Group, Row, SwitchRow } from "./settingsParts";
+import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
 const MEETING_LABEL = "In meetings, teammates without their own AI use";
@@ -23,6 +24,7 @@ export const backupAi = (mates: BoardTeammates | null): boolean => !!mates && !s
 
 export function BoardAiGroups({ f, mates }: { f: BoardForm; mates: BoardTeammates | null }) {
   const list = useProviders();
+  const noList = noListYet(list);
   // Claude, then every AI on this computer (and the board's own pick, even when it isn't).
   const choices = PROVIDERS.filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === f.boardAi);
   // A pick lists the same AIs (and its own pick); an AI that can't run now is shown but can't be picked.
@@ -30,7 +32,7 @@ export function BoardAiGroups({ f, mates }: { f: BoardForm; mates: BoardTeammate
     const info = providerInfo(list, p);
     const usable = aiUsable(p, info);
     const blocked = READS_OUTSIDE_TEXT.includes(key) && NO_OUTSIDE_TEXT.includes(p);
-    const hint = blocked ? "Can't do this job: Gemini can't turn all its tools off" : usable ? undefined : aiState(info, AI_NAMES[p], hostKind() === "mac").label;
+    const hint = blocked ? "Can't do this job: Gemini can't turn all its tools off" : usable ? undefined : aiState(info, AI_NAMES[p], hostKind() === "mac", noList).label;
     return { value: p, label: info?.name ?? AI_NAMES[p], disabled: (blocked || !usable) && p !== f.helperAis[key], hint };
   });
   return (
@@ -39,11 +41,11 @@ export function BoardAiGroups({ f, mates }: { f: BoardForm; mates: BoardTeammate
         <SwitchRow label={<>Ultracode <span className="badge stopped">Claude only</span></>} checked={f.ultracode} onChange={f.setUltracode}
           help="Extra agents on every big task: more thorough, uses much more of your plan." />
       </Group>
-      <Group title="Meetings" foot={<>
+      <Group title="Meetings" action={noList === "failed" && <HeadAction onClick={reloadProviders} icon={<RefreshIcon size={12} aria-hidden />}>Check again</HeadAction>} foot={<>
         A teammate with an AI of its own keeps it. One that already started keeps the AI it has. Changes apply from the next run.
         {!smallJob(mates) && ` Choose a teammate for Small jobs in Team Defaults.`}
       </>}>
-        <Row label={MEETING_LABEL} help="If that AI can't work, the first one that can takes its place.">
+        <Row label={MEETING_LABEL} help={noList === "failed" ? "Couldn't check which AIs can work here." : "If that AI can't work, the first one that can takes its place."}>
           <Select ariaLabel={MEETING_LABEL} value={f.helperAis.huddleProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, huddleProvider: p })} options={options("huddleProvider")} />
         </Row>
         {backupAi(mates) && (

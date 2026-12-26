@@ -2,7 +2,7 @@
 // phone); the others sign in in their own app on the Mac, so their row says how, and "Check again" looks once more.
 import { useState } from "react";
 import { Modal } from "../../components/Modal";
-import { reloadProviders, useProviders } from "../../hooks/useProviders";
+import { noListYet, reloadProviders, useProviders } from "../../hooks/useProviders";
 import { AI_NAMES, type ProviderId } from "../../lib/models";
 import { ClaudeSignInSheet } from "../claudeSignin/ClaudeSignInSheet";
 import { OptionRow } from "../desk/rows";
@@ -20,8 +20,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
           const info = list?.find((p) => p.id === id) ?? null;
 
           if (id === "claude") return <OptionRow key={id} title={AI_NAMES[id]} sub="Sign in here, in three steps" onPick={() => setClaude(true)} />;
-          const s = aiState(info, AI_NAMES[id], true);
-          return <OptionRow key={id} state="plain" title={AI_NAMES[id]} off={s.hint ?? s.label} />;
+          const noList = noListYet(list);
+          const s = aiState(info, AI_NAMES[id], true, noList);
+          return <OptionRow key={id} state="plain" title={AI_NAMES[id]} off={noList ? s.label : s.hint ?? s.label} />;
         })}
       </div>
       <div className="dk-foot"><button type="button" className="btn" onClick={reloadProviders}>Check again</button></div>

@@ -14,6 +14,8 @@ export const ALL_CAPABILITIES: ProviderCapabilities = {
 
 let kept: ProviderInfo[] | null = null;
 let keptAt = 0;
+/** The list is empty because the ask failed: nobody knows what is installed. */
+let failed = false;
 let asking: Promise<void> | null = null;
 /** Something changed while an ask was on its way: ask once more after it. */
 let again = false;
@@ -21,6 +23,7 @@ const listeners = new Set<() => void>();
 
 function keep(list: ProviderInfo[]): void {
   kept = list;
+  failed = false;
   keptAt = Date.now();
   setClaudeModels(list.find((p) => p.id === "claude")?.models);
 }
@@ -31,7 +34,10 @@ function load(): void {
   if (shareSid() || asking || (kept && Date.now() - keptAt < KEEP_MS)) return;
   asking = api.providers().then(
     (list) => keep(Array.isArray(list) ? list : []),
-    () => { kept ??= []; keptAt = Date.now(); },
+    () => {
+      if (!kept) [kept, failed] = [[], true];
+      keptAt = Date.now();
+    },
   ).finally(() => {
     asking = null;
     if (again) reloadProviders();
@@ -65,6 +71,7 @@ export function setProviders(list: ProviderInfo[] | null): void {
   if (list) keep(list);
   else {
     kept = null;
+    failed = false;
     keptAt = 0;
   }
   listeners.forEach((l) => l());
@@ -81,6 +88,10 @@ export function useProviders(): ProviderInfo[] | null {
   }, []);
   return kept;
 }
+
+/** Why `list` (from `useProviders`) can't say yet whether an AI is installed: its first answer is still to come, or the
+ *  ask failed. null: it can. */
+export const noListYet = (list: ProviderInfo[] | null): "checking" | "failed" | null => !list ? "checking" : failed && !list.length ? "failed" : null;
 
 /** One AI's entry, or null when the server didn't list it (yet). */
 export const providerInfo = (list: ProviderInfo[] | null, id: ProviderId): ProviderInfo | null => list?.find((p) => p.id === id) ?? null;

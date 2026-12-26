@@ -71,8 +71,10 @@ export function planName(info: ProviderInfo | null): string | null {
   return info?.id === "codex" && !/^chatgpt/i.test(raw) ? `ChatGPT ${word}` : `${word} plan`;
 }
 
-/** Sign-in state and what to do. `mac`: say "Terminal"; elsewhere "a terminal". */
-export function aiState(info: ProviderInfo | null, name: string, mac: boolean): AiState {
+/** Sign-in state and what to do. `mac`: say "Terminal"; elsewhere "a terminal". `noList`: why there is no list to find the
+ *  AI in (`noListYet`); without it, an AI without an entry isn't installed. */
+export function aiState(info: ProviderInfo | null, name: string, mac: boolean, noList: "checking" | "failed" | null = null): AiState {
+  if (!info && noList) return noList === "checking" ? { tone: "off", label: "Checking…", hint: null } : { tone: "warn", label: "Couldn't check", hint: "Tap Check again." };
   // The AI by its entry's id, else by its name ("Codex" → codex); each says how to sign in (signInStep).
   const id = info?.id ?? name.toLowerCase();
   const step = isProviderId(id) ? signInStep(id, mac) : { text: mac ? "Open Terminal" : "Open a terminal", command: `${id} login` };

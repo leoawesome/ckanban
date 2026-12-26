@@ -5941,7 +5941,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 /* "This folder has no version history" offer (New board, board settings). */
 .vh-offer { background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-3h) var(--sp-4); margin-top: var(--sp-3); font-size: var(--fs-sm); display: flex; flex-direction: column; gap: var(--sp-2); }
 .vh-offer b { color: var(--warn); }
-.vh-actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-2h); }
+.vh-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-2h); }
 .form label.ws-check:has(input:disabled) { cursor: not-allowed; }
 .vh-ok { background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-4); margin-top: var(--sp-3); font-size: var(--fs-sm); }
 
@@ -6024,7 +6024,7 @@ button.tag-chip:hover { border-color: currentColor; }
 }
 .push-prompt h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); }
 .push-prompt p { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
-.push-prompt-acts { display: flex; gap: var(--sp-3); }
+.push-prompt-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .push-prompt-acts .btn { flex: 1; min-height: 44px; font-size: var(--fs-lg); }
 body:has(.overlay, .menu-sheet, .bset-foot, .board-search-done) .push-prompt { display: none; }
 @media (prefers-reduced-motion: reduce) { .push-prompt { animation: none; } }

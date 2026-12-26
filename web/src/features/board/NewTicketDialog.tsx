@@ -52,7 +52,8 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   boards?: Pick<Profile, "slug" | "name" | "lessUsed">[];
   /** Another board picked there: opens this form on it, as it is now. */
   onBoard?: (slug: string, form: SharedForm & { shared: SharedFiles }) => void;
-  /** Who can start at the desk (null: not known, the board's default does). */
+  /** Who can start at the desk (null: not known yet or refused; a ticket can only be saved for later then, and gets the
+   *  board's default). */
   mates: Teammates | null;
   /** "Who joins next?" over this form. */
   onAddMate: () => void;
@@ -167,10 +168,18 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   formNow.current = () => ({ title: subject, body: note, files, outside, mode, teammate: pickedName, model, effort });
   // A bot may switch Agents while this form is open. Pins belong to the old Agent, except those a form came back with.
   const pins = useRef(!!back);
+  // Without the list the pickers show this AI's models: a pick for it stays when the list names a teammate on that AI.
+  const guess = useRef<ProviderId | null>(null);
+  if (!mates) guess.current = ticketProvider(null, profile);
   useLayoutEffect(() => {
     if (pins.current) {
       if (picked) pins.current = false;
       if (!picked || !back?.teammate || picked.name === back.teammate) return;
+    }
+    if (picked) {
+      const same = guess.current === picked.runsOn.ai;
+      guess.current = null;
+      if (same) return;
     }
     setModel("");
     setEffort("");
@@ -209,9 +218,10 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
     if (!boardLocked) onBoard?.(to, { title: subject, body: note, files, mode, lost, shared: { pictures: [], left: images.leftOut() } });
   };
   useEffect(() => () => { takeTo.current = () => {}; }, []);
-  const disabled = busy || !settled || !picked || needsTitle || images.uploading;
+  // Saved for later it starts nothing, so it needs no list; a start does (the default teammate may be resting).
+  const locked = (status: Status) => busy || !settled || needsTitle || images.uploading || (!picked && (!!mates || status !== "backlog"));
   const submit = (status: Status) => {
-    if (disabled) return;
+    if (locked(status)) return;
     const form = formNow.current();
     const words = wordsOf(form);
     const now = Date.now();
@@ -228,7 +238,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
       status,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
-      ...(picked && (picked.botId || pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
+      ...(picked && (picked.botId || pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : !mates && pickedName ? { teammate: pickedName } : {}),
     }, signal, { requestId: sending.id, changed });
     void save(async (signal) => {
       if (old) throw Object.assign(new Error(TOO_OLD), { settled: true });
@@ -337,10 +347,10 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
         <FormError>{error && made && onOpenTicket ? <>{error} <button type="button" className="link-btn" onClick={() => { putAway.current(); onOpenTicket(made); }}>Open the ticket</button></> : error}</FormError>
         {/* One main button and a quiet "Save for later". */}
         <div className="form-actions new-ticket-actions">
-          <button type="button" className="btn ghost" disabled={disabled} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
-          <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={disabled}
-            title={how === "link" ? `Goes to Planning: ${who} reads the link now` : how === "picture" ? `Goes to Planning: ${who} looks at the picture now` : asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
-            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Choose a teammate" : startLabel(picked, (iso) => clockTime(iso), how)}</span>
+          <button type="button" className="btn ghost" disabled={locked("backlog")} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
+          <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={locked(startStatus)}
+            title={!mates ? "Wait for the teammates, or save it for later" : how === "link" ? `Goes to Planning: ${who} reads the link now` : how === "picture" ? `Goes to Planning: ${who} looks at the picture now` : asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
+            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : !mates ? "Loading teammates…" : !picked ? "Choose a teammate" : startLabel(picked, (iso) => clockTime(iso), how)}</span>
             <KeyHint keys="⌘↵" />
           </button>
         </div>

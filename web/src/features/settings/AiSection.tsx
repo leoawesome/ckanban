@@ -10,7 +10,7 @@ import { useAiTools } from "../../hooks/useAiTools";
 import { timeAgo } from "../../lib/time";
 import { AiVersion } from "./AiVersion";
 import { ClaudeAccounts } from "./ClaudeAccounts";
-import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
+import { noListYet, providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
 import { hostKind } from "../../lib/host";
@@ -78,8 +78,8 @@ function AiUsage({ info }: { info: ProviderInfo | null }) {
 }
 
 /** A card's head: name, sign-in badge, plan, the "New tickets" tag and the usage. */
-function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | null; isDefault: boolean }) {
-  const state = aiState(info, AI_NAMES[id], hostKind() === "mac");
+function AiHead({ id, info, noList, isDefault }: { id: ProviderId; info: ProviderInfo | null; noList: ReturnType<typeof noListYet>; isDefault: boolean }) {
+  const state = aiState(info, AI_NAMES[id], hostKind() === "mac", noList);
   const plan = aiWindows(info).length ? planName(info) : null;
   const totals = usePlanTotals();
   const now = useNow();
@@ -175,7 +175,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
         {checkedAt && <p className="bset-ai-checked">Checked {timeAgo(checkedAt)}</p>}
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
         <div ref={claudeCard} className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
-          <AiHead id="claude" info={claudeInfo} isDefault={false} />
+          <AiHead id="claude" info={claudeInfo} noList={noListYet(list)} isDefault={false} />
           <AiVersion tool={tools?.find((t) => t.id === "claude")} />
           <Row label="Model and effort">
             <div className="bset-pair">
@@ -198,7 +198,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
           const defLabel = info?.models.find((m) => m.id === def)?.label ?? def;
           return (
             <div key={id} className={`bset-ai-card${boardAi === id ? " def" : ""}`}>
-              <AiHead id={id} info={info} isDefault={false} />
+              <AiHead id={id} info={info} noList={noListYet(list)} isDefault={false} />
               <AiVersion tool={tools?.find((t) => t.id === id)} />
               <Row label="Model and effort">
                 <div className="bset-pair">
