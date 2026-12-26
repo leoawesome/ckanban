@@ -21,7 +21,7 @@ type Write = { method: string; path: string; body: any; reply: (r: Response) => 
 
 /** One tab with its list; every save waits until the test answers it. `slowReads`: lists asked for from then on never answer. */
 async function open(kind: Kind, run: (t: {
-  writes: Write[]; click: (label: string) => Promise<void>; type: (selector: string, value: string) => Promise<void>; submit: () => Promise<void>;
+  writes: Write[]; click: (label: string) => Promise<void>; type: (selector: string, value: string) => Promise<void>; submit: () => Promise<void>; press: (selector: string) => Promise<void>;
   save: () => HTMLButtonElement | null; toasts: () => (string | null)[]; text: () => string; slowReads: () => void; saved: (over: object) => void;
 }) => Promise<void>, first: object = {}) {
   const original = globalThis.fetch;
@@ -35,7 +35,7 @@ async function open(kind: Kind, run: (t: {
     if (method !== "GET") return new Promise<Response>((resolve, reject) => writes.push({ method, path: url.pathname, body: init.body ? JSON.parse(String(init.body)) : null,
       reply: r => { resolve(r); return settle(); }, drop: () => { reject(new TypeError("Failed to fetch")); return settle(); } }));
     if (url.pathname.endsWith("/" + kind)) return slow ? new Promise(() => {}) : Response.json({ rows: [row], detail: row, total: 1, finished: 0, offset: 0, batch: null });
-    if (url.pathname === "/api/passes") return Response.json({ passes: [] });
+    if (url.pathname === "/api/passes") return Response.json({ passes: [{ id: "k1", name: "Post box", kind: "key", envName: "POST_KEY" }] });
     if (url.pathname === "/api/cron/preview") return Response.json({ valid: true, summary: "Daily at nine", next: [], error: null });
     if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [{ name: "pip", handle: "pip", runsOn: { ai: "claude" }, isDefault: true }] });
     if (url.searchParams.get("scope") === "routine") return Response.json({ total: 0, tickets: [] });
@@ -60,6 +60,7 @@ async function open(kind: Kind, run: (t: {
         Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(el, value);
         el.dispatchEvent(new Event("input", { bubbles: true }));
       }),
+      press: selector => act(async () => { const el = document.querySelector<HTMLElement>(selector); if (!el) throw Error(`no ${selector}`); el.click(); await Bun.sleep(5); }),
       submit: () => act(async () => { document.querySelector(".modal form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }),
       save: () => document.querySelector<HTMLButtonElement>('.modal button[type="submit"]'),
       toasts: () => [...document.querySelectorAll(".toast-text")].map(e => e.textContent),
@@ -204,4 +205,98 @@ test("Run now says what happened as the usual short message, not as a line that 
     expect(t.toasts()).toContain(says);
     expect(document.querySelector(".routine-content")!.textContent).not.toContain(says);
   }
+}));
+
+const OTHERS = {
+  schedules: { name: "Digest", title: "New title", body: "The AI's text", cron: "30 6 * * *", tags: ["ai"], quiet: true },
+  loops: { name: "Mail watcher", enabled: false, service: "Post", script: "echo new", everyMinutes: 60, column: "ready", autoStart: true, askClaude: { on: true, prompt: "Is it urgent?" }, instructions: "The AI's text" },
+};
+for (const kind of ["schedules", "loops"] as const) {
+  test(`${HEAD[kind]}: Save sends only the changed name, also after a failed save, so what an AI changed meanwhile stays`, () => open(kind, async t => {
+    await t.click("Edit");
+    t.saved(OTHERS[kind]);
+    await t.type(NAME[kind], "Morning round");
+    await act(async () => { await Bun.sleep(240); });
+    await t.submit();
+    expect(t.writes[0]!.body).toEqual({ name: "Morning round" });
+    await t.writes[0]!.reply(failed());
+    await t.submit();
+    expect(t.writes[1]!.body).toEqual({ name: "Morning round" });
+  }));
+
+  test(`${HEAD[kind]}: Save with nothing changed, or changed and put back, sends no old values`, () => open(kind, async t => {
+    await t.click("Edit");
+    await act(async () => { await Bun.sleep(240); });
+    await t.type(NAME[kind], "Other");
+    await t.type(NAME[kind], ` ${kind === "loops" ? "Mail watcher" : "Digest"} `);
+    await t.submit();
+    expect(t.writes[0]!.body).toEqual({});
+  }));
+}
+
+test("schedule: emptied fields, a list and the timing are sent when they changed", () => open("schedules", async t => {
+  await t.click("Edit");
+  await t.type(".modal .desc-edit textarea, .modal textarea", "");
+  await t.click("Remove tag news");
+  await t.type('.modal input[type="time"]', "07:15");
+  await act(async () => { await Bun.sleep(240); });
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ body: "", tags: [], cron: "15 7 * * *" });
+}, { body: "Collect notes", tags: ["news"] }));
+
+test("automation: the switch, an emptied note and where tickets go; the column always goes with \"start by itself\"", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.press('.modal [role="switch"]');
+  await t.press('.modal input[type="radio"][name$="-column"]'); // Backlog, which also ends "start by itself"
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ enabled: false, column: "backlog", autoStart: false });
+}, { column: "ready", autoStart: true }));
+
+test("automation: the check question and its on or off are sent one by one", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.press('.modal input[type="radio"][name$="-ask"]');
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ askClaude: { on: false } });
+}, { askClaude: { on: true, prompt: "Is it urgent?" } }));
+
+test("automation: a changed script that waits for him is always sent, also untouched, with what else he changed", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ script: "echo changed" });
+  await t.writes[0]!.reply(failed());
+  await t.type(NAME.loops, "Post watcher");
+  await t.submit();
+  expect(t.writes[1]!.body).toEqual({ name: "Post watcher", script: "echo changed" });
+}, { state: "script_changed", problems: ["The script changed"], script: "echo changed" }));
+
+test("automation: a connection he adds takes the script he read along, so none he didn't see runs with it", () => open("loops", async t => {
+  await t.click("Edit");
+  t.saved({ script: "echo swapped by an AI" });
+  await t.click("How it checks");
+  await act(async () => { [...document.querySelectorAll("label")].find(l => l.textContent?.includes("Post box"))!.querySelector("input")!.click(); });
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ passes: ["k1"], script: "echo" });
+}));
+
+test("automation: an edited script is sent, an untouched one isn't", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.click("How it checks");
+  await t.type(".auto-script", "echo mine");
+  await t.submit();
+  expect(t.writes[0]!.body).toEqual({ script: "echo mine" });
+}));
+
+test("schedule deleted meanwhile: a plain sentence, and the form keeps its text", () => open("schedules", async t => {
+  await t.click("Edit");
+  await t.type(NAME.schedules, "Morning round");
+  await act(async () => { await Bun.sleep(240); });
+  await t.submit();
+  await t.writes[0]!.reply(Response.json({ error: "schedule digest not found" }, { status: 404 }));
+  expect(t.text()).toContain("This schedule was deleted. Copy your text before you close.");
+  expect(t.text()).not.toContain("not found");
+  expect(document.querySelector<HTMLInputElement>(NAME.schedules)!.value).toBe("Morning round");
+  await t.submit();
+  await t.click("Close");
+  await t.writes[1]!.reply(Response.json({ error: "schedule digest not found" }, { status: 404 }));
+  expect(t.toasts()).toContain('Couldn\'t save "Morning round": This schedule was deleted.');
 }));

@@ -3,7 +3,7 @@
 // usage, the usage summary, rewind (preview, rewind, undo) and fork. FAKE_TRANSCRIPT makes the fake Claude save what
 // it says in its session transcript, as the real CLI does. See contracts/api.md "Ticket chat, runs and conversation".
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -14,18 +14,24 @@ let d: Daemon;
 const SLUG = "talk";
 const planDir = mkdtempSync(join(tmpdir(), "ck-contract-plan-"));
 const PLAN_FILE = join(planDir, "plan.json");
+/** What a run whose prompt has CALL_MARK asks the board for. */
+const CALLS_FILE = join(planDir, "calls.json");
+const CALL_MARK = "MAKES-A-TASK";
+writeFileSync(CALLS_FILE, "[]");
 const LONG = "This reply has a lot of words in it so that it can be simplified by the side call, which needs at least twenty five words in one message before it bothers at all.";
 const SCRIPT = "export const meta = { name: 'review', description: 'Review', phases: [{ title: 'Review' }] }";
 
 writeFileSync(PLAN_FILE, JSON.stringify([
   { match: "LONG", text: LONG },
   { match: "QUICK", text: 'Shall I send it?\n<ckanban-replies>["ok send", "Make it shorter"]</ckanban-replies>' },
+  // Asks at the end, so a task stays open (a finished one has nothing to rewind to).
+  { match: "yellow", text: "Which yellow?", status: "questions" },
   { match: "SUBAGENT", tools: [{ name: "Agent", input: { description: "Look around", prompt: "List the files", subagent_type: "Explore" } }] },
   { match: "WORKFLOW", tools: [{ name: "Workflow", input: { script: SCRIPT } }] },
 ]));
 
 beforeAll(async () => {
-  d = await startDaemon({ env: { FAKE_PLAN_FILE: PLAN_FILE, FAKE_TRANSCRIPT: "1", FAKE_SIDE_JSON: "1", FAKE_UUIDS: "1" } });
+  d = await startDaemon({ env: { FAKE_PLAN_FILE: PLAN_FILE, FAKE_CALLS_FILE: CALLS_FILE, FAKE_CALL_OUT: join(planDir, "call-out.jsonl"), FAKE_CALL_MATCH: CALL_MARK, FAKE_TRANSCRIPT: "1", FAKE_SIDE_JSON: "1", FAKE_UUIDS: "1" } });
   expect((await d.api("POST", "/api/profiles", { name: "Talk", path: d.project })).status).toBe(201);
   writeRemoteJson(d.home, true);
 }, 60_000);
@@ -202,8 +208,8 @@ describe("rewind and fork", () => {
     expect((await d.api("GET", tp(t.id, "/rewind?uuid=nope"))).status).toBe(404);
     const preview = await d.api("GET", tp(t.id, `/rewind?uuid=${second.uuid}`));
     expect(preview.status).toBe(200);
-    expect(preview.data).toMatchObject({ blocked: null, files: null, filesReason: "no-history" });
-    expect((await d.api("GET", tp(t.id, "/rewind-undo"))).data).toEqual({ available: false, blocked: "There is no rewind to undo.", messages: 0, files: 0, filesSaved: false });
+    expect(preview.data).toMatchObject({ blocked: null, files: null, filesReason: "no-history", stays: { project: [], outputs: [] } });
+    expect((await d.api("GET", tp(t.id, "/rewind-undo"))).data).toEqual({ available: false, blocked: "There is no rewind to undo.", messages: 0, files: 0, filesSaved: false, stays: { project: [], outputs: [] } });
 
     const r = await d.api("POST", tp(t.id, "/rewind"), { uuid: second.uuid });
     expect(r.status).toBe(200);
@@ -236,6 +242,80 @@ describe("rewind and fork", () => {
     await until(async () => (await conversation(t.id)).entries.some((e: any) => e.text === "second"), 10_000, "the chat to come back");
     expect(log().filter((e: any) => e.type === "ckanban_rewind_undo")).toEqual([{ type: "ckanban_rewind_undo", session_id: sid }]);
   }, 60_000);
+
+  test("rewind names the newer copies that stay in the project folder and in Outputs", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ck-contract-stays-"));
+    const project = join(root, "bakery");
+    mkdirSync(project);
+    const put = (dir: string, name: string, text: string) => writeFileSync(join(dir, name), text);
+    for (const n of ["picnic.html", "own.html", "theirs.html"]) put(project, n, "old");
+    const git = (...a: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", ...a], { cwd: project }).exitCode).toBe(0);
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "one");
+    const board = "stays";
+    const at = (id: string, rest = "") => `/api/profiles/${board}/tickets/${id}${rest}`;
+    const none = { project: [], outputs: [] };
+    try {
+      expect((await d.api("POST", "/api/profiles", { name: "Stays", path: project })).status).toBe(201);
+      const over = (id: string, since: number) => until(async () => {
+        const t = (await d.api("GET", at(id))).data;
+        return !t.running && t.runEndedAt && Date.parse(t.runEndedAt) >= since ? t : null;
+      }, 30_000, `${id}'s run to end`);
+      /** A ticket whose second message changed three files; `into`: the folder its work went into. */
+      const worked = async (make: () => Promise<string>, into: (t: any) => Promise<string>) => {
+        let since = Date.now();
+        const id = await make();
+        await over(id, since);
+        since = Date.now();
+        expect((await d.api("POST", at(id, "/chat"), { text: "make it yellow" })).status).toBe(202);
+        const t = await over(id, since);
+        const folder = await into(t);
+        const outputs = join(d.home, "profiles", board, "tickets", id, "outputs");
+        mkdirSync(outputs, { recursive: true });
+        for (const n of ["picnic.html", "own.html", "theirs.html"]) put(t.worktree, n, "new");
+        put(folder, "picnic.html", "new");
+        put(folder, "theirs.html", "abc");
+        put(outputs, "picnic.html", "new");
+        const entries = (await d.api("GET", at(id, "/conversation"))).data.entries;
+        return { id, t, folder, outputs, uuid: entries.find((e: any) => e.role === "user" && e.text === "make it yellow").uuid as string };
+      };
+      const check = async (w: Awaited<ReturnType<typeof worked>>) => {
+        const stays = { project: ["picnic.html"], outputs: ["picnic.html"] };
+        expect((await d.api("GET", at(w.id, `/rewind?uuid=${w.uuid}`))).data).toMatchObject({ blocked: null, stays });
+        expect((await d.api("POST", at(w.id, "/rewind"), { uuid: w.uuid })).data).toMatchObject({ restored: 3, stays });
+        expect((await d.api("GET", at(w.id, "/rewind-undo"))).data).toMatchObject({ available: true, files: 3, stays });
+        expect(["picnic.html", "own.html", "theirs.html"].map((n) => readFileSync(join(w.t.worktree, n), "utf8"))).toEqual(["old", "old", "old"]);
+        expect([readFileSync(join(w.folder, "picnic.html"), "utf8"), readFileSync(join(w.folder, "theirs.html"), "utf8"), readFileSync(join(w.outputs, "picnic.html"), "utf8")]).toEqual(["new", "abc", "new"]);
+      };
+
+      const create = async (input: Record<string, unknown>) => {
+        const made = await d.api("POST", `/api/profiles/${board}/tickets`, { status: "ready", ...input });
+        expect(made).toMatchObject({ status: 201 });
+        return made.data.id as string;
+      };
+      const plain = await worked(() => create({ title: "Plain", body: "Make the page" }), async () => project);
+      await check(plain);
+      // After Undo the same question again, now for the chat only: nothing is said to stay.
+      expect((await phone(d, "POST", at(plain.id, "/rewind-undo"), {})).status).toBe(200);
+      expect((await d.api("POST", at(plain.id, "/rewind"), { uuid: plain.uuid, files: false })).data).toMatchObject({ restored: 0, stays: none });
+      expect((await d.api("GET", at(plain.id, "/rewind-undo"))).data).toMatchObject({ stays: none });
+
+      // A task's work goes into its main ticket's copy, not into the project folder (where picnic.html is "new" too).
+      let main = "";
+      const task = await worked(async () => {
+        main = await create({ title: "Main", body: `Split it. ${CALL_MARK}`, status: "backlog" });
+        writeFileSync(CALLS_FILE, JSON.stringify([{ method: "POST", path: `/api/profiles/${board}/tickets`, headers: { "x-ckanban-run": `${board}/${main}` }, body: { title: "Task", body: "Make the page" } }]));
+        expect((await d.api("PATCH", at(main), { status: "ready" })).status).toBe(200);
+        return until(async () => (await d.api("GET", at(main, "/family"))).data.find((r: any) => r.title === "Task")?.id as string | undefined, 30_000, "the task");
+      }, async () => (await d.api("GET", at(main))).data.worktree);
+      expect(task.folder).not.toBe(project);
+      put(project, "own.html", "new");
+      await check(task);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   test("fork: a new ticket with the conversation up to a message; user only", async () => {
     const t = await twoTurns("Forked");

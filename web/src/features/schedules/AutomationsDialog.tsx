@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, type Loop, type LoopColumn, type LoopInput, type LoopTest, type Pass, type Profile, type Ticket } from "../../lib/api";
+import { api, type Loop, type LoopColumn, type LoopInput, type LoopPatch, type LoopTest, type Pass, type Profile, type Ticket } from "../../lib/api";
 import { addsPass, COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FeaturePicker } from "../board/FeaturePicker";
@@ -18,6 +18,7 @@ import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 import { useSaveSend } from "./saveSend";
+import { formChanges } from "./formChanges";
 import { runTime } from "./runEnding";
 import { Markdown } from "../chat/Transcript";
 
@@ -325,13 +326,28 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
     partOf: partOf || null,
   });
 
+  const [opened] = useState(input);
+  /** Only what changed here since the form opened (formChanges). */
+  const patch = (now: LoopInput): LoopPatch => {
+    const { askClaude, column, autoStart, ...rest } = formChanges(now, opened);
+    return {
+      ...rest,
+      // One choice in two fields: the board refuses a column that starts work without "start by itself".
+      ...((column !== undefined || autoStart !== undefined) && { column: now.column, autoStart: now.autoStart }),
+      ...(askClaude && { askClaude: formChanges(now.askClaude, opened.askClaude) }),
+      // Saving is how the user accepts a changed script file, and a script that runs with other connections: what they
+      // read here goes along, touched or not.
+      ...((changed || rest.passes) && { script: now.script }),
+    };
+  };
+
   const send = useSaveSend();
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     if (blocker || busy) return;
     const sent = input();
     let l: Loop;
-    void send(sent.name, async () => { l = loop ? await api.updateLoop(slug, loop.id, sent) : await api.createLoop(slug, sent); }, {
+    void send(sent.name, async () => { l = loop ? await api.updateLoop(slug, loop.id, patch(sent)) : await api.createLoop(slug, sent); }, {
       start: () => { setBusy("save"); setErr(null); setNote(null); },
       failed: m => { setErr(m); setBusy(null); },
       saved: open => onSaved(l, open),
@@ -360,9 +376,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
   const chip = loop && statusChip(loop);
   // Unsaved: differs from the form as it opened. Once sent, closing can't discard it; a failed save brings the question back.
   const saving = busy === "save";
-  const snap = JSON.stringify(input());
-  const [openedSnap] = useState(snap);
-  const unsaved = !saving && snap !== openedSnap;
+  const unsaved = !saving && JSON.stringify(input()) !== JSON.stringify(opened);
   useEffect(() => { onDirty?.(unsaved); }, [unsaved]);
   useEffect(() => () => onDirty?.(false), []);
   const footNote = err ?? note ?? (busy ? null : blocker) ?? (saving ? "Saving continues if you close this window." : "Changes apply after you save.");

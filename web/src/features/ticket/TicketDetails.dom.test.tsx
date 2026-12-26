@@ -234,6 +234,75 @@ test("desktop rename saves on blur, M shows column hints, the avatar is inactive
   expect(find(".ticket-face").closest("button")).toBeNull();
 });
 
+/** The ticket as the board has it now, e.g. after an AI renamed it. */
+const now = (over: Partial<Ticket>, props: object = {}) => act(async () => root.render(createElement(TicketDrawer, { profile, ticket: { ...ticket, ...over }, tickets: [ticket], onOpenTicket() {}, onClose() {}, onMove() {}, ...props } as never)));
+const titleBox = () => find<HTMLTextAreaElement>(".title-input");
+const titleKey = (key: string) => act(async () => { titleBox().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+
+test("desktop title: only clicked into, or typed and put back, leaving it saves nothing and shows the newest title", async () => {
+  await mount(1280);
+  for (const typed of [false, true]) {
+    const title = typed ? "The AI's second title" : "The AI's title";
+    const shown = titleBox().value;
+    await act(async () => titleBox().focus());
+    await now({ title });
+    if (typed) { type(".title-input", "Mine"); type(".title-input", shown); }
+    await act(async () => titleBox().blur());
+    expect(writes).toEqual([]);
+    expect(titleBox().value).toBe(title);
+  }
+});
+
+test("desktop title: typed, his is saved though an AI renamed it meanwhile; Esc and an empty box show the newest one", async () => {
+  await mount(1280);
+  await act(async () => titleBox().focus());
+  type(".title-input", "Mine");
+  await now({ title: "The AI's title" });
+  expect(titleBox().value).toBe("Mine");
+  await act(async () => titleBox().blur());
+  expect(writes).toEqual([{ title: "Mine" }]);
+  await now({ title: "Mine" });
+  await act(async () => titleBox().focus());
+  type(".title-input", "Half a thou");
+  await now({ title: "Newest" });
+  await titleKey("Escape");
+  expect(titleBox().value).toBe("Newest");
+  await act(async () => titleBox().focus());
+  type(".title-input", " ");
+  await act(async () => titleBox().blur());
+  expect(titleBox().value).toBe("Newest");
+  expect(writes).toHaveLength(1);
+});
+
+test("desktop title: a failed save keeps the words, and leaving the box again tries again", async () => {
+  await mount(1280);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => { if (init?.method === "PATCH") { writes.push(JSON.parse(String(init.body))); return Response.json({ error: "Disk is full" }, { status: 500 }); } return original(url, init); }) as unknown as typeof fetch;
+  try {
+    await act(async () => titleBox().focus());
+    type(".title-input", "Mine");
+    await act(async () => titleBox().blur());
+    await now({ title: "The AI's title" });
+    expect(titleBox().value).toBe("Mine");
+    await act(async () => titleBox().focus());
+    await act(async () => titleBox().blur());
+    expect(writes).toEqual([{ title: "Mine" }, { title: "Mine" }]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("desktop title: going to the next ticket saves typed words only", async () => {
+  await mount(1280);
+  const went: string[] = [];
+  const nav = { next: "t_next", go: (id: string) => went.push(id) };
+  const next = () => act(async () => { find(".panel").dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true })); });
+  await act(async () => titleBox().focus());
+  await now({ title: "The AI's title" }, { nav });
+  await next();
+  expect([went, writes]).toEqual([["t_next"], []]);
+});
+
 test("phone M focuses the current column and the teammate is inactive", async () => {
   await mount(390);
   find(".phone-who .ticket-title").focus();

@@ -135,7 +135,9 @@ fn shown_text(e: &Value) -> Option<(bool, String)> {
     };
     let text = e.get("text").and_then(Value::as_str).unwrap_or("");
     let text = text.split("<ckanban-context").next().unwrap_or("");
-    without_result_line(text).map(|t| (user, t))
+    // The chat hides a run's result line only in the AI's messages: what the user typed stays whole.
+    let text = if user { Some(js::trim(text)).filter(|t| !t.is_empty()).map(str::to_string) } else { without_result_line(text) };
+    text.map(|t| (user, t))
 }
 
 /// The text without a run's own result line, which the chat never shows; None when nothing else is in it.
@@ -243,7 +245,7 @@ impl ChatIndex {
                     Ok(d) if d.format == FORMAT => {
                         // Files saved before the result line was left out still hold it (the same format, so no chat
                         // is parsed again for it).
-                        let msgs = d.msgs.into_iter().filter_map(|m| if m.text.contains("CKANBAN_RESULT:") { without_result_line(&m.text).map(|text| Msg { text, ..m }) } else { Some(m) }).collect();
+                        let msgs = d.msgs.into_iter().filter_map(|m| if !m.user && m.text.contains("CKANBAN_RESULT:") { without_result_line(&m.text).map(|text| Msg { text, ..m }) } else { Some(m) }).collect();
                         found.insert(sid.to_string(), Session { v: d.v, at: 0.0, msgs: Arc::new(msgs) });
                     }
                     // An older format or a broken file: parsed again in the pass.
@@ -476,12 +478,17 @@ mod tests {
         let line = r#"CKANBAN_RESULT: {"status":"done","summary":"Status page built"}"#;
         let m = messages(&[msg(&format!("The page is built.\n\n{line}")), msg(line)]);
         assert_eq!(m.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["The page is built."]);
+        // What the user typed is shown whole, so it is found whole.
+        let typed = format!("What does this line mean?\n{line}");
+        let m = messages(&[json!({ "uuid": "u", "role": "user", "kind": "text", "text": typed, "at": "1" })]);
+        assert_eq!(m.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), [typed.as_str()]);
         // A file an older version saved, in the same format.
         let d = tempfile::tempdir().unwrap();
         let saved = json!({ "format": 1, "v": "1:1", "msgs": [
             { "uuid": "a", "at": "1", "user": false, "text": format!("The page is built.\n\n{line}") },
             { "uuid": "b", "at": "2", "user": false, "text": line },
             { "uuid": "c", "at": "3", "user": true, "text": "  as it was" },
+            { "uuid": "d", "at": "4", "user": true, "text": format!("What does this line mean?\n{line}") },
         ] });
         std::fs::write(d.path().join("s1.json"), saved.to_string()).unwrap();
         let files = crate::provider::claude_files(Some(d.path()));
@@ -490,7 +497,7 @@ mod tests {
         ix.load();
         let st = ix.state.lock();
         let s = &st.sessions["s1"];
-        assert_eq!(s.msgs.iter().map(|m| (m.uuid.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("a", "The page is built."), ("c", "  as it was")]);
+        assert_eq!(s.msgs.iter().map(|m| (m.uuid.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("a", "The page is built."), ("c", "  as it was"), ("d", typed.as_str())]);
         assert_eq!(s.v, "1:1", "its chat isn't parsed again");
     }
 

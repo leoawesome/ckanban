@@ -25,11 +25,21 @@ let site: ReturnType<typeof Bun.serve>;
 let mcp: Subprocess<"pipe", "pipe", "ignore">;
 let call: (name: string, args: unknown) => Promise<string>;
 
+/** "localhost" and "127.0.0.1" are two sites to Chrome, so a frame of the other one gets a process of its own. */
+function pageAt(url: URL) {
+  const read = (f: string) => readFileSync(join(REPO, "test/fixtures", f), "utf8");
+  if (url.pathname === "/inside") return `<body style="margin:0"><button style="margin:40px 90px;width:120px;height:80px" onclick="parent.postMessage('other-site: click', '*')">Press</button>`;
+  if (url.pathname === "/frames") return read("click-frames.html").replaceAll("OTHER", `http://localhost:${url.port}`);
+  // No size of its own: a phone shows it zoomed out.
+  if (url.pathname === "/frames-wide") return read("click-frames.html").replaceAll("OTHER", `http://localhost:${url.port}`).replace(/<meta name="viewport".*>/, "");
+  return read("click-page.html");
+}
+
 /** Clicks and gives the answer's first line and what the page saw: the ids the click passed through. */
 async function click(args: { selector?: string; ref?: string; doubleClick?: boolean }) {
   await call("browser_evaluate", { function: "() => { hits.length = 0; }" });
   const answer = await call("browser_click", args);
-  const hits = JSON.parse(await call("browser_evaluate", { function: "() => hits" })) as string[];
+  const hits = JSON.parse((await call("browser_evaluate", { function: "() => hits" })).split("\n(This tab has")[0]) as string[];
   return { answer: answer.split("\nPage: ")[0], hits };
 }
 
@@ -48,7 +58,7 @@ describe.skipIf(!CHROME)("browser_click says when the click missed", () => {
     sb = sandbox("ck-click-");
     const dir = join(sb.root, "chrome");
     mkdirSync(dir, { recursive: true });
-    site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(readFileSync(join(REPO, "test/fixtures/click-page.html"), "utf8"), { headers: { "content-type": "text/html" } }) });
+    site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => new Response(pageAt(new URL(r.url)), { headers: { "content-type": "text/html" } }) });
     chrome = Bun.spawn([CHROME!, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu",
       "--disable-extensions", "--use-mock-keychain", ...NO_SLOWDOWN, "--window-size=1000,800", "about:blank"], { stdout: "ignore", stderr: "ignore" });
     for (let i = 0; i < 300 && !existsSync(join(dir, "DevToolsActivePort")); i++) await Bun.sleep(100);
@@ -180,4 +190,28 @@ describe.skipIf(!CHROME)("browser_click says when the click missed", () => {
     expect(await call("browser_evaluate", { function: "() => document.visibilityState" })).toBe('"hidden"');
     expect(await click({ selector: "#far" })).toEqual({ answer: "Clicked.", hits: ["far far-box"] });
   });
+
+  // A sealed frame, or one of another site, has a process of its own: a press sent to the tab reaches only its edge.
+  for (const [size, path] of [["phone", "/frames"], ["phone", "/frames-wide"], ["1100x800", "/frames"], ["desktop", "/frames"]]) {
+    test(`a click in the middle of a frame reaches the page inside it (${size}, ${path})`, async () => {
+      await call("browser_tabs", { action: "new" });
+      expect(await call("browser_navigate", { url: `http://127.0.0.1:${site.port}${path}`, size })).toContain("Page: Frames");
+      const look = () => call("browser_evaluate", { function: "() => [innerWidth, innerHeight, document.visibilityState]" });
+      const before = await look();
+      const got: Record<string, unknown> = {};
+      const ids = ["sealed", "plain", "small", "other-site", "in-plain", "in-sealed"];
+      // Each is scrolled to the same place, where the one before it was.
+      for (const id of [...ids, ...ids.toReversed()]) {
+        got[id] = await click({ selector: `#${id}` });
+        if (JSON.stringify(got[id]) !== JSON.stringify({ answer: "Clicked.", hits: [`${id}: click`] })) break;
+      }
+      expect(got).toEqual(Object.fromEntries(ids.map((id) => [id, { answer: "Clicked.", hits: [`${id}: click`] }])));
+      expect(await look()).toBe(before);
+      // A key goes where the last click was.
+      await call("browser_click", { selector: "#sealed" });
+      await call("browser_evaluate", { function: "() => { hits.length = 0; }" });
+      await call("browser_press_key", { key: "Enter" });
+      expect(await call("browser_evaluate", { function: "() => hits" })).toContain("sealed: key Enter");
+    });
+  }
 });

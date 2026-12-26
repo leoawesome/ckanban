@@ -50,6 +50,8 @@ test("Undo bar words", () => {
   expect(rewoundLine(4, 2)).toBe("Rewound: 4 messages and 2 files went back.");
   expect(rewoundLine(1, 1)).toBe("Rewound: 1 message and 1 file went back.");
   expect(rewoundLine(3, 0)).toBe("Rewound: 3 messages went back.");
+  expect(rewoundLine(2, 1, { project: ["picnic.html"], outputs: ["picnic.html"] })).toBe("Rewound: 2 messages and 1 file went back in this ticket's copy. The newer picnic.html is still in your project folder and in Outputs.");
+  expect(rewoundLine(2, 1, { project: [], outputs: [] })).toBe("Rewound: 2 messages and 1 file went back.");
   expect(undoneLine({ messages: 4, files: 2, filesRestored: true, filesReason: null }, 2)).toBe("Undone: 4 messages and 2 files came back.");
   expect(undoneLine({ messages: 2, files: 0, filesRestored: false, filesReason: "unchanged" }, 0)).toBe("Undone: 2 messages came back.");
   expect(undoneLine({ messages: 2, files: 0, filesRestored: false, filesReason: "not-saved" }, 3)).toBe("Only the chat came back.");

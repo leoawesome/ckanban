@@ -235,6 +235,9 @@ test("a search folds tiles with no match to their header and brings the first ma
     await until(() => seen.length > 0);
     await settle();
     expect(document.querySelector(".col-in_progress.no-match")).not.toBeNull();
+    // Nothing works among the matches, so it doesn't say so.
+    expect(document.querySelector(".col-in_progress .count")!.textContent).toBe("0");
+    expect(document.querySelector(".col-in_progress .tile-hint")).toBeNull();
     expect(document.querySelector(".col-in_progress .column-body")).toBeNull();
     expect(document.querySelector(".col-backlog.no-match")).toBeNull();
     expect(seen.length).toBe(1);

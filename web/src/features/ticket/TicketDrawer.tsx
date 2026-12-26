@@ -179,6 +179,11 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const siblings = ticket.parentId ? tickets.filter((t) => t.parentId === ticket.parentId && t.id !== ticket.id) : [];
   const deps = dependencies(ticket, siblings);
   const [title, setTitle] = useState(ticket.title);
+  const titleNow = useRef(title);
+  titleNow.current = title;
+  /** The title the board last put in the box. Other words there are the user's own: only those are saved, and no newer title replaces them. */
+  const shownTitle = useRef(ticket.title);
+  const showTitle = (t: string) => { shownTitle.current = t; setTitle(t); };
   // Whether the chat draws its green "Your turn" bar now (phones): the header then leaves out the reason it repeats.
   const [body, setBody] = useState(ticket.body);
   const [editing, setEditing] = useState(false);
@@ -383,11 +388,10 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   }, [phone]);
   // The desktop sidebar keeps the editable title. The phone sheet saves explicitly.
   const titleRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  const revertTitle = useRef(false);
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
   const step = (id: string | null | undefined, fresh = false) => {
     if (!id || !nav || editing || confirmDelete || confirmBranch || moving !== null || confirmStop || confirmPark) return;
-    if (title !== ticket.title) saveTitle();
+    if (title !== shownTitle.current) saveTitle();
     nav.go(id, fresh);
   };
   const { panelKeysRef } = usePanelKeys({ isTopLayer, nav, step });
@@ -476,7 +480,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   }, [width, phone]);
   useEffect(() => () => onWidthRef.current?.(0), []);
   const { links } = useDrawerSync({
-    editing, setBaseBody, setBody, setLinked, setOutputCount, setTitle, slug, ticket, titleRef,
+    editing, setBaseBody, setBody, setLinked, setOutputCount, showNewTitle: (t) => { if (titleNow.current === shownTitle.current) showTitle(t); }, slug, ticket, titleRef,
   });
   const act = async (fn: () => Promise<unknown>) => {
     try {
@@ -487,15 +491,19 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     }
   };
   const saveTitle = async () => {
-    if (!title.trim()) return setTitle(ticket.title);
-    if (title === ticket.title) return;
+    const typed = title.trim(), before = shownTitle.current;
+    // Nothing typed: an AI may have renamed it while the cursor was here, so its title shows instead of the old one being saved.
+    if (!typed || title === before || typed === ticket.title) return showTitle(ticket.title);
+    shownTitle.current = title;
     setTitleSave("saving");
     try {
-      await api.updateTicket(slug, ticket.id, { title: title.trim() });
+      await api.updateTicket(slug, ticket.id, { title: typed });
       setTitleSave("saved");
       setTimeout(() => setTitleSave((s) => (s === "saved" ? null : s)), 1600);
     } catch (e: any) {
       setTitleSave(null);
+      // Still the user's own words: leaving the box again tries again.
+      if (shownTitle.current === title) shownTitle.current = before;
       onError(`Title not saved: ${e.message}`);
     }
   };
@@ -742,12 +750,12 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     value: title, "aria-label": "Title",
     // The title wraps visually. Replace pasted line breaks with spaces.
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setTitle(e.target.value.replace(/\s*\n\s*/g, " ")),
-    // Esc's blur runs with this render's title, so it is told to skip the save.
-    onBlur: () => { if (revertTitle.current) revertTitle.current = false; else saveTitle(); },
+    // Esc's blur runs with this render's title: then the box holds the board's title again, and nothing is saved.
+    onBlur: () => { if (titleNow.current === shownTitle.current) showTitle(ticket.title); else void saveTitle(); },
     onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       // Enter saves (on blur) and gives the keyboard back to the panel; Esc reverts, then leaves the same way (see above).
       if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); panelRef.current?.focus({ preventScroll: true }); }
-      else if (e.key === "Escape") { revertTitle.current = true; setTitle(ticket.title); e.currentTarget.blur(); }
+      else if (e.key === "Escape") { showTitle(ticket.title); titleNow.current = ticket.title; e.currentTarget.blur(); }
     },
   };
   // Status, actions, links and the description: a sidebar on wider screens, the title sheet on phones.
@@ -1051,7 +1059,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   } : null;
   const rename = async (t: string) => {
     await api.updateTicket(slug, ticket.id, { title: t });
-    setTitle(t);
+    showTitle(t);
   };
   // The strip's numbers: this open's answers, or the last open's until they come (useDrawerTabs).
   const { meeting } = strip, outputs = strip.outputs + links.length;

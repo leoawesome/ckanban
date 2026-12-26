@@ -20,6 +20,7 @@ fn m(v: Value) -> Map<String, Value> {
 fn board() -> B {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("profiles/b/tickets")).unwrap();
+    std::fs::write(dir.path().join("profiles/b/profile.json"), r#"{"name":"B","slug":"b","path":"/tmp","createdAt":"x"}"#).unwrap();
     let t = Tickets::new(Index::new(dir.path()), Arc::new(Bus::new()), Arc::new(StandIn), Arc::new(|s: &str| s.to_string()));
     let id = t.create("b", m(json!({"title":"T","status":"backlog"}))).unwrap().id.clone();
     B { dir, t, id }

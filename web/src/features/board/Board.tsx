@@ -468,7 +468,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const waits = unknown ? "" : waitWords(needYou);
   const resting = id === "in_progress" ? tickets.filter(restsAtLimit).length : 0;
   const queued = queue.length ? `+${queue.length} queued` : "";
-  const small = id === "in_progress" ? queued || (waits ? "" : resting ? `${resting} resting` : "working now")
+  const small = id === "in_progress" ? queued || (waits ? "" : resting ? `${resting} resting` : count ? "working now" : "")
     // Only loaded Done cards are known: while every one of them finished today and more pages wait, the true number may be
     // higher, so say "20+ today" rather than undercount.
     : id === "done" ? (today ? `${today}${today === tickets.length && more > 0 ? "+" : ""} today` : "Finished") : TILE_HINT[id];

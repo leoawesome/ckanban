@@ -81,6 +81,17 @@ impl BrowserMcp {
         self.draw(tab, 0, TAIL);
     }
 
+    /// Has a hidden tab with frames drawn once, before a press. Chrome finds the frame at a point in the last picture
+    /// it drew: after a scroll without a new one, the press went to the frame that was there before.
+    pub(super) async fn draw_for_press(&self, cdp: &Arc<Cdp>, (target, session): &(String, String)) {
+        let ask = json!({ "expression": "document.visibilityState === 'hidden' && window.length > 0", "returnByValue": true });
+        let ask = cdp.send("Runtime.evaluate", ask, Some(session), ms(5000)).await;
+        if ask.is_ok_and(|r| r.pointer("/result/value") == Some(&Value::Bool(true))) {
+            let drawer = self.st().tabs.entry(target.clone()).or_default().drawer.clone();
+            picture(cdp, target, &drawer, ms(3000)).await;
+        }
+    }
+
     pub(super) fn stop_drawing(&self) {
         self.st().draw = None;
     }
@@ -123,24 +134,30 @@ async fn go_on(state: Arc<Mutex<State>>, cdp: Arc<Cdp>, target: String, session:
         let hidden = json!({ "expression": "document.visibilityState === 'hidden'", "returnByValue": true });
         let hidden = cdp.send("Runtime.evaluate", hidden, Some(&session), ms(5000)).await;
         if hidden.is_ok_and(|r| r.pointer("/result/value") == Some(&Value::Bool(true))) {
-            let alone = drawer.picture.clone().lock_owned().await;
-            let own = drawer.session.get_or_try_init(|| async {
-                let r = cdp.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None, ms(5000)).await.map_err(|_| ())?;
-                r.get("sessionId").and_then(Value::as_str).map(String::from).ok_or(())
-            });
-            if let Ok(own) = own.await.cloned() {
-                let (cdp, new_page) = (cdp.clone(), drawer.new_page.clone());
-                let _ = tokio::spawn(async move {
-                    tokio::select! {
-                        _ = one_frame(&cdp, &own, ms(10_000)) => {}
-                        _ = new_page.notified() => {}
-                    }
-                    drop(alone);
-                })
-                .await;
-            }
+            picture(&cdp, &target, &drawer, ms(10_000)).await;
         }
         tokio::time::sleep(EVERY.saturating_sub(start.elapsed()).max(REST)).await;
+    }
+}
+
+/// Draws the tab once over the drawing's own session, after any picture under way. It goes on when the caller stops
+/// waiting, so the next one still comes after it.
+async fn picture(cdp: &Arc<Cdp>, target: &str, drawer: &Drawer, timeout: Duration) {
+    let alone = drawer.picture.clone().lock_owned().await;
+    let own = drawer.session.get_or_try_init(|| async {
+        let r = cdp.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None, ms(5000)).await.map_err(|_| ())?;
+        r.get("sessionId").and_then(Value::as_str).map(String::from).ok_or(())
+    });
+    if let Ok(own) = own.await.cloned() {
+        let (cdp, new_page) = (cdp.clone(), drawer.new_page.clone());
+        let _ = tokio::spawn(async move {
+            tokio::select! {
+                _ = one_frame(&cdp, &own, timeout) => {}
+                _ = new_page.notified() => {}
+            }
+            drop(alone);
+        })
+        .await;
     }
 }
 

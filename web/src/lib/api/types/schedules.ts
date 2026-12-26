@@ -1,4 +1,4 @@
-import type { AutomationProposal, Loop, LoopInput, LoopTest, Pass } from "../../../features/schedules/automationTypes";
+import type { AutomationProposal, Loop, LoopInput, LoopPatch, LoopTest, Pass } from "../../../features/schedules/automationTypes";
 import type { Status } from "../../../features/board/columns";
 import type { JobState } from "../../../features/schedules/jobText";
 import type { Outcome, TicketMode } from "./ticket";
@@ -16,7 +16,7 @@ export interface ScheduleDeleteCardState {
   scheduleId?: string;
 }
 
-export type { AutomationProposal, Loop, LoopColumn, LoopInput, LoopSeenItem, LoopTest, Pass } from "../../../features/schedules/automationTypes";
+export type { AutomationProposal, Loop, LoopColumn, LoopInput, LoopPatch, LoopSeenItem, LoopTest, Pass } from "../../../features/schedules/automationTypes";
 
 export interface Schedule {
   id: string;

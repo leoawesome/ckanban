@@ -14,6 +14,7 @@ import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, 
 import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
 import { useSaveSend } from "./saveSend";
+import { formChanges } from "./formChanges";
 import { hasTime, pickTiming, readCron, TIMING_KINDS, WEEK, writeCron, type Timing } from "./cronTime";
 import { toast } from "../../components/toast";
 import { EmptyState, FormError, SaveButton, LoadState } from "../../components/formParts";
@@ -545,6 +546,8 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
   );
 }
 
+const GONE = "This schedule was deleted.";
+
 function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPicks, whoData, onSaved, onCancel, onDirty }: {
   slug: string; initial?: Schedule; knownTags: { name: string; count: number }[]; tickets: Ticket[];
   /** `open`: this form is still showing, so it can close now. */
@@ -636,15 +639,27 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     : initial && !selected && !modelEdit ? null
     : whoProblem(who, whoData.ais) ? `Runs on: ${whoProblem(who, whoData.ais)}` : null;
 
+  const fields = { name: name.trim(), title: title.trim(), body, mode, cron: expr, skipIfRunning, tags, quiet, partOf: partOf || null };
+  const [opened] = useState({ fields, browsers });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
     if (blocker) { setCronTouched(true); return; }
-    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: expr, skipIfRunning, tags, quiet, ...(!initial || picked ? whoInput(who) : { model: modelEdit }), partOf: partOf || null,
-      browsers: browserState ? choicePicks(browsers, browserState) : choicePicks(browsers) };
-    void send(input.name!, () => initial ? api.updateSchedule(slug, initial.id, input) : api.createSchedule(slug, input), {
+    // Who runs it goes along only when picked here. Both browser picks are read the same way, so one that is gone is no change.
+    const runsOn = !initial || picked ? whoInput(who) : { model: modelEdit };
+    const picks = (d: typeof browsers) => ({ browsers: browserState ? choicePicks(d, browserState) : choicePicks(d) });
+    const save = async () => {
+      if (!initial) return api.createSchedule(slug, { ...fields, ...picks(browsers), ...runsOn });
+      const patch = { ...formChanges({ ...fields, ...picks(browsers) }, { ...opened.fields, ...picks(opened.browsers) }), ...runsOn };
+      try {
+        return await api.updateSchedule(slug, initial.id, patch);
+      } catch (e: any) {
+        throw e.status === 404 && /^schedule .+ not found$/.test(e.message) ? new Error(GONE) : e;
+      }
+    };
+    void send(fields.name, save, {
       start: () => { setBusy(true); setErr(null); },
-      failed: m => { setErr(m); setBusy(false); },
+      failed: m => { setErr(m === GONE ? `${GONE} Copy your text before you close.` : m); setBusy(false); },
       saved: onSaved,
     });
   };

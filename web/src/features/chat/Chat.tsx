@@ -1061,6 +1061,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 fork={canGo ? { title: ticket.title, run: () => latest.current.forkFrom(e.uuid) } : undefined}
                 rewind={canGo ? {
                   later: counts.textAfter[b.index],
+                  task: !!ticket.tool,
                   preview: () => api.rewindPreview(slug, ticket.id, e.uuid),
                   apply: (files) => api.rewind(slug, ticket.id, e.uuid, files),
                   onDone: (r) => latest.current.rewound(r),
@@ -1900,7 +1901,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         </div>
       )}
       {undo && !running && (
-        <UndoBar info={undo} off={actionsOff} onError={onError} onUndone={undoRewound}
+        <UndoBar info={undo} off={actionsOff} task={!!ticket.tool} onError={onError} onUndone={undoRewound}
+          putBack={(text) => send(text, { draft: false, bar: true })}
+          sendOff={images.uploading || images.interrupted ? "Wait until what you attached is in" : null}
           undo={(files) => api.undoRewind(slug, ticket.id, files)} />
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}

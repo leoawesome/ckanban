@@ -65,6 +65,7 @@ fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
     std::fs::create_dir_all(root.join("profiles/b/tickets")).unwrap();
+    std::fs::write(root.join("profiles/b/profile.json"), r#"{"name":"b","slug":"b","path":"/tmp","createdAt":"x"}"#).unwrap();
     let t = Tickets::new(Index::new(root), Arc::new(Bus::new()), Arc::new(StandIn), Arc::new(|s: &str| s.to_string()));
 
     // Ticket A has a pasted photo; ticket B's form shows it, plus one of B's own. Deleting B keeps A's photo only.
@@ -135,6 +136,7 @@ fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
     t.patch("b", &w, p).unwrap();
     let elsewhere = photo(root);
     std::fs::create_dir_all(root.join("profiles/other/tickets")).unwrap();
+    std::fs::write(root.join("profiles/other/profile.json"), r#"{"name":"other","slug":"other","path":"/tmp","createdAt":"x"}"#).unwrap();
     let mut o = Map::new();
     o.insert("title".into(), "Elsewhere".into());
     o.insert("body".into(), format!("![x](/api/attachments/{elsewhere})").into());

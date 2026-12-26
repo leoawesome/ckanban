@@ -4,14 +4,15 @@ import { recentOutputs } from "../files/outputsOnce";
 
 /** The ticket panel's outputs count and title/description sync (moved from TicketDrawer.tsx). */
 export function useDrawerSync({
-  editing, setBaseBody, setBody, setLinked, setOutputCount, setTitle, slug, ticket, titleRef,
+  editing, setBaseBody, setBody, setLinked, setOutputCount, showNewTitle, slug, ticket, titleRef,
 }: {
   editing: boolean;
   setBaseBody: Dispatch<SetStateAction<string>>;
   setBody: Dispatch<SetStateAction<string>>;
   setLinked: Dispatch<SetStateAction<ClaudeSession | null>>;
   setOutputCount: Dispatch<SetStateAction<number>>;
-  setTitle: Dispatch<SetStateAction<string>>;
+  /** Puts the board's title in the box, unless the user's own words stand there. */
+  showNewTitle: (title: string) => void;
   slug: string;
   ticket: Ticket;
   titleRef: RefObject<HTMLInputElement & HTMLTextAreaElement>;
@@ -31,7 +32,7 @@ export function useDrawerSync({
         setBody(t.body);
         setBaseBody(t.body);
       }
-      setTitle(t.title);
+      showNewTitle(t.title);
     }).catch(() => {});
   }, [slug, ticket.id]);
 
@@ -51,7 +52,7 @@ export function useDrawerSync({
     }
   }, [ticket.body]);
   useEffect(() => {
-    if (document.activeElement !== titleRef.current) setTitle(ticket.title);
+    if (document.activeElement !== titleRef.current) showNewTitle(ticket.title);
   }, [ticket.title]);
 
   return { links };

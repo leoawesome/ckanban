@@ -39,6 +39,13 @@ pub struct Look {
     dark: Option<bool>,
 }
 
+impl Look {
+    /// The tab has a size that was asked for.
+    pub(super) fn sized(&self) -> bool {
+        self.size.is_some()
+    }
+}
+
 /// What a call asked to change.
 #[derive(Clone, Copy)]
 pub struct Asked {

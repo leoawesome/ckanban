@@ -86,6 +86,9 @@ export interface LoopInput {
   partOf?: string | null;
 }
 
+/** A change of a saved automation: fields left out keep their value, also inside `askClaude`. */
+export type LoopPatch = Partial<Omit<LoopInput, "askClaude">> & { askClaude?: Partial<LoopInput["askClaude"]> };
+
 export interface LoopTest {
   items: { id: string; title: string; text?: string; link?: string; thread?: string }[];
   found: number;

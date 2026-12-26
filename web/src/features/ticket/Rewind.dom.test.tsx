@@ -161,3 +161,14 @@ test("once the question is there it comes into view, moving as little as possibl
     Element.prototype.scrollIntoView = real;
   }
 });
+
+test("the question names the newer copies that stay, only when files go back", async () => {
+  const stays = { project: ["picnic.html"], outputs: ["picnic.html"] };
+  const { requests } = open();
+  await act(async () => requests[0].resolve({ ...ready, stays }));
+  expect([...host.querySelectorAll("li")].map(li => li.textContent)).toEqual(["This message and 3 later ones are removed", "1 file changes back: receipt.ts", "The newer picnic.html stays in your project folder and in Outputs."]);
+  act(() => root.unmount());
+  const again = open();
+  await act(async () => again.requests[0].resolve({ ...ready, files: [], stays }));
+  expect(host.querySelectorAll("li")).toHaveLength(2);
+});

@@ -162,4 +162,13 @@ describe("deleting a board stops its work first", () => {
     expect(existsSync(folder(b.slug))).toBe(false);
     expect((await d.api("GET", `${b.P}/working`)).status).toBe(404);
   }, 60_000);
+
+  test("a new board never gets the folder a deletion left behind or is still emptying", async () => {
+    const b = await board("half gone");
+    await make(b.P, { title: "Old shelf", status: "backlog" });
+    rmSync(join(folder(b.slug), "profile.json")); // the deletion's first step
+    const again = await board("half gone");
+    expect(again.slug).not.toBe(b.slug);
+    expect((await d.api("GET", `${again.P}/tickets`)).data).toEqual([]);
+  }, 60_000);
 });

@@ -2897,9 +2897,9 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | GET | `/comments` | query `last?`, `before?` | no `last`: 200 `Comment[]`; with `last`: 200 `{comments, earlier, total}` (max 500) | |
 | POST | `/comments` | `{text}` | 201 the new `Comment` | 400, 403 not the user or a live run |
 | GET | `/commands` | | 200 the `/` commands available in this ticket's chat: `{name, kind, source, description}` (built-ins, the project's `.claude/commands`, skills); `local` and `hidden` are not sent | |
-| GET | `/rewind` | query `uuid` | 200 `{blocked, ...previewRewind()}` | 403 not the user or a live run, 404 not rewindable |
-| POST | `/rewind` | `{uuid, files?}` (files default true) | 200 `{text, restored, messages, files, undo: true, filesSaved}`. Codex: the ticket goes on in a copy of its thread made before the message's turn (`sessionId` changes; `rewindUndo.switch: "codex"`), Undo switches back | 400 the ticket's AI can't rewind (no `rewind` capability; GET too), 403, 404, 409 blocked, 500 the copy failed |
-| GET | `/rewind-undo` | query `files=0` | 200 `{available, blocked, messages, files, filesSaved}` | 403 not the user or a live run |
+| GET | `/rewind` | query `uuid` | 200 `{blocked, files: {path, status}[] \| null, filesReason, stays}` (`stays`: see "What stays at a Rewind" below) | 403 not the user or a live run, 404 not rewindable |
+| POST | `/rewind` | `{uuid, files?}` (files default true) | 200 `{text, restored, messages, files, undo: true, filesSaved, stays}`. Codex: the ticket goes on in a copy of its thread made before the message's turn (`sessionId` changes; `rewindUndo.switch: "codex"`), Undo switches back | 400 the ticket's AI can't rewind (no `rewind` capability; GET too), 403, 404, 409 blocked, 500 the copy failed |
+| GET | `/rewind-undo` | query `files=0` | 200 `{available, blocked, messages, files, filesSaved, stays}` | 403 not the user or a live run |
 | POST | `/rewind-undo` | `{files?}`; user or live run | 200 `undoRewind()` result | 403, 409 |
 | GET | `/guests` | | 200 `{guests: GuestDesk[], turns: GuestTurn[] (each with `answer`: string or null), readOnly, readOnlyWhy}`: this ticket's chat guests and its last 30 guest turns (see "Chat guests" below). A turn left `working` or `queued` by an earlier daemon shows as `cut`. Reads only this ticket | 404 |
 | GET | `/guest-options` | | 200 `{ais: [{id, handle, name, canRun, why, resetAt, model, effort, modelLabel}], teammates: [{name, handle, ai, aiName, model, effort, modelLabel, canRun, why, about, avatar, builtin}], guests: GuestDesk[], readOnly, readOnlyWhy}`: who the @ picker offers on this ticket (`why`: "Codex is not signed in", "Codex is at its limit till 16:00"; `readOnlyWhy`: "read only in Planning", "read only in Backlog", "read only here: this ticket plans the work, and its tasks change the files") | 404 |
@@ -2918,6 +2918,19 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/simplify` | `{uuid}` | 200 `{text, cached, by?}` | 403 not the user or a live run, 404, `SimplifyError` |
 | POST | `/done-check` | `{action: "retry"\|"override"}`; user or live run | `retry`: 202 `TicketView` (resumes the session for another round of up to 2 checks); `override`: 200 `TicketView` (Mark done anyway: outcome `done`, a task also moves to `done`) | 403 neither the user nor a live run, 400 action, 409 running or the check isn't waiting on the user |
 | GET | `/usage` | | 200 `ticketUsage()` result (runs, windows, teammates, side spend, `plans`, `family`; see "Plan %") | |
+
+**What stays at a Rewind.** A Rewind changes back only the ticket's own folder. `stays: {project: string[],
+outputs: string[]}` names the newer copies it leaves elsewhere, compared before anything is changed back:
+- `project`: paths (as in `files`) of files whose content in the folder this ticket's work goes into (the project
+  folder; for a task, its main ticket's copy) is the same as the ticket's version. Empty when the ticket works in that
+  folder itself.
+- `outputs`: names in the ticket's Outputs (the file's own name, or its whole path when Outputs has that) with the same
+  content.
+
+Both lists are always there, empty when nothing stays, without files to change back, with `files: false`, and for a
+rewind made before this was kept. A file the ticket deleted is in neither list (there is no newer copy), nor is a link.
+At most the first 200 changed files are looked at. The answer of `POST /rewind` and `GET /rewind-undo` say the same: it
+is kept in the ticket's `rewindUndo`. Quick chats have no files and send no `stays`.
 
 Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
 - Moving a ticket to `ready`, `in_progress` or `planning` starts a run (`planning`: an interview that can't edit

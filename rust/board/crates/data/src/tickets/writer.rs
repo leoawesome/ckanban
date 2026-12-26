@@ -693,6 +693,11 @@ impl Tickets {
         let t = {
             let lock = self.lock(slug);
             let _g = lock.lock();
+            // Something still going when its board was deleted (an automation's check, a job) must not bring the folder
+            // back. The deletion takes profile.json away under this same lock (`close_board`).
+            if !self.board_there(slug) {
+                return Err((404, format!("board {slug} not found")));
+            }
             // Deletion may have finished its unlink pass since place_in_feature.
             if let Some(parent) = nt.part_of.as_deref()
                 && !self.ticket_file(slug, parent).is_file()
@@ -1350,6 +1355,19 @@ impl Tickets {
         Ok(copy)
     }
 
+    /// A board is there as long as its profile.json is.
+    fn board_there(&self, slug: &str) -> bool {
+        ckanban_core::DataDir::new(self.root.clone()).profile_file(slug).is_file()
+    }
+
+    /// The first step of a board's deletion: from here on it takes no new ticket (`insert_ticket`). One that was being
+    /// written is finished before this returns, so the deletion of the folder after it takes that one too.
+    pub fn close_board(&self, slug: &str) -> std::io::Result<()> {
+        let lock = self.lock(slug);
+        let _g = lock.lock();
+        std::fs::remove_file(ckanban_core::DataDir::new(self.root.clone()).profile_file(slug))
+    }
+
     /// The board's tickets on disk are gone (its folder was deleted): its listing goes too.
     pub fn forget_board(&self, slug: &str) {
         self.index.forget(slug);
@@ -1464,9 +1482,28 @@ mod tests {
     fn board() -> (tempfile::TempDir, Arc<Tickets>) {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::write(d.path().join("profiles/b/profile.json"), "{\"name\":\"B\",\"slug\":\"b\",\"path\":\"/tmp\",\"createdAt\":\"x\"}\n").unwrap();
         let index = Index::new(d.path());
         let t = Tickets::new(index, Arc::new(Bus::new()), Arc::new(StandIn), Arc::new(|s: &str| s.replace("sk-secret-1", "***")));
         (d, t)
+    }
+
+    /// Something still going (an automation's check, a job) makes its ticket after the board was deleted.
+    #[test]
+    fn a_ticket_for_a_deleted_board_is_refused_and_brings_nothing_back() {
+        let (d, tickets) = board();
+        tickets.create("b", input("While it is there", "backlog")).unwrap();
+        std::fs::remove_dir_all(d.path().join("profiles/b")).unwrap();
+        tickets.forget_board("b");
+        for made in [tickets.create("b", input("Late", "ready")), tickets.create_quiet("b", input("Late", "backlog")), tickets.create_from_chat("b", "t_20261226_aaaa", input("Late", "backlog"))] {
+            assert_eq!(made.unwrap_err(), (404, "board b not found".to_string()));
+        }
+        assert!(!d.path().join("profiles/b").exists());
+        // A new board of that name takes tickets again.
+        std::fs::create_dir_all(d.path().join("profiles/b")).unwrap();
+        std::fs::write(d.path().join("profiles/b/profile.json"), "{\"name\":\"B\",\"slug\":\"b\",\"path\":\"/tmp\",\"createdAt\":\"y\"}\n").unwrap();
+        tickets.create("b", input("First", "backlog")).unwrap();
+        assert_eq!(tickets.list("b").tickets.len(), 1);
     }
 
     fn input(title: &str, status: &str) -> Map<String, Value> {
@@ -1688,6 +1725,7 @@ mod tests {
             for status in ["review", "done"] {
                 let d = tempfile::tempdir().unwrap();
                 std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+                std::fs::write(d.path().join("profiles/b/profile.json"), r#"{"name":"B","slug":"b","path":"/tmp","createdAt":"x"}"#).unwrap();
                 let runs = Arc::new(Runs { on_lock, ..Default::default() });
                 let t = Tickets::new(Index::new(d.path()), Arc::new(Bus::new()), runs.clone(), Arc::new(|s: &str| s.to_string()));
                 let stops = Arc::new(Stops::default());

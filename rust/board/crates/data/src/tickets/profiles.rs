@@ -97,7 +97,8 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     let base = slugify(&name, 40);
     let mut slug = base.clone();
     let mut i = 2;
-    while data.profile(&slug).is_some() {
+    // A folder without a profile.json is a deleted board's, still being emptied or not fully removed.
+    while data.profile(&slug).is_some() || data.profile_dir(&slug).exists() {
         slug = format!("{base}-{i}");
         i += 1;
     }
@@ -460,6 +461,8 @@ fn delete(w: &Writes, req: &Req, data: &DataDir, slug: &str, name: &str) -> Resu
         return Err(e);
     }
     let dir = data.profile_dir(slug);
+    // When this fails, the deletion below meets the same file and says why.
+    let _ = w.tickets.close_board(slug);
     let mut gone = std::fs::remove_dir_all(&dir);
     // A file written while the folder went (a line of a run just over) makes it fail: once more, a moment later.
     for _ in 0..3 {

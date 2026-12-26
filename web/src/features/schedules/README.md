@@ -8,6 +8,6 @@ Schedules, one-time jobs and automations: their dialogs, cards in the chat and t
 
 `cronTime.ts` turns the schedule form's choice, time and day into the cron code that is saved, and back; a code the choices can't say stays under Custom, as it was.
 
-Saving an automation or a schedule goes through `saveSend.ts`: one save at a time, then the window closes and a toast says it saved (or, when the window was already closed, that it failed).
+Saving an automation or a schedule goes through `saveSend.ts`: one save at a time, then the window closes and a toast says it saved (or, when the window was already closed, that it failed). An edit sends only the fields that differ from the form as it opened (`formChanges.ts`), so what an AI changed meanwhile stays; a changed check script that waits for the user always goes along, since Save accepts it.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

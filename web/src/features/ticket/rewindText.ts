@@ -6,10 +6,52 @@ export type Change = { path: string; status: "A" | "D" | "M" };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "3 later messages are removed" */
+/** "This message and 3 later ones are removed" */
 export function laterLine(n: number): string {
-  if (n <= 0) return "No later messages are removed";
-  return `${plural(n, "later message is", "later messages are")} removed`;
+  if (n <= 0) return "Only this message is removed";
+  return `This message and ${plural(n, "later one", "later ones")} are removed`;
+}
+
+/** The newer copies a rewind leaves where they are: paths in the folder this ticket's work goes into, names in Outputs. */
+export type Stays = { project: string[]; outputs: string[] };
+
+const base = (path: string) => path.split("/").pop()!;
+const folderOf = (task?: boolean) => (task ? "the main ticket's copy of the folder" : "your project folder");
+/** How many files that are, each once: Outputs names a file by its own name or by its whole path. */
+const stayCount = (s: Stays) => s.project.length + s.outputs.filter((o) => !s.project.some((p) => p === o || base(p) === o)).length;
+
+/**
+ * "The newer picnic.html stays in your project folder and in Outputs." Null when nothing stays. `still`: said after the
+ * rewind. `task`: its work goes into its main ticket's copy.
+ */
+export function staysLine(s: Stays | null | undefined, { still, task }: { still?: boolean; task?: boolean } = {}): string | null {
+  if (!s || (!s.project.length && !s.outputs.length)) return null;
+  const verb = (n: number) => (still ? (n === 1 ? "is still" : "are still") : n === 1 ? "stays" : "stay");
+  const n = stayCount(s);
+  const places = [...(s.project.length ? [folderOf(task)] : []), ...(s.outputs.length ? ["Outputs"] : [])];
+  // Not the same files in both places: how many in each.
+  if (places.length > 1 && (s.project.length !== n || s.outputs.length !== n))
+    return `${plural(s.project.length, "newer file", "newer files")} ${verb(s.project.length)} in ${places[0]} and ${s.outputs.length} in Outputs.`;
+  const what = n === 1 ? `The newer ${base(s.project[0] ?? s.outputs[0])}` : `${n} newer files`;
+  return `${what} ${verb(n)} in ${places.join(" and in ")}.`;
+}
+
+/** The button beside Undo rewind, or null when nothing stays. */
+export function putBackLabel(s: Stays | null | undefined): string | null {
+  const n = s ? stayCount(s) : 0;
+  return n === 0 ? null : n === 1 ? "Put it back there too" : "Put them back there too";
+}
+
+/** What that button sends to the teammate, in the user's name. */
+export function putBackText(s: Stays, task?: boolean): string {
+  const list = (paths: string[]) => paths.map((p) => `\`${p}\``).join(", ");
+  const one = stayCount(s) === 1;
+  return [
+    `I rewound this chat, so ${one ? "this file is" : "these files are"} the earlier version again in this ticket's folder (or gone, if ${one ? "it was" : "they were"} new). `
+      + "Please make these copies the same, and keep changes others made there since:\n",
+    ...(s.project.length ? [`- ${folderOf(task).replace(/^your/, "my")}: ${list(s.project)}`] : []),
+    ...(s.outputs.length ? [`- Outputs: ${list(s.outputs)}`] : []),
+  ].join("\n");
 }
 
 /** "2 files change back: a.ts, b.ts" (at most 5 names, then "and N more"). */

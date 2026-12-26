@@ -1,4 +1,5 @@
 /** Words and text of the row under the user's messages (time, Copy, Fork from here) and the Undo rewind bar. Kept free of React. */
+import { staysLine, type Stays } from "../ticket/rewindText";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -23,10 +24,11 @@ export function forkPoints(chat: boolean): string[] {
   ];
 }
 
-/** "Rewound: 4 messages and 2 files went back." */
-export function rewoundLine(messages: number, files: number): string {
+/** "Rewound: 4 messages and 2 files went back.", and which newer copies are still elsewhere. */
+export function rewoundLine(messages: number, files: number, stays?: Stays | null, task?: boolean): string {
+  const left = staysLine(stays, { still: true, task });
   const m = plural(messages, "message", "messages");
-  return files > 0 ? `Rewound: ${m} and ${plural(files, "file", "files")} went back.` : `Rewound: ${m} went back.`;
+  return files > 0 ? `Rewound: ${m} and ${plural(files, "file", "files")} went back${left ? ` in this ticket's copy. ${left}` : "."}` : `Rewound: ${m} went back.`;
 }
 
 /** After Undo rewind. Files the rewind changed back that didn't come back: "Only the chat came back." */

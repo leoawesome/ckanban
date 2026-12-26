@@ -6967,17 +6967,24 @@ label.bset-row.disabled { cursor: default; }
 /* After a rewind, above the message box: what went back and Undo rewind. Stays until the next message or run. */
 .undo-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3h); flex-wrap: wrap; margin: 0 0 var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--warn-soft); border-radius: var(--r-md); font-size: var(--fs-sm); }
 .undo-bar.done { background: var(--surface-2); }
-.undo-actions { display: flex; gap: var(--sp-2h); }
+.undo-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); }
 /* Lined up with the message box under it. */
 .panel-main .undo-bar { margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-3); }
 .qc-thread .undo-bar { margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3); }
 .qc-phone .qc-thread .undo-bar { margin: 0 var(--sp-3) var(--sp-3); }
-@media (max-width: 720px) { .panel-main .undo-bar { margin: 0 var(--sp-3) var(--sp-3); } }
+@media (max-width: 720px) {
+  .panel-main .undo-bar { margin: 0 var(--sp-3) var(--sp-3); }
+  .undo-actions { gap: var(--sp-3); }
+  .undo-actions .btn { min-height: var(--tap); }
+}
 .rewind-confirm { margin-top: var(--sp-3); padding: var(--sp-3h); border: 1px solid var(--warn); background: var(--surface); border-radius: var(--r-md); font-size: var(--fs-sm); }
 .rewind-confirm > [role="status"] { overflow-wrap: anywhere; }
 .rewind-confirm > [role="status"] p { margin: var(--sp-2h) 0; }
 @media (max-width: 720px) {
   .rewind-confirm:not(.fork-confirm) .rewind-actions .btn { min-height: var(--tap); }
+  /* The open question gets the whole width, so its three buttons fit on one row and all of it shows above the keyboard; the bubble stays as it was. */
+  .user-msg.open { max-width: 100%; }
+  .user-msg.open > .conv-msg.user { max-width: 80%; }
 }
 .rewind-confirm ul { margin: var(--sp-2h) 0; padding-left: var(--sp-5); }
 .rewind-warn { font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--sp-2h); }
@@ -9871,7 +9878,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .app:has(.dock):has(.side-panels:not([hidden])) :is(.side-panels, .ai-stack) { bottom: var(--dock-room); }
 .board.bento {
   display: grid; grid-template-columns: minmax(0, 1.175fr) minmax(0, 1.3fr) minmax(0, 1.175fr); align-items: start; gap: var(--sp-4);
-  overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);
+  overflow-x: hidden; overflow-y: auto; padding: var(--sp-4) var(--sp-6) var(--sp-5);
 }
 .bento-stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .board.bento .column {
@@ -10077,7 +10084,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 @media (max-width: 720px) {
   .board.bento {
     display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-3h); overflow-x: hidden; overflow-y: auto;
-    padding: var(--sp-3) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-6) max(var(--sp-4), env(safe-area-inset-left));
+    padding: var(--sp-3h) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-6) max(var(--sp-4), env(safe-area-inset-left));
   }
   /* Room under the last tile for the faces, so the last card's button scrolls clear of them. */
   .app:has(.ai-fab) .board.bento { padding-bottom: calc(var(--ai-stack-h) + var(--sp-3) + var(--sp-5)); }

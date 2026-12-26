@@ -1,0 +1,25 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Frames</title>
+<!-- What browser_click does with frames of a process of their own (test/contract/cli-browser-click.test.ts). Each frame
+     tells this page what it gets; OTHER is the same server under another name (another site). -->
+<body style="margin:0">
+<div style="height:1200px">A long page</div>
+<div id="frames"></div>
+<div style="height:1200px"></div>
+<script>
+  const hits = [];
+  onmessage = (e) => hits.push(e.data);
+  const inner = (name) => `<body style="margin:0"><button style="margin:40px 90px;width:120px;height:80px" onclick="parent.postMessage('${name}: click', '*')">Press</button><textarea></textarea><script>addEventListener("keydown", (e) => parent.postMessage("${name}: key " + e.key, "*"))<\/script>`;
+  const pass = "<script>onmessage = (e) => parent.postMessage(e.data, '*')<\/script>";
+  const frame = (doc, set = {}) => { const f = document.createElement("iframe"); f.style.cssText = "width:300px;height:160px;border:5px solid;padding:7px"; Object.assign(f, set); if (doc) f.srcdoc = doc; return f; };
+  const add = (id, f, css = "") => { f.id = id; const d = document.createElement("div"); d.style.cssText = css; d.append(f); document.getElementById("frames").append(d); };
+  const sealed = (name) => { const f = frame(inner(name)); f.sandbox = "allow-scripts"; return f; };
+  add("sealed", sealed("sealed"));
+  add("plain", frame(inner("plain")));
+  add("small", sealed("small"), "transform:scale(.5);transform-origin:0 0");
+  add("other-site", frame("", { src: "OTHER/inside" }));
+  const nested = (name) => pass + `<body style="margin:0">` + frame(inner(name)).outerHTML.replace("<iframe", '<iframe sandbox="allow-scripts"');
+  add("in-plain", frame(nested("in-plain")));
+  const deep = frame(nested("in-sealed")); deep.sandbox = "allow-scripts"; add("in-sealed", deep);
+</script>

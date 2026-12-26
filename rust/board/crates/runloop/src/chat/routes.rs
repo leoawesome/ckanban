@@ -82,7 +82,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             if m == "GET" {
                 let mut out = Map::new();
                 out.insert("blocked".into(), blocked.map(Value::String).unwrap_or(Value::Null));
-                out.extend(block(rewind::preview_rewind(dir.as_deref(), id, &text, &at)));
+                out.extend(block(rewind::preview_rewind(dir.as_deref(), id, &text, &at, &runs.rewind_elsewhere(slug, id))));
                 return Ok(Reply::Json(200, Value::Object(out)));
             }
             if let Some(b) = blocked {
@@ -99,13 +99,14 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             let me = runs.clone();
             let (s, i) = (slug.to_string(), id.to_string());
             let still = move || me.rewind_blocked(&s, &i, true);
-            let r = block(rewind::apply_rewind(dir.as_deref(), id, &uuid, &text, &at, rewind::ChatCut::File(&file), files, &sid, &still)).map_err(rewind_refusal)?;
+            let r = block(rewind::apply_rewind(dir.as_deref(), id, &uuid, &text, &at, rewind::ChatCut::File(&file), files, &runs.rewind_elsewhere(slug, id), &sid, &still)).map_err(rewind_refusal)?;
             let mut undo = r.undo.clone();
             undo.insert("messages".into(), json!(messages));
+            undo.insert("stays".into(), r.stays.view());
             runs.log_rewind(slug, id, &crate::sessions::log_chat::rewind_event(&sid, &uuid));
             runs.rewound(slug, id, r.cut.empty, None, Some(undo)).map_err(run_err)?;
             let saved = r.restored == 0 || r.undo.get("before").is_some_and(|v| !v.is_null());
-            Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved })))
+            Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved, "stays": r.stays.view() })))
         }
         ["rewind-undo"] => {
             // Undo the last rewind: the chat (and the files it changed back) as they were just before it.
@@ -120,7 +121,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 let blocked = runs.undo_rewind_blocked(slug, id, files, false);
                 let num = |k: &str| u.and_then(|u| u.get(k)).cloned().filter(|v| !v.is_null()).unwrap_or(json!(0));
                 let saved = u.and_then(|u| u.get("before")).is_some_and(|v| crate::runs::js::truthy(Some(v)));
-                return Ok(Reply::Json(200, json!({ "available": u.is_some(), "blocked": blocked, "messages": num("messages"), "files": num("files"), "filesSaved": saved })));
+                return Ok(Reply::Json(200, json!({ "available": u.is_some(), "blocked": blocked, "messages": num("messages"), "files": num("files"), "filesSaved": saved, "stays": rewind::Stays::of_undo(u.and_then(Value::as_object)) })));
             }
             let r = runs.undo_rewind(slug, id, files).map_err(run_err)?;
             Ok(Reply::Json(200, r))
@@ -181,15 +182,16 @@ fn rewind_by_copy(runs: &Arc<RunLoop>, slug: &str, id: &str, ai: &dyn crate::pro
     let me = runs.clone();
     let (s, i) = (slug.to_string(), id.to_string());
     let still = move || me.rewind_blocked(&s, &i, true);
-    let r = block(rewind::apply_rewind(dir.as_deref(), id, uuid, &text, &at, rewind::ChatCut::Copied { file, empty }, files, sid, &still)).map_err(rewind_refusal)?;
+    let r = block(rewind::apply_rewind(dir.as_deref(), id, uuid, &text, &at, rewind::ChatCut::Copied { file, empty }, files, &runs.rewind_elsewhere(slug, id), sid, &still)).map_err(rewind_refusal)?;
     let mut undo = r.undo.clone();
     undo.insert("messages".into(), json!(messages));
+    undo.insert("stays".into(), r.stays.view());
     undo.insert("switch".into(), json!(ai.id()));
     // The user's messages the copy starts with: one more later means a message was sent in it (Undo would lose it).
     let i = entries.iter().position(|e| e.get("uuid").and_then(Value::as_str) == Some(uuid)).unwrap_or(0);
     undo.insert("copyMessages".into(), json!(rewind::user_messages(&entries[..i])));
     runs.rewound(slug, id, empty, copy, Some(undo)).map_err(run_err)?;
     let saved = r.restored == 0 || r.undo.get("before").is_some_and(|v| !v.is_null());
-    Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved })))
+    Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved, "stays": r.stays.view() })))
 }
 

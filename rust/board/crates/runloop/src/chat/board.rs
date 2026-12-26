@@ -74,6 +74,20 @@ impl RunLoop {
         t.is("baseSha").then(|| PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("")))
     }
 
+    /// Where the newer files may be besides the ticket's own copy: the folder its work is merged into (for a task its
+    /// main ticket's copy) and its Outputs. No project folder for a ticket that edits a folder in place.
+    pub fn rewind_elsewhere(&self, slug: &str, id: &str) -> rewind::Elsewhere {
+        let Some(t) = self.get(slug, id) else { return rewind::Elsewhere::default() };
+        let project = if t.is("workdir") || !t.is("worktree") {
+            None
+        } else if t.tool {
+            self.tickets.main_of(slug, &t).and_then(|m| ts(&m, "worktree").map(PathBuf::from))
+        } else {
+            self.profile(slug).and_then(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from))
+        };
+        rewind::Elsewhere { project, outputs: Some(self.tickets.ticket_dir(slug, id).join("outputs")) }
+    }
+
     /// `rewindBlocked`: why the chat can't be rewound right now. `held`: asked from inside a rewind (the mark is ours).
     pub fn rewind_blocked(&self, slug: &str, id: &str, held: bool) -> Option<String> {
         let Some(t) = self.get(slug, id) else { return Some("ticket not found".into()) };

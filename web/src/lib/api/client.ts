@@ -1,9 +1,10 @@
 import { shareSid } from "../shareMode";
-import type { Loop, LoopInput, LoopTest, Pass } from "../../features/schedules/automationTypes";
+import type { Loop, LoopInput, LoopPatch, LoopTest, Pass } from "../../features/schedules/automationTypes";
 import type { Status } from "../../features/board/columns";
 import type { ContextView } from "../../features/chat/contextText";
 import type { TicketKind } from "../../features/family/family";
 import type { PrStatus } from "../../features/ticket/prText";
+import type { Stays } from "../../features/ticket/rewindText";
 import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
 import { lane } from "./lane";
@@ -679,7 +680,7 @@ export const api = {
   deskTryNow: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/try-now`, {}),
   /** Rewind: what going back to one of the user's messages would change (files null: they can't be changed back, filesReason says why). */
   rewindPreview: (slug: string, id: string, uuid: string) =>
-    req<{ blocked: string | null; files: { path: string; status: "A" | "D" | "M" }[] | null; filesReason: "no-history" | "no-snapshot" | null }>(
+    req<{ blocked: string | null; files: { path: string; status: "A" | "D" | "M" }[] | null; filesReason: "no-history" | "no-snapshot" | null; stays?: Stays }>(
       "GET", `${t(slug, id)}/rewind?uuid=${encodeURIComponent(uuid)}`),
   /** Rewind: cut the chat before the message and, with files, put the project files back. Returns the message text. */
   rewind: (slug: string, id: string, uuid: string, files: boolean) =>
@@ -806,7 +807,7 @@ export const api = {
   jobBadges: (slug: string, ids: string[]) =>
     req<Record<string, { count: number; name: string; at: string }>>("GET", jb(slug) + "?badges=" + ids.map(encodeURIComponent).join(",")),
   createLoop: (slug: string, input: LoopInput) => req<Loop>("POST", lp(slug), input),
-  updateLoop: (slug: string, id: string, patch: Partial<LoopInput>) => req<Loop>("PATCH", lp(slug, id), patch),
+  updateLoop: (slug: string, id: string, patch: LoopPatch) => req<Loop>("PATCH", lp(slug, id), patch),
   deleteLoop: (slug: string, id: string) => req<void>("DELETE", lp(slug, id)),
   checkLoop: (slug: string, id: string) => req<Loop>("POST", `${lp(slug, id)}/check`),
   copyLoop: (slug: string, id: string, to: string) => req<Loop>("POST", `${lp(slug, id)}/copy`, { to }),

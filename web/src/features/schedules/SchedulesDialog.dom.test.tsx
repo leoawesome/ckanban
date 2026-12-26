@@ -20,7 +20,9 @@ const existing = { ...fields, id: "morning", cron: daily, enabled: true,
 for (const edit of [false, true]) {
   for (const delayed of [false, true]) test(`${delayed ? "lock edits during save" : "only save the current preview"} on ${edit ? "edit" : "create"}`, async () => {
     const original = globalThis.fetch;
-    const writes: [string, string, { cron: string }][] = [];
+    const writes: [string, string, { cron?: string }][] = [];
+    // An edit sends only what changed.
+    const untouched = edit ? undefined : daily;
     let finish: (r: Response) => void;
     const previews: { expr: string; reply: (r: Response) => void }[] = [];
     globalThis.fetch = (async (path: string, init: RequestInit) => {
@@ -90,7 +92,7 @@ for (const edit of [false, true]) {
         const displayed = timing().textContent;
         await act(async () => finish(Response.json({})));
         expect(document.querySelector("form.mcp-add")).toBeNull();
-        expect(writes.map(w => w[2].cron)).toEqual([daily]);
+        expect(writes.map(w => w[2].cron)).toEqual([untouched]);
         expect(displayed).toBe("Every day");
 
         await openFilledForm();
@@ -114,7 +116,7 @@ for (const edit of [false, true]) {
         await click(edit ? "New schedule" : "Edit");
         await act(async () => finish(Response.json({})));
         expect(timing().textContent).toBe("Every day");
-        expect(writes.map(w => w[2].cron)).toEqual([daily, daily, hourly]);
+        expect(writes.map(w => w[2].cron)).toEqual([untouched, untouched, hourly]);
         expect(writes[2]).toEqual([writes[0][0], writes[0][1], { ...writes[0][2], cron: hourly }]);
         return;
       }
@@ -150,9 +152,8 @@ for (const edit of [false, true]) {
       expect(writes).toHaveLength(1);
       expect(document.body.textContent).toContain("Save failed");
       await submit();
-      const { id, enabled, provider, model, effort, teammate, ...other } = existing;
       const expected = [edit ? "PATCH" : "POST", "/api/profiles/fern/schedules" + (edit ? "/morning" : ""),
-        { ...(edit ? other : { ...fields, teammate: "a".repeat(32), provider: null }), cron: hourly }];
+        { ...(!edit && { ...fields, teammate: "a".repeat(32), provider: null }), cron: hourly }];
       expect(writes).toEqual([expected, expected]);
       await click(edit ? "Edit" : "New schedule");
       await debounce();
@@ -531,11 +532,11 @@ test("a saved time opens in its field; another choice keeps it, and Custom shows
   expect(t.shown()).toMatchObject({ choice: "Every day", time: "06:20" });
 }));
 
-for (const cron of ["0 10,14,18 * * *", "05 08 * * 7", "0 9 * * 1-5"]) test(`saving without touching the time sends ${cron} as it was`, () => openForm(cron, async (t) => {
+for (const cron of ["0 10,14,18 * * *", "05 08 * * 7", "0 9 * * 1-5"]) test(`saving without touching the time leaves ${cron} as it was`, () => openForm(cron, async (t) => {
   if (cron.includes(",")) expect(t.shown()).toMatchObject({ choice: "Custom", code: cron });
   await t.type('[placeholder="Monday order list"]', "Another name");
   await t.save();
-  expect(t.sent()).toMatchObject({ name: "Another name", cron });
+  expect(t.sent()).toEqual({ name: "Another name" });
 }));
 
 test("an emptied time can't be saved, and says so", () => openForm("0 9 * * *", async (t) => {

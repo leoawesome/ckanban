@@ -22,6 +22,7 @@
 //! run is told where it was.
 
 mod draw;
+mod frame;
 mod look;
 mod page_log;
 
@@ -366,6 +367,9 @@ fn click_said(p: &Value) -> String {
         Some(what) => format!("The click did not reach this element: {what} got it, so it probably did nothing. Look at the page before you click again."),
     }
 }
+
+/// A click on a frame that may have stayed outside the page in it.
+const MAYBE_NOT_IN_FRAME: &str = "This may not have reached the page inside the frame. Clicks there work at size desktop.";
 
 /// The same for `browser_hover`.
 fn hover_said(p: &Value) -> String {
@@ -934,21 +938,31 @@ impl BrowserMcp {
                 let p = self.point(a, &s.1).await?;
                 let (x, y) = (p.get("x").cloned().unwrap_or(Value::Null), p.get("y").cloned().unwrap_or(Value::Null));
                 let count = if truthy(a.get("doubleClick")) { 2 } else { 1 };
+                self.draw_for_press(&cdp, &s).await;
                 // A tab in the background draws no frames, and Chrome keeps the answer to a mouse move back for the next
                 // one (5 seconds at most). The press hands the move to the page first, so don't wait long for its answer.
                 let moved = cdp.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y }), Some(&s.1), ms(30_000));
                 if let Ok(r) = tokio::time::timeout(ms(50), moved).await {
                     r.map_err(cdp_err)?;
                 }
-                for params in [
-                    json!({ "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": count }),
-                    json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": count }),
-                ] {
-                    cdp.send("Input.dispatchMouseEvent", params, Some(&s.1), ms(30_000)).await.map_err(cdp_err)?;
+                // A frame with a process of its own gets the press in its own session (frame.rs).
+                let spot = frame::spot(&cdp, &s.1, x.as_f64().unwrap_or(0.0), y.as_f64().unwrap_or(0.0)).await;
+                let mut unsure = spot.unsure && self.look_of(&s.0).sized();
+                let press = |kind: &str| json!({ "type": kind, "x": spot.x, "y": spot.y, "button": "left", "clickCount": count });
+                for kind in ["mousePressed", "mouseReleased"] {
+                    let sent = cdp.send("Input.dispatchMouseEvent", press(kind), Some(spot.session.as_deref().unwrap_or(&s.1)), ms(30_000)).await;
+                    match sent {
+                        Ok(_) => {}
+                        // The frame went away meanwhile, maybe by this click.
+                        Err(_) if spot.session.is_some() => unsure = true,
+                        Err(e) => return Err(cdp_err(e)),
+                    }
                 }
+                spot.close(&cdp).await;
                 self.draw_on(&s);
                 sleep(400).await;
-                text(format!("{}\n{}", click_said(&p), self.where_(&s.1).await))
+                let said = if unsure && missed(&p).is_none() { MAYBE_NOT_IN_FRAME.to_string() } else { click_said(&p) };
+                text(format!("{said}\n{}", self.where_(&s.1).await))
             }
             "browser_hover" => {
                 let s = self.page().await?;

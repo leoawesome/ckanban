@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useLayer } from "../../lib/layers";
-import { filesLine, laterLine, noFilesLine, type Change } from "./rewindText";
+import { filesLine, laterLine, noFilesLine, staysLine, type Change, type Stays } from "./rewindText";
 
-export type RewindPreview = { blocked: string | null; files: Change[] | null; filesReason: "no-history" | "no-snapshot" | "quick-chat" | null };
+export type RewindPreview = { blocked: string | null; files: Change[] | null; filesReason: "no-history" | "no-snapshot" | "quick-chat" | null; stays?: Stays };
 
 /**
  * Moves the chat just enough to show the whole question once it is `ready`; not at all when it already fits. One turn
@@ -20,9 +20,11 @@ export function useWholeInView(panel: RefObject<HTMLElement>, ready: boolean) {
  * Rewind's inline confirmation under one of the user's messages (its button is in the message's row, MessageActions.tsx):
  * says what goes away. Going back cuts the chat before the message and, when asked, puts the project files back.
  */
-export function RewindConfirm({ later, preview: load, apply, onClose, onError }: {
+export function RewindConfirm({ later, task, preview: load, apply, onClose, onError }: {
   /** Messages after this one that would be removed. */
   later: number;
+  /** A task: its work goes into its main ticket's copy, not the project folder. */
+  task?: boolean;
   preview: () => Promise<RewindPreview>;
   /** Does the rewind (files: put the files back too); the caller closes this and handles the result. */
   apply: (files: boolean) => Promise<void>;
@@ -70,6 +72,7 @@ export function RewindConfirm({ later, preview: load, apply, onClose, onError }:
   };
 
   const canFiles = !!preview?.files?.length;
+  const stays = canFiles ? staysLine(preview?.stays, { task }) : null;
   return (
     <div ref={panel} tabIndex={-1} className="rewind-confirm" role="group" aria-label="Rewind">
       <div role="status">
@@ -79,6 +82,7 @@ export function RewindConfirm({ later, preview: load, apply, onClose, onError }:
             <ul>
               <li>{laterLine(later)}</li>
               <li>{preview.files ? filesLine(preview.files) : noFilesLine(preview.filesReason)}</li>
+              {stays && <li>{stays}</li>}
             </ul>
             {canFiles && <div className="rewind-warn">Files you edited yourself since then are also reset.</div>}
           </>

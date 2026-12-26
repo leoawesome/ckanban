@@ -47,8 +47,9 @@ export function editDraft(prev: ChatDraft, text: string, pick?: PickedMention): 
 /** The visits a ticket lists (`TURNS_KEEP` in runloop/guest.rs): in a full list, one that is missing may just be old. */
 const GUEST_TURNS_KEPT = 30;
 
-/** `form`: a form's answers, which stay in the form when they don't go out. */
-type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; form?: boolean; restartEligible?: boolean };
+/** `form`: a form's answers, which stay in the form when they don't go out. `bar`: the same for the button in the Undo
+ *  bar, which stays with its button until the message is in. */
+type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; form?: boolean; bar?: boolean; restartEligible?: boolean };
 
 export function useChatSend({
   commands, draft: stored, images, onError, onStaleMention, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
@@ -127,26 +128,27 @@ export function useChatSend({
     // At work, it may have read the message a moment before the chat shows it.
     return found === "removed" && r.running ? "later" : found;
   };
-  const sendOnce = async (t: string, { draft: fromBox, form, ...how }: SendHow, retry?: Failure) => {
+  const sendOnce = async (t: string, { draft: fromBox, form, bar, ...how }: SendHow, retry?: Failure) => {
     // A failed send kept from before `typed` was always written was a typed one.
     const mode: SendMode = retry ? { typed: true, ...retry.mode } : { ...how, ...(fromBox ? whose(stored, t) : { typed: false }) };
     if (!retry && fromBox && isTypedDraft(stored)) {
       if (stored.mentions?.length) mode.mentions = stored.mentions;
       if (stored.noRestart) mode.restartEligible = false;
     }
-    const attempt = form ? undefined : recovery.start(t, mode, retry);
+    const attempt = form || bar ? undefined : recovery.start(t, mode, retry);
     if (retry && !attempt) return;
     images.clearError();
     stickToBottom.current = true;
     const steer = running;
     setPending((ps) => [...ps, { text: t, steer }]);
     if (fromBox && !retry) setDraft("");
-    setUndo(null);
+    if (!bar) setUndo(null);
     setUndone(null);
     try {
       // Words the user only tapped (a ready reply) call no visitor, whoever they name.
       const r = await api.chat(slug, ticket.id, t, { ...mode, requestId: attempt?.requestId, signal: attempt?.signal });
       checkAnswer(r);
+      if (bar) setUndo(null);
       if (r.sentBefore && attempt) {
         setPending((ps) => ps.filter((p) => p.text !== t));
         return await attempt.repeated(whereIs(t, r, r.sentBefore));

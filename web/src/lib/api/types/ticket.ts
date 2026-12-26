@@ -4,6 +4,7 @@ import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
 import type { BigChange } from "../../../features/board/bigChange";
 import type { TicketKind } from "../../../features/family/family";
+import type { Stays } from "../../../features/ticket/rewindText";
 import type { PrAutoFix, PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { Desk } from "./desk";
 import type { BrowserPick, TicketDevices } from "./browsers";
@@ -57,9 +58,9 @@ export interface RunUndo {
   done?: number;
 }
 export interface RunUndoResult { run: RunUndo; done: string[]; kept: RunUndoKept[] }
-export interface RewindResult { text: string; restored: number; messages: number; files: number; undo: boolean; filesSaved?: boolean }
+export interface RewindResult { text: string; restored: number; messages: number; files: number; undo: boolean; filesSaved?: boolean; stays?: Stays }
 /** Whether the last rewind can be undone (blocked: why not) and what it would bring back. */
-export interface RewindUndoState { available: boolean; blocked: string | null; messages: number; files: number; filesSaved: boolean }
+export interface RewindUndoState { available: boolean; blocked: string | null; messages: number; files: number; filesSaved: boolean; stays?: Stays }
 /** What Undo rewind brought back. filesReason: why files didn't come back (the rewind changed none, couldn't save them first, or chat only was asked). */
 export interface UndoRewindResult { messages: number; files: number; filesRestored: boolean; filesReason: "unchanged" | "not-saved" | "skipped" | null }
 

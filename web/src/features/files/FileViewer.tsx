@@ -16,6 +16,8 @@ import { CommentBar, CommentSwitch, useFileComments } from "./MockComments";
 import { usePhone } from "../../hooks/usePhone";
 import { useWindowWidth } from "../../hooks/usePanels";
 import { filePlace } from "../../app/panelState";
+import { useOwnerName } from "../../hooks/botNames";
+import { deskWho } from "../ticket/deskView";
 
 const PDF = /\.pdf$/i;
 
@@ -116,6 +118,14 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
   const [copied, setCopied] = useState(false);
   const phone = usePhone();
 
+  // The line under the file, for the ticket's own files: whether its teammate works (they may be changing it), and
+  // whether another text came in since, until the next run.
+  const watched = !!ticket && !look;
+  const [working, setWorking] = useState(watched && !!ticket.running);
+  const [fresh, setFresh] = useState(false);
+  const names = useOwnerName(), owner = ticket ? deskWho(ticket, "") : "";
+  const worker = names(owner) && !names.waiting?.(owner) ? `@${names(owner)}` : "The teammate";
+
   const shownFile = useRef<TicketFile | null>(null);
   const reads = useRef(0);
   /** Reads the file, the first time or again. Only the newest question's answer counts; the same text changes nothing. */
@@ -135,6 +145,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
       setError(null);
       setAgainError(null);
       if (old && sameFile(old, f)) return;
+      if (old) setFresh(true);
       shownFile.current = f;
       setFile(f);
       // A picture or PDF shows by its address, with no text to compare.
@@ -152,7 +163,21 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
 
   // The AI may have changed it: read again when its ticket's reply ends (once, not at every step) and after a lost
   // connection, which may have hidden that end. Not for someone it was shared with.
-  const running = useRef(ticket?.running);
+  const running = useRef(ticket ? !!ticket.running : undefined);
+  const runs = async (on: boolean) => {
+    if (running.current === on) return;
+    running.current = on;
+    if (on) {
+      setWorking(true);
+      setFresh(false);
+      return;
+    }
+    // "Working" stays until the file is read, or the usual line would flash by before "New version".
+    await readNow.current();
+    if (!running.current) setWorking(false);
+  };
+  // The page can hear of it without that news, e.g. after a lost connection.
+  useEffect(() => { if (watched) void runs(!!ticket.running); }, [ticket?.running]);
   useEffect(() => {
     if (look) return;
     againRef.current = () => {
@@ -161,9 +186,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
     };
     const off = subscribe((e) => {
       if (e.type !== "ticket.updated" || e.profile !== slug || e.ticket.id !== ticketId) return;
-      const ended = running.current !== false && !e.ticket.running;
-      running.current = !!e.ticket.running;
-      if (ended) void readNow.current();
+      void runs(!!e.ticket.running);
     });
     const offRe = onReconnect(() => void readNow.current());
     return () => { againRef.current = null; off(); offRe(); };
@@ -217,6 +240,7 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
 
   const raw = `${api.ticketFileUrl(slug, ticketId, path)}${version ? `&v=${version}` : ""}`;
   const download = api.ticketFileUrl(slug, ticketId, path, true);
+  const says = !watched ? null : working && !beside ? `${worker} is working on it` : fresh ? "New version, just now" : null;
   const folder = file ? file.path.split("/").slice(0, -1).join("/") : "";
 
   function openOnComputer(projectPath: string) {
@@ -275,7 +299,9 @@ function FileViewer({ slug, ticketId, chatId, ticket, back, width, path, leaveRe
       {comments.editor}
       {file && (
         <div className="file-viewer-where muted small" title={`${file.dir}/${file.path}`}>
-          {folder ? `${folder} · ` : ""}in {WHERE[file.root]} · read only
+          {/* Always there, so a screen reader hears it change; the usual line isn't read out again. */}
+          <span role="status">{says}</span>
+          {!says && <>{folder ? `${folder} · ` : ""}in {WHERE[file.root]} · read only</>}
         </div>
       )}
     </div>

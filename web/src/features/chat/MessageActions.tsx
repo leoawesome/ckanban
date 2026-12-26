@@ -3,6 +3,7 @@ import type { RewindResult, RewindUndoState, UndoRewindResult } from "../../lib/
 import { CopyButton } from "./ConvTurn";
 import { copyText, forkPoints, forkTitle, rewoundLine, undoneLine } from "./messageText";
 import { RewindConfirm, useWholeInView, type RewindPreview } from "../ticket/Rewind";
+import { putBackLabel, putBackText, type Stays } from "../ticket/rewindText";
 import { useShownMessage } from "./shownMessage";
 import { sentTime } from "../../lib/time";
 import { usePhone } from "../../hooks/usePhone";
@@ -12,6 +13,8 @@ import { CheckIcon, MoreIcon } from "../../components/icons";
 export interface RewindSpec {
   /** Messages after this one that would be removed. */
   later: number;
+  /** A task: its work goes into its main ticket's copy. */
+  task?: boolean;
   preview: () => Promise<RewindPreview>;
   apply: (files: boolean) => Promise<RewindResult>;
   onDone: (r: RewindResult) => void;
@@ -130,7 +133,7 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
       </div>
       {panel === "fork" && fork && <ForkConfirm fork={fork} onClose={close} onError={onError} onDone={say} />}
       {panel === "rewind" && rewind && (
-        <RewindConfirm later={rewind.later} preview={rewind.preview} onClose={close}
+        <RewindConfirm later={rewind.later} task={rewind.task} preview={rewind.preview} onClose={close}
           onError={(m) => {
             setPanel(null);
             onError(m);
@@ -177,24 +180,32 @@ function ForkConfirm({ fork, onClose, onError, onDone }: { fork: ForkSpec; onClo
 export interface UndoInfo {
   messages: number;
   files: number;
+  /** The newer copies it left in the project folder and in Outputs. */
+  stays?: Stays;
   /** The box's text after the rewind filled it, and before (null: not known, e.g. after a reload). */
   draft: { filled: string; before: string } | null;
 }
 
 export const undoFromRewind = (r: RewindResult, filled: string, before: string): UndoInfo =>
-  ({ messages: r.messages, files: r.files, draft: { filled, before } });
+  ({ messages: r.messages, files: r.files, stays: r.stays, draft: { filled, before } });
 
 /** After a reload: the last rewind can still be undone (the chat is as it left it), so the bar shows again. */
 export const undoFromState = (s: RewindUndoState): UndoInfo | null =>
-  (s.available && !s.blocked ? { messages: s.messages, files: s.files, draft: null } : null);
+  (s.available && !s.blocked ? { messages: s.messages, files: s.files, stays: s.stays, draft: null } : null);
 
 /**
  * "Rewound: N messages and M files went back." with Undo rewind, under the chat. Stays until the next message, a run or
- * another rewind (the chat clears `info`). Undo may ask to bring back the chat only, when files changed since.
+ * another rewind (the chat clears `info`). Undo may ask to bring back the chat only, when files changed since. Newer
+ * copies that stayed elsewhere are named, with one button that asks the teammate to put them back too.
  */
-export function UndoBar({ info, off, undo, onUndone, onError }: {
+export function UndoBar({ info, off, task, undo, putBack, sendOff, onUndone, onError }: {
   info: UndoInfo;
   off: string | null;
+  task?: boolean;
+  /** Sends the teammate this message; the bar stays when that fails (the chat says why). */
+  putBack?: (text: string) => Promise<void>;
+  /** Why nothing can be sent just now, or null. */
+  sendOff?: string | null;
   /** files false: the chat only. */
   undo: (files: boolean) => Promise<UndoRewindResult>;
   /** Undo worked: say `line`, reload the chat. */
@@ -202,6 +213,16 @@ export function UndoBar({ info, off, undo, onUndone, onError }: {
   onError: (m: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const label = putBack ? putBackLabel(info.stays) : null;
+  const sendBack = async () => {
+    setSending(true);
+    try {
+      await putBack!(putBackText(info.stays!, task));
+    } finally {
+      setSending(false);
+    }
+  };
   // The server refused the files ("… Undo the chat only?"): its words, and the chat-only button.
   const [chatOnly, setChatOnly] = useState<string | null>(null);
   const go = async (files: boolean) => {
@@ -219,7 +240,7 @@ export function UndoBar({ info, off, undo, onUndone, onError }: {
   };
   return (
     <div className="undo-bar" role="group" aria-label="Undo rewind">
-      <span role="status">{chatOnly ?? rewoundLine(info.messages, info.files)}</span>
+      <span role="status">{chatOnly ?? rewoundLine(info.messages, info.files, info.stays, task)}</span>
       <span className="undo-actions">
         {chatOnly ? (
           <>
@@ -227,9 +248,14 @@ export function UndoBar({ info, off, undo, onUndone, onError }: {
             <button type="button" className="btn small ghost" disabled={busy} onClick={() => setChatOnly(null)}>Cancel</button>
           </>
         ) : (
-          <button type="button" className="btn small" disabled={busy || !!off} title={off ?? "Put back the chat and files as they were just before the rewind"} onClick={() => go(true)}>
+          <>
+          {label && <button type="button" className="btn small" disabled={busy || sending || !!(off ?? sendOff)} title={off ?? sendOff ?? "Asks your teammate in the chat"} onClick={() => void sendBack()}>
+            {sending ? "Sending…" : label}
+          </button>}
+          <button type="button" className="btn small" disabled={busy || sending || !!off} title={off ?? "Put back the chat and files as they were just before the rewind"} onClick={() => go(true)}>
             {busy ? "Undoing…" : "Undo rewind"}
           </button>
+          </>
         )}
       </span>
     </div>

@@ -443,6 +443,89 @@ test("a file open beside its ticket is read again when the reply ends and when i
   }
 });
 
+test("the line under the file says it is being changed, then that it is new, once each", async () => {
+  const { LookOnly } = await import("../../lib/lookOnly");
+  const width = window.innerWidth;
+  let view!: (path: string, of?: string) => void, root!: ReturnType<typeof createRoot>;
+  function Trigger() {
+    view = useContext(FileLinkContext)!.open;
+    return null;
+  }
+  let words = "six jars";
+  let wait: Promise<void> | undefined;
+  served.set("notes.txt", async () => { await wait; return { path: "notes.txt", root: "outputs", dir: "/p", size: words.length, tooLarge: false, content: words }; });
+  const start = async (over: { ticketWidth?: number; running?: boolean; look?: string; of?: string } = {}) => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root.render(createElement(LookOnly.Provider, { value: over.look ?? null } as never, createElement(FileLinksProvider, {
+      slug: "demo", ticketId: "sample", ticket: { id: "sample", teammate: "claude", running: !!over.running } as never, ticketWidth: over.ticketWidth, panel: { current: null }, children: createElement(Trigger) }))));
+    await act(async () => { view("notes.txt", over.of); await Bun.sleep(0); });
+  };
+  const stop = () => act(async () => root.unmount());
+  const run = (running: boolean, id = "sample") => act(async () => { actual.showTicket("demo", { id, running } as never); await Bun.sleep(0); });
+  const line = () => document.querySelector(".file-viewer-where")!.textContent;
+  const said = () => document.querySelector(".file-viewer-where [role=status]")!.textContent;
+  const usual = "in Outputs · read only";
+  try {
+    // Over the chat (a phone, or a narrow window).
+    window.innerWidth = 390;
+    await start();
+    expect([line(), said()]).toEqual([usual, ""]);
+    await run(true);
+    expect([line(), said()]).toEqual(["@claude is working on it", "@claude is working on it"]);
+    // No change in the text: the usual line, which isn't read out.
+    await run(false);
+    expect([line(), said()]).toEqual([usual, ""]);
+    await run(true);
+    words = "nine jars";
+    // The usual line doesn't flash by while the file is read again.
+    const slow = Promise.withResolvers<void>();
+    wait = slow.promise;
+    await run(false);
+    expect(line()).toBe("@claude is working on it");
+    await act(async () => { slow.resolve(); await Bun.sleep(0); });
+    wait = undefined;
+    expect([line(), said()]).toEqual(["New version, just now", "New version, just now"]);
+    await run(false);
+    expect(line()).toBe("New version, just now");
+    await run(true);
+    expect(line()).toBe("@claude is working on it");
+    await stop();
+
+    // Opened while the teammate works.
+    await start({ running: true });
+    expect(line()).toBe("@claude is working on it");
+    await stop();
+
+    // Beside the chat, which says who works: only the second one.
+    window.innerWidth = 1280;
+    await start({ ticketWidth: 780 });
+    await run(true);
+    expect(line()).toBe(usual);
+    words = "ten jars";
+    await run(false);
+    expect(line()).toBe("New version, just now");
+    await run(true);
+    expect(line()).toBe(usual);
+    await stop();
+
+    // A task's file, and the page of someone it was shared with: as before.
+    window.innerWidth = 390;
+    for (const over of [{ of: "t_9", id: "t_9" }, { look: "Rosa", id: "sample" }]) {
+      await start(over);
+      await run(true, over.id);
+      expect(line()).toBe(usual);
+      words += "!";
+      await run(false, over.id);
+      expect(line()).toBe(usual);
+      await stop();
+    }
+  } finally {
+    window.innerWidth = width;
+    served.clear();
+    await stop();
+  }
+});
+
 test("someone a ticket was shared with asks for the file once", async () => {
   const { LookOnly } = await import("../../lib/lookOnly");
   const root = createRoot(document.body.appendChild(document.createElement("div")));

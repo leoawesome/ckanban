@@ -253,10 +253,116 @@ pub async fn changes_since(dir: &Path, r: &str) -> Option<Vec<FileChange>> {
     Some(out)
 }
 
+/// Where a rewind's newer files may be too: the folder the ticket's work goes into (None: it works in that folder
+/// itself, or has nowhere to go) and its Outputs. A rewind changes neither.
+#[derive(Clone, Debug, Default)]
+pub struct Elsewhere {
+    pub project: Option<PathBuf>,
+    pub outputs: Option<PathBuf>,
+}
+
+/// The newer copies a rewind leaves elsewhere (contracts/api.md, "What stays at a Rewind").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stays {
+    pub project: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+impl Stays {
+    pub fn view(&self) -> Value {
+        json!({ "project": self.project, "outputs": self.outputs })
+    }
+
+    /// As an undo record keeps it; a record from before it was kept says that nothing stays.
+    pub fn of_undo(u: Option<&Map<String, Value>>) -> Value {
+        u.and_then(|u| u.get("stays")).filter(|v| v.is_object()).cloned().unwrap_or_else(|| Stays::default().view())
+    }
+}
+
+/// The most changed files looked at for `Stays`.
+const STAYS_MAX: usize = 200;
+
+/// The newer copies of the files to be changed back, compared as they are now: call it before anything is restored.
+async fn stays_elsewhere(dir: &Path, changes: &[FileChange], other: &Elsewhere) -> Stays {
+    // A file the ticket deleted has no newer copy.
+    let paths: Vec<String> = changes.iter().filter(|c| c.status != 'D').take(STAYS_MAX).map(|c| c.path.clone()).collect();
+    if paths.is_empty() {
+        return Stays::default();
+    }
+    let Some(top) = history_top(dir).await else { return Stays::default() };
+    let project = match &other.project {
+        Some(p) => history_top(p).await.filter(|p| *p != top),
+        None => None,
+    };
+    let outputs = other.outputs.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut out = Stays::default();
+        for p in paths {
+            let mine = top.join(&p);
+            if project.as_ref().is_some_and(|o| same_file(&mine, o, &p)) {
+                out.project.push(p.clone());
+            }
+            let name = p.rsplit('/').next().unwrap_or(&p);
+            // Usually copied there by its bare name; with its folders when it was copied with them.
+            for n in [name, p.as_str()] {
+                if outputs.as_ref().is_some_and(|o| same_file(&mine, o, n)) && !out.outputs.iter().any(|x| x == n) {
+                    out.outputs.push(n.to_string());
+                }
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Whether `root`/`rel` is a file with the same content as `mine`, with no link on the way there. Blocking.
+fn same_file(mine: &Path, root: &Path, rel: &str) -> bool {
+    let mut there = root.to_path_buf();
+    for part in Path::new(rel).components() {
+        let std::path::Component::Normal(part) = part else { return false };
+        there.push(part);
+        if !std::fs::symlink_metadata(&there).is_ok_and(|m| !m.file_type().is_symlink()) {
+            return false;
+        }
+    }
+    same_content(mine, &there).unwrap_or(false)
+}
+
+/// Two plain files with the same bytes, read a piece at a time (they may be large).
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let (ma, mb) = (std::fs::symlink_metadata(a)?, std::fs::symlink_metadata(b)?);
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return Ok(false);
+    }
+    const PIECE: u64 = 64 * 1024;
+    let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    loop {
+        x.clear();
+        y.clear();
+        (&mut fa).take(PIECE).read_to_end(&mut x)?;
+        (&mut fb).take(PIECE).read_to_end(&mut y)?;
+        if x != y {
+            return Ok(false);
+        }
+        if x.is_empty() {
+            return Ok(true);
+        }
+    }
+}
+
 /// `restoreSnapshot`: the folder's files put back as the snapshot has them; the files that changed back.
 pub async fn restore_snapshot(dir: &Path, r: &str) -> Result<Vec<FileChange>, String> {
+    Ok(restore_and_compare(dir, r, &Elsewhere::default()).await?.0)
+}
+
+/// `restore_snapshot`, and which newer copies stay elsewhere, compared before the first file changes.
+async fn restore_and_compare(dir: &Path, r: &str, other: &Elsewhere) -> Result<(Vec<FileChange>, Stays), String> {
     let Some(top) = history_top(dir).await else { return Err("This folder has no version history, so files can't be changed back.".into()) };
     let Some(changes) = changes_since(dir, r).await else { return Err("Couldn't compare the files with the earlier point.".into()) };
+    let stays = if other.project.is_some() || other.outputs.is_some() { stays_elsewhere(dir, &changes, other).await } else { Stays::default() };
     let back: Vec<&str> = changes.iter().filter(|c| c.status != 'A').map(|c| c.path.as_str()).collect();
     {
         let idx = TempIndex::new(None).await.map_err(|e| e.to_string())?;
@@ -297,7 +403,7 @@ pub async fn restore_snapshot(dir: &Path, r: &str) -> Result<Vec<FileChange>, St
             d = x.parent().map(Path::to_path_buf);
         }
     }
-    Ok(changes)
+    Ok((changes, stays))
 }
 
 /// `deleteSnapshots`: every saved copy of one ticket (it is done or deleted), Undo's too.
@@ -361,8 +467,9 @@ pub fn before_rewind(file: &Path) -> PathBuf {
     PathBuf::from(format!("{}.before-rewind", file.to_string_lossy()))
 }
 
-/// `previewRewind`: what going back to the message would change in the folder ({files, filesReason}).
-pub async fn preview_rewind(dir: Option<&Path>, ticket_id: &str, text: &str, at: &str) -> Map<String, Value> {
+/// `previewRewind`: what going back to the message would change in the folder ({files, filesReason,
+/// stays}).
+pub async fn preview_rewind(dir: Option<&Path>, ticket_id: &str, text: &str, at: &str, other: &Elsewhere) -> Map<String, Value> {
     let snap = match dir {
         Some(d) => snapshot_for(&list_snapshots(d, ticket_id).await, text, at),
         None => None,
@@ -372,6 +479,11 @@ pub async fn preview_rewind(dir: Option<&Path>, ticket_id: &str, text: &str, at:
         _ => None,
     };
     let mut m = Map::new();
+    let stays = match (dir, &files) {
+        (Some(d), Some(f)) => stays_elsewhere(d, f, other).await,
+        _ => Stays::default(),
+    };
+    m.insert("stays".into(), stays.view());
     if let Some(f) = files {
         m.insert("files".into(), Value::Array(f.iter().map(FileChange::view).collect()));
         m.insert("filesReason".into(), Value::Null);
@@ -474,6 +586,8 @@ pub fn copy_moved_on(u: &Map<String, Value>, copy: Option<&Path>, copy_entries: 
 pub struct Applied {
     pub restored: usize,
     pub cut: Cut,
+    /// The newer copies that stay elsewhere (nothing when no files were changed back).
+    pub stays: Stays,
     pub undo: Map<String, Value>,
 }
 
@@ -481,7 +595,7 @@ pub struct Applied {
 /// change, the folder is saved so Undo can put it back. `still` is asked right before the cut: a reason stops it.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_rewind(
-    dir: Option<&Path>, ticket_id: &str, uuid: &str, text: &str, at: &str, chat: ChatCut<'_>, files: bool, session_id: &str,
+    dir: Option<&Path>, ticket_id: &str, uuid: &str, text: &str, at: &str, chat: ChatCut<'_>, files: bool, other: &Elsewhere, session_id: &str,
     still: &(dyn Fn() -> Option<String> + Send + Sync),
 ) -> Result<Applied, RewindError> {
     if let ChatCut::File(session_file) = &chat {
@@ -499,6 +613,7 @@ pub async fn apply_rewind(
         drop_undo_refs(d, ticket_id).await;
     }
     let mut restored = 0;
+    let mut stays = Stays::default();
     let mut before: Option<String> = None;
     let mut after: Option<String> = None;
     async fn put_back(dir: Option<&Path>, before: &Option<String>, after: &Option<String>) {
@@ -513,8 +628,11 @@ pub async fn apply_rewind(
     if files && let (Some(d), Some(s)) = (dir, &snap) {
         let limit = undo_save_limit_ms();
         before = save_folder(d, &format!("{UNDO_REFS}/{ticket_id}/before"), &format!("ckanban folder before rewind for {ticket_id}"), limit).await;
-        match restore_snapshot(d, &s.r).await {
-            Ok(c) => restored = c.len(),
+        match restore_and_compare(d, &s.r, other).await {
+            Ok((c, st)) => {
+                restored = c.len();
+                stays = st;
+            }
             Err(e) => {
                 put_back(dir, &before, &after).await;
                 return Err(RewindError::Failed(e));
@@ -565,7 +683,7 @@ pub async fn apply_rewind(
         "messages": 0, "dir": dir.map(|d| d.to_string_lossy().into_owned()), "files": restored, "before": before, "after": after, "kept": kept,
     });
     let Value::Object(undo) = undo else { unreachable!() };
-    Ok(Applied { restored, cut, undo })
+    Ok(Applied { restored, cut, stays, undo })
 }
 
 fn us<'a>(u: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -701,6 +819,101 @@ mod tests {
         assert!(cut_session(raw, "b").is_none());
         assert_eq!(text_key(" x /tmp/attachments/0123456789abcdef0123456789abcdef.png "), text_key("x 0123456789abcdef0123456789abcdef.png"));
         assert_eq!(text_key("hello").len(), 12);
+    }
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false"]).args(args).current_dir(dir).output().unwrap();
+        assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    }
+
+    /// The ticket's own copy, the project folder it was merged into, and its Outputs, after one message's work.
+    async fn after_a_message() -> (tempfile::TempDir, PathBuf, Elsewhere) {
+        let d = tempfile::tempdir().unwrap();
+        let (project, copy, outputs) = (d.path().join("project"), d.path().join("copy"), d.path().join("outputs"));
+        for x in [&project, &outputs] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        let put = |root: &Path, name: &str, text: &str| {
+            let f = root.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        };
+        sh(&project, &["init", "-q", "-b", "main"]);
+        for n in ["picnic.html", "theirs.html", "own.html", "gone.html", "linked.html", "same.html"] {
+            put(&project, n, "old");
+        }
+        sh(&project, &["add", "-A"]);
+        sh(&project, &["commit", "-q", "-m", "one"]);
+        sh(&project, &["worktree", "add", "-q", "-b", "ticket", copy.to_str().unwrap()]);
+        take_snapshot(&copy, "t_20261226_aaaa", "make it yellow", 1000, 60_000).await.unwrap();
+        for n in ["picnic.html", "theirs.html", "own.html", "linked.html", "pages/new.html"] {
+            put(&copy, n, "new");
+        }
+        std::fs::remove_file(copy.join("gone.html")).unwrap();
+        // Merged: the page, the new page and the deletion. Changed by somebody else since: one. Never merged: one.
+        for n in ["picnic.html", "pages/new.html"] {
+            put(&project, n, "new");
+            put(&outputs, n.rsplit('/').next().unwrap(), "new");
+        }
+        std::fs::remove_file(project.join("gone.html")).unwrap();
+        put(&project, "theirs.html", "abc");
+        put(&outputs, "theirs.html", "old");
+        std::fs::remove_file(project.join("linked.html")).unwrap();
+        std::os::unix::fs::symlink(copy.join("linked.html"), project.join("linked.html")).unwrap();
+        std::os::unix::fs::symlink(copy.join("linked.html"), outputs.join("linked.html")).unwrap();
+        let other = Elsewhere { project: Some(project), outputs: Some(outputs) };
+        (d, copy, other)
+    }
+
+    #[tokio::test]
+    async fn a_rewind_names_the_newer_copies_that_stay_and_leaves_them() {
+        let (_d, copy, other) = after_a_message().await;
+        let (id, text) = ("t_20261226_aaaa", "make it yellow");
+        let want = json!({ "project": ["pages/new.html", "picnic.html"], "outputs": ["new.html", "picnic.html"] });
+        let p = preview_rewind(Some(&copy), id, text, "", &other).await;
+        assert_eq!(p["stays"], want);
+        assert_eq!(p["files"].as_array().unwrap().len(), 6);
+        let chat = || ChatCut::Copied { file: None, empty: true };
+        // Only the chat goes back: nothing is said to stay.
+        let r = apply_rewind(Some(&copy), id, "u", text, "", chat(), false, &other, "s", &|| None).await.unwrap();
+        assert_eq!((r.restored, r.stays), (0, Stays::default()));
+        let r = apply_rewind(Some(&copy), id, "u", text, "", chat(), true, &other, "s", &|| None).await.unwrap();
+        assert_eq!((r.restored, r.stays.view()), (6, want.clone()));
+        let read = |root: &Path, n: &str| std::fs::read_to_string(root.join(n)).unwrap();
+        assert_eq!(read(&copy, "picnic.html"), "old");
+        assert!(!copy.join("pages").exists());
+        let (project, outputs) = (other.project.clone().unwrap(), other.outputs.clone().unwrap());
+        assert_eq!((read(&project, "picnic.html"), read(&outputs, "picnic.html"), read(&project, "theirs.html")), ("new".into(), "new".into(), "abc".into()));
+        // The undo record keeps it; one from before says that nothing stays.
+        let mut undo = r.undo;
+        assert_eq!(Stays::of_undo(Some(&undo)), json!({ "project": [], "outputs": [] }));
+        undo.insert("stays".into(), want.clone());
+        assert_eq!(Stays::of_undo(Some(&undo)), want);
+    }
+
+    #[tokio::test]
+    async fn a_ticket_that_works_in_the_project_folder_itself_has_no_newer_project_copy() {
+        let (_d, copy, other) = after_a_message().await;
+        let here = Elsewhere { project: Some(copy.clone()), outputs: None };
+        let p = preview_rewind(Some(&copy), "t_20261226_aaaa", "make it yellow", "", &here).await;
+        assert_eq!(p["stays"], json!({ "project": [], "outputs": [] }));
+        // No saved point for the message: no files, and nothing stays.
+        let p = preview_rewind(Some(&copy), "t_20261226_aaaa", "another message", "", &other).await;
+        assert_eq!((&p["files"], &p["stays"]), (&Value::Null, &json!({ "project": [], "outputs": [] })));
+    }
+
+    #[test]
+    fn files_are_compared_to_the_end() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        let mut big = vec![7u8; 200_000];
+        std::fs::write(&a, &big).unwrap();
+        std::fs::write(&b, &big).unwrap();
+        assert!(same_file(&a, d.path(), "b"));
+        big[199_999] = 8;
+        std::fs::write(&b, &big).unwrap();
+        assert!(!same_file(&a, d.path(), "b"));
+        assert!(!same_file(&a, d.path(), "../b") && !same_file(&a, d.path(), "none"));
     }
 
     fn user(text: &str) -> Value {

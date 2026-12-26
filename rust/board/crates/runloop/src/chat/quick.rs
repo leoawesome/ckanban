@@ -116,7 +116,7 @@ impl QuickChats {
         let (s2, i2) = (slug.to_string(), id.to_string());
         let still = move || me.rewind_blocked(&s2, &i2, true);
         let cid = s(&c, "id").unwrap_or(id).to_string();
-        let r = block(rewind::apply_rewind(None, &cid, uuid, &text, at, rewind::ChatCut::File(&file), false, &sid, &still)).map_err(|e| refused(e, 400))?;
+        let r = block(rewind::apply_rewind(None, &cid, uuid, &text, at, rewind::ChatCut::File(&file), false, &rewind::Elsewhere::default(), &sid, &still)).map_err(|e| refused(e, 400))?;
         self.append_log(slug, id, &crate::sessions::log_chat::rewind_event(&sid, uuid));
         let new_sid = r.cut.empty.then(crate::quickchat::text::random_uuid);
         let mut undo = r.undo;
