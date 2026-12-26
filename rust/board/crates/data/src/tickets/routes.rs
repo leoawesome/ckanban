@@ -2821,10 +2821,10 @@ mod huddle_gate_route_tests {
         let run = format!("b/{id}");
         assert_eq!(make(&b, link, Some(&run)).0, 400);
         let title = |x: &str, run: Option<&str>| patch(&b, &id, json!({ "title": x }), run, None).1["title"].clone();
-        assert_eq!(title("Reply to Kinza", Some(&run)), "Reply to Kinza");
-        assert_eq!(title("Reply to Kinza about QA", Some(&run)), "Reply to Kinza about QA");
-        assert_eq!(title("Kinza", None), "Kinza");
-        assert_eq!(title("Reply to Kinza", Some(&run)), "Kinza");
+        assert_eq!(title("Reply to Mei Ling", Some(&run)), "Reply to Mei Ling");
+        assert_eq!(title("Reply to Mei Ling about QA", Some(&run)), "Reply to Mei Ling about QA");
+        assert_eq!(title("Mei Ling", None), "Mei Ling");
+        assert_eq!(title("Reply to Mei Ling", Some(&run)), "Mei Ling");
         // Text behind the link never starts the work: only the user's words do.
         b.hooks.live.lock().clear();
         patch(&b, &id, json!({ "body": url }), None, None);
@@ -2833,7 +2833,7 @@ mod huddle_gate_route_tests {
         assert!(v["error"].as_str().unwrap().contains("hasn't picked a step"), "{v}");
         // The rest of the same change is still saved.
         let (code, v) = patch(&b, &id, json!({ "title": "Reply", "body": "the plan" }), Some(&run), None);
-        assert_eq!((code, &v["title"], &v["body"]), (200, &json!("Kinza"), &json!("the plan")));
+        assert_eq!((code, &v["title"], &v["body"]), (200, &json!("Mei Ling"), &json!("the plan")));
         // Only a link: a typed title makes the same ticket as before.
         let (_, v) = make(&b, json!({ "title": "Reply", "body": url, "status": "backlog" }), None);
         assert!(truthy(v.get("main")) && v.get("fromLink").is_none(), "{v}");

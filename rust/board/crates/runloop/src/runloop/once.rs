@@ -647,6 +647,11 @@ impl RunLoop {
                     } else if !c.user {
                         x.push_str(&self.form_open_note(slug, &t, &c.text));
                     }
+                    // Tracking only: a question it ends with shows no alert. A follow-up's wake breaks through by itself.
+                    // After the rules' key is made, so turning tracking on or off never sends the full rules again.
+                    if c.slash.is_none() && !c.follow_up {
+                        x.push_str(&crate::prompts::chat::tracking_note(crate::index::attention::tracking_quiet(&t)));
+                    }
                     // It waited while this AI rested: the work the limit cut off goes on too.
                     if c.after_limit && c.slash.is_none() && session.existed {
                         x.push_str("\n\n");
@@ -2217,6 +2222,60 @@ mod one_session_prompt_tests {
         // A conversation that doesn't exist yet always gets them.
         let (fresh, _) = prompt_of(&runs, &id, Some(act("Hi")), false).await;
         assert!(fresh.contains(full_marker));
+    }
+
+    /// Tracking only: a question the run ends with shows no alert, so a message to a tracked ticket says so, with the
+    /// full rules and with the short ones. The rules themselves stay as sent (`chatRules`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_message_to_a_tracked_ticket_says_that_its_questions_show_no_alert() {
+        let (_d, core, runs) = board();
+        let line = "This ticket is on Tracking only: a question or a step for the user that you end with shows no alert and isn't in Need me.";
+        let full_marker = "Act on the message as you would in an interactive session";
+        let id = make(&core, json!({ "status": "review", "runCount": 1, "sessionStarted": true }));
+        let set = |v: Value| core.tickets.patch("b", &id, json!({ "tracking": v }).as_object().unwrap().clone()).unwrap();
+        let rules = || core.tickets.get("b", &id).unwrap().get("chatRules").cloned();
+        let on = json!({ "on": true, "since": "2026-12-01T10:00:00.000Z" });
+
+        // Not tracked: no line.
+        let (plain, _) = prompt_of(&runs, &id, Some(act("Hi")), true).await;
+        assert!(plain.contains(full_marker) && !plain.contains("Tracking only: a question"), "{plain}");
+        let key = rules();
+        assert!(key.is_some());
+
+        // Turned on: the short rules and the line, once; the rules aren't sent again, nor when it is turned off.
+        set(on.clone());
+        let (brief, _) = prompt_of(&runs, &id, Some(act("And now?")), true).await;
+        assert!(brief.starts_with("And now?") && !brief.contains(full_marker), "{brief}");
+        assert_eq!(brief.matches(line).count(), 1, "{brief}");
+        assert_eq!(rules(), key);
+        set(Value::Null);
+        let (off, _) = prompt_of(&runs, &id, Some(act("Thanks")), true).await;
+        assert!(!off.contains(full_marker) && !off.contains("Tracking only: a question"), "{off}");
+        assert_eq!(rules(), key);
+
+        // Tracked with the full rules, also when another ticket sent the message.
+        set(on.clone());
+        core.tickets.patch("b", &id, json!({ "chatRules": null }).as_object().unwrap().clone()).unwrap();
+        let other = Chat { user: false, ..act("News from the other ticket") };
+        let (full, _) = prompt_of(&runs, &id, Some(other), true).await;
+        assert!(full.contains(full_marker), "{full}");
+        assert_eq!(full.matches(line).count(), 1, "{full}");
+        assert_eq!(rules(), key);
+
+        // A slash command goes as typed.
+        let slash = Chat { slash: Some("prompt".into()), ..act("/review") };
+        let (cmd, _) = prompt_of(&runs, &id, Some(slash), true).await;
+        assert!(!cmd.contains("Tracking only: a question"), "{cmd}");
+
+        // A follow-up that wakes it breaks through by itself, also when the user has opened the ticket meanwhile.
+        let wake = || Chat { user: false, follow_up: true, ..act("Follow-up: check the reply") };
+        for tracking in [json!({ "on": true, "since": "2026-12-01T10:00:00.000Z", "wokeAt": "2026-12-02T10:00:00.000Z" }), on] {
+            set(tracking);
+            for raw in [true, false] {
+                let (woke, _) = prompt_of(&runs, &id, Some(Chat { raw, ..wake() }), true).await;
+                assert!(!woke.contains("Tracking only: a question"), "{woke}");
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

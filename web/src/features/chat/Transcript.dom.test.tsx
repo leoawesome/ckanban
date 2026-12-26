@@ -45,7 +45,7 @@ test("a photo inside a link opens the viewer and doesn't also follow the link", 
 test("a block without a language or marked text is a message that wraps; code and drawings keep their lines", () => {
   // After a sentence: happy-dom drops the <pre> of a reply that starts with one (Chrome doesn't).
   const wraps = (md: string) => render("Here it is:\n\n" + md).querySelector(".code-block")!.classList.contains("wraps");
-  expect(wraps("```\nHi Kinza, thanks!\n```")).toBe(true);
+  expect(wraps("```\nHi Mei Ling, thanks!\n```")).toBe(true);
   expect(wraps("```text\n各位好，謝謝大家\n```")).toBe(true);
   expect(wraps("    Four spaces in\n")).toBe(true);
   expect(wraps("```ts\nconst a = 1;\n```")).toBe(false);
@@ -53,7 +53,7 @@ test("a block without a language or marked text is a message that wraps; code an
 });
 
 test("Copy text gives a message's exact characters", async () => {
-  const text = "Hi Kinza,\n\n  two  spaces,\ta tab and 各位好 <b>&amp;</b>\n\nBest";
+  const text = "Hi Mei Ling,\n\n  two  spaces,\ta tab and 各位好 <b>&amp;</b>\n\nBest";
   let got = "";
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { got = t; } } });
   const host = render("Here it is:\n\n```\n" + text + "\n```");

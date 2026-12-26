@@ -40,13 +40,15 @@ In plain files on your Mac, under `~/.claude-kanban/`: tickets, chats, run logs,
 
 Your code and prompts go to the maker of the AI a teammate runs on, through your own copy of it, the same as when you use it yourself: Anthropic for Claude Code, OpenAI for Codex, Google for Gemini, xAI for Grok. ckanban itself only contacts: GitHub's releases page to check for updates (at most every 6 hours), Anthropic to show your Claude plan usage in the header, GitHub through `gh` to read and merge your pull requests, and your project's own online copy (if it has one) to get its latest version when a ticket starts.
 
+Claude teammates can publish pages to your own claude.ai account, private to you at first. This is on by default; switch off *Artifacts* in Board settings to stop it. A message of yours with a claude.ai artifact link still lets them work on such pages.
+
 ### What is only sent when I turn it on?
 
-Notifications to a phone go through the browser's own push service (Apple, Google or Mozilla), encrypted, and only to devices where you turned them on. A webhook or ntfy address gets a short message only if you set one. claude.ai artifacts (off by default), MCP connections you add, and bug reports (you see and can untick everything before it is filed on GitHub) also only happen when you use them. Automations you set up contact the services you connect, on their timer, and with *Ask Claude first* each new item's text goes to Claude.
+Notifications to a phone go through the browser's own push service (Apple, Google or Mozilla), encrypted, and only to devices where you turned them on. A webhook or ntfy address gets a short message only if you set one. MCP connections you add, and bug reports (you see and can untick everything before it is filed on GitHub) also only happen when you use them. Automations you set up contact the services you connect, on their timer, and with *Ask your teammate first* each new item's text goes to Claude.
 
 ### What does it cost?
 
-ckanban is free and open source (MIT License). Runs use your own Claude plan or API usage, nothing on top. Each card shows what its runs cost, and huddles stop at a spending limit you set.
+ckanban is free and open source (MIT License). Runs use your own Claude plan or API usage, nothing on top. Cards show how much of your Claude or Codex plan the work used, and huddles stop at a spending limit you set.
 
 ### Does it work without GitHub or `gh`?
 

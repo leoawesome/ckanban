@@ -19,7 +19,7 @@ const READ: &str = "Read the link and what you need to understand it: the whole 
 - If you can't open the link (no access, a sign-in, gone), say so in one sentence and ask the user to paste the text. Don't guess what it says from its address, and don't ask for a new connection or sign-in.";
 
 const FIRST_MESSAGE: &str = "Your first message, in a few short sentences: what this is, where it stands and what you suggest, then the source as a link with plain words, like [Open the Slack thread](the link). Replying to someone is only one possible step; checking, fixing, reviewing or deciding something are others.
-- End it with 2 or 3 next steps in the quick replies block (<ckanban-replies>), the one you suggest first, each a concrete step in a few words, like \"Write the no to Kinza\". The user can also type something else. Don't use ask_questions or propose_ticket for this.
+- End it with 2 or 3 next steps in the quick replies block (<ckanban-replies>), the one you suggest first, each a concrete step in a few words, like \"Write the no to Mei Ling\". The user can also type something else. Don't use ask_questions or propose_ticket for this.
 - If the user's own words in the description already say what they want, follow them instead of offering steps: they are the go-ahead for that. Ask only about what is still unclear.
 - If the source is unclear, say what is unclear and ask. Don't guess what people decided.
 - If nothing seems left to do, say why and ask the user what they want. Prefer to leave the ticket open: the user pastes links they need to work on.";
@@ -167,7 +167,7 @@ mod tests {
         }
         assert!(!p.contains(PLANNING_GO_AHEAD_RULE) && !p.contains("briefly say what you understood so far and interview them"));
         // A tap on a step gets the same rules.
-        assert!(planning(&ticket("Reply to Kinza"), "Write the no to Kinza").contains("that is the go-ahead for that step"));
+        assert!(planning(&ticket("Reply to Mei Ling"), "Write the no to Mei Ling").contains("that is the go-ahead for that step"));
         let typed = planning(&Ticket { from_link: None, ..ticket("Help me reply") }, "");
         assert!(typed.contains(PLANNING_GO_AHEAD_RULE) && !typed.contains("started from a link"));
         // The Send card: each kind of Planning chat is told once, in its own words.
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_name_the_user_gave_stays() {
-        let p = planning(&ticket("Kinza"), "");
+        let p = planning(&ticket("Mei Ling"), "");
         assert!(p.contains("keep its title") && !p.contains("give the ticket a short, specific name"));
     }
 

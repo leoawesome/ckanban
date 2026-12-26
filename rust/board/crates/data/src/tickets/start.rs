@@ -393,12 +393,12 @@ mod tests {
     fn a_link_ticket_needs_a_design_only_when_its_scope_says_so() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("mockups");
-        let quoted = "Kinza wrote:\nChange the button color.\n\n## Scope\nScreen changes: no";
-        assert!(design_for(false, "Reply to Kinza", quoted, &dir).is_err());
-        assert!(design_for(true, "Reply to Kinza", quoted, &dir).is_ok());
+        let quoted = "Mei Ling wrote:\nChange the button color.\n\n## Scope\nScreen changes: no";
+        assert!(design_for(false, "Reply to Mei Ling", quoted, &dir).is_err());
+        assert!(design_for(true, "Reply to Mei Ling", quoted, &dir).is_ok());
         assert!(design_for(true, "Change the button color", "## Scope\nScreen changes: yes", &dir).is_err());
         std::fs::create_dir(&dir).unwrap();
-        assert!(design_for(true, "Reply to Kinza", quoted, &dir).is_err());
+        assert!(design_for(true, "Reply to Mei Ling", quoted, &dir).is_err());
     }
 
     #[test]
@@ -560,8 +560,8 @@ mod tests {
         saved(&dir, "empty.html", "");
         no("Improve UI", &format!("## Target design\n{d}/empty.html"), &[&format!("“{d}/empty.html” is empty")]);
         no("Sync", "Screen changes: no", &["has mockups, but none is named"]);
-        let e = design_for(true, "Reply", "Kinza wrote:\nChange the button color.", &dir).unwrap_err();
-        assert!(e.contains("has mockups") && !e.contains("Kinza"), "{e}");
+        let e = design_for(true, "Reply", "Mei Ling wrote:\nChange the button color.", &dir).unwrap_err();
+        assert!(e.contains("has mockups") && !e.contains("Mei Ling"), "{e}");
     }
 
     #[test]

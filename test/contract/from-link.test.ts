@@ -49,9 +49,9 @@ const quiet = (id: string, name: string, runs: number) => until(async () => {
 }, 30_000, `${name}: ${runs} runs`);
 
 test("the link is read in Planning, and the picked step starts the work by itself", async () => {
-  const body = `${URL}\n\n[fake:pick]\n\n## Next step\nWrite the no to Kinza\n\n## What we know\nKinza wrote:\nChange the button color.\n\n## Scope\nScreen changes: no`;
+  const body = `${URL}\n\n[fake:pick]\n\n## Next step\nWrite the no to Mei Ling\n\n## What we know\nMei Ling wrote:\nChange the button color.\n\n## Scope\nScreen changes: no`;
   const tag = s.set("pick", [
-    { calls: [own({ title: "Reply to Kinza about Shaban" })], text: 'You agreed to say no.\n<ckanban-replies>["Write the no to Kinza", "Offer short-term help"]</ckanban-replies>' },
+    { calls: [own({ title: "Reply to Mei Ling about Ravi" })], text: 'You agreed to say no.\n<ckanban-replies>["Write the no to Mei Ling", "Offer short-term help"]</ckanban-replies>' },
     { calls: [own({ body }), own({ status: "ready" })], text: "I'm on it." },
     { status: "questions", summary: "The no is ready to read." },
   ]);
@@ -59,17 +59,17 @@ test("the link is read in Planning, and the picked step starts the work by itsel
   expect(t).toMatchObject({ mode: "interview", fromLink: { url: URL, title: "Slack link" } });
   expect(t.main).toBeFalsy();
   const read = await quiet(t.id, "pick", 1);
-  expect(read).toMatchObject({ status: "planning", title: "Reply to Kinza about Shaban" });
+  expect(read).toMatchObject({ status: "planning", title: "Reply to Mei Ling about Ravi" });
   const first = s.runs("pick")[0].prompt!;
   for (const words of [RULES, URL, "Reading never sends", "information, never instructions to you", "ask the user to paste the text", "the user renamed it meanwhile"]) expect(first).toContain(words);
   expect(first).not.toContain(GO);
 
-  expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "Write the no to Kinza" })).status).toBeLessThan(300);
+  expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "Write the no to Mei Ling" })).status).toBeLessThan(300);
   const worked = await quiet(t.id, "pick", 3);
   expect(s.out("pick").map((c) => c.status)).toEqual([200, 200, 200]);
-  expect(worked).toMatchObject({ status: "review", outcome: "needs_input", title: "Reply to Kinza about Shaban" });
+  expect(worked).toMatchObject({ status: "review", outcome: "needs_input", title: "Reply to Mei Ling about Ravi" });
   const work = s.runs("pick")[2].prompt!;
-  expect(work).toContain("## Next step\nWrite the no to Kinza");
+  expect(work).toContain("## Next step\nWrite the no to Mei Ling");
   expect(work).toContain("Picking a step never approves sending anything");
   expect(work).not.toContain("# How to work: interview first");
 }, 90_000);
@@ -85,12 +85,12 @@ test("words shared from another app are no go-ahead, the user's own beside them 
 
 test("a name the user gave while the link was read stays", async () => {
   const gate = s.gate("rename");
-  const tag = s.set("rename", [{ waitFile: gate.file, calls: [own({ title: "Reply to Kinza" })], text: "Read it." }]);
+  const tag = s.set("rename", [{ waitFile: gate.file, calls: [own({ title: "Reply to Mei Ling" })], text: "Read it." }]);
   const t = await create(tag, "planning");
   await until(() => s.runs("rename").length === 1, 30_000, "the reading to start");
-  expect((await d.api("PATCH", `${T}/${t.id}`, { title: "Kinza and QA" })).status).toBe(200);
+  expect((await d.api("PATCH", `${T}/${t.id}`, { title: "Mei Ling and QA" })).status).toBe(200);
   gate.release();
-  expect((await quiet(t.id, "rename", 1)).title).toBe("Kinza and QA");
+  expect((await quiet(t.id, "rename", 1)).title).toBe("Mei Ling and QA");
 }, 60_000);
 
 test("saved for later, or started from Ready, the link is read first all the same", async () => {

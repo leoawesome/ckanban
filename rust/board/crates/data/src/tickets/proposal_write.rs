@@ -489,12 +489,12 @@ mod tests {
     #[test]
     fn the_first_card_keeps_the_name_the_user_gave_a_link_ticket() {
         let link = json!({ "url": "https://a.b/c", "title": "Slack link" });
-        for (title, want) in [("Slack link", "Reply to Kinza"), ("Kinza", "Kinza")] {
+        for (title, want) in [("Slack link", "Reply to Mei Ling"), ("Mei Ling", "Mei Ling")] {
             let t = ticket(json!({ "status": "planning", "title": title, "fromLink": link }), "https://a.b/c");
-            let next = apply(&t, &auto_write(&t, &prop("Reply to Kinza", "plan"), "u1", "2026-12-22").unwrap());
+            let next = apply(&t, &auto_write(&t, &prop("Reply to Mei Ling", "plan"), "u1", "2026-12-22").unwrap());
             assert_eq!(next.meta["title"], want);
             let again = apply(&next, &auto_write(&next, &prop("Other", "plan 2"), "u2", "2026-12-22").unwrap());
-            assert_eq!(again.meta["title"], if title == want { "Kinza" } else { "Other" });
+            assert_eq!(again.meta["title"], if title == want { "Mei Ling" } else { "Other" });
         }
     }
 

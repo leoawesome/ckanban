@@ -13,10 +13,10 @@ const { inboxRows } = await import("./inboxRows");
 test("an urgent card says what is asked and has its ticket's Mark done and Snooze; a row drops a repeated summary", async () => {
   const at = new Date().toISOString();
   const items = [
-    { profile: "p", profileName: "P", id: "t_1", title: "Mantin kitchen", ask: "Shall I send the price?", attention: { kind: "reply", label: "New reply", since: at } },
+    { profile: "p", profileName: "P", id: "t_1", title: "Willow Bay kitchen", ask: "Shall I send the price?", attention: { kind: "reply", label: "New reply", since: at } },
     { profile: "p", profileName: "P", id: "t_2", title: "Quotation", ask: "Try this: Open the page", attention: { kind: "review", label: "Ready for review", since: at } },
   ] as any[];
-  const view = { open: 1, handled: [], waiting: [{ id: "a", board: "p", boardName: "P", ticketId: "t_1", key: "p/t_1", tickets: 1, oneLine: "Mantin replied", at, reminders: 1 }] } as any;
+  const view = { open: 1, handled: [], waiting: [{ id: "a", board: "p", boardName: "P", ticketId: "t_1", key: "p/t_1", tickets: 1, oneLine: "Willow Bay replied", at, reminders: 1 }] } as any;
   const did: string[] = [];
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -73,7 +73,7 @@ test("a finished ticket's last reply is muted, what to try isn't, and only Mark 
     item("t_send", "To Ann on Slack: Hi Ann", "questions", "Send to Ann?"),
     item("t_urgent", "The price list is ready.", "review", "Ready for review"),
   ] as any[];
-  const view = { open: 1, handled: [], waiting: [{ id: "a", board: "p", boardName: "P", ticketId: "t_urgent", key: "p/t_urgent", tickets: 1, oneLine: "Mantin replied", at, reminders: 0 }] } as any;
+  const view = { open: 1, handled: [], waiting: [{ id: "a", board: "p", boardName: "P", ticketId: "t_urgent", key: "p/t_urgent", tickets: 1, oneLine: "Willow Bay replied", at, reminders: 0 }] } as any;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const status = { on: true, line: "", lines: { "p/t_said": "In the 7:00 summary: Ready for review" } };
@@ -106,7 +106,7 @@ test("a finished ticket's last reply is muted, what to try isn't, and only Mark 
 test("\"Needs you\" is a visible heading only under Urgent; Answer and the row open the ticket their own way", () => {
   const at = new Date().toISOString();
   const items = [{ profile: "p", profileName: "P", id: "t_ask", title: "Logo", ask: "Which logo?", attention: { kind: "questions", label: "Needs your answer", since: at } }] as any[];
-  const waiting = [{ id: "a", board: "p", boardName: "P", ticketId: "t_other", key: "p/t_other", tickets: 1, oneLine: "Mantin replied", at, reminders: 0 }];
+  const waiting = [{ id: "a", board: "p", boardName: "P", ticketId: "t_other", key: "p/t_other", tickets: 1, oneLine: "Willow Bay replied", at, reminders: 0 }];
   const did: string[] = [];
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);

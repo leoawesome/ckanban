@@ -269,6 +269,22 @@ pub fn form_skipped_note(open_questions: usize) -> String {
     )
 }
 
+/// Added to a message to a ticket on Tracking only while it is quiet (`tracking_quiet`): what it asks the user at the
+/// end reaches nobody, so an AI whose work can't go on turns it off first ("" when it isn't quiet).
+pub fn tracking_note(quiet: bool) -> String {
+    if !quiet {
+        return String::new();
+    }
+    format!(
+        "\n\n{}",
+        context(
+            "Tracking only is on",
+            "This ticket is on Tracking only: a question or a step for the user that you end with shows no alert and isn't in Need me. If the work can't go on without them, turn it off first (`update_ticket` with `tracking: false`), and on again once they have answered. Leave it on for anything that can wait or that you only report.",
+            &[]
+        )
+    )
+}
+
 /// Added to another ticket's message while a questions form still waits for the user: the form stays open and answerable
 /// ("" when no form waits). Its title is also the mark that keeps the form open in the chat (`markers::FORM_OPEN_NOTE`).
 pub fn form_still_open_note(open_questions: usize) -> String {
@@ -1257,6 +1273,13 @@ mod tests {
         let n = super::form_skipped_note(1);
         assert!(n.contains("instead of answering your open questions form"));
         assert!(n.contains("new ask_questions call"));
+    }
+
+    #[test]
+    fn tracking_note_only_while_the_ticket_is_quiet() {
+        assert_eq!(super::tracking_note(false), "");
+        let n = super::tracking_note(true);
+        assert!(n.starts_with("\n\n<ckanban-context") && n.contains("`update_ticket` with `tracking: false`"), "{n}");
     }
 
     #[test]

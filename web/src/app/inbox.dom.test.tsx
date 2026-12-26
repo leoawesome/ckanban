@@ -112,7 +112,7 @@ test("a ticket with an urgent alert is one row and one count, and still shows wh
   let alerts!: (r: Response) => void;
   globalThis.fetch = (async (url: string) => {
     const { pathname: path, search } = new URL(url, location.href);
-    if (path === "/api/inbox") return Response.json([row("t_one", "Mantin kitchen"), row("t_two", "Quotation")]);
+    if (path === "/api/inbox") return Response.json([row("t_one", "Willow Bay kitchen"), row("t_two", "Quotation")]);
     if (path === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/demo" }]);
     if (path.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
     if (path.endsWith("/alerts")) return search ? Response.json({ open: 2 }) : new Promise<Response>((resolve) => { alerts = resolve; });
@@ -127,14 +127,14 @@ test("a ticket with an urgent alert is one row and one count, and still shows wh
     await wait(tab);
     tab()!.click();
     await wait(() => rows().length === 2);
-    expect(rows()).toEqual(["Mantin kitchen", "Quotation"]);
+    expect(rows()).toEqual(["Willow Bay kitchen", "Quotation"]);
     expect(badge()).toBe("2");
     alerts(Response.json({ waiting: [
-      { id: "a1", board: "west", boardName: "West", ticketId: "t_one", tickets: 1, oneLine: "New reply from Mantin", at, reminders: 0 },
+      { id: "a1", board: "west", boardName: "West", ticketId: "t_one", tickets: 1, oneLine: "New reply from Willow Bay", at, reminders: 0 },
       { id: "a2", board: null, ticketId: null, tickets: 0, oneLine: "Browser logged out", at, reminders: 0 },
     ], handled: [], open: 2 }));
-    await wait(() => rows().includes("New reply from Mantin"));
-    expect(rows()).toEqual(["New reply from Mantin", "Browser logged out", "Quotation"]);
+    await wait(() => rows().includes("New reply from Willow Bay"));
+    expect(rows()).toEqual(["New reply from Willow Bay", "Browser logged out", "Quotation"]);
     expect(badge()).toBe("3");
     expect(tab()!.getAttribute("aria-label")).toBe("Inbox, 3 waiting, 2 urgent");
   } finally {
