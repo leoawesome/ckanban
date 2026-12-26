@@ -39,7 +39,11 @@ impl RunLoop {
         }
         let first = !run.st.lock().stop_requested;
         if first && self.get(&run.slug, &run.id).is_some() {
-            self.patch_quiet(&run.slug, &run.id, obj(json!({ "lastActivity": "Stopping…" })));
+            let line = || obj(json!({ "lastActivity": "Stopping…" }));
+            // A disk with no room (`room.rs` waits for some) can't take the line: shown all the same.
+            if self.patch_quiet(&run.slug, &run.id, line()).is_none() {
+                self.tickets.show(&run.slug, &run.id, line());
+            }
         }
         let (h, check) = {
             let mut st = run.st.lock();

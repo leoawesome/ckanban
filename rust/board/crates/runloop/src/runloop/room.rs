@@ -155,6 +155,8 @@ mod tests {
         full: Arc<AtomicBool>,
         /// Full from the moment the run's comment is written.
         after_comment: Arc<AtomicBool>,
+        /// Refuses one write, then has room.
+        full_once: Arc<AtomicBool>,
     }
 
     /// A board whose stand-in for Claude answers at once with `result`, whose disk is full while `full` is on.
@@ -175,10 +177,11 @@ mod tests {
         let (core, runs) = test_board::open_with(d.path(), mem.clone(), opts);
         let full = Arc::new(AtomicBool::new(false));
         let after_comment = Arc::new(AtomicBool::new(false));
-        let (f, c) = (full.clone(), after_comment.clone());
+        let full_once = Arc::new(AtomicBool::new(false));
+        let (f, c, o) = (full.clone(), after_comment.clone(), full_once.clone());
         let commented = |file: &std::path::Path| std::fs::read_to_string(file.with_file_name("comments.jsonl")).is_ok_and(|t| t.contains("Built it."));
-        core.tickets.stand_in_disk(Arc::new(move |file| if f.load(SeqCst) || (c.load(SeqCst) && commented(file)) { Err(std::io::Error::from_raw_os_error(libc::ENOSPC)) } else { Ok(()) }));
-        Full { d, mem, core, runs, full, after_comment }
+        core.tickets.stand_in_disk(Arc::new(move |file| if f.load(SeqCst) || o.swap(false, SeqCst) || (c.load(SeqCst) && commented(file)) { Err(std::io::Error::from_raw_os_error(libc::ENOSPC)) } else { Ok(()) }));
+        Full { d, mem, core, runs, full, after_comment, full_once }
     }
 
     impl Full {
@@ -279,7 +282,8 @@ mod tests {
                 assert!(tokio::task::spawn_blocking(move || r.stop("b", &i)).await.unwrap());
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
-            assert_eq!(b.get(&id).status, "in_progress");
+            // Checked once the run is over: a failure before that would leave it waiting for ever.
+            let waiting = b.get(&id);
             b.room_again(&id).await;
             if let Some(m) = moved {
                 m.await.unwrap().unwrap();
@@ -287,6 +291,7 @@ mod tests {
             let t = b.get(&id);
             assert_eq!((t.status.as_str(), t.s("outcome")), (if to_done { "done" } else { "review" }, Some("stopped")));
             assert_eq!(b.notes(&id), ["Run stopped by user."]);
+            assert_eq!((waiting.status.as_str(), waiting.s("lastActivity")), ("in_progress", Some("Stopping…")), "the press shows at once");
         }
     }
 
@@ -374,5 +379,31 @@ mod tests {
         let sent = b.get(&id).get("queued").and_then(Value::as_array).cloned().unwrap_or_default();
         assert_eq!(sent.iter().filter(|m| m["text"] == other.as_str()).count(), 1, "{sent:?}");
         std::fs::write(b.d.path().join("go"), "").unwrap();
+    }
+
+    /// The start failed but the answer was kept in the queue: sent again, it starts the run and is there once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_form_answer_kept_after_a_failed_start_starts_when_sent_again() {
+        let b = board(DONE);
+        let text = format!("{} Which colour? Blue", super::super::rules::ANSWER_PREFIX);
+        let id = b.ticket(json!({ "status": "review" }));
+        let send = || {
+            let (r, i, text) = (b.runs.clone(), id.clone(), text.clone());
+            tokio::task::spawn_blocking(move || r.chat("b", &i, &text, ChatOptions { writer: super::super::writer::By::User.into(), ..Default::default() }).map(|_| ()).map_err(|e| e.message))
+        };
+        let count = || b.get(&id).get("queued").and_then(Value::as_array).map_or(0, |q| q.iter().filter(|m| m["text"] == text.as_str()).count());
+        b.full_once.store(true, SeqCst);
+        assert!(send().await.unwrap().is_err());
+        assert!(!b.runs.is_running("b", &id));
+        assert_eq!(count(), 1, "the failed start keeps it");
+        assert_eq!(send().await.unwrap(), Ok(()));
+        assert!(b.runs.is_running("b", &id), "said ok, so it starts");
+        assert!(count() <= 1);
+        // A double press still sends it once.
+        assert_eq!(send().await.unwrap(), Ok(()));
+        assert!(count() <= 1);
+        std::fs::write(b.d.path().join("go"), "").unwrap();
+        until(|| !b.runs.is_running("b", &id)).await;
+        assert_eq!(std::fs::read_to_string(b.d.path().join("started")).unwrap().lines().count(), 1);
     }
 }

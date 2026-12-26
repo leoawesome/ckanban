@@ -337,7 +337,8 @@ impl RunLoop {
         })?)
     }
 
-    /// `repeatedAnswer`: the same form answer twice within a short time is sent once.
+    /// `repeatedAnswer`: the same form answer twice within a short time is sent once. One a failed start left in the
+    /// queue, with nothing that will take it, is no repeat: it goes, and the one sent now takes its place.
     pub(super) fn repeated_answer(&self, slug: &str, id: &str, t: &Tk, text: &str, opts: &ChatOptions) -> bool {
         if opts.peer || opts.host_wake || opts.follow_up || opts.from_planner || !text.starts_with(rules::ANSWER_PREFIX) {
             return false;
@@ -345,14 +346,21 @@ impl RunLoop {
         let key = RunLoop::key(slug, id);
         let now = self.now();
         let norm = js::trim(text).to_string();
+        let waits: Vec<_> = queued_of(t).into_iter().filter(|m| matches!(msg_state(m), "queued" | "held") && m.get("text").and_then(Value::as_str).map(js::trim) == Some(norm.as_str())).collect();
+        let taken = self.is_running(slug, id) || self.restart_pending() || t.is("slotWait") || waits.iter().any(|m| msg_state(m) == "held");
         let mut st = self.state.lock();
         st.recent_answers.retain(|_, (_, at)| now - *at < rules::ANSWER_REPEAT_MS);
         let recent = st.recent_answers.get(&key).is_some_and(|(t, _)| *t == norm);
-        if recent || queued_of(t).iter().any(|m| matches!(msg_state(m), "queued" | "held") && m.get("text").and_then(Value::as_str).map(js::trim) == Some(norm.as_str())) {
+        if recent || (taken && !waits.is_empty()) {
             eprintln!("board: {slug}/{id}: the same form answer came again within {}s; sent once", rules::ANSWER_REPEAT_MS / 1000.0);
             return true;
         }
         st.recent_answers.insert(key, (norm, now));
+        drop(st);
+        if !waits.is_empty() {
+            let ids: Vec<String> = waits.iter().map(|m| msg_id(m).to_string()).collect();
+            self.drop_queued(slug, id, &ids);
+        }
         false
     }
 
