@@ -9765,7 +9765,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-6); color: var(--muted); }
 /* Room over and under it only while it says something: a word without a chat message has no line. */
 .silver-results:has(> :not(.sr-only)) { padding-block: var(--sp-3) var(--sp-2); }
-.silver-header button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
+:is(.silver-header, .chatp-foot, .chatp-corner) button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
 :is(.silver-header,.phone-nav,.dock) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (min-width: 721px) {
   .phone-inbox { width: min(100%, 780px); margin-inline: auto; }
