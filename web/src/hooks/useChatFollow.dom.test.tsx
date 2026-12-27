@@ -106,3 +106,100 @@ test("a phone's bar that comes and goes above the chat leaves the line he reads 
   expect(notifications).toBe(0);
   await act(async () => root.unmount());
 });
+
+/** A chat of 2000 px in a log 700 px high that stands at its end; `size.height` is the log's height. */
+async function chatAtEnd(formAt?: number) {
+  let check!: () => void;
+  const seen = { news: 0 }, size = { height: 700 };
+  globalThis.ResizeObserver = class {
+    constructor(cb: () => void) { check = cb; }
+    observe() {}
+    disconnect() {}
+  } as never;
+  document.body.innerHTML = '<div class="panel-body"></div><textarea></textarea>';
+  const root = createRoot(document.querySelector(".panel-body")!);
+  function Log() {
+    const ref = useRef<HTMLDivElement>(null);
+    const form = () => formAt === undefined ? undefined : { getBoundingClientRect: () => ({ top: formAt - ref.current!.scrollTop }) } as HTMLElement;
+    const { noteScroll } = useChatFollow(ref, () => seen.news++, form);
+    return createElement("div", { ref, className: "chat-log", onScroll: () => noteScroll(ref.current!) }, createElement("input"));
+  }
+  await act(async () => root.render(createElement(Log)));
+  const log = document.querySelector<HTMLDivElement>(".chat-log")!;
+  Object.defineProperties(log, {
+    clientHeight: { get: () => size.height },
+    scrollHeight: { get: () => 2000 },
+    scrollTop: { value: 0, writable: true },
+  });
+  check();
+  log.scrollTop = Math.min(1300, (formAt ?? 9999) - 12);
+  check();
+  const scrolled = () => log.dispatchEvent(new Event("scroll"));
+  return { log, seen, size, check: () => check(), scrolled, close: () => act(async () => root.unmount()) };
+}
+
+test("the keyboard opens before the log's last scroll was told: the chat stays at its end", async () => {
+  const c = await chatAtEnd();
+  c.size.height = 320;
+  c.scrolled();
+  c.check();
+  expect(c.log.scrollTop).toBe(1680);
+  // A keyboard that slides up in steps, each before the scroll of the step before it.
+  c.size.height = 160;
+  c.scrolled();
+  c.check();
+  expect(c.log.scrollTop).toBe(1840);
+  expect(c.seen.news).toBe(0);
+  await c.close();
+});
+
+test("the keyboard opens after he scrolled up, also in the same moment: the chat stays where he reads", async () => {
+  const c = await chatAtEnd();
+  c.scrolled();
+  c.log.scrollTop = 800;
+  c.scrolled();
+  c.size.height = 320;
+  c.scrolled();
+  c.check();
+  expect(c.log.scrollTop).toBe(800);
+  expect(c.seen.news).toBe(0);
+  await c.close();
+  const d = await chatAtEnd();
+  d.scrolled();
+  d.log.scrollTop = 800;
+  d.size.height = 320;
+  d.scrolled();
+  d.check();
+  expect(d.log.scrollTop).toBe(800);
+  await d.close();
+});
+
+test("the keyboard opens with a question at the end: followed only to its top", async () => {
+  const c = await chatAtEnd(1500);
+  c.size.height = 320;
+  c.scrolled();
+  c.check();
+  expect(c.log.scrollTop).toBe(1488);
+  await c.close();
+});
+
+test("a tap in the chat that opens the box's keyboard keeps the end in sight, a tap in a field of the chat doesn't move it", async () => {
+  const c = await chatAtEnd();
+  c.scrolled();
+  const tap = () => { c.log.dispatchEvent(new Event("touchstart")); window.dispatchEvent(new Event("touchend")); };
+  tap();
+  document.querySelector("textarea")!.focus();
+  c.size.height = 320;
+  c.check();
+  expect(c.log.scrollTop).toBe(1680);
+  await c.close();
+  const d = await chatAtEnd();
+  d.scrolled();
+  d.log.dispatchEvent(new Event("touchstart"));
+  window.dispatchEvent(new Event("touchend"));
+  d.log.querySelector("input")!.focus();
+  d.size.height = 320;
+  d.check();
+  expect(d.log.scrollTop).toBe(1300);
+  await d.close();
+});

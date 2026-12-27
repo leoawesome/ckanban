@@ -239,6 +239,12 @@ impl Client {
         p.extend(from.map(|f| ("from", f.to_string())));
         self.get(&format!("/api/chat-page/chats/{}/search?{}", enc(bot), query(&p)), vec![]).await
     }
+    /// One message of that chat whole (`r` from the search), with neighbours when asked for.
+    pub async fn read_page_chat(&self, bot: &str, r: &str, before: Option<f64>, after: Option<f64>) -> R<Value> {
+        let mut p = vec![("ref", r.to_string())];
+        p.extend([("before", before), ("after", after)].into_iter().filter_map(|(k, v)| Some((k, super::js::num_str(v?)))));
+        self.get(&format!("/api/chat-page/chats/{}/message?{}", enc(bot), query(&p)), vec![]).await
+    }
     pub async fn keep_for_chat(&self, bot: &str, body: &Value) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/rules", enc(bot)), Some(body), vec![]).await
     }

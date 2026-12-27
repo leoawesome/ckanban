@@ -27,8 +27,10 @@ beforeAll(async () => {
     plan("asks", "two", "Cake day", [{ text: "Two days fit.\n\n**Which day shall I take?**" }]),
     plan("long", "two", "Window sign", [{ text: "字".repeat(300) }]),
     plan("later", "one", "Gift tags", [form("Which colour?"), { text: "Green it is, the plan has it now." }]),
+    // Its run ended with a question, but its words hold none.
+    k.make("one", "Oven sign", [{ status: "questions", summary: "Asked.", text: "The sign needs your word on the size." }]).then((id) => { ids.stuck = id; }),
   ]);
-  await Promise.all([waits(ids.plan!, "New reply"), waits(ids.asks!, "New reply"), waits(ids.long!, "New reply"), waits(ids.later!, "Answer 1 question")]);
+  await Promise.all([waits(ids.stuck!, "Needs your answer"), waits(ids.plan!, "New reply"), waits(ids.asks!, "New reply"), waits(ids.long!, "New reply"), waits(ids.later!, "Answer 1 question")]);
   mcp = await startMcp(k.d, { env: { TZ: "UTC" } });
 }, 90_000);
 afterAll(async () => { await mcp?.close(); await k?.stop(); }, 30_000);
@@ -39,8 +41,10 @@ test("the list of all tickets says its last words, a question stays the question
   expect(ask("plan")).toBe(EVIL_LINE);
   expect(ask("asks")).toBe("Which day shall I take?");
   expect([...ask("long")]).toHaveLength(200);
+  expect(ask("stuck")).toBe("The sign needs your word on the size.");
   const inbox = (await k.d.api("GET", "/api/inbox")).data as any[];
   expect(inbox.find((r) => r.id === ids.plan)).not.toHaveProperty("ask");
+  expect(inbox.find((r) => r.id === ids.stuck)).not.toHaveProperty("ask");
   expect(inbox.find((r) => r.id === ids.asks).ask).toBe("Which day shall I take?");
 });
 
@@ -51,11 +55,13 @@ test("the search gives the same words quoted, as no question, and they can't pos
   expect(row("asks")).toMatchObject({ ask: "Which day shall I take?", said: null });
   expect(row("plan").since).toBeString();
   const { text } = await mcp.call("list_tickets", { allBoards: true });
-  expect(text.split("\n")).toHaveLength(5);
+  expect(text.split("\n")).toHaveLength(6);
   const time = row("plan").since.slice(0, 16).replace("T", " ");
   const safe = JSON.stringify(EVIL_LINE.replaceAll("<", "‹").replaceAll(">", "›"));
   expect(line(text, ids.plan!)).toEqual([`one  ${ids.plan}  [planning, "New reply"]  "Bread of the month"  @pip  no question, its last words (since ${time}): ${safe}`]);
   expect(line(text, ids.asks!)[0]).toMatch(/  asks \(since [^)]+\): "Which day shall I take\?"$/);
+  expect(row("stuck")).toMatchObject({ needs: "Needs your answer", ask: null, said: "The sign needs your word on the size." });
+  expect(line(text, ids.stuck!)[0]).toEndWith(`no question, its last words (since ${row("stuck").since.slice(0, 16).replace("T", " ")}): "The sign needs your word on the size."`);
   expect(text.split("\n")[0]).toContain("its last words when no question was found in them");
 }, 30_000);
 
@@ -67,7 +73,7 @@ test("in the chat the row says them too; no news line, and the teammate isn't to
   await waits(ids.later!, "New reply");
   expect((await asUser(k.d.url, "GET", chat)).data.tickets[`one/${ids.later}`]).toMatchObject({ state: "asks", ask: "Green it is, the plan has it now." });
   await quiet();
-  expect(k.news()).toEqual([["asks", "Gift tags", "Which colour?"]]);
+  expect(k.news().toSorted()).toEqual([["asks", "Gift tags", "Which colour?"], ["asks", "Oven sign", "Needs your answer"]]);
   await k.say("Thanks");
   const prompt = (readJsonl(k.d.env.FAKE_ARGS_FILE) as any[]).findLast((x) => x.prompt?.startsWith("Thanks")).prompt as string;
   expect(prompt).toContain(`"Gift tags" (${ids.later}, board one) asks the user: "New reply"`);

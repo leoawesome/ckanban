@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { browserStore, forget, loadSaved, MAX_AGE, save, SEND_PREFIX } from "../../lib/drafts";
 import { refused } from "../../lib/refused";
@@ -144,6 +144,9 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
   const failure = useSyncExternalStore(subscribe, () => {
     for (const f of queues.get(key)?.values() ?? []) if (!f.sending) return f;
   });
+  // As one text: a new list each time would never count as unchanged, and React would draw without end.
+  const behind = useSyncExternalStore(subscribe, () => JSON.stringify([...queues.get(key)?.values() ?? []].filter((f) => !f.sending).slice(1).map((f) => f.text)));
+  const others = useMemo(() => JSON.parse(behind) as string[], [behind]);
   const current = useRef({ key, draft, revision: 0 });
   useLayoutEffect(() => {
     const prev = current.current;
@@ -217,16 +220,21 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
   function dismiss() {
     if (failure && !failure.busy) drop(key, failure.id);
   }
-  return { failure, start, dismiss };
+  return { failure, others, start, dismiss };
 }
 
-export function SendRecovery({ failure, retry, dismiss, disabled, focus }: {
-  failure?: Failure; retry: () => void; dismiss: () => void; disabled: boolean; focus: () => void;
+/** `others`: the unsent messages behind this one, in order. They are only named: each gets its own Retry when its turn comes. */
+export function SendRecovery({ failure, others = [], retry, dismiss, disabled, focus }: {
+  failure?: Failure; others?: string[]; retry: () => void; dismiss: () => void; disabled: boolean; focus: () => void;
 }) {
   if (!failure) return null;
   return (
     <div className="banner warn inline recovery send-recovery" role="alert">
-      <span tabIndex={0}>{failure.reason}<br /><strong>{failure.text}</strong></span>
+      <span tabIndex={0}>{failure.reason}<br /><strong>{failure.text}</strong>
+        {/* Stays in sight when the first one is long and scrolls. */}
+        {others.length > 0 && <small className="helper-line" style={{ position: "sticky", bottom: 0, background: "var(--surface-2)" }}>
+          {others.length === 1 ? "1 more waits" : `${others.length} more wait`} behind it: {others[0]}
+        </small>}</span>
       <button className="btn small" aria-label={failure.removed ? undefined : "Retry failed message"} disabled={disabled || failure.busy}
         onClick={() => { focus(); retry(); }}>{failure.busy ? "Retrying…" : failure.removed ? "Send again" : "Retry"}</button>
       <button className="btn small" disabled={failure.busy} onClick={() => { focus(); dismiss(); }}>Dismiss</button>

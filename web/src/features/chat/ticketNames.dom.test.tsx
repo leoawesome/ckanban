@@ -46,7 +46,11 @@ const cases: [string, string, string, string[]][] = [
   ["no words", `(${CAKE}) waits`, "(Cake menu) waits", ["Cake menu"]],
   ["the end of a longer word", `Pancake menu (${CAKE})`, "Pancake menu (Cake menu)", ["Cake menu"]],
   ["two in one line", `Cake menu (${CAKE}) and Rose boxes (${ROSE}) wait.`, "Cake menu and Rose boxes wait.", ["Cake menu", "Rose boxes"]],
-  ["an unknown id", `Old sign (${GONE}) and Cake menu (${CAKE})`, `Old sign (${GONE}) and Cake menu`, ["Cake menu"]],
+  ["an unknown id", `Old sign (${GONE}) and Cake menu (${CAKE})`, "Old sign and Cake menu", ["Cake menu"]],
+  ["an unknown id at the end", `like Thank-you cards (${GONE}).`, "like Thank-you cards.", []],
+  ["an unknown id after bold", `**Old sign** (${GONE}) waits`, "Old sign waits", []],
+  ["an unknown id first", `(${GONE}) waits`, "waits", []],
+  ["an unknown id without brackets", `Old sign ${GONE} waits`, `Old sign ${GONE} waits`, []],
   ["a title with code in it", `Fix the \`cart\` page (${CODE}) is next`, "Fix the cart page is next", ["Fix the cart page"]],
   ["a title on the line above", `Cake menu\n(${CAKE})`, "Cake menu(Cake menu)", ["Cake menu"]],
 ];
@@ -94,6 +98,24 @@ test("a code block keeps the id, and a bare id looks as on every other screen", 
   const h = await render(`${CAKE} waits\n\n\`\`\`\nCake menu (${CAKE})\n\`\`\``);
   expect(h.textContent!.trim()).toStartWith(`${CAKE} (Cake menu) waits`);
   expect(h.querySelector("pre")!.textContent).toContain(`Cake menu (${CAKE})`);
+});
+
+test("an id not found yet shows no code, and its title is the link once the board answers", async () => {
+  let answer!: (found: Record<string, TicketHit>) => void;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const value = { ...ticketFinder(() => new Promise((r) => { answer = r; })), board: "bakery", names: true, open: () => {} };
+  await act(async () => root.render(createElement(TicketLinkContext.Provider, { value }, createElement(Markdown, { text: `like Cake menu (${CAKE}).`, drafts: true }))));
+  unmount = () => act(() => root.unmount());
+  expect(host.textContent!.trim()).toBe("like Cake menu.");
+  await act(async () => answer({ [CAKE]: hits[CAKE] }));
+  expect([host.textContent!.trim(), words(host)]).toEqual(["like Cake menu.", ["Cake menu"]]);
+});
+
+test("an unknown id in a code block or inline code stays", async () => {
+  const h = await render(`run \`open (${GONE})\`\n\n\`\`\`\nOld sign (${GONE})\n\`\`\``);
+  expect(h.querySelector("pre")!.textContent).toContain(`Old sign (${GONE})`);
+  expect(h.querySelector("code:not(pre code)")!.textContent).toBe(`open (${GONE})`);
 });
 
 test("every other screen shows ids as before", async () => {

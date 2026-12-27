@@ -43,6 +43,8 @@ const cutWords = (error: string, claude: boolean) =>
 const withCode = (text: string) => text.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t));
 
 const HANDOFF_RETRY_MS = 500;
+/** A read that takes longer than this no longer holds up the next one. */
+const READ_LOST_MS = 10_000;
 /** This close to the top, the messages above come by themselves. */
 const OLDER_AT = 240;
 /** Closer to the end than this, the user has read what came last. */
@@ -79,7 +81,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   onChange: () => void;
 }) {
   const { bot, label } = chat;
-  const { view, failed, older, reload, loadOlder } = data;
+  const { view, failed, older, reload, reads: readNo, loadOlder } = data;
   const live = view?.chat ?? null;
   const running = view ? !!live?.running : chat.running;
   const entries = useMemo(() => view?.entries ?? [], [view?.entries]);
@@ -119,17 +121,20 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
 
   const [startedAt, setStartedAt] = useState<string | null>(running ? live?.updatedAt ?? null : null);
   const endedAt = useRef<number | null>(running ? null : Date.now());
+  /** The last read begun when the reply ended: only a later one can show that its saved copy isn't there. */
+  const endedRead = useRef(readNo.current.begun);
   const was = useRef(running);
   useEffect(() => {
     const ended = was.current && !running;
     was.current = running;
     endedAt.current = running ? null : Date.now();
+    endedRead.current = readNo.current.begun;
     setStartedAt(running ? (s) => s ?? new Date().toISOString() : null);
     if (running) return;
     setStopping(false);
     finish(streamNow.current);
     if (ended) void reload();
-  }, [running, reload, finish]);
+  }, [running, reload, readNo, finish]);
   // Which reply Stop means: when one follows another right away, for a moment still the one before.
   const reply = running ? live?.reply : undefined;
   /** `shown`: when the messages on screen were read after the change (0: not yet); until then he sees the one before. */
@@ -141,6 +146,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
       seen.current = { now: reply, before: s.now && Date.now() - s.ended < JUST_ENDED_MS ? s.now : undefined, shown: 0, ended: 0 };
       // The one he stopped has ended: the next in line isn't stopping.
       setStopping(false);
+      // One reply right after another: "Thinking" counts from now.
+      if (s.now) setStartedAt(new Date().toISOString());
     }
     return () => { seen.current.ended = Date.now(); };
   }, [reply]);
@@ -151,13 +158,18 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   const handingOff = handoff.length > 0;
   useEffect(() => {
     if (!handingOff) return;
+    // One at a time: a browser allows only a few requests at once, and Send needs one too.
+    let going = 0;
     const timer = setInterval(() => {
       const at = Date.now();
-      setHandoff((hs) => (hs.some((h) => expired(h, at, endedAt.current)) ? hs.filter((h) => !expired(h, at, endedAt.current)) : hs));
-      void reload();
+      const over = (h: Handoff) => expired(h, at, endedAt.current) && (endedAt.current === null || readNo.current.applied > endedRead.current);
+      setHandoff((hs) => (hs.some(over) ? hs.filter((h) => !over(h)) : hs));
+      if (going && at - going < READ_LOST_MS) return;
+      going = at;
+      void reload().finally(() => { if (going === at) going = 0; });
     }, HANDOFF_RETRY_MS);
     return () => clearInterval(timer);
-  }, [handingOff, reload]);
+  }, [handingOff, reload, readNo]);
 
   // Sent messages leave as soon as the chat has them.
   const shown = useMemo(() => {
@@ -409,7 +421,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
           {notice === block && <button type="button" className="icon-btn" onClick={() => setBlock(null)} aria-label="Dismiss"><CloseIcon size={14} /></button>}
         </div>
       )}
-      <SendRecovery failure={recovery.failure} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
+      <SendRecovery failure={recovery.failure} others={recovery.others} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
         dismiss={recovery.dismiss} focus={() => { if (!isTouch()) composer.current?.focus(); }} disabled={sending || stopping || images.uploading || images.interrupted} />
       <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
         running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending} context={null}

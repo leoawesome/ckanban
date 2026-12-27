@@ -91,10 +91,17 @@ fn last_reply(session: Option<&Value>) -> Option<String> {
     Some(short(&super::ask::plain_line(&super::ask::without_result(last_said(session)?)))).filter(|x| !x.is_empty())
 }
 
-/// The last words of a ticket that waits with a new reply in which `ask_of` finds no question. Not a question: say so
-/// where they go to an AI. Only for the Chat page and the search over all boards; the Inbox shows the label alone.
+/// A question asked in words, not in a form, a key box or a card (the page's `ASKED_IN_WORDS`).
+fn asked_in_words(attention: &Value) -> bool {
+    attention["kind"] == "questions" && matches!(attention["label"].as_str(), Some("Needs your answer" | "Answer Claude"))
+}
+
+/// The last words of a ticket that waits with a new reply, or a question of its own in words, in which `ask_of` finds no
+/// question. Not a question: say so where they go to an AI. Only for the Chat page and the search over all boards; the
+/// Inbox shows the label alone.
 pub fn last_words(attention: &Value, session: Option<&Value>) -> Option<String> {
-    (attention["kind"] == "reply" && super::ask::ask_line(last_said(session)?).is_none()).then(|| last_reply(session)).flatten()
+    let own_question = asked_in_words(attention) && attention["step"].is_null();
+    ((attention["kind"] == "reply" || own_question) && super::ask::ask_line(last_said(session)?).is_none()).then(|| last_reply(session)).flatten()
 }
 
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
@@ -134,7 +141,7 @@ pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<Stri
             return send_cards::first_line(&t.json).map(|x| short(&x));
         }
     }
-    if !(s("kind") == Some("reply") || s("kind") == Some("questions") && matches!(s("label"), Some("Needs your answer" | "Answer Claude"))) {
+    if !(s("kind") == Some("reply") || asked_in_words(attention)) {
         return None;
     }
     super::ask::ask_line(last_said(session)?)
@@ -755,7 +762,20 @@ pub(super) mod tests {
         assert_eq!(of("user", "Thanks", &reply), None);
         assert_eq!(of("assistant", "CKANBAN_RESULT: {}", &reply), None);
         assert_eq!(last_words(&reply, None), None);
-        for kind in ["questions", "review", "blocked", "failed", "limit", "proposal"] {
+        // A question asked in words is no different when none is found in it.
+        for label in ["Needs your answer", "Answer Claude"] {
+            let asks = json!({ "kind": "questions", "label": label });
+            assert_eq!(of("assistant", "The plan is in the ticket.", &asks).as_deref(), Some("The plan is in the ticket."), "{label}");
+            assert_eq!(of("assistant", "Done. **Shall I send it now?**", &asks), None);
+            assert_eq!(of("user", "Thanks", &asks), None);
+            // A task is the reason: its own words stand in the label.
+            assert_eq!(of("assistant", "The plan is in the ticket.", &json!({ "kind": "questions", "label": label, "step": { "id": "k", "title": "Oven" } })), None);
+        }
+        // Forms, key boxes and cards keep their own words.
+        for label in ["Answer 1 question", "Add keys", "Message to send"] {
+            assert_eq!(of("assistant", "The plan is in the ticket.", &json!({ "kind": "questions", "label": label })), None, "{label}");
+        }
+        for kind in ["review", "blocked", "failed", "limit", "proposal"] {
             assert_eq!(of("assistant", "The plan is in the ticket.", &json!({ "kind": kind, "label": "Needs your answer" })), None, "{kind}");
         }
         assert_eq!(of("assistant", "The plan is in the ticket.", &Value::Null), None);

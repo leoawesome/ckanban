@@ -1261,3 +1261,157 @@ test("the same after Edit was emptied and something else was written", async () 
   await until(() => sent("/messages").length === 2);
   expect(sent("/messages")[1]).toEqual({ text: "Yes", typed: true });
 });
+
+const READ = `GET chats/${PIP}`;
+/** The chat as the server has it at this moment: what a read brings, however long it is on its way. */
+const readNow = () => Response.json({ bot: PIP, home: "shop", chat: live, entries, older, tickets: {} });
+/** A reply is being written, and ends as the server ends it: the live text goes, the saved copy is there, then it runs no more. */
+async function endReply(text: string, uuid: string) {
+  await event({ type: "chat.draft", text: "", final: text });
+  entries = [...entries, reply(uuid, text)];
+  live = { ...live, running: false };
+  await event({ type: "chat.updated", chat: live });
+}
+for (const ms of [700, 6000]) test(`a finished answer never leaves the screen while a read takes ${ms} ms, and stands there once`, async () => {
+  entries = [said("u1", "Which vase?")];
+  live = { ...live, running: true };
+  await open();
+  await event({ type: "chat.draft", text: "The blue vase" });
+  answers[READ] = async () => { const r = readNow(); await Bun.sleep(ms); return r; };
+  await endReply("The blue vase fits.", "r1");
+  const times = () => page().split("The blue vase fits.").length - 1;
+  const seen = new Set<number>(), end = Date.now() + ms + 1500;
+  while (Date.now() < end) { seen.add(times()); await Bun.sleep(20); }
+  expect([...seen]).toEqual([1]);
+  expect(document.querySelector("[data-entry=r1]")).not.toBeNull();
+  expect(document.querySelector(".turn.live")).toBeNull();
+}, 20_000);
+
+test("without network a finished answer stays; once read it stands there once", async () => {
+  entries = [said("u1", "Which vase?")];
+  live = { ...live, running: true };
+  await open();
+  await event({ type: "chat.draft", text: "The blue vase" });
+  answers[READ] = () => { throw new Error("offline"); };
+  await endReply("The blue vase fits.", "r1");
+  await settled(6500);
+  expect(page()).toContain("The blue vase fits.");
+  expect(page()).toContain("Couldn't refresh messages.");
+  delete answers[READ];
+  await until(() => document.querySelector("[data-entry=r1]"));
+  await until(() => !document.querySelector(".turn.live"));
+  expect(page().split("The blue vase fits.")).toHaveLength(2);
+  expect(page()).not.toContain("Couldn't refresh messages.");
+}, 20_000);
+
+/** Every read waits until the test lets it go, in any order; it brings the chat as it was when it began. */
+const heldReads = () => {
+  const reads: (() => Promise<void>)[] = [];
+  answers[READ] = () => { const r = readNow(); return new Promise<Response>((yes) => { reads.push(async () => { yes(r); await settled(); }); }); };
+  return reads;
+};
+test("a read that began before the reply ended brings its messages, but not Stop or Thinking; one older than what is shown brings nothing", async () => {
+  entries = [said("u1", "Go")];
+  live = { ...live, running: true, reply: "one" };
+  await open();
+  await until(stopButton);
+  const reads = heldReads();
+  entries = [...entries, reply("r1", "Half of it.")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => reads.length === 1);
+  live = { ...live, running: false };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => reads.length > 1);
+  await reads[0]();
+  expect(page()).toContain("Half of it.");
+  expect(stopButton()).toBeNull();
+  expect(document.querySelector(".working")).toBeNull();
+  // The newest is applied first: the ones that began before it count for nothing.
+  entries = [...entries, reply("r2", "All of it.")];
+  source.onopen?.();
+  await event({ type: "chat.updated", chat: live });
+  const before = reads.length;
+  await until(() => reads.length > before);
+  await reads.at(-1)!();
+  expect(page()).toContain("All of it.");
+  for (const r of reads.slice(1, -1)) await r();
+  expect(page()).toContain("All of it.");
+}, 15_000);
+
+test("what the teammate does now stays over an older read, which still says that it runs", async () => {
+  entries = [said("u1", "Go")];
+  await open();
+  const reads = heldReads();
+  // The start was missed: only the read brings it.
+  live = { ...live, running: true, reply: "one", activity: "Searching the web" };
+  await event({ type: "chatpage.updated", bot: PIP });
+  await until(() => reads.length === 1);
+  await event({ type: "chat.activity", activity: "Running tests" });
+  await reads[0]();
+  expect(stopButton()).not.toBeNull();
+  expect(document.querySelector(".working")!.textContent).toContain("Running the tests");
+});
+
+test("another teammate's chat takes nothing from a read that was on its way for the one before", async () => {
+  chats.push(mate(MOSS, "Moss"));
+  entries = [said("u1", "Hello Pip")];
+  await open();
+  const reads = heldReads();
+  entries = [...entries, reply("r1", "Pip's own words")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => reads.length === 1);
+  entries = [reply("m1", "Moss speaking")];
+  others()[0].click();
+  await until(() => page().includes("Moss speaking"));
+  await reads[0]();
+  expect(page()).not.toContain("Pip's own words");
+  expect(page()).toContain("Moss speaking");
+});
+
+test("Thinking counts from now when one reply follows another without a pause", async () => {
+  live = { ...live, running: true, reply: "one", updatedAt: new Date(Date.now() - 300_000).toISOString() };
+  entries = [said("u1", "First"), said("u2", "Second", { queued: true })];
+  await open();
+  const time = () => document.querySelector(".working .live-meta")!.textContent;
+  await until(() => document.querySelector(".working .live-meta"));
+  await settled(1100);
+  expect(time()).not.toBe("· 0s");
+  live = { ...live, reply: "two" };
+  await event({ type: "chat.updated", chat: live });
+  expect(time()).toBe("· 0s");
+  // More of the same reply changes nothing.
+  await settled(1100);
+  await event({ type: "chat.updated", chat: live });
+  expect(time()).not.toBe("· 0s");
+});
+
+const strip = () => document.querySelector<HTMLElement>(".send-recovery");
+test("of several unsent messages the others are named; Retry and Dismiss mean only the first, and nothing goes out by itself", async () => {
+  answers[`POST chats/${PIP}/messages`] = () => { throw new Error("offline"); };
+  await open();
+  for (const [i, text] of ["Order flour", "Order eggs", "Order milk"].entries()) {
+    await type(box(), text);
+    await until(() => !button("Send").disabled);
+    await enter();
+    await until(() => sent("/messages").length === i + 1, 3000);
+    if (!i) expect(strip()!.textContent).not.toContain("behind it");
+  }
+  await until(() => strip()?.textContent!.includes("2 more wait behind it: Order eggs"), 3000);
+  expect(strip()!.querySelector("strong")!.textContent).toBe("Order flour");
+  await again();
+  await until(() => strip()?.textContent!.includes("2 more wait behind it: Order eggs"));
+  const ids = sentIds();
+  answers[`POST chats/${PIP}/messages`] = () => Response.json(live, { status: 202 });
+  button("Retry failed message").click();
+  await until(() => strip()!.querySelector("strong")!.textContent === "Order eggs");
+  expect(strip()!.textContent).toContain("1 more waits behind it: Order milk");
+  await settled(700);
+  expect(sent("/messages")).toHaveLength(4);
+  button("Retry failed message").click();
+  await until(() => strip()!.querySelector("strong")!.textContent === "Order milk");
+  expect(strip()!.textContent).not.toContain("behind it");
+  button("Dismiss").click();
+  await until(() => !strip());
+  await settled(50);
+  expect(sentIds()).toEqual([...ids, ids[0], ids[1]]);
+}, 15_000);

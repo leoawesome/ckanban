@@ -28,6 +28,8 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
     viewport.current.width = el.clientWidth;
     viewport.current.height = el.clientHeight;
   }
+  /** How much shorter the log got since it was last seen (a phone's keyboard, a growing message box); 0 at another width. */
+  const shrunkBy = (el: HTMLElement) => viewport.current.width === el.clientWidth ? Math.max(0, viewport.current.height - el.clientHeight) : 0;
   const pressing = useRef(false);
   const held = useRef(false);
   const releasedAt = useRef(0);
@@ -63,8 +65,12 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
         if (width !== el.clientWidth) lastGap.current = after;
         else if (!shift) lastGap.current += height - el.clientHeight;
       }
+      // His tap in the log that opened the message box's keyboard only made the log shorter; in a field of the log he
+      // stays where he types.
+      const typesHere = el !== document.activeElement && el.contains(document.activeElement);
+      const keyboard = stickToBottom.current && !typesHere && shrunkBy(el) > 0 && after - lastGap.current <= shrunkBy(el) + 1;
       rememberSize(el);
-      const userCaused = Date.now() - releasedAt.current < USER_CHANGE_MS;
+      const userCaused = !keyboard && Date.now() - releasedAt.current < USER_CHANGE_MS;
       const what = onContentChange({ before: lastGap.current, after, stuck: stickToBottom.current, pressing: pressing.current, userCaused });
       if (userCaused && after > lastGap.current) stickToBottom.current = after < NEAR_BOTTOM;
       if (what === "scroll" && shift) scrollForDesk(el, endOf(el));
@@ -107,10 +113,13 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
 
   /** Call from the log's onScroll: updates whether it follows. Returns the bottom gap and whether it moved up. */
   const noteScroll = (el: HTMLElement) => {
-    // A scroll can record the resized viewport before ResizeObserver runs.
-    rememberSize(el);
     const gap = gapOf(el);
     const movedUp = el.scrollTop < lastTop.current - 2;
+    // The browser tells an earlier scroll late, after the keyboard made the log shorter: the gap is the keyboard's, he
+    // didn't scroll up. The ResizeObserver, which runs next, follows to the new end.
+    if (stickToBottom.current && !movedUp && shrunkBy(el) > 0) return { gap, movedUp };
+    // A scroll can record the resized viewport before ResizeObserver runs.
+    rememberSize(el);
     stickToBottom.current = stickAfterScroll({ gap, stuck: stickToBottom.current, movedDown: el.scrollTop > lastTop.current });
     lastTop.current = el.scrollTop;
     lastGap.current = gap;

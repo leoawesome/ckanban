@@ -5407,7 +5407,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-phone .qc-nav { min-height: var(--tap); font-size: var(--fs-lg); }
 .qc-phone .qc-head { justify-content: space-between; }
 .qc-title-btn:hover, .qc-nav:hover { background: var(--surface-2); }
-.qc-sheet-body input { width: 100%; min-height: var(--tap); font-size: var(--fs-lg); margin-bottom: var(--sp-3); }
+/* The field starts under the sheet's title (the body's own side space is smaller, for the rows). */
+.qc-sheet-body input { width: auto; min-height: var(--tap); font-size: var(--fs-lg); margin: 0 var(--sp-3) var(--sp-3); }
+.qc-sheet-body > p { margin-inline: var(--sp-3); }
 .qc-sheet-body .qc-row { flex: none; }
 .link-btn.qc-other-list { align-self: flex-start; min-height: var(--tap); margin-top: var(--sp-3); padding: 0 var(--sp-4); color: var(--muted); font-weight: 400; }
 .qc-sheet-body .qc-row-meta { flex-wrap: wrap; }
@@ -8538,6 +8540,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 }
 .go-btn.send.ready { background: var(--accent-strong); color: var(--on-accent); }
 .go-btn.send.ready:hover:not(:disabled) { filter: brightness(1.06); }
+/* Text in the box, but the last message is still on its way or a picture uploads: grey, as with an empty box. */
+.go-btn.send.ready:disabled { background: var(--surface-2); color: var(--muted); }
 .go-btn.stop { background: var(--err-soft); color: var(--err); }
 .go-btn.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 16%, var(--err-soft)); }
 .go-btn:disabled { cursor: not-allowed; }

@@ -320,3 +320,18 @@ test("only the board's own answer confirms a message", async () => {
   await calls[0].answer(new Response("<html>Welcome</html>"));
   expect([a.chat.failure?.reason, a.bubbles, kept().length]).toEqual([SAFE, [], 1]);
 });
+
+test("the box names what waits behind it only where it is told to, and keeps its own Retry and Dismiss", async () => {
+  const { SendRecovery } = await import("./SendRecovery");
+  const failure = { id: "1", text: "First", mode: {}, reason: SAFE, uncertain: true, since: 0, at: 0 };
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  open.push(() => act(() => root.unmount()));
+  const shown = async (others?: string[]) => {
+    await act(async () => root.render(createElement(SendRecovery, { failure, others, retry() {}, dismiss() {}, disabled: false, focus() {} })));
+    return document.querySelector(".send-recovery")!.textContent;
+  };
+  expect(await shown()).toBe(`${SAFE}FirstRetryDismiss`);
+  expect(await shown([])).toBe(`${SAFE}FirstRetryDismiss`);
+  expect(await shown(["Second"])).toBe(`${SAFE}First1 more waits behind it: SecondRetryDismiss`);
+  expect(await shown(["Second", "Third"])).toBe(`${SAFE}First2 more wait behind it: SecondRetryDismiss`);
+});

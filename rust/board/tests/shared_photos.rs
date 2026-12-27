@@ -1,6 +1,8 @@
-//! Deleting a ticket keeps the pasted files another ticket still refers to (`tickets::shared_files`), on Claude's
+//! Deleting a ticket keeps the pasted files another ticket or a chat still refers to (`tickets::shared_files`), on Claude's
 //! transcripts in a throwaway `CLAUDE_CONFIG_DIR`. One test in its own process: it sets that variable.
 
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,7 +52,7 @@ fn exists(root: &Path, name: &str) -> bool {
 }
 
 #[test]
-fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
+fn deleting_a_ticket_keeps_the_photos_others_still_use() {
     // Codex's chats (the AI crate, through the provider layer's AI table) as the program has them.
     ckanban_board::provider::install_ais();
     let config = tempfile::tempdir().unwrap();
@@ -174,6 +176,124 @@ fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
     t.delete("b", &h).unwrap();
     assert!(settle(Duration::from_secs(10)));
     assert!(exists(root, &copied), "Old's chat still shows it");
+
+    // The chats of the Chat page and the floating ones, on any board. `other` stands for the board the chats' home was on
+    // before, or is on now.
+    let chats = root.join("profiles/other/chats");
+    let turns = chats.join("homepip.turns");
+    std::fs::create_dir_all(&turns).unwrap();
+    let link = |name: &str| format!("Put this on the page ![Photo 1](/api/attachments/{name})");
+    let home = |more: serde_json::Value| {
+        let mut c = json!({ "id": "homepip", "botId": "pip", "sessionId": "s-home", "started": true, "homeTurns": 2 });
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        std::fs::write(chats.join("homepip.json"), c.to_string()).unwrap();
+    };
+    home(json!({}));
+    // A ticket the chat made from a message with `name`, deleted again: is the photo still there?
+    let passed_on = |name: &str| {
+        let id = ticket(&t, "Passed on", &link(name));
+        t.delete("b", &id).unwrap();
+        assert!(settle(Duration::from_secs(10)));
+        exists(root, name)
+    };
+    std::fs::write(turns.join("1.json"), json!({ "user": "Hello", "assistant": "Hi" }).to_string()).unwrap();
+    std::fs::write(root.join("profiles/.DS_Store"), "what the Mac leaves in any folder").unwrap();
+    assert!(!passed_on(&photo(root)), "no chat names it: it goes, as before");
+
+    // An answered message.
+    let p = photo(root);
+    std::fs::write(turns.join("2.json"), json!({ "user": link(&p), "assistant": "It is in the ticket." }).to_string()).unwrap();
+    assert!(passed_on(&p), "a finished turn");
+    // A message whose reply was cut off.
+    let p = photo(root);
+    std::fs::write(turns.join("row-3.json"), json!({ "user": link(&p), "token": "t" }).to_string()).unwrap();
+    assert!(passed_on(&p), "a question without a reply");
+    // Being answered now, held by a limit or a sign-out, and waiting in line.
+    let p = photo(root);
+    home(json!({ "homePending": { "user": link(&p), "token": "t" } }));
+    assert!(passed_on(&p), "the open question");
+    let p = photo(root);
+    home(json!({ "homePending": { "user": link(&p), "token": "t" }, "accountBlock": { "code": "account-signed-out", "press": true } }));
+    assert!(passed_on(&p), "held");
+    let p = photo(root);
+    home(json!({ "homeQueue": [{ "id": "q", "text": "First" }, { "id": "r", "text": link(&p) }] }));
+    assert!(passed_on(&p), "waiting in line");
+
+    // A feature deleted with its tasks: each photo of the chat stays, the one only a task has goes.
+    let (one, two, own) = (photo(root), photo(root), photo(root));
+    std::fs::write(turns.join("4.json"), json!({ "user": format!("{} {}", link(&one), link(&two)), "assistant": "Two tasks." }).to_string()).unwrap();
+    let main = ticket(&t, "Feature", "");
+    t.patch("b", &main, json!({ "main": true }).as_object().unwrap().clone()).unwrap();
+    let tasks = [&one, &two, &own].map(|n| {
+        let id = ticket(&t, "Task", &link(n));
+        t.patch("b", &id, json!({ "tool": true, "parentId": main }).as_object().unwrap().clone()).unwrap();
+        id
+    });
+    t.delete("b", &main).unwrap();
+    assert!(settle(Duration::from_secs(10)));
+    assert!(tasks.iter().all(|id| t.get("b", id).is_none()), "its tasks went with it");
+    assert!(exists(root, &one) && exists(root, &two) && !exists(root, &own));
+
+    // A floating chat: its transcript, an earlier one of another AI, a lost one (only in the run log), a waiting message.
+    let floating = |more: serde_json::Value| {
+        let mut c = json!({ "id": "k3x9a2bq", "sessionId": "s-float", "started": true });
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        std::fs::write(chats.join("k3x9a2bq.json"), c.to_string()).unwrap();
+    };
+    let transcript = projects.join("-work/s-float.jsonl");
+    floating(json!({}));
+    let p = photo(root);
+    std::fs::write(&transcript, form(&format!("{}/attachments/{p}", root.display()))).unwrap();
+    assert!(passed_on(&p), "a floating chat's transcript");
+    let p = photo(root);
+    let thread = "00000000-0000-7000-8000-000000000003";
+    std::fs::write(day.join(format!("rollout-1970-01-01T00-00-00-{thread}.jsonl")), json!({ "text": link(&p) }).to_string()).unwrap();
+    floating(json!({ "earlierSessions": [{ "sessionId": thread, "provider": "codex" }] }));
+    assert!(passed_on(&p), "its earlier conversation with Codex");
+    let p = photo(root);
+    std::fs::write(chats.join("k3x9a2bq.activity.jsonl"), json!({ "text": link(&p) }).to_string()).unwrap();
+    floating(json!({ "earlierSessions": [{ "sessionId": "s-gone", "lost": true }] }));
+    assert!(passed_on(&p), "its lost conversation");
+    let p = photo(root);
+    floating(json!({ "pending": [{ "face": null, "prompt": link(&p) }] }));
+    assert!(passed_on(&p), "its waiting message");
+
+    // While the board looks (it stands at `5.json`, a pipe; the delete has answered already): a message comes into the
+    // line, another one has moved on into a turn, a third reaches a floating chat's transcript.
+    let pipe = turns.join("5.json");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (lined, answered, said, unused) = (photo(root), photo(root), photo(root), photo(root));
+    let id = ticket(&t, "Four", &[&lined, &answered, &said, &unused].map(|n| link(n)).join(" "));
+    t.delete("b", &id).unwrap();
+    // Opens once the board reads there.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let end = pipe.clone();
+    std::thread::spawn(move || tx.send(std::fs::File::options().write(true).open(end).unwrap()));
+    let mut gate = rx.recv_timeout(Duration::from_secs(10)).expect("the chats' turns are read");
+    std::fs::remove_file(&pipe).unwrap();
+    std::fs::write(turns.join("6.json"), json!({ "user": link(&answered), "assistant": "Done." }).to_string()).unwrap();
+    home(json!({ "homeQueue": [{ "id": "q", "text": link(&lined) }] }));
+    std::fs::File::options().append(true).open(&transcript).unwrap().write_all(form(&link(&said)).as_bytes()).unwrap();
+    gate.write_all(b"{}").unwrap();
+    drop(gate);
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &lined), "it came into the line meanwhile");
+    assert!(exists(root, &answered), "it was answered meanwhile");
+    assert!(exists(root, &said), "a floating chat's message meanwhile");
+    assert!(!exists(root, &unused));
+
+    // What is there but can't be read counts as still used; readable again, it no longer keeps anything.
+    let mode = |f: &Path, m: u32| std::fs::set_permissions(f, std::fs::Permissions::from_mode(m)).unwrap();
+    for (f, open) in [(turns.join("1.json"), 0o600), (turns.clone(), 0o700), (chats.join("homepip.json"), 0o600), (chats.clone(), 0o700), (transcript.clone(), 0o600)] {
+        mode(&f, 0);
+        let kept = passed_on(&photo(root));
+        mode(&f, open);
+        assert!(kept, "{} can't be read", f.display());
+    }
+    std::fs::write(chats.join("broken.json"), "{ \"id\": ").unwrap();
+    assert!(passed_on(&photo(root)), "a damaged chat file");
+    std::fs::remove_file(chats.join("broken.json")).unwrap();
+    assert!(!passed_on(&photo(root)));
 
     // Deleting the ticket that pasted it, with nobody else using it, deletes it as before.
     t.delete("b", &a).unwrap();

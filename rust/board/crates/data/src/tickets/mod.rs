@@ -7,7 +7,7 @@
 //! - `hooks`: what later steps (R2b, R6, R7a, R9, R10, R11a, R13) plug in; stand-ins until then.
 //! - `rights`: who may change which ticket (`runRights`).
 //! - `routes`: the HTTP routes; `profiles`: the board routes; `files`: attachments, avatars, snippets; `norm`: tags,
-//!   titles, slugs, models; `shared_files`: deleting a ticket keeps the pasted files another ticket still refers to.
+//!   titles, slugs, models; `shared_files`: deleting a ticket keeps the pasted files another ticket or a chat still refers to.
 //! - `chat_page`: what the Chat page hears of (a chat handed a ticket out, the user moved one).
 //! - `task_who`: who does a new task ("Who does tasks") and on which model.
 //! - `run_choice`: the model and effort of a ticket's runs: checking the ones named for a task, and what to show.

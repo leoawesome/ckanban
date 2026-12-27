@@ -1,25 +1,41 @@
-//! Deleting a ticket deletes the pasted files it refers to, except those another ticket (on any board: the attachments
-//! folder is shared) still refers to. A question form can show another ticket's photo, so deleting the ticket that
-//! asked must not delete the photo the other ticket still shows.
+//! Deleting a ticket deletes the pasted files it refers to, except those another ticket or a chat (on any board: the
+//! attachments folder is shared) still refers to. A question form can show another ticket's photo, so deleting the ticket
+//! that asked must not delete the photo the other ticket still shows; and a photo sent in a chat is in the ticket made
+//! from that message by the same name.
 //!
 //! Kept fast on big boards: nothing is read unless the deleted ticket referred to a pasted file. Then the other
 //! tickets' descriptions and waiting messages are checked in memory (the index), on the delete's own thread. What is
 //! left goes to a background thread, one check at a time, stopping as soon as every name is known to be in use: each
 //! other ticket's `comments.jsonl`, its chats (the current one and every `earlierSessions` one, each with its AI; Claude's
 //! found through one listing of its projects folder) and, for a ticket with a lost session, its `activity.jsonl` (where
-//! the chat shows that session from). Nothing is skipped by file time: copied data or a changed clock can't make a
-//! still-shown file look unused. Just before deleting, the descriptions and waiting messages are checked again, for a
-//! link added meanwhile. The delete waits for the check at most `WAIT` (a small board answers with the files gone).
+//! the chat shows that session from).
+//!
+//! Between the tickets' comments and the conversations come the chats of every board (`profiles/<board>/chats`, also of
+//! boards the Chat page was on before):
+//! - a home chat: `home<id>.json` (the open question, the messages in line), then every file in `home<id>.turns`. Not its
+//!   run log: that is large, and all the page shows is in these files.
+//! - a floating chat: `<id>.json` and its conversations, as a ticket's; its run log where the chat shows one from there.
+//!
+//! A year of a busy chat is about 4,400 small turn files, read for each deleted ticket that has a photo of its own: a
+//! feature with many tasks, each with its own photo, reads them once per task. That is fine here in the background; it is
+//! no pattern for a request.
+//!
+//! What is there but can't be read, or a chat's file that is damaged, counts as naming every file: a photo too many costs
+//! little, a lost one can't be brought back. Nothing is skipped by file time: copied data or a changed clock can't make a
+//! still-shown file look unused. Just before deleting, the chats are looked at again (their own files, and what is new or changed since the
+//! first look: a message can come in, or move from the line into a turn), then the descriptions and waiting messages. The delete waits for the check at most `WAIT` (a small board answers with the files gone).
 //!
 //! A name counts as used when it appears anywhere in the text (wider than `REF_RE`, so it never keeps too little).
 
+use std::collections::HashMap;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use parking_lot::Mutex;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::files::{attachments_dir, delete_attachments, is_attachment_name};
 use crate::index::store::Index;
@@ -59,85 +75,216 @@ fn drop_in_memory(index: &Index, slug: &str, gone: &str, left: &mut Vec<String>)
     }
 }
 
-/// Another ticket's files that may name a pasted file: comments, run log (only with a lost session) and chats.
-struct Other {
-    comments: PathBuf,
-    log: Option<PathBuf>,
-    /// (its AI when known, session id): an `earlierSessions` entry without `provider` (a fresh chat, a lost one, a
-    /// Branch copy) may be any AI's, as the chat view finds it by id across all of them.
-    chats: Vec<(Option<String>, String)>,
+/// "Not there" is fine; every other error may hide a name.
+fn there<T>(r: io::Result<T>) -> io::Result<Option<T>> {
+    match r {
+        Ok(x) => Ok(Some(x)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
-fn others(index: &Index, slug: &str, gone: &str) -> Vec<Other> {
+/// One look for the names in files.
+struct Look {
+    /// The names not found yet. Empty: nothing is left to look for, or something can't be read, so all of them stay.
+    left: Vec<String>,
+    /// The files read, as they were just before.
+    read: HashMap<PathBuf, (Option<SystemTime>, u64)>,
+}
+
+impl Look {
+    fn done(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    fn keep_all(&mut self) {
+        self.left.clear();
+    }
+
+    fn list(&mut self, dir: &Path) -> Vec<String> {
+        let names = |d: std::fs::ReadDir| d.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<io::Result<Vec<_>>>();
+        match there(std::fs::read_dir(dir)).and_then(|d| d.map(names).transpose()) {
+            Ok(names) => names.unwrap_or_default(),
+            Err(_) => {
+                self.keep_all();
+                Vec::new()
+            }
+        }
+    }
+
+    /// Reads `f` and drops the names in it. A file the board or an AI is still writing may end inside a letter.
+    fn file(&mut self, f: &Path) -> Option<Vec<u8>> {
+        if self.done() {
+            return None;
+        }
+        let before = std::fs::metadata(f).ok().map(|m| (m.modified().ok(), m.len()));
+        match there(std::fs::read(f)) {
+            Ok(Some(bytes)) => {
+                drop_found(&mut self.left, &String::from_utf8_lossy(&bytes));
+                if let Some(key) = before {
+                    self.read.insert(f.to_path_buf(), key);
+                }
+                Some(bytes)
+            }
+            Ok(None) => None,
+            Err(_) => {
+                self.keep_all();
+                None
+            }
+        }
+    }
+
+    /// `file`, unless this look read it already and it is still the same.
+    fn unread(&mut self, f: &Path) {
+        let same = self.read.get(f).is_some_and(|k| std::fs::metadata(f).is_ok_and(|m| *k == (m.modified().ok(), m.len())));
+        if !same {
+            self.file(f);
+        }
+    }
+}
+
+/// A conversation whose transcript may name a pasted file.
+struct Talk {
+    /// Its AI when known: an `earlierSessions` entry without `provider` (a fresh chat, a lost one, a Branch copy) may be
+    /// any AI's, as the chat view finds it by id across all of them.
+    ai: Option<String>,
+    id: String,
+    /// A floating chat's run log: the chat shows from it what has no transcript.
+    log: Option<PathBuf>,
+}
+
+/// The conversations of a ticket or a floating chat, the current one being `ai`'s, and whether one was lost.
+fn talks(record: &Map<String, Value>, ai: &str, log: Option<&Path>) -> (Vec<Talk>, bool) {
+    let id = |v: &Map<String, Value>| v.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    let talk = |ai: Option<&str>, id: String| Talk { ai: ai.map(str::to_string), id, log: log.map(Path::to_path_buf) };
+    let mut out = Vec::new();
+    let mut lost = false;
+    for e in record.get("earlierSessions").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
+        let ai = e.get("provider").and_then(Value::as_str).filter(|p| crate::provider::known_provider(p));
+        out.extend(id(e).map(|id| talk(ai, id)));
+        lost |= e.get("lost").and_then(Value::as_bool) == Some(true);
+    }
+    out.extend(id(record).map(|id| talk(Some(ai), id)));
+    (out, lost)
+}
+
+/// The other tickets' comments and run logs (only with a lost session). Returns their conversations.
+fn look_in_tickets(look: &mut Look, index: &Index, slug: &str, gone: &str) -> Vec<Talk> {
     let mut out = Vec::new();
     for b in index.board_slugs() {
         for t in index.list(&b).tickets.iter() {
+            if look.done() {
+                return out;
+            }
             if b == slug && t.id == gone {
                 continue;
             }
             let dir = index.ticket_dir(&b, &t.id);
-            let mut chats: Vec<(Option<String>, String)> = Vec::new();
-            let mut lost = false;
-            if let Some(Value::Array(earlier)) = t.get("earlierSessions") {
-                for e in earlier {
-                    if let Some(sid) = e.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                        let ai = e.get("provider").and_then(Value::as_str).filter(|p| crate::provider::known_provider(p));
-                        chats.push((ai.map(str::to_string), sid.to_string()));
-                    }
-                    lost |= e.get("lost").and_then(Value::as_bool) == Some(true);
-                }
+            let (talks, lost) = talks(&t.json, crate::provider::conversation_provider(&t.json).unwrap_or(CLAUDE), None);
+            out.extend(talks);
+            look.file(&dir.join("comments.jsonl"));
+            if lost {
+                look.file(&dir.join("activity.jsonl"));
             }
-            if let Some(sid) = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                let ai = crate::provider::conversation_provider(&t.json).unwrap_or(CLAUDE);
-                chats.push((Some(ai.to_string()), sid.to_string()));
-            }
-            out.push(Other { comments: dir.join("comments.jsonl"), log: lost.then(|| dir.join("activity.jsonl")), chats });
         }
     }
     out
 }
 
-/// The background half: drops the names the other tickets' files name, then deletes the rest.
-fn check_files(index: &Index, slug: &str, gone: &str, mut left: Vec<String>, projects: &Path) {
-    let _one = ONE_AT_A_TIME.lock();
-    let read = |left: &mut Vec<String>, f: &Path| {
-        if !left.is_empty()
-            && let Ok(text) = std::fs::read_to_string(f)
-        {
-            drop_found(left, &text);
-        }
-    };
-    let others = others(index, slug, gone);
-    for o in &others {
-        read(&mut left, &o.comments);
-        if let Some(log) = &o.log {
-            read(&mut left, log);
-        }
-    }
-    if !left.is_empty() && others.iter().any(|o| !o.chats.is_empty()) {
-        let claude = crate::provider::claude::history::files::scan_session_files(projects);
-        for (ai, sid) in others.iter().flat_map(|o| o.chats.iter()) {
-            if left.is_empty() {
-                break;
-            }
-            let file = match ai.as_deref() {
-                Some(CLAUDE) => claude.get(sid).cloned(),
-                Some(ai) => crate::provider::transcript(ai, sid),
-                // Unknown AI: Claude's first, then each other AI's.
-                None => claude.get(sid).cloned().or_else(|| OTHER_AIS.iter().find_map(|ai| crate::provider::transcript(ai, sid))),
+/// The chats of every board, from the files on disk: no lock of theirs is taken. Returns the floating chats'
+/// conversations. A chat's own file is read before its turns, since a message is written into a turn before it leaves that
+/// file. A second call with the same `look` reads only the chats' own files and what is new or changed.
+fn look_in_chats(look: &mut Look, root: &Path) -> Vec<Talk> {
+    let mut out = Vec::new();
+    let profiles = root.join("profiles");
+    for board in look.list(&profiles) {
+        let dir = profiles.join(board).join("chats");
+        let names = look.list(&dir);
+        // A chat's id has no dot: `<id>.context.json` and the like are not chats.
+        for (name, id) in names.iter().filter_map(|n| Some((n, n.strip_suffix(".json").filter(|id| !id.contains('.'))?))) {
+            let Some(bytes) = look.file(&dir.join(name)) else { continue };
+            let Ok(chat) = serde_json::from_slice::<Map<String, Value>>(&bytes) else {
+                look.keep_all();
+                return out;
             };
-            if let Some(f) = file {
-                read(&mut left, &f);
+            if chat.contains_key("botId") {
+                continue;
+            }
+            let ai = chat.get("provider").and_then(Value::as_str).filter(|p| crate::provider::known_provider(p)).unwrap_or(CLAUDE);
+            let log = dir.join(format!("{id}.activity.jsonl"));
+            let (talks, lost) = talks(&chat, ai, Some(&log));
+            out.extend(talks);
+            if lost {
+                look.unread(&log);
+            }
+        }
+        for turns in names.iter().filter(|n| n.ends_with(".turns")).map(|n| dir.join(n)) {
+            for f in look.list(&turns).iter().filter(|f| f.ends_with(".json")) {
+                look.unread(&turns.join(f));
+                if look.done() {
+                    return out;
+                }
             }
         }
     }
-    // A link added to a description or a waiting message while this ran.
-    drop_in_memory(index, slug, gone, &mut left);
-    delete_attachments(index.root(), &left);
+    out
 }
 
-/// Deletes `names` (the files deleted ticket `gone` on board `slug` referred to) except those another ticket still
-/// refers to. `projects` is Claude's projects folder. Blocking: call it from a blocking thread.
+/// The transcripts of `talks`, Claude's found through one listing of its projects folder.
+fn look_in_transcripts(look: &mut Look, talks: &[Talk], projects: &Path) {
+    if look.done() || talks.is_empty() {
+        return;
+    }
+    let claude = crate::provider::claude::history::files::scan_session_files(projects);
+    let mut listed = false;
+    for t in talks {
+        if look.done() {
+            return;
+        }
+        let file = match t.ai.as_deref() {
+            Some(CLAUDE) => claude.get(&t.id).cloned(),
+            Some(ai) => crate::provider::transcript(ai, &t.id),
+            // Unknown AI: Claude's first, then each other AI's.
+            None => claude.get(&t.id).cloned().or_else(|| OTHER_AIS.iter().find_map(|ai| crate::provider::transcript(ai, &t.id))),
+        };
+        if let Some(f) = file {
+            look.unread(&f);
+            continue;
+        }
+        if let Some(log) = &t.log {
+            look.unread(log);
+        }
+        // Not found: gone, or in a folder of Claude's that can't be listed (the scan passes over those).
+        if !listed && t.ai.as_deref().is_none_or(|ai| ai == CLAUDE) {
+            listed = true;
+            for d in look.list(projects) {
+                if there(std::fs::read_dir(projects.join(d))).is_err() {
+                    look.keep_all();
+                }
+            }
+        }
+    }
+}
+
+/// The background half: drops the names the other tickets' and the chats' files name, then deletes the rest.
+fn check_files(index: &Index, slug: &str, gone: &str, left: Vec<String>, projects: &Path) {
+    let _one = ONE_AT_A_TIME.lock();
+    let mut look = Look { left, read: HashMap::new() };
+    let mut talks = look_in_tickets(&mut look, index, slug, gone);
+    talks.extend(look_in_chats(&mut look, index.root()));
+    look_in_transcripts(&mut look, &talks, projects);
+    // What changed in the chats while this ran.
+    if !look.done() {
+        let talks = look_in_chats(&mut look, index.root());
+        look_in_transcripts(&mut look, &talks, projects);
+    }
+    // A link added to a description or a waiting message while this ran.
+    drop_in_memory(index, slug, gone, &mut look.left);
+    delete_attachments(index.root(), &look.left);
+}
+
+/// Deletes `names` (the files deleted ticket `gone` on board `slug` referred to) except those another ticket or
+/// a chat still refers to. `projects` is Claude's projects folder. Blocking: call it from a blocking thread.
 pub fn delete_unshared(index: &Arc<Index>, slug: &str, gone: &str, names: Vec<String>, projects: &Path) {
     let dir = attachments_dir(index.root());
     let mut left: Vec<String> = names.into_iter().filter(|n| is_attachment_name(n) && dir.join(n).is_file()).collect();

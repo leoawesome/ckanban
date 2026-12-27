@@ -3,7 +3,8 @@
  * after the board answers; a found one becomes a link to its ticket followed by its title, and by its board's name when
  * it lives on another board. In code blocks and quoted drafts the title goes in the tooltip only, so Copy copies what
  * Claude wrote. Ids in links, buttons and diagrams are left alone.
- * On the Chat page (`names`) an id in brackets is hidden and the title before it is the link (nameLinks).
+ * On the Chat page (`names`) an id in brackets is hidden and the title before it is the link (nameLinks); without a
+ * known ticket (deleted, or not looked up yet) only the brackets go.
  */
 import { hashFor } from "../../app/hash";
 import { linkableIdMatches, ticketIdMatches, titleNearby } from "../board/ticketLinks";
@@ -133,7 +134,7 @@ function linkWords(from: Letter, to: Letter, a: HTMLElement): boolean {
 
 /**
  * "Cake menu (t_…)": the title becomes the link and the brackets go. After other words the brackets hold the title as
- * the link: "the cake one (Cake menu)". From the last id to the first, so the places of the ones before stay right.
+ * the link: "the cake one (Cake menu)". An id of no known ticket is left out with its brackets, but not in code. From the last id to the first, so the places of the ones before stay right.
  */
 function nameLinks(doc: Document, found: ReadonlyMap<string, TicketHit>, board: string | null) {
   for (const node of idTexts(doc).reverse()) {
@@ -141,7 +142,14 @@ function nameLinks(doc: Document, found: ReadonlyMap<string, TicketHit>, board: 
     for (const m of ticketIdMatches(node.data).reverse()) {
       const hit = found.get(m.id);
       const open = m.at - 1, close = m.at + m.id.length;
-      if (!hit?.title.trim() || node.data[open] !== "(" || node.data[close] !== ")") continue;
+      if (node.data[open] !== "(" || node.data[close] !== ")") continue;
+      if (!hit) {
+        if (node.parentElement?.closest("code")) continue;
+        const before = node.data.slice(0, open).trimEnd();
+        node.data = before + node.data.slice(close + 1);
+        continue;
+      }
+      if (!hit.title.trim()) continue;
       const a = ticketLink(doc, m.id, hit, board, "tk-link tk-name");
       const rest = node.splitText(close);
       const said = titleBefore(lineBefore(doc, node, open, hit.title.length + 8), hit.title);

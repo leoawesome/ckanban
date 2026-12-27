@@ -1230,7 +1230,7 @@ impl Tickets {
         }
         if let Some(t) = self.get(slug, id) {
             block(hooks.remove_copies(slug, &t.json));
-            // Files another ticket still refers to stay (a question form can show another ticket's photo).
+            // Files another ticket or a chat still refers to stay (a question form can show another ticket's photo).
             let projects = crate::provider::claude::history::files::projects_dir(None);
             super::shared_files::delete_unshared(&self.index, slug, id, self.attachments_of(slug, &t), &projects);
         }

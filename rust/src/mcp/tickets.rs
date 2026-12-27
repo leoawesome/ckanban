@@ -1,5 +1,6 @@
 //! Boards and tickets (src/mcp/ticket-tools.ts): list, read, search chats, create, update, tag.
 
+use ckanban_board::chatpage::search::{MESSAGE_CHARS, MESSAGES};
 use serde_json::{Map, Value, json};
 
 use super::client::{ListQuery, R, err};
@@ -189,22 +190,44 @@ async fn keep_for_chat(a: &Value, cx: &Ctx) -> R<String> {
     Ok(format!("Saved. It counts from the next message on, in this chat only; the user can change or undo it here. Kept now:\n{kept}"))
 }
 
+/// A message of the chat as one line. Its text is one JSON string: a text quoted in it can't look like a line of its own.
+fn page_line(m: &Value, note: &str) -> String {
+    let who = match s(m, "kind") {
+        Some("user") => "User",
+        Some("reply") => "You",
+        _ => "Board",
+    };
+    let r = s(m, "ref").map(|r| format!("{r} ")).unwrap_or_default();
+    format!("{} {r}{who}: {}{note}", js::local_time_of(get(m, "at")), json!(sh(m, "text")))
+}
+
+/// One request reads a part of the chat, so a rare word needs many. This reads on by itself until it has `ENOUGH` hits
+/// or `LOOK_MS` are over: the first hit is often only the question being answered now. A part takes about 0.2 s, a year
+/// of 12 messages a day has ten.
 async fn search_page_chat(a: &Value, bot: &str, cx: &Ctx) -> R<String> {
-    let r = cx.client.search_page_chat(bot, req_str(a, "query")?, opt_str(a, "after")).await?;
-    let mut lines: Vec<String> = Vec::new();
-    for h in js::arr(&r, "hits") {
-        let who = match s(h, "kind") {
-            Some("user") => "User",
-            Some("reply") => "You",
-            _ => "Board",
-        };
-        // One JSON string: a text quoted in a message can't look like a hit of its own.
-        lines.push(format!("{} {who}: {}", js::local_time_of(get(h, "at")), json!(sh(h, "text"))));
+    const ENOUGH: usize = 10;
+    const LOOK_MS: u128 = 5_000;
+    let query = req_str(a, "query")?;
+    let (mut lines, mut from, began) = (Vec::<String>::new(), opt_str(a, "after").map(str::to_string), std::time::Instant::now());
+    loop {
+        let r = cx.client.search_page_chat(bot, query, from.as_deref()).await?;
+        for h in js::arr(&r, "hits") {
+            let note = match js::num(h, "cut").filter(|_| s(h, "ref").is_some()) {
+                Some(n) if n > MESSAGE_CHARS as f64 => format!(" (cut, read_chat gives its first {MESSAGE_CHARS} characters)"),
+                Some(_) => " (cut, read_chat gives all of it)".into(),
+                None => String::new(),
+            };
+            lines.push(page_line(h, &note));
+        }
+        from = s(&r, "next").map(str::to_string);
+        if from.is_none() || lines.len() >= ENOUGH || began.elapsed().as_millis() > LOOK_MS {
+            break;
+        }
     }
     if lines.is_empty() {
-        lines.push("No message of this chat has all these words so far.".into());
+        lines.push(format!("No message of this chat has all these words{}.", if from.is_some() { " so far" } else { "" }));
     }
-    if let Some(next) = s(&r, "next") {
+    if let Some(next) = from {
         lines.push(format!("Older messages are left to search: call search_chat again with after: \"{next}\"."));
     }
     Ok(lines.join("\n"))
@@ -226,7 +249,30 @@ async fn search_chat(a: &Value, cx: &Ctx) -> R<String> {
     Ok(sh(&r, "text"))
 }
 
+async fn read_page_chat(a: &Value, r: &str, cx: &Ctx) -> R<String> {
+    let Some(bot) = page_chat(cx).filter(|_| cx.ask().is_none()) else {
+        return err("this ref works only in a reply on the Chat page");
+    };
+    let v = cx.client.read_page_chat(bot, r, js::num(a, "before"), js::num(a, "after")).await?;
+    let list = js::arr(&v, "messages");
+    let mut lines: Vec<String> = list
+        .iter()
+        .map(|m| {
+            let note = js::num(m, "cut").map(|n| format!(" (cut after {MESSAGE_CHARS} of {n} characters)")).unwrap_or_default();
+            let mark = if list.len() > 1 && s(m, "ref") == Some(r) { "> " } else { "" };
+            format!("{mark}{}", page_line(m, &note))
+        })
+        .collect();
+    if js::is_true(&v, "more") {
+        lines.push(format!("(Stopped at {MESSAGES} messages or about {MESSAGE_CHARS} characters; read_chat on another ref shows more.)"));
+    }
+    Ok(lines.join("\n"))
+}
+
 async fn read_chat(a: &Value, cx: &Ctx) -> R<String> {
+    if let Some(r) = opt_str(a, "ref").filter(|r| r.starts_with("chat:")) {
+        return read_page_chat(a, r, cx).await;
+    }
     let slug = cx.slug(a).await?;
     let r = cx.client.read_chat(&slug, req_str(a, "ref")?, js::num(a, "before"), js::num(a, "after"), cx.run_env()).await?;
     Ok(sh(&r, "text"))

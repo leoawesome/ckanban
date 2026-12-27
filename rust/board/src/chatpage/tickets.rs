@@ -116,7 +116,7 @@ impl ChatPage {
             let list = self.d.core.index.list(slug);
             let Some(t) = list.get(id) else { return };
             let session = || t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| reads.live.session(s));
-            let line = if line.is_null() && attention["kind"] == "reply" { json!(last_words(attention, session().as_ref())) } else { line };
+            let line = if line.is_null() { json!(last_words(attention, session().as_ref())) } else { line };
             out.push(json!({
                 "board": slug, "boardName": r["profileName"], "id": id, "title": t.title, "state": state, "status": t.status,
                 "label": attention["label"], "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),

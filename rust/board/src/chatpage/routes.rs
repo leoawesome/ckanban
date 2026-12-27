@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{ChatPage, Fail};
+use super::{ChatPage, Fail, search::MESSAGES};
 use crate::index::routes::param;
 
 pub fn claims(parts: &[String]) -> bool {
@@ -22,9 +22,10 @@ pub fn from_reply(parts: &[String]) -> bool {
     parts.get(1).is_some_and(|p| p == "chats") && parts.get(3).is_some_and(|p| p == "answer")
 }
 
-/// The user's, and the teammate's own from its reply in that same chat: looking for older messages, and keeping a line.
+/// The user's, and the teammate's own from its reply in that same chat: looking for older messages, opening
+/// one, and keeping a line.
 pub fn also_from_reply(method: &str, parts: &[String]) -> bool {
-    parts.get(1).is_some_and(|p| p == "chats") && parts.len() == 4 && matches!((method, parts[3].as_str()), ("GET", "search") | ("POST", "rules"))
+    parts.get(1).is_some_and(|p| p == "chats") && parts.len() == 4 && matches!((method, parts[3].as_str()), ("GET", "search" | "message") | ("POST", "rules"))
 }
 
 /// The status and answer. Everything here reads or writes files, so it runs on the blocking pool.
@@ -54,6 +55,11 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
                     ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
                     ("GET", ["search"]) => d.search(&at, &param(&query, "q").unwrap_or_default(), param(&query, "from").filter(|f| !f.is_empty()).as_deref()).map(|v| (200, v)),
+                    ("GET", ["message"]) => {
+                        // No neighbours unless asked for; a number that is none counts as none.
+                        let side = |k: &str| param(&query, k).and_then(|n| n.parse::<f64>().ok()).map_or(0, |n| n.clamp(0.0, (MESSAGES - 1) as f64) as usize);
+                        d.message(&at, &param(&query, "ref").unwrap_or_default(), side("before"), side("after")).map(|v| (200, v))
+                    }
                     ("GET", ["rules"]) => d.rules(&at).map(|v| (200, v)),
                     ("PUT", ["rules"]) => d.save_rules(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["rules"]) => d.keep_rule(&at, &sent()?).map(|v| (200, v)),

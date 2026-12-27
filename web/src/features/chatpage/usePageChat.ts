@@ -12,6 +12,8 @@ export interface PageChatData {
   failed: boolean;
   older: "idle" | "loading" | "failed";
   reload: () => Promise<PageChatView | null>;
+  /** The reads of the newest entries by number: the last one begun, and the newest one whose answer is on screen. */
+  reads: { readonly current: { readonly begun: number; readonly applied: number } };
   loadOlder: () => void;
 }
 
@@ -36,25 +38,32 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
   const [older, setOlder] = useState<PageChatData["older"]>("idle");
   const now = useRef<PageChatView | null>(null);
   const put = useCallback((v: PageChatView | null) => { now.current = v; setView(v); }, []);
-  /** Which read answers count: a newer one, another chat or an unmount drops the ones on their way. */
-  const seq = useRef(0);
+  /** On a weak signal reads overtake each other: an answer counts unless a newer read is on screen already.
+   *  `told`, `active`: the last read begun when a live event said how the chat is, or what it does now. */
+  const reads = useRef({ begun: 0, applied: 0, failed: 0, told: 0, active: 0 });
+  /** Another chat or an unmount drops every read on its way. */
+  const place = useRef(0);
   const olderBusy = useRef(false);
   /** The pages above the newest one, by the `before` they were asked with, for a ticket whose state changes there. */
   const pages = useRef<{ before: string; tickets: Set<string> }[]>([]);
 
   const reload = useCallback(async () => {
-    const n = ++seq.current;
+    const all = reads.current, n = ++all.begun, here = place.current;
     try {
       const r = await api.pageChat(bot, from ?? undefined);
-      if (n !== seq.current) return null;
-      setFailed(false);
-      const next = mergeNewest(now.current, r);
+      if (here !== place.current || n < all.applied) return null;
+      all.applied = n;
+      if (n > all.failed) setFailed(false);
+      // Older than what a live event said meanwhile: that stays, or "Thinking" and Stop came back after the end.
+      const shown = now.current?.chat;
+      const chat = shown && n <= all.told ? shown : shown && r.chat && n <= all.active ? { ...r.chat, activity: shown.activity } : r.chat;
+      const next = mergeNewest(now.current, { ...r, chat });
       // The entries above were left out: what is asked for next stands above the new ones.
       if (next.older === r.older) pages.current = [];
       put(next);
-      return r;
+      return { ...r, chat };
     } catch {
-      if (n === seq.current) setFailed(true);
+      if (here === place.current && n === all.begun) { all.failed = n; setFailed(true); }
       return null;
     }
   }, [bot, from, put]);
@@ -66,7 +75,7 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
     pages.current = [];
     olderBusy.current = false;
     void reload();
-    return () => { seq.current++; };
+    return () => { place.current++; };
   }, [reload, home, put]);
 
   useEffect(() => {
@@ -99,8 +108,8 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
       else if ((e.type === "chat.updated" || e.type === "chat.activity") && e.profile === home && e.id === `home${bot}`) {
         // Whether it answers, and what it does now, show at once; what it said is read again.
         const v = now.current;
-        if (v && e.type === "chat.updated" && e.chat) put({ ...v, chat: e.chat });
-        else if (v?.chat && e.type === "chat.activity") put({ ...v, chat: { ...v.chat, activity: e.activity } });
+        if (v && e.type === "chat.updated" && e.chat) { reads.current.told = reads.current.begun; put({ ...v, chat: e.chat }); }
+        else if (v?.chat && e.type === "chat.activity") { reads.current.active = reads.current.begun; put({ ...v, chat: { ...v.chat, activity: e.activity } }); }
         if (e.type === "chat.updated") later();
       }
     })];
@@ -122,7 +131,7 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
     }, () => setOlder("failed")).finally(() => { olderBusy.current = false; });
   }, [bot, put]);
 
-  return { view, failed, older, reload, loadOlder };
+  return { view, failed, older, reload, reads, loadOlder };
 }
 
 export { keyOf as ticketKey };
