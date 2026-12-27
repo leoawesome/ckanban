@@ -7,6 +7,9 @@ import type { Profile } from "../../lib/api";
 GlobalRegistrator.register({ url: "http://localhost:4000/#/sample" });
 afterAll(() => GlobalRegistrator.unregister());
 let source: any;
+let touch = false;
+const media = window.matchMedia.bind(window);
+window.matchMedia = ((q: string) => q.includes("pointer: coarse") ? { matches: touch, addEventListener() {}, removeEventListener() {} } : media(q)) as typeof window.matchMedia;
 Object.assign(globalThis, { EventSource: class { constructor() { source = this; } addEventListener() {} close() {} } });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 const { createElement } = await import("react");
@@ -59,7 +62,7 @@ beforeEach(() => {
   answer = async () => Response.json({ ...chat, running: true });
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
-afterEach(() => { root.unmount(); document.body.innerHTML = ""; });
+afterEach(() => { touch = false; root.unmount(); document.body.innerHTML = ""; });
 
 test("a tap sends the words as they stand, without a question, and leaves the box alone", async () => {
   await open([user("Shall I?"), reply("Ready to go.")]);
@@ -169,4 +172,43 @@ test("History: the list first, the other list as a link under it, also when a se
   search.dispatchEvent(new Event("input", { bubbles: true }));
   await until(() => parts().includes("No chats found."));
   expect(parts()).toEqual(["search", "No chats found.", "Chats without a teammate"]);
+});
+
+test("on a touch screen Send, Retry and Dismiss leave the keyboard closed; a computer keeps the cursor", async () => {
+  for (const phone of [true, false]) {
+    touch = phone;
+    localStorage.clear();
+    posts.length = 0;
+    await open([reply("Hello.", { replies: undefined })]);
+    /** Whether the cursor is in the box once the press is over. A tap on a touch screen doesn't take it out of the box; on a
+     *  computer the button has it, and once that goes or turns grey nothing has. */
+    const press = async (label: string, over: () => unknown) => {
+      if (label === "Send") box().focus();
+      if (!phone) button(label).focus();
+      button(label).click();
+      if (document.activeElement?.matches("button")) (document.activeElement as HTMLElement).blur();
+      await until(over);
+      await settled(20);
+      return document.activeElement === box();
+    };
+    const type = async (words: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), words);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+      await settled();
+    };
+    const lost = () => document.querySelector(".recovery");
+    const got: boolean[] = [];
+    answer = async () => { throw new TypeError("Failed to fetch"); };
+    await type("One");
+    got.push(await press("Send", lost));
+    answer = async () => Response.json({ ...chat, running: false });
+    got.push(await press("Retry failed message", () => posts.length === 2 && !lost()));
+    await type("Two");
+    got.push(await press("Send", () => posts.length === 3));
+    answer = async () => { throw new TypeError("Failed to fetch"); };
+    await type("Three");
+    await press("Send", lost);
+    got.push(await press("Dismiss", () => !lost()));
+    expect([phone, got]).toEqual([phone, Array(4).fill(!phone)]);
+  }
 });

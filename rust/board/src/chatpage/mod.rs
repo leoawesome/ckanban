@@ -10,6 +10,7 @@
 
 pub mod answers;
 pub mod chats;
+pub mod files;
 pub mod handed;
 pub mod lines;
 pub mod news;

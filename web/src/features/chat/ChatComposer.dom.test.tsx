@@ -324,11 +324,11 @@ test("after Send, or in another chat, a pasted label attaches nothing", async ()
   expect(sent.at(-1)).toBe("[Image 1]");
 });
 
-test("back by paste, then Undo: the photo is there once; Undo first, then paste: also once", async () => {
+test("back by paste: the photo is there once, without an Undo left; Undo first, then paste: also once", async () => {
   const sent = await showBox("b11", `${PHOTO(1)}\nHi`);
   await change("\nHi", 0);
   await change("\nHi[Image 1]", 12);
-  await undo();
+  expect(lines()).toEqual([]);
   expect(loadSaved<string>(localStorage, "b11")).toBe(`\nHi${PHOTO(1)}`);
   await change("\nHi", 3);
   await undo();
@@ -373,4 +373,45 @@ test("a photo that came back and is taken out again counts once in the removed l
   expect(lines()).toEqual(["Removed cake-prices.pdf"]);
   await undo();
   expect(area().value).toBe("[Image 1]\n[cake-prices.pdf]");
+});
+
+test("the removed line goes once the photo is back by itself, and names only what is still missing", async () => {
+  await showBox("b15", PHOTO(1));
+  await change("", 0);
+  expect(lines()).toEqual(["Photo 1 removed"]);
+  await change("[Image 1]", 9);
+  expect(lines()).toEqual([]);
+
+  const sent = await showBox("b16", `${PHOTO(1)}\n${CAKE}`);
+  await change("", 0);
+  expect(lines()).toEqual(["2 files removed"]);
+  await change("[Image 1]", 9);
+  expect(lines()).toEqual(["Removed cake-prices.pdf"]);
+  await undo();
+  expect(lines()).toEqual([]);
+  await sendIt();
+  expect(sent).toEqual([`${PHOTO(1)}\n${CAKE}`]);
+
+  // The other way round: the photo is what is missing.
+  await showBox("b17", `${PHOTO(1)}\n${CAKE}`);
+  await change("", 0);
+  await change("[cake-prices.pdf]", 17);
+  expect(lines()).toEqual(["Photo 1 removed"]);
+  await change("[cake-prices.pdf][Image 1]", 26);
+  expect(lines()).toEqual([]);
+});
+
+test("the shorter removed line keeps the time the first one had left", async () => {
+  await showBox("b18", `${PHOTO(1)}\n${CAKE}`);
+  const real = Date.now;
+  await change("", 0);
+  Date.now = () => real() + 6000;
+  try {
+    await change("[Image 1]", 9);
+    expect(lines()).toEqual(["Removed cake-prices.pdf"]);
+    Date.now = () => real() + 8500;
+    // Its time is over, so a file dropped now starts a line of its own.
+    await change("", 0);
+    expect(lines()).toEqual(["Photo 1 removed"]);
+  } finally { Date.now = real; }
 });

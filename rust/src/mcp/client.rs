@@ -275,6 +275,10 @@ impl Client {
     pub async fn answer_ticket(&self, bot: &str, board: &str, id: &str) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/answer", super::js::enc(bot)), Some(&json!({ "board": board, "ticketId": id })), vec![]).await
     }
+    /// send_file from a teammate's reply on the Chat page (`chatpage/files.rs`).
+    pub async fn send_chat_file(&self, bot: &str, path: &str) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/send-file", super::js::enc(bot)), Some(&json!({ "path": path })), vec![]).await
+    }
     pub async fn merge_into_main(&self, slug: &str, id: &str, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/merge-into-main", Self::t(slug, Some(id))), Some(&json!({})), Self::by(run)).await
     }

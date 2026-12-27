@@ -133,10 +133,13 @@ impl ChatPage {
         let mut hits: Vec<Value> = Vec::new();
         let mut next = from.map(str::to_string);
         let mut read = 0;
-        // The places after the last entries passed, the newest first. Known limit: a search that goes on from `from`
-        // starts without them, so its first hits have fewer entries below.
-        // Each with whether it is a question.
+        // The places after the last entries passed, the newest first, each with whether it is a question. A search that
+        // goes on from `from` starts with those an earlier request passed.
         let mut passed: VecDeque<(String, bool)> = VecDeque::new();
+        if let Some(from) = from.filter(|f| !f.is_empty()) {
+            let (above, top) = self.newer(&lines, at, from, NEWER)?;
+            passed.extend(above.iter().rev().map(|(spot, asked)| (after(spot, top), *asked)));
+        }
         loop {
             let found = self.back(&lines, at, next.as_deref(), PAGE, false)?;
             read += found.entries.len();

@@ -315,10 +315,11 @@ for (const width of [1280, 390]) {
     const qs = [...questions, { question: "When?", multiSelect: false, options: [{ label: "Now" }, { label: "Later" }] }];
     const storageKey = `ckanban.qform.t.${width}`;
     const { onSubmit } = await arrows({ storageKey }, qs, width);
-    // Pick, then type. The phone moves on after a bare pick: go back.
+    // Pick, then type. The form moves on after a bare pick: go back.
     click(".qopt");
     await settle(300);
-    if (width === 390) { expect(find(".qquestion").textContent).toBe("Where?"); click(".qback"); }
+    expect(find(".qquestion").textContent).toBe("Where?");
+    click(".qback");
     act(() => root.unmount());
     await arrows({ storageKey, onSubmit }, qs, width);
     await type("but darker");
@@ -399,7 +400,7 @@ test("a one-question card has no Back and says Enter sends", async () => {
 test("a card with more questions keeps Back", async () => {
   await arrows({}, questions);
   expect(document.querySelector(".qback")).not.toBeNull();
-  expect(find(".qhint").textContent).toBe("1-9 to pick · Enter for next");
+  expect(find(".qhint").textContent).toBe("1-9 to pick and go on");
 });
 
 test("from a Preview button the arrows go to the answers around it", async () => {
@@ -527,7 +528,7 @@ for (const width of [1280, 390]) {
     await settle(300);
     act(() => root.unmount());
     await arrows(next, again, width);
-    if (width === 390) click(".qback");
+    click(".qback");
     expect(picked()).toEqual(["Blue"]);
     localStorage.clear();
   });
@@ -631,4 +632,135 @@ for (const width of [1280, 390]) test(`closing a form of several questions reads
   await act(async () => root.unmount());
   await mount(width, 1);
   expect(find(".qclose").textContent).toBe("Skip");
+});
+
+// Round C8 C: on a computer a pick moves on by itself too.
+const three = [...questions, { question: "When?", multiSelect: false, options: [{ label: "Now" }, { label: "Later" }] }];
+const threeAnswers = [["My answers:\n- A color? → Red\n- Where? → Home\n- When? → Later"]];
+const asks = () => document.querySelector(".qquestion")?.textContent ?? "review";
+
+test("on a computer three pick-one questions take four clicks", async () => {
+  const { onSubmit } = await arrows({}, three);
+  for (const next of ["Where?", "When?", "review"]) {
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    expect(asks()).toBe(next);
+  }
+  // Nothing goes out by itself, also after a while.
+  await settle(750);
+  expect(onSubmit).not.toHaveBeenCalled();
+  click(".qmain");
+  await settle();
+  expect(onSubmit.mock.calls).toEqual(threeAnswers);
+});
+
+test("on a computer three pick-one questions take four keys", async () => {
+  const { onSubmit } = await arrows({}, three);
+  for (const next of ["Where?", "When?", "review"]) {
+    await key("2");
+    await settle(300);
+    expect(asks()).toBe(next);
+    expect(at()).toBe("form"); // the next number works at once
+  }
+  await settle(750);
+  expect(onSubmit).not.toHaveBeenCalled();
+  await key("Enter");
+  await settle();
+  expect(onSubmit.mock.calls).toEqual(threeAnswers);
+});
+
+for (const ms of [100, 400]) {
+  test(`the old habit, a number then Enter ${ms} ms later, moves one question and never sends`, async () => {
+    const { onSubmit } = await arrows({}, three);
+    for (const next of ["Where?", "When?", "review"]) {
+      await key("2");
+      await settle(ms);
+      await key("Enter");
+      await settle(300);
+      expect(asks()).toBe(next);
+    }
+    expect(onSubmit).not.toHaveBeenCalled();
+    await settle(750);
+    await key("Enter");
+    await settle();
+    expect(onSubmit.mock.calls).toEqual(threeAnswers);
+  });
+}
+
+test("on a computer a click on Next, Review or Send right after the move does nothing; one after the wait does", async () => {
+  const { onSubmit } = await arrows({}, three);
+  for (const next of ["Where?", "When?", "review"]) {
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    click(".qmain");
+    await settle();
+    expect(asks()).toBe(next);
+  }
+  expect(onSubmit).not.toHaveBeenCalled();
+  await settle(750);
+  click(".qmain");
+  await settle();
+  expect(onSubmit.mock.calls).toEqual(threeAnswers);
+});
+
+test("a held number picks one answer and moves one question", async () => {
+  const { onSubmit } = await arrows({}, three);
+  await key("2");
+  await settle(300);
+  for (let i = 0; i < 5; i++) {
+    await key("2", { repeat: true });
+    await settle(60);
+  }
+  await settle(300);
+  expect(asks()).toBe("Where?");
+  expect(picked()).toEqual(["Office"]); // filled in beforehand, not picked by the held key
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+test("on a computer a pick-any question and typed words stay put", async () => {
+  await arrows({}, [{ ...three[0], multiSelect: true }, three[1], three[2]]);
+  expect(find(".qhint").textContent).toBe("1-9 to pick · Enter for next");
+  await key("2");
+  await settle(300);
+  expect(asks()).toBe("A color? · pick any");
+  click(".qmain");
+  await type("at the back");
+  click(".qopt:nth-child(2)");
+  await settle(300);
+  expect(asks()).toBe("Where?");
+  expect(picked()).toEqual(["Home"]);
+});
+
+test("on a computer typing right after a pick stops the move", async () => {
+  await arrows({}, three);
+  await key("2");
+  await type("but darker");
+  await settle(300);
+  expect(asks()).toBe("A color?");
+  expect(picked()).toEqual(["Red"]);
+});
+
+test("Use this design in the mockup pop-up moves on to the next question", async () => {
+  const { onSubmit } = await arrows({ loadMockup: async () => "<p>Mockup</p>" }, [{ ...questions[0], options: [{ label: "Blue", mockup: "a.html" }, { label: "Red", mockup: "b.html" }] }, questions[1]]);
+  await act(async () => { document.querySelectorAll<HTMLElement>(".qpreview")[1].click(); });
+  await act(async () => { find(".output-use").click(); });
+  await settle(300);
+  expect(asks()).toBe("Where?");
+  expect(at()).toBe("form");
+  click(".qback");
+  expect(picked()).toEqual(["Red"]);
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+test("Back, then another pick, moves on again", async () => {
+  await arrows({}, three);
+  await key("1");
+  await settle(300);
+  await key("Backspace");
+  expect(asks()).toBe("A color?");
+  await key("2");
+  await settle(300);
+  expect(asks()).toBe("Where?");
+  click(".qback");
+  expect(picked()).toEqual(["Red"]);
 });

@@ -214,3 +214,36 @@ test("a PDF added at the caret shows its name while it goes up and after, and th
   expect(box().selectionStart).toBe("Before\n[cake-prices.pdf]\n".length);
   expect(text).toBe(`Before\n[cake-prices.pdf](${url(7, "pdf")})\n after`);
 });
+
+test("the box around a field takes a dropped file, one that fell on the field only once, and nothing dragged from the page itself", async () => {
+  function Around() {
+    const [draft, set] = useState("Before after");
+    const target = useRef<HTMLTextAreaElement>(null);
+    text = draft;
+    images = useImagePaste(set, "inline", { key: "t_zone", text: draft, target });
+    return createElement("div", { id: "zone", ...images.zone }, createElement("p", null, "A message"), createElement("img"),
+      createElement("textarea", { ref: target, value: draft, readOnly: true, ...images.handlers }));
+  }
+  await show(createElement(Around));
+  const on = (what: string) => document.querySelector(what)!;
+  const drag = async (kind: string, el: Element, types = ["Files"], files = [photo(1)]) => {
+    const own: string[] = [];
+    const e = Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { relatedTarget: null,
+      dataTransfer: { files, types, items: types.map((t) => ({ kind: t === "Files" ? "file" : "string" })), setData: (t: string) => { own.push(t); } } });
+    await act(async () => { el.dispatchEvent(e); });
+    return own;
+  };
+  const holders = () => text.match(/!\[uploading image \d+…\]\(\)/g)?.length ?? 0;
+  // Nobody was in the field: the end. After that: where the cursor is.
+  await drag("drop", on("p"));
+  expect(text).toMatch(/^Before after\n!\[uploading image \d+…\]\(\)/);
+  expect(holders()).toBe(1);
+  await drag("drop", on("textarea"));
+  expect(holders()).toBe(2);
+  // A photo of the chat that is moved a little and let go: the browser hands it over as a file too.
+  const own = await drag("dragstart", on("img"));
+  await drag("dragover", on("p"), ["Files", ...own]);
+  expect(images.dragOver).toBe(false);
+  await drag("drop", on("p"), ["Files", ...own]);
+  expect(holders()).toBe(2);
+});

@@ -62,26 +62,39 @@ async fn land_milestone(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 /// send_file: a ticket's own run or chat posts into that ticket's chat (the ticket is the run's own, never an
-/// argument); elsewhere it says why and what to do instead.
+/// argument); a teammate's reply on the Chat page gets the link to put in its words; elsewhere it says why and what to
+/// do instead.
 async fn send_file(a: &Value, cx: &Ctx) -> R<String> {
-    send_to_ticket_chat(a, cx).await
+    let path = req_str(a, "path")?;
+    if let (Some(slug), Some(id)) = (cx.run_profile(), cx.run_ticket()) {
+        let r = cx.client.send_ticket_file(slug, id, path, cx.run_env()).await?;
+        // The link line is what the chat shows (`sessions::markers::sent_file_text`): a photo inline, other files as a card.
+        return Ok(format!("Posted {} ({} KB) in this ticket's chat, where the user can open it.\n{}", sh(&r, "name"), kilobytes(&r), link_line(&r)));
+    }
+    if let Some(bot) = cx.home_chat().filter(|_| cx.run_ticket().is_none())
+        && cx.on_chat_page().await
+    {
+        let r = cx.client.send_chat_file(bot, path).await?;
+        return Ok(format!(
+            "Ready: {} ({} KB). Put this line in your reply, unchanged and on a line of its own; without it the user sees nothing:\n{}",
+            sh(&r, "name"),
+            kilobytes(&r),
+            link_line(&r)
+        ));
+    }
+    err(format!(
+        "send_file works in a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead ({path})."
+    ))
 }
 
-async fn send_to_ticket_chat(a: &Value, cx: &Ctx) -> R<String> {
-    let path = req_str(a, "path")?;
-    let (Some(slug), Some(id)) = (cx.run_profile(), cx.run_ticket()) else {
-        return err(format!(
-            "send_file works in a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead ({path})."
-        ));
-    };
-    let r = cx.client.send_ticket_file(slug, id, path, cx.run_env()).await?;
-    let name = sh(&r, "name");
-    let url = sh(&r, "url");
-    let bytes = get(&r, "bytes").and_then(Value::as_f64).unwrap_or(f64::NAN);
-    let kb = (bytes / 1024.0 + 0.5).floor().max(1.0);
-    // The link line is what the chat shows (`sessions::markers::sent_file_text`): a photo inline, other files as a card.
-    let bang = if t(&r, "image") { "!" } else { "" };
-    Ok(format!("Posted {name} ({} KB) in this ticket's chat, where the user can open it.\n{bang}[{name}]({url})", js::num_str(kb)))
+fn kilobytes(r: &Value) -> String {
+    let bytes = get(r, "bytes").and_then(Value::as_f64).unwrap_or(f64::NAN);
+    js::num_str((bytes / 1024.0 + 0.5).floor().max(1.0))
+}
+
+/// The board link of a file that was sent, a photo with its "!".
+fn link_line(r: &Value) -> String {
+    format!("{}[{}]({})", if t(r, "image") { "!" } else { "" }, sh(r, "name"), sh(r, "url"))
 }
 
 async fn stop_ticket(a: &Value, cx: &Ctx) -> R<String> {

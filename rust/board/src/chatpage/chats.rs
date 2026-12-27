@@ -49,6 +49,20 @@ fn cursor(s: &str) -> Option<(Spot, u64)> {
     Some(((ms, p.next()?.to_string()), row))
 }
 
+/// The beginning of a text in one line, for the list. A file's or photo's link stays whole: the page shows its name, and
+/// of half a link it would show the address.
+fn short(t: &Value) -> String {
+    let one = t.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut cut = one.char_indices().nth(160).map_or(one.len(), |(i, _)| i);
+    for (i, _) in one.match_indices("](/api/attachments/") {
+        let from = one[..i].rfind('[').unwrap_or(i);
+        if let Some(end) = one[i..].find(')').map(|n| i + n + 1).filter(|end| from < cut && cut < *end) {
+            cut = end;
+        }
+    }
+    one[..cut].to_string()
+}
+
 /// The list's order: the main teammate, those with news or a reply on its way, the other chats, and the ones without a
 /// word yet as they came. The newest first in the second and third group.
 fn in_order(a: &Value, b: &Value) -> Ordering {
@@ -62,6 +76,51 @@ fn in_order(a: &Value, b: &Value) -> Ordering {
     group(a).cmp(&group(b)).then_with(|| when(b).cmp(&when(a)))
 }
 
+/// When a row was finished, and when its question was asked.
+fn times(r: &Value) -> (f64, f64) {
+    let done = time::value_ms(r.get("at")).unwrap_or(0.0);
+    (done, r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done))
+}
+
+/// The spots of a row's reply and of its question (`back` leaves out a question that isn't there).
+fn spots(row: u64, r: &Value) -> [Spot; 2] {
+    let (done, asked) = times(r);
+    [(if r["assistant"].is_string() { done } else { asked }, format!("a{row:012}1")), (asked, format!("a{row:012}0"))]
+}
+
+fn line_spot(l: &Value) -> Spot {
+    (lines::ms(l), format!("b{}", l["uuid"].as_str().unwrap_or("")))
+}
+
+/// `ChatPage::newer` on `rows` rows, each read by `row_at`.
+fn newer(lines: &Reading, rows: u64, row_at: impl Fn(u64) -> Result<Value, Fail>, from: &str, limit: usize) -> Result<(Vec<(Spot, bool)>, u64), Fail> {
+    let (start, _) = cursor(from).ok_or((400, "from isn't a place in this chat".to_string()))?;
+    let above = |s: &Spot| older(s, &start) != Ordering::Less;
+    // Rows are written when they are finished: halving finds the first one finished after `from` in a dozen reads.
+    let (mut row, mut end) = (1, rows + 1);
+    while row < end {
+        let mid = row + (end - row) / 2;
+        if times(&row_at(mid)?).0 < start.0 { row = mid + 1 } else { end = mid }
+    }
+    let mut found: Vec<(Spot, bool)> = Vec::new();
+    while row <= rows {
+        let r = row_at(row)?;
+        // A question asked while an earlier reply was on its way stands above that reply, so one more row is looked at.
+        if found.len() >= limit && times(&r).1 > found[limit - 1].0.0 {
+            break;
+        }
+        let [reply, user] = spots(row, &r);
+        found.extend([(reply, false), (user, true)].into_iter().filter(|(s, q)| above(s) && (!q || r["user"].is_string())));
+        found.sort_by(|a, b| older(&a.0, &b.0));
+        row += 1;
+    }
+    let to = found.get(limit - 1).map_or(f64::INFINITY, |f| f.0.0);
+    found.extend(lines.between(start.0, to).filter(|l| lines::is_news(l)).map(line_spot).filter(above).take(limit).map(|s| (s, false)));
+    found.sort_by(|a, b| older(&a.0, &b.0));
+    found.truncate(limit);
+    Ok((found, row.min(rows)))
+}
+
 /// `ChatPage::back` on `rows` rows, each read by `row_at`.
 fn back(lines: &Reading, bot: &str, rows: u64, row_at: impl Fn(u64) -> Result<Value, Fail>, before: Option<&str>, limit: usize, running: bool) -> Result<Found, Fail> {
     let (end, top) = match before.filter(|b| !b.is_empty()) {
@@ -71,23 +130,18 @@ fn back(lines: &Reading, bot: &str, rows: u64, row_at: impl Fn(u64) -> Result<Va
     let within = |s: &Spot| older(s, &end) == Ordering::Less;
     // (spot, row it came from, entry). One more than asked tells whether there is anything older.
     let mut found: Vec<(Spot, u64, Value)> = Vec::new();
-    // When a row was finished, and when its question was asked.
-    let times = |r: &Value| {
-        let done = time::value_ms(r.get("at")).unwrap_or(0.0);
-        (done, r["sourceMs"].as_f64().filter(|m| *m > 0.0).unwrap_or(done))
-    };
     let mut row = top;
     // When the row after this one was asked.
     let mut next_asked: Option<f64> = None;
     while row > 0 && found.len() <= limit {
         let r = row_at(row)?;
         let (done, asked) = times(&r);
+        let [reply, user] = spots(row, &r);
         let uuid = |k: &str| format!("{bot}-{row}-{k}");
         let answered = r["assistant"].is_string();
         if answered || !(running && row == rows) {
-            let spot = (if answered { done } else { asked }, format!("a{row:012}1"));
-            if within(&spot) {
-                let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(spot.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
+            if within(&reply) {
+                let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(reply.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
                 if answered {
                     add_marks(lines, asked, done, |ms| ms <= done, &mut e);
                 } else {
@@ -100,23 +154,21 @@ fn back(lines: &Reading, bot: &str, rows: u64, row_at: impl Fn(u64) -> Result<Va
                     e["incomplete"] = true.into();
                     e["retry"] = if row == rows { r["token"].clone() } else { Value::Null };
                 }
-                found.push((spot, row, e));
+                found.push((reply, row, e));
             }
         }
-        let spot = (asked, format!("a{row:012}0"));
-        if r["user"].is_string() && within(&spot) {
-            found.push((spot, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
+        if r["user"].is_string() && within(&user) {
+            found.push((user, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
         }
         next_asked = Some(asked);
         row -= 1;
     }
-    let spot = |l: &Value| (lines::ms(l), format!("b{}", l["uuid"].as_str().unwrap_or("")));
     // With enough rows, a line older than all of them isn't on this page: no month before theirs is opened.
     let from = if found.len() > limit { found.iter().map(|f| f.0.0).fold(f64::INFINITY, f64::min) } else { f64::NEG_INFINITY };
-    for l in lines.newest(from, end.0, limit + 1, |l| lines::is_news(l) && within(&spot(l))) {
+    for l in lines.newest(from, end.0, limit + 1, |l| lines::is_news(l) && within(&line_spot(l))) {
         let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
             "what": l["what"], "board": l["board"], "ticketId": l["ticketId"], "title": l["title"], "text": l["text"] });
-        found.push((spot(l), 0, e));
+        found.push((line_spot(l), 0, e));
     }
     found.sort_by(|a, b| older(&b.0, &a.0));
     let more = found.len() > limit;
@@ -220,11 +272,9 @@ impl ChatPage {
     fn last(&self, at: &Place) -> Value {
         let n = self.d.chats.page_rows(&at.home, &at.bot);
         if let Some(q) = self.d.chats.page_queue(&at.home, &at.bot).pop() {
-            let text: String = q["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
-            return json!({ "at": q["at"], "from": "you", "text": text });
+            return json!({ "at": q["at"], "from": "you", "text": short(&q["text"]) });
         }
         let row = (n > 0).then(|| self.d.chats.page_row(&at.home, &at.bot, n).ok()).flatten();
-        let short = |t: &Value| t.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect::<String>();
         let said = row.map(|r| {
             let from = if r["assistant"].is_string() { "teammate" } else { "you" };
             json!({ "at": r["at"], "from": from, "text": short(if from == "you" { &r["user"] } else { &r["assistant"] }) })
@@ -306,6 +356,14 @@ impl ChatPage {
         let rows = self.d.chats.page_rows(&at.home, &at.bot);
         let row_at = |n: u64| self.d.chats.page_row(&at.home, &at.bot, n).map_err(|e| (500, e.to_string()));
         back(lines, &at.bot, rows, row_at, before, limit, running)
+    }
+
+    /// The places of the last `limit` entries that a reading which goes on from `from` has passed (the one `from` names is
+    /// the first of them), oldest first, each with whether it is a question; and a row
+    /// that `back` can start at to read from any of them.
+    pub(super) fn newer(&self, lines: &Reading, at: &Place, from: &str, limit: usize) -> Result<(Vec<(Spot, bool)>, u64), Fail> {
+        let row_at = |n: u64| self.d.chats.page_row(&at.home, &at.bot, n).map_err(|e| (500, e.to_string()));
+        newer(lines, self.d.chats.page_rows(&at.home, &at.bot), row_at, from, limit)
     }
 
     /// The open tickets this chat handed out, for a session that starts anew, last changed first; "" for none.
@@ -429,6 +487,38 @@ mod tests {
             next = page.older;
         }
         assert_eq!((next, news), (None, 36));
+    }
+
+    #[test]
+    fn the_last_words_never_end_inside_a_files_link() {
+        let link = |name: &str| format!("[{name}](/api/attachments/{}.pdf)", "a1".repeat(16));
+        let said = |t: &str| short(&json!(t));
+        let two = format!("Here are both files again.\n\n{}\n\n{}\n\nAnything else?", link("prices.csv"), link("price list é.pdf"));
+        assert_eq!(said(&two), format!("Here are both files again. {} {}", link("prices.csv"), link("price list é.pdf")));
+        assert_eq!(said(&"é".repeat(200)), "é".repeat(160));
+        assert_eq!(said(&format!("{} {}", "x".repeat(159), link("a"))), format!("{} ", "x".repeat(159)));
+        assert_eq!(said(&format!("{}[broken](/api/attachments/1", "x".repeat(150))).chars().count(), 160);
+        assert_eq!(said("Hi\nthere"), "Hi there");
+    }
+
+    #[test]
+    fn what_a_search_passed_before_it_goes_on_costs_a_few_reads() {
+        let d = tempfile::tempdir().unwrap();
+        let (lines, at, rows) = months_of_replies(d.path());
+        let read = std::cell::Cell::new(0);
+        let row_at = |n: u64| {
+            read.set(read.get() + 1);
+            Ok(rows[n as usize - 1].clone())
+        };
+        let all = back(&lines.reading(&at), &at.bot, 36, &row_at, None, 200, false).unwrap().entries;
+        for (i, (spot, _, _)) in all.iter().enumerate() {
+            read.set(0);
+            READS.take();
+            let (got, top) = newer(&lines.reading(&at), 36, &row_at, &format!("{}~36~{}", spot.0, spot.1), 5).unwrap();
+            let want: Vec<(&Spot, bool)> = all[..=i].iter().rev().take(5).map(|(s, _, e)| (s, e["kind"] == "user")).collect();
+            assert_eq!(got.iter().map(|(s, q)| (s, *q)).collect::<Vec<_>>(), want);
+            assert!(top <= 36 && read.get() <= 12 && READS.take().len() <= 2, "{i}: {} rows", read.get());
+        }
     }
 
     #[test]

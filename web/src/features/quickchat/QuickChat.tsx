@@ -17,7 +17,7 @@ import { chatDraftKey, restoreDraft, unassignedDraft } from "./chatDraft";
 import { browserStore, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
-import { enterSends } from "../../lib/enterSends";
+import { enterSends, isTouch } from "../../lib/enterSends";
 import { PenIcon, ChevronLeftIcon, ClockIcon, CloseIcon, InfoIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
 import { afterBackSteps } from "../../app/backEntry";
@@ -884,8 +884,8 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
     } finally {
       sendingNow.current = false;
       setSending(false);
-      // Not after a tapped reply on a phone: it would open the keyboard.
-      if (document.activeElement === document.body && !(phone && tapped !== undefined)) composer.current?.focus();
+      // On a touch screen this would open the keyboard again. In a narrow window a tapped reply leaves the cursor alone too.
+      if (document.activeElement === document.body && !isTouch() && !(phone && tapped !== undefined)) composer.current?.focus();
     }
   };
 
@@ -1258,11 +1258,11 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
         </ConfirmDialog>
       )}
       {!closed && <SendRecovery failure={recovery.failure} retry={() => send(recovery.failure?.text, recovery.failure)}
-        dismiss={recovery.dismiss} focus={() => composer.current?.focus()}
+        dismiss={recovery.dismiss} focus={() => { if (!isTouch()) composer.current?.focus(); }}
         disabled={sending || stopping || images.uploading || images.interrupted} />}
       {!closed && (
         <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
-          running={running} stopping={stopping} onStop={stop} onSend={() => send()} sendOff={sending}
+          running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending}
           hint={<KeyHint keys="M" inset className="qc-compose-hint" />}
           field={{
             placeholder: running ? "Add to your question…" : chat?.side ? "Ask about this ticket" : `Message ${claude}`,

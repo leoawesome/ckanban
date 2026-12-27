@@ -102,11 +102,11 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     (p) => startProgress(questions, p) === p,
   );
   const { answers, step, note } = progress;
-  // A pick-one tap on the phone moves on after a moment; any other step change cancels that.
+  // A pick in a form of several questions moves on after a moment (autoNext); any other step change cancels that.
   const autoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(autoTimer.current), []);
-  // When it last moved on by itself. A tap on Next, Skip or Send answers right after was meant for the step before: it
-  // does nothing. The button doesn't look off meanwhile, which would flicker. The user's own step ends the wait.
+  // When it last moved on by itself. A tap on the main button, or Enter on the form, right after was meant for the
+  // step before: it does nothing. The button doesn't look off meanwhile, which would flicker. The user's own step ends the wait.
   const jumpedAt = useRef(-Infinity);
   const unlessJumped = (act: () => void) => () => { if (performance.now() - jumpedAt.current >= AUTO_GUARD_MS) act(); };
   const setStep = (n: number) => {
@@ -169,7 +169,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
       return send(answers.map((x, j) => (j === step ? picked : x)));
     }
     update(step, (x) => pickAnswer(x, label, q.multiSelect));
-    if (!steps) return;
+    if (total === 1) return;
     const to = autoNext(step, total, q.multiSelect, pickAnswer(a, label, q.multiSelect), label);
     if (to === null) return;
     clearTimeout(autoTimer.current);
@@ -277,6 +277,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     if (e.key === "Enter" && e.shiftKey && (e.metaKey || e.ctrlKey)) return;
     if (disabled) return;
     if (!summary && /^[1-9]$/.test(e.key)) {
+      if (e.repeat) return; // held down, it would run through the questions
       const opt = q.options[Number(e.key) - 1];
       if (opt) pick(opt.label);
       else if (Number(e.key) === q.options.length + 1) {
@@ -285,7 +286,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
       }
     } else if (e.key === "Enter" && e.target === e.currentTarget) {
       e.preventDefault();
-      if (summary) send(); else next();
+      unlessJumped(summary ? send : next)();
     } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && step > 0) {
       e.preventDefault();
       setStep(step - 1);
@@ -407,7 +408,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
         ) : steps ? (
           <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(() => setStep(nextStep(step, total)))}>{nextLabel(a)}</button>
         ) : (
-          <button className="btn primary small qmain" disabled={disabled} onClick={next}>{step === total - 1 ? "Review →" : "Next →"}</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{step === total - 1 ? "Review →" : "Next →"}</button>
         )}
       </div>
 

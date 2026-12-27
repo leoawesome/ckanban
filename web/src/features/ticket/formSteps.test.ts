@@ -81,6 +81,8 @@ test("the key hint says what Enter does", () => {
   expect(keyHint(1, false, "", false)).toBe("1-9 to pick and send");
   expect(keyHint(1, false, "my own", false)).toBe("1-9 to pick · Enter to send");
   expect(keyHint(1, true, "", false)).toBe("1-9 to pick · Enter to send");
+  expect(keyHint(3, false, "", false)).toBe("1-9 to pick and go on");
+  expect(keyHint(3, true, "", false)).toBe("1-9 to pick · Enter for next");
   expect(keyHint(3, false, "my own", false)).toBe("1-9 to pick · Enter for next");
   expect(keyHint(3, false, "", true)).toBe("Enter to send");
 });

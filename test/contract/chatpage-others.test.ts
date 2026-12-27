@@ -68,7 +68,7 @@ test("it woke nobody; the teammate hears of it with the next message, and can't 
   expect((await asUser(k.d.url, "GET", chat)).data.entries.filter((e: any) => e.kind === "reply")).toEqual([]);
   const [r] = await k.say("Blue please", [{ method: "POST", path: `${chat}/answer`, body: { board: "two", ticketId: ids.cakes } }]);
   expect(r!.status).toBe(409);
-  expect(r!.data.error).toContain("wasn't handed out by this chat");
+  expect(r!.data.error).toContain("this chat didn't start that ticket");
   expect((await view(k.d, "two", ids.cakes!)).session.openQuestions).toBe(1);
   const prompt = heardByAi("Blue please");
   const [own, other] = prompt.split("Not started from this chat");

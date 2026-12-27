@@ -113,6 +113,25 @@ impl Lines {
         self.reading(at).newest(f64::NEG_INFINITY, f64::INFINITY, limit, keep).into_iter().cloned().collect()
     }
 
+    /// The lines after `from` and up to `to`, or None when one of them may be missing.
+    pub fn between_sure(&self, at: &Place, from: f64, to: f64) -> Option<Vec<Value>> {
+        let dir = self.folder(at)?;
+        match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+            Ok(_) => {}
+        }
+        let first = time::iso(from);
+        let mut out = Vec::new();
+        for f in self.months(at).into_iter().take_while(|f| f.file_stem().is_some_and(|m| *m.to_string_lossy() >= first[..7])) {
+            for l in std::fs::read_to_string(f).ok()?.lines().filter(|l| !l.is_empty()) {
+                out.push(serde_json::from_str::<Value>(l).ok()?);
+            }
+        }
+        out.retain(|l| ms(l) > from && ms(l) <= to);
+        Some(out)
+    }
+
     /// The lines from `from` on, oldest first (opens only the months it needs).
     pub fn since(&self, at: &Place, from: f64) -> Vec<Value> {
         self.reading(at).between(from, f64::INFINITY).cloned().collect()
@@ -172,4 +191,27 @@ impl Month {
 thread_local! {
     /// The months this test read from disk, in order.
     pub(super) static READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_may_be_missing_is_told_apart_from_no_line() {
+        let d = tempfile::tempdir().unwrap();
+        let (l, at) = (Lines::new(d.path()), Place { home: "one".into(), bot: "pip".into() });
+        let from = time::parse_date("2026-12-01T08:00:00.000Z").unwrap();
+        let sure = |to: f64| l.between_sure(&at, from, to).map(|v| v.len());
+        assert_eq!(sure(from + 10.0), Some(0), "no line was ever written");
+        let folder = d.path().join("chat-page/one/pip");
+        std::fs::create_dir_all(&folder).unwrap();
+        // An older month isn't needed, so it may be broken.
+        std::fs::write(folder.join("2026-11.jsonl"), "{\"ms\":").unwrap();
+        let line = |ms: f64| format!("{}\n", json!({ "ms": ms, "what": "asks" }));
+        std::fs::write(folder.join("2026-12.jsonl"), line(from) + &line(from + 5.0) + &line(from + 10.0) + &line(from + 11.0)).unwrap();
+        assert_eq!(sure(from + 10.0), Some(2));
+        std::fs::write(folder.join("2026-12.jsonl"), line(from + 5.0) + "{\"ms\":").unwrap();
+        assert_eq!(sure(from + 10.0), None);
+    }
 }

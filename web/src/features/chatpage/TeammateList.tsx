@@ -17,13 +17,13 @@ import type { ChatPageData } from "./useChatPage";
 import { useSteady } from "./useSteady";
 
 /** The last thing said, in one line; nothing yet: what the teammate does. The board's own line names its ticket, so it says what happened with it.
- *  When that ticket needed the user and is another way by now (`tickets`: the page's list), it says how it is now. */
+ *  When that ticket needed the user or was ready to check, and is another way by now (`tickets`: the page's list), it says how it is now. */
 export function lastText({ last, does }: PageChat, tickets: PageTicket[] | null): string {
   if (!last) return does || "No messages yet";
   if (last.from === "you") return `You: ${plainPreview(last.text)}`;
   if (last.from === "teammate") return oneLine(last.text);
   const t = last.text;
-  if (last.what === "asks" || last.what === "stuck") {
+  if (last.what === "asks" || last.what === "stuck" || last.what === "ready") {
     const now = tickets?.find((x) => x.board === last.board && x.id === last.ticketId);
     if (now) return `${pausedItself(now) ? "Paused" : STATE_WORDS[now.state]}: ${t}`;
   }

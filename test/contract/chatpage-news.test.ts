@@ -260,7 +260,7 @@ test("a message to the ticket in the same reply doesn't make it this chat's for 
   const write: Call = { method: "POST", path: `${T("two")}/${id}/chat`, body: { text: "The user is about to answer" } };
   const r = await say("The round one", [write, answer("two", id)]);
   expect(r.map((x) => x.status)).toEqual([202, 409]);
-  expect(r[1].data.error).toContain("wasn't handed out by this chat");
+  expect(r[1].data.error).toContain("this chat didn't start that ticket");
   // It is this chat's from the next message on, also when the teammate writes to it again first.
   await settled(d, "two", id, (t) => !t.running && t.session?.openQuestions === 1);
   // (The run its message starts goes on working, so the question is still there.)
@@ -321,7 +321,7 @@ test("refused: a ticket of nobody's chat unless the message names it, and a ques
   await settled(d, "two", other, (t) => t.session?.openQuestions === 1);
   const no = await say("Twelve of them", [answer("two", other)]);
   expect(no[0].status).toBe(409);
-  expect(no[0].data.error).toContain("wasn't handed out by this chat");
+  expect(no[0].data.error).toContain("this chat didn't start that ticket");
   expect((await view(d, "two", other)).session.openQuestions).toBe(1);
 
   // The ticket asks after the user wrote: the message, which waited in line behind another reply, can't have been meant for it.

@@ -123,7 +123,10 @@ test("a teammate's line about a ticket that needed the user says how that ticket
   expect(await tile("stuck")).toBe(", Stuck: Hours");
   expect(await tile(null)).toBe(", Stuck: Hours");
   chats = [mate(PIP, "Pip", last("ready", "Hours"))];
-  expect(await tile("working")).toBe(", Ready to check: Hours");
+  expect(await tile("working")).toBe(", Working: Hours");
+  expect(await tile("done")).toBe(", Done: Hours");
+  expect(await tile("check")).toBe(", Ready to check: Hours");
+  expect(await tile(null)).toBe(", Ready to check: Hours");
 });
 
 test("the model stands in the list and in the header; a quiet teammate says what it does, and nobody is taken off", async () => {
@@ -1405,13 +1408,53 @@ test("of several unsent messages the others are named; Retry and Dismiss mean on
   button("Retry failed message").click();
   await until(() => strip()!.querySelector("strong")!.textContent === "Order eggs");
   expect(strip()!.textContent).toContain("1 more waits behind it: Order milk");
-  await settled(700);
+  // The second tap of a double one was meant for the message before.
+  button("Retry failed message").click();
+  await settled(800);
   expect(sent("/messages")).toHaveLength(4);
   button("Retry failed message").click();
   await until(() => strip()!.querySelector("strong")!.textContent === "Order milk");
   expect(strip()!.textContent).not.toContain("behind it");
   button("Dismiss").click();
+  await settled(800);
+  expect(strip()!.querySelector("strong")!.textContent).toBe("Order milk");
+  button("Dismiss").click();
   await until(() => !strip());
   await settled(50);
   expect(sentIds()).toEqual([...ids, ids[0], ids[1]]);
 }, 15_000);
+
+/** A drag as the browser tells it, on `on`: files from the computer, or dragged words without any. */
+async function drag(kind: "dragover" | "dragleave" | "drop", on: Element, files: File[], to: Element | null = null) {
+  const e = Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { relatedTarget: to, dataTransfer: {
+    files: kind === "drop" ? files : [], types: files.length ? ["Files"] : ["text/plain"], items: files.length ? files.map(() => ({ kind: "file" })) : [{ kind: "string" }] } });
+  on.dispatchEvent(e);
+  await settled();
+  return e.defaultPrevented;
+}
+test("a file dropped anywhere in the chat goes into the message box, once; the box shows where it will go", async () => {
+  entries = [said("u1", "Which vase?"), reply("r1", "The blue one.")];
+  await open();
+  const file = (n: number) => new File(["x"], `prices-${n}.pdf`, { type: "application/pdf" });
+  const names = () => [...box().value.matchAll(/prices-\d/g)].map((m) => m[0]);
+  const message = document.querySelector("[data-entry=r1]")!, edge = document.querySelector(".chatp .chat-composer")!;
+  expect(await drag("dragover", message, [file(1)])).toBe(true);
+  expect(box().className).toBe("drop-target");
+  // From one message to the next, or off the field onto its edge: still over the chat.
+  await drag("dragleave", message, [file(1)], edge);
+  await drag("dragleave", box(), [file(1)], edge);
+  expect(box().className).toBe("drop-target");
+  await drag("dragleave", edge, [file(1)], document.querySelector(".chatp-row, .chatp-mate"));
+  expect(box().className).toBe("");
+  await drag("dragover", message, [file(1)]);
+  expect(await drag("drop", message, [file(1)])).toBe(true);
+  expect([names(), box().className]).toEqual([["prices-1"], ""]);
+  await drag("drop", edge, [file(2)]);
+  const chip = edge.querySelector(".file-card")!;
+  await drag("drop", chip, [file(3)]);
+  await drag("drop", box(), [file(4)]);
+  expect(names()).toEqual(["prices-1", "prices-2", "prices-3", "prices-4"]);
+  // Dragged words are the browser's own.
+  expect([await drag("dragover", message, []), await drag("drop", message, []), box().className]).toEqual([false, false, ""]);
+  expect(names()).toHaveLength(4);
+});

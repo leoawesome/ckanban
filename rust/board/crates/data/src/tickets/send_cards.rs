@@ -123,6 +123,11 @@ pub fn waiting_key(t: &Map<String, Value>) -> Option<String> {
     (!ids.is_empty()).then(|| ids.join(","))
 }
 
+/// A card on the ticket `host` waits for the user with a message that `own` sends.
+pub fn asks_for(t: &Map<String, Value>, host: &str, own: &str) -> bool {
+    cards(t).iter().any(|c| asks(c) && sender(c, host) == own)
+}
+
 /// One card as it is now, for an alert that went out about it.
 pub fn alert_key(c: &Card) -> String {
     let again = if st(c, "state") == "failed" { format!("f{}", c.get("tries").and_then(Value::as_u64).unwrap_or(0)) } else { String::new() };

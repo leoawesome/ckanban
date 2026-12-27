@@ -116,7 +116,7 @@ A library for the run loop, one file per Bun file, listed in `src/runs/mod.rs`. 
   `activity::summarize_event` for the card line, `model_versions::ModelVersions::learn` on each event.
 - Run logs: `run_log::append_line` (holds the log's lock, restores a compressed log first; masking saved keys stays
   the caller's job, as in `store.appendActivity`), `restore_log` before a run starts, `log_stat`, `open_log`,
-  `read_log`; `activity_digest::ActivityDigests::get` for edited files, run entries and session totals.
+  `read_log`; for one pass over many logs `stored` and `read_once` (nothing kept in memory); `activity_digest::ActivityDigests::get` for edited files, run entries and session totals.
 - `run_log_compress::RunLogCompressor::new(root, board, options).start()` with a `CompressBoard` (ticket lists, running,
   `activity_compressed`). Report-only with `CKANBAN_RUST_DELETE=0`: it then writes what it would do to
   `<data>/rust-board-dryrun.log` and keeps its handled list in memory.

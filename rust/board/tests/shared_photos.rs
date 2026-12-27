@@ -295,6 +295,118 @@ fn deleting_a_ticket_keeps_the_photos_others_still_use() {
     std::fs::remove_file(chats.join("broken.json")).unwrap();
     assert!(!passed_on(&photo(root)));
 
+    // What else still shows a photo: a ticket whose transcript Claude cleaned up (its chat comes from the run log), a
+    // schedule, a job, an automation, a visiting teammate's message or answer, a huddle.
+    let mut kept: Vec<(&str, bool)> = Vec::new();
+    let said_in = |name: &str| format!("{}\n", json!({ "text": link(name) }));
+    let patch = |id: &str, p: serde_json::Value| {
+        t.patch("b", id, p.as_object().unwrap().clone()).unwrap();
+    };
+    let cleaned = |title: &str, p: serde_json::Value, name: &str| {
+        let id = ticket(&t, title, "");
+        patch(&id, p);
+        let log = t.ticket_dir("b", &id).join("activity.jsonl");
+        std::fs::write(&log, said_in(name)).unwrap();
+        log
+    };
+    let gzip = |f: &Path| assert!(std::process::Command::new("gzip").arg(f).status().unwrap().success());
+    let gz = |f: &Path| f.with_extension("jsonl.gz");
+    let started = |sid: &str| json!({ "sessionId": sid, "sessionStarted": true });
+
+    let p = photo(root);
+    let plain_log = cleaned("Cleaned up", started("s-cleaned-1"), &p);
+    kept.push(("a run log, plain", passed_on(&p)));
+    let p = photo(root);
+    let zipped = cleaned("Cleaned up, compressed", started("s-cleaned-2"), &p);
+    gzip(&zipped);
+    kept.push(("a run log, compressed", passed_on(&p)));
+    let p = photo(root);
+    gzip(&cleaned("Lost, compressed", json!({ "earlierSessions": [{ "sessionId": "s-cleaned-3", "lost": true }] }), &p));
+    kept.push(("a lost chat's run log, compressed", passed_on(&p)));
+    let p = photo(root);
+    let id = ticket(&t, "Only its earlier chat cleaned up", "");
+    chat(&t, &projects, &id, "{}\n");
+    patch(&id, json!({ "earlierSessions": [{ "sessionId": "s-cleaned-4" }] }));
+    std::fs::write(t.ticket_dir("b", &id).join("activity.jsonl"), said_in(&p)).unwrap();
+    kept.push(("an earlier chat's run log", passed_on(&p)));
+    let p = photo(root);
+    cleaned("No session noted any more", json!({}), &p);
+    kept.push(("the run log of a ticket without its session's id", passed_on(&p)));
+
+    let other = root.join("profiles/other");
+    for (what, file) in [
+        ("a schedule", "schedules/aaaaaaaa.json"),
+        ("a waiting job", "jobs/bbbbbbbb.json"),
+        ("an automation", "loops/cccccccc.json"),
+        ("a huddle", "huddles/h_dddddddd.json"),
+        ("a huddle's message", "huddles/h_dddddddd.messages.jsonl"),
+    ] {
+        let p = photo(root);
+        let f = other.join(file);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, said_in(&p)).unwrap();
+        kept.push((what, passed_on(&p)));
+    }
+    let p = photo(root);
+    let visited = ticket(&t, "Visited", "");
+    patch(&visited, json!({ "guestTurns": [{ "id": "g1", "key": "rex", "status": "done", "text": link(&p) }] }));
+    kept.push(("a message to a visiting teammate", passed_on(&p)));
+    let p = photo(root);
+    let answers = t.ticket_dir("b", &visited).join("guest-turns.jsonl");
+    std::fs::write(&answers, format!("{}\n", json!({ "id": "g1", "answer": link(&p) }))).unwrap();
+    kept.push(("a visiting teammate's answer", passed_on(&p)));
+
+    // Too much to look through (a file with a hole: nothing is written to the disk), a damaged copy, a log or a folder
+    // that can't be read.
+    std::fs::File::options().write(true).open(&plain_log).unwrap().set_len(201 << 20).unwrap();
+    kept.push(("too many logs to look through", passed_on(&photo(root))));
+    std::fs::write(&plain_log, "{}\n").unwrap();
+    let whole = std::fs::read(gz(&zipped)).unwrap();
+    std::fs::write(gz(&zipped), &whole[..whole.len() / 2]).unwrap();
+    kept.push(("a damaged compressed log", passed_on(&photo(root))));
+    assert!(gz(&zipped).exists(), "looking changes nothing");
+    std::fs::write(gz(&zipped), &whole).unwrap();
+    for (what, f, open) in [("a log that can't be read", plain_log.clone(), 0o600), ("schedules that can't be read", other.join("schedules"), 0o700)] {
+        mode(&f, 0);
+        kept.push((what, passed_on(&photo(root))));
+        mode(&f, open);
+    }
+    let lost: Vec<&str> = kept.iter().filter(|(_, k)| !k).map(|(what, _)| *what).collect();
+    assert!(lost.is_empty(), "photos lost though still shown by: {lost:#?}");
+
+    // A log from long before the photo can't name it, so it isn't even opened. A schedule's history keeps nothing.
+    let days = |n: u64| std::time::SystemTime::now() - Duration::from_secs(n * 86_400);
+    std::fs::File::options().write(true).open(&plain_log).unwrap().set_modified(days(3)).unwrap();
+    mode(&plain_log, 0);
+    let p = photo(root);
+    std::fs::write(other.join("schedules/aaaaaaaa.history.jsonl"), said_in(&p)).unwrap();
+    assert!(!passed_on(&p), "only the schedule's history names it");
+    // Its file came long before that log's last line: the log is opened again.
+    let p = photo(root);
+    std::fs::File::options().write(true).open(root.join("attachments").join(&p)).unwrap().set_modified(days(9)).unwrap();
+    assert!(passed_on(&p), "the log may name an older photo");
+    mode(&plain_log, 0o600);
+
+    // While the board stands at a huddle, a schedule and a visitor's answer come to name a photo: looked at again.
+    let pipe = other.join("huddles/h_eeeeeeee.messages.jsonl");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (planned, told, unused) = (photo(root), photo(root), photo(root));
+    let id = ticket(&t, "Three", &[&planned, &told, &unused].map(|n| link(n)).join(" "));
+    t.delete("b", &id).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let end = pipe.clone();
+    std::thread::spawn(move || tx.send(std::fs::File::options().write(true).open(end).unwrap()));
+    let mut gate = rx.recv_timeout(Duration::from_secs(10)).expect("the huddles are read");
+    std::fs::remove_file(&pipe).unwrap();
+    std::fs::write(other.join("schedules/ffffffff.json"), said_in(&planned)).unwrap();
+    std::fs::File::options().append(true).open(&answers).unwrap().write_all(said_in(&told).as_bytes()).unwrap();
+    gate.write_all(b"{}").unwrap();
+    drop(gate);
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &planned), "a schedule made meanwhile");
+    assert!(exists(root, &told), "a visitor's answer meanwhile");
+    assert!(!exists(root, &unused));
+
     // Deleting the ticket that pasted it, with nobody else using it, deletes it as before.
     t.delete("b", &a).unwrap();
     assert!(settle(Duration::from_secs(10)));

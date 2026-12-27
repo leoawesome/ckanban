@@ -10,6 +10,9 @@ let seq = 0;
 // New ticket keeps non-image files outside the description.
 type SeparateFiles = Dispatch<SetStateAction<string>>;
 
+/** Marks a drag that began inside the zone: the browser hands over a photo dragged from the page as a file too. */
+const OWN_DRAG = "application/x-ckanban-own";
+
 /**
  * Paste, drop or pick (ImagePickButton) images and files into a markdown textarea: each one is uploaded and
  * inserted at the cursor, on its own line, as `![image](/api/attachments/…)` or, for other files,
@@ -212,6 +215,27 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     },
   };
 
+  /** For a box around a chat's field (`chat.target`): a file dropped anywhere in it goes in like a picked one. What the
+   *  field took itself is left alone (`defaultPrevented`), and so are dragged words and what is dragged from inside. */
+  const carriesFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes(OWN_DRAG);
+  const zone = {
+    onDragStart: (e: React.DragEvent) => e.dataTransfer.setData(OWN_DRAG, "1"),
+    onDragOver: (e: React.DragEvent) => {
+      if (e.defaultPrevented || !carriesFiles(e)) return;
+      e.preventDefault();
+      setDragOver(true);
+    },
+    // From one part of the box to another it stays; off the field the field's own handler has just taken it away.
+    onDragLeave: (e: React.DragEvent) => setDragOver(carriesFiles(e) && e.currentTarget.contains(e.relatedTarget as Node | null)),
+    onDrop: (e: React.DragEvent) => {
+      setDragOver(false);
+      if (e.defaultPrevented || !carriesFiles(e)) return;
+      e.preventDefault();
+      const el = chat?.target?.current;
+      if (el && e.dataTransfer.files.length) insert(el, Array.from(e.dataTransfer.files), true);
+    },
+  };
+
   /** Add images and files chosen in a file picker, or shared from another app (`left`: what was left out there, and why). */
   const pick = (el: HTMLTextAreaElement, files: File[], left?: string[]) => insert(el, files, true, left);
 
@@ -240,7 +264,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   };
 
   return {
-    key, handlers, pick, shoot, remove, restore, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
+    key, handlers, zone, pick, shoot, remove, restore, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
     uploading: chat ? !!requests?.size || tokens.length > 0 : uploading,
     interrupted: !!warning,
     /** The files `error` names as left out, for `pick`'s `left` in a form that takes this one's place. */

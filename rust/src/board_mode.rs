@@ -1679,7 +1679,7 @@ impl BoardMode {
 
     /// The Chat page (`ckanban_board::chatpage::routes`). The board's gate first, as for the team routes. A chat is read
     /// and written by the user alone, as the private home chats are: no run, chat or script speaks for them. Only
-    /// `.../answer` is the teammate's own, from its reply in that chat (its pass). The settings follow Dreaming's rule.
+    /// `.../answer` and `.../send-file` are the teammate's own, from its reply in that chat (its pass). The settings follow Dreaming's rule.
     #[allow(clippy::result_large_err)]
     pub async fn answer_chatpage(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         use ckanban_board::chatpage::routes as cr;
@@ -1712,7 +1712,7 @@ impl BoardMode {
         };
         if cr::from_reply(&parts) {
             if !own() {
-                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer." }), false));
+                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer or give a file here." }), false));
             }
         } else if cr::private(&parts) && !(cr::also_from_reply(req.method().as_str(), &parts) && own()) {
             let is_user = self.chatpage_user(h, peer, via, mutation).await;

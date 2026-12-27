@@ -223,10 +223,23 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
   return { failure, others, start, dismiss };
 }
 
+/** For this long after one message took another's place, a tap on Retry or Dismiss was meant for the one before. */
+const SWAP_GUARD_MS = 700;
+
 /** `others`: the unsent messages behind this one, in order. They are only named: each gets its own Retry when its turn comes. */
 export function SendRecovery({ failure, others = [], retry, dismiss, disabled, focus }: {
   failure?: Failure; others?: string[]; retry: () => void; dismiss: () => void; disabled: boolean; focus: () => void;
 }) {
+  // The buttons don't look off meanwhile, which would flicker. The first message to appear has no wait.
+  const shown = useRef({ id: failure?.id, swappedAt: -Infinity });
+  useLayoutEffect(() => {
+    const before = shown.current;
+    if (before.id !== failure?.id) shown.current = { id: failure?.id, swappedAt: before.id && failure ? performance.now() : -Infinity };
+  }, [failure?.id]);
+  const unlessSwapped = (act: () => void) => () => {
+    focus();
+    if (performance.now() - shown.current.swappedAt >= SWAP_GUARD_MS) act();
+  };
   if (!failure) return null;
   return (
     <div className="banner warn inline recovery send-recovery" role="alert">
@@ -236,8 +249,8 @@ export function SendRecovery({ failure, others = [], retry, dismiss, disabled, f
           {others.length === 1 ? "1 more waits" : `${others.length} more wait`} behind it: {others[0]}
         </small>}</span>
       <button className="btn small" aria-label={failure.removed ? undefined : "Retry failed message"} disabled={disabled || failure.busy}
-        onClick={() => { focus(); retry(); }}>{failure.busy ? "Retrying…" : failure.removed ? "Send again" : "Retry"}</button>
-      <button className="btn small" disabled={failure.busy} onClick={() => { focus(); dismiss(); }}>Dismiss</button>
+        onClick={unlessSwapped(retry)}>{failure.busy ? "Retrying…" : failure.removed ? "Send again" : "Retry"}</button>
+      <button className="btn small" disabled={failure.busy} onClick={unlessSwapped(dismiss)}>Dismiss</button>
     </div>
   );
 }

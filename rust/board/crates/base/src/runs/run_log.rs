@@ -15,7 +15,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ckanban_core::atomic::new_id;
 use ckanban_core::jsonl::ReadAt;
@@ -314,6 +314,45 @@ pub fn read_log_sync(file: &Path) -> Option<Arc<Vec<u8>>> {
 pub async fn read_log(file: &Path) -> Option<Arc<Vec<u8>>> {
     let f = file.to_path_buf();
     tokio::task::spawn_blocking(move || read_log_sync(&f)).await.ok().flatten()
+}
+
+/// The log's files, plain and compressed: normally one, both after a step cut short (they may hold different lines until
+/// `settle_blocking` joins them). `f` runs on each that exists, holding the log's lock, so a swap can't hide the log.
+fn each_file<T>(file: &Path, f: impl Fn(&Path, bool) -> io::Result<T>) -> io::Result<Vec<T>> {
+    let l = lock(file);
+    let _g = l.lock();
+    let mut out = Vec::new();
+    for (path, zipped) in [(file.to_path_buf(), false), (gz_of(file), true)] {
+        match f(&path, zipped) {
+            Ok(x) => out.push(x),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// When the log last changed (a compressed copy keeps the original's time) and its bytes as stored; None without a log.
+/// Unlike `log_stat` it opens nothing, and an error is told.
+pub fn stored(file: &Path) -> io::Result<Option<(SystemTime, u64)>> {
+    let files = each_file(file, |p, _| fs::metadata(p).and_then(|m| Ok((m.modified()?, m.len()))))?;
+    Ok(files.into_iter().reduce(|a, b| (a.0.max(b.0), a.1 + b.1)))
+}
+
+/// The log's text from start to end for one pass, a piece at a time (blocking): nothing is kept in memory, and a damaged
+/// copy is an error and stays where it is. Only the opening holds the log's lock.
+pub fn read_once(file: &Path) -> io::Result<impl Read + use<>> {
+    let parts = each_file(file, |p, zipped| {
+        let f = File::open(p)?;
+        if !zipped {
+            return Ok(Box::new(f) as Box<dyn Read>);
+        }
+        if f.metadata()?.len() == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the compressed copy is empty"));
+        }
+        Ok(Box::new(flate2::read::MultiGzDecoder::new(io::BufReader::new(f))))
+    })?;
+    Ok(parts.into_iter().fold(Box::new(io::empty()) as Box<dyn Read>, |a, b| Box::new(a.chain(b))))
 }
 
 fn write_synced(tmp: &Path, parts: &[&[u8]]) -> io::Result<()> {

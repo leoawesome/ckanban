@@ -22,8 +22,10 @@ export const quiet = () => Bun.sleep(7_500);
 export interface Kit {
   d: Daemon; s: Scripts; stop(): Promise<void>;
   make(board: string, title: string, steps: Step[], more?: object): Promise<string>;
-  /** The user's message in a teammate's chat, whose reply makes `calls`; resolves with their answers. */
-  say(text: string, calls?: Call[], bot?: string): Promise<{ status: number; data: any }[]>;
+  /** What the stand-in teammate does: a JSON list, read at each turn. */
+  plan: string;
+  /** The user's message in a teammate's chat, whose reply makes `calls` and ends with `reply`; resolves with their answers. */
+  say(text: string, calls?: Call[], bot?: string, reply?: string): Promise<{ status: number; data: any }[]>;
   /** The news lines of a chat, as `[what, title, text]`. */
   news(id?: string, bot?: string, home?: string): string[][];
   told(n: number, id: string, bot?: string, home?: string): Promise<unknown>;
@@ -38,13 +40,13 @@ export function seed(home: string, board: string, id: string, title: string, ext
   writeFileSync(join(dir, "ticket.md"), `---\nid: ${id}\ntitle: ${title}\nmode: auto\norder: 1\ncreatedAt: ${at}\nupdatedAt: ${at}\n${extra}---\n${body}\n`);
 }
 
-export async function start(name: string, before: (home: string, s: Scripts) => void = () => {}): Promise<Kit> {
+export async function start(name: string, before: (home: string, s: Scripts) => void = () => {}, env: Record<string, string> = {}): Promise<Kit> {
   const root = mkdtempSync(join(tmpdir(), `ck-contract-${name}-`));
   const s = new Scripts(scriptDir(root));
   const [plan, out] = [join(root, "plan.json"), join(root, "out.jsonl")];
   const d = await startRoomDaemon({
     // A wake would come at once.
-    env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200", CKANBAN_CHAT_WAKE_MS: "500" },
+    env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200", CKANBAN_CHAT_WAKE_MS: "500", ...env },
     before({ home, project }) {
       for (const [i, slug] of ["one", "two"].entries()) {
         const path = join(project, slug);
@@ -64,16 +66,16 @@ export async function start(name: string, before: (home: string, s: Scripts) => 
   };
   const news = (id?: string, bot = defaultId, home = "one") => lines(bot, home).filter((l) => l.what !== "handed" && (!id || l.ticketId === id)).map((l) => [l.what, l.title, l.text]);
   return {
-    d, s, news,
+    d, s, news, plan,
     async stop() { await d.stop(); rmSync(root, { recursive: true, force: true }); },
     async make(board, title, steps, more = {}) {
-      const r = await d.api("POST", T(board), { title, body: s.set(title.toLowerCase().replaceAll(" ", "-"), steps), status: "ready", mode: "auto", ...more });
+      const r = await d.api("POST", T(board), { title, body: s.set(title.toLowerCase().replaceAll(/[ \/]/g, "-"), steps), status: "ready", mode: "auto", ...more });
       expect(r.status, r.text).toBe(201);
       return r.data.id;
     },
-    async say(text, list = [], bot = defaultId) {
+    async say(text, list = [], bot = defaultId, reply) {
       const before = calls().length;
-      writeFileSync(plan, JSON.stringify([{ match: text, calls: list }]));
+      writeFileSync(plan, JSON.stringify([{ match: text, calls: list, text: reply }]));
       const r = await asUser(d.url, "POST", `/api/chat-page/chats/${bot}/messages`, { text, typed: true });
       expect(r.status, r.text).toBe(202);
       await until(async () => {

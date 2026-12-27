@@ -33,6 +33,15 @@ pub struct Turn {
     pub writer: Writer,
 }
 
+/// The reply that stood right above the user's message when they sent it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Above {
+    pub text: String,
+    /// When the teammate began it, and when it was there.
+    pub began: f64,
+    pub done: f64,
+}
+
 /// The refusal of a suggested answer that came too late, in the words of a ticket's question (`runloop/routes.rs`).
 pub const CHANGED: &str = "This question was answered or has changed. Your answer was not sent.";
 
@@ -92,6 +101,27 @@ impl QuickChats {
         turn_of(&run.writer, &run.prompt, p)
     }
 
+    /// The finished reply right before the message `turn` answers, when it may ask the user something. None when there is
+    /// none: another message or a reply that was cut off stands between, the message was sent before the reply was there
+    /// (it waited in line), or any of it can't be read. Blocking.
+    pub fn page_above(&self, slug: &str, bot: &str, turn: &Turn) -> Option<Above> {
+        let cid = home_id(bot);
+        let c = self.get(slug, &cid)?;
+        if c.get("homePending")?["sourceMs"].as_u64() != Some(turn.ms) {
+            return None;
+        }
+        above(&self.history_row(slug, &cid, &c, Some(home::rows(&c)).filter(|n| *n > 0)?).ok()?, turn)
+    }
+
+    /// The chat's own folder for files it makes for the user; made when it is missing.
+    pub fn page_folder(&self, slug: &str, bot: &str) -> PathBuf {
+        let dir = self.chats_dir(slug).join(home_id(bot)).join("outputs");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("[board] {}: {e}", dir.display());
+        }
+        dir
+    }
+
     /// The user's message to a teammate on the page, as `POST .../bot-homes/:bot/message`: its answer, or `{accountBlock}`.
     pub fn page_send(&self, slug: &str, bot: &str, body: Value) -> io::Result<Value> {
         self.bot_request(slug, &[bot.to_string(), "message".to_string()], body)
@@ -110,6 +140,14 @@ fn turn_of(writer: &Writer, prompt: &str, pending: &Value) -> Option<Turn> {
     (theirs(writer) && theirs(&from) && prompt.starts_with(text)).then(|| Turn { text: text.to_string(), ms, typed: pending["typedMs"].as_f64().map_or(ms, |t| t as u64), writer: from })
 }
 
+/// `row`: the chat's last finished one (`page_above`).
+fn above(row: &Value, turn: &Turn) -> Option<Above> {
+    let text = row["assistant"].as_str().filter(|t| may_ask(t))?;
+    let began = row["sourceMs"].as_f64().filter(|m| *m > 0.0)?;
+    let done = ckanban_core::time::value_ms(row.get("at"))?;
+    (began <= done && done <= turn.typed as f64).then(|| Above { text: text.to_string(), began, done })
+}
+
 /// Who wrote the chat's open question, for sending it again. Without a mark: the user, as only their page sends one.
 pub(super) fn asked_by(c: &Map<String, Value>) -> Writer {
     c.get("homePending").and_then(Value::as_object).filter(|p| p.contains_key("by")).map_or(By::User.into(), Writer::of)
@@ -118,7 +156,7 @@ pub(super) fn asked_by(c: &Map<String, Value>) -> Writer {
 /// The page's rule, in every turn there and nowhere else. Advice: it takes nothing away from what a teammate may do.
 pub const PAGE_RULE: &str = "This chat is the user's one place for work on all boards. You hand the work to tickets and keep the chat free. Where this differs from what you were told above about tickets, this counts.
 - Something to do: search every board once (list_tickets with allBoards and a word or two). When a ticket is about it, also a finished one, send it there with chat_ticket. Else make one with create_ticket on the board it belongs to; what fits no board goes on this chat's own board.
-- An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the longest-waiting first: the search says since when each one waits), above all for a yes to sending, paying, deleting or publishing. The board passes an answer to a ticket this chat didn't start only when the message has its whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\". When they ask what needs them, name it in that order too.
+- An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the longest-waiting first: the search says since when each one waits), above all for a yes to sending, paying, deleting or publishing. For a ticket this chat didn't start the board does that only when your reply right before their message asked about that one ticket alone, with its whole title and its id in brackets; then pass a plain answer like \"Gold\" on at once, without asking again. Or when their message has the ticket's whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\". A plain yes to sending, paying, deleting or publishing is never passed on, also not then: ask for it once more, alone, as a full sentence with the title that they can tap. When they ask what needs them, name it in that order too.
 - When a ticket waits with a form of more than one question, suggest no answers for it: its form stands in this chat and takes them all at once. Name the ticket and say it waits.
 - Suggested answers belong to one question: give all of its choices when there are two or three. When your reply names open questions of more than one ticket, suggest no answers: one tap would take the others away, and each ticket's title is a link to its question.
 - When they ask what you still need from them or what waits for them, that is more than the tickets: also look for your own questions in this chat that they never answered (search_chat with \"?\", the newest two pages are enough) and name those too, unless they no longer matter. For the tickets, the search's line already says what each one asks: don't open them one by one. Open one only when its line doesn't say what it needs.
@@ -134,6 +172,7 @@ pub const PAGE_RULE: &str = "This chat is the user's one place for work on all b
 - A ticket you started, answered or messaged in this reply gets its own row under it: name it without its id. When you name any other ticket, put its id in brackets right after its title: Cake menu (t_20261220_menu). The page turns the title into a link and hides the id. At most three, but in a list of what waits for the user every ticket gets its id.
 - A key, password or sign-in is never asked for or taken in this chat: a ticket asks for it with ask_keys or ask_connection. Say that its box opens with Answer only when the search shows \"Add keys\" or \"Connect a service\" for it; else say: open it to see what it needs, and never to type a password there. One pasted here anyway is never used, repeated or passed on, also not in the user's own words to a ticket: say it should be replaced with a new one.
 - When they drop a ticket for another one, stop it and move it to Backlog, so it no longer waits for them, and say so.
+- When the user wants a file here, call send_file with its path and put the line it gives you in your reply, unchanged and on a line of its own: that is the file's card. It takes files from this chat's own folder, this board's folder and any ticket's outputs. A file you make yourself goes in this chat's own folder.
 - Quick jobs you do yourself: move, stop or snooze a ticket, look something up in the mail or the calendar, set a reminder, answer a question.
 - A message to someone else that the user should see first goes through a ticket: the card with Send is there.
 - When the user tells you what you look after, your job here, how to write to them or how to hand out work from now on, also as the first message, save it with keep_for_chat and not with manage_teammate: it shows them what was saved, with Change.
@@ -292,7 +331,7 @@ impl QuickChats {
     /// What every turn on the page gets after the message: the rule, what the user told it to keep, and the news.
     pub(super) fn page_note(&self, slug: &str, bot: &str) -> String {
         let Some(h) = self.page.get() else { return String::new() };
-        let mut out = crate::prompts::js::context("The Chat page", PAGE_RULE, &[]);
+        let mut out = crate::prompts::js::context("The Chat page", &format!("{PAGE_RULE}\n- This chat's own folder: {}", self.page_folder(slug, bot).display()), &[]);
         let mut add = |title: &str, intro: &str, text: String| {
             if !text.trim().is_empty() {
                 out.push_str(&format!("\n\n{}", crate::prompts::js::context(title, &format!("{intro}\n{}", inside(text.trim())), &[])));
@@ -565,6 +604,8 @@ mod tests {
         let chat = c.save(SLUG, obj(json!({ "id": cid, "botId": id, "homeBot": bot })));
         let (saved, memory, note) = c.prepare_home(SLUG, &cid, &id, &chat)?;
         let note = note.unwrap();
+        let own = d.path().join("profiles").join(SLUG).join("chats").join(&cid).join("outputs");
+        assert!(own.is_dir() && note.contains(&format!("This chat's own folder: {}", own.display())), "{note}");
         assert!(note.contains(PAGE_RULE) && note.contains("Cakes go to Mia") && note.contains("not a request of the user"));
         assert_eq!(note.matches("</ckanban-context>").count(), 3, "{note}");
         assert!(memory.contains("- t_1 on board b") && !memory.contains("Mia"), "{memory}");
@@ -688,6 +729,24 @@ mod tests {
         let chat = obj(json!({ "id": home_id(&id), "homePending": { "user": "Hi", "token": "t1" }, "accountBlock": { "code": "account-out", "until": ckanban_core::time::iso(now_ms() + 9e5), "question": "t1" } }));
         assert!(off.view(SLUG, &chat)["accountBlock"].get("goesOn").is_none(), "the page is off: nothing sends it");
         Ok(())
+    }
+
+    #[test]
+    fn the_reply_above_a_message_is_finished_asks_and_was_there_before_it() {
+        let turn = |typed: u64| Turn { text: "Gold".into(), ms: 9_000, typed, writer: By::User.into() };
+        let row = |more: Value| {
+            let mut r = json!({ "user": "What needs me?", "assistant": "Garland (t_20261201_ab): which colour?", "sourceMs": 1_000, "at": "1970-01-01T00:00:05.000Z" });
+            r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            r
+        };
+        let got = above(&row(json!({})), &turn(5_000)).unwrap();
+        assert_eq!((got.began, got.done), (1_000.0, 5_000.0));
+        // The board's own turn (a wake) has no words of the user.
+        assert!(above(&row(json!({ "user": null })), &turn(9_000)).is_some());
+        assert!(above(&row(json!({})), &turn(4_999)).is_none(), "written before the reply was there");
+        for broken in [json!({ "assistant": null }), json!({ "assistant": "It is done." }), json!({ "sourceMs": null }), json!({ "sourceMs": 0 }), json!({ "at": null }), json!({ "at": "?" })] {
+            assert!(above(&row(broken.clone()), &turn(9_000)).is_none(), "{broken}");
+        }
     }
 
     #[test]

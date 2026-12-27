@@ -1,4 +1,4 @@
-/** The phone's one-question-at-a-time form and the chat's "Answer N questions" chip: step rules only (no React, so they can be unit tested). */
+/** The question form's steps (the phone's one-question-at-a-time look, the move after a pick, the key hint) and the chat's "Answer N questions" chip: step rules only (no React, so they can be unit tested). */
 import type { Answer } from "./questionForms";
 
 /** Wait after a pick-one tap before moving on, so the user sees their pick land. */
@@ -17,9 +17,10 @@ export const isEmpty = (a: Answer) => !a.picked.length && !(a.otherOn && a.other
 export const nextLabel = (a: Answer) => (isEmpty(a) ? "Skip" : "Next");
 
 /**
- * The step to move to on its own after a tap on an option, or null to stay. Only a pick-one question moves on, and
+ * The step to move to on its own after a pick (tap, click or number key; phone and computer), or null to stay. Only a pick-one question moves on, and
  * only when the tap picked the option (not on a multi-select, where the user may pick more) and no own words stand
- * beside it (the user may still be writing). The last question moves to the "Check your answers" step (step === total).
+ * beside it (the user may still be writing). The last question moves to the
+ * "Check your answers" step, Review on a computer (step === total); nothing is sent by itself.
  */
 export function autoNext(step: number, total: number, multi: boolean | undefined, after: Answer, label: string): number | null {
   if (multi || step >= total || !after.picked.includes(label) || after.other.trim()) return null;
@@ -56,5 +57,6 @@ export const sendsOnPick = (total: number, multiSelect: boolean | undefined, oth
 export function keyHint(total: number, multiSelect: boolean | undefined, other: string, summary: boolean): string {
   if (summary) return "Enter to send";
   if (sendsOnPick(total, multiSelect, other)) return "1-9 to pick and send";
+  if (total > 1 && !multiSelect && !other.trim()) return "1-9 to pick and go on";
   return `1-9 to pick · ${total === 1 ? "Enter to send" : "Enter for next"}`;
 }

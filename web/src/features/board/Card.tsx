@@ -42,6 +42,7 @@ import { ticketProvider } from "../../hooks/useProviders";
 import { machine } from "../../lib/host";
 import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
 import { CarrySheet } from "../ticket/CarrySheet";
+import { replyText } from "../ticket/simplifyText";
 import { CardFoot, RowFace } from "./CardFoot";
 import { ShareStrip, WaitingButton, WaitingLines } from "../share/CardShare";
 import { useShareOf } from "../share/store";
@@ -273,7 +274,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // How long since the run's last step; amber and a slower spinner once it has been quiet for 3 minutes.
   const step = useStepAge(ownWorking ? ticket.lastActivityAt : null);
   const quiet = ownWorking && !!step?.quiet;
-  const last = ticket.session?.lastMessage;
+  // Without the run's result line, as in the chat; a reply of nothing else is no message.
+  const told = ticket.session?.lastMessage;
+  const words = told?.role === "assistant" ? replyText(told.text) : told?.text;
+  const last = told && words ? { ...told, text: words } : undefined;
   const ai = ticketProvider(ticket);
   const owner = deskWho(ticket, ai);
   const names = useOwnerName(), handle = names(owner);

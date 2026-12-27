@@ -269,6 +269,36 @@ describe("the Chat page", () => {
     expect(fresh.entries).toHaveLength(30);
   });
 
+  test("older results: every hit after the starting point opens with what followed it too, and none is found twice", async () => {
+    // Two messages sent while a reply was on its way stand above that reply; news stands between.
+    const mins = (i: number) => (i === 24 || i === 25 ? 23 * 3 + 1 : i * 3);
+    const rows = Array.from({ length: 45 }, (_, i) => ({ user: `Tart ${i + 1}`, assistant: `Reply ${i + 1}`, min: mins(i) }));
+    const chat = seedChat("further", rows, false, [74, 75, 80, 200].map((min, i) => mark(i + 1, min, "done", "t_cake")));
+    const all: any[] = [];
+    for (let before = ""; before !== null;) {
+      const p = await read(`${chat}?limit=60&before=${encodeURIComponent(before)}`);
+      all.unshift(...p.entries);
+      before = p.older;
+    }
+    expect(all).toHaveLength(94);
+    for (const [q, count] of [["tart", 45], ["cake", 4], ["t", 49]] as const) {
+      const hits: any[] = [];
+      for (let from = ""; from !== null;) {
+        const p = await read(`${chat}/search?q=${q}&from=${encodeURIComponent(from)}`);
+        hits.push(...p.hits);
+        from = p.next;
+      }
+      expect([q, hits.length, new Set(hits.map((h) => h.uuid)).size]).toEqual([q, count, count]);
+      for (const hit of hits) {
+        const at = all.findIndex((e) => e.uuid === hit.uuid);
+        const below = all.slice(at + 1, at + 21);
+        if (below.length === 20 && below[19].kind === "user") below.pop();
+        const { entries } = await read(`${chat}?before=${encodeURIComponent(hit.before)}`);
+        expect([hit.uuid, ...entries.slice(entries.findIndex((e: any) => e.uuid === hit.uuid) + 1).map((e: any) => e.uuid)]).toEqual([hit.uuid, ...below.map((e) => e.uuid)]);
+      }
+    }
+  });
+
   test("a teammate without a chosen model says the one it runs on now: the board's, else the AI's usual one", async () => {
     const free = fixtureBot(d, "free", { provider: "claude" }), own = fixtureBot(d, "own", { provider: "claude", model: "sonnet" }), cody = fixtureBot(d, "cody", { provider: "codex" });
     const f = join(d.home, "profiles/one/profile.json"), was = readFileSync(f, "utf8");

@@ -25,10 +25,13 @@ type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | 
 /** How long the removed line stays, as every message with an Undo. */
 const UNDO_MS = 8000;
 
-/** Typing or deleting took a photo or file out of the box: one line says so, with Undo. Files dropped while it stands join it. */
+type Gone = { label: string; token: string; name?: string };
+
+/** Typing or deleting took a photo or file out of the box: one line says so, with Undo. Files dropped while it stands join
+ *  it, and those that come back by themselves (Cmd+Z, a paste) leave it: without any the line goes. */
 function useRemovedLine(draft: string, images: Props["images"], target: Props["target"]) {
   const box = useId();
-  const line = useRef<{ id: number; until: number; tokens: string[] } | null>(null);
+  const line = useRef<{ id: number; until: number; gone: Gone[] } | null>(null);
   // The box went away or shows another chat: its Undo would put the file in the wrong place.
   useEffect(() => () => {
     if (line.current) dismissToast(line.current.id);
@@ -36,20 +39,27 @@ function useRemovedLine(draft: string, images: Props["images"], target: Props["t
   }, [images.key]);
   const latest = useRef(images);
   latest.current = images;
-  return (gone: { label: string; token: string; name?: string }[]) => {
-    // Without those that were back in the box until now.
-    const before = line.current && Date.now() < line.current.until ? line.current.tokens.filter((t) => !draft.includes(t)) : [];
-    const tokens = [...before, ...gone.map((p) => p.token)];
-    const text = tokens.length > 1 ? `${tokens.length} files removed`
+  const show = (gone: Gone[], ms: number) => {
+    const text = gone.length > 1 ? `${gone.length} files removed`
       : gone[0].name === undefined ? `Photo ${gone[0].label.match(/\d+/)![0]} removed` : `Removed ${gone[0].name}`;
     const undo = () => {
       line.current = null;
       if (!target.current) return;
-      latest.current.restore(target.current, tokens);
+      latest.current.restore(target.current, gone.map((p) => p.token));
       if (!isTouch()) target.current.focus();
     };
-    line.current = { tokens, until: Date.now() + UNDO_MS, id: toast(text, { ms: UNDO_MS, same: `removed ${box}`, action: { label: "Undo", run: undo } }) };
+    line.current = { gone, until: Date.now() + ms, id: toast(text, { ms, same: `removed ${box}`, action: { label: "Undo", run: undo } }) };
   };
+  useEffect(() => {
+    const now = line.current;
+    const missing = now?.gone.filter((p) => !draft.includes(p.token)) ?? [];
+    if (!now || missing.length === now.gone.length) return;
+    const left = now.until - Date.now();
+    if (missing.length && left > 0) return show(missing, left);
+    dismissToast(now.id);
+    line.current = null;
+  }, [draft]);
+  return (gone: Gone[]) => show([...(line.current && Date.now() < line.current.until ? line.current.gone : []), ...gone], UNDO_MS);
 }
 
 /** Each chat owns its draft, uploads, keyboard shortcuts and send rules. */

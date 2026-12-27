@@ -335,3 +335,38 @@ test("the box names what waits behind it only where it is told to, and keeps its
   expect(await shown(["Second"])).toBe(`${SAFE}First1 more waits behind it: SecondRetryDismiss`);
   expect(await shown(["Second", "Third"])).toBe(`${SAFE}First2 more wait behind it: SecondRetryDismiss`);
 });
+
+test("a quick second tap on Retry or Dismiss doesn't reach the next unsent message", async () => {
+  const { SendRecovery } = await import("./SendRecovery");
+  const waiting = (id: string) => ({ id, text: id, mode: {}, reason: SAFE, uncertain: true, since: 0, at: 0 });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  open.push(() => act(() => root.unmount()));
+  let left: string[] = [], retried: string[] = [];
+  const draw = () => act(async () => root.render(createElement(SendRecovery, { failure: left.length ? waiting(left[0]) : undefined, disabled: false, focus() {},
+    retry() { retried.push(left.shift()!); }, dismiss() { left.shift(); } })));
+  const tap = async (label: string) => {
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === label)!.click());
+    await draw();
+  };
+  const later = () => act(() => Bun.sleep(750));
+
+  // The first to appear has no wait.
+  left = ["eggs", "milk", "flour"];
+  await draw();
+  await tap("Dismiss");
+  await tap("Dismiss");
+  expect(left).toEqual(["milk", "flour"]);
+  expect([...document.querySelectorAll("button")].map((b) => b.disabled)).toEqual([false, false]);
+  await later();
+  await tap("Retry");
+  await tap("Retry");
+  expect([retried, left]).toEqual([["milk"], ["flour"]]);
+  await later();
+  await tap("Retry");
+  expect([retried, left]).toEqual([["milk", "flour"], []]);
+  // Nothing was left: the next one that fails is no second tap's target.
+  left = ["bags"];
+  await draw();
+  await tap("Dismiss");
+  expect(left).toEqual([]);
+});

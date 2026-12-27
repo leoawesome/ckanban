@@ -359,7 +359,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   useWorkingRing(scroller, running || !!stream);
 
   return (
-    <div className="chat qc-thread">
+    <div className="chat qc-thread" {...images.zone}>
       <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0} onPointerDownCapture={touch} onKeyDownCapture={touch}
         onScroll={(e) => {
           const el = e.currentTarget;

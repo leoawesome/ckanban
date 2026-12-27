@@ -2390,13 +2390,23 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 | POST | `/api/chat-page/chats/:bot/rules/undo` | `{revision, target}` | 200 the new page | same |
 | POST | `/api/chat-page/chats/:bot/rules` | `{keep?, instead?}`, from the teammate's reply (`keep_for_chat`): adds the line `keep`, in the place of the kept line `instead` when named; `instead` alone takes it out | 200 the new page; each change also writes the reply's `saved` line (`<keep>`, `<keep> (instead of: <old>)` or `No longer kept: <old>`) | same, 404 no such kept line, 400 nothing named or longer than 500 characters |
 | POST | `/api/chat-page/chats/:bot/answer` | `{board, ticketId}`, from the teammate's reply | 200 `{ok, board, ticketId, title, text}`: the board gave the user's own message of this turn (`text`) to that ticket as the user's answer | 403, 400, 404 no such ticket, 409 (below) |
+| POST | `/api/chat-page/chats/:bot/send-file` | `{path}` (absolute), from the teammate's reply (`send_file`) | 201 `{name, url, bytes, image}`, as a ticket's `.../send-file` | 403 not this chat's own live reply, outside the allowed folders (below) or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB; 409 the page is off, or the file changed meanwhile |
 
 `.../answer` never takes words from the caller: other fields of the body are ignored. The message counts as the user's own (`by` in the
 run log is `user`, or `button` for a suggested answer they tapped), closes the ticket's open form and wakes the ticket; `closedForms[uuid].by` is `chat` when a working run read it. An answer to a
 task's question goes to its main ticket, or to the task itself when that one talks with the user (`ticketId` in the answer says which). 409,
 with one plain sentence, when: the reply wasn't started by a message the user typed or tapped; the message starts with "/"; the ticket asks nothing;
-it waits for a Send card, keys or a connection; this chat didn't hand it out and the message has neither its id nor its whole title; it asked
+it waits for a Send card, keys or a connection; this chat didn't hand it out, the message has neither its id nor its whole title, and the reply above it didn't ask about it alone (below); it asked
 after the message was written (a form by its own time, also while the run still works); or the message was passed to it already.
+
+The reply above asked about it alone when all of this holds, looked up by the board (whatever is unclear or can't be read counts as no): it is the finished reply
+of this chat right before the message, was there when the message was sent, and has a question mark, bold words or answers to tap; it names the ticket as `<whole title> (<id>)` and
+holds no other ticket's id, nor the title of another open ticket; it started and wrote to no other ticket; no news line or reminder stands between it and the message; the ticket asked before that reply began and
+nothing was said in its chat since; no other ticket's title, and no waiting ticket's question, holds its id; and no card waits in it (a proposal, a teammate, a delete).
+
+`.../send-file` copies a file into the attachments and answers with its link; the teammate puts that link in its reply, which is what shows the file. Allowed, after links are resolved: the
+chat's own folder (`profiles/<home>/chats/home<bot>/outputs`, made at each turn), the chats' home board's folder, and `profiles/<board>/tickets/<id>/outputs` of any ticket the board
+knows. Never a hidden file or one in a hidden folder.
 
 `GET /api/chat-page`:
 

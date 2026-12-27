@@ -10555,6 +10555,8 @@ button.tk-go:active { opacity: 0.75; }
 /* The message box: a slim box in the page, not a bar across it. */
 .chatp .chat > .chat-composer { padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--border-strong); border-radius: var(--r-bubble); }
 .chatp .chat > .chat-composer:is(:focus-within, :has(textarea.drop-target)) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* A file dragged over the chat: with the cursor in the box its edge already looks like this, so the box is tinted too. */
+.chatp .chat > .chat-composer:has(textarea.drop-target) { background: var(--accent-soft); }
 .chatp .chat > .chat-composer > textarea, .chatp .chat > .chat-composer > textarea:is(:focus, .drop-target) { border-color: transparent; background: none; box-shadow: none !important; }
 /* The words start right after + and end just before Send. */
 .chatp .chat > .chat-composer > textarea { padding-inline: var(--sp-2); }
