@@ -43,6 +43,7 @@ const CLEAR_QUALITY: u32 = 85;
 const URL_MAX: usize = 4000;
 const NO_FILES: (&str, &str) = ("Files can't be downloaded here. Use Chrome window for that.", "Files can't be downloaded here. Use Open on your Mac for that.");
 const TITLE_MAX: usize = 300;
+const NO_APPS: &str = "This link opens an app on your computer, so nothing happened here.";
 /// A title that changes while the page stands there is written to the history this often.
 const TITLES: u8 = 3;
 /// A page is in the history once it stood this long: one that changes its address all the time can't fill it.
@@ -127,6 +128,8 @@ struct Tab {
     answered: bool,
     /// When it was last sent back from a page it may not show.
     left: Option<Instant>,
+    /// Chrome's "blocked" page stands there, in place of an app.
+    blocked: bool,
 }
 
 struct Question {
@@ -326,7 +329,7 @@ fn failed(text: &str) -> After {
 
 impl Tab {
     fn new(page: Arc<Page>) -> Tab {
-        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, crashed: false, leaving: false, given: false, held: false, answered: false, left: None }
+        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, crashed: false, leaving: false, given: false, held: false, answered: false, left: None, blocked: false }
     }
 }
 
@@ -1050,7 +1053,8 @@ impl Session<'_> {
                     return false;
                 }
                 (t.loading, t.asked, t.given) = (false, None, false);
-                self.history(&target, Next::Look);
+                let next = if std::mem::take(&mut t.blocked) { Next::Leave } else { Next::Look };
+                self.history(&target, next);
                 if front {
                     self.say_page();
                     self.read_soon();
@@ -1061,7 +1065,7 @@ impl Session<'_> {
             "Page.frameScheduledNavigation" | "Page.frameRequestedNavigation" if of_main("frameId") && p["disposition"].as_str().is_none_or(|d| d == "currentTab") => {
                 let to = p["url"].as_str().unwrap_or("");
                 if Url::parse(to).is_ok_and(|u| !matches!(u.scheme(), "http" | "https" | "javascript")) {
-                    if goes_to_app(to) { self.note("This link opens an app on your computer, so nothing happened here.") } else { self.refuse() }
+                    if goes_to_app(to) { self.note(NO_APPS) } else { self.refuse() }
                 } else if let Some(u) = web_pages::web_url(to) {
                     self.tabs[i].to = Some(u);
                 }
@@ -1168,9 +1172,18 @@ impl Session<'_> {
             self.needs = None;
         }
         let t = &mut self.tabs[i];
-        (t.asked, t.to, t.crashed, t.given, t.answered) = (None, None, false, false, false);
+        (t.asked, t.to, t.crashed, t.given, t.answered, t.blocked) = (None, None, false, false, false, false);
         t.title.clear();
         match (missed, web_pages::web_url(&raw)) {
+            // Chrome's own "blocked" page, in place of the app (`no_apps.rs`): back to the page that asked. The link said
+            // so already, a redirect didn't.
+            (Some(u), _) if goes_to_app(u) => {
+                t.ok = false;
+                t.fresh = was;
+                // Left once it is there: a step back that comes while it loads can get lost.
+                t.blocked = true;
+                self.note(NO_APPS);
+            }
             (Some(u), _) => {
                 t.ok = false;
                 if let Ok(u) = Url::parse(u) {
@@ -1230,7 +1243,7 @@ impl Session<'_> {
             if raw.is_empty() || raw == "about:blank" {
                 self.note_use("This page tried to open an empty window. Use Chrome window if you need it.", "This page tried to open an empty window. Use Open on your Mac if you need it.");
             } else if goes_to_app(raw) {
-                self.note("This link opens an app on your computer, so nothing happened here.");
+                self.note(NO_APPS);
             } else {
                 self.refuse();
             }
@@ -1331,6 +1344,7 @@ impl Session<'_> {
         let before = list.iter().take(at).rev().find(web).map(|e| e.0);
         let many = self.tabs.len() > 1;
         let front = self.is_top(target);
+        let acted = self.acted;
         let Some(t) = self.tab(target) else { return };
         let to = match next {
             Next::Look => {
@@ -1354,8 +1368,8 @@ impl Session<'_> {
                 return;
             }
             Next::Back => before,
-            // It went there again at once: leave it, or this would never end.
-            Next::Leave if t.left.replace(Instant::now()).is_some_and(|l| l.elapsed() < Duration::from_secs(5)) => None,
+            // It went there again at once, by itself: leave it, or this would never end.
+            Next::Leave if t.left.replace(Instant::now()).is_some_and(|l| l.elapsed() < Duration::from_secs(5) && acted < l) => None,
             Next::Leave => before.or_else(|| list.iter().skip(at + 1).find(web).map(|e| e.0)),
         };
         match to {

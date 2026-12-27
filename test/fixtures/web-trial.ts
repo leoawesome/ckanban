@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { until, type Daemon } from "../contract/daemon";
 import { startRoomDaemon } from "../contract/huddle-bots";
+import { cagedChrome } from "./caged-chrome";
 import { asUser, chromeLink } from "../contract/user-browser";
 
 export const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((c) => c && existsSync(c));
@@ -164,7 +165,7 @@ export async function startTrial(): Promise<Trial> {
   // The Chrome window of a sign-in (no debugging port) is a stand-in that only notes its address: none shows on this screen.
   // A script in Chrome's place: the board would otherwise make a copy of the whole app for this data folder.
   const bin = mkdtempSync(join(tmpdir(), "ck-web-trial-"));
-  writeFileSync(join(bin, "google-chrome"), `#!/bin/sh\ncase "$*" in *--remote-debugging-port*) exec "${CHROME}" --disable-gpu --disable-extensions "$@";; esac\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${join(bin, "windows")}"\nexec sleep 1800\n`);
+  writeFileSync(join(bin, "google-chrome"), `#!/bin/sh\ncase "$*" in *--remote-debugging-port*) ${cagedChrome(CHROME!)} --disable-gpu --disable-extensions "$@";; esac\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${join(bin, "windows")}"\nexec sleep 1800\n`);
   chmodSync(join(bin, "google-chrome"), 0o755);
   // Only the Chat page has the browser beside the chat.
   const d = await startRoomDaemon({ fakeMode: "slow", env: { FAKE_SLOW_MS: "3600000", CKANBAN_CHROME_BIN: join(bin, "google-chrome") }, before({ home }) {

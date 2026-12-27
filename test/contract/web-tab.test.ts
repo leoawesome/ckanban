@@ -1,5 +1,6 @@
 // The user's own browser on a ticket (GET .../web-pages and .../web, contracts/api.md): a real Chrome with a throwaway
 // profile, kept by a test daemon, and small pages served from this Mac. Without Chrome the tests are skipped.
+import { cagedChrome } from "../fixtures/caged-chrome";
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,6 +65,9 @@ const PAGES: Record<string, string> = {
   // Hangs once it is on its way to a slow page: Chrome passes nothing on to it from then on.
   "/leaving": page("Leaving", "", `setTimeout(() => { location.href = "/slow"; setTimeout(() => { for (;;); }, 1000); }, 300)`),
   "/busy": page("Busy", "", `setTimeout(() => { document.title = "stuck"; setTimeout(() => { for (;;); }, 1500); }, 300)`),
+  "/mail": page("Mail", `<a href="mailto:a@example.com" style="${at(20, 20)}">Mail</a><button style="${at(20, 80)}" onclick="location='mailto:b@example.com'">Script</button><a target=_blank href="mailto:c@example.com" style="${at(20, 140)}">New window</a><button style="${at(20, 200)}" onclick="document.body.append(Object.assign(document.createElement('iframe'),{src:'mailto:d@example.com'}));document.title='framed'">Frame</button>`),
+  "/mail-early": page("Early", `<button style="${at(20, 20)}" onclick="location='mailto:f@example.com'">Mail</button><img src=/silent>`),
+  "/mail-loop": page("Loop", "", `location = "mailto:e@example.com"`),
   "/flood": page("Flood", "", `setInterval(() => { window.open("/second"); window.open(""); window.open("mailto:a@example.com"); window.open("file:///etc/passwd"); }, 100)`),
 };
 
@@ -138,7 +142,7 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
     base = `http://127.0.0.1:${site.port}`;
     // A script in Chrome's place: the board would otherwise make a copy of the whole app for this data folder.
     const bin = join(mkdtempSync(join(tmpdir(), "ck-web-chrome-")), "google-chrome");
-    writeFileSync(bin, `#!/bin/sh\nexec "${CHROME}" --disable-gpu --disable-extensions $(cat "${chromeMore = join(bin, "..", "more")}" 2>/dev/null) "$@"\n`);
+    writeFileSync(bin, `#!/bin/sh\n${cagedChrome(CHROME!)} --disable-gpu --disable-extensions $(cat "${chromeMore = join(bin, "..", "more")}" 2>/dev/null) "$@"\n`);
     chmodSync(bin, 0o755);
     d = await startDaemon({
       env: { CKANBAN_CHROME_BIN: bin, CKANBAN_WEB_TAB_LOST_MS: String(LOST_MS), CKANBAN_WEB_TAB_IDLE_MS: String(IDLE_MS) },
@@ -380,6 +384,39 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
     await w.until("the slow page", titled("Home"), 12_000);
     expect(asked.slice(from).filter((p) => p === "/slow")).toHaveLength(1);
     await w.until("a way back", (m) => m.t === "page" && m.back === true);
+    await end(w);
+  });
+
+  test("a page can't open Mail or another app, however it tries, and it stays there", async () => {
+    // One that does ends Chrome here (fixtures/caged-chrome.ts), and every wait below fails.
+    const w = await visit(await ticket("Mail links"), "/mail", "Mail", VIEW, 20_000);
+    for (const y of [40, 100, 40]) {
+      tap(w, 60, y);
+      await w.until("the note", (m) => m.t === "note" && /opens an app/.test(m.text));
+      await Bun.sleep(700);
+      await w.until("the page again", titled("Mail"));
+      await until(async () => (await hidden())[0]?.url === `${base}/mail`, 5_000, "the way back");
+    }
+    tap(w, 60, 160);
+    await w.until("the note", (m) => m.t === "note" && /opens an app/.test(m.text));
+    tap(w, 60, 220);
+    await w.until("the frame", titled("framed"));
+    await Bun.sleep(700);
+    // Pressed before the page finished loading: Chrome then puts the next page in its place.
+    w.mark();
+    w.send({ t: "go", url: `${base}/mail-early` });
+    await w.until("a page that loads for ever", titled("Early"));
+    tap(w, 60, 40);
+    await w.until("the note", (m) => m.t === "note" && /opens an app/.test(m.text));
+    await Bun.sleep(1_000);
+    await until(async () => (await hidden())[0]?.url === `${base}/mail-early`, 5_000, "the way back");
+    // A page that goes there each time it opens is left alone.
+    w.mark();
+    w.send({ t: "go", url: `${base}/mail-loop` });
+    await w.until("the note", (m) => m.t === "note" && /opens an app/.test(m.text));
+    await Bun.sleep(1_500);
+    w.send({ t: "go", url: `${base}/second` });
+    await w.until("another page", titled("Second"));
     await end(w);
   });
 
@@ -676,6 +713,8 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
     await Bun.sleep(300);
     const note = async (y: number, words: RegExp) => { tap(w, 60, y); await w.until(String(words), (m) => m.t === "note" && words.test(m.text)); };
     await note(210, /opens an app/);
+    await until(async () => (await hidden())[0]?.url === `${base}/windows`, 5_000, "the way back");
+    await Bun.sleep(500);
     await note(340, /can't pick a file/);
     await note(390, /can't be downloaded/);
     await note(510, /password in a box/);

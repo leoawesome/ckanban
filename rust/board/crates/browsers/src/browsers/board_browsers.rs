@@ -1393,6 +1393,10 @@ impl BoardBrowsers {
         self.settle_marked(id, dir).await;
         // A port file left from an earlier start would point at a dead or someone else's port.
         let _ = tokio::fs::remove_file(dir.join(PORT_FILE)).await;
+        let folder = dir.to_path_buf();
+        if !tokio::task::spawn_blocking(move || super::no_apps::block(&folder)).await.unwrap_or(false) {
+            self.note(id, "its settings couldn't be changed: a mail link may open the mail app");
+        }
         let major = (self.d.chrome_major)().await;
         let argv = chrome_args(bin, &dir.to_string_lossy(), mode, major.as_deref(), url.as_deref());
         let pid = (self.d.spawn)(&argv).map_err(|e| err(502, format!("Chrome couldn't start: {e}")))?;

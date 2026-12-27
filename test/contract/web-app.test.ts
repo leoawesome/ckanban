@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cagedChrome } from "../fixtures/caged-chrome";
 import { until, type Daemon } from "./daemon";
 import { startRoomDaemon } from "./huddle-bots";
 import { asUser } from "./user-browser";
@@ -95,7 +96,7 @@ describe.skipIf(!CHROME)("the user's own browser on no ticket", () => {
     base = `http://localhost:${site.port}`;
     const dir = mkdtempSync(join(tmpdir(), "ck-web-app-")), bin = join(dir, "google-chrome");
     windows = join(dir, "windows");
-    writeFileSync(bin, `#!/bin/sh\ncase "$*" in *--remote-debugging-port*) exec "${CHROME}" --disable-gpu --disable-extensions "$@";; esac\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${windows}"\nexec sleep 600\n`);
+    writeFileSync(bin, `#!/bin/sh\ncase "$*" in *--remote-debugging-port*) ${cagedChrome(CHROME!)} --disable-gpu --disable-extensions "$@";; esac\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${windows}"\nexec sleep 600\n`);
     chmodSync(bin, 0o755);
     d = await startRoomDaemon({ fakeMode: "slow", env: { FAKE_SLOW_MS: "3600000", CKANBAN_CHROME_BIN: bin, CKANBAN_WEB_TAB_LOST_MS: String(LOST_MS) } });
     expect(await d.api("POST", "/api/profiles", { name: "Flower shop", path: d.project })).toMatchObject({ status: 201, data: { slug: SLUG } });

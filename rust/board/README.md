@@ -357,6 +357,8 @@ routes.
   settled at its next start (`ckanban-keep-logins.json`). Google and the Chrome window button still use `plain_window.rs`.
 - `history.rs`: the visited pages for the address bar: Chrome's own history of each browser (read where it is, by `sqlite3`)
   and the pages opened inside the app, which Chrome doesn't note (`ckanban-history.json` in the browser's folder).
+- `no_apps.rs`: before each start, a setting in the profile that keeps `mailto:` links from opening the mail app. A test's
+  real Chrome runs in a cage that can't open apps (`test/fixtures/caged-chrome.ts`): use it for every new one.
 - `keep_logins.rs`: between those two Chromes, cookies without an end date get 30 days (Chrome drops them when it quits);
   called at the window's end, or before the next Chrome start when the marker is still there, once no process uses the
   profile. Never reads values.

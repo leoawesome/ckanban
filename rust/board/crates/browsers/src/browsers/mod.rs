@@ -19,6 +19,7 @@ pub mod chromes;
 pub mod devices;
 pub mod history;
 pub mod js;
+pub mod no_apps;
 pub mod last_pages;
 pub mod keep_logins;
 pub mod login_copy;
