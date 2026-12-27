@@ -1345,7 +1345,8 @@ mod tests {
 sid=""; prev=""
 for a in "$@"; do [ "$prev" = "--session-id" ] && sid="$a"; prev="$a"; done
 dir="$CLAUDE_CONFIG_DIR/projects/fake"; mkdir -p "$dir"; f="$dir/$sid.jsonl"
-echo $$ > "$FAKE_PID"
+# The two ways of running keep their own pid file, so a check of one never reads the other's.
+if [ "$1" = "-p" ]; then echo $$ > "$FAKE_PID.headless"; else echo $$ > "$FAKE_PID"; fi
 # The headless helper (`claude -p`): without FAKE_HEADLESS this Claude Code offers no artifact tools.
 if [ "$1" = "-p" ]; then
   [ "$CLAUDE_CODE_ARTIFACT" = 1 ] || exit 4
@@ -1444,7 +1445,8 @@ sleep 60
         let o = Options {
             bin: Some(bin.to_string_lossy().into()),
             model: None,
-            timeout: Duration::from_secs(10),
+            // Only a limit for a job that is stuck: on a busy Mac each start of the stand-in can take seconds.
+            timeout: Duration::from_secs(60),
             cwd: Some(dir.path().join("helper")),
             poll: Duration::from_millis(50),
             env: Some(env),
@@ -1476,7 +1478,7 @@ sleep 60
         let r = run_job(&publish("/o/p.html"), &o);
         assert_eq!(r, Outcome::Published { url: "https://claude.ai/artifact/hl".into(), text: "Published /o/p.html at https://claude.ai/artifact/hl".into() });
         assert!(at.elapsed() < Duration::from_secs(5));
-        assert!(!alive(&pid));
+        assert!(!alive(&pid.with_extension("headless")));
         // An update reads and publishes in one message; the read doesn't end it.
         let (_d, o, _) = headless("exit", "update");
         let r = run_job(&Job::Publish { file: "/o/p.html".into(), url: Some("u".into()), title: None }, &o);
@@ -1527,11 +1529,18 @@ sleep 60
         let r = run_job(&Job::Publish { file: "/o/p.html".into(), url: Some(URL.into()), title: None }, &o);
         assert!(matches!(r, Outcome::Published { ref url, .. } if url == "https://claude.ai/artifact/abc"), "{r:?}");
 
-        let (_d, mut o, pid) = fixture("hang");
-        o.timeout = Duration::from_secs(3);
-        let r = run_job(&publish("/o/p.html"), &o);
-        assert!(matches!(r, Outcome::Failed(ref e) if e.contains("took too long")), "{r:?}");
-        assert!(!alive(&pid));
+        // On a busy Mac the time can be up before the stand-in runs on the pty (it writes its pid first). That try
+        // says nothing about stopping it, so the next one gets more time.
+        let ran = [3, 15, 60].into_iter().any(|secs| {
+            let (_d, mut o, pid) = fixture("hang");
+            o.timeout = Duration::from_secs(secs);
+            let r = run_job(&publish("/o/p.html"), &o);
+            assert!(matches!(r, Outcome::Failed(ref e) if e.contains("took too long")), "{r:?}");
+            let started = std::fs::read_to_string(&pid).is_ok_and(|p| !p.trim().is_empty());
+            assert!(!started || !alive(&pid), "still running after the timeout");
+            started
+        });
+        assert!(ran, "the stand-in never started on the pty");
 
         let (_d, o, _) = fixture("login");
         assert_eq!(run_job(&publish("/o/p.html"), &o), Outcome::Failed(ERR_LOGIN.into()));
