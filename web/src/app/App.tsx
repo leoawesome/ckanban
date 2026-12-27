@@ -97,6 +97,7 @@ import { SentMessagesDialog } from "../features/board/SentMessagesDialog";
 import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
 import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
 import { BoardPicker } from "./BoardPicker";
+import { boardSaves } from "./boardSaves";
 import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
 import { ChatLine, CommandBar, type CommandAction } from "./CommandBar";
 import { requestChatJump } from "../features/chatsearch/chatJump";
@@ -611,13 +612,29 @@ export function App() {
 
   // The board the address asked for (typed, a link, Back), not one the page wrote there itself.
   const named = useRef(startSlug);
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
+  const showProfiles = useCallback((ps: Profile[]) => { profilesRef.current = ps; setProfiles(ps); }, []);
+  const reads = useRef({ last: 0, shown: 0 });
+  const reload = useRef(() => {});
+  const [saves] = useState(() => boardSaves<Profile>({
+    read: () => profilesRef.current ?? [], show: showProfiles, save: api.moveBoard, reload: () => reload.current(),
+    failed: (e, { slug, lessUsed }, boards) => tapFailed(e, "move", boards.find((p) => p.slug === slug)?.name ?? slug,
+      lessUsed === undefined ? "" : lessUsed ? " to Less used" : " up to the main boards"),
+  }));
   const loadProfiles = useCallback(async () => {
+    const read = ++reads.current.last;
+    const withMoves = saves.reading();
     // Main boards first, then Less used: every board list and key reads this one order.
-    const ps = orderBoards(await api.profiles());
-    setProfiles(ps);
+    const ps = withMoves(orderBoards(await api.profiles()));
+    // A slower answer to an earlier read is older than what shows.
+    if (read < reads.current.shown) return;
+    reads.current.shown = read;
+    showProfiles(ps);
     // Gone, but the address names it: that is said on the page. A board only remembered from last time isn't.
     setSlug((cur) => (cur && (ps.some((p) => p.slug === cur) || (ps.length && cur === named.current)) ? cur : ps[0]?.slug ?? null));
   }, []);
+  reload.current = () => void loadProfiles().catch(() => {});
 
   const slugRef = useRef(slug);
   slugRef.current = slug;
@@ -1801,7 +1818,7 @@ export function App() {
 
   const boardPicker = profiles?.length ? (
     <BoardPicker boards={profiles} current={slug} needYou={perBoard} routines={routineShown ? { tab: routine!, all: allBoards } : phoneTab === "chat" && !routine && !msgRoute ? { tab: null, all: true } : null}
-      onPick={pickBoard} onPickAll={pickAllBoards} onNew={() => setProfileDialog("new")} />
+      onPick={pickBoard} onPickAll={pickAllBoards} onNew={() => setProfileDialog("new")} onMove={saves.move} />
   ) : null;
   const inboxOpen = phoneTab === "inbox" && !msgRoute;
   const active = panels.state.open;
@@ -2175,10 +2192,7 @@ export function App() {
       {boardSwitcher && profiles && (
         <BoardSwitcher profiles={profiles} current={slug} needYou={perBoard} onClose={() => setBoardSwitcher(false)}
           onPick={(s) => { setBoardSwitcher(false); pickBoard(s); }}
-          onLessUsed={(s, lessUsed) => {
-            api.updateProfile(s, { lessUsed }).then(() => loadProfiles())
-              .catch((e) => tapFailed(e, "move", profiles.find((p) => p.slug === s)?.name ?? s, lessUsed ? " to Less used" : " up to the main boards"));
-          }} />
+          onMove={saves.move} />
       )}
       {commandBar && (
         <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} inbox={inbox} snoozed={snoozed} needYou={perBoard} actions={commandActions}

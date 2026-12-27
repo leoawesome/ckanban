@@ -7,6 +7,7 @@ import type { PrStatus } from "../../features/ticket/prText";
 import type { Stays } from "../../features/ticket/rewindText";
 import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
+import type { BoardMove } from "../boardOrder";
 import { lane } from "./lane";
 import { req } from "./request";
 import { boardDown, isNoAnswer, NO_ANSWER } from "../boardDown";
@@ -266,6 +267,8 @@ export const api = {
   reportBug: (input: { title: string; description: string; include: BugBlockId[]; profile?: string; ticketId?: string }) =>
     req<BugReportResult>("POST", "/api/bug-report", { ...input, source: "ui" }),
   profiles: () => req<Profile[]>("GET", "/api/profiles"),
+  /** One board moved: the whole order and its Less used change, saved together. */
+  moveBoard: ({ slug, order, lessUsed }: BoardMove) => req<{ order: string[] }>("PUT", "/api/profiles", { order, board: slug, lessUsed }),
   createProfile: (p: { name: string; path: string; model?: string; effort?: string; ultracode?: boolean; baseBranch?: string; workspace?: Workspace; folderTurns?: boolean }) =>
     req<Profile>("POST", "/api/profiles", p),
   teamDefaults: (slug: string) => req<{ shared: Partial<Profile>; board: Profile & { teammateJobs?: { small?: string } }; small: string | null }>("GET", `/api/profiles/${slug}?teamDefaults=1`),

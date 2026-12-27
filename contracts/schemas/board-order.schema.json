@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/board-order.schema.json",
+  "title": "The boards' order",
+  "description": "board-order.json (data folder root): the boards in the order the user dragged them into, the same on every browser and phone. Written whole by PUT /api/profiles (pretty JSON, 2-space indent, final newline, atomic temp+rename). Missing until a board is first moved. It can name a board that is gone; a board it doesn't name is listed after the others, by createdAt. A damaged file counts as empty and is replaced by the next move.",
+  "type": "object",
+  "required": ["order"],
+  "additionalProperties": false,
+  "properties": {
+    "order": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Board slugs, each once, main boards first, then the Less used ones (lessUsed in profile.json)." }
+  }
+}

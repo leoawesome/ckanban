@@ -67,9 +67,7 @@ fn workspace_value(v: &Value) -> Result<Value, Refusal> {
 }
 
 fn profiles(root: &Path) -> Vec<Map<String, Value>> {
-    let mut all: Vec<Map<String, Value>> = DataDir::new(root).list_profiles().unwrap_or_default().into_iter().map(|p| p.record.0).collect();
-    all.sort_by(|a, b| js_string(a.get("createdAt"), "").cmp(&js_string(b.get("createdAt"), "")));
-    all
+    DataDir::new(root).list_profiles().unwrap_or_default().into_iter().map(|p| p.record.0).collect()
 }
 
 fn save(w: &Writes, slug: &str, p: Map<String, Value>) -> Result<(), Refusal> {
@@ -142,6 +140,7 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
         _ => Map::new(),
     };
     std::fs::create_dir_all(data.profile_dir(&slug)).map_err(|e| (500, e.to_string()))?;
+    super::board_order::forget_place(&root, &slug);
     save(w, &slug, saved.clone())?;
     w.tickets.log_change(req.live.as_ref(), &format!("Made the board \"{}\"", js_string(saved.get("name"), &slug)));
     Ok(Reply::Json(201, Value::Object(saved)))

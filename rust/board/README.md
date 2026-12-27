@@ -407,7 +407,8 @@ The only code that writes `ticket.md`. Ported from `src/core/store.ts` (the writ
   report-only with `CKANBAN_RUST_DELETE=0`), browser picks and terminal shells. Without it, family links (`partOf`,
   gather, rounds) are refused rather than written unchecked. `wiring::TicketOps` is git's `BoardOps` over these writes.
 - `rights`: `runRights`, `runStart`, `inFamily`. `routes::Writes`: the routes (`wanted` lists them); `profiles`:
-  boards; `files`: attachments, avatars, snippets; `norm`: tags, needs, slugs (accents as NFKD for Latin
+  boards; `board_order`: the user's own order of the boards (`PUT /api/profiles`: only the board that moved changes
+  place, so two devices don't undo each other); `files`: attachments, avatars, snippets; `norm`: tags, needs, slugs (accents as NFKD for Latin
   letters only), models and kinds.
 - Checked by `test/contract/board-writes.test.ts`: one script of writes gives Bun's recorded answers (by value) and bytes
   in the data folder.

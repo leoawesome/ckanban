@@ -121,6 +121,7 @@ it listed).
     huddles/<h_id>.messages.jsonl   CORE
   attachments/<32 hex>.<ext>        CORE
   floating-ais.json                                                                               CORE
+  board-order.json                                                                                CORE   (the boards in the user's own order)
   disk-access.json                                                                                CORE
   avatars.json  snippets.json  snippet-starters.json  snippet-declines.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
   huddle-notes/set-aside/<YYYY-MM-DD>-<id>/                                                       CORE   (deleted teammates' lines, 30 days)
@@ -210,6 +211,7 @@ profiles/<slug>/huddles/<id>.messages.jsonl
 attachments/<name>
 avatars.json
 floating-ais.json
+board-order.json
 disk-access.json
 snippets.json
 snippet-starters.json
@@ -361,6 +363,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `snippet-declines.json` | `snippet-declines.schema.json` | yes (`snippet-offer.test.ts`) |
 | `sent-messages.jsonl` (per line), `always-ok.json` | `sent-message.schema.json`, `always-ok.schema.json` | yes (`send-cards.test.ts`) |
 | `avatars.json`, `snippets.json`, `devices.json` | `avatars.schema.json`, `snippets.schema.json`, `devices.schema.json` | yes |
+| `board-order.json` | `board-order.schema.json` | written whole by `PUT /api/profiles`; checked by `board-order.test.ts` |
 | `disk-access.json` | `disk-access.schema.json` | written whole; checked by `disk-access.test.ts` |
 | `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[], on?: string[]}`, the user's choice of floating chats, app wide: each `teammate:<ID>` in `order` floats only when in `on`. A never-listed teammate is off when `bots-v1/active/index.json` marks it `startsOff`, else it floats. Retain older software IDs and `off` choices for upgrade and rollback. Each list holds at most 200 distinct IDs. Damaged files are left untouched. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
 | `notify.json`, `push.json`, `remote.json`, `automation-passes.json`, `helper.json` | `notify`, `push`, `remote`, `automation-passes`, `helper-settings` `.schema.json` | yes |
@@ -414,8 +417,9 @@ the daemon; Claude runs or the user put them there. A port must leave unknown fi
   given), `createdAt`, `workspace` (only if given), then setup detection may add `setupDetected`, `copyFiles`,
   `setupCommand`.
 - **Reader:** `Store.getProfile` / `listProfiles`: **every read** (no cache). An unparseable file makes the board
-  disappear from the list. `listProfiles` sorts by `createdAt` (string compare); the page then lists boards with
-  `lessUsed: true` (set by `PATCH`, the board picker's "Move to Less used") after the others, each group keeping that order.
+  disappear from the list. `list_profiles` lists the boards of `board-order.json` first, in that order, then the rest
+  by `createdAt` (string compare); the page then lists boards with `lessUsed: true` (set by `PUT /api/profiles` or
+  `PATCH`) after the others, each group keeping that order.
 - **Delete:** `Store.deleteProfile` removes the whole `profiles/<slug>/` folder.
 - **Tier:** CORE.
 

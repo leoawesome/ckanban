@@ -1,11 +1,14 @@
 import { boardNeedLabel } from "./appState";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Profile } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { fuzzyMatch } from "../lib/fuzzy";
 import { boardDigit, GO_PAGES, goKeys } from "./keynav";
 import { ChevronDownIcon, ChevronRightIcon, MoreIcon, SearchIcon } from "../components/icons";
-import { digitBoards, orderBoards } from "../lib/boardOrder";
+import { type BoardMove, digitBoards, LESS_USED, orderBoards } from "../lib/boardOrder";
+import { useKeptActive } from "../hooks/useKeptActive";
+import { usePhone } from "../hooks/usePhone";
+import { useBoardMoves } from "./boardMoves";
 import { Keys } from "../components/KeyHint";
 import { Modal } from "../components/Modal";
 import { isMac } from "../lib/platform";
@@ -133,6 +136,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["Esc"], "Close the dialog or menu on top (one at a time)"],
       [["↑", "↓", "Enter"], "Lists (⌘K, board picker, Move to column): pick, then open"],
       [["1…9"], "Board picker (nothing typed) and Move to column: that row"],
+      [["Alt", "↑", "↓"], "Board picker, on a board's six dots (Tab): move it up / down"],
       [[MOD, "Home", "End"], "Command bar: first / last result"],
       [["1…9"], "Your teammate's questions: pick that answer (one more: your own answer)"],
       [["Enter"], "Your teammate's questions: next question, then send"],
@@ -185,21 +189,27 @@ const tilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 /**
  * B: type part of a board name, Enter switches. Main boards first, then a folded "Less used" group (the board's
- * `lessUsed` flag, moved with each row's ⋯ menu); the 1…9 hints are on main boards only, as the board keys are.
+ * `lessUsed` flag). Each row's dots put it elsewhere, also in the other group (boardMoves.tsx); its ⋯ has the same
+ * choices, and on a phone the dots stand in its place. No dots in a search. The 1…9 hints are on main boards only, as the board keys are.
  * Arrow keys move over the rows on screen, so folded rows are skipped. A search lists matches from both groups.
  */
-export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onLessUsed }: {
+export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onMove }: {
   profiles: Profile[]; current: string | null; needYou: Map<string, number>; onPick: (slug: string) => void; onClose: () => void;
-  /** Move a board to Less used (true) or back up to the main boards (false); saved on the board. */
-  onLessUsed: (slug: string, lessUsed: boolean) => void;
+  onMove: (move: BoardMove) => void;
 }) {
   const [q, setQ] = useState("");
-  const ordered = useMemo(() => orderBoards(profiles), [profiles]);
-  const numbers = useMemo(() => new Map(digitBoards(ordered).map((p, i) => [p.slug, i + 1])), [ordered]);
-  const low = ordered.filter((p) => p.lessUsed);
+  const phone = usePhone();
+  const listed = useMemo(() => orderBoards(profiles), [profiles]);
   // Folded by default, unless the board you are on is in it (so "Current" is on screen).
-  const [open, setOpen] = useState(() => low.some((p) => p.slug === current));
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [open, setOpen] = useState(() => listed.some((p) => p.lessUsed && p.slug === current));
+  // A board put in the folded group by its menu stays on screen, with the focus.
+  const moves = useBoardMoves({ boards: listed, folded: !open, onMove, onRegroup: (lessUsed) => { if (lessUsed) setOpen(true); } });
+  const ordered = moves.boards;
+  const cut = moves.line.indexOf(LESS_USED);
+  // During a drag too: the numbers a drop would give.
+  const numbers = new Map(moves.line.slice(0, Math.min(cut, 9)).map((slug, i) => [slug, i + 1]));
+  const input = useRef<HTMLInputElement>(null);
+  const low = ordered.filter((p) => p.lessUsed);
   const searching = !!q.trim();
   const shown = useMemo(() => {
     if (!searching) return ordered.filter((p) => open || !p.lessUsed);
@@ -207,6 +217,7 @@ export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onL
       .filter((y) => y.s !== null).sort((a, b) => a.s! - b.s!).map((y) => y.p);
   }, [ordered, q, searching, open]);
   const [active, setActive] = useState(() => Math.max(0, shown.findIndex((p) => p.slug === current)));
+  useKeptActive(shown.map((p) => `${q}/${p.slug}`), active, setActive, (i) => { document.getElementById(`bs-${shown[i]?.slug}`)?.scrollIntoView({ block: "nearest" }); });
   const pick = (i: number) => shown[i] && onPick(shown[i].slug);
   const lowNeed = low.reduce((n, p) => n + (needYou.get(p.slug) ?? 0), 0);
   // Rows before the Less used header (all of them while searching); `shown` lists main boards first.
@@ -215,19 +226,20 @@ export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onL
     // Folding hides the active row when it is a Less used one: go back to the last main board.
     if (open && active >= mainCount) setActive(Math.max(0, mainCount - 1));
     setOpen((o) => !o);
-    setMenuFor(null);
+    moves.closeMenu();
   };
 
   const row = (p: Profile, i: number) => {
     const need = needYou.get(p.slug);
     const num = numbers.get(p.slug);
-    const menuOpen = menuFor === p.slug;
+    const menuOpen = moves.menu === p.slug;
+    const dots = !searching && moves.grip(p, { tab: i === active, back: (e) => { input.current?.focus(); onArrow(e); } });
     return (
-      <div key={p.slug} className="bs-row-wrap">
+      <div key={p.slug} className="bs-row-wrap" {...moves.row(p.slug)}>
         <div id={`bs-${p.slug}`} role="option" aria-selected={i === active}
-          className={`bs-row${i === active ? " active" : ""}${p.slug === current ? " current" : ""}${p.lessUsed ? " low" : ""}`}
-          onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}
-          ref={(el) => { if (el && i === active) el.scrollIntoView({ block: "nearest" }); }}>
+          className={`bs-row${i === active ? " active" : ""}${p.slug === current ? " current" : ""}${moves.line.indexOf(p.slug) > cut ? " low" : ""}`}
+          onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
+          {!phone && dots}
           <span className="profile-avatar" style={{ background: avatarColor(p.slug) }} aria-hidden>{avatarLetter(p.name)}</span>
           <span className="profile-body">
             <span className="profile-name">{p.name}</span>
@@ -236,32 +248,35 @@ export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onL
           {!!need && <span className="need-chip">{boardNeedLabel(need)}</span>}
           {p.slug === current && <span className="bs-current">Current</span>}
           {num && <kbd aria-label={`Key ${num}`}>{num}</kbd>}
-          <button type="button" className={`icon-btn bs-more${menuOpen ? " open" : ""}`} tabIndex={-1}
-            aria-label={`Options for ${p.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
-            onClick={(e) => { e.stopPropagation(); setMenuFor(menuOpen ? null : p.slug); }}>
-            <MoreIcon size={16} />
-          </button>
-        </div>
-        {menuOpen && (
-          <div className="bs-menu" role="menu" aria-label={`Options for ${p.name}`}>
-            <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { setMenuFor(null); onLessUsed(p.slug, !p.lessUsed); }}>
-              {p.lessUsed ? "Move up to main boards" : "Move to Less used"}
+          {phone && dots ? dots : (
+            <button type="button" className={`icon-btn bs-more${menuOpen ? " open" : ""}`} tabIndex={i === active ? 0 : -1}
+              aria-label={`Options for ${p.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
+              onClick={(e) => { e.stopPropagation(); moves.toggle(p.slug, e.currentTarget, e.detail === 0); }}>
+              <MoreIcon size={16} />
             </button>
-          </div>
-        )}
+          )}
+        </div>
+        {moves.choices(p, searching)}
       </div>
     );
   };
 
+  const onArrow = (e: { key: string; preventDefault: () => void }) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    moves.closeMenu();
+    setActive((a) => (e.key === "ArrowDown" ? Math.min(shown.length - 1, a + 1) : Math.max(0, a - 1)));
+  };
+
+  const lowCount = moves.line.length - 1 - cut;
   return (
     <Modal title="Switch board" onClose={onClose} className="board-switcher">
       <div className="form bs">
         <div className="bs-search">
           <SearchIcon size={16} />
-          <input autoFocus value={q} placeholder="Type part of a board name…" aria-label="Board name"
+          <input ref={input} autoFocus value={q} placeholder="Type part of a board name…" aria-label="Board name"
             role="combobox" aria-expanded aria-controls="board-switcher-list" aria-activedescendant={shown[active] ? `bs-${shown[active].slug}` : undefined}
-            onChange={(e) => { setQ(e.target.value); setActive(0); setMenuFor(null); }}
+            onChange={(e) => { setQ(e.target.value); setActive(0); moves.closeMenu(); }}
             onKeyDown={(e) => {
               // 1…9 with nothing typed yet: switch to that board (the number shown on its row), don't search for the digit.
               const digit = !q && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey ? boardDigit(e.nativeEvent.code) : null;
@@ -271,24 +286,24 @@ export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onL
                 if (to) onPick(to.slug);
                 return;
               }
-              if (e.key === "ArrowDown") { e.preventDefault(); setMenuFor(null); setActive((a) => Math.min(shown.length - 1, a + 1)); }
-              else if (e.key === "ArrowUp") { e.preventDefault(); setMenuFor(null); setActive((a) => Math.max(0, a - 1)); }
-              else if (e.key === "Enter") { e.preventDefault(); pick(active); }
+              onArrow(e);
+              if (e.key === "Enter") { e.preventDefault(); pick(active); }
             }} />
         </div>
-        <div className="bs-list" id="board-switcher-list" role="listbox" aria-label="Boards">
+        <div className={`bs-list ${moves.listClass}`} data-board-list="" id="board-switcher-list" role="listbox" aria-label="Boards">
           {shown.length === 0 && <div className="picker-empty">No board matches.</div>}
           {shown.slice(0, mainCount).map((p, i) => row(p, i))}
-          {!searching && low.length > 0 && (
+          {!searching && (low.length > 0 || moves.dragging) && (
             <>
-              <button type="button" className="bs-group" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={toggleGroup}>
+              <button type="button" className="bs-group" {...moves.row(LESS_USED)} aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={toggleGroup}>
                 {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-                <span>Less used · {low.length}{!!lowNeed && <span className="bs-group-need"> · {boardNeedLabel(lowNeed)}</span>}</span>
+                <span>Less used{lowCount > 0 && ` · ${lowCount}`}{!!lowNeed && <span className="bs-group-need"> · {boardNeedLabel(lowNeed)}</span>}</span>
               </button>
               {shown.slice(mainCount).map((p, i) => row(p, mainCount + i))}
             </>
           )}
         </div>
+        {moves.said}
         <div className="muted small switcher-foot bs-foot">
           <span><kbd>↑</kbd> <kbd>↓</kbd> pick</span>
           <span><kbd>Enter</kbd> open</span>

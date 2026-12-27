@@ -43,12 +43,22 @@ impl Files {
 }
 
 impl ChatPage {
-    /// `(on, home, its name)`. A home that was never picked, or whose board is gone, is the first board; None without boards.
+    /// `(on, home, its name)`. A home that was never picked, or whose board is gone, is the
+    /// oldest main board (moving boards up or down never moves the chats); None without boards.
     pub fn settings(&self) -> Result<(bool, Option<(String, String)>), String> {
         let v = self.files.load("settings.json")?;
         let boards = self.boards();
-        let home = v["home"].as_str().and_then(|h| boards.iter().find(|b| b.0 == h)).or(boards.first()).cloned();
+        let home = v["home"].as_str().and_then(|h| boards.iter().find(|b| b.0 == h)).cloned();
+        let home = home.or_else(|| self.oldest_board(&boards));
         Ok((v["on"] == true, home))
+    }
+
+    /// The home when none is picked: the oldest main board, wherever the user puts it in the list.
+    fn oldest_board(&self, boards: &[(String, String)]) -> Option<(String, String)> {
+        let all = self.data().list_profiles().unwrap_or_default();
+        let age = |p: &ckanban_core::home::Profile| (p.record.get("lessUsed") == Some(&Value::Bool(true)), p.created_at().to_string());
+        let oldest = all.iter().filter(|p| p.slug().is_some()).min_by_key(|p| age(p))?;
+        boards.iter().find(|b| Some(b.0.as_str()) == oldest.slug()).cloned()
     }
 
     /// The main teammate of this page: the one the user picked here (`main`), else, also while that one is hidden or
@@ -103,13 +113,13 @@ impl ChatPage {
             if let Some(m) = main {
                 v["main"] = m.into();
             }
-            // The first board becomes the chats' home for good: another one may be first later.
+            // The oldest board becomes the chats' home for good: another one may be that later.
             if v["on"] == true {
                 let boards = self.boards();
                 if !boards.iter().any(|b| v["home"] == b.0.as_str())
-                    && let Some(first) = boards.first()
+                    && let Some(first) = self.oldest_board(&boards)
                 {
-                    v["home"] = first.0.as_str().into();
+                    v["home"] = first.0.into();
                 }
             }
             self.files.save("settings.json", &v).map_err(|e| (500, e))?;

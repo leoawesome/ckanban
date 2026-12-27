@@ -56,7 +56,7 @@ pub fn find(index: &Index, ids: &[String], prefer: Option<&str>) -> Map<String, 
         return out;
     }
     let data = ckanban_core::home::DataDir::new(index.root().to_path_buf());
-    // Every board's profile.json (a handful of small files), oldest first like the board list.
+    // Every board's profile.json (a handful of small files), in the order of the board list.
     let mut boards: Vec<(String, String)> = data
         .list_profiles()
         .unwrap_or_default()

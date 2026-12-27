@@ -13,7 +13,7 @@ Bun's files are in version history (`git show fca356b2:<path>`).
 | --- | --- |
 | `host.rs` | the computer's word in text the user reads: "Mac" on a Mac, "computer" on Linux |
 | `procs.rs` | Linux: processes and connections from /proc (lock holder, a connection's caller, listeners, parents, programs), used where a Mac runs lsof or ps |
-| `home.rs` (`DataDir`, `Profile`) | `defaultRoot()`, profile and ticket paths, `listProfiles`/`getProfile` in `src/core/store.ts` |
+| `home.rs` (`DataDir`, `Profile`) | `defaultRoot()`, profile and ticket paths, `listProfiles`/`getProfile` in `src/core/store.ts`; `list_profiles` is the one place that sorts the boards: the user's own order (`board-order.json`), then by creation date |
 | `atomic.rs` | `atomicWrite` in `src/core/atomic.ts` (`<file>.tmp-<8 chars>`, then rename) |
 | `record.rs` (`JsonRecord`) | `JSON.parse` + rewrite: fields Rust doesn't know stay, in place |
 | `usage.rs` (`UsageClient`) | `src/usage/usage.ts`: credentials (keychain unless `CKANBAN_NO_KEYCHAIN=1`, then `$CLAUDE_CONFIG_DIR/.credentials.json`), `CKANBAN_USAGE_URL`, the async request (reqwest, 10 s timeout) |

@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, PlusIcon } from "./icons";
 import { useLayer } from "../lib/layers";
+import { useKeptActive } from "../hooks/useKeptActive";
 import { MenuSheet } from "./MenuSheet";
 
 const GAP = 4;
@@ -14,6 +15,11 @@ export interface SelectOption<T extends string> {
   disabled?: boolean;
   /** A thin line above this option, to start a new group (e.g. the Less used boards). */
   dividerBefore?: boolean;
+  /** Drawn above or under the option without being one (the "Less used" line, a row's own choices). */
+  before?: ReactNode;
+  after?: ReactNode;
+  /** More for the option's element (what a drag needs). */
+  rowProps?: HTMLAttributes<HTMLDivElement>;
   /** Kept behind an "Older models" row until that is picked (the chosen one always shows). */
   older?: boolean;
 }
@@ -28,7 +34,7 @@ function textOf(n: ReactNode): string {
 }
 
 /** Styled dropdown replacing the native <select>. Keyboard: Enter/Space/↓ open, ↑↓ move, type to jump, Enter pick, Esc close. */
-export function Select<T extends string>({ value, options, onChange, footer, className, ariaLabel, ariaDescribedBy, renderValue, menuClassName, renderOption, menuMaxHeight = 320, badge, disabled }: {
+export function Select<T extends string>({ value, options, onChange, footer, className, ariaLabel, ariaDescribedBy, renderValue, menuClassName, menuProps, renderOption, menuMaxHeight = 320, badge, disabled }: {
   value: T;
   options: SelectOption<T>[];
   onChange: (v: T) => void;
@@ -42,6 +48,8 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
   renderValue?: (o: SelectOption<T> | undefined) => ReactNode;
   /** Extra class on the portaled menu, to restyle one dropdown without touching the others. */
   menuClassName?: string;
+  /** More for the menu's element. */
+  menuProps?: HTMLAttributes<HTMLDivElement>;
   /** Custom row content instead of the left check + label/hint column. */
   renderOption?: (o: SelectOption<T>, selected: boolean) => ReactNode;
   menuMaxHeight?: number;
@@ -66,6 +74,8 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
     ...(footer ?? []).map((f) => ({ kind: "footer" as const, f })),
   ];
   const current = options.find((o) => o.value === value);
+  const showActive = (i: number) => { document.getElementById(`${listId}-${i}`)?.scrollIntoView({ block: "nearest" }); };
+  useKeptActive(items.map((it, i) => (it.kind === "option" ? `o:${it.o.value}` : `${it.kind}:${i}`)), active, setActive, showActive);
 
   useEffect(() => {
     if (!open) return;
@@ -113,9 +123,7 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
     };
   }, [open, showOlder]);
 
-  useEffect(() => {
-    if (open) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [open, active]);
+  useEffect(() => { if (open) showActive(active); }, [open]);
 
   const openMenu = () => {
     setShowOlder(false);
@@ -140,7 +148,13 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
     setOpen(false);
   };
 
+  /** A button inside the lit row (`data-row-button`: a board's dots): Tab goes there, and from there out of the menu. */
+  const rowButton = () => document.getElementById(`${listId}-${active}`)?.querySelector<HTMLElement>("[data-row-button]");
+
   const onKey = (e: React.KeyboardEvent) => {
+    // Enter and Space on a button in the menu are its own.
+    const inRow = e.target !== triggerButton.current && !!(e.target as HTMLElement).closest("button");
+    if (open && inRow && (e.key === "Enter" || e.key === " ")) return;
     if (!open) {
       if (["Enter", " ", "ArrowDown"].includes(e.key)) {
         e.preventDefault();
@@ -169,6 +183,16 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
       e.preventDefault();
       pick(active);
     } else if (e.key === "Tab") {
+      const button = rowButton();
+      if (button && !inRow && !e.shiftKey) {
+        e.preventDefault();
+        button.focus();
+        return;
+      }
+      if (inRow) {
+        triggerButton.current?.focus({ preventScroll: true });
+        if (e.shiftKey) return e.preventDefault();
+      }
       setOpen(false);
     }
   };
@@ -189,10 +213,12 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
           setOpen(false);
           triggerButton.current?.focus({ preventScroll: true });
         }}>
-          <div className={`select-menu ${menuClassName ?? ""}`} role="listbox" id={listId} aria-label={ariaLabel} ref={menu} style={pos}>
+          <div {...menuProps} className={`select-menu ${menuClassName ?? ""} ${menuProps?.className ?? ""}`} role="listbox" id={listId} aria-label={ariaLabel} ref={menu} style={pos}>
             {items.map((it, i) =>
               it.kind === "option" ? (
-                <div key={it.o.value} id={`${listId}-${i}`} role="option" aria-selected={it.o.value === value} aria-disabled={it.o.disabled}
+                <Fragment key={it.o.value}>
+                {it.o.before}
+                <div {...it.o.rowProps} id={`${listId}-${i}`} role="option" aria-selected={it.o.value === value} aria-disabled={it.o.disabled}
                   className={`select-item ${i === active ? "active" : ""} ${it.o.value === value ? "selected" : ""} ${it.o.disabled ? "disabled" : ""} ${it.o.dividerBefore ? "divider-before" : ""}`}
                   onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
                   {renderOption ? renderOption(it.o, it.o.value === value) : <>
@@ -200,6 +226,8 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
                     <span className="select-label">{it.o.label}{it.o.hint && <span className="select-hint">{it.o.hint}</span>}</span>
                   </>}
                 </div>
+                {it.o.after}
+                </Fragment>
               ) : it.kind === "older" ? (
                 <div key="older" id={`${listId}-${i}`} role="option" aria-selected={false} className={`select-item footer first-footer ${i === active ? "active" : ""}`}
                   onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>

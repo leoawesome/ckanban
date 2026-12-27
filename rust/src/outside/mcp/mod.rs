@@ -240,7 +240,7 @@ impl Mcp {
         out
     }
 
-    /// `store.listProfiles()`: (slug, name) oldest first.
+    /// `store.listProfiles()`: (slug, name) in the user's order.
     fn boards(&self) -> Vec<(String, Value)> {
         DataDir::new(self.o.data_root.clone())
             .list_profiles()

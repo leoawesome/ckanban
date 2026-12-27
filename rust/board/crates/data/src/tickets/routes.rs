@@ -206,7 +206,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("GET" | "POST", ["snippets"]) | ("PATCH" | "DELETE", ["snippets", _]) => true,
         ("GET", ["sent-messages" | "always-ok"]) | ("DELETE", ["always-ok", _]) => true,
         ("POST", ["tickets", "lookup"]) => true,
-        ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
+        ("POST" | "PUT", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,
         ("GET", ["profiles", _, "tickets", _, "move-check" | "runs-on"]) => true,
         ("POST", ["profiles", _, "tickets", _, "move" | "seen"]) => true,
@@ -410,6 +410,9 @@ impl Writes {
                 Err(e) => err(e),
             },
             _ => {
+                if p.len() == 1 && m == "PUT" {
+                    return Some(super::board_order::save(self, req).unwrap_or_else(err));
+                }
                 if p.len() == 1 {
                     return Some(super::profiles::create(self, req).unwrap_or_else(err));
                 }

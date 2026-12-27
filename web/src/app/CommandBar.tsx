@@ -290,7 +290,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
     const actionItems: Item[] = matched(query ? actions : actions.filter((a) => !a.searchOnly), (a) => a.label, (a) => a.words)
       .map(({ x, at }) => ({ kind: "action", key: `a:${x.id}`, action: x, at }));
     const boardItems: Item[] = matched(profiles, (p) => p.name)
-      .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 ? i + 1 : null, at }));
+      .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 && !x.lessUsed ? i + 1 : null, at }));
     const chatItems: Item[] = chatQuery ? chats.hits.map((h) => {
       const hit = phone ? { ...h, snippet: fromHit(h.snippet, chatQuery) } : h;
       return { kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit, at: wordHits(hit.snippet, chatQuery) };

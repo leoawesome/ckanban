@@ -190,7 +190,7 @@ test("the dropdown lists All boards first, then each board with its number of it
   await t.click("Board");
   const rows = () => [...document.querySelectorAll('[role="option"]')].map(o => o.querySelector(".profile-name")?.textContent + " " + o.querySelector(".profile-count")?.firstChild?.textContent);
   expect(rows().slice(0, 4)).toEqual(["All boards 2", "West 1", "East 1", "North can't read"]);
-  expect(document.querySelectorAll(".divider-before").length).toBe(1);
+  expect(document.querySelectorAll(".board-line").length).toBe(1);
   expect(document.querySelector('[role="listbox"]')?.textContent).toContain("Copy folder path");
 }));
 

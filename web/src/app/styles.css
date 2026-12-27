@@ -1382,6 +1382,41 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .profile-path { font: var(--fs-xs) var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-count { flex: none; color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .profile-check { width: 14px; flex: none; display: flex; justify-content: center; color: var(--accent-text); }
+/* Putting the boards in an order (app/boardMoves.tsx), in the top bar's menu and in Switch board: six dots on a row, the
+   "Less used" line, the row under the pointer and the choices under a row. The other rows slide out of its way. */
+.board-grip {
+  flex: none; display: flex; align-items: center; justify-content: center; width: 18px; height: 36px; margin: 0 calc(-1 * var(--sp-2)) 0 calc(-1 * var(--sp-3)); padding: 0;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); cursor: grab; opacity: 0; transition: opacity var(--dur-fast);
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+:is(.select-item, .bs-row):is(:hover, .active) .board-grip, .board-grip.open, .board-grip:focus-visible { opacity: 1; }
+.board-grip:hover, .board-grip:active, .board-grip.open { background: var(--border); color: var(--text); }
+@media (hover: none) { .board-grip { opacity: 1; width: var(--tap); height: var(--tap); } }
+.board-line { display: flex; align-items: center; gap: var(--sp-3); height: 13px; margin: 0 var(--sp-2h); color: var(--muted); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.board-line::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.board-line span { display: none; }
+.board-dragging .board-line { height: var(--tap); }
+.board-dragging .board-line span { display: inline; }
+.board-dragging, .board-dragging * { cursor: grabbing; -webkit-user-select: none; user-select: none; }
+.board-dragging [data-board-row] { pointer-events: none; transition: transform var(--dur-fast) var(--ease-out); }
+.board-dragging :is(.select-item, .bs-row).active { background: none; box-shadow: none; }
+.board-dragging .select-item[data-held], .board-dragging [data-held] .bs-row { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.select-item[data-held] > *, [data-held] .bs-row > * { opacity: 0.35; }
+.board-dragging [data-held] :is(.board-grip, .bs-more) { visibility: hidden; }
+.board-dragging .board-ghost {
+  position: fixed; z-index: var(--z-badge); box-sizing: border-box; margin: 0; pointer-events: none; transition: none;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); box-shadow: var(--shadow-pop);
+}
+.board-ghost .board-grip { opacity: 1; }
+.board-ghost kbd { visibility: hidden; }
+.board-moves { display: flex; flex-wrap: wrap; gap: var(--sp-2h); padding: var(--sp-2) var(--sp-3h) var(--sp-3); }
+.board-moves button { min-height: var(--tap-desk); padding: 0 var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.board-moves button:hover, .board-moves button:active, .board-moves button:focus-visible { background: var(--surface-2); }
+.board-moves button[aria-disabled] { color: var(--muted); background: none; border-style: dashed; cursor: default; }
+@media (max-width: 720px), (hover: none) { .board-moves button { min-height: var(--tap); } }
+@media (max-width: 720px) {
+  .board-grip { opacity: 1; width: var(--tap); height: var(--tap); margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) 0; }
+}
 
 /* confirm dialog */
 .confirm-overlay { z-index: var(--z-confirm); align-items: center; background: var(--scrim); }
@@ -3799,16 +3834,13 @@ body:has(.dock) .toaster { bottom: var(--dock-room); }
 .bs-row { display: flex; align-items: center; gap: var(--sp-4); min-height: calc(var(--tap) + var(--sp-2)); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3h); border-radius: var(--r-sm); cursor: pointer; }
 .bs-row.active { background: var(--accent-soft); }
 .bs-row.current .profile-name { color: var(--accent-text); }
-.bs-row.low .profile-avatar { opacity: 0.6; }
-.bs-row.low .profile-name { font-weight: 500; color: var(--muted); }
+:is(.bs-row.low, .select-item[data-low]) .profile-avatar { opacity: 0.6; }
+:is(.bs-row.low, .select-item[data-low]) .profile-name { font-weight: 500; color: var(--muted); }
 .bs-row.current.low .profile-name { color: var(--accent-text); }
 .bs-row .need-chip, .bs-row kbd { flex: none; white-space: nowrap; }
 .bs-current { flex: none; font-size: var(--fs-2xs); font-weight: 600; color: var(--accent-text); white-space: nowrap; }
 .bs-more { flex: none; width: 36px; height: 36px; color: var(--muted); opacity: 0; transition: opacity var(--dur-fast); }
 .bs-row:hover .bs-more, .bs-row.active .bs-more, .bs-more.open, .bs-more:focus-visible { opacity: 1; }
-.bs-menu { display: flex; justify-content: flex-end; padding: var(--sp-1) var(--sp-2) var(--sp-2); }
-.bs-menu button { min-height: var(--tap); padding: 0 var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); font: inherit; cursor: pointer; }
-.bs-menu button:hover, .bs-menu button:focus-visible { background: var(--surface-2); }
 .bs-group {
   display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin: var(--sp-2) var(--sp-3h) 0; padding: 0; border: 0; background: none; cursor: pointer;
   color: var(--muted); font: inherit; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; text-align: left;
@@ -3819,6 +3851,7 @@ body:has(.dock) .toaster { bottom: var(--dock-room); }
 @media (hover: none) { .bs-more { opacity: 1; } }
 @media (max-width: 720px) {
   .bs-more { opacity: 1; width: var(--tap); height: var(--tap); }
+  .bs-row .board-grip { margin: 0; }
   .bs-row kbd, .switcher-foot.bs-foot { display: none; }
   .bs-list { max-height: 70dvh; }
 }

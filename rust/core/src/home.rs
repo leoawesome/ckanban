@@ -36,6 +36,9 @@ pub fn user_name() -> Option<String> {
     passwd().map(|p| p.1).filter(|n| !n.is_empty()).or_else(|| std::env::var("USER").ok().filter(|u| !u.is_empty()))
 }
 
+/// The boards in the user's own order (`{"order": [slug, …]}`), saved by `PUT /api/profiles`.
+pub const BOARD_ORDER_FILE: &str = "board-order.json";
+
 /// The data folder: `CKANBAN_HOME` when set (even empty, like `??`), else `~/.claude-kanban`.
 #[derive(Clone, Debug)]
 pub struct DataDir {
@@ -122,8 +125,17 @@ impl DataDir {
         Some(profile)
     }
 
-    /// `Store.listProfiles`: every readable board, oldest first (by `createdAt`). Errors when `profiles/` is missing,
-    /// as Bun's readdirSync does.
+    /// The boards' slugs in the order the user dragged them into (`board-order.json`): empty when none was ever moved,
+    /// or when the file is missing or damaged. It can name a board that is gone and miss a newer one.
+    pub fn board_order(&self) -> Vec<String> {
+        let saved = crate::datafile::read_json(&self.root.join(BOARD_ORDER_FILE)).ok().flatten();
+        let order = saved.as_ref().and_then(|v| v.get("order")).and_then(|v| v.as_array());
+        order.map(|l| l.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    }
+
+    /// `Store.listProfiles`: every readable board in the user's order, then the ones it doesn't name (never moved, or made
+    /// since), oldest first (by `createdAt`). "Less used" boards aren't put last here: the lists on screen do that. Errors
+    /// when `profiles/` is missing, as Bun's readdirSync does.
     pub fn list_profiles(&self) -> io::Result<Vec<Profile>> {
         let mut out = Vec::new();
         for e in std::fs::read_dir(self.profiles_dir())? {
@@ -134,7 +146,9 @@ impl DataDir {
         }
         // Bun's localeCompare on ISO times orders them like a plain compare. A board without createdAt (Bun throws
         // there) sorts first.
-        out.sort_by(|a, b| a.created_at().cmp(b.created_at()));
+        let order = self.board_order();
+        let place = |p: &Profile| p.slug().and_then(|s| order.iter().position(|o| o == s)).unwrap_or(usize::MAX);
+        out.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| a.created_at().cmp(b.created_at())));
         Ok(out)
     }
 }

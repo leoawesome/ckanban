@@ -96,7 +96,7 @@ impl Files {
         })
     }
 
-    /// Every readable board's slug, oldest first (`listProfiles`).
+    /// Every readable board's slug, in the user's order (`list_profiles`).
     pub fn boards(&self) -> Vec<(String, PathBuf)> {
         self.dir
             .list_profiles()
