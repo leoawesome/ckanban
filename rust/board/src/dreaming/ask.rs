@@ -1,5 +1,5 @@
 //! The three AI calls of a night and what the board makes of their answers. None has a tool: the board hands over the
-//! records, and only what passes the board's own checks goes on.
+//! records, looks up what an answer asks for (`lookup.rs`), and only what passes the board's own checks goes on.
 //! - the finder reads one part of a board's new records and proposes changes, tickets and habits it saw;
 //! - the proof reviewer gets the original records each proposal names, and says whether they really show it;
 //! - the help reviewer gets what the teammates know already, the whole text to be changed, what the code and the
@@ -39,13 +39,13 @@ const EVERY: usize = 10_000;
 const PROOFS: usize = 6;
 
 /// The marks around the texts of one prompt. Nobody who wrote a text can know them.
-struct Marks(String);
+pub(super) struct Marks(String);
 
 impl Marks {
-    fn new() -> Marks {
+    pub(super) fn new() -> Marks {
         Marks(ckanban_core::atomic::new_id())
     }
-    fn around(&self, t: &str) -> String {
+    pub(super) fn around(&self, t: &str) -> String {
         format!("<<<{0}\n{1}\n{0}>>>\n", self.0, t.trim_end())
     }
 }

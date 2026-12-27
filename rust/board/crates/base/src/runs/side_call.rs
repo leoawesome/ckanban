@@ -17,6 +17,9 @@ pub use crate::provider::claude::side_call::{READ_TOOLS, SideCaller, helper_env,
 #[derive(Debug, Clone, Default)]
 pub struct SideCallInput {
     pub prompt: String,
+    /// Texts after the prompt, in order: what was looked up for the answers before (`dreaming/lookup.rs`). Claude gets each
+    /// as a part of its own, so what it read in the call before is not paid in full again; any other AI gets one text.
+    pub more: Vec<String>,
     pub system: String,
     /// Default: haiku.
     pub model: Option<String>,
@@ -34,6 +37,16 @@ pub struct SideCallInput {
     pub job: Option<&'static str>,
     /// The effort level for an AI other than Claude (filled in from the board's setting for that AI).
     pub effort: Option<String>,
+}
+
+impl SideCallInput {
+    /// The call for an AI that takes one text.
+    pub fn in_one(mut self) -> SideCallInput {
+        for m in std::mem::take(&mut self.more) {
+            self.prompt = format!("{}\n\n{m}", self.prompt);
+        }
+        self
+    }
 }
 
 /// A failed call may still have cost money: `cost_usd` then.

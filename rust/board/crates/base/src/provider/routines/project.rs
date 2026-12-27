@@ -32,7 +32,7 @@ fn found_name(file: &File) -> Option<String> {
 }
 
 /// A name that hides a file or says it may hold a secret. Wide on purpose: an explanation can do without `tokens.css`.
-fn private_name(name: &str) -> bool {
+pub fn private_name(name: &str) -> bool {
     let n = name.to_lowercase().replace('\u{17f}', "s");
     let key = n.strip_prefix("id_").is_some_and(|k| ["rsa", "dsa", "ecdsa", "ed25519"].iter().any(|t| k.starts_with(t)));
     n.starts_with('.') || key || n == "auth.json" || n.ends_with(".env") || n.contains(".env.")
@@ -40,11 +40,31 @@ fn private_name(name: &str) -> bool {
         || [".key", ".pem", ".p12", ".pfx", ".keystore", ".jks"].iter().any(|e| n.ends_with(e))
 }
 
-pub(super) fn open(root: &Path) -> Option<File> {
+pub fn open(root: &Path) -> Option<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(root).ok()
 }
 
 fn read(root: &File, path: &str, offset: u64) -> Option<String> {
+    let mut file = find(root, path)?;
+    if offset > file.metadata().ok()?.len() { return None; }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(16 * 1024).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) { return None; }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A whole project text file by the same rules, None when it is longer than `max` bytes.
+pub fn whole(root: &File, path: &str, max: u64) -> Option<String> {
+    let file = find(root, path)?;
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max || bytes.contains(&0) { return None; }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Opens a file of the project, through no link and under no private name.
+fn find(root: &File, path: &str) -> Option<File> {
     let mut file = root.try_clone().ok()?;
     let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -61,12 +81,7 @@ fn read(root: &File, path: &str, offset: u64) -> Option<String> {
         if found_name(&file).is_none_or(|n| private_name(&n)) { return None; }
     }
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.nlink() != 1 || offset > meta.len() { return None; }
-    file.seek(SeekFrom::Start(offset)).ok()?;
-    let mut bytes = Vec::new();
-    file.take(16 * 1024).read_to_end(&mut bytes).ok()?;
-    if bytes.contains(&0) { return None; }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    (meta.is_file() && meta.nlink() == 1).then_some(file)
 }
 
 pub(super) fn reply(root: &File, args: &Value) -> Value {

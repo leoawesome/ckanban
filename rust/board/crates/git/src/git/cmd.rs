@@ -38,11 +38,27 @@ const PIPE_GRACE: Duration = Duration::from_secs(2);
 /// holds for the helpers the command starts too (`git fetch` leaves the talking to `git-remote-https` or `ssh`): they
 /// share a process group of their own and are killed with it, so a silent server can't hold the caller.
 pub async fn run(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: Option<Duration>) -> RunResult {
-    run_input(cmd, cwd, env, timeout, None).await
+    go(cmd, cwd, env, timeout, None, usize::MAX).await
+}
+
+/// `run` that keeps at most `max` bytes of output: with more the command is stopped, and the result is code -1 with "too
+/// much output" in stderr. For commands whose output grows with the project (`git grep`, `git log`).
+pub async fn run_max(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: Option<Duration>, max: usize) -> RunResult {
+    let mut r = go(cmd, cwd, env, timeout, None, max).await;
+    if r.stdout.len() > max {
+        r.code = -1;
+        r.stdout.clear();
+        r.stderr = "too much output".into();
+    }
+    r
 }
 
 /// `run` with `input` written to the command's stdin (closed after it).
 pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: Option<Duration>, input: Option<&[u8]>) -> RunResult {
+    go(cmd, cwd, env, timeout, input, usize::MAX).await
+}
+
+async fn go(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: Option<Duration>, input: Option<&[u8]>, max: usize) -> RunResult {
     let Some((bin, args)) = cmd.split_first() else {
         return RunResult { code: -1, stdout: String::new(), stderr: "no command".into() };
     };
@@ -71,8 +87,8 @@ pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: 
             let _ = stdin.write_all(&bytes).await;
         });
     }
-    let (read_out, out) = pump(child.stdout.take().expect("piped"));
-    let (read_err, err) = pump(child.stderr.take().expect("piped"));
+    let (read_out, out) = pump(child.stdout.take().expect("piped"), max);
+    let (read_err, err) = pump(child.stderr.take().expect("piped"), max);
     let mut timed_out = false;
     let status = match timeout {
         Some(t) => match tokio::time::timeout(t, child.wait()).await {
@@ -118,8 +134,9 @@ pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: 
     RunResult { code, stdout, stderr }
 }
 
-/// Reads `r` to its end into a shared buffer, so what came is there even when the reader is stopped before the end.
-fn pump(mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> (tokio::task::JoinHandle<()>, Arc<parking_lot::Mutex<Vec<u8>>>) {
+/// Reads `r` to its end into a shared buffer, so what came is there even when the reader is stopped before the end. Past
+/// `max` bytes it stops and closes the pipe, which ends the command at its next write.
+fn pump(mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static, max: usize) -> (tokio::task::JoinHandle<()>, Arc<parking_lot::Mutex<Vec<u8>>>) {
     let buf = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let into = buf.clone();
     let task = tokio::spawn(async move {
@@ -127,7 +144,13 @@ fn pump(mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> (tokio::ta
         loop {
             match r.read(&mut chunk).await {
                 Ok(0) | Err(_) => break,
-                Ok(n) => into.lock().extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    let mut b = into.lock();
+                    b.extend_from_slice(&chunk[..n]);
+                    if b.len() > max {
+                        break;
+                    }
+                }
             }
         }
     });
@@ -367,7 +390,8 @@ mod tests {
         let r = run(&["sh", "-c", "sleep 40 & echo $!; echo partial >&2; wait"], d.path(), &[], Some(Duration::from_secs(5))).await;
         let took = started.elapsed();
         assert!(took < Duration::from_secs(20), "held by the helper for {took:?}");
-        assert_eq!((r.code, r.stderr.as_str()), (-1, "partial\ntimed out after 5s"));
+        // On a busy Mac the shell may live long enough to say that its helper was killed.
+        assert!(r.code == -1 && r.stderr.starts_with("partial\n") && r.stderr.ends_with("timed out after 5s"), "{r:?}");
         let helper: i32 = r.stdout.trim().parse().expect("the helper's process id");
         assert!(is_gone(helper).await, "the helper {helper} still runs");
     }
@@ -419,6 +443,17 @@ mod tests {
         let r = run(&["git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"], &copy, &[], limit).await;
         assert!(r.ok(), "{}", r.stderr);
         assert!(run(&["git", "rev-parse", "--verify", "origin/main"], &copy, &[], limit).await.ok());
+    }
+
+    #[tokio::test]
+    async fn a_command_with_too_much_output_is_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let limit = Some(Duration::from_secs(60));
+        let started = Instant::now();
+        let r = run_max(&["yes"], d.path(), &[], limit, 100_000).await;
+        assert_eq!(r, RunResult { code: -1, stdout: String::new(), stderr: "too much output".into() });
+        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
+        assert_eq!(run_max(&["echo", "short"], d.path(), &[], limit, 100_000).await.stdout, "short\n");
     }
 
     #[tokio::test]

@@ -747,6 +747,10 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             let secrets = secrets_of(root);
             Arc::new(move |t: &str| crate::outside::bugreport::mask_tokens(&mask::mask_text(t, &secrets()[..])))
         },
+        mask_files: {
+            let (secrets, own) = (secrets_of(root), crate::share::keys::OwnKeys::new(root));
+            Arc::new(move |t: &str| crate::outside::bugreport::mask_tokens(&mask::ShareMask::new(own.with(secrets())).text(t)))
+        },
     });
     dreaming.start();
     let chatpage = ckanban_board::chatpage::ChatPage::new(ckanban_board::chatpage::Deps {

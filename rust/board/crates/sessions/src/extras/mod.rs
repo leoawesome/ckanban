@@ -79,6 +79,9 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
                     (ai, None)
                 }
             };
+            if ai != provider::CLAUDE {
+                i = i.in_one();
+            }
             match ai {
                 provider::CLAUDE => providers.claude().side_call(i).await,
                 provider::CODEX => provider::routines::codex_job(&providers, i).await,

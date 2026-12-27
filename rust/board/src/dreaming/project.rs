@@ -63,7 +63,7 @@ pub fn look(folder: &Path) -> (bool, Vec<String>) {
 }
 
 /// A version history is there, but git can't read it: the folder only looks like a plain one.
-fn unread_history(folder: &Path) -> bool {
+pub(crate) fn unread_history(folder: &Path) -> bool {
     let real = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
     real.ancestors().any(|d| std::fs::symlink_metadata(d.join(".git")).is_ok())
 }
@@ -295,27 +295,11 @@ fn walk(root: &Path, dir: &Path, depth: usize, left: &mut usize, f: &mut dyn FnM
     }
 }
 
-/// Where the project's main version has `words` already: at most `max` lines, `path:line:text`.
-pub fn search(folder: &Path, base: Option<&str>, words: &str, max: usize) -> Vec<String> {
-    let kind = block(repo::repo_kind(folder, false));
-    let mut out = Vec::new();
-    if kind.committed() {
-        let Some(at) = block(repo::resolve_base_branch(folder, base.unwrap_or(""))) else { return out };
-        let r = git(folder, &["grep", "-n", "-I", "-i", "-F", "--max-count=3", "-e", words, &at, "--"], QUICK);
-        out.extend(r.stdout.lines().take(max).map(|l| super::read::clip(l.strip_prefix(&format!("{at}:")).unwrap_or(l).trim(), 220)));
-        return out;
-    }
-    let (mut left, find) = (3_000, words.to_lowercase());
-    walk(folder, folder, 0, &mut left, &mut |rel, p| {
-        if out.len() >= max || std::fs::metadata(p).map_or(true, |m| m.len() > 300_000) {
-            return;
-        }
-        let Ok(t) = std::fs::read_to_string(p) else { return };
-        for (i, l) in t.lines().enumerate().filter(|(_, l)| l.to_lowercase().contains(&find)).take(2) {
-            out.push(super::read::clip(&format!("{rel}:{}:{}", i + 1, l.trim()), 220));
-        }
-    });
-    out.truncate(max);
+/// The files of a folder without version history, by path (at most the entries `walk` allows).
+pub(crate) fn plain_files(folder: &Path) -> Vec<String> {
+    let (mut left, mut out) = (20_000, Vec::new());
+    walk(folder, folder, 0, &mut left, &mut |rel, _| out.push(rel.to_string()));
+    out.sort();
     out
 }
 

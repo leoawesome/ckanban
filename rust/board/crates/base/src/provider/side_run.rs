@@ -71,6 +71,7 @@ pub fn side_result(events: &[Value], code: i32, stderr: &str, schema: bool, mode
 /// Makes the call through `p.start`, stopped after the call's timeout (default 90 s). Nothing is priced: these AIs
 /// report no dollars.
 pub fn side_run(p: &dyn Provider, i: SideCallInput) -> BoxFuture<'static, SideCallResult> {
+    let i = i.in_one();
     let setup = side_setup(&i);
     let _ = std::fs::create_dir_all(&setup.cwd);
     let model = i.model.clone().unwrap_or_else(|| p.id().to_string());

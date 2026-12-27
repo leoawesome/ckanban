@@ -2,7 +2,7 @@
 //! The collector labels outside text and excludes roles. Recheck every revision before
 //! using an answer.
 mod grok;
-mod project;
+pub mod project;
 mod transport;
 pub use grok::grok_job;
 pub use transport::codex_job;

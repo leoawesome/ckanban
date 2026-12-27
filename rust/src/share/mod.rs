@@ -21,7 +21,7 @@ mod files;
 pub mod gate;
 mod keybox;
 mod keyfiles;
-mod keys;
+pub(crate) mod keys;
 pub mod messages;
 pub mod owner;
 mod plain;

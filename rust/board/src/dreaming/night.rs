@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
@@ -17,6 +17,7 @@ use ckanban_core::time::{day_key, iso, now_ms, value_ms};
 use super::ask::{self, Habit, Notes, Part, Verdict};
 use super::change::{DOING, Done, Proposal};
 use super::known::{self, Known};
+use super::lookup::{self, Place};
 use super::read::{self, New, Ways, one_line};
 use super::things::Thing;
 use super::store::{self, DAY_MS, Files, list, s};
@@ -54,6 +55,11 @@ const NIGHT_PARTS: usize = 12;
 const WINDOW_DAYS: f64 = 7.0;
 /// Between two looks at how the user worked over the last two weeks, on a board with something new.
 const LOOK_BACK_DAYS: f64 = 6.5;
+/// Times an AI may look things up before each answer of the normal work: every time costs a call.
+const LOOKS: usize = 2;
+/// The longest one round of look-ups may take, well past the limits inside it (`lookup.rs`).
+const LOOK_MAX: std::time::Duration = std::time::Duration::from_secs(180);
+const LOOK_WHEN: &str = "Look something up only when it can change your answer: whether something is there already, what a file says now, how a ticket ended. Often you need nothing.";
 /// The answers of a night are kept this long.
 const NIGHTS_DAYS: f64 = 90.0;
 
@@ -80,7 +86,7 @@ fn failed(e: impl std::fmt::Display) -> Bad {
 
 /// What the night took so far.
 #[derive(Default)]
-struct Took {
+pub(super) struct Took {
     ai: Option<String>,
     claude: bool,
     cost: f64,
@@ -89,10 +95,21 @@ struct Took {
     parts: usize,
     /// There is more to read than one night does.
     more: bool,
+    /// What was looked up since the last answers were saved.
+    looked: Vec<String>,
+}
+
+/// Whose records an AI works on, and where it may look things up.
+pub(super) struct Desk {
+    pub board: String,
+    pub place: Place,
+    /// A look-up that never came back (a drive that is gone): nothing more is looked up for this board tonight.
+    pub stuck: AtomicBool,
 }
 
 /// How far a night is with one board.
 struct Work {
+    desk: Option<Arc<Desk>>,
     slug: String,
     on_at: f64,
     /// Read up to here; None before the first look.
@@ -302,13 +319,29 @@ impl Dreaming {
         tokio::task::spawn_blocking(move || f(&d)).await.map_err(failed)?.map_err(failed)
     }
 
+    /// What an answer asked for. The limits inside `look_up` hold between two files; one read that hangs is left behind.
+    async fn looked_up(self: &Arc<Self>, desk: &Arc<Desk>, l: Vec<Value>) -> Result<String, Bad> {
+        const NOT: &str = "Nothing could be looked up: reading the project took too long.";
+        if desk.stuck.load(Ordering::Relaxed) {
+            return Ok(NOT.into());
+        }
+        let on = desk.clone();
+        match tokio::time::timeout(LOOK_MAX, self.off(move |d| Ok(d.look_up(&on.board, &on.place, &l)))).await {
+            Ok(r) => r,
+            Err(_) => {
+                desk.stuck.store(true, Ordering::Relaxed);
+                Ok(NOT.into())
+            }
+        }
+    }
+
     async fn night(self: &Arc<Self>, run: Running, boards: Vec<(String, f64)>) {
         let mut took = Took::default();
         let (mut bad, mut any) = (None, false);
         match self.off(|d| { let r = d.finish_journal(); d.offers_now()?; r }).await {
             Ok(_) => {
                 // One part of each board in turn, so one with weeks to catch up on doesn't keep the others waiting.
-                let mut work: std::collections::VecDeque<Work> = boards.into_iter().map(|(slug, on_at)| Work { slug, on_at, from: None, until: now_ms() - SETTLE_MS, new: New::default(), gathered: 0.0, counted: false, looked: false }).collect();
+                let mut work: std::collections::VecDeque<Work> = boards.into_iter().map(|(slug, on_at)| Work { desk: None, slug, on_at, from: None, until: now_ms() - SETTLE_MS, new: New::default(), gathered: 0.0, counted: false, looked: false }).collect();
                 while let Some(mut w) = work.pop_front() {
                     match self.board(&run, &mut w, &mut took).await {
                         Ok((did, left)) => {
@@ -364,13 +397,16 @@ impl Dreaming {
     }
 
     /// One AI answer, asked again once when it failed for a passing reason or can't be read.
-    async fn ask<T>(self: &Arc<Self>, board: &str, system: &str, prompt: &str, took: &parking_lot::Mutex<&mut Took>, read: impl Fn(&str) -> Option<T>) -> Result<(T, String), Bad> {
+    /// Up to `looks` times it may look things up first (`lookup.rs`); each time is a call of its own.
+    pub(super) async fn ask<T>(self: &Arc<Self>, desk: &Arc<Desk>, system: &str, prompt: &str, looks: usize, took: &parking_lot::Mutex<&mut Took>, read: impl Fn(&str) -> Option<T>) -> Result<(T, String), Bad> {
+        let board = desk.board.as_str();
+        let (mut more, mut left, mut tries): (Vec<String>, usize, usize) = (Vec::new(), looks, 2);
         let mut last = ("failed", "The AI's answer couldn't be read.".to_string());
         // No key goes to the AI, wherever it stands: a message, a run's command, a file.
         let whole = prompt.to_string();
         let prompt = self.off(move |d| Ok((d.d.mask)(&whole))).await?;
-        for _ in 0..2 {
-            let input = SideCallInput { prompt: prompt.clone(), system: system.into(), model: Some("sonnet".into()), timeout_ms: Some(CALL_MS), board: Some(board.into()), job: Some(SMALL), ..Default::default() };
+        while tries > 0 {
+            let input = SideCallInput { prompt: prompt.clone(), more: more.clone(), system: system.into(), model: Some("sonnet".into()), timeout_ms: Some(CALL_MS), board: Some(board.into()), job: Some(SMALL), ..Default::default() };
             let (ai, off) = self.off({ let b = board.to_string(); move |d| Ok(d.ai_of(&b)) }).await?;
             if let Some(why) = off {
                 eprintln!("[dreaming] {board}: {why}");
@@ -384,13 +420,25 @@ impl Dreaming {
                         (t.ai, t.claude) = (Some(name.into()), ai == provider::CLAUDE);
                         t.cost += cost_usd;
                     }
+                    if left > 0 && let Some(l) = lookup::wanted(&text) {
+                        left -= 1;
+                        took.lock().looked.extend(l.iter().map(|q| read::clip(&(self.d.mask_files)(&one_line(&q.to_string())), 200)));
+                        let found = self.looked_up(desk, l).await?;
+                        if desk.stuck.load(Ordering::Relaxed) {
+                            left = 0;
+                        }
+                        more.push(lookup::found(&found, left));
+                        continue;
+                    }
                     if let Some(v) = read(&text) {
                         return Ok((v, text));
                     }
+                    tries -= 1;
                     eprintln!("[dreaming] {board}: an answer that can't be read: {}", read::clip(&one_line(&text), 300));
                     last = ("failed", "The AI's answer couldn't be read.".into());
                 }
                 SideCallResult::Err { error, cost_usd } => {
+                    tries -= 1;
                     took.lock().cost += cost_usd.unwrap_or(0.0);
                     eprintln!("[dreaming] {board}: {error}");
                     if is_limit_text(&error) {
@@ -471,7 +519,14 @@ impl Dreaming {
             let (n, mut did, none) = (shares.len(), false, New::default());
             for (i, groups) in shares.into_iter().enumerate() {
                 let here = Here { from, until: end, place: if i + 1 == n { end } else { from }, left: if i == 0 { left } else { 0 }, ways: std::mem::take(&mut ways), looked_back };
-                did |= self.part(run, &w.slug, if i == 0 { &part } else { &none }, groups, here, took).await?;
+                let desk = match &w.desk {
+                    Some(d) => d.clone(),
+                    None => {
+                        let b = w.slug.clone();
+                        w.desk.insert(Arc::new(self.off(move |d| Ok(Desk { place: d.place(&b), board: b, stuck: AtomicBool::new(false) })).await?)).clone()
+                    }
+                };
+                did |= self.part(run, &desk, if i == 0 { &part } else { &none }, groups, here, took).await?;
                 took.parts += 1;
             }
             took.messages += messages;
@@ -484,8 +539,9 @@ impl Dreaming {
         }
     }
 
-    async fn part(self: &Arc<Self>, run: &Running, slug: &str, part: &New, groups: Vec<read::Group>, at: Here, took: &mut Took) -> Result<bool, Bad> {
+    async fn part(self: &Arc<Self>, run: &Running, desk: &Arc<Desk>, part: &New, groups: Vec<read::Group>, at: Here, took: &mut Took) -> Result<bool, Bad> {
         self.step(run, "reading");
+        let slug = desk.board.as_str();
         let b = slug.to_string();
         // A quiet night gets a shorter list of what is known: that list is most of its cost.
         let new = part.said.iter().map(|m| m.own.len().min(read::SHOWN) + 100).sum::<usize>() + 1_500 * groups.len();
@@ -512,7 +568,7 @@ impl Dreaming {
         let took = parking_lot::Mutex::new(took);
         let date = run.date.clone();
         let prompt = ask::find_prompt(slug, &p, known.shared, &list, &habits, &earlier, at.left);
-        let (mut found, finder) = self.ask(slug, &ask::FIND_SYSTEM, &prompt, &took, |t| ask::parse(t, &p, &known, slug, &date)).await?;
+        let (mut found, finder) = self.ask(desk, &with_looks(&ask::FIND_SYSTEM), &prompt, LOOKS, &took, |t| ask::parse(t, &p, &known, slug, &date)).await?;
 
         // What the board can tell by itself, before anyone reviews it.
         let mut turned: Vec<Value> = found.refused.iter().map(|(t, why)| turned(t, why, "board")).collect();
@@ -527,7 +583,7 @@ impl Dreaming {
             None => true,
         });
         let mut proposals = found.proposals;
-        let (b2, mut asked) = (slug.to_string(), proposals.clone());
+        let (b2, mut asked, desk2) = (slug.to_string(), proposals.clone(), desk.clone());
         let known = Arc::new(known);
         let k2 = known.clone();
         let shown: Vec<Value> = proposals.iter().map(|x| found.habit_of.get(&x.id).map_or(Value::Null, |id| kept[id]["seen"].clone())).collect();
@@ -535,7 +591,7 @@ impl Dreaming {
             for (x, seen) in asked.iter_mut().zip(shown).filter(|(x, _)| x.sources.is_empty()) {
                 x.sources = d.where_seen(&b2, &seen);
             }
-            let there = d.there(&b2, &k2, &mut asked);
+            let there = d.there(&b2, &desk2.place, &k2, &mut asked);
             Ok((asked, there))
         }).await?;
         proposals = there.0;
@@ -567,7 +623,7 @@ impl Dreaming {
             let prove = async {
                 let mut out = (Vec::new(), Vec::new());
                 for (r, hr) in proofs {
-                    let (v, text) = self.ask(slug, &ask::PROOF_SYSTEM, &ask::proof_prompt(&x[r.clone()], &h[hr], &p, &known, &notes), &took, |t| ask::verdicts(t, r.len())).await?;
+                    let (v, text) = self.ask(desk, &with_looks(&ask::PROOF_SYSTEM), &ask::proof_prompt(&x[r.clone()], &h[hr], &p, &known, &notes), LOOKS, &took, |t| ask::verdicts(t, r.len())).await?;
                     out.0.extend(v);
                     out.1.push(text);
                 }
@@ -576,7 +632,7 @@ impl Dreaming {
             let helped = async {
                 let mut out = (Vec::new(), Vec::new());
                 for r in helps {
-                    let (v, text) = self.ask(slug, &ask::HELP_SYSTEM, &ask::help_prompt(&x[r.clone()], &known, &there[r.clone()], &earlier, &notes), &took, |t| ask::verdicts(t, r.len())).await?;
+                    let (v, text) = self.ask(desk, &with_looks(&ask::HELP_SYSTEM), &ask::help_prompt(&x[r.clone()], &known, &there[r.clone()], &earlier, &notes), LOOKS, &took, |t| ask::verdicts(t, r.len())).await?;
                     out.0.extend(v);
                     out.1.push(text);
                 }
@@ -611,7 +667,7 @@ impl Dreaming {
             "habits": habits, "habitOf": found.habit_of, "asked": due, "refused": refused, "lookedBack": at.looked_back.then(|| iso(at.until)),
         });
         let answers = json!({
-            "board": slug, "from": iso(at.from), "until": iso(at.until), "messages": part.said.len(), "notShown": { "known": cut, "searches": at.left }, "daysBefore": at.ways.list.len(), "proposals": proposals, "turnedDown": turned, "agreed": agreed.iter().map(|x| &x.id).collect::<Vec<_>>(),
+            "board": slug, "from": iso(at.from), "until": iso(at.until), "messages": part.said.len(), "notShown": { "known": cut, "searches": at.left }, "daysBefore": at.ways.list.len(), "lookedUp": std::mem::take(&mut took.lock().looked), "proposals": proposals, "turnedDown": turned, "agreed": agreed.iter().map(|x| &x.id).collect::<Vec<_>>(),
             "answers": { "finder": finder, "proof": proof.1.join("\n\n"), "help": help.1.join("\n\n") },
         });
         let (date, night) = (run.date.clone(), run.at.clone());
@@ -819,7 +875,7 @@ impl Dreaming {
     /// What the project's main version and the tickets have about each proposal already. A project file that can't
     /// be changed on its own now is marked for a ticket, so the reviewers see it as one. Before a ticket is offered the other
     /// boards' tickets are looked through too: the same wish may be on another board.
-    fn there(&self, board: &str, k: &Known, l: &mut [Proposal]) -> Vec<String> {
+    fn there(&self, board: &str, place: &Place, k: &Known, l: &mut [Proposal]) -> Vec<String> {
         let folder = self.project(board).ok();
         let tickets = self.d.core.index.list(board);
         let others: Vec<String> = self.data().list_profiles().unwrap_or_default().iter().filter_map(|p| p.slug().map(str::to_string)).filter(|b| b != board).collect();
@@ -835,8 +891,9 @@ impl Dreaming {
             }
             let mut lines = Vec::new();
             for w in &x.look {
-                if let Some(f) = folder.as_ref().filter(|_| !k.no_folder) {
-                    lines.extend(project::search(&f.folder, f.base.as_deref(), w, 6).into_iter().map(|l| format!("- in the project: {l}")));
+                if !k.no_folder && w.trim().chars().count() > 1 {
+                    let found = place.lines(&*self.d.mask_files, std::slice::from_ref(w), None, 6).unwrap_or_default().0;
+                    lines.extend(found.into_iter().map(|l| format!("- in the project: {l}")));
                 }
                 let low = w.to_lowercase();
                 let hit = tickets.tickets.iter().rev().filter(|t| t.title.to_lowercase().contains(&low)).take(8);
@@ -857,6 +914,10 @@ impl Dreaming {
         }
         out
     }
+}
+
+fn with_looks(system: &str) -> String {
+    format!("{system}\n\n{}\n{LOOK_WHEN}", lookup::HOW)
 }
 
 /// What makes a proposal the same as an earlier one: its new words, or the thing it takes away or switches off.

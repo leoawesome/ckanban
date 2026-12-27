@@ -41,6 +41,9 @@ fn args_as(i: &SideCallInput, events: bool) -> Vec<String> {
         a[2] = "stream-json".into();
         a.push("--verbose".into());
     }
+    if !i.more.is_empty() {
+        a.extend(["--input-format".to_string(), "stream-json".into()]);
+    }
     if let Some(s) = &i.json_schema {
         a.extend(["--json-schema".to_string(), js::stringify(s)]);
     }
@@ -50,6 +53,16 @@ fn args_as(i: &SideCallInput, events: bool) -> Vec<String> {
     a.extend(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project", "--system-prompt"].iter().map(|s| s.to_string()));
     a.push(i.system.clone());
     a
+}
+
+/// What goes to stdin: the prompt as it is, or one message with a part for the prompt and for each text after it. A part
+/// that was sent in a call minutes ago is read from Claude's cache.
+fn input_of(i: &SideCallInput) -> String {
+    if i.more.is_empty() {
+        return i.prompt.clone();
+    }
+    let parts: Vec<Value> = std::iter::once(&i.prompt).chain(&i.more).map(|t| serde_json::json!({ "type": "text", "text": t })).collect();
+    format!("{}\n", js::stringify(&serde_json::json!({ "type": "user", "message": { "role": "user", "content": parts } })))
 }
 
 /// Environment variables that mark a process as a child of a Claude session (`PARENT_MARKERS` in `artifact.ts`).
@@ -136,7 +149,9 @@ impl SideCaller {
             std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect()
         });
         let mut cmd = tokio::process::Command::new(&bin);
-        cmd.args(args_as(i, no_credit)).current_dir(&cwd).env_clear().envs(helper_env(env));
+        // Parts of a message go in as events, and then the answer comes as events too.
+        let events = no_credit || !i.more.is_empty();
+        cmd.args(args_as(i, events)).current_dir(&cwd).env_clear().envs(helper_env(env));
         if let Some(dir) = account {
             cmd.env("CLAUDE_CONFIG_DIR", dir);
         }
@@ -148,7 +163,7 @@ impl SideCaller {
         drop(starting);
         let model = i.model.clone().unwrap_or_else(|| "haiku".into());
         let mut stdin = child.stdin.take();
-        let prompt = i.prompt.clone();
+        let prompt = input_of(i);
         let writer = tokio::spawn(async move {
             if let Some(s) = stdin.as_mut() {
                 let _ = s.write_all(prompt.as_bytes()).await;
@@ -162,7 +177,7 @@ impl SideCaller {
         let read_out = async {
             let mut b = Vec::new();
             let Some(mut o) = out else { return (b, None) };
-            if !no_credit {
+            if !events {
                 let _ = o.read_to_end(&mut b).await;
                 return (b, None);
             }
@@ -174,7 +189,7 @@ impl SideCaller {
                 let ev = js::parse(&String::from_utf8_lossy(&line)).filter(Value::is_object);
                 if let Some(now) = ev.as_ref().and_then(super::runner::credit_of) {
                     credit = now;
-                    if credit.is_some() && !answered {
+                    if no_credit && credit.is_some() && !answered {
                         over.notify_one();
                         return (Vec::new(), credit);
                     }
@@ -263,6 +278,19 @@ pub fn parse_side_result(out: &str, code: i32, err: &str, model: &str) -> SideCa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_after_the_prompt_are_parts_of_one_message() {
+        let mut i = SideCallInput { prompt: "p".into(), ..Default::default() };
+        assert_eq!(input_of(&i), "p");
+        assert!(!args_as(&i, false).contains(&"--input-format".to_string()));
+        i.more = vec!["found \"x\"".into(), "and y".into()];
+        let v: Value = serde_json::from_str(&input_of(&i)).unwrap();
+        assert_eq!(v["message"]["content"], serde_json::json!([{ "type": "text", "text": "p" }, { "type": "text", "text": "found \"x\"" }, { "type": "text", "text": "and y" }]));
+        let a = args_as(&i, true);
+        assert!(a.windows(2).any(|w| w == ["--input-format", "stream-json"]) && a.windows(2).any(|w| w == ["--tools", ""]), "still without a tool");
+        assert_eq!(i.in_one().prompt, "p\n\nfound \"x\"\n\nand y");
+    }
 
     #[test]
     fn parses_answers() {

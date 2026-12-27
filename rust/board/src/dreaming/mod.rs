@@ -9,6 +9,7 @@ pub mod ask;
 pub mod change;
 pub mod guard;
 pub mod known;
+pub mod lookup;
 pub mod night;
 pub mod policy;
 pub mod project;
@@ -43,6 +44,9 @@ pub struct Deps {
     pub side: crate::extras::SideFn,
     /// A text with every key hidden: the ones saved on this Mac, and whatever looks like one.
     pub mask: Arc<dyn Fn(&str) -> String + Send + Sync>,
+    /// The same for project files and tickets an AI looks up: also the board's own keys, and keys as settings files
+    /// write them. It hides too much rather than too little.
+    pub mask_files: Arc<dyn Fn(&str) -> String + Send + Sync>,
 }
 
 /// The night that runs now.

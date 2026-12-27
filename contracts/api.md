@@ -2252,6 +2252,11 @@ boards, so these routes have no board in them.
   board's own memory, unless it touches one of those subjects.
 - A habit seen at least 5 times on 4 days gets one offer, a memory line or a ticket (at most three habits a night on each board).
   Once it got one, or the user said no to it (ticket deleted, change undone), nothing new is offered for it.
+- Before an answer the AIs can look things up: search and read the project's files and version history (its main version, the online
+  copy's where there is one), and search and read this board's tickets. The board does the reading for them: they get no tool, can't
+  change, run, send or open anything, and never see a file outside the project's folder, one whose name says it may hold a key, a
+  link or another board. Keys are hidden in what they get.
+
 Reading is for whoever may read the boards. The writes follow the rule of `/learned/...` (the user, or a live run or chat
 with its pass; see [the user](#from-the-user)).
 

@@ -139,7 +139,8 @@ function recordedEnv(): Record<string, string | null> | undefined {
   return out;
 }
 // A small job streams its events while "Use extra credit" is off; it never reads messages from stdin.
-const sideStream = !args.includes("--input-format") && args.includes("--no-session-persistence") && args[args.indexOf("--output-format") + 1] === "stream-json";
+// One with texts after its prompt (what was looked up) gets them as one message with a part for each.
+const sideStream = args.includes("--no-session-persistence") && args[args.indexOf("--output-format") + 1] === "stream-json";
 if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && (sideStream || args[args.indexOf("--output-format") + 1] === "json")) {
   const picks: { match: string[]; text?: string; limit?: boolean; waitFile?: string }[] = process.env.FAKE_SIDE_FILE ? JSON.parse(readFileSync(process.env.FAKE_SIDE_FILE, "utf8")) : [];
   const asked = process.env.FAKE_SIDE_STDIN || picks.length ? await Bun.stdin.text() : null;
