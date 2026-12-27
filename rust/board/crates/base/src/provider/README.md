@@ -26,7 +26,7 @@ and `rust/board/crates/helper/tests/all/launch_args.rs`).
    the card's live line): Claude's stream-json shapes (`system`/`init`, `assistant` with content blocks, `user` with
    tool results, `stream_event` deltas, `result`). Claude passes them through; another provider translates its own
    into them. The board's decisions read them through the provider: `final_text`, `turn_texts`,
-   `conversation_started`, `conversation_id`, `message_spend` (`Spend::Usd` or `Spend::Plan` %), `cap_reached`,
+   `conversation_started`, `conversation_id`, `message_spend` (`Spend::Usd` or `Spend::Plan` %),
    `limit` (`LimitHit` with an optional reset time), `transient_error`, `conversation_missing`.
 4. **Board tools and identity**: `RunSetup::tools` (`BoardTools`: the board's own `ckanban mcp` plus its other
    servers) and `RunSetup::identity` (`Identity`: `CKANBAN_TICKET`, `CKANBAN_OUTPUT_DIR`, ...). The board's MCP
@@ -114,7 +114,7 @@ the shared sign-in; `Dialect::guest_env`), so the user's Grok settings don't app
 
 ## Which AI works a ticket
 
-Data: the ticket's `provider` ("claude" | "codex", missing = inherit) and `conversationProvider` (written by the run
+Data: the ticket's `provider` (one of the four ids, missing = inherit) and `conversationProvider` (written by the run
 that starts its first conversation, a Planning chat included); the board's `provider`, `codexModel`, `codexEffort`;
 `taskModels` rows' optional `provider` (who does a new task: `tickets/task_who.rs`). `Tickets::provider_of` (`tickets/writer.rs`) resolves: the conversation's AI
 (`conversation_provider`: the field, else Claude when a conversation started before it existed), else the ticket's

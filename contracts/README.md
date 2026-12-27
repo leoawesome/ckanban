@@ -1,10 +1,10 @@
 # contracts/
 
 What the ckanban daemon promises to the outside world: its web API, the files it keeps in the data folder and its
-command line. The server is going to be ported to Rust piece by piece; each piece must answer the same API and read and
-write the same files, so the web UI, the CLI, the MCP server and existing boards keep working unchanged.
+command line. They were written so the Rust port could answer the same API and read and write the same files as Bun's
+server; they still keep the web UI, the CLI, the MCP server and existing boards working with each other.
 
-These documents describe the server **as it behaves today** (v0.18.1). Where it does something odd, the document says
+These documents describe the server **as it behaves today**. Where it does something odd, the document says
 so (see the "Quirks" sections) instead of describing what it should do. When the behaviour changes on purpose, change
 the document and the contract tests in the same commit.
 
@@ -15,7 +15,7 @@ the document and the contract tests in the same commit.
 | `api.md` | Every route under `/api/`: method, path, query, body, answer, errors; grouped by feature. Also the Host/Origin rule, special headers, the event stream and the shell WebSocket. |
 | `data-files.md` | Every file and folder under the data folder (`~/.claude-kanban`, or `$CKANBAN_HOME`): path, format, who writes it, an example. Says which files a port must keep byte-compatible and which are caches it may rebuild. |
 | `cli.md` | Every `ckanban` command: arguments, output, exit codes, the routes it calls and the environment variables it reads. Also the `ckanban mcp` tools and the routes behind them. |
-| `schemas/*.schema.json` | JSON Schema (draft 2020-12) for every saved JSON file and JSONL line in the data folder (`data-files.md`, "Schemas and checks", lists which file uses which). Unknown fields are allowed: a port must keep fields it doesn't know, except where `data-files.md` says the Bun daemon drops them. |
+| `schemas/*.schema.json` | JSON Schema (draft 2020-12) for every saved JSON file and JSONL line in the data folder (`data-files.md`, "Schemas and checks", lists which file uses which). Unknown fields are allowed: a port must keep fields it doesn't know, except where `data-files.md` says the daemon drops them. |
 
 The source of truth is the code: the Rust server, CLI and MCP server in `rust/` since the Rust port's P4 removed Bun's
 server (`src/` before that). If a document and the code disagree, the code wins and the document is the bug. Where the
@@ -180,7 +180,7 @@ with everything else.
 To test another server: build it and run
 `CKANBAN_CONTRACT_DAEMON='["/path/to/server","dev"]' bun test test/contract` (add `CKANBAN_CONTRACT_CLI` if the CLI
 moves too, and `CKANBAN_CONTRACT_MCP` for the MCP server). The server must take its port from `CKANBAN_PORT`, its data folder from `CKANBAN_HOME`, the Claude
-program from `CKANBAN_CLAUDE_BIN`, the Claude config folder from `CLAUDE_CONFIG_DIR`, and honour `CKANBAN_USAGE_URL`
+program from `CKANBAN_CLAUDE_BIN`, the Claude config folder from `CLAUDE_CONFIG_DIR`, and honour `CKANBAN_USAGE_URL`,
 `CKANBAN_NO_KEYCHAIN` (see "Plan usage" in `api.md`) and
 `CKANBAN_TICK_MS` (the period of the timers that fire schedules, jobs, automations and follow-ups; see "Work the board
 starts by itself" in `api.md`).

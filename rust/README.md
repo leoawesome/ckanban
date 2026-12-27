@@ -4,7 +4,8 @@
 (launchd's daemon) listens on the board's port and the phone access port, runs the board (`board/`, the
 `ckanban-board` crate), answers every route of `contracts/api.md` and serves the built web page. Bun's server, its
 satellite and the front mode that passed requests to it are gone; Bun only builds the web page (`bun run build:web`)
-and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back" below).
+and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back" below); a `src/...ts` file named as Bun's in
+these guides or in a code comment is found there (`git show fca356b2:src/<path>`).
 
 - `src/main.rs`: the commands' entry; `dev`: settings, the board (`board_mode::prepare`), the two listeners, signals
   and the stop (runs are stopped and marked so the next start resumes them).
@@ -29,6 +30,10 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   `/api/providers` probe, the Claude sign-in check and the teammates list, with the user's choice
   (`ckanban_core::floating_ais`, `floating-ais.json`). Run, huddle and remote agent callers are refused; a PUT needs
   the user (`guard::user_on`).
+- Smaller ones: `src/identify.rs` (who a request comes from, decided once before any route), `src/arrivals.rs` (how much of
+  an upload has arrived), `src/ranges.rs` (part of a file), `src/screenshot.rs` (the message box's screenshot button),
+  `src/chat_restart.rs` (the restart command typed in a chat), `src/guarded.rs` (ends an outside connection when what let it
+  in ends), `src/parent_watch.rs` (test copies stop with their test run).
 - `src/settings.rs`: the data folder (`CKANBAN_HOME`), the board's port (`CKANBAN_PORT`, else `config.json`, else
   7777), the phone access port, and the source folder whose `web/dist` is served (`CKANBAN_REPO`, else the nearest
   folder above the binary with `web/index.html`).
@@ -93,10 +98,10 @@ daemon over HTTP like Bun's (`client.rs`: same paths, bodies and headers, CKANBA
 and build the same answer texts, one file per tool group (`tickets`, `workflow`, `family`, `forms`, `huddles`,
 `schedules`); `js.rs` has what the texts need from JavaScript (UTF-16 lengths, number printing, URL encoding, local time).
 
-Every tool runs in Rust since P3 (`keys.rs`: ask_keys and backup_file, `proposals.rs`: propose_automation and
+The rest (`connect.rs`: ask_connection, `control.rs`: board settings, restart and run controls, `memory.rs`: the shared
+memory, `send_cards.rs`: messages offered for sending, `keys.rs`: ask_keys and backup_file, `proposals.rs`: propose_automation and
 propose_helper_rule, `artifact.rs`: read_artifact and publish_artifact, `reads.rs`: automations, ticket files and changes,
-usage and the huddle list, the team tools in `huddles.rs`); `ckanban-rs
-mcp` never starts Bun. `ckanban-rs mcp install` and the Connections panel's "Use the board from Claude Code / Codex"
+usage and the huddle list) is one file per group too. `ckanban-rs mcp install` and the Connections panel's "Use the board from Claude Code / Codex"
 register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-parity.test.ts` check it.
 
 ## Life cycle
@@ -133,7 +138,7 @@ register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-pa
 Check out fca356b2 (the last commit before P4), then `bun install && bun run build:web && scripts/build-rust.sh`.
 On it, `scripts/rust-trial.sh board` runs the Rust board with Bun as its satellite (Leo's Mac from 17 Nov until P4)
 and `scripts/rust-trial.sh off` puts Bun alone back. The data files are the same on both sides (written in Bun's
-bytes), so going back needs no conversion.
+bytes), so going back needs no conversion. Details: `docs/rust-port.md`.
 
 ## Build and test
 
@@ -144,6 +149,21 @@ scripts/build-rust.sh                # light build (profile local): rust/target/
 scripts/build-rust.sh --full         # the same path with the full release settings (opt-level 3, thin LTO)
 bun run test                        # related Rust package and contract tests
 ```
+
+### Checks inside a ticket
+
+- While editing, use `cargo check -p <crate>` inside `rust/`, or `bunx tsc --noEmit` for TypeScript. After a failure, fix it
+  and repeat only the failed checks.
+- Quick build inside a ticket, server build only at landing: don't run `scripts/build-rust.sh` or `cargo build --release` to
+  test, take screenshots or refresh golden files; the restart step of landing makes the board's (light) build.
+- A ticket that changes nothing in `rust/` needs no `cargo build`: `bun run practice-board` and `bun run test` get the server
+  themselves. Otherwise use `cd rust && ~/.cargo/bin/cargo build` (shared with `cargo test`).
+- One test file: `bun test <file>`. A plain one looks for the release binary, so point it at the quick build:
+  `B=$PWD/rust/target/debug/ckanban-rs; CKANBAN_CONTRACT_DAEMON="[\"$B\",\"dev\"]" CKANBAN_CONTRACT_CLI="[\"$B\"]" bun test test/contract/<file>`.
+- After changing code while the daemon runs from source: `bun run build:web && scripts/build-rust.sh &&
+  rust/target/release/ckanban-rs restart`.
+
+### The builds
 
 Dev and test builds compile our own crates incrementally (`[profile.dev]` in `Cargo.toml`, with the measured times): a
 one-line change rebuilds in about 15-25 s instead of 50-90 s, for about 1.7 GB more in `target/debug`.
@@ -157,7 +177,9 @@ written for 24 hours and no build or test is using it.
 
 Published releases are built differently: `bun scripts/build-bin.ts vX.Y.Z [--arch arm64|x64]` builds the web page,
 then `cargo build --release --locked --features embed-web --target <chip>` with `CKANBAN_VERSION` set and no sccache
-(it doesn't count that variable), and copies the binaries to `dist/ckanban-darwin-<arch>` (release.yml signs them).
+(it doesn't count that variable), and copies the binaries to `dist/ckanban-darwin-<arch>` (release.yml signs them; Linux with `--os linux`). It is the only build
+with the full release settings (`opt-level = 3`, thin LTO) and writes only to `dist/` and `rust/target/` (`build.rs` generates the
+page's file table there).
 `embed-web` makes `build.rs` put every file of `web/dist` into the binary (`web.rs` serves that copy), since an
 installed binary has no source folder; without the feature the server reads `web/dist` from the folder, so
 `bun run build:web && ckanban restart` keeps working.
@@ -171,8 +193,8 @@ can't be done the build still succeeds, ad-hoc signed, with a warning; `CKANBAN_
 `codesign -d -r- rust/target/release/ckanban-rs` (it names the certificate, not a hash). `bun run test`,
 `bun run dev` and the speed check build through it too.
 
-The contract tests (`test/contract/`) are the tests of the outside behaviour: `bun run test` builds this binary and
-runs them all against it. The ones that compared Bun's server with this one side by side now compare this one with
+The contract tests (`test/contract/`) are the tests of the outside behaviour: `bun run test` runs the related ones
+against this binary, `bun run test:contract` all of them. The ones that compared Bun's server with this one side by side now compare this one with
 Bun's answers recorded before P4 (`test/contract/golden/`). To try the server by hand, use a temp `CKANBAN_HOME` and
 a project folder outside the real repo (a daemon on the real data folder sweeps ticket worktrees):
 `CKANBAN_HOME=/tmp/ck-try CKANBAN_PORT=47811 rust/target/release/ckanban-rs dev`.
@@ -186,6 +208,8 @@ listeners (the owner's phone is the user after its gate, as in Bun), then the JS
   session, sign-ins on a pseudo-terminal, board-only tools in `board-tools.json`, `mcp-seen.json`,
   `claude-ai-connectors.json` and the runs' connector list), refreshed at start and every 10 minutes; `mcp.updated`
   on the board's stream; the helper hears whether any server is connected for its check-in offer.
+- `claude_signin.rs`: Claude Code's own sign-in from the board (`/api/claude-signin*`). `cloudflare/`: phone access at the
+  user's own address (set-up, connector, login check).
 - `signin/`: every `/api/passes*` route (keys reuse `src/passes.rs`), the OAuth sign-in (discovery, registration,
   PKCE, renewal) with states in memory, the MCP clients (streamable HTTP, stdio in its own process group) and
   `pass_call` for `automation-call`. Writes to `automation-passes.json` under its lock; the UI hears `integration.updated`.

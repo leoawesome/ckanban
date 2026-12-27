@@ -10,6 +10,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   blocking pool, one at a time.
 - `api.rs`: `GET/POST /api/remote-agents`, `DELETE /api/remote-agents/:id`, `GET /api/remote-agents/:id/log`; user
   only (runs, huddle helpers, quick chats and other programs refused), wired in `board_mode.rs`.
+- `stop.rs`: what a revoked agent still had under way on the boards is cancelled.
 - `endpoint.rs`: `/mcp`. `cf_gate.rs` sends exactly `/mcp` and `/mcp/...` here before its Cloudflare login check; a
   valid key is needed on every request, and nothing here reaches another route. The tools run through
   `crate::mcp::handle_message` with `Ctx::for_remote`: they call the board's API from the daemon with the agent's name

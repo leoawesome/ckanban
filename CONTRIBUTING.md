@@ -30,7 +30,7 @@ Layout:
 - `contracts/` describes the web API, data files and CLI so another implementation can match them.
 - `docs/` holds user docs and design notes.
 
-`AGENTS.md` (the rules every AI and person follows here) has a "Where things live" list with one line per folder.
+`AGENTS.md` (the rules every AI and person follows here) has a "Where things live" list; `web/README.md` lists the UI features.
 
 Run from source:
 

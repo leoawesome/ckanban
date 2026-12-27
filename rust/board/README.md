@@ -1,8 +1,13 @@
 # rust/board
 
-`ckanban-board`: the board, runs and chat of ckanban in Rust, built behind **board mode** so each task can land on
-`main` without changing the running board. The plan, the order of tasks and the rules every task follows are in
-`docs/rust-port-board-plan.md` (sections 2, 3, 7, 8). The server (`rust/src/board_mode.rs`) calls into this crate.
+`ckanban-board`: the board, runs and chat of ckanban. The server (`rust/src/board_mode.rs`) calls into this crate. The
+rules for its code (locks, blocking work, tests) are in `docs/rust-port-board-plan.md`, section 8; the rest of that file is the
+plan of the port from Bun.
+
+How to read this file: the crate table says where a module is, then one section per module. The sections were written while
+the board was ported from Bun, so they name the port's steps (R0 to R13, P1 to P4). A `src/...ts` file and "Bun" mean the
+old server, in version history (`git show fca356b2:<path>`); "in board mode" is always now; "checked against Bun" means
+against its recorded answers.
 
 ## Crates (where the code is)
 
@@ -13,20 +18,20 @@ crates side by side build at the same time. Each crate keeps its modules under t
 every module at its old path for the server (`rust/src`) and the tests in `tests/`. Paths in the sections below such
 as `src/runloop/` are module folders: the table says which crate holds each.
 
-| crate (`crates/<name>`) | modules | lines | uses |
-|---|---|---|---|
-| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (the layer, Claude, the AI table `provider/registry.rs`), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | 16.7k | rust/core |
-| `ckanban-board-ais` (`ais`) | `provider::{codex, gemini, grok, acp}`: the AIs other than Claude, given to base's AI table at start (`AIS`, `install`) | 8.4k | base |
-| `ckanban-board-prompts` (`prompts`) | prompts, team | 6.1k | base |
-| `ckanban-board-git` (`git`) | git (minus routes, overlap, publish), `huddles::{copies, workspace}` | 12.5k | base |
-| `ckanban-board-data` (`data`) | core, index, tickets (minus wiring), families; `git::{routes, overlap, publish}` and the git start jobs, `chat::commands`, `runloop::{ideas, ask_pass, handoff_summary}` | 16.7k | base, prompts, git |
-| `ckanban-board-sessions` (`sessions`) | sessions (service, routes, search, watcher...), extras | 9.3k | data |
-| `ckanban-board-browsers` (`browsers`) | browsers | 6.5k | data |
-| `ckanban-board-runloop` (`runloop`) | runloop, chat, quickchat | 17.6k | sessions, browsers |
-| `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
-| `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
-| `ckanban-board-helper` (`helper`) | helper | 9k | runloop, schedules |
-| `ckanban-board` (`src/`, top) | re-exports; `chatpage/` (the Chat page's chats, news and hand-outs, [README](src/chatpage/README.md)); `dreaming/` (the nightly run that improves what the teammates know, [README](src/dreaming/README.md)); `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 4.8k | all |
+| crate (`crates/<name>`) | modules | uses |
+|---|---|---|
+| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (the layer, Claude, the AI table `provider/registry.rs`), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | rust/core |
+| `ckanban-board-ais` (`ais`) | `provider::{codex, gemini, grok, acp}`: the AIs other than Claude, given to base's AI table at start (`AIS`, `install`) | base |
+| `ckanban-board-prompts` (`prompts`) | prompts, team | base |
+| `ckanban-board-git` (`git`) | git (minus routes, overlap, publish), `huddles::{copies, workspace}` | base |
+| `ckanban-board-data` (`data`) | core, index, tickets (minus wiring), families; `git::{routes, overlap, publish}` and the git start jobs, `chat::commands`, `runloop::{ideas, ask_pass, handoff_summary}` | base, prompts, git |
+| `ckanban-board-sessions` (`sessions`) | sessions (service, routes, search, watcher...), extras | data |
+| `ckanban-board-browsers` (`browsers`) | browsers | data |
+| `ckanban-board-runloop` (`runloop`) | runloop, chat, quickchat | sessions, browsers |
+| `ckanban-board-huddles` (`huddles`) | huddles | runloop |
+| `ckanban-board-schedules` (`schedules`) | schedules | runloop |
+| `ckanban-board-helper` (`helper`) | helper | runloop, schedules |
+| `ckanban-board` (`src/`, top) | re-exports; `chatpage/` (the Chat page's chats, news and hand-outs, [README](src/chatpage/README.md)); `dreaming/` (the nightly run that improves what the teammates know, [README](src/dreaming/README.md)); `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
 lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.
@@ -49,20 +54,17 @@ Where new code goes:
   re-exports in its `lib.rs`, and its folders get a `RUST_AREAS` entry in `scripts/test-plan.ts` when their contract
   tests are clearly named.
 
-## The board (board mode until P4)
+## Starting the board
 
-Since the Rust port's P4 this crate is the only board: `ckanban-rs dev` takes `<data>/board.lock` (another daemon
-holding it stops the start), starts the `Core` and everything below, and runs no Bun. It was built task by task
-behind "board mode" (`CKANBAN_RUST_BOARD=1` or `<data>/rust-board`), with Bun's daemon as its satellite for what wasn't
-ported yet and fallbacks to Bun's full mode; the switch, the satellite (`src/satellite.rs`, `gate/edge.rs`'s client)
-and the fallbacks went with P4. `src/mode.rs` still writes `<data>/rust-board-status.json` (each start, a clean stop,
-unclean ends of the last 10 minutes). The sections below were written as each task landed: where they speak of the
-satellite, Bun answering a route or board mode being off, that is how it was before P4.
+`ckanban-rs dev` takes `<data>/board.lock` (another daemon
+holding it stops the start), starts the `Core` and everything below. Until P4 this was "board mode", a switch with Bun's daemon as
+its "satellite" for what wasn't ported yet; both words are still in names and comments. `src/mode.rs` writes `<data>/rust-board-status.json` (each start, a clean stop,
+unclean ends of the last 10 minutes).
 
-## What is here (R0)
+## The core and the index (R0, R1)
 
 - `src/api.rs`: the interfaces between modules (plan 2.6) with stand-ins ("nothing running", "no session", "no
-  huddle", "no devices"...). A task replaces its stand-in in `Services` (`core.rs`) when it lands:
+  huddle", "no devices"...) for tests; the real ones are put into `Services` (`core.rs`) at start:
   - `RunControl` (R7a): is a ticket running, its run key and slot, start, stop, chat, active work, busy boards, running tickets.
   - `SessionInfo` (R5): a session's summary, version and entries.
   - `HuddleInfo` (R11a): each board's huddles by host ticket, what a restart waits for.
@@ -74,21 +76,18 @@ satellite, Bun answering a route or board mode being off, that is how it was bef
   - `TicketViews` (R1): a ticket's `TicketView` for events and answers.
   - `ActivityCut` (R3): `liveJson`, run events without their long strings.
 - `src/core.rs`: `Core` (root, bus, services); start steps in Bun's order (load tickets, load lists, recover,
-  huddles, quick chats, timers), each empty until its task fills it; `on_stop` hooks run newest first.
+  huddles, quick chats, timers); `on_stop` hooks run newest first.
 - `src/bus.rs`: the bus (broadcast channel, capacity 4096, plus in-process subscribers).
 - `src/events.rs`: `GET /api/events` (connected, ping every 15 s, one `data:` per event, views, `liveJson`, masking,
   a slow connection closed).
-- `src/mode.rs`: the switch, the fallbacks and the status file. `src/lock.rs`: `board.lock`.
+- `src/mode.rs`: the status file. `src/lock.rs`: `board.lock`.
 - `src/index/` (R1): every board's ticket files parsed once and kept by mtime and size, each board's listing shared as
   one `Arc<BoardList>`; the start-up load on a few threads in the background (a board's first listing waits for it);
   the 30 s re-check; families, scopes and Done paging, a main ticket's card, attention, links, the command bar,
   the desk block (`desk.rs`: who works, in what state; no file read);
-  `TicketView` with live state through `Live` (the services' stand-ins until their tasks land); the read routes
+  `TicketView` with live state through `Live`; the read routes
   `GET /api/profiles`, `/api/profiles/:p`, `/api/profiles/:p/tickets` (every scope), `/api/profiles/:p/tickets/:id`,
   `/api/tickets`, `/api/inbox`. `api::TicketViews` is filled from it (`core.rs` `IndexViews`).
-- One empty folder per later task (filled as each lands): `index` (R1, done), `tickets` (R2a, done), `families` (R2b, done), `runs` (R3), `prompts` (R4, done),
-  `sessions` (R5), `git` (R6, done), `runloop` (R7a, done), `chat` (R7b, done), `quickchat` (R8), `browsers` (R9), `schedules` (R10, done),
-  `huddles` (R11a and R11c, done), `team` (R11b, done), `extras` (R12, done), `gate` (R13).
 
 ## The run engine (R3, `src/runs/`)
 
@@ -100,8 +99,7 @@ starts a run on the Claude account in use and carries the same conversation on w
 (`ckanban_core::claude_accounts`); the run loop, quick chats and meetings write the one line about it from its
 `ckanban_account` event (`runloop/account_note.rs`).
 
-A library for the run loop (R7a); nothing calls it at run time yet except `LiveCut` (the event stream's
-`ActivityCut`). One file per Bun file, listed in `src/runs/mod.rs`. What R7a calls:
+A library for the run loop, one file per Bun file, listed in `src/runs/mod.rs`. What the run loop calls:
 
 - A ticket's Claude process (its `CKANBAN_TICKET` set) gets `TMPDIR` = its own folder under
   `<system temp>/ckanban-runs/srv-<key>/` (`<key>` from the data folder, so two servers on one Mac never sweep
@@ -132,9 +130,6 @@ Checked against Bun: `tests/fixtures/runs.json` holds 252 inputs with their answ
 `tests/all/runs.rs` checks Rust gives the same JSON text (new answers: "Fixture tables" below). `tests/all/runner_fake.rs` runs `start_run` against the fake Claude
 (`test/fixtures/fake-claude.ts`, needs Bun; skipped without it), never the real `claude`.
 
-Every dependency the tasks are expected to need is already in `Cargo.toml` (referenced in `lib.rs` until used), so
-parallel tasks don't clash on `Cargo.toml` and `Cargo.lock`.
-
 ## Sessions and transcripts (R5, `src/sessions/`)
 
 Conversations as the chat shows them, ported from `src/runs/session-*.ts`, `subagents.ts`, `workflows.ts`,
@@ -154,46 +149,41 @@ are `serde_json` maps with Bun's key order. `sessions/` works only on the common
   conversation); `watcher.rs`: `session.updated` for the tickets
   written and the sessions the feed reported, a full pass every minute (Done tickets every 10), the first pass only
   takes stock.
-- `routes.rs`: in board mode Rust answers `GET` conversation, tool, agent, workflow script and helper agent,
-  `chat/search`, `chat/read`, `sessions` and `/api/chat-search` (the page only). Bun still answers a workflow stop and a chat search or read from another
-  ticket's run (family and "asked by the user" reach: R2b's rules are in, the run state they read comes with R7a).
+- `routes.rs`: `GET` conversation, tool, agent, workflow script and helper agent,
+  `chat/search`, `chat/read`, `sessions` and `/api/chat-search` (the page only). A workflow stop is the run loop's
+  (`workflow/:tool/stop`).
 - `chat_index.rs`: chat search for ⌘K (`GET /api/chat-search`): a background pass every 30 s keeps the user's and
   Claude's messages of every board's tickets (a transcript is parsed again only when it changed; Done tickets every
   10 minutes; a running chat at most once a minute) and saves each session's messages in `chat-index/` so a restart
   doesn't parse every transcript again. A search scans the index in memory, outside the lock.
-- `ticket_files.rs`: `TicketSource`, read from the ticket files until the ticket store (R1/R2a) replaces it.
+- `ticket_files.rs`: `TicketSource`, read from the ticket files (each again only when it changed).
 - `service.rs`: `Sessions`, the `SessionInfo` the other modules use (summaries from the watcher, no file read).
 
 Parity with Bun: `tests/all/sessions_markers.rs`, `sessions_agents.rs`, `sessions_parse.rs` read the fixtures in
 `tests/fixtures/sessions/` (inputs with their answers, first written by Bun; new answers: "Fixture tables" below). Parse
 speed: `R5_BENCH=<transcript> cargo test --release -p ckanban-board-sessions --test all sessions_parse:: -- --ignored --nocapture`.
 
-## Gate, system routes and the satellite edge (R13, `src/gate/`)
+## Gate and system routes (R13, `src/gate/`)
 
-In board mode every request goes through `BoardMode::handle` (`rust/src/board_mode.rs`) in Bun's order: the
-satellite's own calls, then the gate (`gate::request::refusal`, Bun's `requestRefusal`: Host, the Origin of a change;
+Every request goes through `BoardMode::handle` (`rust/src/board_mode.rs`) in Bun's order: the gate (`gate::request::refusal`, Bun's `requestRefusal`: Host, the Origin of a change;
 on the phone access listener phone access on in `remote.json`, the tailnet host, the owner's login), then the system
 routes (`/api/events`, `health`, `version`, `claude/projects`, `claude/defaults`, `pick-folder`, `cron/preview`,
-`debug/profile`), each after the JSON-only rule; then the other
-tasks' routes (R1, R5, R8, R6, R9, R11b); then the front's native routes and Bun, which checks the gate again. Before
-any of it the request target is read as Bun's `new URL` reads it (`proxy::normalize_target`: `..`, `.` and their
-`%2e` forms resolved), so a path like `/api/x/../profiles/...` can't reach Bun's stale copy of a Rust-owned route.
-On the phone listener the other tasks' routes see the phone request with this Mac's Host and Origin (their own
+`debug/profile`), each after the JSON-only rule; then the modules'
+routes; then the server's native routes and the web page. Before
+any of it the request target is read as Bun's `new URL` reads it (`web::normalize_target` in `rust/src/web.rs`: `..`, `.` and their
+`%2e` forms resolved), so a path like `/api/x/../profiles/...` can't get past a check.
+On the phone listener the modules' routes see the phone request with this Mac's Host and Origin (their own
 checks); their user-only checks look at the caller (`tailscale serve`) and refuse the phone.
 
-- The phone access listener is Rust's (`rust/src/phone.rs`, on CKANBAN_REMOTE_PORT, which Rust passes to the
-  satellite so `ckanban remote on` points `tailscale serve` at it). A phone request Rust passes on carries
-  `x-ckanban-front-via: remote`; Bun then treats it as a phone request (`listener: "remote"`, user-only routes pass
-  for the owner's phone). Every answer there carries `x-ckanban-listener: remote`. Rust tells the satellite of
-  phone visits for `lastVisit` (the server's `outside::phone` since P2).
-- Tailscale itself moved to the server in P2 (`rust/src/outside/phone.rs`): `/api/remote` (on, off, status) and the
+- The phone access listener is `rust/src/phone.rs` (on CKANBAN_REMOTE_PORT, which `ckanban remote on` points
+  `tailscale serve` at). Every answer there carries `x-ckanban-listener: remote`; user-only routes pass for the owner's phone.
+- Tailscale itself is the server's (`rust/src/outside/phone.rs`, `lastVisit` too): `/api/remote` (on, off, status) and the
   link check that puts Tailscale's HTTPS 443 link back at this listener when it goes missing (every 3 minutes while
-  phone access is on). The satellite runs no link check in board mode.
-- The satellite's edge (`POST /api/internal/<name>`, `gate/edge.rs`'s client) went with P4; `gate/edge.rs` keeps only
-  the constant-time secret check the ask_ticket pass uses.
+  phone access is on).
+- `gate/edge.rs`: the constant-time secret check the ask_ticket pass uses.
 - Housekeeping (`gate/housekeeping.rs`): the temp file sweep and the daemon.log trim run at start, and delete
   (report-only to `rust-board-dryrun.log` with `CKANBAN_RUST_DELETE=0`).
-- `cron/preview` uses `schedules::cron` (brought in here; R10 builds the scheduler on it).
+- `cron/preview` uses `schedules::cron` (the scheduler's too).
 - `tests/fixtures/gate.json`: Bun's answers for `requestRefusal`, `isAllowedSocket`, `cronError`, `describeCron`,
   `nextRuns` (in America/Los_Angeles, DST days included) and `isNewer`;
   `tests/all/gate.rs` checks Rust gives the same (new answers: "Fixture tables" below).
@@ -202,28 +192,26 @@ checks); their user-only checks look at the caller (`tailscale serve`) and refus
 
 Chats with Claude in a board's folder that aren't tickets (the Ask tab, the Claude panel), ported from
 `src/chat/quickchat.ts`, `quickchat-index.ts` and `src/api/chats.ts`. Files under `profiles/<slug>/chats/` are written
-in Bun's exact format (key order kept), so Bun and Rust read each other's chats.
+in Bun's exact format (key order kept).
 - `text.rs`: titles, the run note, attachment paths, live drafts, "session missing", the error line.
 - `index.rs`: the chat list newest first, kept between lists (a chat file is read again only when it changed; the
   folder isn't walked while its mtime stays the same); pages for "Load older". The lock is taken per file during a walk.
 - `service.rs`: `QuickChats`: send (new chat, to a reply in progress, or a new reply), runs on the R3 engine (drafts
   every 120 ms, the activity line every second, result lines in `<id>.activity.jsonl`), stop, rename, delete, a lost
   conversation carried on in a new one, `shutdown` (replies in progress marked `interrupted`) and `recover`.
-- `routes.rs`: in board mode Rust answers every `/api/profiles/:p/chats...` route. User actions use the same caller check
+- `routes.rs`: every `/api/profiles/:p/chats...` route. User actions use the same caller check
   as the passes routes (`guard::user_only`).
 - `ai.rs`: who a chat is with (`Talk`: `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`; every Claude chat is
   Claude's). `?ai=` filters the kept list by that face. A usage limit holds the unsent message. Codex, Gemini and Grok chats
   get a Claude chat's access (`fit_to_ai`). PATCH `{ai}` moves a chat to another teammate or AI, in a fresh
   conversation with the old one kept in `earlierSessions`.
 
-Stand-ins, each marked `STAND-IN` in the code: the restart gate (`RestartGate`, R7a: never "pending" until then; R7a
-also counts `restart_busy()` among what a restart waits for), board browsers for the runs (R9). The Context panel, Say it simpler, Rewind,
-Undo rewind, Fork and Make ticket are R7b's (`src/chat/`). User actions from the phone come through the phone access port, which Bun still holds
-until R13.
+A restart waits for a chat's reply too (`restart_busy()`). The Context panel, Say it simpler, Rewind,
+Undo rewind, Fork and Make ticket are in `src/chat/`.
 
 Checked: `tests/all/quickchat_text.rs` against Bun's answers in `tests/fixtures/quickchat.json`
 (new answers: "Fixture tables" below); `tests/all/quickchat_fake.rs` runs whole chats against the fake Claude;
-`test/contract/quickchat-read.test.ts` in board mode. A title cut through an emoji keeps half of it in Bun and drops it
+`test/contract/quickchat-read.test.ts`. A title cut through an emoji keeps half of it in Bun and drops it
 in Rust (the same known gap as R3 and R5).
 
 ## Prompts (R4)
@@ -250,7 +238,7 @@ the squad save plan, the "Save as squad…" prompt and the plan review file (`sr
 `huddle-templates*.ts`, `huddle-notes.ts`, `huddle-roster.ts` checks, `squad.ts`, `teammate-proposal.ts`,
 `plan-review-file.ts`, `src/core/layers.ts`). `store.rs` (`Team`) reads and writes the files with Bun's checks and
 statuses; `routes.rs` answers `/api/profiles/:p/huddle-presets`, `/huddle-templates`, `POST /squads` and
-`/memory` in board mode (`rust/src/board_mode.rs` runs Bun's Host, Origin and JSON type checks first).
+`/memory` (`rust/src/board_mode.rs` runs Bun's Host, Origin and JSON type checks first).
 `/learned` and `/api/team-usage` are R12's.
 
 Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_prompt`) for each AI in use, one
@@ -281,7 +269,7 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
   only one teammate had, `move_own`, with a copy in `memory-backup/`).
 - `facts.rs` also reads Claude's own memory of a project (its settings folder's `projects/<project>/memory`), read only
   and never outside that folder; `learned/opened.json` counts how often a teammate opened a fact.
-- The built-in teammates and squads and the long texts are `src/team/builtins.json`, written by Bun.
+- The built-in teammates and squads and the long texts are `src/team/builtins.json`.
 - A squad card on a ticket (R2a) and a huddle's proposed squad (R11a) are marked saved through
   `Team::set_ticket_cards` and `set_learning_cards`; without them such a save answers 503 before writing anything.
 - `tests/fixtures/team.json` is the parity table (about 400 cases with their answer or error text, first written by
@@ -291,7 +279,7 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
 ## Huddle rooms (R11a)
 
 `src/huddles/`: `src/huddle/huddle.ts` and its `huddle-*.ts` parts (types, roster, routing, messages, changing,
-hand-ins, stop, resume, close) and the routes of `src/api/huddles.ts`, answered by Rust in board mode
+hand-ins, stop, resume, close) and the routes of `src/api/huddles.ts`
 (`/api/profiles/:p/huddles...`, after the same Host, Origin and JSON type checks as the team routes). `Huddles`
 (`service.rs`) is `api::HuddleInfo` (`hostStates`, a ticket's teammates and their spend) and the team's
 `LearningCards` (a huddle's proposed squad saved from `POST /squads`). Files as Bun writes them (`files.rs`: the
@@ -310,10 +298,10 @@ huddle JSON pretty with a newline, the message log one masked line each, read on
   review, an unread message for @you, a helper working). `keep-open` drops the timer. A close by the user, the timer
   or a start adds a line with the summary to the host ticket's `boardNotes`; the user's and the timer's close wake the
   ticket's Claude only when it is idle in Planning or Review.
-- Answered 503: "Save as squad…" (`generic-squad`, a side call, not ported yet). Lessons a helper proposes with done
+- "Save as squad…" (`generic-squad`) makes the squad from the room without an AI, for the user to check. Lessons a helper proposes with done
   go to R12's learner (`Huddles::set_learn`).
 - `tests/all/huddles.rs` drives the routes on a temp data folder; `huddle.test.ts` and `huddle-team.test.ts` check the
-  same answers against Bun (the room tests that need no helper run are in `contract-files.txt`).
+  same answers from outside.
 
 ## Huddle agents (R11c)
 
@@ -339,12 +327,12 @@ In `src/huddles/` too (they need the room's internals). `Agents` (`agents.rs`) i
   made for that helper (`agent_dir`). A fresh copy after a conflict is made at once
   (unsent changes saved first), as in Bun.
 - Shutdown marks helpers mid-turn `interrupted`; `recover()` carries them on.
-- `test/contract/huddle-agents.test.ts` checks the session viewer against Bun and the Rust board; huddle.test.ts and
-  huddle-team.test.ts (helpers' copies, hand-ins, the budget stop) pass whole in board mode.
+- `test/contract/huddle-agents.test.ts` checks the session viewer; `huddle.test.ts` and `huddle-team.test.ts` the helpers'
+  copies, hand-ins and the budget stop.
 
 ## Browsers, devices and the terminal (R9)
 
-`src/browsers/`: `src/browser/` in Rust, answered by Rust in board mode (`routes.rs`): `/api/board-browsers`,
+`src/browsers/` (Bun's `src/browser/`), its routes in `routes.rs`: `/api/board-browsers`,
 `/api/browsers`, `/api/devices` (every method and sub-path, Bun's quirks kept), a ticket's `POST .../devices`
 (take_devices / release_devices) and the board's `GET .../shell` WebSocket (the Terminal panel). `Browsers` (`mod.rs`)
 holds them and is the board's `DeviceInfo`; `board_mode.rs` builds it and calls `answer_request` before the other
@@ -378,10 +366,9 @@ routes.
   (`ckanban-signed-out.json`), cleared by a copy or a hand sign-in.
 - `board_browsers.rs`, `cdp.rs`, `sign_in.rs`: board browsers on their own Chrome, the debugging port client, the
   sign-in check and screen. Chromes are detached (own session), so they outlive any daemon. At start (`init`) Rust
-  adopts every Chrome still running on a board browser's folder, Bun's included: it reads Bun's
+  adopts every Chrome still running on a board browser's folder: it reads
   `board-browsers.json` and each folder's `DevToolsActivePort`, and uses a Chrome only when its port answers as that
-  very Chrome and is bound to this Mac. It writes `running` back in Bun's format, so Bun adopts Rust's after a switch
-  back. Logged-out alerts go to the helper once R13 connects it (logged in `daemon.log` until then). Each browser
+  very Chrome and is bound to this Mac. Logged-out alerts go to the helper. Each browser
   has a note, a sharing mode (`shared`/`single`) and the list exactly one default; the own-Chrome opt-in lives in the
   same file. `browser_setup.rs`: the one-time setup's look for picks of the user's own Chrome (every board's files,
   once, on the blocking pool). A `single` browser's turn is the device queue's (`devices.rs`, device named as the
@@ -395,7 +382,7 @@ routes.
 
 ## R2a: ticket and board writes (`src/tickets/`)
 
-The only code that writes `ticket.md` in board mode (plan 2.2). Ported from `src/core/store.ts` (the writing half),
+The only code that writes `ticket.md`. Ported from `src/core/store.ts` (the writing half),
 `src/board/board-tickets.ts`, `board.ts` (`patch`, `addComment`), the routes of `src/api/tickets*.ts`,
 `ticket-cards.ts`, `ticket-info.ts` (snooze, seen), `ticket-actions.ts` (move), `profiles.ts`, `attachments.ts`,
 `avatars.ts`, `snippets.ts`, and `runRights` from `context.ts`.
@@ -407,16 +394,15 @@ The only code that writes `ticket.md` in board mode (plan 2.2). Ported from `src
 - `task_who.rs`: who does a new task (contracts/api.md "Who does tasks"): the call's teammate, the board's row for the
   kind, for a review somebody else than the builder, else a copy of whoever is at the main ticket's desk. The choice is
   copied onto the task when it is made (`Tickets::task_seat`, then `put_seat`), so later changes leave it alone.
-- `hooks::BoardHooks`: what later steps plug in (R2b families and plans, R7a runs and run rights, R10 schedules,
-  R11a huddles, R12 the linker, R13 the helper). Stand-ins refuse family links (`partOf`, gather, rounds) rather
-  than write them unchecked; in board mode `Wired` answers them with R2b's `Families`. `wiring::Wired` plugs in what is already in Rust: R6's Done cleanup and the copy of a
-  deleted ticket (both report-only with `CKANBAN_RUST_DELETE=0`), R9's browser picks and terminal shells.
-  `wiring::TicketOps` is R6's `BoardOps` over these writes. A step that lands adds its piece to `Wired`.
+- `hooks::BoardHooks`: what the crates above plug in (families and plans, runs and run rights, schedules, huddles, the
+  linker, the helper). `wiring::Wired` is the real one, also with the Done cleanup, the copy of a deleted ticket (both
+  report-only with `CKANBAN_RUST_DELETE=0`), browser picks and terminal shells. Without it, family links (`partOf`,
+  gather, rounds) are refused rather than written unchecked. `wiring::TicketOps` is git's `BoardOps` over these writes.
 - `rights`: `runRights`, `runStart`, `inFamily`. `routes::Writes`: the routes (`wanted` lists them); `profiles`:
   boards; `files`: attachments, avatars, snippets; `norm`: tags, needs, slugs (accents as NFKD for Latin
   letters only), models and kinds.
-- Checked against Bun by `test/contract/board-writes.test.ts`: one script of writes on both, the same answers (by
-  value) and the same bytes in the data folder.
+- Checked by `test/contract/board-writes.test.ts`: one script of writes gives Bun's recorded answers (by value) and bytes
+  in the data folder.
 
 ## R2b: families, plans, main tickets and the feature status (`src/families/`)
 
@@ -443,8 +429,7 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   `feature_status`, `update_status`, `add_status_note`, `refresh_status_file`, `record_milestone` (R6's land), and the
   saved changes list (git log by the `Ckanban-Feature` trailer, or the files the family's tickets edited) built on a
   thread of its own. status.json is changed under one lock. What needs a run goes through `PlanRuns` (wake, dispatch,
-  auto-fresh, the Planning interview, notifications); R7a sets it with `Families::set_runs`. Until then nothing runs:
-  a plan moves its tool tickets to Ready and records its wakes, and Ready work waits.
+  auto-fresh, the Planning interview, notifications), set by the run loop with `Families::set_runs`.
 - Running at once (Bun is single-threaded; here routes, hooks and the wake timer run in parallel): every plan write
   goes through `Tickets::update_with` (`Families::change`). Pause, Mark done, start, ensure and a pushed event change
   only their own fields of the plan in the file; a pass writes only while the file still holds the plan it read, and
@@ -459,12 +444,12 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
 - `routes`: `GET family`, `GET family-view`, `GET/POST status`, `POST status/notes`, `POST own-work`, `POST gather`,
   `POST plan`, `POST merge-into-main`, `POST land` (through `tickets::routes::Writes`).
 - `old_plans`: a board with an old-style plan (a planned ticket that is neither main nor tool) makes the start step
-  "old plans" fail, so board mode falls back to Bun (fallback 2), whose one-time migration (`retire-plans.ts`)
-  turns it into main tickets; the next start finds none. Only real boards (a readable profile.json) count, and the
+  "old plans" fail, and the daemon ends with the reason: only Bun's server could turn them into main tickets (one start of
+  the way back in [rust/README.md](../README.md) does it). Only real boards (a readable profile.json) count, and the
   refusal names the ticket file. The step waits for the start-up load.
 - Checked against Bun: `tests/fixtures/families.json` (`tests/all/families.rs`; new answers: "Fixture tables"
   below), and `test/contract/board-family-writes.test.ts` (one script of
-  family writes on both servers: the same answers and the same bytes of ticket.md, comments, status.json, status.md).
+  family writes: Bun's recorded answers and bytes of ticket.md, comments, status.json, status.md).
 
 ## R6: git, copies of the folder, landing, files (`src/git/`)
 
@@ -479,10 +464,9 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   `api::Landing`. It reaches the board through `ops::BoardOps` (R2a's `tickets::wiring::TicketOps`; `fileops::FileOps`
   is a read-only stand-in the start-up sweep still uses). `pr.rs`: a merge alone never closes a card; `after_merge`
   follows the ticket's `closeOnMerge`, or wakes its AI once, and only when `holds_review` finds nothing open.
-- `routes`: what board mode answers now (files alone, no ticket writes): a ticket's `outputs`, `find-files`, `file`,
-  `diff`; the board's `files`, `file`, `open-file`, `detect-setup`; `/api/version-history`. Anything unusual goes to
-  the satellite. `merge-into-main` and `land` are answered by R2b's family routes over `landing::Git`; the other
-  write routes (`branch`, `setup`, `pr/*`, `check-pr`) come with R7a.
+- `routes` (files alone, no ticket writes): a ticket's `outputs`, `find-files`, `file`,
+  `diff`; the board's `files`, `file`, `open-file`, `detect-setup`; `/api/version-history`. `merge-into-main` and `land` are answered by R2b's family routes over `landing::Git`; the other
+  write routes (`branch`, `setup`, `pr/*`, `check-pr`) are the run loop's.
 - At start (`start_jobs`): setup detection; after `recover()` the worktree sweep (only folders named like a ticket id
   count as left behind, plus helpers' copies in `<ticket>.huddle` folders, `huddle_sweep.rs`) and the clean-up of run
   temp folders (`runs/run_temp.rs`, only this server's `srv-<key>` folder; old flat-layout ones by age), then the package trim (`trim.rs`): once, then hourly, kept Done copies lose their
@@ -558,18 +542,16 @@ Threads: the loop's calls are blocking (ticket writes); `decide` (a reentrant lo
 acted on, never across a wait for a run or an await; run state locks are never held across a ticket write (its event's
 view asks who runs). Each run is one tokio task; its events are handled on the runner's task in order.
 
-In board mode: the routes `chat`, `queued/:msg`, `stop`, `stall`, `limit`, `follow-up` (set, stop,
+Its routes: `chat`, `queued/:msg`, `stop`, `stall`, `limit`, `follow-up` (set, stop,
 now), `ask`, `link-session`, `fresh-session`, `take-over`, `fresh-chat`, `setup`, `branch`, `follow-up-work`, `pr/*`,
 `check-pr`, `workflow/:tool/stop` (inside `tickets::routes::Writes`), and `GET/POST /api/restart`, `GET /api/awake`
 (own routes). A restart the board asked for ends `ckanban-rs` once the work is done (at most 2 minutes), like a
-SIGTERM: runs are stopped without an outcome, chat replies marked interrupted, and the next start (Rust or Bun)
-resumes them (`test/contract/rust-board-switch.test.ts` checks both directions). Timers: usage-limit continues,
-follow-ups (`CKANBAN_TICK_MS`), the PR poller, keep-awake, run log compression (report-only, plan 5.3). The
-satellite's mirror gets `runtime` lines when the running tickets or a session summary change. A first prompt gets
+SIGTERM: runs are stopped without an outcome, chat replies marked interrupted, and the next start
+resumes them (`test/contract/runs-restart.test.ts`). Timers: usage-limit continues,
+follow-ups (`CKANBAN_TICK_MS`), the PR poller, keep-awake, run log compression. A first prompt gets
 R12's "What we did before" block (`RunLoop::set_recall`).
 
-STAND-INs, each marked in the code: the Mac banner of a plan event (the satellite), closing a session
-open in the board's own terminal on Take over (R9).
+Not done yet (`STAND-IN` in `recovery.rs`): Take over doesn't close a session open in the board's own terminal.
 
 ## R12: board extras (`src/extras/`)
 
@@ -611,12 +593,12 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
   Claude session to ticket or chat (`refresh_uses`), a board again only when its tickets, huddles or chats changed;
   requests answer from memory. The ids come from the ticket and chat files; only the Chat page's own logs are read, new
   lines only.
-- `routes.rs`: in board mode Rust answers `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the
+- `routes.rs`: `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the
   owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage`, `GET /api/plan` and `GET /api/plan/sessions`.
 
 Huddle agents' lessons come from R11a's `Huddles::set_learn` hook (wired in `board_mode.rs`). Checked: `tests/all/extras.rs` against Bun's
 answers in `tests/fixtures/extras.json` (new answers: "Fixture tables" below), and
-`test/contract/board-extras.test.ts` in board mode.
+`test/contract/board-extras.test.ts`.
 
 ## R10: schedules, one-time jobs and automations (`src/schedules/`)
 
@@ -624,7 +606,6 @@ Ported from `src/schedules/scheduler.ts`, `schedule-history.ts`, `quiet.ts`, `jo
 `src/integrations/script.ts`, `ask-claude.ts`, `ticket-text.ts`, the routes of `src/api/schedules.ts` and
 `/api/automation-call`, and `taskPlaceFor`, `createFeatureTask`, `automationItem` of `board-main.ts`. `Schedules`
 (`mod.rs`) is built in `rust/src/board_mode.rs`; its timers start after the runs are recovered and stop with the core.
-Only the board's owner fires: the satellite starts none of its timers.
 - `files.rs`: schedules, history lines, jobs, automations, their scripts and state, written like Bun's `Store` (pretty
   JSON in Bun's key order); lists kept by mtime and size (`JsonDir`). `history.rs`: the digest the list and quiet runs
   read (only what a history file gained), and its newest entries.
@@ -643,8 +624,7 @@ Only the board's owner fires: the satellite starts none of its timers.
   tick. `ckanban call` reaches `/api/automation-call`: Rust checks the check's token and which tools it may use, and
   the server's `outside::signin` makes the call (`Satellite::pass_call`, P2); the rate limit comes back on the grant.
   `passbook.rs` reads `automation-passes.json` (names, status, keys for scripts); masking uses the server's secrets.
-- `routes.rs`: what board mode answers (`board_mode.rs` `answer_schedules`: Bun's gate, then the route on the blocking
-  pool). A schedule's delete is the user's (their browser) or their own program outside the board
+- `routes.rs`: called by `board_mode.rs` `answer_schedules` (the gate, then the route on the blocking pool). A schedule's delete is the user's (their browser) or their own program outside the board
   (`guard::outside_board`); a schedule-delete card goes
   through `tickets::wiring::Wired::remove_schedule`.
 - `pages.rs`: the paged lists of one board, and `GET /api/routines` over every board. Both use one cached index per
@@ -653,23 +633,22 @@ Only the board's owner fires: the satellite starts none of its timers.
   `sessions::cards`.
 
 Checked: `schedules.test.ts`, `jobs.test.ts`, `automations.test.ts`, `schedule-firing.test.ts`, `passes.test.ts`
-(check scripts) and `mcp.test.ts` in board mode (`contract-files.txt`).
+(check scripts) and `mcp.test.ts`, all in `test/contract/`.
 
 ## Tests
 
 ```sh
 cd rust && ~/.cargo/bin/cargo test -p ckanban-board-runloop   # one crate's unit and integration tests
 cd rust && ~/.cargo/bin/cargo test                           # every crate
-bun run test:contract:rust-board                       # the files in contract-files.txt, board mode on
-bun run test:contract:rust-board tickets.test.ts       # any contract file in board mode, listed or not
+bun run test                                                 # the related crates and contract tests (RUST_AREAS)
 ```
 
 The integration tests sit in the lowest crate that has what they use, as modules of one test program per crate
 (`crates/<crate>/tests/all/main.rs` lists them, e.g. `crates/prompts/tests/all/prompts.rs`), so a change links one
-test program per crate it touches, not one per file (45 test programs became 26, counted 2026-12-13). Run one file's
+test program per crate it touches, not one per file. Run one file's
 tests with `cargo test -p ckanban-board-prompts --test all prompts::`. A new test file goes in `tests/all/` with a
 `mod` line in `main.rs`; only a test that sets a process-wide environment variable other tests of its crate read stays
-a file of its own (`crates/base/tests/provider_fork.rs` and `crates/data/tests/shared_photos.rs` set
+a file of its own (such as `crates/base/tests/provider_fork.rs` and `tests/shared_photos.rs`, which set
 `CLAUDE_CONFIG_DIR`). Tests that set `TZ` share one program only with tests that set the same zone. Their fixture tables stay in `tests/fixtures/`, read
 as `../../tests/fixtures/` from a crate's folder.
 
@@ -696,16 +675,12 @@ Only the answers that differ are written, each in its place (`tests/fixtures/upd
 keeps its bytes. Read the diff before committing: every changed case should be one your change was meant to touch. A new
 case is added by hand with its input and any answer (`"expect": ""`, or the table's own key), then recorded the same way.
 
-`contract-files.txt` lists the contract test files (or `file | test name pattern`) that pass in board mode; a listed
-one that fails, fails the run. Each task adds what it makes pass; the flip needs every file listed whole.
-`test/contract/rust-board-mode.test.ts` covers the switch and the three fallbacks (only in this run).
-
 ## R7b: chat extras (`src/chat/`)
 
 Ported from `src/chat/commands.ts`, `rewind.ts`, `fork.ts`, `simplify.ts`, `context-usage.ts`, the chat
 parts of `src/board/board-queue.ts`, `board-rewind.ts`, `board-main.ts` and `quickchat.ts`, and the routes of
 `src/api/ticket-files.ts`, `ticket-info.ts` (context), `ticket-actions.ts` (planning-command), `profiles.ts` (commands)
-and `chats.ts`. Drafts, fresh chat and session, take-over and link-session came with R7a.
+and `chats.ts`. Drafts, fresh chat and session, take-over and link-session are the run loop's.
 - `commands`: what `/` can run (built-ins, project, user and plugin skills and commands, Claude Code's bundled skills
   learned from a run's init event and kept in `<data>/claude-commands.json`, Bun's file), cached 30 s per folder;
   `parse_slash`, `slash_message`. `slash`: `RunLoop::commands` and the board's /model and /effort. The run loop's
@@ -716,31 +691,21 @@ and `chats.ts`. Drafts, fresh chat and session, take-over and link-session came 
   `board`: `rewind_dir`, `rewind_blocked`, `begin_rewind` (one at a time, under the choice lock), `rewound`, Undo,
   Fork (`copy_ticket_before` in `runloop/branch.rs`, shared with Branch), `planning_command`; a ticket's rewind copies
   are dropped at Done and on delete, report-only with `CKANBAN_RUST_DELETE=0` (plan 5.3). `quick`: the same for a
-  quick chat (the chat only) and Make ticket (board mode plugs in `make_ticket_hook`: create, link-session, back to
+  quick chat (the chat only) and Make ticket (`make_ticket_hook`: create, link-session, back to
   Backlog, note, parent suggestion). `routes`: `commands`, `rewind`, `rewind-undo`, `fork`, `planning-command` and the
   board's `GET commands`.
 - `simplify`, `context`, `extras` (`ChatExtras`): Say it simpler and the Context panel for tickets and quick chats
   (`simplified`, `simplify`, `context`), with the side calls' spend logged.
 - Branch and Fork make their ticket without the start-of-work hooks (`Tickets::create_quiet`, Bun's
   `store.createTicket`), so no Planning interview starts before the copied chat is in place.
-- Checked: `chat.test.ts`, `chat-session.test.ts` and `quickchat.test.ts` whole in board mode; unit tests in the
-  modules. Not yet: `data-files.test.ts` waits for a huddle helper's spend (R11c).
-
-## F1: the checks before the switch (tools removed in P4)
-
-F1 ran every contract test in board mode (`test:contract:rust-board`), a board parity script on Bun's full mode and
-the Rust board side by side, a dry run on a copy of the real data folder (`scripts/rust-board-dryrun.ts`) and the
-10,000-ticket bench (`scripts/rust-trial-bench.ts`). Results: `docs/rust-port.md`, "The Rust board: ready to
-switch?". Since P4 `bun run test:contract` runs every contract test against this board, the parity script checks it against
-Bun's recorded answers (`test/contract/golden/board-parity.json`), and the big-board check is `bun run speedcheck`;
-the dry run and the bench are in version history (fca356b2).
+- Checked: `chat.test.ts`, `chat-session.test.ts` and `quickchat.test.ts` in `test/contract/`; unit tests in the modules.
 
 ## The helper (P1a, P1b, `src/helper/`)
 
 What waits on the user and how they hear of it, ported from `src/helper/` (`runner*.ts`, `core.ts`, `decide.ts`,
-`waits.ts`, `messages.ts`, `settings.ts`, `summary.ts`, `notify.ts`, `channels.ts`, `push.ts`, `webpush.ts`). In board
-mode Rust owns `waits.json`, `messages.json`, `helper-state.json`, `helper.json` and `push.json`, and is the only
-writer of `notify.json`; every file is written in Bun's bytes, so a switch back to Bun reads them as its own.
+`waits.ts`, `messages.ts`, `settings.ts`, `summary.ts`, `notify.ts`, `channels.ts`, `push.ts`, `webpush.ts`). It owns
+`waits.json`, `messages.json`, `helper-state.json`, `helper.json` and `push.json`, and is the only writer of
+`notify.json`; every file is written in Bun's bytes.
 - `watch.rs`: the stock-take at start (after the index is loaded, on a blocking thread; no session read for Done or
   Backlog tickets), then bus events mark tickets and a 1-second tick looks at them (`TransitionTracker`, a main
   ticket's steps' questions); notify_user (`POST .../tickets/:id/notify`); the logged-out alert of a board browser.
@@ -762,7 +727,7 @@ writer of `notify.json`; every file is written in Bun's bytes, so a switch back 
   sends. ckanban no longer has Telegram: an old `telegram` part in `notify.json` is never read into the settings and
   `notify_settings::write_notify` copies it back unchanged on each save, and the old `telegram-*.json` files stay on
   disk, unused.
-- `routes.rs`: `/api/messages...`, `/api/helper...`, `/api/notify...` and `/api/push...` (answered by Rust), a
+- `routes.rs`: `/api/messages...`, `/api/helper...`, `/api/notify...` and `/api/push...`, a
   ticket's `POST .../notify`. The ticket's `seen` route stops its reminders (`Writes::set_opened`). Adding or removing
   a phone push device is the user's own (`userOnly`, in Bun too since P1b): a program that added its own address
   would get every message.
@@ -778,9 +743,7 @@ writer of `notify.json`; every file is written in Bun's bytes, so a switch back 
 
 `startPublish` of `src/api/context.ts`: an output file published as a claude.ai page in the background, its job in
 the ticket's view (`shareJobs`, in memory) until the link is saved in `shareLinks`; publishing again updates the link.
-The publishing step is a hook the server fills (the server's own `artifact publish-output`, since P3). Before P2 the
-request went to the satellite, whose read-only store couldn't save the link.
-
+The publishing step is a hook the server fills (the server's own `artifact publish-output`).
 
 ## Undo a run in a plain folder (`git/run_undo.rs`, `runloop/undo.rs`)
 

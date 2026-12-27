@@ -1,11 +1,13 @@
 # ckanban-core
 
 The Rust port's library: plan usage (`GET /api/usage`) and today's spend (`GET /api/spend`), and the data folder
-(every saved file of `contracts/data-files.md`, read and written byte for byte like Bun; nothing wired to routes yet). It has no HTTP
-server and no proxy: the `ckanban-rs` front server in `rust/` calls it (`src/routes.rs`), as a member of that workspace. Every answer is a
+(every saved file of `contracts/data-files.md`, read and written byte for byte like Bun). It has no HTTP
+server and no proxy: the `ckanban-rs` server in `rust/src/` and the board's crates call it, as members of one workspace. Every answer is a
 `serde_json::Value` with Bun's keys, key order and number formatting, so the server sends it as is.
 
-## What it matches in `src/`
+## What it matches in Bun's `src/`
+
+Bun's files are in version history (`git show fca356b2:<path>`).
 
 | Rust | Bun |
 | --- | --- |
@@ -37,16 +39,14 @@ How the server uses it: `UsageCache::for_daemon(&DataDir::from_env(), UsageClien
 
 Values are `serde_json::Value` in Bun's key order with JS number text, so fields Rust doesn't know survive a rewrite
 in place. Everything is plain blocking file work: a server runs it with `spawn_blocking` (or a background thread)
-instead of Bun's `pauser()` slices. Left to the areas that need them: masking saved keys before an append
+instead of Bun's `pauser()` slices. Not here but in the board's crates: masking saved keys before an append
 (`maskSaved`), a board's ticket listing and its order (`entryOrder`), restoring and compressing run logs, the
 activity and schedule history digests, and the Claude session change feed.
 
-## Sharing the data folder with Bun
+## Usage and spend files
 
-- Spend: Rust only reads spend files, never writes them.
-- Usage: `usage-last.json` is written by atomic rename in Bun's format, and both sides read it again when its size or
-  change time moves. A check either side made counts for both (the minute gap, the 4 minute reuse and the 429
-  wait), so running both never asks Anthropic more often than Bun alone.
+- Usage: `usage-last.json` is written by atomic rename in Bun's format and read again when its size or change time moves,
+  so a check another process made counts too (the minute gap, the 4 minute reuse and the 429 wait).
 
 ## Testing
 
@@ -55,14 +55,12 @@ cd rust && ~/.cargo/bin/cargo test   # the whole workspace (or -p ckanban-core)
 ```
 
 `tests/fixtures/` holds inputs with Bun's answers in `expect` (usage bodies, logins, HTTP replies, cache scenarios
-with a fake clock, a whole data folder for spend). `tests/all/fixtures.rs` checks Rust gives the same JSON;
-`test/rust-fixtures.test.ts` (part of `bun run test`) checks Bun still does. After a deliberate change to Bun's usage
-or spend code, run `UPDATE_RUST_FIXTURES=1 bun test test/rust-fixtures.test.ts`, then make `cargo test` pass again.
+with a fake clock, a whole data folder for spend). `tests/all/fixtures.rs` checks Rust gives the same JSON.
+The answers were recorded from Bun before P4; after a deliberate change, edit the expected answer by hand.
 
 `tests/fixtures/data/` is the same for the data folder: `yaml.json` (YAML cases, many of them random, with Bun's
 output) and `home/` (a data folder written by Bun's Store and writers). `tests/all/data.rs` checks Rust parses and writes
-them back byte for byte; `test/rust-data-fixtures.test.ts` checks Bun still writes those bytes (update with
-`UPDATE_RUST_FIXTURES=1 bun test test/rust-data-fixtures.test.ts`). To check a real data folder, read only:
+them back byte for byte. To check a real data folder, read only:
 `CKANBAN_PARITY_HOME=~/.claude-kanban cargo test -p ckanban-core --test all data:: -- --ignored --nocapture`.
 
 ## Known gaps (edge cases Bun handles by accident)
