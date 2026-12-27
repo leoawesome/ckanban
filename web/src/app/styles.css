@@ -10581,6 +10581,22 @@ button.tk-go { cursor: pointer; }
 @media (hover: hover) { .tk:not(.gone, .cur) > button.tk-go:hover { background: var(--surface-2); } }
 button.tk-go:active { opacity: 0.75; }
 @media (max-width: 720px), (pointer: coarse) { .tk.name > button, .tk > .btn, .tk-go, .tk.has-act .tk-place { min-height: var(--tap); } }
+/* A teammate's visit to another board (Visits.tsx): the words, and what can be done beside them; on a phone the main button has its own line. */
+.tk.visit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3h) var(--sp-2) calc(var(--sp-2) + var(--sp-3h)); }
+.visit-words { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.visit-words > span:not(.tk-state) { display: block; }
+.visit-more { font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tk-state.failed i { background: var(--err); }
+.visit-acts { flex: none; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-left: auto; }
+.visit-acts > .btn { min-height: var(--tap-desk); border-radius: var(--r-md); }
+.visit-acts > .btn.ghost { color: var(--muted); }
+.visited { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.visited button { min-height: var(--tap-desk); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.visited button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.visited button:active { opacity: 0.75; }
+@media (hover: hover) { .visited button:hover { color: var(--text); } }
+@media (max-width: 720px), (pointer: coarse) { .visit-acts > .btn, .visited button { min-height: var(--tap); } }
+@media (max-width: 720px) { .visit-acts:has(.primary) { flex: 1 0 100%; } }
 .chatp-saved { display: flex; align-items: center; gap: var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); }
 .chatp-saved > :is(span, div) { min-width: 0; overflow-wrap: anywhere; }
 .chatp-saved > .icon { flex: none; color: var(--ok); }

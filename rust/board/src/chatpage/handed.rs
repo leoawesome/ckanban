@@ -87,16 +87,17 @@ impl ChatPage {
     }
 
     /// A reply in this chat started, made or wrote to a ticket: the ticket reports here from now on, and stands under
-    /// the reply (once, however often the reply wrote to it).
-    pub fn hand_out(&self, at: &Place, board: &str, id: &str, title: &str) -> Result<(), String> {
+    /// the reply (once, however often the reply wrote to it). `trip`: a trip did it, and this is where that came from
+    /// (`QuickChats::trip_from`); what the chat itself does now has nothing to do with it.
+    pub fn hand_out(&self, at: &Place, board: &str, id: &str, title: &str, trip: Option<(u64, u64)>) -> Result<(), String> {
         let key = (board.to_string(), id.to_string());
         let name = format!("{board}/{id}");
         // How it is now is no news to a chat that takes it up now.
         let state = self.now_of(board, id).state();
         let mut new = false;
         // What the user asked for counts anew; what a wake does goes on from it.
-        let wake = self.d.chats.page_waking(&at.home, &at.bot);
-        let depth = wake.map(|w| w.depth);
+        let wake = self.d.chats.page_waking(&at.home, &at.bot).filter(|_| trip.is_none());
+        let depth = trip.map(|t| t.1).filter(|d| *d > 0).or(wake.map(|w| w.depth));
         self.change_handed(|v| {
             let now = time::iso(time::now_ms());
             let (mut old, mut since, mut same) = (Value::Null, Value::Null, false);
@@ -132,13 +133,20 @@ impl ChatPage {
                 eprintln!("[board] chat page: {name}: {e}");
             }
         }
-        let turn = self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms).or(wake.map(|w| w.ms)).map(|ms| format!("handed:{ms}:{name}"));
+        let turn = trip.map(|t| t.0).or_else(|| self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms)).or(wake.map(|w| w.ms)).map(|ms| format!("handed:{ms}:{name}"));
         self.write_line(at, Line { what: "handed".into(), ticket: Some(key), title: title.into(), key: turn, ..Line::default() }).map(|_| ())
     }
 
     /// The chat whose reply this pass belongs to, while the page is on; None for every other caller.
     fn chat_by(&self, live: &Live) -> Option<Place> {
-        let bot = live.id.strip_prefix("home").filter(|_| live.proven() && live.seat == Seat::Quick)?;
+        if !live.proven() || live.seat != Seat::Quick {
+            return None;
+        }
+        // On a trip it is still this teammate: a ticket made there reports to the chat it was sent from.
+        if let Some((home, bot)) = self.d.chats.trip_of(&live.board, &live.id) {
+            return (self.home()? == home).then_some(Place { home, bot });
+        }
+        let bot = live.id.strip_prefix("home")?;
         (self.home()? == live.board).then(|| Place { home: live.board.clone(), bot: bot.into() })
     }
 
@@ -168,7 +176,7 @@ impl ChatPageHook for Ear {
         let Some(p) = self.0.upgrade() else { return };
         let Some(at) = p.chat_by(live) else { return };
         let Some(t) = p.speaker(slug, id) else { return };
-        if let Err(e) = p.hand_out(&at, slug, &t.id, &t.title) {
+        if let Err(e) = p.hand_out(&at, slug, &t.id, &t.title, p.d.chats.trip_from(&live.board, &live.id)) {
             eprintln!("[board] chat page: {slug}/{}: {e}", t.id);
         }
     }

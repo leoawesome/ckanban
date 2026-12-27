@@ -611,7 +611,7 @@ async fn begin_sign_in(hold: &Hold, session: &str, url: &url::Url, link: &mut Li
             Ok(false) => {}
         }
         let by = bb.at_work(&hold.browser).map(|h| {
-            let title = if h.kind == "chat" { json!("a quick chat") } else { hold.b.lookup.ticket(&h.slug, &h.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) };
+            let title = if h.kind == "chat" { json!("a quick chat") } else if h.kind == "trip" { json!(super::VISIT) } else { hold.b.lookup.ticket(&h.slug, &h.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) };
             json!({ "title": title, "board": board_name(&hold.b, &h.slug) })
         });
         let now = json!({ "t": "wait", "by": by, "place": 1 });

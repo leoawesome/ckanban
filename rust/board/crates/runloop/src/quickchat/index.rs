@@ -46,7 +46,8 @@ impl Board {
         }
         self.homes.remove(&id);
         if let Some(entry) = record {
-            if entry.1.contains_key("botId") {
+            // A trip (`service/trip.rs`) stands in no list either, and is recovered with the home chats.
+            if entry.1.contains_key("botId") || entry.1.contains_key("trip") {
                 self.homes.insert(id, entry);
             } else {
                 self.files.insert(id, entry);

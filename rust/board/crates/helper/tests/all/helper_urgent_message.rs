@@ -818,3 +818,22 @@ async fn stopping_a_tickets_row_stops_every_wait_of_that_ticket() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_visits_sign_in_alert_has_no_ticket_opens_its_chat_and_ends_with_the_pause() {
+    let rig = Rig::new("visit-sign-in", true, None);
+    let last = |rig: &Rig| rig.h.core.lock().messages.list_newest(false).into_iter().next().expect("the stored alert");
+    assert!(rig.h.watch.trip_sign_in_waiting("ab12", "p", "trip00000001", "b_1", "Work", "notion.so", &|| true).await.is_none());
+    let m = last(&rig);
+    assert_eq!(m["signIn"], json!({ "browserId": "b_1", "browserName": "Work", "site": "notion.so", "chat": "ab12", "visit": "p/trip00000001" }));
+    assert!(m.get("items").and_then(Value::as_array).is_none_or(|l| l.is_empty()) && m.get("endedAt").is_none(), "{m:?}");
+    rig.h.core.trip_sign_in_ended("p", "trip00000001", Some("b_2"));
+    assert!(last(&rig).get("endedAt").is_none(), "another browser's");
+    rig.h.core.trip_sign_in_ended("p", "trip00000001", Some("b_1"));
+    assert!(last(&rig).get("endedAt").is_some());
+    // A crash leaves one: the next start ends it.
+    assert!(rig.h.watch.trip_sign_in_waiting("ab12", "p", "trip00000002", "b_1", "Work", "notion.so", &|| true).await.is_none());
+    assert!(last(&rig).get("endedAt").is_none());
+    rig.h.core.trip_sign_ins_over();
+    assert!(last(&rig).get("endedAt").is_some());
+}

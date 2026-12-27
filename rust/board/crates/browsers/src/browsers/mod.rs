@@ -134,6 +134,9 @@ fn emit(bus: &OnceLock<Arc<Bus>>, v: Value) {
     }
 }
 
+/// What a trip is called where a browser's or device's user is named.
+pub(crate) const VISIT: &str = "a visit from the Chat page";
+
 /// `ticket.updated` with the ticket as its file has it (the event stream adds the view).
 fn emit_ticket(bus: &OnceLock<Arc<Bus>>, lookup: &dyn BoardLookup, slug: &str, id: &str) {
     if bus.get().is_none() {
@@ -185,6 +188,9 @@ impl Browsers {
                     return false;
                 }
                 true
+            } else if h.kind == "trip" {
+                // It has waited in line already (`claim`).
+                d.holds(&h.slug, &format!("chat:{}", h.id), id)
             } else if h.kind == "huddle" {
                 d.try_take(&h.slug, &h.id, id, key)
             } else if h.kind == "web" {
@@ -230,6 +236,57 @@ impl Browsers {
     pub fn release_lease(&self, lease: &str) {
         self.board_browsers.release(lease);
         self.devices.release_helper(lease);
+        // A trip's place in line and its turn are its own: they end with its run.
+        if let Some((slug, id)) = lease.strip_prefix("trip:").and_then(|l| l.split_once('/')).and_then(|(s, r)| Some((s, r.split_once('/')?.0))) {
+            self.devices.release_all(slug, &format!("chat:{id}"));
+        }
+    }
+
+    /// A run's browser tools are about to use the browser (`BoardBrowsers::claim`). A trip from the Chat page waits here
+    /// for a one-at-a-time browser, in the same line as the tickets: it can't use `take_devices`.
+    pub async fn claim(&self, token: &str, id: &str) -> Result<u16, board_browsers::BrowserError> {
+        let single = self.board_browsers.get(id).is_some_and(|b| b.sharing == board_browsers::Sharing::Single);
+        if let Some(h) = self.board_browsers.granted(token, id).filter(|h| h.kind == "trip" && single) {
+            let owner = format!("chat:{}", h.id);
+            if !self.devices.holds(&h.slug, &owner, id) {
+                self.check_board_browser(&h.slug, id).map_err(|m| board_browsers::err(403, m))?;
+                // One at a time: with two in hand, two trips could wait for each other.
+                for d in self.devices.held_by(&h.slug, &owner) {
+                    self.board_browsers.drop_holds_of(&d, &format!("trip:{}/{}/", h.slug, h.id));
+                    let _ = self.devices.release(&h.slug, &owner, Some(&json!([d])));
+                }
+                // On a task of its own: a run that stops drops this call, and the place it got or waits for must go too.
+                let (devices, bb, slug, tok, name) = (self.devices.clone(), self.board_browsers.clone(), h.slug.clone(), token.to_string(), id.to_string());
+                let taken = tokio::spawn(async move {
+                    let r = devices.take(&slug, &owner, &json!([name]), devices::TAKE_WAIT_MS).await;
+                    if bb.granted(&tok, &name).is_none() {
+                        devices.release_all(&slug, &owner);
+                    }
+                    r
+                });
+                match taken.await.unwrap_or_else(|e| Err(devices::DeviceError { status: 500, message: e.to_string() })) {
+                    Ok(devices::TakeResult::Got { .. }) => {}
+                    Ok(devices::TakeResult::Waiting { .. }) => {
+                        let name = self.board_browsers.get(id).map_or_else(|| id.to_string(), |b| b.name);
+                        return Err(board_browsers::err(409, format!("\"{name}\" is for one task at a time, and another one still has it. You keep your place in line: call the same tool again now to go on waiting.")));
+                    }
+                    Err(e) => return Err(board_browsers::err(e.status, e.message)),
+                }
+            }
+        }
+        self.board_browsers.claim(token, id).await
+    }
+
+    /// The one-at-a-time browser a trip waits for: `{browser, by: {title, board, since}}`, None when it waits for none.
+    /// From memory but for the holder's title.
+    pub fn trip_waits(&self, slug: &str, id: &str) -> Option<Value> {
+        let state = self.devices.ticket_state(slug, &format!("chat:{id}"))?;
+        let name = state["waiting"]["names"][0].as_str()?;
+        let by = self.devices.views().into_iter().find(|v| v.device.name == name).and_then(|v| v.using.first().map(|u| self.named_device_user(u)));
+        Some(json!({
+            "browser": self.board_browsers.get(name).map_or_else(|| name.to_string(), |b| b.name),
+            "by": by.map(|b| json!({ "title": b.get("title"), "since": b.get("since") })),
+        }))
     }
 
     /// The board's bus, once the core is built: events go out from then on.
@@ -363,7 +420,12 @@ impl Browsers {
             let Some(hs) = b.get_mut("holders").and_then(Value::as_array_mut) else { continue };
             for h in hs.iter_mut() {
                 let (Some(slug), Some(id)) = (h.get("slug").and_then(Value::as_str).map(str::to_string), h.get("id").and_then(Value::as_str).map(str::to_string)) else { continue };
-                let title = if h["kind"] == "chat" { Value::Null } else { self.lookup.ticket(&slug, &id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) };
+                // To the page a trip is a chat like any other, with a name.
+                let trip = h["kind"] == "trip";
+                if trip {
+                    h["kind"] = json!("chat");
+                }
+                let title = if trip { json!(VISIT) } else if h["kind"] == "chat" { Value::Null } else { self.lookup.ticket(&slug, &id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) };
                 let board = self.lookup.profile(&slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(slug));
                 if let Some(o) = h.as_object_mut() {
                     o.insert("title".into(), title);
@@ -428,7 +490,7 @@ impl Browsers {
         let mut m = u.to_json();
         let title = if u.id.starts_with("chat:") {
             m.insert("kind".into(), json!("chat"));
-            json!("a quick chat")
+            json!(if u.id.starts_with("chat:trip") { VISIT } else { "a quick chat" })
         } else if let Some(ticket) = web_tab::turn_ticket(&u.id) {
             m.insert("kind".into(), json!("web"));
             if u.slug.is_empty() { json!("your own page inside the app") } else { self.lookup.ticket(&u.slug, ticket).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) }
@@ -701,6 +763,61 @@ mod tests {
         assert!(b.devices.holds("b", "t2", id));
         assert_eq!(bb.in_use(id), 0);
         assert_eq!(bb.claim(&token, id).await.unwrap_err().status, 403);
+    }
+
+    #[tokio::test]
+    async fn a_trip_waits_in_line_for_a_busy_browser_and_can_ask_for_a_sign_in() {
+        let d = tempfile::tempdir().unwrap();
+        let deps = board_browsers::tests::running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        board_lists(d.path(), &[("b", r#"[{"kind":"board","id":"biz-whatsapp"}]"#)]);
+        let b = Browsers::with_deps(d.path(), Arc::new(FileLookup::new(d.path())), Arc::new(crate::api::StandIn), deps);
+        b.board_browsers.init().await;
+        let (id, bb) = ("biz-whatsapp", &b.board_browsers);
+        let lease = "trip:b/trip00000001/run";
+        let token = bb.grant(lease, &[id.to_string()], Holder { kind: "trip", slug: "b".into(), id: "trip00000001".into() });
+        assert!(matches!(b.devices.take("b", "t1", &json!([id]), 0.0).await.unwrap(), TakeResult::Got { .. }));
+        let waits = tokio::spawn({ let (b, token) = (b.clone(), token.clone()); async move { b.claim(&token, id).await } });
+        while b.trip_waits("b", "trip00000001").is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(b.trip_waits("b", "trip00000001").unwrap()["by"]["since"].is_string());
+        b.devices.release("b", "t1", None).unwrap();
+        waits.await.unwrap().unwrap();
+        assert!(b.trip_waits("b", "trip00000001").is_none() && b.devices.holds("b", "chat:trip00000001", id));
+        assert_eq!(b.device_views()[0]["using"][0]["title"], VISIT);
+        assert_eq!(b.browsers_view()["boardBrowsers"][0]["holders"][0]["title"], VISIT);
+        // It asks as a ticket does, and the user's "I'm signed in" finds it.
+        assert_eq!(bb.ask_sign_in(&token, id, Some("notion.so"), None, 0.0).await.unwrap()["state"], "waiting");
+        assert!(bb.sign_in_waits("b", "trip00000001", None));
+        bb.sign_in_done("b", "trip00000001", id).unwrap();
+        // Its turn ends with its run, and one that is stopped in line leaves it.
+        assert!(matches!(b.devices.take("b", "t2", &json!([id]), 0.0).await.unwrap(), TakeResult::Waiting { .. }));
+        b.release_lease(lease);
+        assert!(b.devices.holds("b", "t2", id) && bb.in_use(id) == 0);
+        let token = bb.grant(lease, &[id.to_string()], Holder { kind: "trip", slug: "b".into(), id: "trip00000001".into() });
+        let waits = tokio::spawn({ let (b, token) = (b.clone(), token.clone()); async move { b.claim(&token, id).await } });
+        while b.trip_waits("b", "trip00000001").is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        b.release_lease(lease);
+        assert!(waits.await.unwrap().is_err());
+        assert!(b.trip_waits("b", "trip00000001").is_none());
+        // Its run ended just before its turn came: the turn isn't kept for nobody.
+        let token = bb.grant(lease, &[id.to_string()], Holder { kind: "trip", slug: "b".into(), id: "trip00000001".into() });
+        let waits = tokio::spawn({ let (b, token) = (b.clone(), token.clone()); async move { b.claim(&token, id).await } });
+        while b.trip_waits("b", "trip00000001").is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        waits.abort();
+        bb.release(lease);
+        b.devices.release("b", "t2", None).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while b.devices.holds("b", "chat:trip00000001", id) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the turn is free again");
     }
 
     #[tokio::test]

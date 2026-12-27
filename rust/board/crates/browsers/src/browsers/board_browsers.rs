@@ -98,7 +98,7 @@ pub struct BrowserError {
     pub message: String,
 }
 
-fn err(status: u16, message: impl Into<String>) -> BrowserError {
+pub(crate) fn err(status: u16, message: impl Into<String>) -> BrowserError {
     BrowserError { status, message: message.into() }
 }
 
@@ -605,7 +605,7 @@ pub struct BrowserChange<'a> {
 /// Who holds a browser, for the card's "Used now by": a task's run or a huddle helper working on a task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holder {
-    /// "task", "chat", "huddle" or "web" (the user's own browser on a ticket, `web_tab.rs`; `id` is the ticket).
+    /// "task", "chat", "trip" (a teammate's visit from the Chat page: a chat that may wait), "huddle" or "web" (the user's own browser on a ticket, `web_tab.rs`; `id` is the ticket).
     pub kind: &'static str,
     pub slug: String,
     /// Chat id or ticket id (the host ticket for a huddle).
@@ -1632,7 +1632,7 @@ impl BoardBrowsers {
         }
         match self.ensure(id).await {
             // Chrome may have taken long enough to start that the chat stopped or lost its turn.
-            Ok(_) if holder.as_ref().is_some_and(|h| h.kind == "chat") && !self.chat_still_holds(token, id) => {
+            Ok(_) if holder.as_ref().is_some_and(|h| matches!(h.kind, "chat" | "trip")) && !self.chat_still_holds(token, id) => {
                 Err(err(403, "This quick chat no longer holds the browser."))
             }
             Ok(port) => Ok(port),
@@ -1643,6 +1643,14 @@ impl BoardBrowsers {
                 }
                 Err(e)
             }
+        }
+    }
+
+    /// Everyone who holds this browser under a lease that begins so lets go of it (a trip's lease has its run in it).
+    pub fn drop_holds_of(self: &Arc<Self>, id: &str, lease: &str) {
+        let keys: Vec<String> = self.state.lock().leases.get(id).map(|l| l.keys().filter(|k| k.starts_with(lease)).cloned().collect()).unwrap_or_default();
+        for k in keys {
+            self.let_go(id, &k);
         }
     }
 

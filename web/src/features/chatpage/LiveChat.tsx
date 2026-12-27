@@ -395,6 +395,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} onOpenTicket={onOpenTicket} onChange={onChange}
           cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
+          visits={{ bot, label, live: view?.trips ?? [], onPressed: () => void reload() }}
           seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
             <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true, answers: asked?.e.uuid })} onEdit={edit} />

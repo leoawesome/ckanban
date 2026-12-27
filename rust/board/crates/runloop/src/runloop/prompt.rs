@@ -795,7 +795,9 @@ impl RunLoop {
     /// `picks_of`: the ticket whose browser picks a chat gets (a side question about it) instead of the board's.
     pub(crate) async fn browsers_picked_by(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, ai: &str, picks_of: Option<&str>) -> RunBrowsers {
         let claude = ai == crate::provider::CLAUDE;
-        let chat = lease.starts_with("chat:");
+        // A trip from the Chat page is a chat that may wait: for its turn, and for the user to sign in.
+        let trip = lease.starts_with("trip:");
+        let chat = trip || lease.starts_with("chat:");
         let ticket = !chat && !lease.starts_with("huddle:");
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         b.board_browsers.wait_ready(super::once::BROWSERS_READY_WAIT).await;
@@ -862,7 +864,7 @@ impl RunLoop {
         // Whether any page offered is from this ticket's own last run (else all are from its schedule's last ticket).
         let mut own_pages = false;
         if !plan.ids.is_empty() {
-            let kind = if chat { "chat" } else if lease.starts_with("huddle:") { "huddle" } else { "task" };
+            let kind = if trip { "trip" } else if chat { "chat" } else if lease.starts_with("huddle:") { "huddle" } else { "task" };
             let holder = crate::browsers::board_browsers::Holder { kind, slug: slug.to_string(), id: id.to_string() };
             let token = b.board_browsers.grant(lease, &plan.ids, holder);
             if installed {
@@ -871,6 +873,9 @@ impl RunLoop {
                     for server in servers.values_mut() {
                         if let Some(args) = server["args"].as_array_mut() {
                             args.push(json!("--quick-chat"));
+                            if trip {
+                                args.push(json!("--trip"));
+                            }
                         }
                     }
                 }
@@ -907,7 +912,7 @@ impl RunLoop {
             }
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
-        let note = crate::prompts::rules::run_browser_note(choice.as_ref(), &board, plan.any, ai, chat);
+        let note = crate::prompts::rules::run_browser_note(choice.as_ref(), &board, plan.any, ai, if trip { crate::prompts::rules::Place::Trip } else if chat { crate::prompts::rules::Place::Chat } else { crate::prompts::rules::Place::Task });
         let from_schedule = !own_pages && last.as_ref().is_some_and(|(_, sched)| *sched);
         let note = match (note, crate::prompts::rules::last_pages_note(&last_pages, from_schedule)) {
             (Some(n), Some(p)) => Some(format!("{n}\n\n{p}")),

@@ -182,6 +182,9 @@ async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
         // An error result: the chat draws no box for this call.
         return err(way_to_connections(&m, here));
     }
+    if cx.on_visit() {
+        return err(super::NO_BOX_ON_VISIT);
+    }
     if here {
         return err(NO_BOX_HERE);
     }

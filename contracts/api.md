@@ -210,7 +210,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
 `learned.updated`, `dreaming.updated`, `suggestions.updated`, `chatpage.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
-`chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone, or a task's work was copied in and can be undone), `disk.freeup` (`{status}`: Free up space moved on, the same object
+`chat.draft`, `chat.activity`, `trip.activity` (`{profile, id, activity}`, see "Chat page"), `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone, or a task's work was copied in and can be undone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `disk-access.updated` (`{access: {supported, granted, notice}}`, see `GET /api/disk-access`), `update.updated` (the fields of
 `UpdateInstall`, flat like `restart.updated`: sent on each change of Update now), `ai-tools.updated` (`{tools}`: the list of
@@ -2380,7 +2380,7 @@ board, the chats' home, so its live events are `chat.updated`, `chat.draft` and 
 
 The settings and the ticket list are read by whoever may read the boards; the settings are changed by the user or a live run or chat
 with its pass. A chat (`/chats/...`) is the user's alone, to read and to write, like a private home chat (403 for a run, a huddle, a
-chat or a script); for anyone but the user `last` in the settings (what was said last) is null. Only `.../answer` is the teammate's own call, from its reply in that same chat; there it may also call `GET .../search`,
+chat or a script); for anyone but the user `last` in the settings (what was said last) is null. `.../answer`, `.../send-file` and `POST .../trips` are the teammate's own calls, from its reply in that same chat; there it may also call `GET .../search`,
 `GET .../message` and `POST .../rules`.
 
 | Method | Path | Request | Success | Errors |
@@ -2388,7 +2388,7 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 | GET | `/api/chat-page` | | 200 `{on, home, homeName, chats, fresh}` (below) | |
 | PATCH | `/api/chat-page` | any of `{on, home, main}`: a boolean, a board's slug, a teammate's id | 200 the new `GET` answer | 403, 400 wrong type, 404 no such board or teammate, also a hidden one (nothing changed) |
 | GET | `/api/chat-page/tickets` | query `since` (ISO time; the page sends its own midnight) | 200 `{tickets}`: every board's tickets that need the user, are ready to check or work now, the ones done after `since` (at most 60), and last those that rest at a usage limit and go on by themselves (`waiting` with `rests`) | 400 |
-| GET | `/api/chat-page/chats/:bot` | query `before?` (an `older`), `limit?` (30, at most 60) | 200 `{bot, home, chat, entries, older, tickets}` (below) | 403, 404 no such teammate, 409 the page is off, 400 not a place in this chat |
+| GET | `/api/chat-page/chats/:bot` | query `before?` (an `older`), `limit?` (30, at most 60) | 200 `{bot, home, chat, entries, older, tickets, trips}` (below) | 403, 404 no such teammate, 409 the page is off, 400 not a place in this chat |
 | PUT, DELETE | `/api/chat-page/chats/:bot` | `{}` / | 200 the `GET /api/chat-page` answer. For a page from before every teammate was in the list: it is saved (`added`), and the list stays the same | same |
 | POST | `/api/chat-page/chats/:bot/messages` | `{text, typed?, answers?, requestId?}` (`typed: true`: the user typed the words; without it they count as a suggested answer the user tapped, and the logs say `by: "button"`; photos and files as links to `/api/attachments/...`, as in every chat; `answers`: the `uuid` of the reply a suggested answer stood under; `requestId`: see "Messages sent once"), or `{retry}` with a reply's token | 202 the chat (with `sentBefore` when this `requestId` went in before: nothing happens), or `{accountBlock}` when its AI can't answer now (nothing was sent; `at` is when). While it answers, the message waits its turn: it is saved, and goes out by itself as its own turn, also after a stop, a restart or a usage limit (then the question the limit stopped goes first; alone it goes too, see `goesOn` below) | same, 409 "This question was answered or has changed. Your answer was not sent.": `answers` is no reply of this chat, or a message of the user is newer than it (answered, being answered or waiting), or the teammate asked something newer by itself (its other words and the board's news don't count). 503 the same `requestId` is still going in |
 | POST | `/api/chat-page/chats/:bot/stop` | `{reply?}`: the reply the user saw (the chat's `reply`) | 200 `{ok, stopped}`: that reply stops. Another one runs by now, or none: `stopped` false, and another one works on. When the board's own reply (a wake) made way for the user's message or Try again, its id also stops the reply right after it; pressed while the wake is still ending, Stop means that message too. Without `reply` whatever runs stops | same |
@@ -2401,6 +2401,8 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 | POST | `/api/chat-page/chats/:bot/rules` | `{keep?, instead?}`, from the teammate's reply (`keep_for_chat`): adds the line `keep`, in the place of the kept line `instead` when named; `instead` alone takes it out | 200 the new page; each change also writes the reply's `saved` line (`<keep>`, `<keep> (instead of: <old>)` or `No longer kept: <old>`) | same, 404 no such kept line, 400 nothing named or longer than 500 characters |
 | POST | `/api/chat-page/chats/:bot/answer` | `{board, ticketId}`, from the teammate's reply | 200 `{ok, board, ticketId, title, text}`: the board gave the user's own message of this turn (`text`) to that ticket as the user's answer | 403, 400, 404 no such ticket, 409 (below) |
 | POST | `/api/chat-page/chats/:bot/send-file` | `{path}` (absolute), from the teammate's reply (`send_file`) | 201 `{name, url, bytes, image}`, as a ticket's `.../send-file` | 403 not this chat's own live reply, outside the allowed folders (below) or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB; 409 the page is off, or the file changed meanwhile |
+| POST | `/api/chat-page/chats/:bot/trips` | `{board, ask, visit?}` or `{board, visit, stop: true}`, from the teammate's reply (`go_to_board`); `board` a slug or a name, `visit` an earlier trip that goes on | 200 `{visit, board, name}` at once, or `{stopped}` | 403 not this chat's own live reply, 400 no `ask`, 404 no such board or trip, 409 the page is off, or the reply was stopped, 503 the board is about to restart |
+| POST | `/api/chat-page/chats/:bot/trips/:board/:chat/stop`, `.../again` | `{}`; user only | 200 `{ok}`, stop with `stopped` (false: it was over): no answer comes from a stopped one; `again` sends one that failed there once more | 403, 404, 409 it is on its way |
 
 `.../answer` never takes words from the caller: other fields of the body are ignored. The message counts as the user's own (`by` in the
 run log is `user`, or `button` for a suggested answer they tapped), closes the ticket's open form and wakes the ticket; `closedForms[uuid].by` is `chat` when a working run read it. An answer to a
@@ -2415,8 +2417,8 @@ holds no other ticket's id, nor the title of another open ticket; it started and
 nothing was said in its chat since; no other ticket's title, and no waiting ticket's question, holds its id; and no card waits in it (a proposal, a teammate, a delete).
 
 `.../send-file` copies a file into the attachments and answers with its link; the teammate puts that link in its reply, which is what shows the file. Allowed, after links are resolved: the
-chat's own folder (`profiles/<home>/chats/home<bot>/outputs`, made at each turn), the chats' home board's folder, and `profiles/<board>/tickets/<id>/outputs` of any ticket the board
-knows. Never a hidden file or one in a hidden folder.
+chat's own folder (`profiles/<home>/chats/home<bot>/outputs`, made at each turn), the chats' home board's folder, `profiles/<board>/tickets/<id>/outputs` of any ticket the board
+knows, and `profiles/<board>/chats/<trip>/outputs` of this teammate's own trips. Never a hidden file or one in a hidden folder.
 
 `GET /api/chat-page`:
 
@@ -2446,6 +2448,7 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
 - `user`: `text`; `queued: true` while it waits for the reply before it.
 - `reply`: `text`, `tickets` (`[{board, ticketId, title}]`, the ones it made, started or wrote to), `saved` (the line it kept, replaced or took out, in words, or null). A
   reply that was cut off has `text` null and `incomplete`, and the last one a `retry` token; its `tickets` and `saved` are what came before the next question.
+  `asked`: the number of the turn it answered; `visited` (`[{board, name, chat, state, took, why?}]`), only on an answer to trips: where it was, `state` `back`, `failed` (with `why`) or `stopped`, `took` in ms.
 - `news`: `what` (`asks`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
   board without an AI, once for each event that holds for 5 seconds, whatever the alert settings are, for the tickets this chat handed out
   last (for others see below). A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A new reply in Planning is an `asks` line when the ticket offers Start work (`text`: what it asks, else "The plan is ready. Start work when you want it built.") or asks something, once for the same words until it works again; it wakes nobody. A ticket is
@@ -2467,6 +2470,13 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
   answered first, and what is still open then wakes it again. After 3 wakes in a row for a ticket that only the teammate set going again, only the lines come.
 - `reminder`: `text`; a late one ends with "(was due Tue 20 Oct 17:00)". Set as a one-time job, see "Jobs". When its teammate was hidden
   or deleted since, it stands in the main teammate's chat, and its alert opens that one.
+
+**Trips** ("visits" on the page and to the AI). From its chat a teammate goes to another board, or several at once, without a ticket: a chat of its own there (`trip<8 characters>`), on the teammate's own AI, with that board's folder, browsers,
+saved keys, connections and memory. Its message is the teammate's `ask` and, in a block the board writes itself, the user's own message of the turn that sent it; nothing the teammate says there counts as the user's words. When all trips of one turn are over the
+board starts a reply in the teammate's chat, which writes one answer (`visited`). It is no message of the user (`.../answer` is 409 in it), it doesn't count as the tickets' news or hold them back, and it comes again after a crash, a restart or a usage limit until the answer stands; after three tries that failed
+the trips' own words stand there. A message of the user goes before it. `trips` in the chat's answer has those without an answer, oldest first: `{board, name, chat, asked, state, since, ended, activity, until, why, signInPause, waits}`: `state` `away`, `back` or `failed`; `until`: it rests at a usage limit; `signInPause` as a ticket's;
+`waits` (`{browser, by: {title, since}}`): a one-at-a-time browser it stands in line for, with the tickets. Stopped ones are left out. A sign-in is asked for as in a ticket's run (`sign-in-pause`, with the trip's id as `ticket`): after 2 minutes an urgent alert without a ticket whose `signIn` also has `chat` (the teammate) and `visit`
+(`<board>/<chat>`), and after 30 minutes the trip fails. Event `trip.activity` (`{profile, id, activity}`) says what one does now; a trip sends no `chat.*` events and stands in no list of chats. Its chat is the user's alone to read (`GET /api/profiles/:slug/chats/:id`, `.../conversation`) and takes no messages (409).
 
 `chat` is the chat as `GET /api/profiles/:slug/chats/:id` gives it (null before the first message). While a reply runs, `reply` is its own id, for `.../stop`. Its `accountBlock` has `goesOn: true`
 when the board sends the stopped message by itself at `until`, once, also after a restart: a message the user wrote or tapped that stopped at a usage limit whose

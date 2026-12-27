@@ -1,5 +1,6 @@
-//! A reply on the Chat page that the board starts by itself, because tickets of the chat finished or got stuck
-//! (`rust/board/src/chatpage/wake.rs` decides when and says what). It is never the user's turn: its writer is the board
+//! A reply on the Chat page that the board starts by itself: because tickets of the chat finished or got stuck
+//! (`rust/board/src/chatpage/wake.rs` decides when and says what), or because the trips of one question are over
+//! (`trip.rs`; those keep their own account and leave `homeWoke` alone). It is never the user's turn: its writer is the board
 //! and it has no `homePending`, so `page_turn` is None in it and no answer goes out in the user's name.
 //!
 //! - A reply with nothing to say (`NO_MESSAGE`) leaves no row in the chat.
@@ -27,6 +28,8 @@ pub struct Wake {
     pub depth: u64,
     /// `homeWoke` before it.
     pub(super) before: f64,
+    /// It answers the question whose trips are over (`Trip::asked`); None: the tickets' news.
+    pub trips: Option<u64>,
 }
 
 /// `homeWoke`, 0 when the chat was never woken.
@@ -53,6 +56,11 @@ impl QuickChats {
     /// Starts a wake with `text`, for the news up to `upto`. False: not now (a reply works, a message of the user waits
     /// or was stopped by a limit, the AI rests, the board is about to restart, no chat yet); ask again later. Blocking.
     pub fn page_wake(&self, slug: &str, bot: &str, text: &str, upto: f64, depth: u64) -> bool {
+        self.wake_for(slug, bot, text, Some(upto), None, depth)
+    }
+
+    /// `upto`: the news' time, None for a wake that has none. `trips`: the question it answers, which must still wait.
+    pub(super) fn wake_for(&self, slug: &str, bot: &str, text: &str, upto: Option<f64>, trips: Option<u64>, depth: u64) -> bool {
         let cid = page::home_id(bot);
         let _w = self.writes.lock();
         if self.shutting_down.load(Ordering::SeqCst) || self.is_running(slug, &cid) || (self.gate.lock().pending)() || !self.on_page(slug) {
@@ -60,7 +68,7 @@ impl QuickChats {
         }
         let Some(c) = self.get(slug, &cid) else { return false };
         let rests = c.get("homeWakeAfter").and_then(Value::as_f64).is_some_and(|t| t > now_ms());
-        if rests || !page::queue(&c).is_empty() || needs_recovery(&c) || js::truthy(c.get("ticketId")) || js::truthy(c.get("accountBlock")) || js::truthy(c.get("homeRetryNext")) || woke(&c) >= upto {
+        if rests || !page::queue(&c).is_empty() || needs_recovery(&c) || js::truthy(c.get("ticketId")) || js::truthy(c.get("accountBlock")) || js::truthy(c.get("homeRetryNext")) || upto.is_some_and(|u| woke(&c) >= u) || trips.is_some_and(|a| !trip::trips(&c).iter().any(|t| t.asked == a) || trip::trips(&c).iter().any(|t| t.asked == a && t.state == trip::State::Away)) {
             return false;
         }
         let Ok(roster) = Store::new(&self.dir.root).list(Some(slug)) else { return false };
@@ -76,8 +84,14 @@ impl QuickChats {
         }
         next.insert("homeBot".into(), json!(b));
         next.insert("ai".into(), json!(b.profile.agent.provider));
-        next.insert("homeWoke".into(), json!(upto));
+        if let Some(upto) = upto {
+            next.insert("homeWoke".into(), json!(upto));
+        }
         next.shift_remove("homeWakeAfter");
+        // Whatever Try again brought before now is in this answer.
+        if let Some(asked) = trips {
+            trip::none_again(&mut next, asked);
+        }
         let recipient = self.who(slug).filter(|w| w.personal).map(|w| {
             let t = ai::talk(&next, Some(&w));
             (t.face, t.ai)
@@ -87,7 +101,7 @@ impl QuickChats {
             eprintln!("[board] waking {slug}/{cid}: {}", e.message);
             return false;
         }
-        let wake = Wake { ms: now_ms() as u64, depth, before: woke(&c) };
+        let wake = Wake { ms: now_ms() as u64, depth, before: woke(&c), trips };
         self.start_run(slug, profile, next.clone(), text.to_string(), recipient, By::Board.into(), Some(wake));
         self.emit(slug, &next);
         true
@@ -126,7 +140,7 @@ impl QuickChats {
 
     /// A wake that was cut off: its news count as not woken for. The caller holds `writes`.
     pub(super) fn wake_back(&self, run: &ActiveChat) {
-        let Some(w) = run.wake.filter(|_| run.state.lock().wake_again) else { return };
+        let Some(w) = run.wake.filter(|w| w.trips.is_none() && run.state.lock().wake_again) else { return };
         if let Some(c) = self.get(&run.slug, &run.id) {
             let mut c = (*c).clone();
             c.insert("homeWoke".into(), json!(w.before));
@@ -144,6 +158,14 @@ impl QuickChats {
         self.archive_question(slug, cid, &mut c)?;
         c.insert("homeSourceMs".into(), json!(w.ms));
         let mut patch = Map::new();
+        let mut reply = reply.to_string();
+        if let Some(asked) = w.trips {
+            let (visited, words) = self.trips_answered(&c, asked, &reply);
+            reply = words;
+            // For the row only: this copy of the chat isn't saved.
+            c.insert("homeRowTrips".into(), Value::Array(visited));
+            patch.insert("homeTripsDone".into(), json!(asked));
+        }
         // Why it was cut off belongs to its own row, and would stand under this reply.
         if cut_off {
             patch.insert("error".into(), Value::Null);
@@ -158,7 +180,7 @@ impl QuickChats {
             patch.insert("homeStamp".into(), s);
         }
         patch.insert("homePageTurns".into(), json!(home::page_turns(&c) + 1));
-        self.record_turn(slug, cid, &Arc::new(c), reply, &mut patch)?;
+        self.record_turn(slug, cid, &Arc::new(c), &reply, &mut patch)?;
         Ok(patch)
     }
 }
@@ -340,7 +362,7 @@ mod tests {
     async fn what_a_wake_says_is_a_reply_without_a_question_and_the_cut_off_question_stays_before_it() {
         let (_d, c, id) = with(true, json!({ "error": "boom", "homePending": { "user": "Why?", "sourceMs": 5, "at": "x", "token": "t" } }));
         let cid = page::home_id(&id);
-        let patch = c.record_wake(SLUG, &cid, Wake { ms: 9, depth: 1, before: 0.0 }, "The key is missing.").unwrap();
+        let patch = c.record_wake(SLUG, &cid, Wake { ms: 9, depth: 1, before: 0.0, trips: None }, "The key is missing.").unwrap();
         c.patch(SLUG, &cid, patch).unwrap();
         assert_eq!(c.page_rows(SLUG, &id), 2);
         assert!(c.get(SLUG, &cid).unwrap()["error"].is_null());

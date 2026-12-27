@@ -252,7 +252,7 @@ impl Browsers {
         if p.len() == 3 && p[2] == "claim" && m == Method::POST {
             let b = body_or_empty(req).await?;
             let token = field(&b, "token").and_then(Value::as_str).unwrap_or("").to_string();
-            let port = bb.claim(&token, &id).await.map_err(be)?;
+            let port = self.claim(&token, &id).await.map_err(be)?;
             // `single`: the tools check the turn on every call and the holder may use any tab.
             let single = bb.get(&id).is_some_and(|x| x.sharing == super::board_browsers::Sharing::Single);
             return ctx.ok(json!({ "ok": true, "port": port, "single": single }));
@@ -476,6 +476,7 @@ impl Browsers {
                 for lease in helpers {
                     self.board_browsers.drop_hold(&name, &lease);
                 }
+                self.board_browsers.drop_holds_of(&name, &format!("trip:{slug}/{}/", &id["chat:".len()..]));
             }
             // A one-at-a-time board browser of that name: the task's hold on it ends too.
             self.board_browsers.drop_hold(&name, &format!("{slug}/{id}"));

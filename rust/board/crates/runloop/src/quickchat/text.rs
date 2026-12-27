@@ -80,13 +80,17 @@ pub fn teammate_note(name: &str, prompt: &str) -> String {
 /// What a quick chat adds to `quick_chat_note`: the board's saved key names
 /// (never a value), the key box and Connect box rules and the plain-words line.
 pub fn quick_chat_keys_note(names: &[String]) -> String {
-    let saved = if names.is_empty() {
+    format!("{} {}", saved_keys(names), *crate::prompts::rules::QUICK_CHAT_PLAIN_WORDS)
+}
+
+/// The names of the board's saved keys, never a value.
+pub fn saved_keys(names: &[String]) -> String {
+    if names.is_empty() {
         "No keys are saved for this board yet.".to_string()
     } else {
         let list = names.iter().map(|n| format!("${n}")).collect::<Vec<_>>().join(", ");
         format!("Keys saved for this board are in your environment under these names: {list}. Use them through the variables and never print a value.")
-    };
-    format!("{saved} {}", *crate::prompts::rules::QUICK_CHAT_PLAIN_WORDS)
+    }
 }
 
 /// `URL_RE`: the UI's attachment URL, the name as the first group.

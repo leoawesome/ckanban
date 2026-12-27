@@ -105,6 +105,12 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
         later();
       } else if (from !== null) return;
       else if (e.type === "chatpage.updated" && e.bot === bot) later();
+      else if (e.type === "trip.activity") {
+        const v = now.current;
+        if (v?.trips?.some((t) => t.chat === e.id && t.board === e.profile)) put({ ...v, trips: v.trips.map((t) => (t.chat === e.id && t.board === e.profile ? { ...t, activity: e.activity } : t)) });
+      }
+      // Whose turn it is at a browser one of them waits for.
+      else if (e.type === "devices.updated") { if (now.current?.trips?.some((t) => t.state === "away")) later(); }
       else if ((e.type === "chat.updated" || e.type === "chat.activity") && e.profile === home && e.id === `home${bot}`) {
         // Whether it answers, and what it does now, show at once; what it said is read again.
         const v = now.current;

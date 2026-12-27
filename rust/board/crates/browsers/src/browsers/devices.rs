@@ -421,6 +421,12 @@ impl Devices {
         Ok(gone)
     }
 
+    /// The names this owner holds now.
+    pub fn held_by(&self, slug: &str, id: &str) -> Vec<String> {
+        let owner = owner_key(slug, id);
+        self.state.lock().holds.iter().filter(|h| h.owner == owner).map(|h| h.name.clone()).collect()
+    }
+
     /// The ticket holds this device now (a one-at-a-time board browser's turn).
     pub fn holds(&self, slug: &str, id: &str, name: &str) -> bool {
         let owner = owner_key(slug, id);

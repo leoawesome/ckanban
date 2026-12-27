@@ -41,6 +41,7 @@ mod home;
 pub mod page;
 mod routines;
 pub(crate) mod side;
+pub mod trip;
 pub mod wake;
 
 const DRAFT_THROTTLE_MS: u64 = 120;
@@ -626,7 +627,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeTrips","tripBack"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -762,6 +763,7 @@ impl QuickChats {
             if c.contains_key("botId") && (patch.contains_key("homeTurns") || patch.contains_key("error")) {
                 c.shift_remove("interrupted");
             }
+            trip::clear(&mut c, &mut patch);
             for (k, v) in patch {
                 c.insert(k, v);
             }
@@ -774,16 +776,23 @@ impl QuickChats {
     }
 
     pub(crate) fn emit(&self, slug: &str, c: &Map<String, Value>) {
+        // No list or floating face of that board shows a trip: its line changes with the chat it was sent from.
+        if c.contains_key("trip") {
+            return;
+        }
         self.bus.emit_json(json!({ "type": "chat.updated", "profile": slug, "id": s(c, "id"), "chat": self.view(slug, c) }));
     }
 
     fn emit_activity(&self, slug: &str, id: &str, activity: Option<&str>) {
+        if trip::is_trip(id) {
+            return self.emit_trip(slug, id, activity);
+        }
         self.bus.emit_json(json!({ "type": "chat.activity", "profile": slug, "id": id, "activity": activity }));
     }
 
     fn emit_draft(&self, run: &ActiveChat, text: &str, finished: Option<&str>) {
         // Most wakes end without a word for the user: theirs shows when it is written.
-        if run.wake.is_some() {
+        if run.wake.is_some() || trip::is_trip(&run.id) {
             return;
         }
         let mut e = json!({ "type": "chat.draft", "profile": run.slug, "id": run.id, "text": text });
@@ -1255,6 +1264,10 @@ impl QuickChats {
                 None
             };
             let did_carry = carried.is_some();
+            if let Some(bot) = c.get("trip").and_then(|t| t["bot"].as_str()).map(str::to_owned) {
+                let (me, sl) = (self.clone(), slug.clone());
+                home_memory = Some(if resume { String::new() } else { tokio::task::spawn_blocking(move || me.trip_memory(&sl, &bot, ai)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())? });
+            }
             // What this AI remembers, once: with the first message of its conversation. A slash command must stay the
             // whole message, so then it goes with the run's instructions.
             let memory = if let Some(memory)=home_memory {memory} else if resume {
@@ -1307,7 +1320,8 @@ impl QuickChats {
                 crate::activity::start_by(crate::activity::Kind::Floating, &slug, None, s(&c, "title"), name, Some(&id))
             };
             // Each attempt owns a fresh grant, never a ticket's.
-            let lease = format!("chat:{slug}/{id}/{}", text::random_uuid());
+            let on_trip = c.contains_key("trip");
+            let lease = format!("{}:{slug}/{id}/{}", if on_trip { "trip" } else { "chat" }, text::random_uuid());
             let runs = self.browser_runs.get().and_then(Weak::upgrade);
             if let Some(board) = &runs {
                 let out = self.chats_dir(&slug).join(&id).join("outputs");
@@ -1407,6 +1421,8 @@ impl QuickChats {
                 if let Some(hit) = limit {
                     let said = hit.resets_at_ms.or_else(|| crate::runloop::limit::said_reset(&hit.message, now_ms()));
                     let reset = said.unwrap_or_else(|| crate::runloop::limit::next_full_hour(now_ms()));
+                    // A trip goes on by itself: a reset that is over already must not send it again at once, over and over.
+                    let reset = if on_trip { reset.max(now_ms() + 60_000.0) } else { reset };
                     if run2.wake.is_some() {
                         run2.state.lock().wake_again = true;
                         patch.insert("homeWakeAfter".into(), json!(reset.max(now_ms() + 60_000.0)));
@@ -1444,7 +1460,7 @@ impl QuickChats {
                     }
                     // Signed out or not installed: no message is used up on it (`page::press_block`). Only the reason counts,
                     // which stands last: the AI's log above it can hold a tool server's own sign-in fault.
-                    let hint = Some(pv.as_ref()).filter(|_| on_page).and_then(|p| p.setup_hint(&from_result).or_else(|| p.setup_hint(&text::error_line(&error))));
+                    let hint = Some(pv.as_ref()).filter(|_| on_page || on_trip).and_then(|p| p.setup_hint(&from_result).or_else(|| p.setup_hint(&text::error_line(&error))));
                     if let Some(hint) = hint {
                         // The page says "signed in again" only after a check newer than this failure.
                         if talk.ai == crate::provider::CLAUDE && let Some(login) = me.claude_login.get() {
@@ -1453,6 +1469,11 @@ impl QuickChats {
                         if run2.wake.is_some() {
                             run2.state.lock().wake_again = true;
                             patch.insert("homeWakeAfter".into(), json!(now_ms() + wake::SIGNED_OUT_REST_MS));
+                        } else if on_trip {
+                            let why = page::press_block(&talk, hint)["error"].as_str().unwrap_or("Its AI can't work now.").to_string();
+                            trip::end(&mut patch, Err(why));
+                            me.patch(&run2.slug, &run2.id, patch)?;
+                            return None;
                         } else if me.get(&run2.slug, &run2.id).is_some_and(|c| page::own_question(&c, &run2.writer, &prompt_in).is_some()) {
                             me.hold_till(&run2, patch, page::press_block(&talk, hint), &prompt_in, &run2.writer, false);
                             return None;
@@ -1460,6 +1481,8 @@ impl QuickChats {
                     }
                     if run2.wake.is_some() {
                         eprintln!("[board] waking {}/{}: {}", run2.slug, run2.id, text::error_line(&error));
+                    } else if on_trip {
+                        trip::end(&mut patch, Err(text::error_line(&error)));
                     } else {
                         patch.insert("error".into(), Value::String(text::error_line(&error)));
                     }
@@ -1472,22 +1495,33 @@ impl QuickChats {
                         && !reply.trim().is_empty()
                     {
                         if let Some(w) = run2.wake {
-                            run2.state.lock().wake_done = true;
-                            if wake::to_say(reply) {
+                            let mut done = true;
+                            if wake::to_say(reply) || w.trips.is_some() {
                                 match me.record_wake(&run2.slug, &run2.id, w, reply) {
                                     Ok(p) => patch.extend(p),
-                                    Err(e) => eprintln!("[board] waking {}/{}: {e}", run2.slug, run2.id),
+                                    Err(e) => {
+                                        done = w.trips.is_none();
+                                        eprintln!("[board] waking {}/{}: {e}", run2.slug, run2.id);
+                                    }
                                 }
                             }
+                            run2.state.lock().wake_done = done;
                         } else if let Err(e) = me.record_turn(&run2.slug, &run2.id, &c2, reply, &mut patch) {
                             patch.insert("error".into(),json!(e.to_string()));
                         } else if on_page {
                             patch.insert("homePageTurns".into(), json!(home::page_turns(&c2) + 1));
+                            patch.insert("homeTripsTold".into(), c2.get("homeSourceMs").cloned().unwrap_or_default());
                         }
                     }
                     if on_page {
                         patch.insert("homeSize".into(), page::size_after(&c2, &out2.events));
                     }
+                }
+                if on_trip && out2.code == 0 && !handle2.stopped() && !run2.state.lock().stop_requested {
+                    let result = out2.events.iter().rev().find(|e| e["type"] == "result");
+                    let report = result.and_then(|e| e["result"].as_str()).unwrap_or(&draft);
+                    let wordless = result.is_some_and(|e| js::truthy(e.get("is_error"))) || report.trim().is_empty();
+                    trip::end(&mut patch, if wordless { Err("It came back without a word.".into()) } else { Ok(report) });
                 }
                 me.patch(&run2.slug, &run2.id, patch)?;
                 None
@@ -1666,8 +1700,12 @@ impl QuickChats {
             Some(e) if !e.is_empty() => Some(e.to_string()),
             _ => None,
         };
-        let mut note = text::quick_chat_note(profile.get("name").unwrap_or(&Value::Null), slug, profile.get("path").unwrap_or(&Value::Null));
-        note = format!("{note} {}", text::quick_chat_keys_note(&key_names));
+        let (name, path) = (profile.get("name").unwrap_or(&Value::Null), profile.get("path").unwrap_or(&Value::Null));
+        let mut note = if c.contains_key("trip") {
+            trip::note(name, slug, path, &self.chats_dir(slug).join(s(c, "id").unwrap_or("")).join("outputs"), &key_names)
+        } else {
+            format!("{} {}", text::quick_chat_note(name, slug, path), text::quick_chat_keys_note(&key_names))
+        };
         let row = talk.row.as_ref();
         if let Some(p) = row.and_then(crate::team::presets::own_prompt) {
             note = format!("{note}\n\n{}", text::teammate_note(row.and_then(|r| s(r, "name")).unwrap_or(talk.ai), p));
@@ -1715,6 +1753,7 @@ impl QuickChats {
     /// A run ended: messages that came meanwhile get their own reply, then the chat goes out again. Blocking.
     fn finished(&self, run: &Arc<ActiveChat>) {
         let k = key(&run.slug, &run.id);
+        self.trips_unanswered(run);
         let gate = self.gate.lock().clone();
         let pending_restart = (gate.pending)();
         {
@@ -1725,6 +1764,9 @@ impl QuickChats {
             runs.remove(&k);
             drop(runs);
             self.wake_back(run);
+            if !self.shutting_down.load(Ordering::SeqCst) {
+                self.trips_dropped(run);
+            }
             if !self.shutting_down.load(Ordering::SeqCst) {
                 let later = std::mem::take(&mut run.state.lock().later);
                 if !later.is_empty() && let Some(c) = self.get(&run.slug, &run.id) {
@@ -1752,6 +1794,12 @@ impl QuickChats {
         }
         (gate.work_changed)();
         if self.shutting_down.load(Ordering::SeqCst) { return; }
+        if let Some((home, bot)) = self.trip_of(&run.slug, &run.id) {
+            self.trip_settle(&run.slug, &run.id);
+            self.trips_answer(&home, &bot);
+        } else if let Some(bot) = run.id.strip_prefix("home") {
+            self.trips_answer(&run.slug, bot);
+        }
         let hooks: Vec<_> = self.run_ended.lock().clone();
         for f in hooks {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&run.slug, &run.id)));

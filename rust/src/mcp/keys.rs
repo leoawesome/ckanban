@@ -139,6 +139,9 @@ async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
         // An error result: the chat draws no box for this call (session.ts drops cards whose call failed).
         return err(format!("No box shown. {status}{tail}"));
     }
+    if cx.on_visit() {
+        return err(super::NO_BOX_ON_VISIT);
+    }
     if cx.on_chat_page().await {
         return err(NO_BOX_HERE);
     }

@@ -682,13 +682,24 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         let mut hooks = bb.pause_hooks();
         let w = helper.watch.clone();
         let (hc, weak) = (helper.core.clone(), Arc::downgrade(bb));
+        // After a crash one could stand there for good.
+        hc.trip_sign_ins_over();
         let waits_still = move |weak: &std::sync::Weak<browsers::board_browsers::BoardBrowsers>, slug: &str, id: &str, bid: Option<&str>| weak.upgrade().is_some_and(|bb| bb.sign_in_waits(slug, id, bid));
         let weak2 = weak.clone();
+        let trips = Arc::downgrade(&chats);
         hooks.waiting = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            let trip = (p.holder.kind == "trip").then(|| trips.upgrade()).flatten();
             let (w, weak, slug, id, bid, name, site) = (w.clone(), weak2.clone(), p.holder.slug.clone(), p.holder.id.clone(), p.browser.clone(), p.browser_name.clone(), p.site_name());
             tokio::spawn(async move {
                 // Sent only while the pause still waits, and settled at once if it ended meanwhile.
                 let still = || waits_still(&weak, &slug, &id, Some(&bid));
+                if let Some(chats) = trip {
+                    let of = { let (s, i) = (slug.clone(), id.clone()); tokio::task::spawn_blocking(move || chats.trip_of(&s, &i)).await.ok().flatten() };
+                    if let Some((_, bot)) = of && let Some(e) = w.trip_sign_in_waiting(&bot, &slug, &id, &bid, &name, &site, &still).await {
+                        eprintln!("[browsers] sign-in reminder for {slug}/{id}: one channel failed: {e}");
+                    }
+                    return;
+                }
                 if let Some(e) = w.sign_in_waiting(&slug, &id, &bid, &name, &site, &still).await {
                     eprintln!("[browsers] sign-in reminder for {slug}/{id}: one channel failed: {e}");
                 }
@@ -705,6 +716,12 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             if weak.upgrade().is_none() {
                 return;
             }
+            if p.holder.kind == "trip" {
+                if !waits_still(&weak, slug, id, Some(&p.browser)) {
+                    hc.trip_sign_in_ended(slug, id, Some(&p.browser));
+                }
+                return;
+            }
             if !waits_still(&weak, slug, id, Some(&p.browser)) {
                 hc.sign_in_ended(slug, id, Some(&p.browser));
             }
@@ -713,7 +730,16 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             }
         }));
         let r = runs.clone();
+        let trips = Arc::downgrade(&chats);
         hooks.expired = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            if p.holder.kind == "trip" {
+                if let Some(c) = trips.upgrade() {
+                    let (slug, id) = (p.holder.slug.clone(), p.holder.id.clone());
+                    let why = format!("Nobody signed in to {} in the board browser \"{}\" within 30 minutes.", p.site_name(), p.browser_name);
+                    tokio::task::spawn_blocking(move || c.trip_fail(&slug, &id, &why));
+                }
+                return;
+            }
             if p.holder.kind != "task" {
                 return;
             }
@@ -776,6 +802,23 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         // Home replies a stop cut off, and messages that waited their turn: only now, so they get the page's texts.
         let c = chats.clone();
         tokio::task::spawn_blocking(move || c.recover_homes());
+    }
+    // A trip's sign-in started, went on or ended: its line on the page shows it.
+    {
+        let bb = &browsers.board_browsers;
+        let mut hooks = bb.pause_hooks();
+        let (before, page) = (hooks.changed.take(), Arc::downgrade(&chatpage));
+        hooks.changed = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            if let Some(f) = &before {
+                f(p);
+            }
+            if p.holder.kind == "trip" && let Some(page) = page.upgrade() {
+                let (slug, id) = (p.holder.slug.clone(), p.holder.id.clone());
+                // Off this thread: it reads the trip's file.
+                tokio::task::spawn_blocking(move || page.trip_changed(&slug, &id));
+            }
+        }));
+        bb.set_pause_hooks(hooks);
     }
     // A one-time reminder: which chat may set one, and its line and alert when it is due. The line is written here and
     // now; the alert goes out on the runtime, since the timer calls this from a thread of its own.
@@ -1258,7 +1301,7 @@ impl BoardMode {
         let remote_port = self.remote_port;
         let indirect = h.get(write_routes::SOURCE_HEADER).is_none_or(|source| source != "ui")
             || h.contains_key("x-ckanban-quick-chat") || h.contains_key(write_routes::AGENT_HEADER);
-        if method == "GET" && chat_routes::parts_of(&path).is_some_and(|p|p[2]=="chats" && p.get(3).is_some_and(|id|id.starts_with("home") && id.len()==36))
+        if method == "GET" && chat_routes::parts_of(&path).is_some_and(|p|p[2]=="chats" && p.get(3).is_some_and(|id|id.starts_with("home") && id.len()==36 || ckanban_board::quickchat::service::trip::is_trip(id)))
             && !guard::user_reads(via,h,peer_port,remote_port).await {
             return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Private home chat")));
         }
@@ -1267,7 +1310,7 @@ impl BoardMode {
         // boxes, and the private home chats.
         let live = proven_of(&req).filter(|_| {
             chat_routes::parts_of(&path).is_some_and(|p| {
-                p[2] == "chats" && !p.get(3).is_some_and(|id| id.starts_with("home")) && !p.get(4).is_some_and(|a| a == "key-cards" || a == "connect-cards")
+                p[2] == "chats" && !p.get(3).is_some_and(|id| id.starts_with("home") || ckanban_board::quickchat::service::trip::is_trip(id)) && !p.get(4).is_some_and(|a| a == "key-cards" || a == "connect-cards")
             })
         });
         let user: UserCheck = match via {
@@ -1679,7 +1722,7 @@ impl BoardMode {
 
     /// The Chat page (`ckanban_board::chatpage::routes`). The board's gate first, as for the team routes. A chat is read
     /// and written by the user alone, as the private home chats are: no run, chat or script speaks for them. Only
-    /// `.../answer` and `.../send-file` are the teammate's own, from its reply in that chat (its pass). The settings follow Dreaming's rule.
+    /// `.../answer`, `.../send-file` and `.../trips` are the teammate's own, from its reply in that chat (its pass). The settings follow Dreaming's rule.
     #[allow(clippy::result_large_err)]
     pub async fn answer_chatpage(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         use ckanban_board::chatpage::routes as cr;
@@ -1712,7 +1755,7 @@ impl BoardMode {
         };
         if cr::from_reply(&parts) {
             if !own() {
-                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer or give a file here." }), false));
+                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer, give a file or go to a board here." }), false));
             }
         } else if cr::private(&parts) && !(cr::also_from_reply(req.method().as_str(), &parts) && own()) {
             let is_user = self.chatpage_user(h, peer, via, mutation).await;

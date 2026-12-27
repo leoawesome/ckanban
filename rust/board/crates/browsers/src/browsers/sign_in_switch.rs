@@ -298,6 +298,8 @@ impl BoardBrowsers {
         holders.iter().map(|h| {
             if h.kind == "chat" {
                 "a quick chat".to_string()
+            } else if h.kind == "trip" {
+                super::super::VISIT.to_string()
             } else {
                 title_of.as_ref().and_then(|f| f(&h.slug, &h.id)).unwrap_or_else(|| h.id.clone())
             }

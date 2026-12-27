@@ -15,6 +15,7 @@ futures-util.workspace = true
 sha1.workspace = true
 percent-encoding.workspace = true
 parking_lot.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
 url.workspace = true

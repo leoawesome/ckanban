@@ -451,6 +451,9 @@ export const api = {
     req<(QuickChat & { sentBefore?: string }) | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m, signal),
   /** `reply`: the one on screen (`QuickChat.reply`). `stopped` false: another one runs by now, or none. An older board doesn't say. */
   stopPageChat: (bot: string, reply?: string) => req<{ ok: true; stopped?: boolean }>("POST", `${pageChatAt(bot)}/stop`, { reply }),
+  /** A teammate's visit to another board (`PageVisit`): no answer comes from a stopped one. */
+  stopVisit: (bot: string, board: string, chat: string) => req<{ ok: true; stopped: boolean }>("POST", `${pageChatAt(bot)}/trips/${encodeURIComponent(board)}/${encodeURIComponent(chat)}/stop`, {}),
+  visitAgain: (bot: string, board: string, chat: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/trips/${encodeURIComponent(board)}/${encodeURIComponent(chat)}/again`, {}),
   /** The user has the chat in front of them: its new lines count no more. */
   seenPageChat: (bot: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/seen`, {}),
   searchPageChat: (bot: string, q: string, from?: string) =>

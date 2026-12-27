@@ -268,7 +268,17 @@ fn signed_in_of(sites: &[String]) -> String {
     if more > 0 { format!(" Signed in to: {shown} and {more} more.") } else { format!(" Signed in to: {shown}.") }
 }
 
-fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str, any: bool, chat: bool) -> String {
+/// Where a run works that is told about its browsers.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    Task,
+    /// A quick chat: it takes no turn and can't pause for a sign-in.
+    Chat,
+    /// A teammate's visit from the Chat page (`quickchat/service/trip.rs`): a chat that does both.
+    Trip,
+}
+
+fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str, any: bool, place: Place) -> String {
     let claude = ai == "claude";
     let lines: Vec<String> = list
         .iter()
@@ -319,7 +329,9 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
     let singles: Vec<&BoardBrowserChoice> = list.iter().filter(|b| b.single && b.available).collect();
     let turn = if singles.is_empty() {
         String::new()
-    } else if chat {
+    } else if place == Place::Trip {
+        "\n- For browsers marked one task at a time, the tools take your turn by themselves and keep it until this visit ends. When another task has one, the first call waits in line; if it says that you still wait, call it again. While it is yours you may use any of its tabs; don't close them.".to_string()
+    } else if place == Place::Chat {
         "\n- For browsers marked one task at a time, the tools take the turn automatically until this reply ends. If busy, say so and continue without that browser. During your turn you may use an existing tab for the site. Leave it open.".to_string()
     } else {
         let names = singles.iter().map(|b| format!("\"{}\"", b.id)).collect::<Vec<_>>().join(", ");
@@ -346,7 +358,7 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
         r#"
 - Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute.
 - A site not listed as signed in may still be: open it in one of these browsers and look before you ask the user."#,
-        if chat {
+        if place == Place::Chat {
             "\n- If sign-in is required, don't sign in yourself. Ask the user to sign in from Browsers, Sign in to a site, naming the site and browser, then reply here to continue.".to_string()
         } else {
             let example = if claude {
@@ -355,7 +367,8 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
             } else {
                 String::new()
             };
-            format!("\n- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, don't sign in yourself: call that browser's `browser_ask_sign_in` tool{example} and wait. The user sees a banner on this task with a Sign in button; you go on when they close that window. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and end your run as blocked, saying which site needs a sign-in in which browser (\"{named}\").")
+            let (sees, ends) = if place == Place::Trip { ("a line in your chat", "end with a report") } else { ("a banner on this task", "end your run as blocked") };
+            format!("\n- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, don't sign in yourself: call that browser's `browser_ask_sign_in` tool{example} and wait. The user sees {sees} with a Sign in button; you go on when they close that window. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and {ends}, saying which site needs a sign-in in which browser (\"{named}\").")
         },
     )
 }
@@ -387,15 +400,15 @@ pub fn no_browser_on_list_note(why: &str) -> String {
 /// Which browsers a run uses (`chromeChoiceNote`); None: CHROME_RULE alone.
 /// `any`: "Any board browser" (start in the default, switch when another note fits better).
 pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool) -> Option<String> {
-    run_browser_note(choice, board, any, "claude", false)
+    run_browser_note(choice, board, any, "claude", Place::Task)
 }
 
-pub fn run_browser_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool, ai: &str, chat: bool) -> Option<String> {
+pub fn run_browser_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool, ai: &str, place: Place) -> Option<String> {
     let chrome = chrome_only_note(choice);
     if board.is_empty() {
         return chrome;
     }
-    let own = board_browsers_note(board, chrome.is_some(), ai, any, chat);
+    let own = board_browsers_note(board, chrome.is_some(), ai, any, place);
     Some(match chrome {
         Some(c) => format!("{c}\n\n{own}"),
         None => own,
@@ -404,7 +417,7 @@ pub fn run_browser_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoi
 
 /// Another AI's run (no Claude in Chrome): only the board browsers' note; None without any.
 pub fn other_ai_browsers_note(board: &[BoardBrowserChoice], any: bool) -> Option<String> {
-    (!board.is_empty()).then(|| board_browsers_note(board, false, "other", any, false))
+    (!board.is_empty()).then(|| board_browsers_note(board, false, "other", any, Place::Task))
 }
 
 fn chrome_only_note(choice: Option<&ChromeChoice>) -> Option<String> {
@@ -480,7 +493,7 @@ pub fn other_ai_chrome_choice_note(choice: Option<&ChromeChoice>, board: &[Board
     if board.is_empty() {
         return chrome;
     }
-    let own = board_browsers_note(board, false, "other", any, false);
+    let own = board_browsers_note(board, false, "other", any, Place::Task);
     Some(match chrome {
         Some(c) => format!("{c}\n\n{own}"),
         None => own,

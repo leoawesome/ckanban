@@ -302,6 +302,8 @@ pub struct BrowserMcp {
     /// One task at a time (`--single`, updated by each claim answer): any tab may be used, the turn checked on every call.
     single: std::sync::atomic::AtomicBool,
     quick_chat: bool,
+    /// A visit from the Chat page (`--trip`): a quick chat that waits for its turn and asks for a sign-in.
+    trip: bool,
     /// The run's other browsers and the sites each is signed in to (`--signed-in`), for a hint when one opens.
     signed_in: Value,
     /// When this run last told the board it is using the browser.
@@ -420,7 +422,7 @@ impl BrowserMcp {
         if !force && !self.quick_chat && !self.is_single() && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
             return Ok(());
         }
-        let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build() else { return unavailable() };
+        let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(if self.trip { 300 } else { 90 })).build() else { return unavailable() };
         let id = super::http::enc(&self.id);
         let r = c
             .post(format!("http://localhost:{}/api/board-browsers/{id}/claim", self.port))
@@ -686,7 +688,7 @@ impl BrowserMcp {
             return String::new();
         }
         let site = ckanban_board::browsers::sign_in::site_name(ckanban_board::browsers::sign_in::site_of(&url).as_deref());
-        if self.claim.is_some() && !self.quick_chat {
+        if self.claim.is_some() && (!self.quick_chat || self.trip) {
             format!("\n(This is a sign-in page for {site}. If the task can't go on without signing in, call browser_ask_sign_in and wait for the user; don't sign in yourself.)")
         } else {
             format!("\n(This is a sign-in page for {site}. Don't sign in yourself: if the task can't go on without it, say so in your reply.)")
@@ -776,6 +778,9 @@ impl BrowserMcp {
                 };
                 Ok(format!("The user finished signing in to {site_name}. {what}{normal}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
             }
+            _ if self.trip => Ok(format!(
+                "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end with a report that says this visit needs a sign-in to {site_name} in the board browser \"{browser}\"."
+            )),
             _ => Ok(format!(
                 "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (Browsers, Sign in to a site) and should be run again after that."
             )),
@@ -1122,7 +1127,7 @@ impl BrowserMcp {
     }
 
     async fn call(&self, name: &str, args: Option<&Value>) -> Value {
-        if (self.quick_chat && name == "browser_ask_sign_in") || !tools().iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)) {
+        if (self.quick_chat && !self.trip && name == "browser_ask_sign_in") || !tools().iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)) {
             return json!({ "content": [{ "type": "text", "text": format!("unknown tool {name}") }], "isError": true });
         }
         let empty = json!({});
@@ -1183,7 +1188,7 @@ impl BrowserMcp {
             Some("tools/list") => {
                 let list: Vec<Value> = tools()
                     .iter()
-                    .filter(|t| !self.quick_chat || t["name"] != "browser_ask_sign_in")
+                    .filter(|t| !self.quick_chat || self.trip || t["name"] != "browser_ask_sign_in")
                     .map(|t| {
                         json!({ "name": t["name"], "description": format!("{} (Board browser \"{}\".)", show(t.get("description")), self.name), "inputSchema": t["inputSchema"] })
                     })
@@ -1329,6 +1334,7 @@ pub fn run(argv: &[String]) -> u8 {
         port: super::board_port(),
         claim: arg(argv, "claim").filter(|t| !t.is_empty()).map(str::to_string),
         quick_chat: argv.iter().any(|a| a == "--quick-chat"),
+        trip: argv.iter().any(|a| a == "--trip"),
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         signed_in: arg(argv, "signed-in").and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null),
         claimed_at: Mutex::new(None),

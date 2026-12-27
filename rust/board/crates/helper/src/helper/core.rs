@@ -538,6 +538,18 @@ impl HelperCore {
         }
     }
 
+    /// A visit no longer waits for a sign-in in this browser (None: in any): its alert moves to Handled.
+    pub fn trip_sign_in_ended(&self, slug: &str, id: &str, browser: Option<&str>) {
+        let visit = format!("{slug}/{id}");
+        let is = |m: &Msg| m.get("signIn").is_some_and(|s| super::text::s(s, "visit") == visit && browser.is_none_or(|b| super::text::s(s, "browserId") == b));
+        self.lock().messages.end_ticketless(is);
+    }
+
+    /// The board starts: no visit waits for a sign-in yet. One that still needs it says so again.
+    pub fn trip_sign_ins_over(&self) {
+        self.lock().messages.end_ticketless(|m| m.get("signIn").is_some_and(|s| !super::text::s(s, "visit").is_empty()));
+    }
+
     /// The board sees a browser signed in to this site again: its "Browser logged out" alert moves to Handled.
     pub fn browser_signed_in(&self, browser: &str, site: &str) {
         let is = |m: &Msg| m.get("signIn").is_some_and(|s| super::text::s(s, "browserId") == browser && super::text::s(s, "site") == site);

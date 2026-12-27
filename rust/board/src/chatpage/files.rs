@@ -20,6 +20,15 @@ fn ticket_of(real: &Path, root: &Path) -> Option<(String, String)> {
     }
 }
 
+/// The same for a trip's chat (`trips.rs`).
+fn trip_of(real: &Path, root: &Path) -> Option<(String, String)> {
+    let parts: Vec<&str> = real.strip_prefix(root).ok()?.components().map(|c| if let Component::Normal(s) = c { s.to_str() } else { None }).collect::<Option<_>>()?;
+    match parts[..] {
+        ["profiles", board, "chats", id, "outputs", _, ..] => Some((board.into(), id.into())),
+        _ => None,
+    }
+}
+
 impl ChatPage {
     /// Blocking (file reads).
     pub fn send_file(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
@@ -29,7 +38,16 @@ impl ChatPage {
         // The teammate works in this folder, as a run does in its ticket's.
         roots.extend(self.d.chats.profile(&at.home).and_then(|p| p.get("path")?.as_str().filter(|p| !p.is_empty()).map(PathBuf::from)));
         roots.extend(self.outputs_of(path));
+        roots.extend(self.trip_outputs(at, path));
         self.d.runs.send_from(path, &Folders { roots, outputs, chat: true })
+    }
+
+    /// The folder of one of this teammate's own trips, when the file lies in it.
+    fn trip_outputs(&self, at: &Place, path: &str) -> Option<PathBuf> {
+        let root = std::fs::canonicalize(&self.d.core.root).ok()?;
+        let (board, id) = trip_of(&std::fs::canonicalize(path).ok()?, &root)?;
+        let own = self.d.chats.trip_of(&board, &id)? == (at.home.clone(), at.bot.clone());
+        own.then(|| root.join("profiles").join(board).join("chats").join(id).join("outputs"))
     }
 
     /// The outputs folder of a ticket this board knows, when the file lies in one: those hold results. A ticket's other

@@ -207,6 +207,8 @@ export type BusEvent =
   | { type: "floating-ais.updated" }
   | { type: "chat.draft"; chatFace?: string; profile: string; id: string; text: string; final?: string }
   | { type: "chat.activity"; profile: string; id: string; activity: string | null }
+  /** A teammate's visit from the Chat page (`PageVisit.chat`). */
+  | { type: "trip.activity"; profile: string; id: string; activity: string | null }
   | { type: "context.updated"; profile: string; kind: "ticket" | "chat"; id: string };
 
 /** A ticket on any board, as the ⌘K command bar lists it. */

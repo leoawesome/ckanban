@@ -1297,6 +1297,10 @@ first; one leaves it in the same write that makes it homePending, whose typedMs 
 last reply, `tokens` null when its AI doesn't say) and homePageTurns (how many of homeTurns were given there: they don't
 switch Look around on). homeWoke: up to when (ms, a `told.at` in handed.json) the board's news were woken for, written before that reply starts
 and put back when the wake was cut off; homeWakeAfter: no wake before then (ms, after a usage limit, or 15 minutes after a wake that found the AI signed out); homeRetryNext: Retry was pressed while a wake worked, so homePending goes next; whatever is asked takes it away, and so does the user's Stop on the page. homeStamp has a fourth part, "chat page", there.
+homeTrips: the teammate's trips to other boards that have no answer yet (`[{board, name, chat, asked, words, started, ended, state, said, depth, tries, kicked, again}]`; asked is the sourceMs of the turn that sent it, words the user's own
+message of that turn, state away, back, failed or stopped, said what it brought back or why not). The turn file of an answer to them has trips (`[{board, name, chat, state, took, why?}]`), written in the same change that takes them out of homeTrips.
+
+profiles/<slug>/chats/trip<8 characters>.json is a trip's own chat on the board it went to: a quick chat with trip (`{home, bot, asked, words, sent}`: the board and teammate it was sent from) and tripBack, its report once it has ended. Its files are in trip<...>/outputs. It is in no list of chats.
 
 ### Assignment after personal bot activation
 

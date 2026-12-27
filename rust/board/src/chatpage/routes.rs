@@ -13,13 +13,13 @@ pub fn claims(parts: &[String]) -> bool {
 }
 
 /// A chat's text and everything done in it is the user's alone; the settings and the ticket list follow the board's rule.
-/// `answer` and `send-file` are the teammate's own calls, from its reply.
+/// `answer`, `send-file` and `trips` are the teammate's own calls, from its reply; a trip's Stop and Try again are the user's.
 pub fn private(parts: &[String]) -> bool {
     parts.get(1).is_some_and(|p| p == "chats") && !from_reply(parts)
 }
 
 pub fn from_reply(parts: &[String]) -> bool {
-    parts.get(1).is_some_and(|p| p == "chats") && parts.get(3).is_some_and(|p| p == "answer" || p == "send-file")
+    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "send-file") || parts.len() == 4 && parts[3] == "trips")
 }
 
 /// The user's, and the teammate's own from its reply in that same chat: looking for older messages, opening
@@ -55,6 +55,8 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
                     ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["send-file"]) => d.send_file(&at, &sent()?).map(|v| (201, v)),
+                    ("POST", ["trips"]) => d.trip(&at, &sent()?).map(|v| (200, v)),
+                    ("POST", ["trips", board, chat, what @ ("stop" | "again")]) => d.trip_press(&at, board, chat, *what == "again").map(|v| (200, v)),
                     ("GET", ["search"]) => d.search(&at, &param(&query, "q").unwrap_or_default(), param(&query, "from").filter(|f| !f.is_empty()).as_deref()).map(|v| (200, v)),
                     ("GET", ["message"]) => {
                         // No neighbours unless asked for; a number that is none counts as none.

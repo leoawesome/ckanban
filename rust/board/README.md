@@ -206,6 +206,10 @@ in Bun's exact format (key order kept).
   get a Claude chat's access (`fit_to_ai`). PATCH `{ai}` moves a chat to another teammate or AI, in a fresh
   conversation with the old one kept in `earlierSessions`.
 
+- `service/trip.rs`: a teammate goes from its Chat page chat to another board and back ("trip" here, "visit" on the page and to
+  the AI). Its head says where each part stands and why an answer is neither lost nor given twice. A trip is a quick chat on the
+  other board; it takes its turn at a one-at-a-time browser in `Browsers::claim`, as it can't use `take_devices`.
+
 A restart waits for a chat's reply too (`restart_busy()`). The Context panel, Say it simpler, Rewind,
 Undo rewind, Fork and Make ticket are in `src/chat/`.
 

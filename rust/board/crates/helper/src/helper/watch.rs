@@ -781,6 +781,25 @@ impl Watcher {
         first_error(&results)
     }
 
+    /// The same for a teammate's visit from its chat on the Chat page: there is no ticket, so the alert stands by itself,
+    /// opens that chat (its line has "Sign in") and ends with the pause (`HelperCore::trip_sign_in_ended`).
+    pub async fn trip_sign_in_waiting(&self, bot: &str, slug: &str, id: &str, browser_id: &str, browser: &str, site: &str, still: &(dyn Fn() -> bool + Sync)) -> Option<String> {
+        if !still() {
+            return None;
+        }
+        let body = format!("A visit to {} is waiting for you: sign in to {site} in the board browser \"{browser}\".", self.core.board.board_name(slug));
+        let text = format!("{body}\n\nOpen the chat and press Sign in, sign in there, then close the window: it carries on. It stops by itself after 30 minutes.");
+        let mut m = NewMessage::new("urgent", body.clone(), text.clone());
+        m.sign_in = Some(json!({ "browserId": browser_id, "browserName": browser, "site": site, "chat": bot, "visit": format!("{slug}/{id}") }));
+        let url = format!("{}/#/~chat/{}", self.core.board.base_url(), crate::tickets::files::encode_uri_component(bot));
+        let out = OutBody::new("urgent", "Sign-in needed", &body, &text, Some(url)).with("urgent", true).with("tag", format!("sign-in-{slug}-{id}"));
+        let (_, results) = self.core.send(m, out, None).await;
+        if !still() {
+            self.core.trip_sign_in_ended(slug, id, Some(browser_id));
+        }
+        first_error(&results)
+    }
+
     /// `#/<board>?automation=<id>`: opens the automation, and what a message keeps about it.
     fn automation(&self, slug: &str, id: &str, name: &str) -> (String, Value) {
         let url = format!("{}?automation={}", self.core.link(slug, None), crate::tickets::files::encode_uri_component(id));

@@ -3,13 +3,15 @@
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { toast } from "../../components/toast";
 import { CheckIcon, ClockIcon } from "../../components/icons";
-import type { PageTicket } from "../../lib/api";
+import type { PageTicket, PageVisit, VisitDone } from "../../lib/api";
 import { ReplyActions, TimeDivider, Turn } from "../chat/ConvTurn";
 import { UserMessage } from "../chat/MessageActions";
 import { Markdown } from "../chat/Transcript";
 import { replyText } from "../ticket/simplifyText";
 import { ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow } from "./chatRows";
 import { NewsTime, TicketRows } from "./TicketRows";
+import { visitKey, VisitRows, VisitsDone, type VisitUse } from "./Visits";
+import { EarlierChat } from "../chat/EarlierChat";
 import type { TicketToOpen } from "./place";
 
 /** Drawn again only when the words change: live text comes many times a second. */
@@ -18,7 +20,7 @@ export const Words = memo(function Words({ text, writing }: { text: string; writ
 });
 export const shownReply = (text: string) => replyText(splitReplies(text).text);
 
-export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, cut, under }: {
+export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, cut, under, visits }: {
   rows: ChatRow[];
   tickets: Record<string, PageTicket>;
   current: string | null;
@@ -39,17 +41,27 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   cut?: string | null;
   /** Under the newest reply (suggested answers). */
   under?: ReactNode;
+  /** The teammate's visits to other boards. Left out around a search's hit: nothing can be pressed there. */
+  visits?: VisitUse;
 }) {
   /** The question the user is in: it keeps its row while the chat goes on below it. */
   const [held, setHeld] = useState<{ key: string; row: string } | null>(null);
   const place = ticketPlaces(rows, later, held);
   const lastUser = rows.findLast((r) => r.kind === "user")?.uuid;
   const lastReply = rows.findLast((r) => r.kind === "reply")?.uuid;
+  /** Where each visit stands last, and what was done on the one that is open. */
+  const lastVisit = new Map(rows.flatMap((r) => (r.kind === "reply" ? (r.e.visited ?? []).map((v): [string, string] => [visitKey(v), r.uuid]) : [])));
+  const [visit, setVisit] = useState<VisitDone | null>(null);
+  // Tried again it goes on in its place under that answer; else a visit stands under the reply that sent it.
+  const again = (v: PageVisit) => rows.some((r) => r.kind === "reply" && r.uuid === lastVisit.get(visitKey(v)) && v.asked <= Date.parse(r.at) && r.e.visited!.some((d) => visitKey(d) === visitKey(v) && d.state === "failed"));
+  const away = (visits?.live ?? []).filter((v) => !again(v));
+  const sentBy = (asked: number) => rows.findLast((r) => r.kind === "reply" && r.e.asked === asked)?.uuid;
   const list = (r: ChatRow, i: number) => r.tickets.some((t) => place(t.key, i) !== "none") && (
     <TicketRows list={r.tickets} tickets={tickets} place={(k) => place(k, i)} current={current} round={round} onOpen={onOpenTicket}
       onHold={(key, inside) => setHeld((h) => (h?.key === key && h.row === r.uuid ? (inside ? h : null) : inside ? { key, row: r.uuid } : h))} />
   );
-  return rows.map((r, i) => {
+  const loose = away.filter((v) => !sentBy(v.asked));
+  return <>{rows.map((r, i) => {
     const mark = r.kind === "news" ? r.list.some((n) => n.uuid === hit) : r.uuid === hit;
     // One face for each answer, on its name line; the board's lines and reminders have none.
     const start = r.kind === "reply" && (r.layout.start || rows[i - 1]?.kind !== "reply");
@@ -75,6 +87,8 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
               </div>
             )}
             {list(r, i)}
+            {visits && away.some((v) => sentBy(v.asked) === r.uuid) && <VisitRows list={away.filter((v) => sentBy(v.asked) === r.uuid)} use={visits} />}
+            {r.e.visited && <VisitsDone list={r.e.visited} at={r.at} use={visits} again={again} newest={(k) => lastVisit.get(k) === r.uuid} onOpen={setVisit} />}
             {r.e.saved && (
               <div className="chatp-saved">
                 <CheckIcon size={14} aria-hidden />{ruleChanged(r.e.saved) ? <div>{r.e.saved.split("\n").map((l, n) => <div key={n}>{l}</div>)}</div> : <span title={r.e.saved}>Saved</span>}
@@ -88,7 +102,11 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
         {r.uuid === lastReply && under}
       </Fragment>
     );
-  });
+  })}
+  {/* Its reply is still being written, or stands further up than what is loaded. */}
+  {visits && loose.length > 0 && <Turn start={false} avatar={null} className="no-av"><VisitRows list={loose} use={visits} /></Turn>}
+  {visit && <EarlierChat slug={visit.board} ticketId={visit.chat} visit title={`Visit to ${visit.name}`} onClose={() => setVisit(null)} />}
+  </>;
 }
 
 /** A message that waits for the reply before it. `waitsFor`: when it goes out, if a limit or a sign-out stopped that one. */

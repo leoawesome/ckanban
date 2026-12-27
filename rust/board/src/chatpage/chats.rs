@@ -141,7 +141,10 @@ fn back(lines: &Reading, bot: &str, rows: u64, row_at: impl Fn(u64) -> Result<Va
         let answered = r["assistant"].is_string();
         if answered || !(running && row == rows) {
             if within(&reply) {
-                let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(reply.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null });
+                let mut e = json!({ "uuid": uuid("reply"), "at": time::iso(reply.0), "kind": "reply", "text": r["assistant"], "tickets": [], "saved": null, "asked": r["sourceMs"] });
+                if r["trips"].is_array() {
+                    e["visited"] = r["trips"].clone();
+                }
                 if answered {
                     add_marks(lines, asked, done, |ms| ms <= done, &mut e);
                 } else {
@@ -347,7 +350,7 @@ impl ChatPage {
             }
         }
         let tickets = self.named_in(&entries);
-        Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets }))
+        Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets, "trips": self.trips(at) }))
     }
 
     /// Reads back from `before` (none: the newest) until it has `limit` entries. `running`: the last question has a

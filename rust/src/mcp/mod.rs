@@ -465,6 +465,10 @@ impl Ctx {
     pub fn home_chat(&self) -> Option<&str> {
         self.quick_chat()?.1.strip_prefix("home").filter(|b| !b.is_empty())
     }
+    /// A teammate's visit to another board, sent from its chat on the Chat page (chat id `trip...`).
+    pub fn on_visit(&self) -> bool {
+        self.quick_chat().is_some_and(|(_, id)| ckanban_board::quickchat::service::trip::is_trip(id))
+    }
     /// Whether this process answers in a teammate's own chat while the Chat page is on: that page draws no key or connect
     /// box. When the board can't say, it counts as on: a box nobody sees is worse than none.
     pub async fn on_chat_page(&self) -> bool {
@@ -697,10 +701,14 @@ const CARD_TOOLS: [&str; 9] = [
     "propose_automation",
     "propose_snippet",
 ];
+const NOT_ON_VISIT: &str = "Not shown: the user isn't in this visit. End your report with the question and its choices: you ask it in your own chat, and their answer comes back here.";
 const NOT_SHOWN: &str = "Not shown: this chat has no forms or cards. Ask in your reply, one question at a time, with the choices as suggested answers.";
 
 /// What `ask_keys` and `ask_connection` answer in place of a box on the Chat page (`Ctx::on_chat_page`). An error result,
 /// so no box counts as waiting.
+/// The same on a visit.
+pub const NO_BOX_ON_VISIT: &str = "No box shown: the user isn't in this visit. Never ask for a key itself. Say in your report which key or service is missing on this board and for what: in your own chat you make a ticket on this board that asks for it.";
+
 pub const NO_BOX_HERE: &str = "No box shown: this chat has none. Never ask for a key here, and never say it can be pasted here. Make a ticket on the board the key is for (this chat's own board when you need it yourself) whose job is to ask for it with ask_keys (a sign-in: ask_connection). Its box opens with Answer; tell the user that. If they paste a key here anyway, don't use or repeat it: say it should be replaced with a new one.";
 
 /// Where Connections is, as the tools say it, and the same for someone on the Chat page, which has no ⋯ menu on a phone.
@@ -714,6 +722,9 @@ pub fn way_to_connections(text: &str, on_chat_page: bool) -> String {
 
 /// What a card tool answers in a teammate's chat on the Chat page. None: another tool or another caller.
 fn not_shown(name: &str, cx: &Ctx) -> Option<&'static str> {
+    if cx.on_visit() {
+        return (CARD_TOOLS.contains(&name)).then_some(NOT_ON_VISIT);
+    }
     (CARD_TOOLS.contains(&name) && cx.home_chat().is_some()).then_some(NOT_SHOWN)
 }
 
@@ -789,7 +800,7 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
-        assert_eq!(list.len(), 97);
+        assert_eq!(list.len(), 98);
         assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
         let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list(true))).unwrap();
         assert_eq!(own, list, "a run sees every tool");

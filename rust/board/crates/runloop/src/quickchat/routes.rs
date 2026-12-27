@@ -227,6 +227,10 @@ impl QuickChats {
         let (s1, c1) = (slug.clone(), cid.clone());
         let Some(Some(chat)) = blocking(move || me.get(&s1, &c1)).await else { return err(404, "chat not found") };
         let sub = parts.get(4).map(String::as_str);
+        // A teammate's visit from the Chat page is there to be read; what goes on in it is that chat's (`trip.rs`).
+        if chat.contains_key("trip") && m != "GET" {
+            return err(409, "This is a teammate's visit. Write to the teammate in its chat on the Chat page.");
+        }
         if chat.contains_key("botId") {
             if matches!(sub,Some("ticket"|"ticket-draft"|"fork"|"rewind"|"rewind-undo")) || m=="DELETE" || (m=="PATCH" && req.body.as_ref().ok().and_then(Option::as_ref).is_some_and(|b|b.get("ai").is_some())){
                 return err(409,"Keep the home chat with its teammate. Change Agent in the profile.")

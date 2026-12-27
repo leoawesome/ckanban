@@ -412,6 +412,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "regex",
+ "serde",
  "serde_json",
  "sha1 0.10.7",
  "tempfile",

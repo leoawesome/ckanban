@@ -272,7 +272,7 @@ impl ChatPage {
             (e.status, e.message)
         })?;
         // It reports here from now on. The answer is in: a record that can't be saved must not make it look refused.
-        if let Err(e) = self.hand_out(at, slug, &speaker.id, &speaker.title) {
+        if let Err(e) = self.hand_out(at, slug, &speaker.id, &speaker.title, None) {
             eprintln!("[board] chat page: {slug}/{}: {e}", speaker.id);
         }
         Ok(json!({ "ok": true, "board": slug, "ticketId": q.to, "title": t.title, "text": turn.text }))

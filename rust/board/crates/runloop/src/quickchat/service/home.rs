@@ -339,10 +339,13 @@ impl QuickChats {
         let input = c.get("homePending").filter(|v| v.is_object());
         let user = input.map(|t| &t["user"]);
         let source = input.and_then(|t| t.get("sourceMs")).or_else(|| c.get("homeSourceMs"));
-        let t = json!({
+        let mut t = json!({
             "at":now(), "user":user, "assistant":reply, "provider":c.get("provider"),
             "sourceMs":source.cloned().unwrap_or(json!(0))
         });
+        if let Some(l) = c.get("homeRowTrips") {
+            t["trips"] = l.clone();
+        }
         write(&self.turn_path(slug, cid, n), &t)?;
         if c.contains_key("homeIndexedFrom") {
             let row = rows(c) + 1;

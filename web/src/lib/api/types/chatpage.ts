@@ -2,7 +2,7 @@
 import type { Status } from "../../../features/board/columns";
 import type { QuickChat } from "./chat";
 import type { BoardTeammate } from "./teammates";
-import type { Question } from "./ticket";
+import type { Question, SignInPause } from "./ticket";
 
 /** What a teammate or a ticket runs on, in the Team list's shape. */
 export type RunsOn = BoardTeammate["runsOn"];
@@ -49,7 +49,28 @@ export interface PageChatView {
   older: string | null;
   /** Every ticket the entries name, as it is now, by `<board>/<id>`. */
   tickets: Record<string, PageTicket>;
+  /** The teammate's visits to other boards that have no answer yet, oldest first; not those the user stopped. */
+  trips?: PageVisit[];
 }
+
+/** A teammate's visit to another board (the server's word is trip). `chat`: its own chat there. */
+export interface PageVisit {
+  board: string; name: string; chat: string;
+  /** The turn that sent it (`ChatReply.asked`): it stands under that reply. */
+  asked: number;
+  state: "away" | "back" | "failed";
+  since: string; ended: string | null;
+  activity: string | null;
+  /** It rests at a usage limit until then and goes on by itself. */
+  until: string | null;
+  /** Why it failed. */
+  why: string | null;
+  signInPause: SignInPause | null;
+  /** The browser it waits for in line, and who has that now. */
+  waits: { browser: string; by: { title: string | null; since: string | null } | null } | null;
+}
+/** One that has its answer, on that answer. `took` in ms. */
+export interface VisitDone { board: string; name: string; chat: string; state: "back" | "failed" | "stopped"; took: number | null; why?: string }
 
 export type ChatEntry = ChatSaid | ChatReply | ChatNews | ChatReminder;
 export interface ChatSaid {
@@ -67,6 +88,9 @@ export interface ChatReply {
   tickets: { board: string; ticketId: string; title: string }[];
   /** What it saved for later, or took out ("No longer kept: ..."), in words. */
   saved: string | null;
+  /** The turn it answered, and the visits it is the answer to. */
+  asked?: number | null;
+  visited?: VisitDone[];
 }
 /** The board's own line about a ticket this chat handed out; how the ticket is now is in `tickets`. */
 export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }

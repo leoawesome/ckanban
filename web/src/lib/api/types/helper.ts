@@ -142,6 +142,8 @@ export interface SignInInfo {
   browserId: string;
   browserName: string;
   site: string;
+  /** A teammate's visit waits (Chat page): its teammate's id. The line in that chat has the button. */
+  chat?: string;
 }
 
 /** The automation a message is about. */
