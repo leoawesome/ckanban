@@ -127,7 +127,8 @@ test("one bot, four jobs and no lasting instructions", async () => {
         expect((await room(part + "restart")).status).toBe(200);
         await until(
           async () => readJsonl(heard).some((r: any) => r.session === seats[2].sessionId && r.text.includes("was restarted")),
-          10000,
+          // The stopped program ends and a new one starts, which can take over 10 s on a busy Mac.
+          30000,
           "retry delivered to the same session",
         );
         expect((await room("/participants", { botId, roleId: "editor" })).data.added[0].handle).toBe("pip-4");

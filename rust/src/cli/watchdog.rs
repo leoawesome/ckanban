@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::launchd::Print;
 use super::{launchd, out};
 
 /// How long the board must be down (across watchdog runs) before a reload, and between reloads.
@@ -122,6 +123,8 @@ pub struct Seen<'a> {
     pub answers: bool,
     /// `launchctl print` of the daemon's job; None: not loaded.
     pub print: Option<&'a str>,
+    /// launchctl didn't answer in time: `print` is None, but whether the job is loaded isn't known.
+    pub no_answer: bool,
     /// When the restart marker was written (epoch ms), if it is there.
     pub restart_marked_at: Option<f64>,
     pub now: f64,
@@ -135,6 +138,8 @@ pub enum Action {
     Healthy,
     /// The job isn't loaded (and the watchdog didn't unload it): stopped on purpose; the watchdog leaves it alone.
     NotLoaded,
+    /// launchctl didn't answer in time: nothing this time, and what is known so far is kept for the next check.
+    Unknown,
     /// `fix` and the job isn't loaded: load it from its plist.
     Load,
     /// A restart is under way.
@@ -163,7 +168,13 @@ pub fn decide(seen: &Seen, state: &State) -> (Action, State) {
         let s = State { healthy_since: Some(since), down_since: None, unloaded_by_watchdog: false, last_check_at: None, ..state.clone() };
         return (Action::Healthy, s);
     }
-    if seen.print.is_none() && (seen.fix || !state.unloaded_by_watchdog) {
+    let slept = state.last_check_at.is_some_and(|t| seen.now - t > SLEEP_GAP_MS);
+    if seen.no_answer && !seen.fix {
+        // After a sleep the old time stays, so the next check still sees the gap.
+        let last_check_at = if slept { state.last_check_at } else { state.last_check_at.map(|_| seen.now) };
+        return (Action::Unknown, State { healthy_since: None, last_check_at, ..state.clone() });
+    }
+    if seen.print.is_none() && !seen.no_answer && (seen.fix || !state.unloaded_by_watchdog) {
         if seen.fix {
             return (Action::Load, State { unloaded_by_watchdog: state.unloaded_by_watchdog, ..State::default() });
         }
@@ -171,7 +182,6 @@ pub fn decide(seen: &Seen, state: &State) -> (Action, State) {
     }
     let mut s = state.clone();
     s.healthy_since = None;
-    let slept = s.last_check_at.is_some_and(|t| seen.now - t > SLEEP_GAP_MS);
     s.last_check_at = Some(seen.now);
     if seen.fix {
         s.gave_up = false;
@@ -312,7 +322,7 @@ fn log(root: &Path, line: &str) {
 fn mac_notification(text: &str) {
     let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let script = format!("display notification \"{}\" with title \"ckanban\"", q(text));
-    launchd::run_limited("osascript", &["-e", &script], launchd::CHILD_LIMIT, false);
+    launchd::run_limited("osascript", &["-e", &script], launchd::child_limit(), false);
 }
 
 /// The daemon accepts a connection on its port (it binds the port first thing, before the board loads).
@@ -426,10 +436,14 @@ fn check(fix: bool, root: &Path, port: u16) -> u8 {
     let url = format!("http://localhost:{port}");
     let label = launchd::label();
     let up = answers(port);
-    let print = if up { None } else { launchd::print_text(&label) };
+    let (print, no_answer) = match if up { Print::NotLoaded } else { launchd::print_job(&label) } {
+        Print::Loaded(text) => (Some(text), false),
+        Print::NotLoaded => (None, false),
+        Print::NoAnswer => (None, true),
+    };
     let now = now_ms();
     let state = read_state(root);
-    let seen = Seen { answers: up, print: print.as_deref(), restart_marked_at: restart_marked_at(root), now, fix };
+    let seen = Seen { answers: up, print: print.as_deref(), no_answer, restart_marked_at: restart_marked_at(root), now, fix };
     let (action, mut next) = decide(&seen, &state);
     if next != state {
         write_state(root, &next);
@@ -444,7 +458,7 @@ fn check(fix: bool, root: &Path, port: u16) -> u8 {
     // marker (the daemon writes one as it stops) is ours, so it mustn't hold off the next run.
     let after_reload = |next: &mut State, r: &Result<(), String>| {
         clear_restart_mark(root);
-        next.unloaded_by_watchdog = r.is_err() && launchd::print_text(&label).is_none();
+        next.unloaded_by_watchdog = r.is_err() && !matches!(launchd::print_job(&label), Print::Loaded(_));
         write_state(root, next);
     };
     match action {
@@ -453,7 +467,7 @@ fn check(fix: bool, root: &Path, port: u16) -> u8 {
             return 1;
         }
         Action::Healthy => say(&format!("The board is running fine at {url}. Nothing to fix.")),
-        Action::NotLoaded | Action::Restarting | Action::Waiting { .. } | Action::GaveUp => {}
+        Action::NotLoaded | Action::Unknown | Action::Restarting | Action::Waiting { .. } | Action::GaveUp => {}
         Action::Load => {
             let plist = launchd::plist_path_of(&label);
             if !plist.exists() {
@@ -474,7 +488,11 @@ fn check(fix: bool, root: &Path, port: u16) -> u8 {
         }
         Action::Reload => {
             let plist = job.path.as_deref().map(PathBuf::from).unwrap_or_else(|| launchd::plist_path_of(&label));
-            let why = if print.is_some() { job_words(&job) } else { "its launchd job was unloaded by the last reload, which macOS refused".into() };
+            let why = if print.is_some() {
+                job_words(&job)
+            } else if no_answer {
+                "macOS didn't say in time how its launchd job is doing".into()
+            } else { "its launchd job was unloaded by the last reload, which macOS refused".into() };
             say(&format!("The board isn't answering: {why}. Reloading it..."));
             let r = reload_daemon(&label, &plist);
             after_reload(&mut next, &r);
@@ -548,7 +566,7 @@ mod tests {
     const MIN: f64 = 60_000.0;
 
     fn seen(answers: bool, print: Option<&str>, now: f64) -> Seen<'_> {
-        Seen { answers, print, restart_marked_at: None, now, fix: false }
+        Seen { answers, print, no_answer: false, restart_marked_at: None, now, fix: false }
     }
 
     #[test]
@@ -560,6 +578,22 @@ mod tests {
         assert_eq!(parse_print(RUNNING).path, None);
         assert_eq!(parse_print(RUNNING).state, "running");
         assert_eq!(parse_print(""), Job::default());
+    }
+
+    #[test]
+    fn launchctl_without_an_answer_forgets_nothing_and_does_nothing() {
+        let s = State { down_since: Some(1.0 * MIN), reloads: 2, last_reload_at: Some(2.0 * MIN), last_check_at: Some(4.0 * MIN), unloaded_by_watchdog: true, ..Default::default() };
+        let silent = |now: f64| Seen { no_answer: true, ..seen(false, None, now) };
+        let (a, n) = decide(&silent(5.0 * MIN), &s);
+        assert_eq!((a, &n), (Action::Unknown, &State { last_check_at: Some(5.0 * MIN), ..s.clone() }));
+        // The next check goes on from there.
+        assert_eq!(decide(&seen(false, None, 6.0 * MIN), &n).0, Action::Reload);
+        // Nothing known yet: still nothing. After a sleep the next check still sees the gap and waits again.
+        assert_eq!(decide(&silent(5.0 * MIN), &State::default()), (Action::Unknown, State::default()));
+        let (_, n) = decide(&silent(60.0 * MIN), &s);
+        assert!(matches!(decide(&seen(false, Some(STUCK), 61.0 * MIN), &n).0, Action::Waiting { .. }));
+        // `fix` was asked for: it reloads, without calling the board stopped.
+        assert_eq!(decide(&Seen { fix: true, ..silent(5.0 * MIN) }, &s).0, Action::Reload);
     }
 
     #[test]

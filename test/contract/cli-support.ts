@@ -59,7 +59,7 @@ function script(dir: string, name: string, body: string) {
  * A sandbox for one test file. `rootPrefix` may hold characters the plist must escape. Stubs log each call to
  * $STUB_LOG and exit with $LAUNCHCTL_<VERB> (launchctl), $OPEN_EXIT (open) or $CLAUDE_EXIT (claude, which also prints
  * $CLAUDE_STDERR to stderr). launchctl print fails unless LAUNCHCTL_PRINT says otherwise (no job loaded), and prints
- * $LAUNCHCTL_PRINT_OUT. The `.gone` file next to $STUB_LOG marks a job booted out (LAUNCHCTL_GONE_AFTER_BOOTOUT).
+ * $LAUNCHCTL_PRINT_OUT; LAUNCHCTL_HANGS=1: launchctl never answers. The `.gone` file next to $STUB_LOG marks a job booted out (LAUNCHCTL_GONE_AFTER_BOOTOUT).
  */
 export function sandbox(rootPrefix = "ck-cli-"): Sandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), rootPrefix)));
@@ -71,7 +71,8 @@ export function sandbox(rootPrefix = "ck-cli-"): Sandbox {
   for (const d of [home, data, claudeDir]) mkdirSync(d, { recursive: true });
   const log = join(bin, "calls.log");
   writeFileSync(log, "");
-  script(bin, "launchctl", `echo "launchctl $*" >> "$STUB_LOG"
+  script(bin, "launchctl", `[ -n "$LAUNCHCTL_HANGS" ] && exec sleep 30
+echo "launchctl $*" >> "$STUB_LOG"
 case "$1" in
   print)
     # LAUNCHCTL_GONE_AFTER_BOOTOUT=1: print fails once after a bootout (the job is gone), as launchd does; with
@@ -97,6 +98,8 @@ exit 0`);
     CKANBAN_HOME: data,
     // A closed port unless a test starts a fake board.
     CKANBAN_PORT: "9",
+    // The CLI gives up on a command after 10 s. A very busy Mac can hold a stub back that long, so here it waits longer.
+    CKANBAN_CHILD_LIMIT_MS: "25000",
     CKANBAN_CLAUDE_BIN: join(bin, "claude"),
     // Never the Mac's real Codex (a missing file: Codex not installed).
     CKANBAN_CODEX_BIN: join(bin, "codex"),

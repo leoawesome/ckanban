@@ -70,6 +70,28 @@ pub struct RunSt {
     pub signed_out: bool,
     /// The run ended on its AI's usage limit, or signed out: the seat goes on (another AI, a wait or a pause) once it is gone.
     pub retry: bool,
+    /// The run is off the list and has looked at `again`, `pending` and `stop_requested` for the last time.
+    pub ended: bool,
+}
+
+impl RunSt {
+    /// The run's last look: whether messages wait, whether it was stopped, and whether its seat goes on by itself.
+    fn end(&mut self) -> (bool, bool, bool) {
+        self.ended = true;
+        (self.again || self.pending, self.stop_requested, self.retry)
+    }
+
+    /// Leaves unread messages for when this run ends. False: too late, it has ended and nobody would hand them over.
+    fn leave_for_end(&mut self) -> bool {
+        self.again = true;
+        !self.ended
+    }
+
+    /// Claude started a turn by itself: whether the seat shows as working now. `status`: what it shows.
+    fn shows_working(&self, status: &str) -> bool {
+        // After a Stop the seat's status is the stop's, then a restart's.
+        !self.stop_requested && !matches!(status, "done" | "blocked" | "stopped")
+    }
 }
 
 pub struct AgentRun {
@@ -323,10 +345,7 @@ impl Agents {
                 b.release_lease(&Self::lease(&slug, &hid, &handle));
             }
             let _ = run.done.send(true);
-            let (again, stop, retry) = {
-                let st = run.st.lock();
-                (st.again || st.pending, st.stop_requested, st.retry)
-            };
+            let (again, stop, retry) = run.st.lock().end();
             let m2 = me.clone();
             me.op(move |h| {
                 if Self::shutting_down(h) {
@@ -722,9 +741,10 @@ impl Agents {
                     w
                 };
                 if woke {
-                    let (sl, hi, ha) = (sl.clone(), hi.clone(), ha.clone());
+                    let (sl, hi, ha, run) = (sl.clone(), hi.clone(), ha.clone(), run.clone());
                     let _ = wtx.send(Box::new(move |h: &Huddles| {
-                        if h.get(&sl, &hi).ok().and_then(|x| participant(&x, &ha).cloned()).is_some_and(|p| !settled(&p)) {
+                        let cur = h.get(&sl, &hi).ok().and_then(|x| participant(&x, &ha).cloned());
+                        if cur.is_some_and(|p| run.st.lock().shows_working(s(&p, "status"))) {
                             let _ = h.update_p(&sl, &hi, &ha, obj([("status", "working".into())]));
                         }
                     }));
@@ -892,14 +912,18 @@ impl Agents {
                     return;
                 }
                 // Ending because Claude isn't signed in: the seat reads them, with this turn's own, once it goes on.
-                if st.signed_out {
-                    st.again = true;
+                if st.signed_out && st.leave_for_end() {
                     return;
                 }
                 // Still starting (its folder, setup): it gets them at its first turn boundary.
                 let Some(hd) = st.handle.clone() else {
                     st.pending = true;
-                    return;
+                    if !st.ended {
+                        return;
+                    }
+                    // It ended without starting, and is off the list: this starts the new run.
+                    drop(st);
+                    return self.deliver_now_agent(h, slug, hid, handle);
                 };
                 // Between turns, a snapshot helper sees the host's latest commit first. Mid-turn its files stay put.
                 if st.idle && is_snapshot(&p) && !st.fresh {
@@ -947,7 +971,11 @@ impl Agents {
             } else {
                 // Input is closing (the run is finishing): a new run picks them up.
                 h.undo_unread(slug, hid, handle, prev);
-                run.st.lock().again = true;
+                let left = run.st.lock().leave_for_end();
+                if !left {
+                    // It ended meanwhile: it is off the list, so this starts the new run.
+                    self.deliver_now_agent(h, slug, hid, handle);
+                }
             }
             return;
         }
@@ -1398,7 +1426,7 @@ impl HuddleRunner for Agents {
         if let Some(run) = self.run(slug, hid, handle) {
             // Mid-turn: a mention steers it now; for a monitor the rest waits for the turn boundary.
             let mut st = run.st.lock();
-            if !mentioned && !st.idle {
+            if !mentioned && !st.idle && !st.ended {
                 st.pending = true;
                 return;
             }
@@ -1610,5 +1638,30 @@ impl Agents {
             "at": now_iso(),
         });
         Ok(Made { copy, kept, moved })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_left_for_a_run_that_has_ended_are_not_left_there() {
+        let mut st = RunSt::default();
+        assert!(st.leave_for_end());
+        assert_eq!(st.end(), (true, false, false));
+        // The run has looked for the last time: whoever has messages starts the new run.
+        assert!(!st.leave_for_end());
+    }
+
+    #[test]
+    fn a_turn_noticed_after_a_stop_never_shows_the_seat_as_working() {
+        let mut st = RunSt::default();
+        assert!(st.shows_working("idle"));
+        assert!(!st.shows_working("done") && !st.shows_working("blocked"));
+        // Its last turn's line is written after the Stop: the seat stays stopped, and Restart works.
+        st.stop_requested = true;
+        assert!(!st.shows_working("stopped"));
+        assert!(!st.shows_working("idle"), "a restart owns the status from here on");
     }
 }

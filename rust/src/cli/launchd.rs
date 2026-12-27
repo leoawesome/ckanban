@@ -272,11 +272,17 @@ fn install_watchdog(exe: &str, path: &str, log: &str, home: &str) -> Option<Stri
 /// The longest a launchctl, plutil or osascript call from the watchdog, `fix` or `install` may take before it is
 /// killed: when launchd is wedged (the very case the watchdog is for) launchctl can hang, and a watchdog run that never
 /// exits is never started again (launchd doesn't overlap runs of a StartInterval job).
-pub const CHILD_LIMIT: Duration = Duration::from_secs(10);
+pub fn child_limit() -> Duration {
+    let ms = std::env::var("CKANBAN_CHILD_LIMIT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+    Duration::from_millis(ms)
+}
 /// `launchctl bootout` may wait for the job's process to stop (launchd's own exit timeout is 20 s).
 const BOOTOUT_LIMIT: Duration = Duration::from_secs(30);
 
-/// Runs a command with a time limit: its exit code (1 when it can't start, 124 when it was killed at the limit) and
+/// `run_limited`'s code for a command killed at its limit.
+const TIMED_OUT: i32 = 124;
+
+/// Runs a command with a time limit: its exit code (1 when it can't start, `TIMED_OUT` when it was killed at the limit) and
 /// its stdout when `capture`. Its stderr is dropped.
 pub fn run_limited(cmd: &str, args: &[&str], limit: Duration, capture: bool) -> (i32, Vec<u8>) {
     let mut c = Command::new(cmd);
@@ -307,12 +313,12 @@ pub fn run_limited(cmd: &str, args: &[&str], limit: Duration, capture: bool) -> 
     let stdout = reader.and_then(|r| r.join().ok()).unwrap_or_default();
     match status {
         Some(s) => (code_of(Ok(s)), stdout),
-        None => (124, stdout),
+        None => (TIMED_OUT, stdout),
     }
 }
 
 fn launchctl(args: &[&str]) -> i32 {
-    run_limited("launchctl", args, CHILD_LIMIT, false).0
+    run_limited("launchctl", args, child_limit(), false).0
 }
 
 /// Whether launchd has this job loaded (`launchctl print` succeeds).
@@ -320,11 +326,22 @@ pub fn loaded(label: &str) -> bool {
     quiet("launchctl", &["print", &target_of(label)]) == 0
 }
 
-/// `launchctl print gui/<uid>/<label>`'s text, or None when the job isn't loaded (or launchctl didn't answer within
-/// CHILD_LIMIT).
-pub fn print_text(label: &str) -> Option<String> {
-    let (code, out) = run_limited("launchctl", &["print", &target_of(label)], CHILD_LIMIT, true);
-    (code == 0).then(|| String::from_utf8_lossy(&out).into_owned())
+/// What `launchctl print gui/<uid>/<label>` said.
+#[derive(Debug, PartialEq)]
+pub enum Print {
+    /// The job is loaded: its text.
+    Loaded(String),
+    NotLoaded,
+    /// No answer within `child_limit` (a very busy Mac): nothing is known about the job.
+    NoAnswer,
+}
+
+pub fn print_job(label: &str) -> Print {
+    match run_limited("launchctl", &["print", &target_of(label)], child_limit(), true) {
+        (0, out) => Print::Loaded(String::from_utf8_lossy(&out).into_owned()),
+        (TIMED_OUT, _) => Print::NoAnswer,
+        _ => Print::NotLoaded,
+    }
 }
 
 /// Unloads the job (when loaded) and loads it again from its plist: bootout, then a wait of up to 5 s for it to be
@@ -371,7 +388,7 @@ pub fn daemon_plist_json() -> Option<Value> {
         return None;
     }
     let p = plist.to_string_lossy().into_owned();
-    let (code, out) = run_limited("plutil", &["-convert", "json", "-o", "-", &p], CHILD_LIMIT, true);
+    let (code, out) = run_limited("plutil", &["-convert", "json", "-o", "-", &p], child_limit(), true);
     if code != 0 {
         return None;
     }
@@ -465,7 +482,7 @@ pub fn ensure_watchdog() -> Result<Ensured, String> {
 /// test daemon or one started by hand never touches the real jobs), `ensure_watchdog`, logged to stderr (the daemon's
 /// log) when it changed something or failed.
 pub fn ensure_watchdog_at_start() {
-    let Some(print) = print_text(&label()) else { return };
+    let Print::Loaded(print) = print_job(&label()) else { return };
     let pid = print.lines().find_map(|l| l.trim().strip_prefix("pid = ")).and_then(|p| p.trim().parse::<u32>().ok());
     // SAFETY: getppid(2) can't fail.
     let parent = unsafe { libc::getppid() } as u32;
@@ -683,7 +700,7 @@ fn is_menu_app(app: &Path) -> bool {
     }
     let Some(path) = info.to_str() else { return false };
     let matches = |key: &str, expected: &[u8]| {
-        let (status, value) = run_limited("/usr/libexec/PlistBuddy", &["-c", key, path], CHILD_LIMIT, true);
+        let (status, value) = run_limited("/usr/libexec/PlistBuddy", &["-c", key, path], child_limit(), true);
         status == 0 && value == expected
     };
     matches("Print :CFBundleIdentifier", b"io.ckanban.status\n")
@@ -697,7 +714,7 @@ fn remove_menu_app() {
         return;
     }
     let exe = app.join("Contents").join("MacOS").join("ckanban-status");
-    run_limited(&exe.to_string_lossy(), &["--login", "off"], CHILD_LIMIT, false);
+    run_limited(&exe.to_string_lossy(), &["--login", "off"], child_limit(), false);
     quiet("pkill", &["-x", "ckanban-status"]);
     // The login command ran code outside this process. Check the path again before deleting it.
     if !is_menu_app(&app) {

@@ -164,6 +164,24 @@ describe("watchdog", () => {
     expect(notices().map((n: any) => n.kind)).toEqual(["reload-failed", "reload"]);
   });
 
+  test("launchctl doesn't answer in time: not taken for 'stopped on purpose', the next check goes on where this one was", async () => {
+    assertSandboxed();
+    reset();
+    const downSince = Date.now() - 4 * MIN;
+    writeFileSync(file("watchdog.json"), JSON.stringify({ downSince, reloads: 1, lastReloadAt: downSince, lastCheckAt: Date.now() - MIN }));
+    let before = sb.calls().length;
+    let r = await sb.run(["watchdog"], { env: { ...stuck, LAUNCHCTL_HANGS: "1", CKANBAN_CHILD_LIMIT_MS: "300" } });
+    expect(r).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(newCalls(before)).toEqual([]);
+    expect(state()).toMatchObject({ downSince, reloads: 1, gaveUp: false });
+    expect(notices()).toEqual([]);
+
+    before = sb.calls().length;
+    r = await sb.run(["watchdog"], { env: stuck });
+    expect(newCalls(before)).toEqual([`launchctl print ${JOB}`, ...reloadCalls()]);
+    expect(state()).toMatchObject({ reloads: 2 });
+  });
+
   test("the plist the job was loaded from is used; a missing one is never booted out", async () => {
     assertSandboxed();
     reset();

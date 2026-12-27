@@ -206,8 +206,10 @@ describe("follow-ups", () => {
     const tooSoon = await d.api("POST", `${P}/tickets/${other.id}/follow-up`, { at: new Date(Date.now() + 10_000).toISOString(), note: "n" });
     expect(tooSoon.data.error).toBe("a follow-up must be at least 1 minute away");
     expect((await d.api("POST", `${P}/tickets/${other.id}/follow-up`, { after: "1h" })).data.error).toBe("note is required: why you come back, and what to check then");
-    // Another ticket's run can't set it.
-    const byOther = await d.api("POST", `${P}/tickets/${other.id}/follow-up`, { after: "1h", note: "n" }, { "x-ckanban-run": `${SLUG}/${followed.id}` });
+    // Another ticket's run can't set it when it isn't working (one that works may). Not `followed`: its follow-up may
+    // be due by now, and then its run works.
+    const resting = (await d.api("POST", `${P}/tickets`, { title: "Never runs", body: "x" })).data;
+    const byOther = await d.api("POST", `${P}/tickets/${other.id}/follow-up`, { after: "1h", note: "n" }, { "x-ckanban-run": `${SLUG}/${resting.id}` });
     expect(byOther.status).toBe(403);
 
     const woke = await until(async () => {

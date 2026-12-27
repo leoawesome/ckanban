@@ -124,7 +124,8 @@ register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-pa
   restart is under way (marker under 2 minutes old) and it has been down for 3 minutes, it unloads and loads the job
   again (launchd got stuck once with exit 78 and "spawn scheduled"). At most 3 reloads in a row, then one Mac
   notification and nothing until the board is back or `ckanban fix` runs (same check, reloads at once). A job that
-  isn't loaded was stopped on purpose and is left alone, unless the watchdog's own reload unloaded it. The port and
+  isn't loaded was stopped on purpose and is left alone, unless the watchdog's own reload unloaded it. No answer from launchctl
+  in time says nothing: it waits for the next check. The port and
   data folder come from the daemon plist's environment first. Each reload goes to `daemon.log` and
   `<data>/watchdog-notices.json`, which the daemon sends as one helper message after it starts
   (`BoardMode::send_watchdog_notices`). State: `<data>/watchdog.json`. Tests point it at a test job with
