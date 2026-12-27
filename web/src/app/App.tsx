@@ -120,6 +120,8 @@ import { reloadProviders, ticketProvider, useProviders } from "../hooks/useProvi
 import { setAiTools } from "../hooks/useAiTools";
 import { useTeammates } from "../hooks/useTeammates";
 import { SetupChecklist } from "../features/board/SetupChecklist";
+import { SuggestedWork } from "../features/dreaming/SuggestedWork";
+import { useSuggestions } from "../features/dreaming/useSuggestions";
 import { boardIsNew } from "../features/board/setupSteps";
 
 import type { HuddleSeed, TeamRequest } from "../features/team/Team";
@@ -1359,6 +1361,7 @@ export function App() {
   const { bringBack, inboxSnooze } = useSnooze({ loadInbox, loadTickets, profileName: profile?.name ?? "", setInbox, setSnoozed, setTickets, slug, slugRef, snoozed, tickets, track });
   /** The board's and the ticket's switch: off is Bring back, which also ends a snooze. */
   const trackHere = (board: string, id: string, on: boolean) => (on ? track(board, id, true) : bringBack(board, id));
+  const suggestions = useSuggestions(slug);
   const {
     markDone, move, parkAsk, pin, setParkAsk, togglePin,
   } = useCardMoves({
@@ -2065,10 +2068,14 @@ export function App() {
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
             filter={filtering ? { incomplete: !!doneStatus, lead, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
-            backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
+            suggested={filtering ? 0 : suggestions.value?.items.length}
+            backlogTop={!filtering ? <>
+              {boardIsNew(profile.createdAt) && (
               <SetupChecklist key={profile.slug} slug={profile.slug} teammate={mates ? !mates.needsFirst : null} onTeammate={openSetup} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />
-            ) : undefined} />
+              )}
+              {suggestions.value && <SuggestedWork slug={profile.slug} value={suggestions.value} onChange={suggestions.put} onReload={() => void suggestions.load()} />}
+            </> : undefined} />
           <ShipMoment board={slug} tickets={tickets} />
         </>
       )}

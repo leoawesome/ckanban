@@ -17,7 +17,7 @@ pub fn idea_id(at: &str, n: usize) -> String {
 }
 
 /// An idea's title without case, spacing and punctuation, to tell a repeat. A title of signs alone stays as it is.
-fn same_title(title: &str) -> String {
+pub fn same_title(title: &str) -> String {
     let words: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() || "+#".contains(c) { c } else { ' ' }).collect();
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() { title.trim().to_string() } else { words }

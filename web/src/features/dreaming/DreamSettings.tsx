@@ -28,10 +28,11 @@ export function DreamSettings({ state, loadError, onRetry, onSaved, onClose }: {
       return false;
     }
   };
-  const toggle = async (slug: string, on: boolean) => {
-    setMoving((m) => ({ ...m, [slug]: on }));
-    await save({ boards: { [slug]: on } });
-    setMoving(({ [slug]: _, ...rest }) => rest);
+  const toggle = async (what: "boards" | "suggest", slug: string, on: boolean) => {
+    const key = `${what} ${slug}`;
+    setMoving((m) => ({ ...m, [key]: on }));
+    await save({ [what]: { [slug]: on } });
+    setMoving(({ [key]: _, ...rest }) => rest);
   };
   const saveTime = async () => {
     const at = time;
@@ -48,8 +49,16 @@ export function DreamSettings({ state, loadError, onRetry, onSaved, onClose }: {
         <div className="drm-sets">
           <FormError>{error}</FormError>
           {state.settings.boards.map((b) => (
-            <SwitchRow key={b.slug} label={b.name} checked={moving[b.slug] ?? b.on} disabled={b.slug in moving} onChange={(on) => void toggle(b.slug, on)} />
+            <SwitchRow key={b.slug} label={b.name} checked={moving[`boards ${b.slug}`] ?? b.on} disabled={`boards ${b.slug}` in moving} onChange={(on) => void toggle("boards", b.slug, on)} />
           ))}
+          <h3 className="drm-set-h">Suggested work</h3>
+          <p className="tp-muted">The same night checks the ideas your AIs left alone and shows the best few, three at most, on top of Backlog. Nothing starts without you.</p>
+          <div role="group" aria-label="Suggested work">
+            {state.settings.boards.map((b) => (
+              <SwitchRow key={b.slug} label={b.name} checked={moving[`suggest ${b.slug}`] ?? !!b.suggest} disabled={`suggest ${b.slug}` in moving} onChange={(on) => void toggle("suggest", b.slug, on)} />
+            ))}
+          </div>
+          <h3 className="drm-set-h">Every night</h3>
           <Row label={<>Time <SavedNote shown={saved.shown} /></>}>
             {({ label }) => <input type="time" value={time ?? state.settings.at} data-saved={state.settings.at} aria-labelledby={label}
               onChange={(e) => setTime(e.target.value)} onBlur={() => void saveTime()} />}

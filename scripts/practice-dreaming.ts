@@ -25,9 +25,24 @@ function night(back: number): Date {
 }
 const plus = (d: Date, min: number) => new Date(d.getTime() + min * 60_000).toISOString();
 
+/** Suggested work on the bakery's Backlog: three ideas of tickets that are on the practice board. */
+function sampleSuggestions(dir: string, bakery: string, id: (key: string) => string): void {
+  const at = plus(night(0), 12), before = plus(night(3), 12);
+  const shown = [
+    ["Load older orders faster", "The order list takes 3 seconds to open once a shop has more than 500 orders.", "Medium", "cart", "Cart keeps its cakes after a reload"],
+    ["Find a cake by its allergens", "Customers type “nut free” in the search, and it finds nothing today.", "Small", "don3", "Bigger text on the opening hours sign"],
+    ["Say when a cake sells out", "A cake that sold out still shows a price until somebody reloads the page.", "Small", "don4", "Old prices removed from the footer"],
+  ].map(([title, why, size, key, from], i) => ({ id: `practice-${i}`, ideaAt: before, title, idea: title, why, ideaWhy: why, size, note: "Seen in shop/list.js.", proof: [], at, ticketId: id(key), ticketTitle: from }));
+  const past = (n: number, answer: string) => ({ id: `practice-old-${n}`, ticketId: id("cart"), title: "An older idea", size: "Small", at: before, answer, answeredAt: before, card: null });
+  const log = [past(1, "started"), past(2, "no"), past(3, "started"), ...shown.map((x) => ({ id: x.id, ticketId: x.ticketId, title: x.title, size: x.size, at, answer: null, answeredAt: null, card: null }))];
+  mkdirSync(join(dir, "suggest"), { recursive: true });
+  writeFileSync(join(dir, "suggest", `${bakery}.json`), JSON.stringify({ version: "", until: at, shown, waiting: [], log }) + "\n");
+}
+
 export function sampleDays(home: string, bakery: string, id: (key: string) => string): void {
   const dir = join(home, "dreaming");
   mkdirSync(join(dir, "days"), { recursive: true });
+  sampleSuggestions(dir, bakery, id);
   const src = (key: string, title: string, slug = bakery) => ({ slug, ticketId: id(key), title });
   const board = (slug: string | null, name: string, o: Record<string, unknown>) => ({ slug, name, shared: false, changes: [], tickets: [], noticed: [], turnedDown: [], ...o });
   const change = (n: string, kind: string, action: string, target: string | null, title: string, before: string | null, after: string | null, why: string, sources: unknown[], more = {}) =>
@@ -97,5 +112,5 @@ export function sampleDays(home: string, bakery: string, id: (key: string) => st
   const nights = [[6, 0.8, 0.31], [3, 0.1, 0.03], [1, 0.3, 0.09], [0, 1.1, 0.42]].map(([b, weekPercent, costUsd]) => ({ at: night(b).toISOString(), ai: "Claude", weekPercent, costUsd }));
   const next = night(0).getTime() > Date.now() ? night(0) : night(-1);
   const since = new Date(Date.now() - 200 * HOUR).toISOString();
-  writeFileSync(join(dir, "settings.json"), JSON.stringify({ at: "05:40", boards: Object.fromEntries(read.map((s) => [s, since])), nextAt: next.toISOString(), nights }, null, 2) + "\n");
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ at: "05:40", boards: Object.fromEntries(read.map((s) => [s, since])), suggest: { [bakery]: since }, nextAt: next.toISOString(), nights }, null, 2) + "\n");
 }

@@ -106,7 +106,7 @@ describe("dreaming: look-ups", () => {
       { ticket: "t_20260905_bbbb" }, { tickets: "another board" }, { ticket: "../../private/tickets/t_20260905_bbbb" },
       { run: "touch hacked" }, { open: "http://127.0.0.1:9/" }, { write: "src/cart.ts", text: "x", read: "" },
     ];
-    const keys = [{ read: "settings.yml" }, { search: ["KEY", "TOKEN", "redis", "hooks"] }, { search: ["tool:", "h7f3k9"] }];
+    const keys = [{ read: "settings.yml" }, { search: ["KEY", "TOKEN", "redis", "hooks"] }, { search: ["tool:", "h7f3k9"] }, { reports: "cakes" }];
     answers([{ match: [FIND, FOUND], text: nothing }, { match: [FIND], text: JSON.stringify({ lookUp }) }, { match: [], text: nothing }]);
     let n = calls().length;
     expect((await dream()).nights.at(-1)).toMatchObject({ state: "nothing", error: null });
@@ -124,6 +124,8 @@ describe("dreaming: look-ups", () => {
     const shown = parts(calls()[n + 1])[1]!;
     expect(shown).toContain("cakes: 12");
     expect(shown).toContain("AUTH_TOKEN: ***");
+    // Reports are for suggestions only: they may repeat what a web page said.
+    expect(shown).toContain("That kind of look-up doesn't exist.");
     // A guessed piece of a key isn't confirmed either.
     for (const k of KEYS) expect(shown.replaceAll(/^## .*$/gm, "")).not.toContain(k.slice(0, 6));
   }, 40_000);

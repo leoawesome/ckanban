@@ -209,7 +209,7 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `ticket.updated`, `ticket.deleted`, `activity`, `profile.updated`, `session.updated`, `draft`, `mcp.updated`,
 `schedule.updated`, `loop.updated`, `integration.updated`, `job.updated`, `snippets.updated`, `sent-messages.updated`, `devices.updated`,
 `browsers.updated`, `restart.updated`, `awake.updated`, `helper.updated`, `helper.message`, `messages.updated`,
-`learned.updated`, `dreaming.updated`, `chatpage.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
+`learned.updated`, `dreaming.updated`, `suggestions.updated`, `chatpage.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
 `chat.draft`, `chat.activity`, `context.updated`, `upload.arrived` (`{id, bytes}`: how much of an upload sent with that `x-upload-id` is at the board, every 2 s until it ends), `claude-signin.updated`, `claude-accounts.updated` (no fields: the list, the account in use or an account's usage changed), `run-undo` (`{profile, id}`: a run of that ticket was undone or redone, or a task's work was copied in and can be undone), `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `disk-access.updated` (`{access: {supported, granted, notice}}`, see `GET /api/disk-access`), `update.updated` (the fields of
@@ -2263,7 +2263,7 @@ with its pass; see [the user](#from-the-user)).
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/dreaming` | | 200 `{settings, running, nextAt, waiting, latest, used}` (below); reads no day | |
-| PATCH | `/api/dreaming` | any of `{at, boards}`: `at` `"HH:MM"` (24 h, this Mac's time), `boards` `{"<slug>": true \| false}`, only the ones to change | 200 the new `GET` answer | 403, 400 bad time or not a boolean, 404 no such board (nothing changed) |
+| PATCH | `/api/dreaming` | any of `{at, boards, suggest}`: `at` `"HH:MM"` (24 h, this Mac's time), `boards` and `suggest` `{"<slug>": true \| false}` (Dreaming and [Suggested work](#suggested-work) on that board; either without the other), only the ones to change | 200 the new `GET` answer | 403, 400 bad time or not a boolean, 404 no such board (nothing changed) |
 | POST | `/api/dreaming/run` | | 202 the `GET` answer with `running` set: a night starts now, in the background; its results join today | 403, 409 one is running or a restart holds new work, 400 no board is on |
 | GET | `/api/dreaming/days/:date` | `:date` `YYYY-MM-DD`, or `latest` | 200 one day (below) | 400 not a date, 404 nothing is kept for that date (`latest`: no night yet) |
 | POST | `/api/dreaming/changes/:id/undo` | | 200 the change | 403, 404 no such change, 409 `{error}` already undone, or the text has changed since (nothing is overwritten; `error` says so in plain words) |
@@ -2272,21 +2272,21 @@ with its pass; see [the user](#from-the-user)).
 `GET /api/dreaming`:
 
 ```json
-{"settings": {"at": "05:40", "boards": [{"slug": "kanban", "name": "kanban", "on": true}, {"slug": "personal", "name": "personal", "on": false}]},
+{"settings": {"at": "05:40", "boards": [{"slug": "kanban", "name": "kanban", "on": true, "suggest": true}, {"slug": "personal", "name": "personal", "on": false, "suggest": false}]},
  "running": {"at": "2026-12-26T21:40:00.000Z", "step": "reading"},
  "nextAt": "2026-12-27T21:40:00.000Z", "waiting": null, "latest": "2026-12-26",
  "used": {"days": 7, "nights": 6, "ai": "Claude", "weekPercent": 4, "costUsd": 2.1}}
 ```
 
 - `settings.boards`: every board in the user's order, archived ones left out. A new board, and every board of a new user, is off.
-- `running`: null when no night runs. `step`: `reading`, `reviewing` or `changing`.
+- `running`: null when no night runs. `step`: `reading`, `reviewing`, `changing` or `suggesting`.
 - `waiting`: why a night that is due (`nextAt` has passed) isn't running; null when none is due, one runs or no board is on.
   `restart`: the board restarts first, and the night starts right after. That is so only when nothing else is active, when the
   restart holds new work, or less than an hour before it does; with other runs holding the restart back the night starts on time
   and the restart waits for it too. `soon`: it starts within half a minute. `failed`: it couldn't start; the board keeps trying.
   Such a night stays due: `nextAt` keeps its time until a start could save the day, and the day keeps no trace of the failed tries.
-- `nextAt`: null while no board is on. `latest`: the newest date with a day, null when there is none.
-- `used`: what the nights of the last 7 days took. `ai` is the AI that did them (null: no night used one). `weekPercent` is
+- `nextAt`: null while no board has Dreaming or its suggestions on. `latest`: the newest date with a day, null when there is none.
+- `used`: what the nights of the last 7 days took, suggestions included. `ai` is the AI that did them (null: no night used one). `weekPercent` is
   the share of that AI's weekly plan, rounded to one decimal; null when it isn't known (an AI without a weekly plan). `costUsd`
   is the list price, null when unknown.
 
@@ -2316,6 +2316,9 @@ A day is the local date a night started on. A second night on the same date (Run
   ended. Left out otherwise.
 - `error`: null, or `{code, text}` of a failed night. `code`: `limit` (the AI is at its usage limit), `stopped` (the board or the
   Mac stopped it), `no_ai` (nobody can do it) or `failed`. `text`: one plain sentence. The next night reads those messages again.
+- `suggestions`, of a night: what it did for Suggested work, `{boards, offered, error, ai, weekPercent, costUsd}` (`offered`: new ones it put on
+  the boards). Its cost stands apart from the night's own `weekPercent` and `costUsd`. A failure there is only in its `error`: the night's state is that of
+  the normal work (`idle` when only suggestions are on). Left out when suggestions are off everywhere or there was no time for them.
 - `older`, `newer`: the nearest dates that have a day, null at the ends. The page moves with these; there is no list of all days.
 - `boards`: only those with something in one of the four lists. All boards together (`slug` null) comes first, then the user's order.
   `quietBoards`: how many other switched-on boards had nothing. `shared`: colleagues share that project (also when the board
@@ -2334,6 +2337,28 @@ A day is the local date a night started on. A second night on the same date (Run
 
 Event: `dreaming.updated` `{date}` when a night starts, moves on or ends, a change is undone or redone (`date`: that day), or the settings or `waiting`
 change (`date` null). A night never sends an alert, adds to a count or leaves a card.
+
+### Suggested work
+
+Runs write down ideas they left alone (`ideas` on a ticket). Where it is switched on, the night finds the few that are worth the
+user's time, after its normal work, and the board shows at most three on top of Backlog. New ideas of all tickets, tasks included, are
+picked by their titles; the picked ones are checked in the project and the tickets (the look-ups above, and what tickets wrote in their results and their folders' `outputs/*.md`, where a run says why it decided against something); a second AI tries to show they are
+wrong. An idea is offered only when both let it through and the line that shows it is really in the project. One that couldn't be checked isn't
+offered. What shows is checked again on the nights after the project changed, and goes when it was built. Nothing is ever started without the user,
+and nothing here sends an alert, a message or a count.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/dreaming/suggestions/:slug` | | 200 `{on, items, started, offered, since}` | 404 no such board |
+| POST | `/api/dreaming/suggestions/:slug/:id/start` | | 200 the new `GET` answer with `ticketId`: a new card in Planning with the idea, the reason, what the check found and where it came from (`madeFrom`, tag `suggested`). The idea's own ticket gets `ideaCards[id]` `{state: "ticket", ticketId}` | 403, 409 `{error}` answered already, here or on its ticket (no second card) |
+| POST | `/api/dreaming/suggestions/:slug/:id/no` | | 200 the new `GET` answer: never offered again (`{state: "dismissed"}` on its ticket) | same |
+| POST | `/api/dreaming/suggestions/:slug/:id/undo` | | 200 the new `GET` answer: offered again, and the card of a start is deleted | 403, 409 `{error}` nothing to undo, a night came since, or the card left Planning or is older than 2 minutes (nothing is deleted) |
+
+`items`: `[{id, title, why, size, at, from: {ticketId, title}}]`, at most 3 and `[]` while it is off. `size`: `Small`, `Medium` or `Large`. An idea answered on its own ticket is left
+out at once. `offered`: how many were ever offered (the last 500), without the ones that were done before the user answered; `started`: how many of
+them the user started; `since`: when the first one was offered, null when none was. One nobody answers in 7 days makes room and counts as offered, not started.
+
+Event: `suggestions.updated` `{profile}` when the shown ones, an answer to one, a ticket a shown one sits on or the switch change.
 
 ## Chat page
 

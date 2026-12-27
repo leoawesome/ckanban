@@ -16,9 +16,10 @@ pub mod project;
 pub mod read;
 pub mod routes;
 pub mod store;
+pub mod suggest;
 pub mod things;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -64,6 +65,10 @@ pub struct Dreaming {
     pub(crate) lock: Mutex<()>,
     /// Around one change, undo or redo: two at once would each write over the other's text.
     pub(crate) acting: Mutex<()>,
+    /// Around one answer to a suggestion: two taps at once would make two cards.
+    pub(crate) answering: Mutex<()>,
+    /// The tickets the shown suggestions of each board sit on (`suggest.rs`).
+    pub(crate) watched: Mutex<HashMap<String, HashSet<String>>>,
     /// Around finishing the journal: at the start of the board, and in a night.
     pub(crate) finishing: Mutex<()>,
     pub(crate) running: Mutex<Option<Running>>,
@@ -85,7 +90,7 @@ pub(crate) fn test_stop(at: &str) {
 impl Dreaming {
     pub fn new(d: Deps) -> Arc<Dreaming> {
         let files = Files::new(&d.core.root);
-        Arc::new(Dreaming { d, files, lock: Mutex::new(()), acting: Mutex::new(()), finishing: Mutex::new(()), running: Mutex::new(None), failed: AtomicBool::new(false) })
+        Arc::new(Dreaming { d, files, lock: Mutex::new(()), acting: Mutex::new(()), answering: Mutex::new(()), watched: Mutex::default(), finishing: Mutex::new(()), running: Mutex::new(None), failed: AtomicBool::new(false) })
     }
 
     pub(crate) fn data(&self) -> DataDir {
@@ -113,8 +118,8 @@ impl Dreaming {
     /// `GET /api/dreaming` (blocking; opens no day).
     pub fn view(&self) -> Result<Value, Fail> {
         let set = self.files.settings().map_err(|e| (500, e))?;
-        let boards: Vec<Value> = self.boards().into_iter().map(|(slug, name)| json!({ "on": set["boards"][&slug].is_string(), "slug": slug, "name": name })).collect();
-        let on = boards.iter().any(|b| b["on"] == true);
+        let boards: Vec<Value> = self.boards().into_iter().map(|(slug, name)| json!({ "on": set["boards"][&slug].is_string(), "suggest": set["suggest"][&slug].is_string(), "slug": slug, "name": name })).collect();
+        let on = store::any_on(&set);
         let running = self.running.lock().as_ref().map(|r| json!({ "at": r.at, "step": r.step }));
         Ok(json!({
             "settings": { "at": set["at"], "boards": boards },
@@ -132,17 +137,19 @@ impl Dreaming {
             None => None,
             Some(v) => Some(v.as_str().filter(|a| store::cron_of(a).is_some()).ok_or((400, "at must be a time like 05:40".to_string()))?),
         };
-        let mut switches: Vec<(&str, bool)> = Vec::new();
-        if let Some(b) = body.get("boards") {
-            let b = b.as_object().ok_or((400, "boards must be an object like {\"my-board\": true}".to_string()))?;
+        let mut switches: Vec<(&str, &str, bool)> = Vec::new();
+        for list in ["boards", "suggest"] {
+            let Some(b) = body.get(list) else { continue };
+            let b = b.as_object().ok_or((400, format!("{list} must be an object like {{\"my-board\": true}}")))?;
             for (slug, on) in b {
-                switches.push((slug, on.as_bool().ok_or((400, format!("boards.{slug} must be true or false")))?));
+                switches.push((list, slug, on.as_bool().ok_or((400, format!("{list}.{slug} must be true or false")))?));
             }
             let known = self.boards();
-            if let Some((slug, _)) = switches.iter().find(|(s, _)| !known.iter().any(|(k, _)| k == s)) {
+            if let Some((_, slug, _)) = switches.iter().find(|(_, s, _)| !known.iter().any(|(k, _)| k == s)) {
                 return Err((404, format!("board {slug} not found")));
             }
         }
+        let suggest: Vec<String> = switches.iter().filter(|x| x.0 == "suggest").map(|x| x.1.to_string()).collect();
         let now = time::now_ms();
         {
             let _l = self.lock.lock();
@@ -151,16 +158,16 @@ impl Dreaming {
                     if let Some(at) = at {
                         v["at"] = at.into();
                     }
-                    let was_on = v["boards"].as_object().is_some_and(|b| !b.is_empty());
-                    for (slug, on) in switches {
-                        let b = v["boards"].as_object_mut().expect("settings() makes it");
+                    let was_on = store::any_on(v);
+                    for (list, slug, on) in switches {
+                        let b = v[list].as_object_mut().expect("settings() makes it");
                         if !on {
                             b.shift_remove(slug);
                         } else if !b.contains_key(slug) {
                             b.insert(slug.into(), iso(now).into());
                         }
                     }
-                    let on = v["boards"].as_object().is_some_and(|b| !b.is_empty());
+                    let on = store::any_on(v);
                     // A night that is due stays due when only a board is switched.
                     if at.is_some() || !was_on || !on {
                         v["nextAt"] = if on { store::next_at(s(v, "at"), now).map(|t| iso(t).into()).unwrap_or(Value::Null) } else { Value::Null };
@@ -169,6 +176,9 @@ impl Dreaming {
                 .map_err(|e| (500, e))?;
         }
         self.emit(None);
+        for slug in suggest {
+            self.d.core.bus.emit_json(json!({ "type": "suggestions.updated", "profile": slug }));
+        }
         self.view()
     }
 

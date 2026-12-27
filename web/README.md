@@ -30,7 +30,7 @@ Features (`src/features/<name>/`, each with a README):
 | Board settings, Team → Defaults, New board, phone access, bug reports | `settings` |
 | The Connections window, key and connect boxes | `connections` |
 | Plan usage, spend, limits, "Continue on ..." | `usage` |
-| Dreaming page | `dreaming` |
+| Dreaming page, "Suggested" on top of Backlog | `dreaming` |
 | "Ideas the AI didn't act on" | `ideas` |
 | Sharing a ticket: the owner's side / the other person's page | `share` / `sharepage` |
 | "Since you left" window | `recap` |

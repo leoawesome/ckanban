@@ -56,6 +56,11 @@ pub fn next_at(at: &str, now: f64) -> Option<f64> {
     crate::schedules::cron::next_fire(&crate::schedules::cron::parse(&cron_of(at)?).ok()?, now)
 }
 
+/// Whether any board has Dreaming or its suggestions on: only then does a night run.
+pub fn any_on(settings: &Value) -> bool {
+    ["boards", "suggest"].iter().any(|k| settings[*k].as_object().is_some_and(|b| !b.is_empty()))
+}
+
 #[derive(Clone)]
 pub struct Files {
     pub dir: PathBuf,
@@ -98,7 +103,7 @@ impl Files {
 
     // ---- settings ----
 
-    /// `{at, boards: {<slug>: <when it was switched on>}, nextAt, nights}`; the defaults when there is no file.
+    /// `{at, boards: {<slug>: <when it was switched on>}, suggest: {the same}, nextAt, nights}`; the defaults when there is no file.
     pub fn settings(&self) -> Result<Value, String> {
         let mut v = self.load("settings.json")?;
         if !v.is_object() {
@@ -107,8 +112,10 @@ impl Files {
         if cron_of(s(&v, "at")).is_none() {
             v["at"] = DEFAULT_AT.into();
         }
-        if !v["boards"].is_object() {
-            v["boards"] = json!({});
+        for k in ["boards", "suggest"] {
+            if !v[k].is_object() {
+                v[k] = json!({});
+            }
         }
         Ok(v)
     }
@@ -210,11 +217,13 @@ fn round1(n: f64) -> Value {
 /// What the nights of the last 7 days took. A number is null when one of the nights that used an AI didn't know it.
 pub fn used(settings: &Value, now: f64) -> Value {
     let since = now - USED_DAYS * DAY_MS;
-    let l: Vec<&Value> = list(settings, "nights").iter().filter(|n| time::value_ms(n.get("at")).is_some_and(|t| t >= since) && n["ai"].is_string()).collect();
+    let nights: Vec<&Value> = list(settings, "nights").iter().filter(|n| time::value_ms(n.get("at")).is_some_and(|t| t >= since)).collect();
+    // The normal work of a night and its suggestions are two accounts; either may have used no AI.
+    let l: Vec<&Value> = nights.iter().flat_map(|n| [*n, &n["suggestions"]]).filter(|n| n["ai"].is_string()).collect();
     let sum = |k: &str| -> Option<f64> { (!l.is_empty()).then(|| l.iter().map(|n| n[k].as_f64()).sum::<Option<f64>>()).flatten() };
     json!({
         "days": USED_DAYS as i64,
-        "nights": l.len(),
+        "nights": nights.iter().filter(|n| n["ai"].is_string() || n["suggestions"]["ai"].is_string()).count(),
         "ai": l.last().map(|n| n["ai"].clone()).unwrap_or(Value::Null),
         "weekPercent": sum("weekPercent").map(round1).unwrap_or(Value::Null),
         "costUsd": sum("costUsd").map(|n| json!((n * 10_000.0).round() / 10_000.0)).unwrap_or(Value::Null),

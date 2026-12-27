@@ -757,11 +757,33 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .setup-steps li.done .setup-label { color: var(--muted); }
 .setup-dot { flex: none; width: 18px; height: 18px; border-radius: var(--r-pill); border: 2px solid var(--border-strong); display: grid; place-items: center; color: var(--on-ok); }
 .setup-steps li.done .setup-dot { background: var(--ok); border-color: var(--ok); }
+/* "Suggested" over Backlog's cards (dreaming/SuggestedWork.tsx). */
+.sugg { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--row); }
+.sugg-head { display: flex; align-items: center; gap: var(--sp-2h); padding-left: var(--sp-4); color: var(--muted); }
+.sugg-head > svg { flex: none; }
+.sugg-head h3 { flex: 1; margin: 0; font-size: var(--fs-xs); font-weight: 600; }
+.sugg-more { position: relative; }
+.sugg-more > .icon-btn { width: var(--tap-desk); height: var(--tap-desk); }
+.sugg-menu { width: 240px; }
+.sugg-count { margin: 0; padding: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
+.sugg-list { list-style: none; margin: 0; padding: 0; }
+.sugg-item { padding: var(--sp-3) var(--sp-4) var(--sp-3h); }
+.sugg-item + .sugg-item { border-top: 1px solid var(--border); }
+.sugg-title { display: block; font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
+.sugg-why { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.sugg-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-3); }
+.sugg-from { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
+.sugg-acts { display: flex; gap: var(--sp-2h); }
+.sugg-acts .btn { min-height: var(--tap-desk); }
 @media (max-width: 720px) {
   .setup-steps li { min-height: 48px; font-size: var(--fs-md); }
   .setup-steps .btn.small { min-height: var(--tap); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
   .setup-head .icon-btn { width: var(--tap); height: var(--tap); flex: none; }
   .setup-title, .setup-label { overflow-wrap: anywhere; }
+  .sugg-more > .icon-btn { width: var(--tap); height: var(--tap); }
+  .sugg-from { flex-basis: 100%; }
+  .sugg-acts { flex: 1; }
+  .sugg-acts .btn { flex: 1; min-height: var(--tap); font-size: var(--fs-md); }
   /* The list scrolls past the fixed faces, including when a step wraps. */
   .app-row:has(.ai-fab) .setup-card { margin-right: calc(var(--ai-face) + max(var(--sp-3), env(safe-area-inset-right))); }
 }
@@ -9621,6 +9643,8 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .drm-note.tp-box.bad { color: var(--err); }
 .modal.drm-modal .modal-head { padding-right: var(--sp-5); }
 .drm-modal > .tp-muted { padding: 0 var(--sp-5) var(--sp-3); font-size: var(--fs-sm); }
+.drm-set-h { margin: var(--sp-5) 0 var(--sp-2); font-size: var(--fs-md); }
+.drm-sets .tp-muted { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
 .drm-sets { padding: 0 var(--sp-5) var(--sp-4); }
 .drm-sets .bset-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0; }
 @media (max-width: 720px) {
@@ -10022,7 +10046,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .board.bento :is(.col-backlog, .col-done) .column-body { gap: 0; }
 .board.bento :is(.col-backlog, .col-done) .sortable-card:not(:focus-visible) { border-radius: 0; }
 .board.bento :is(.col-backlog, .col-done) .sortable-card + .sortable-card { border-top: 1px solid var(--border); }
-.board.bento :is(.col-backlog, .col-done) :is(.setup-card, .skeleton-card) { margin-bottom: var(--sp-3); }
+.board.bento :is(.col-backlog, .col-done) :is(.setup-card, .sugg, .skeleton-card) { margin-bottom: var(--sp-3); }
 .card.is-row .card-title { font-weight: 500; }
 .card.is-row > .card-head { align-items: center; }
 .card.is-row .card-tags { margin-top: var(--sp-1); }
@@ -10203,7 +10227,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .bento-mini.col-done { --tile-c: var(--ok); }
   .bento-mini .tile-count { font-size: var(--fs-2xl); font-weight: 700; line-height: 1; color: var(--tile-c); font-variant-numeric: tabular-nums; }
   .bento-mini-label { font-size: var(--fs-sm); font-weight: 600; }
-  .bento-mini .tile-waits { font-size: var(--fs-xs); font-weight: 600; }
+  .bento-mini :is(.tile-waits, .tile-suggested) { font-size: var(--fs-xs); font-weight: 600; }
+  .tile-suggested { color: var(--muted); }
   .bento-mini.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
   .bento-mini.drag-on { border-style: dashed; border-color: var(--tile-c); }
   .bento-mini.over { background: color-mix(in srgb, var(--tile-c) 14%, var(--surface)); }

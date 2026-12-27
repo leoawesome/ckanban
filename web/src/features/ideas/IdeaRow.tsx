@@ -43,7 +43,7 @@ export function IdeaRow({ slug, ticketId, idea, card, confirmed, onCheck, boxBus
       {idea.why && <div className="idea-why">{idea.why}</div>}
       {card?.state === "ticket" ? (
         <div className="idea-done">
-          <CheckIcon size={14} /> Made into a Backlog ticket
+          <CheckIcon size={14} /> Made into a ticket
           {card.ticketId && onOpenTicket && (
             <button type="button" className="btn ghost small" onClick={(e) => { e.stopPropagation(); onOpenTicket(card.ticketId!); }}>Open</button>
           )}

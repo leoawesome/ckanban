@@ -28,7 +28,7 @@ describe("dreaming: settings and days", () => {
     const r = await d.api("GET", "/api/dreaming");
     expect(r.status).toBe(200);
     expect(r.data).toEqual({
-      settings: { at: "05:40", boards: [{ slug: "two", name: "TWO", on: false }, { slug: "one", name: "ONE", on: false }] },
+      settings: { at: "05:40", boards: [{ slug: "two", name: "TWO", on: false, suggest: false }, { slug: "one", name: "ONE", on: false, suggest: false }] },
       running: null, nextAt: null, waiting: null, latest: null, used: { days: 7, nights: 0, ai: null, weekPercent: null, costUsd: null },
     });
     expect(existsSync(file("settings.json"))).toBe(false);

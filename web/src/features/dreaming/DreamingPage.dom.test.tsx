@@ -155,20 +155,23 @@ test("the settings: a switch and the time save by themselves, a refused switch g
   const p = await page((path, method, body) => {
     if (method !== "PATCH") return path ? answers()(path, method, body) : state;
     if (refused) return refuse(403, "Only you can change this.");
-    state = { ...state, settings: { at: body.at ?? state.settings.at, boards: state.settings.boards.map((b: any) => ({ ...b, on: body.boards?.[b.slug] ?? b.on })) } };
+    state = { ...state, settings: { at: body.at ?? state.settings.at, boards: state.settings.boards.map((b: any) => ({ ...b, on: body.boards?.[b.slug] ?? b.on, suggest: body.suggest?.[b.slug] ?? b.suggest })) } };
     return state;
   });
   await p.click("Dreaming settings");
   const switches = () => [...document.querySelectorAll<HTMLInputElement>("[role=switch]")];
-  expect(switches().map((s) => s.checked)).toEqual([true, false]);
+  // Dreaming's switches, then those of Suggested work.
+  expect(switches().map((s) => s.checked)).toEqual([true, false, false, false]);
   expect(p.get("[role=dialog]").textContent).toContain("4% of your weekly Claude plan");
   switches()[1].click();
   await settled(20);
-  expect(switches().map((s) => s.checked)).toEqual([true, true]);
+  switches()[2].click();
+  await settled(20);
+  expect(switches().map((s) => s.checked)).toEqual([true, true, true, false]);
   refused = true;
   switches()[0].click();
   await settled(20);
-  expect(switches().map((s) => s.checked)).toEqual([true, true]);
+  expect(switches().map((s) => s.checked)).toEqual([true, true, true, false]);
   expect(p.get("[role=dialog] [role=alert]").textContent).toBe("Only you can change this.");
   refused = false;
   const time = p.get<HTMLInputElement>("[type=time]");
@@ -177,7 +180,7 @@ test("the settings: a switch and the time save by themselves, a refused switch g
   await settled(20);
   // Closed without leaving the field first.
   await p.click("Done");
-  expect(p.calls.filter((c) => c.startsWith("PATCH"))).toEqual(['PATCH  {"boards":{"personal":true}}', 'PATCH  {"boards":{"kanban":false}}', 'PATCH  {"at":"06:15"}']);
+  expect(p.calls.filter((c) => c.startsWith("PATCH"))).toEqual(['PATCH  {"boards":{"personal":true}}', 'PATCH  {"suggest":{"kanban":true}}', 'PATCH  {"boards":{"kanban":false}}', 'PATCH  {"at":"06:15"}']);
 });
 
 test("first use says what it does and turns the open board on; then the first night is named", async () => {

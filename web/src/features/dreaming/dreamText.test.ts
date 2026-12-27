@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DreamDay, DreamNight } from "../../lib/api";
-import { changeAbout, changeWords, dayLine, dayNote, dayText, noticedText, ticketLine, usedText } from "./dreamText";
+import { changeAbout, changeWords, dayLine, dayNote, dayText, noticedText, startedText, ticketLine, usedText } from "./dreamText";
 
 const night = (over: Partial<DreamNight> = {}): DreamNight => ({ at: "2026-12-25T21:40:00.000Z", endedAt: "2026-12-25T21:49:00.000Z", state: "done", error: null, messages: 131, boardsRead: 3, weekPercent: 1, costUsd: 0.4, ...over });
 const change = { id: "d_1", kind: "file", action: "edited", target: "AGENTS.md", title: "T", before: "a", after: "b", why: "", sources: [], undo: true, undoneAt: null, stuck: null } as const;
@@ -67,4 +67,15 @@ test("noticed, a ticket's column now, and what the nights used", () => {
   expect(usedText({ ...used, ai: "Grok", weekPercent: null })).toBe("6 nights on Grok, about $2.10 at list price. Its share of a plan isn’t known.");
   expect(usedText({ ...used, ai: "Grok", weekPercent: null, costUsd: null })).toBe("6 nights on Grok. Its share of a plan isn’t known.");
   expect(usedText({ ...used, nights: 2, ai: null })).toBe("Nothing: no night used an AI");
+});
+
+test("suggestions have words of their own, also on a night without normal work", () => {
+  const s = (over = {}) => ({ boards: 1, offered: 2, error: null, ai: "Claude", weekPercent: 0.3, costUsd: 0.6, ...over });
+  expect(dayLine(day({ nights: [night({ suggestions: s() })] }))).toEndWith("of the week. Suggested 2 ideas (0.3% of the week).");
+  const idle = (over = {}) => day({ state: "idle", boards: [], nights: [night({ state: "idle", messages: 0, suggestions: s(over) })] });
+  expect(dayLine(idle({ offered: 0, weekPercent: null }))).toBe("No new idea was worth suggesting.");
+  expect(dayLine(idle({ offered: 0, error: { code: "failed", text: "x" } }))).toStartWith("Couldn’t check the ideas for suggestions; the next night tries again");
+  expect(dayLine(idle({ ai: null, offered: 0 }))).toBe("Nothing new. No AI was started.");
+  const now = new Date(2027, 0, 5);
+  expect(startedText({ started: 5, offered: 14, since: new Date(2026, 11, 24).toISOString() }, now)).toBe("5 of 14 started since 24 Dec 2026");
 });

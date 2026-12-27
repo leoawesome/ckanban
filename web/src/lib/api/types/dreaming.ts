@@ -2,7 +2,7 @@
 import type { Status } from "../../../features/board/columns";
 
 export interface DreamingState {
-  settings: { at: string; boards: { slug: string; name: string; on: boolean }[] };
+  settings: { at: string; boards: { slug: string; name: string; on: boolean; suggest?: boolean }[] };
   running: { at: string; step: DreamStep } | null;
   /** Null while no board is on. */
   nextAt: string | null;
@@ -13,7 +13,7 @@ export interface DreamingState {
   /** The nights of the last `days` days. `ai` null: no night used one; `weekPercent` null: that AI's share isn't known. */
   used: { days: number; nights: number; ai: string | null; weekPercent: number | null; costUsd: number | null };
 }
-export type DreamStep = "reading" | "reviewing" | "changing";
+export type DreamStep = "reading" | "reviewing" | "changing" | "suggesting";
 export type DreamNightState = "running" | "done" | "nothing" | "idle" | "failed";
 
 export interface DreamNight {
@@ -25,6 +25,26 @@ export interface DreamNight {
   boardsRead: number;
   weekPercent: number | null;
   costUsd: number | null;
+  /** What it did for Suggested work, with a cost of its own; missing when that is off everywhere. */
+  suggestions?: { boards: number; offered: number; error: { code: string; text: string } | null; ai: string | null; weekPercent: number | null; costUsd: number | null };
+}
+
+/** An idea a run left alone, checked by the night and offered on the board. */
+export interface Suggestion {
+  id: string;
+  title: string;
+  why: string;
+  size: "Small" | "Medium" | "Large";
+  at: string;
+  from: { ticketId: string; title: string };
+}
+/** `started` of `offered` since `since` (null: none was offered yet). */
+export interface Suggestions {
+  on: boolean;
+  items: Suggestion[];
+  started: number;
+  offered: number;
+  since: string | null;
 }
 
 export interface DreamChange {

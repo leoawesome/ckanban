@@ -48,6 +48,8 @@ const OFFER_DAYS: usize = 4;
 const OFFERS_ASKED: usize = 3;
 /// Bytes of each of these two lists in a prompt.
 const LIST_MAX: usize = 15_000;
+/// The most one call may hold with everything that was looked up for it, in bytes.
+const LOOKED_MAX: usize = ask::PROMPT_MAX + 120_000;
 /// Finder calls of one night, over all boards; each has two reviewers behind it at most. After weeks off the rest is read
 /// the next night.
 const NIGHT_PARTS: usize = 12;
@@ -58,13 +60,13 @@ const LOOK_BACK_DAYS: f64 = 6.5;
 /// Times an AI may look things up before each answer of the normal work: every time costs a call.
 const LOOKS: usize = 2;
 /// The longest one round of look-ups may take, well past the limits inside it (`lookup.rs`).
-const LOOK_MAX: std::time::Duration = std::time::Duration::from_secs(180);
+pub(super) const LOOK_MAX: std::time::Duration = std::time::Duration::from_secs(180);
 const LOOK_WHEN: &str = "Look something up only when it can change your answer: whether something is there already, what a file says now, how a ticket ended. Often you need nothing.";
 /// The answers of a night are kept this long.
 const NIGHTS_DAYS: f64 = 90.0;
 
 /// Why a night, or a board's part of it, didn't work: a code and one plain sentence.
-type Bad = (&'static str, String);
+pub(super) type Bad = (&'static str, String);
 
 /// Whether a restart that is wanted goes before a night that is due. `hold_in`: ms until it holds new work (None: no restart
 /// is wanted); `held`: it does so already; `others`: the work that holds it back now. With nothing else active the restart
@@ -87,24 +89,41 @@ fn failed(e: impl std::fmt::Display) -> Bad {
 /// What the night took so far.
 #[derive(Default)]
 pub(super) struct Took {
-    ai: Option<String>,
-    claude: bool,
-    cost: f64,
+    pub ai: Option<String>,
+    pub claude: bool,
+    pub cost: f64,
     messages: usize,
     boards: usize,
     parts: usize,
     /// There is more to read than one night does.
     more: bool,
     /// What was looked up since the last answers were saved.
-    looked: Vec<String>,
+    pub looked: Vec<String>,
+}
+
+/// What the night did for Suggested work.
+#[derive(Default)]
+struct Ideas {
+    took: Took,
+    boards: usize,
+    offered: usize,
+    bad: Option<Bad>,
 }
 
 /// Whose records an AI works on, and where it may look things up.
 pub(super) struct Desk {
     pub board: String,
     pub place: Place,
+    /// May also look up what tickets wrote in their reports (`lookup.rs`, `REPORTS`).
+    pub reports: bool,
     /// A look-up that never came back (a drive that is gone): nothing more is looked up for this board tonight.
     pub stuck: AtomicBool,
+}
+
+impl Dreaming {
+    pub(super) fn desk(&self, board: &str) -> Desk {
+        Desk { board: board.into(), place: self.place(board), reports: false, stuck: AtomicBool::new(false) }
+    }
 }
 
 /// How far a night is with one board.
@@ -144,6 +163,7 @@ impl Dreaming {
             let d = me.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 d.mark_stopped();
+                d.watch_answers();
                 // What was agreed before the stop is finished now, not at the next night: the user may change things until then.
                 if let Err(e) = d.finish_journal() {
                     eprintln!("[dreaming] {e}");
@@ -185,7 +205,7 @@ impl Dreaming {
     pub(crate) fn waiting(&self, set: &Value) -> Option<&'static str> {
         // Let go of before the work is counted: that asks for this lock too.
         let running = self.running.lock().is_some();
-        let on = set["boards"].as_object().is_some_and(|b| !b.is_empty());
+        let on = store::any_on(set);
         let now = now_ms();
         if running || !on || value_ms(set.get("nextAt")).is_none_or(|t| t > now) {
             return None;
@@ -249,7 +269,7 @@ impl Dreaming {
                     if let Err(e) = tokio::spawn(async move { d2.night(r3, boards).await }).await {
                         eprintln!("[dreaming] the night broke off: {e}");
                         let (d2, r3) = (d.clone(), r2.clone());
-                        let _ = tokio::task::spawn_blocking(move || d2.close_night(&r3, &Took::default(), Some(failed("see the line above")), false)).await;
+                        let _ = tokio::task::spawn_blocking(move || d2.close_night(&r3, &Took::default(), None, Some(failed("see the line above")), false)).await;
                     }
                     *d.running.lock() = None;
                     d.emit(Some(&r2.date));
@@ -266,7 +286,7 @@ impl Dreaming {
         let e500 = |e: String| (500, e);
         let set = self.files.settings().map_err(e500)?;
         let on: Vec<(String, f64)> = self.boards().into_iter().filter_map(|(slug, _)| value_ms(set["boards"].get(&slug)).map(|t| (slug, t))).collect();
-        if on.is_empty() {
+        if !store::any_on(&set) {
             return Err((400, "Switch a board on first.".into()));
         }
         let due = value_ms(set.get("nextAt")).filter(|t| *t <= now);
@@ -314,7 +334,7 @@ impl Dreaming {
         self.emit(Some(&run.date));
     }
 
-    async fn off<T: Send + 'static>(self: &Arc<Self>, f: impl FnOnce(&Dreaming) -> Result<T, String> + Send + 'static) -> Result<T, Bad> {
+    pub(super) async fn off<T: Send + 'static>(self: &Arc<Self>, f: impl FnOnce(&Dreaming) -> Result<T, String> + Send + 'static) -> Result<T, Bad> {
         let d = self.clone();
         tokio::task::spawn_blocking(move || f(&d)).await.map_err(failed)?.map_err(failed)
     }
@@ -326,7 +346,7 @@ impl Dreaming {
             return Ok(NOT.into());
         }
         let on = desk.clone();
-        match tokio::time::timeout(LOOK_MAX, self.off(move |d| Ok(d.look_up(&on.board, &on.place, &l)))).await {
+        match tokio::time::timeout(LOOK_MAX, self.off(move |d| Ok(d.look_up(&on.board, &on.place, on.reports, &l)))).await {
             Ok(r) => r,
             Err(_) => {
                 desk.stuck.store(true, Ordering::Relaxed);
@@ -337,7 +357,7 @@ impl Dreaming {
 
     async fn night(self: &Arc<Self>, run: Running, boards: Vec<(String, f64)>) {
         let mut took = Took::default();
-        let (mut bad, mut any) = (None, false);
+        let (mut bad, mut any): (Option<Bad>, bool) = (None, false);
         match self.off(|d| { let r = d.finish_journal(); d.offers_now()?; r }).await {
             Ok(_) => {
                 // One part of each board in turn, so one with weeks to catch up on doesn't keep the others waiting.
@@ -368,16 +388,51 @@ impl Dreaming {
             }
             Err(e) => bad = Some(e),
         }
+        // After the normal work of every board, with an account of its own.
+        let ideas = if bad.as_ref().is_some_and(|b| matches!(b.0, "limit" | "no_ai")) { None } else { self.suggest_all(&run).await };
         let d = self.clone();
-        let _ = tokio::task::spawn_blocking(move || d.close_night(&run, &took, bad, any)).await;
+        let _ = tokio::task::spawn_blocking(move || d.close_night(&run, &took, ideas, bad, any)).await;
     }
 
-    fn close_night(&self, run: &Running, took: &Took, bad: Option<Bad>, any: bool) {
+    /// Suggested work on every board it is on for. None: on no board, or there was no time for it tonight.
+    async fn suggest_all(self: &Arc<Self>, run: &Running) -> Option<Ideas> {
+        let set = self.off(|d| d.files.settings()).await.ok()?;
+        let boards: Vec<String> = self.off(|d| Ok(d.boards())).await.ok()?.into_iter().map(|b| b.0).filter(|b| set["suggest"][b].is_string()).collect();
+        let mut out = Ideas::default();
+        for slug in boards {
+            if self.d.runs.restart_hold_at().is_some_and(|t| t - now_ms() < PART_ROOM_MS) {
+                break;
+            }
+            self.step(run, "suggesting");
+            out.boards += 1;
+            // What the usage limit or a failure stops is looked at again the next night.
+            match self.suggest(&slug, now_ms() - SETTLE_MS, (&run.date, &run.at), &mut out.took).await {
+                Ok(n) => out.offered += n,
+                Err((code, text)) => {
+                    out.bad = Some((code, text));
+                    if matches!(code, "limit" | "no_ai") {
+                        break;
+                    }
+                }
+            }
+        }
+        (out.boards > 0).then_some(out)
+    }
+
+    fn close_night(&self, run: &Running, took: &Took, ideas: Option<Ideas>, bad: Option<Bad>, any: bool) {
         let _l = self.lock.lock();
         let now = now_ms();
         let used = took.ai.is_some();
-        let cost = (used && took.claude).then_some((took.cost * 10_000.0).round() / 10_000.0);
-        let week = cost.and_then(|c| self.d.extras.plan.usd_to_plan(c, now)["claude"]["week"].as_f64()).map(|w| (w * 10.0).round() / 10.0);
+        let price = |t: &Took| {
+            let cost = (t.ai.is_some() && t.claude).then_some((t.cost * 10_000.0).round() / 10_000.0);
+            let week = cost.and_then(|c| self.d.extras.plan.usd_to_plan(c, now)["claude"]["week"].as_f64()).map(|w| (w * 10.0).round() / 10.0);
+            (week, cost)
+        };
+        let (week, cost) = price(took);
+        let ideas = ideas.map(|i| {
+            let (week, cost) = price(&i.took);
+            json!({ "boards": i.boards, "offered": i.offered, "error": i.bad.map(|(c, t)| json!({ "code": c, "text": t })), "ai": i.took.ai, "weekPercent": week, "costUsd": cost })
+        });
         let state = if bad.is_some() { "failed" } else if any { "done" } else if used { "nothing" } else { "idle" };
         let r = self.files.day_change(&run.date, |d| {
             for n in d["nights"].as_array_mut().into_iter().flatten().filter(|n| s(n, "at") == run.at) {
@@ -388,9 +443,14 @@ impl Dreaming {
                 if took.more {
                     n["more"] = true.into();
                 }
+                if let Some(i) = &ideas {
+                    n["suggestions"] = i.clone();
+                }
             }
         });
-        let r2 = if used { self.files.settings_change(|v| Files::night_took(v, json!({ "at": run.at, "ai": took.ai, "weekPercent": week, "costUsd": cost }))) } else { Ok(()) };
+        let i = ideas.unwrap_or_default();
+        let line = json!({ "at": run.at, "ai": took.ai, "weekPercent": week, "costUsd": cost, "suggestions": if i["ai"].is_string() { json!({ "ai": i["ai"], "weekPercent": i["weekPercent"], "costUsd": i["costUsd"] }) } else { Value::Null } });
+        let r2 = if used || i["ai"].is_string() { self.files.settings_change(|v| Files::night_took(v, line)) } else { Ok(()) };
         for e in [r.err(), r2.err()].into_iter().flatten() {
             eprintln!("[dreaming] {e}");
         }
@@ -424,7 +484,8 @@ impl Dreaming {
                         left -= 1;
                         took.lock().looked.extend(l.iter().map(|q| read::clip(&(self.d.mask_files)(&one_line(&q.to_string())), 200)));
                         let found = self.looked_up(desk, l).await?;
-                        if desk.stuck.load(Ordering::Relaxed) {
+                        let so_far = prompt.len() + more.iter().map(String::len).sum::<usize>() + found.len();
+                        if desk.stuck.load(Ordering::Relaxed) || so_far + lookup::ROUND_MAX > LOOKED_MAX {
                             left = 0;
                         }
                         more.push(lookup::found(&found, left));
@@ -523,7 +584,7 @@ impl Dreaming {
                     Some(d) => d.clone(),
                     None => {
                         let b = w.slug.clone();
-                        w.desk.insert(Arc::new(self.off(move |d| Ok(Desk { place: d.place(&b), board: b, stuck: AtomicBool::new(false) })).await?)).clone()
+                        w.desk.insert(Arc::new(self.off(move |d| Ok(d.desk(&b))).await?)).clone()
                     }
                 };
                 did |= self.part(run, &desk, if i == 0 { &part } else { &none }, groups, here, took).await?;
@@ -681,7 +742,7 @@ impl Dreaming {
     }
 
     /// Both reviewers' answers, kept beside the day: one file per night.
-    fn save_answers(&self, date: &str, at: &str, part: Value) -> Result<(), String> {
+    pub(super) fn save_answers(&self, date: &str, at: &str, part: Value) -> Result<(), String> {
         let day = self.files.day(date)?.unwrap_or(Value::Null);
         let n = list(&day, "nights").iter().position(|x| s(x, "at") == at).unwrap_or(0) + 1;
         let name = format!("nights/{date}-{n}.json");

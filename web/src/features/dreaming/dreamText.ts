@@ -1,6 +1,6 @@
 // The Dreaming page's words: a date, what a night did, what a change is about, and what the nights used.
 import { COLUMNS } from "../board/columns";
-import type { DreamBoard, DreamChange, DreamDay, DreamingState, DreamStep } from "../../lib/api";
+import type { DreamBoard, DreamChange, DreamDay, DreamingState, DreamStep, Suggestions } from "../../lib/api";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -24,6 +24,7 @@ export const STEP: Record<DreamStep, string> = {
   reading: "Reading what is new on the boards",
   reviewing: "Two reviewers are checking the changes",
   changing: "Making the changes",
+  suggesting: "Checking which ideas are worth suggesting",
 };
 
 /** Why a night that is due isn't running. */
@@ -50,7 +51,8 @@ export function dayLine(d: DreamDay): string {
     const head = last.error?.code === "no_ai" ? "Couldn’t start" : last.error?.code === "failed" ? "Didn’t finish" : "Stopped halfway";
     return `${head}. ${last.error?.text ? sentence(last.error.text) : "The reason isn’t known."}`;
   }
-  if (d.state === "idle") return "Nothing new. No AI was started.";
+  const ideas = d.nights.some((n) => n.suggestions?.ai) ? suggestedText(d.nights) : "";
+  if (d.state === "idle") return ideas || "Nothing new. No AI was started.";
   const { changes, tickets } = made(d.boards);
   const got = [changes && count(changes, "change"), tickets && count(tickets, "ticket")].filter(Boolean).join(", ");
   // A second night on the same date adds to it. The boards of two nights may be the same ones, so only one night counts them.
@@ -63,7 +65,23 @@ export function dayLine(d: DreamDay): string {
     minutes ? `took ${count(minutes, "minute")}` : "took less than a minute",
     ...(week ? [`used ${share(week)} of the week`] : []),
   ];
-  return `${got || "Nothing to change"}. ${read.length ? `${did.join(", ")}.` : ""}`.trim();
+  return [`${got || "Nothing to change"}.`, read.length ? `${did.join(", ")}.` : "", ideas].filter(Boolean).join(" ");
+}
+
+/** What the day's nights did for Suggested work, and what that used beside the rest. */
+function suggestedText(nights: DreamDay["nights"]): string {
+  const l = nights.flatMap((n) => (n.suggestions ? [n.suggestions] : []));
+  const offered = l.reduce((n, x) => n + x.offered, 0);
+  const week = l.every((x) => x.weekPercent !== null || !x.ai) ? l.reduce((n, x) => n + (x.weekPercent ?? 0), 0) : 0;
+  const failed = l.some((x) => x.error);
+  const head = offered ? `Suggested ${count(offered, "idea")}` : failed ? "Couldn’t check the ideas for suggestions; the next night tries again" : "No new idea was worth suggesting";
+  return `${head}${week ? ` (${share(week)} of the week)` : ""}.`;
+}
+
+/** The suggestions' menu: "5 of 14 started since 24 Dec". */
+export function startedText({ started, offered, since }: Pick<Suggestions, "started" | "offered" | "since">, now = new Date()): string {
+  const d = since ? new Date(since) : null;
+  return `${started} of ${offered} started${d ? ` since ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`}` : ""}`;
 }
 
 /** The box of a running or a stopped night, over what was done before it; null: none (`dayLine` already says that a day brought nothing). */

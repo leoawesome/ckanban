@@ -104,6 +104,8 @@ interface Props {
   done?: DonePaging;
   /** Drawn at the top of Backlog's list, above its cards (a new board's Get started checklist). */
   backlogTop?: ReactNode;
+  /** Ideas in it, for the phone's closed Backlog tile. */
+  suggested?: number;
 }
 
 /** Done's cards not loaded yet, and how to load the next page. */
@@ -601,16 +603,17 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
  * A phone's small tile (Planning, Backlog, Done): its count, its name and how many cards wait for the user, as one button that opens its list under the row.
  * While a card is dragged it is the tile's drop spot (`mini:` id, so it doesn't clash with the open list's tile).
  */
-function MiniTile({ id, label, count, unknown, needYou, open, onPick, dragging, lit }: {
-  id: Status; label: string; count: number; unknown: boolean; needYou: number; open: boolean; onPick: () => void; dragging: boolean; lit: boolean;
+function MiniTile({ id, label, count, unknown, needYou, suggested, open, onPick, dragging, lit }: {
+  id: Status; label: string; count: number; unknown: boolean; needYou: number; suggested: number; open: boolean; onPick: () => void; dragging: boolean; lit: boolean;
 }) {
   const { setNodeRef } = useDroppable({ id: `mini:${id}`, data: { status: id, column: id } });
   return (
     <button ref={setNodeRef} className={`bento-mini col-${id}${open ? " on" : ""}${lit ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-pressed={open}
-      aria-label={`${label}${unknown ? "" : `, ${count}`}${needYou ? `, ${waitWords(needYou)}` : ""}`} onClick={onPick}>
+      aria-label={`${label}${unknown ? "" : `, ${count}`}${needYou ? `, ${waitWords(needYou)}` : ""}${suggested ? `, ${suggested} suggested` : ""}`} onClick={onPick}>
       <span className="tile-count" data-ship-count={id === "done" || undefined} aria-hidden>{unknown ? "·" : count}</span>
       <span className="bento-mini-label" aria-hidden>{dragging ? `Move to ${label}` : label}</span>
       {!dragging && !unknown && needYou > 0 && <span className="tile-waits" aria-hidden>{waitWords(needYou)}</span>}
+      {!dragging && !unknown && suggested > 0 && <span className="tile-suggested" aria-hidden>{suggested} suggested</span>}
     </button>
   );
 }
@@ -676,7 +679,7 @@ const onMinis = (p: { x: number; y: number }) => {
   return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
 };
 
-export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAdd, onTrack, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, onTag, done, backlogTop, usual }: Props) {
+export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAdd, onTrack, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, onTag, done, backlogTop, suggested = 0, usual }: Props) {
   const phone = usePhone();
   const tagRef = useRef(onTag);
   tagRef.current = onTag;
@@ -1017,7 +1020,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
     const n = list.length + (id === "done" ? done?.more ?? 0 : 0);
     return (
       <MiniTile key={id} id={id} label={c.label} count={n} unknown={loading || (!!filter?.incomplete && id === "done" && !n)}
-        needYou={list.filter((t) => t.attention).length} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} lit={lit === `mini:${id}`} />
+        needYou={list.filter((t) => t.attention).length} suggested={id === "backlog" ? suggested : 0} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} lit={lit === `mini:${id}`} />
     );
   };
 

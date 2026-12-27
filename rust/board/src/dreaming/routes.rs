@@ -39,6 +39,8 @@ pub async fn answer(d: &Arc<Dreaming>, method: &str, parts: &[String], body: &[u
                 }
                 d.day_view(date)?.map(|v| (200, v)).ok_or_else(|| (404, if *date == "latest" { "No night has run yet".to_string() } else { format!("Nothing is kept for {date}") }))
             }
+            ("GET", ["suggestions", slug]) => d.suggested(slug).map(|v| (200, v)),
+            ("POST", ["suggestions", slug, id, act @ ("start" | "no" | "undo")]) => d.answer_suggestion(slug, id, act).map(|v| (200, v)),
             ("POST", ["changes", id, act @ ("undo" | "redo")]) => d.undo(id, *act == "redo").map(|v| (200, v)),
             _ => Err((404, "not found".to_string())),
         }

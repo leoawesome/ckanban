@@ -71,7 +71,7 @@ export function DreamingPage({ board, day: want, onDay, onOpenTicket }: {
   const chips = useEdgeFade<HTMLDivElement>();
 
   const v = state.value;
-  const on = v?.settings.boards.some((b) => b.on);
+  const on = v?.settings.boards.some((b) => b.on || b.suggest);
   const sheet = settings && <DreamSettings state={v} loadError={state.error} onRetry={() => void state.load(true)} onSaved={state.put} onClose={() => setSettings(false)} />;
   const gear = <button type="button" className="btn drm-ic" aria-label="Dreaming settings" title="Dreaming settings" onClick={() => setSettings(true)}><GearIcon size={20} /></button>;
 

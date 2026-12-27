@@ -23,7 +23,7 @@ import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, Copy
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
 import type { ChatPageState, ChatRules, PageChatSearch, PageChatView, PageTicket } from "./types/chatpage";
-import type { DreamChange, DreamDay, DreamingState } from "./types/dreaming";
+import type { DreamChange, DreamDay, DreamingState, Suggestions } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
 import type { AiTool } from "./types/aiTools";
@@ -458,9 +458,13 @@ export const api = {
   undoPageRules: (bot: string, revision: number, target: number) => req<ChatRules>("POST", `${pageChatAt(bot)}/rules/undo`, { revision, target }),
   /** Dreaming: its settings, a night running now and what the nights used. It covers every board. */
   dreaming: () => req<DreamingState>("GET", "/api/dreaming"),
-  setDreaming: (patch: { at?: string; boards?: Record<string, boolean> }) => req<DreamingState>("PATCH", "/api/dreaming", patch),
+  setDreaming: (patch: { at?: string; boards?: Record<string, boolean>; suggest?: Record<string, boolean> }) => req<DreamingState>("PATCH", "/api/dreaming", patch),
   /** One day, or the newest one ("latest"). */
   dreamDay: (date: string) => req<DreamDay>("GET", `/api/dreaming/days/${encodeURIComponent(date)}`),
+  /** Suggested work: at most three ideas on a board's Backlog. Every answer gives them anew; start's names the card. */
+  suggestions: (slug: string) => req<Suggestions>("GET", `/api/dreaming/suggestions/${encodeURIComponent(slug)}`),
+  answerSuggestion: (slug: string, id: string, act: "start" | "no" | "undo") =>
+    req<Suggestions & { ticketId: string | null }>("POST", `/api/dreaming/suggestions/${encodeURIComponent(slug)}/${encodeURIComponent(id)}/${act}`, {}),
   undoDream: (id: string, redo = false) => req<DreamChange>("POST", `/api/dreaming/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
   inviteToHuddle: (slug: string, id: string, ticketId: string) => req<HuddleParticipant>("POST", `${hud(slug, id)}/invite`, { ticketId }),
   huddleFindings: (slug: string, id: string, action: "add" | "resolve", arg: { text?: string; id?: string }) =>

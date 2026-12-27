@@ -1657,6 +1657,8 @@ impl BoardMode {
             let what = match (parts.get(1).map(String::as_str), parts.get(3).map(String::as_str)) {
                 (Some("run"), _) => "Started a night of Dreaming".to_string(),
                 (Some("changes"), Some(act)) => format!("Dreaming: {act} of the change \"{}\"", v["title"].as_str().unwrap_or("")),
+                (Some("suggestions"), id) if parts.get(4).is_some_and(|a| a == "start") => format!("Started the suggestion {} as {}", id.unwrap_or(""), v["ticketId"].as_str().unwrap_or("")),
+                (Some("suggestions"), id) => format!("Suggested work: {} on {}", if parts.get(4).is_some_and(|a| a == "undo") { "undid the answer" } else { "said not now" }, id.unwrap_or("")),
                 _ => "Changed the settings of Dreaming".to_string(),
             };
             self.log_ai(live.as_ref(), Some(what)).await;
