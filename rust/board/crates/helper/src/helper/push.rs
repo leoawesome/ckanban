@@ -210,7 +210,15 @@ impl PushService {
 
     /// The devices as the answers show them: never the endpoint or keys.
     pub fn devices(&self) -> Vec<Value> {
-        Self::devices_of(&self.snapshot()).iter().map(|d| json!({ "id": d.get("id"), "label": d.get("label"), "createdAt": d.get("createdAt") })).collect()
+        let shown = |d: &Value| {
+            let mut v = json!({ "id": d.get("id"), "label": d.get("label"), "createdAt": d.get("createdAt") });
+            // The page needs it to know which channel reaches it (its sounds, `alertedHere.ts`).
+            if truthy(d.get("thisMac")) {
+                v["thisMac"] = true.into();
+            }
+            v
+        };
+        Self::devices_of(&self.snapshot()).iter().map(shown).collect()
     }
 
     /// Devices the board removed because they stopped accepting notifications, newest last. `replaced: true` on one
@@ -508,7 +516,9 @@ mod tests {
         assert!(!listed.contains("push.example") && !listed.contains(sub["keys"]["auth"].as_str().unwrap()));
         assert_eq!(push.phone_count(), 1);
         assert!(!push.has_this_mac());
+        assert_eq!(push.devices()[0].get("thisMac"), None);
         assert!(push.mark_this_mac("https://push.example/p1"));
+        assert_eq!(push.devices()[0]["thisMac"], true);
         assert!(push.has_this_mac());
         assert!(!push.remove("nope").unwrap());
         assert!(push.remove("https://push.example/p1").unwrap());

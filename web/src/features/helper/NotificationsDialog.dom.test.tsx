@@ -297,7 +297,8 @@ test("night, sounds and coming back keep their settings", async () => {
     expect(text()).toContain("Focus text");
     row("Sounds and coming back").click();
     await wait(() => !!control("Show what changed when I come back"));
-    expect(control("Sound when a ticket needs you")).not.toBeNull();
+    expect(control("Sound when something is urgent")).not.toBeNull();
+    expect(control("Sound when any other ticket needs you")).not.toBeNull();
     expect(control("Sound when a ticket finishes")).not.toBeNull();
     const before = grey("Sounds and coming back").textContent;
     control("Show what changed when I come back")!.click();

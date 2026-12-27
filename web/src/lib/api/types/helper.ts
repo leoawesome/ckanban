@@ -28,6 +28,8 @@ export interface HelperRuleCardState {
 export interface PushDevice {
   id: string;
   label: string;
+  /** A browser on the computer the board runs on. */
+  thisMac?: boolean;
   createdAt: string;
 }
 

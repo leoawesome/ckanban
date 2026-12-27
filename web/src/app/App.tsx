@@ -959,12 +959,11 @@ export function App() {
     clearTimeout(ranOutTimer.current);
     ranOutTimer.current = setTimeout(() => setRanOut(false), 10_000);
   }, []);
-  // Sounds on this device (Notifications window): a new "need you" from the same list as the number above, and runs
-  // that finish on the board shown. The same pass over the tickets tells the tab title a run ended.
-  const needYouKeys = useMemo(() => (inboxLoaded && !framed ? inbox.map((i) => `${i.profile}/${i.id}`) : null), [inbox, inboxLoaded]);
+  // Sounds on this device (Notifications window): a new urgent alert, a new "need you" from the same list as the number
+  // above, and runs that finish on the board shown. The same pass over the tickets tells the tab title a run ended.
   const runTickets = useMemo(() => tickets.filter((t) => onBoard(t)), [tickets]);
   const beside = phoneTab === "chat" && !phone && !routine && !msgRoute ? chatPlace.ticket : null;
-  useBoardSounds({ needYouKeys, watching: slug && openId ? `${slug}/${openId}` : beside && `${beside.board}/${beside.id}`, tickets: framed ? NO_TICKETS : runTickets, board: slug, onRunsEnded });
+  useBoardSounds({ inbox: inboxLoaded && !framed ? inbox : null, alerts: framed ? null : inboxAlerts.view?.waiting ?? null, watching: slug && openId ? `${slug}/${openId}` : beside && `${beside.board}/${beside.id}`, tickets: framed ? NO_TICKETS : runTickets, board: slug, onRunsEnded });
   // Cards reaching Done on the board shown: the "shipped" and "landed" moments (ship/shipEvents.ts onShip).
   useShipEvents({ tickets: runTickets, board: slug });
   useEffect(() => () => clearTimeout(ranOutTimer.current), []);

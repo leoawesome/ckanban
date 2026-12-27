@@ -1,12 +1,17 @@
 /**
- * Sounds on this device: a short sound when a ticket needs you or finishes, while the board is open. Made with Web Audio
+ * Sounds on this device, while the board is open: one for an urgent alert, and (off until the user picks a sound) one for
+ * any other ticket that needs you, which waits for the next summary, and one for a ticket that finishes. Made with Web Audio
  * (no audio files, no network; `soundPlayer.ts` plays them). The choice is kept per device in localStorage. The decisions
  * (did a new one arrive, may this tab play now) are plain functions so they can be tested; `useBoardSounds.ts` wires them
  * to the page.
  */
 
+import type { AlertCard, InboxItem } from "../../lib/api";
+import type { MessageSend } from "./helperText";
+
 export type SoundName = "off" | "chime" | "knock" | "bell" | "pop";
-export type SoundEvent = "needYou" | "finished";
+/** urgent: an urgent alert; needYou: any other ticket that joins the "need you" list; finished: a run or ticket ended. */
+export type SoundEvent = "urgent" | "needYou" | "finished";
 export type SoundSettings = Record<SoundEvent, SoundName>;
 
 export const SOUND_NAMES: { value: SoundName; label: string }[] = [
@@ -16,7 +21,7 @@ export const SOUND_NAMES: { value: SoundName; label: string }[] = [
   { value: "bell", label: "Bell" },
   { value: "pop", label: "Pop" },
 ];
-export const SOUND_DEFAULTS: SoundSettings = { needYou: "chime", finished: "off" };
+export const SOUND_DEFAULTS: SoundSettings = { urgent: "chime", needYou: "off", finished: "off" };
 const SETTINGS_KEY = "ckanban.sounds";
 /** When a tab of this device last played a sound (ms): every tab reads it, so a burst or several tabs give one sound. */
 const LAST_KEY = "ckanban.sound-last";
@@ -26,10 +31,17 @@ export const SOUND_GAP_MS = 3000;
 type Store = Pick<Storage, "getItem" | "setItem">;
 const isName = (v: unknown): v is SoundName => SOUND_NAMES.some((n) => n.value === v);
 
+/**
+ * This device's choices. Saved before `urgent` was a choice of its own, `needYou` stood for every ticket: Off or a sound
+ * the user picked counts for both, while Chime, which that version wrote by itself, only stays for the urgent ones.
+ */
 export function loadSoundSettings(store: Store | null = safeStore()): SoundSettings {
   try {
     const raw = JSON.parse(store?.getItem(SETTINGS_KEY) ?? "null") as Partial<Record<SoundEvent, unknown>> | null;
+    const old = raw && !("urgent" in raw) && isName(raw.needYou) ? raw.needYou : null;
+    if (old) return { urgent: old, needYou: old === "chime" ? "off" : old, finished: isName(raw?.finished) ? raw.finished : SOUND_DEFAULTS.finished };
     return {
+      urgent: isName(raw?.urgent) ? raw.urgent : SOUND_DEFAULTS.urgent,
       needYou: isName(raw?.needYou) ? raw.needYou : SOUND_DEFAULTS.needYou,
       finished: isName(raw?.finished) ? raw.finished : SOUND_DEFAULTS.finished,
     };
@@ -63,18 +75,58 @@ export function isOwnAction(key: string, now = Date.now()): boolean {
   return at !== undefined && now >= at && now - at < OWN_ACTION_MS;
 }
 
+/** Something that waits on the user: `id` stays the same for as long as it is the same wait. `ticket` is `profile/id`. */
+export type Wait = { id: string; ticket: string | null };
+
+/** A row of the "need you" list. Leaving the list and coming back for the same thing keeps the id; a new question has its own. */
+export const listWait = (i: Pick<InboxItem, "profile" | "id" | "attention">): Wait =>
+  ({ id: `${i.profile}/${i.id}|${i.attention.kind}|${i.attention.since}`, ticket: `${i.profile}/${i.id}` });
+/** An urgent alert: its reminders have the same first message, so they are the same wait. */
+export const alertWait = (c: Pick<AlertCard, "firstId" | "board" | "ticketId">): Wait =>
+  ({ id: c.firstId, ticket: c.board && c.ticketId ? `${c.board}/${c.ticketId}` : null });
+
 /**
- * Whether a ticket newly needs you: the count went up and one of the new entries isn't the ticket you're looking at,
+ * The tickets that newly need you: the count went up, and the new entries that aren't the ticket you're looking at,
  * nor one this tab just put back itself (`own`: Undo, Unsnooze).
  * `prev` is null on first load and right after a reconnect: that load only sets the starting point.
- * Keys are `profile/id`.
  */
 export function newNeedsYou(
-  prev: readonly string[] | null, next: readonly string[], watching: string | null, own: (key: string) => boolean = () => false,
-): boolean {
-  if (!prev || next.length <= prev.length) return false;
-  const was = new Set(prev);
-  return next.some((k) => !was.has(k) && k !== watching && !own(k));
+  prev: readonly Wait[] | null, next: readonly Wait[], watching: string | null, own: (ticket: string) => boolean = () => false,
+): Wait[] {
+  if (!prev || next.length <= prev.length) return [];
+  const was = new Set(prev.map((w) => w.ticket));
+  return next.filter((w) => !was.has(w.ticket) && w.ticket !== watching && !own(w.ticket!));
+}
+
+/** The urgent alerts this tab hasn't seen yet, except one about the ticket you're looking at. `seen` null: starting point. */
+export function newAlerts(seen: ReadonlySet<string> | null, next: readonly Wait[], watching: string | null): Wait[] {
+  return seen ? next.filter((w) => !seen.has(w.id) && (w.ticket === null || w.ticket !== watching)) : [];
+}
+
+/** The waits that already gave a sound on this device, newest last: shared by its tabs, and kept over a reload. */
+const HEARD_KEY = "ckanban.sound-heard";
+const HEARD_MAX = 200;
+function readHeard(store: Store | null): string[] {
+  try {
+    const l: unknown = JSON.parse(store?.getItem(HEARD_KEY) ?? "[]");
+    return Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
+  } catch { return []; }
+}
+export function wasHeard(id: string, store: Store | null = safeStore()): boolean {
+  return readHeard(store).includes(id);
+}
+export function noteHeard(ids: readonly string[], store: Store | null = safeStore()) {
+  const old = readHeard(store).filter((x) => !ids.includes(x));
+  try { store?.setItem(HEARD_KEY, JSON.stringify([...old, ...ids].slice(-HEARD_MAX))); } catch { /* ignore */ }
+}
+
+/**
+ * Whether a message already made its own sound where this page is: it went out as a notification to this browser, or
+ * to another browser on this same computer. The Mac's plain banner (sent without `devices`) has no sound.
+ * `push`: this browser gets notifications; `thisMac`: this page runs on the computer the board runs on.
+ */
+export function soundedHere(sends: readonly Pick<MessageSend, "channel" | "ok" | "devices">[], me: { push: boolean; thisMac: boolean }): boolean {
+  return sends.some((s) => s.ok && !!s.devices && (s.channel === "mac" ? me.thisMac : s.channel === "push" && me.push && !me.thisMac));
 }
 
 /** What the page remembers of each ticket between updates. */
@@ -105,11 +157,10 @@ export function runChanges(
   return { next, ended, finished };
 }
 
-/** Which sound to play for one update: needs you wins, so a burst gives one sound. */
-export function pickSound(needYou: boolean, finished: boolean, s: SoundSettings): SoundName | null {
-  if (needYou && s.needYou !== "off") return s.needYou;
-  if (finished && s.finished !== "off") return s.finished;
-  return null;
+/** Which sound to play for one update: urgent wins, then needs you, so a burst gives one sound. */
+export function pickSound(now: Record<SoundEvent, boolean>, s: SoundSettings): SoundName | null {
+  const event = (["urgent", "needYou", "finished"] as const).find((e) => now[e] && s[e] !== "off");
+  return event ? s[event] : null;
 }
 
 /** May a sound play now: none played on this device in the last 3 seconds. */

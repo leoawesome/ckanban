@@ -1227,7 +1227,7 @@ ignored, and an old `telegram` part in `notify.json` is kept in the file as it w
 | POST | `/api/helper/should-have-pinged` | `{profile, ticketId}`; user only | 200 helper result plus `lines` | 400 missing fields, 403, 503 |
 | POST | `/api/helper/practice` | user only | 200 practice result | 403, 503, 409 `Turn on Watch my alerts first` while it is off, helper error status |
 | POST | `/api/helper/notice-seen` | user only | 200 status | 403, 503 |
-| GET | `/api/push` | | 200 `{publicKey, devices, dropped}`; `dropped`: `[{id, label, at, replaced?}]`, `replaced: true` (worked out on read, never saved) when a device of the same name that is still listed signed up in the 24 hours before `at`, so the page shows no warning | |
+| GET | `/api/push` | | 200 `{publicKey, devices, dropped}`; `devices`: `[{id, label, createdAt, thisMac?}]`, `thisMac: true` for a browser on the board's own computer; `dropped`: `[{id, label, at, replaced?}]`, `replaced: true` (worked out on read, never saved) when a device of the same name that is still listed signed up in the 24 hours before `at`, so the page shows no warning | |
 | POST | `/api/push/subscribe` | `{subscription, label?, replaces?}` | 200 `{id, label, createdAt}` | 400 invalid, 403 not the user |
 | POST | `/api/push/remove` | `{id}` or `{endpoint}` | 200 `{removed, devices}` | 400 neither, 403 not the user |
 | POST | `/api/push/visible` | `{endpoint, visible}` | 200 `{ok: true}` | 400 no endpoint |

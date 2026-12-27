@@ -4,14 +4,15 @@ import { playSound } from "./soundPlayer";
 import { loadSoundSettings, saveSoundSettings, SOUND_NAMES, type SoundEvent, type SoundName } from "./sounds";
 
 const ROWS: { event: SoundEvent; title: string; hint: string }[] = [
-  { event: "needYou", title: "When a ticket needs you", hint: "Questions, a review, a failed run" },
+  { event: "urgent", title: "When something is urgent", hint: "Once for each urgent alert, unless its notification reaches this device" },
+  { event: "needYou", title: "When any other ticket needs you", hint: "Questions, a review, a failed run: these also come in your next summary" },
   { event: "finished", title: "When a ticket finishes", hint: "Its run ends or it moves to Done, on the board on screen" },
 ];
 
 /** Whether any sound is on, for the Notifications list's line. */
 export function soundsOn(): boolean {
   const s = loadSoundSettings();
-  return s.needYou !== "off" || s.finished !== "off";
+  return s.urgent !== "off" || s.needYou !== "off" || s.finished !== "off";
 }
 
 /** Notifications window, "Sounds and coming back": a sound per event, kept in this browser (sounds.ts). */
