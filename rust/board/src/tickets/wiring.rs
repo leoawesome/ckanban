@@ -395,6 +395,19 @@ impl BoardHooks for Wired {
         self.huddles.as_ref().is_some_and(|h| h.files.open(slug).iter().any(|x| s(x, "hostTicket") == id && s(x, "status") != "closed"))
     }
 
+    fn other_sessions(&self, slug: &str) -> Vec<(String, Option<String>)> {
+        use crate::huddles::model::s;
+        let mut out = Vec::new();
+        for h in self.huddles.iter().flat_map(|h| h.files.index(slug).iter().cloned().collect::<Vec<_>>()) {
+            let people = h.get("participants").and_then(Value::as_array).into_iter().flatten();
+            out.extend(people.flat_map(crate::extras::plan::agent_sessions).map(|x| (x, Some(s(&h, "hostTicket").to_string()))));
+        }
+        for c in self.chats.iter().flat_map(|c| c.list(slug).iter().cloned().collect::<Vec<_>>()) {
+            out.extend(crate::extras::plan_use::saved_sessions(&c).map(|x| (x.to_string(), None)));
+        }
+        out
+    }
+
     fn kill_shells(&self, slug: &str) {
         if let Some(b) = &self.browsers {
             b.shells.kill(slug);
@@ -435,6 +448,31 @@ impl crate::git::ops::BoardOps for TicketOps {
     fn trim_candidates(&self, slug: &str) -> Vec<crate::git::trim::Candidate> {
         // The index's shared listing; only Done tickets are looked at further, nothing is cloned for the rest.
         self.tickets.list(slug).tickets.iter().filter(|t| t.status == "done").filter_map(|t| crate::git::trim::candidate(&t.json)).collect()
+    }
+    fn session_owners(&self, sessions: &std::collections::HashSet<String>) -> Vec<crate::git::work_files::SessionOwner> {
+        use crate::git::work_files::{SessionOwner, done_since};
+        let mut out = Vec::new();
+        for p in self.profiles() {
+            let Some(slug) = p.get("slug").and_then(Value::as_str) else { continue };
+            // The indexes' shared listings; nothing is cloned for the sessions nobody asked about.
+            let list = self.tickets.list(slug);
+            for t in &list.tickets {
+                if t.corrupt {
+                    // Which sessions it has can't be read: any id in its file counts, as an unfinished ticket's.
+                    let text = std::fs::read_to_string(ckanban_core::DataDir::new(self.tickets.root().to_path_buf()).ticket_dir(slug, &t.id).join("ticket.md")).unwrap_or_default();
+                    let own = sessions.iter().filter(|x| text.contains(x.as_str()));
+                    out.extend(own.map(|x| SessionOwner { session: x.clone(), slug: slug.into(), ticket: Some(t.id.clone()), done_at: None }));
+                    continue;
+                }
+                let own = crate::extras::plan_use::saved_sessions(&t.json).filter(|x| sessions.contains(*x));
+                out.extend(own.map(|x| SessionOwner { session: x.into(), slug: slug.into(), ticket: Some(t.id.clone()), done_at: done_since(&t.json) }));
+            }
+            for (session, host) in self.tickets.hooks().other_sessions(slug).into_iter().filter(|x| sessions.contains(&x.0)) {
+                let host = host.and_then(|id| list.get(&id));
+                out.push(SessionOwner { session, slug: slug.into(), ticket: host.map(|t| t.id.clone()), done_at: host.and_then(|t| done_since(&t.json)) });
+            }
+        }
+        out
     }
     fn working(&self) -> Vec<(String, Value)> {
         let mut out = Vec::new();
@@ -578,6 +616,100 @@ mod merged_pr_tests {
         let id = b.core.tickets.create("b", m).unwrap().id.clone();
         b.core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
         id
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn session_owners_are_every_ticket_that_recorded_the_session() {
+        let b = board();
+        let done = "2026-11-20T10:00:00.000Z";
+        let old = ticket(&b, json!({ "status": "done", "sessionId": "s1", "earlierSessions": [{ "sessionId": "s0", "endedAt": done }], "guests": { "codex": { "sessionId": "g1" } } }));
+        b.core.tickets.patch("b", &old, json!({ "doneAt": done }).as_object().unwrap().clone()).unwrap();
+        let open = ticket(&b, json!({ "status": "review", "sessionId": "s2", "earlierSessions": [{ "sessionId": "s1", "copied": true }] }));
+        let ask = |ids: &[&str]| b.ops.session_owners(&ids.iter().map(|x| x.to_string()).collect());
+        let since = ckanban_core::time::parse_date(done);
+        for s in ["s0", "g1"] {
+            let got = ask(&[s]);
+            assert_eq!((got.len(), got[0].ticket.as_deref(), got[0].done_at), (1, Some(old.as_str()), since), "{s}");
+        }
+        let mut both: Vec<_> = ask(&["s1"]).into_iter().map(|o| (o.ticket.unwrap(), o.done_at)).collect();
+        both.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut want = vec![(old.clone(), since), (open.clone(), None)];
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(both.iter().map(|x| &x.0).collect::<Vec<_>>(), want.iter().map(|x| &x.0).collect::<Vec<_>>());
+        assert!(want.iter().all(|w| both.contains(w)));
+        assert!(ask(&["unknown"]).is_empty());
+        // A ticket file that can't be read: what it names is kept.
+        let dir = b.core.tickets.root().join("profiles/b/tickets/t_20261120_brkn");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ticket.md"), "---\nid: t_20261120_brkn\ntitle: [\nsessionId: s0\n---\n").unwrap();
+        b.core.index.refresh("b");
+        assert_eq!(ask(&["s0"]).iter().map(|o| o.done_at).collect::<Vec<_>>().iter().filter(|x| x.is_none()).count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        b.core.index.refresh("b");
+        // A Done ticket that still waits for its follow-up isn't finished.
+        b.core.tickets.patch("b", &old, json!({ "followUp": { "dueAt": "2027-01-01T00:00:00.000Z", "note": "check" } }).as_object().unwrap().clone()).unwrap();
+        assert_eq!(ask(&["s0"])[0].done_at, None);
+    }
+
+    /// The board with its meetings and quick chats wired in.
+    fn with_meetings_and_chats(b: &B) {
+        let root = b.core.tickets.root().to_path_buf();
+        let team = Arc::new(crate::team::Team::new(&root));
+        let opts = crate::quickchat::QuickChatOptions::from_env();
+        b.core.tickets.set_hooks(Arc::new(Wired {
+            git: None,
+            families: None,
+            browsers: None,
+            huddles: Some(crate::huddles::Huddles::new(&root, team)),
+            chats: Some(crate::quickchat::QuickChats::new(&root, b.core.bus.clone(), opts)),
+            root,
+            runs: None,
+            schedules: None,
+            helper: Default::default(),
+        }));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn meetings_and_chats_own_their_sessions_too() {
+        let b = board();
+        let id = ticket(&b, json!({ "status": "done", "sessionId": "s1" }));
+        let dir = b.core.tickets.root().join("profiles/b");
+        std::fs::create_dir_all(dir.join("huddles")).unwrap();
+        std::fs::create_dir_all(dir.join("chats")).unwrap();
+        for (hid, host, sid) in [("h_aaaaaaaa", id.as_str(), "helper"), ("h_bbbbbbbb", "t_20260101_gone", "lost")] {
+            let h = json!({ "id": hid, "status": "closed", "hostTicket": host, "createdAt": "2026-11-20T10:00:00.000Z", "participants": [{ "kind": "agent", "handle": "r", "sessionId": sid, "pastSessionIds": [format!("{sid}-0")] }] });
+            std::fs::write(dir.join(format!("huddles/{hid}.json")), h.to_string()).unwrap();
+        }
+        let c = json!({ "id": "abcd1234", "sessionId": "s1", "createdAt": "2026-11-20T10:00:00.000Z", "updatedAt": "2026-11-20T10:00:00.000Z" });
+        std::fs::write(dir.join("chats/abcd1234.json"), c.to_string()).unwrap();
+        with_meetings_and_chats(&b);
+        let ask = |s: &str| b.ops.session_owners(&[s.to_string()].into()).into_iter().map(|o| (o.ticket, o.done_at.is_some())).collect::<Vec<_>>();
+        assert_eq!(ask("helper"), [(Some(id.clone()), true)]);
+        assert_eq!(ask("helper-0"), [(Some(id.clone()), true)]);
+        assert_eq!(ask("lost"), [(None, false)]);
+        // The chat has the ticket's session too: not the ticket's alone.
+        assert_eq!(ask("s1"), [(Some(id), true), (None, false)]);
+    }
+
+    /// What the clean-up of finished tickets' working files would remove, without removing anything. The data folder
+    /// must be a copy (tickets, huddles, chats); each decision is a line in its `rust-board-dryrun.log`:
+    /// `CKANBAN_WORK_FILES_DATA=<copy> CKANBAN_CLAUDE_TEMP_ROOT=/private/tmp/claude-<uid> cargo test -p ckanban-board list_work_files -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "reads the folders named in its settings"]
+    async fn list_work_files() {
+        let root = PathBuf::from(std::env::var("CKANBAN_WORK_FILES_DATA").unwrap());
+        let core = Core::new(&root, Services::stand_ins());
+        let ops = TicketOps { tickets: core.tickets.clone(), families: Default::default(), runs: Default::default() };
+        let b = B { _d: tempfile::tempdir().unwrap(), fam: Families::new(core.tickets.clone(), core.reads.clone()), core, ops };
+        with_meetings_and_chats(&b);
+        let ops = TicketOps { tickets: b.core.tickets.clone(), families: Default::default(), runs: Default::default() };
+        let git = Git::new(&root, Arc::new(ops));
+        for (name, wait) in [("hourly", crate::git::work_files::BULKY_AFTER_MS), ("Free up space", 0.0)] {
+            let at = std::time::Instant::now();
+            let r = git.clear_work_files(wait, None, false).await;
+            let bytes: f64 = r.decisions.iter().filter_map(|d| d["bytes"].as_f64()).sum();
+            println!("{name}: {} tickets, {:.2} GB, {:?}", r.tickets.len(), bytes / 1e9, at.elapsed());
+        }
     }
 
     fn status(b: &B, id: &str) -> String {

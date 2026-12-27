@@ -473,6 +473,10 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   dependency folders 3 days after Done (`setupPending` brings them back). Each hour also runs a small sweep
   (`sweep_leftovers`, at most `SWEEP_BATCH` copies) and removes run temp folders older than a day; `free_up`
   (`/api/disk/free-up`) runs the full sweep and the trim at once.
+- Hourly after the trim, and in `free_up` (`work_files.rs`): the folders Claude Code keeps for the sessions of finished
+  tickets (`/tmp/claude-<uid>/<folder>/<session id>`, matched by the session id the board recorded). Packages, build
+  output and code copies without unsaved work go 1 day after Done (`free_up`: at once), the rest after 14 days; a
+  folder a program uses stays. How to list what would go: `list_work_files` in `src/tickets/wiring.rs`.
 - At each run's end (`build_free.rs`, called after `after_run`): build output (`rust/target`, `target`, `.next`,
   `node_modules/.cache`, and `build`/`dist` when git ignores them) is freed in task clones and in copies of tickets
   outside a feature, never in an open feature's copy or the project folder, and only when nothing uses the copy.
@@ -485,8 +489,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   deleted files back, copies nothing when a file also changed in the project folder (the project's version goes next
   to the task's as `<file>.from-project-folder` to merge by hand), and a copy is removed only when everything in it is
   in the project folder. Package and build folders (`SKIP_DIRS`) are never copied back.
-- Background deletes delete (`src/dryrun.rs`); with `CKANBAN_RUST_DELETE=0` the sweep, the Done cleanup, the trim and
-  the build free only append their decisions to `<data>/rust-board-dryrun.log` (plan 5.3).
+- Background deletes delete (`src/dryrun.rs`); with `CKANBAN_RUST_DELETE=0` the sweep, the Done cleanup, the trim,
+  the working files and the build free only append their decisions to `<data>/rust-board-dryrun.log` (plan 5.3).
 - Pure logic is checked against Bun: `tests/fixtures/git.json` (`tests/all/git_fixtures.rs`; new answers:
   "Fixture tables" below).
 

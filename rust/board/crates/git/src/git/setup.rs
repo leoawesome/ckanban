@@ -794,12 +794,13 @@ mod tests {
         // for that. Both commands at once, so the test waits only once.
         let limit = Limit::Silence(Duration::from_millis(5500));
         let (chatty, quiet) = tokio::join!(
-            // Quiet for less than the limit each time, longer than it in all: runs to the end.
-            run_shell(t.path(), "echo a; sleep 3; echo b; sleep 3; echo c", limit, Some("/bin/sh"), &[], None),
+            // Quiet for less than the limit each time, longer than it in all: runs to the end. Short pauses, as each
+            // starts a program, which took over 2.5 s on a busy Mac.
+            run_shell(t.path(), "echo a; for i in b c d e; do sleep 1.5; echo $i; done", limit, Some("/bin/sh"), &[], None),
             // Quiet too long: stopped, with the reason after its output.
             run_shell(t.path(), "echo hi; sleep 100", limit, Some("/bin/sh"), &[], None),
         );
-        assert!(chatty.ok && chatty.output == "a\nb\nc", "{chatty:?}");
+        assert!(chatty.ok && chatty.output == "a\nb\nc\nd\ne" && chatty.duration_ms > 5500, "{chatty:?}");
         assert!(!quiet.ok && quiet.timed_out && quiet.duration_ms < 60_000, "{quiet:?}");
         // The shell may report its killed `sleep` ("Terminated: 15  sleep 100") before it dies itself.
         assert!(quiet.output.starts_with("hi\n") && quiet.output.ends_with("\n(stopped: no output for 5500ms)"), "{quiet:?}");

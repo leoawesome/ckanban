@@ -110,6 +110,8 @@ pub struct Git {
     pub(super) on_free_up: Mutex<Option<Arc<dyn Fn(&Value) + Send + Sync>>>,
     /// Report-only trim: copies already logged by the hourly pass.
     pub(super) trim_reported: Mutex<HashSet<String>>,
+    /// Claude Code's working files of finished tickets (`work_files.rs`).
+    pub(super) work_files: Mutex<super::work_files::WorkFiles>,
     /// Crate ids already read from built files (`build_records.rs`).
     pub(super) record_links: Mutex<super::build_records::Links>,
     /// Makes a task's instant copy of its feature copy (`feature_clone.rs`); tests give a failing one.
@@ -259,6 +261,7 @@ impl Git {
             free_up: Mutex::new(json!({ "state": "idle", "phase": null, "reportOnly": !dryrun::deletes_on(), "startedAt": null, "finishedAt": null, "bytesFreed": 0, "foldersRemoved": 0, "foldersTrimmed": 0 })),
             on_free_up: Mutex::new(None),
             trim_reported: Mutex::new(HashSet::new()),
+            work_files: Mutex::new(super::work_files::WorkFiles::new(root)),
             record_links: Mutex::new(HashMap::new()),
             cloner: Mutex::new(super::feature_clone::default_cloner()),
         })

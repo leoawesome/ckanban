@@ -13,8 +13,8 @@
 //! (a run starting meanwhile waits for it, then sees `setupPending`).
 //!
 //! It follows `dryrun::deletes_on()`: with deletes off it only reports (job `package-trim`). The background job runs
-//! once after the start-up sweep, then hourly (`start`); `free_up` runs the sweep and the trim at once without the
-//! wait, for the low-disk banner's Free up space button (`POST /api/disk/free-up`, `GET` for its progress).
+//! once after the start-up sweep, then hourly (`start`); `free_up` runs the sweep, the trim and the clean-up
+//! of Claude's working files (`work_files.rs`) at once without the wait, for the low-disk banner's Free up space button (`POST /api/disk/free-up`, `GET` for its progress).
 //!
 //! Candidates come from the board index (`BoardOps::trim_candidates`), never from reading every ticket file; the file
 //! work is on the blocking pool, one ticket at a time.
@@ -370,7 +370,8 @@ impl Git {
         true
     }
 
-    /// The sweep, then the trim with no wait: (bytes freed, copies removed, copies trimmed).
+    /// The sweep, then the trim and the clean-up of Claude's working files (`work_files.rs`) with no wait: (bytes
+    /// freed, copies removed, copies trimmed).
     pub async fn free_up(self: &Arc<Self>, deleting: bool) -> (u64, usize, usize) {
         let swept = self.sweep_worktrees_with(deleting, true).await;
         {
@@ -381,7 +382,10 @@ impl Git {
         }
         self.free_up_changed();
         let trimmed = self.trim_done_packages(0.0, deleting).await;
-        (swept.bytes + trimmed.bytes, swept.removed, trimmed.tickets.len())
+        self.free_up.lock()["bytesFreed"] = json!(swept.bytes + trimmed.bytes);
+        self.free_up_changed();
+        let work = self.clear_work_files(0.0, None, deleting).await;
+        (swept.bytes + trimmed.bytes + work.bytes, swept.removed, trimmed.tickets.len())
     }
 
     /// `GET /api/disk/free-up`: the last Free up space (`state` "idle" before any).
@@ -406,13 +410,14 @@ impl Git {
 /// Copies the hourly leftover sweep removes at most in one pass; the rest wait for the next hour.
 pub const SWEEP_BATCH: usize = 10;
 
-/// The background trim and the clean-up of replaced Rust build records (`build_records.rs`): once now (after the
-/// start-up sweep), then every `TRIM_EVERY` after a small leftover sweep
+/// The background trim, the clean-up of finished tickets' working files (`work_files.rs`) and of replaced Rust build
+/// records (`build_records.rs`): once now (after the start-up sweep), then every `TRIM_EVERY` after a small leftover sweep
 /// (copies of Done or deleted tickets and their helpers' copies that something left behind) and the clean-up of old
 /// run temp folders; runs until its task is aborted.
 pub async fn run_forever(git: Arc<Git>) {
     loop {
         git.trim_done_packages(TRIM_AFTER_MS, dryrun::deletes_on()).await;
+        git.clear_work_files(super::work_files::BULKY_AFTER_MS, Some(super::work_files::HOURLY_TICKETS), dryrun::deletes_on()).await;
         git.tidy_build_records(std::time::SystemTime::now(), dryrun::deletes_on()).await;
         tokio::time::sleep(TRIM_EVERY).await;
         git.sweep_leftovers(dryrun::deletes_on(), false, Some(SWEEP_BATCH)).await;

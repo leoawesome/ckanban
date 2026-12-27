@@ -84,6 +84,12 @@ pub trait BoardOps: Send + Sync {
     fn trim_candidates(&self, slug: &str) -> Vec<super::trim::Candidate> {
         self.tickets(slug).iter().filter_map(|t| t.as_object().and_then(super::trim::candidate)).collect()
     }
+    /// Who recorded these Claude sessions, on every board: tickets (their session, earlier ones, visitors', their
+    /// meetings' helpers) and chats (`work_files.rs`). The board answers from its indexes. This default knows none, and
+    /// what nobody owns is never removed. Blocking.
+    fn session_owners(&self, _sessions: &std::collections::HashSet<String>) -> Vec<super::work_files::SessionOwner> {
+        Vec::new()
+    }
     /// The tickets of every board with a run, a chat turn or an open huddle right now, Done ones too, each with its
     /// board. The board answers from its index. Blocking.
     fn working(&self) -> Vec<(String, Value)> {
@@ -265,6 +271,17 @@ pub mod mem {
             self.chats.lock().push((slug.into(), id.into(), text.into(), peer));
             let t = self.ticket(slug, id).ok_or_else(|| "not found".to_string());
             Box::pin(async move { t })
+        }
+        fn session_owners(&self, sessions: &std::collections::HashSet<String>) -> Vec<crate::git::work_files::SessionOwner> {
+            let order = self.order.lock().clone();
+            let of = |(slug, id): (String, String)| {
+                let t = self.tickets.lock().get(&(slug.clone(), id.clone())).cloned().unwrap_or_default();
+                let earlier = t["earlierSessions"].as_array().cloned().unwrap_or_default();
+                let all: Vec<String> = [&t].into_iter().chain(&earlier).filter_map(|x| x["sessionId"].as_str()).filter(|x| sessions.contains(*x)).map(str::to_string).collect();
+                let done_at = t.as_object().and_then(crate::git::work_files::done_since);
+                all.into_iter().map(move |session| crate::git::work_files::SessionOwner { session, slug: slug.clone(), ticket: (!truthy(&t, "chat")).then(|| id.clone()), done_at })
+            };
+            order.into_iter().flat_map(of).collect()
         }
         fn session_exists(&self, session_id: &str) -> bool {
             self.sessions.lock().iter().any(|s| s == session_id)

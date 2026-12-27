@@ -16,6 +16,7 @@ pub mod share;
 pub mod landing;
 pub mod fileops;
 pub mod trim;
+pub mod work_files;
 pub mod build_free;
 pub mod build_records;
 pub mod disk;

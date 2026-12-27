@@ -182,6 +182,11 @@ pub trait BoardHooks: Send + Sync {
     fn huddle_open(&self, _slug: &str, _id: &str) -> bool {
         false
     }
+    /// The Claude sessions of the board's meetings and chats: (session, the ticket that hosts the meeting; None for a
+    /// chat). Closed meetings too (`git/work_files.rs`).
+    fn other_sessions(&self, _slug: &str) -> Vec<(String, Option<String>)> {
+        Vec::new()
+    }
     /// The live huddles the user started on the ticket, and how far each is, for a start of its work (R11a).
     fn live_huddles(&self, _slug: &str, _id: &str) -> Vec<crate::tickets::huddle_gate::LiveHuddle> {
         Vec::new()

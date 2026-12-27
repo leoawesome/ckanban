@@ -182,6 +182,8 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     // Never the real board's run temp folders (<system temp>/ckanban-runs): a test daemon removes the ones it doesn't
     // know at start, and with the system TMPDIR that once deleted the folders of runs still going on the real board.
     CKANBAN_RUN_TEMP_ROOT: join(root, "run-temp"),
+    // Nor Claude Code's working files of the real board's sessions (/tmp/claude-<uid>).
+    CKANBAN_CLAUDE_TEMP_ROOT: join(root, "claude-temp"),
     LANG: "en_US.UTF-8",
     // The test's own time zone (bun test runs in UTC), so local day keys (spend) agree on both sides.
     TZ: Intl.DateTimeFormat().resolvedOptions().timeZone,
