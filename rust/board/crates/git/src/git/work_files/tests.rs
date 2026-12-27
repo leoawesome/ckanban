@@ -83,6 +83,7 @@ impl Fx {
     fn session(&self, n: u32) -> PathBuf {
         let s = self.root.join(DASHED).join(sid(n)).join("scratchpad");
         write(s.join("node_modules/pkg/i.js"), "x");
+        write(s.join("node_modules/.package-lock.json"), "");
         write(s.join("report.md"), "a result");
         s
     }
@@ -109,6 +110,31 @@ fn untouched(s: &Path) -> bool {
 fn cargo_target(d: &Path) {
     write(d.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n# made by cargo\n");
     write(d.join("debug/app"), "binary");
+}
+
+/// Some projects keep code of their own in a folder named `node_modules` (a Lambda layer). In a copy without version
+/// history the name alone doesn't tell, so only one a package manager left its mark in goes.
+#[tokio::test]
+async fn own_code_in_a_folder_named_node_modules_stays() {
+    let fx = fixture();
+    fx.ticket(1, "done", 2.0);
+    let s = fx.session(1);
+    let layer = s.join("copy/layers/app/nodejs/node_modules");
+    write(layer.join("app/index.js"), "mine");
+    write(layer.join("app/node_modules/.package-lock.json"), "{}");
+    write(layer.join("app/node_modules/pkg/i.js"), "x");
+    let installed: Vec<PathBuf> = [".package-lock.json", ".yarn-integrity", ".modules.yaml", ".bin/tool"].iter().enumerate().map(|(i, mark)| {
+        let d = s.join(format!("app{i}/node_modules"));
+        write(d.join(mark), "x");
+        write(d.join("pkg/i.js"), "x");
+        d
+    }).collect();
+    fx.hourly().await;
+    fx.button().await;
+    assert!(layer.join("app/index.js").exists());
+    assert!(!layer.join("app/node_modules").exists());
+    assert!(installed.iter().all(|d| !d.exists()));
+    assert!(s.join("report.md").exists());
 }
 
 #[tokio::test]
@@ -180,6 +206,7 @@ async fn reopening_starts_the_wait_again() {
     assert!(bulky_gone(&s));
     // Packages put back by a new run go again only after that run's own Done.
     write(s.join("node_modules/pkg/i.js"), "x");
+    write(s.join("node_modules/.package-lock.json"), "");
     fx.hourly().await;
     assert!(untouched(&s));
     fx.board.patch("p", &id, patch1("doneAt", json!(days_ago(1.5)))).unwrap();
@@ -208,6 +235,7 @@ async fn only_a_session_of_finished_tickets_alone_counts() {
     let earlier = fx.session(5);
     // Names that are no session ids, and loose files.
     write(fx.root.join(DASHED).join("notes/node_modules/x.js"), "x");
+    write(fx.root.join(DASHED).join("notes/node_modules/.package-lock.json"), "");
     write(fx.root.join("loose.py"), "x");
     fx.hourly().await;
     fx.button().await;
@@ -262,7 +290,9 @@ async fn links_are_never_followed() {
     let fx = fixture();
     let out = fx.t.path().join("outside");
     write(out.join("node_modules/pkg/i.js"), "mine");
+    write(out.join("node_modules/.package-lock.json"), "");
     write(out.join("scratchpad/node_modules/pkg/i.js"), "mine");
+    write(out.join("scratchpad/node_modules/.package-lock.json"), "");
     let link = |a: &Path, b: PathBuf| std::os::unix::fs::symlink(a, b).unwrap();
     // Links inside a session's folder.
     fx.ticket(1, "done", 2.0);
@@ -317,6 +347,7 @@ async fn clean_code_copies_go_and_ones_with_unsaved_work_stay() {
     let copy = |name: &str| {
         let d = fx.clone_in(&s, name);
         write(d.join("node_modules/pkg/i.js"), "x");
+        write(d.join("node_modules/.package-lock.json"), "");
         cargo_target(&d.join("target"));
         d
     };
@@ -435,8 +466,10 @@ async fn in_a_copy_only_ignored_and_untracked_packages_go() {
     // Not ignored, and in the version history.
     cargo_target(&d.join("out"));
     write(d.join("lib/node_modules/mine.js"), "tracked");
+    write(d.join("lib/node_modules/.package-lock.json"), "");
     sh(&d, &["add", "-f", "lib/node_modules/mine.js"]);
     write(d.join("node_modules/pkg/i.js"), "x");
+    write(d.join("node_modules/.package-lock.json"), "");
     // A ticket's folder copied with `cp`, the ticket's folder gone since: its .gitignore still counts.
     let orphan = s.join("orphan");
     write(orphan.join(".git"), "gitdir: /nonexistent/ckanban-work-files-test\n");
@@ -444,6 +477,7 @@ async fn in_a_copy_only_ignored_and_untracked_packages_go() {
     write(orphan.join("src/a.ts"), "a");
     cargo_target(&orphan.join("target"));
     write(orphan.join("node_modules/pkg/i.js"), "x");
+    write(orphan.join("node_modules/.package-lock.json"), "");
     // What it tracked can't be known, so a folder that often is someone's own stays.
     write(orphan.join(".cache/keep.txt"), "maybe tracked");
     write(orphan.join(".gitignore"), "target\n.cache\n");
@@ -452,6 +486,7 @@ async fn in_a_copy_only_ignored_and_untracked_packages_go() {
     write(broken.join(".git/HEAD"), "nonsense");
     write(broken.join(".gitignore"), "node_modules\n");
     write(broken.join("node_modules/pkg/i.js"), "x");
+    write(broken.join("node_modules/.package-lock.json"), "");
     fx.hourly().await;
     assert!(d.join("notes.md").exists() && d.join("out/debug/app").exists() && d.join("lib/node_modules/mine.js").exists());
     assert!(!d.join("node_modules").exists());
@@ -476,6 +511,7 @@ async fn unsaved_work_inside_packages_and_caches_stays() {
     let in_build = work(s.join("built/tmp"));
     // In the packages of a code copy, where git only says that they are ignored.
     let copy = fx.clone_in(&s, "copy");
+    write(copy.join("node_modules/.package-lock.json"), "");
     let in_packages = work(copy.join("node_modules/@s"));
     // A repo without files of its own (a stand-in for a server).
     sh(&s, &["init", "-q", "--bare", "venv/origin.git"]);

@@ -476,7 +476,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
 - Hourly after the trim, and in `free_up` (`work_files.rs`): the folders Claude Code keeps for the sessions of finished
   tickets (`/tmp/claude-<uid>/<folder>/<session id>`, matched by the session id the board recorded). Packages, build
   output and code copies without unsaved work go 1 day after Done (`free_up`: at once), the rest after 14 days; a
-  folder a program uses stays. How to list what would go: `list_work_files` in `src/tickets/wiring.rs`.
+  folder a program uses stays, and so does a `node_modules` without a package manager's mark (a project's own code).
+  How to list what would go: `list_work_files` in `src/tickets/wiring.rs`.
 - At each run's end (`build_free.rs`, called after `after_run`): build output (`rust/target`, `target`, `.next`,
   `node_modules/.cache`, and `build`/`dist` when git ignores them) is freed in task clones and in copies of tickets
   outside a feature, never in an open feature's copy or the project folder, and only when nothing uses the copy.

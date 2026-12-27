@@ -10,7 +10,8 @@
 //!
 //! What goes, counted from when the ticket last became Done (`doneAt`; the latest of several owners):
 //! - After `BULKY_AFTER_MS` (at once with Free up space), what can be made again (`find_bulky`): installed packages and
-//!   caches by their folder's name, build output by the `CACHEDIR.TAG` cargo and other tools put in it, and code copies
+//!   caches by their folder's name (`node_modules` only with a package manager's mark in it: some projects keep code of
+//!   their own there), build output by the `CACHEDIR.TAG` cargo and other tools put in it, and code copies
 //!   that hold nobody's work (`is_clean_copy`). Inside a copy that isn't clean, only packages and build output that git
 //!   ignores and tracks no file in. When git can't say, nothing in that copy. A code copy with work in it keeps the
 //!   package or build folder around it too (`holds_no_work`).
@@ -333,6 +334,10 @@ fn text(out: Vec<u8>) -> String {
 fn is_bulky(dir: &Path) -> bool {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let file = |n: &str| fs::symlink_metadata(dir.join(n)).is_ok_and(|m| m.is_file());
+    if name == "node_modules" {
+        // Some projects keep code of their own under this name (a Lambda layer), so a package manager's mark must be in it.
+        return [".package-lock.json", ".yarn-integrity", ".modules.yaml"].iter().any(|n| file(n)) || real_dir(&dir.join(".bin"));
+    }
     if DEPENDENCY_DIRS.contains(&name) {
         return !matches!(name, "venv" | ".venv") || file("pyvenv.cfg");
     }
