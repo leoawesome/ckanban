@@ -869,6 +869,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
       if (!id) {
         // Picking even the same New chat remounts ChatThread and clears its old ref.
         const open = !!composer.current && draftRef.current === "";
+        attempt?.made(chatDraftKey(slug, c.id, ai), ai);
         onCreated(c, open);
         if (!open) setPending((ps) => ps.filter((p) => p.text !== text));
       }

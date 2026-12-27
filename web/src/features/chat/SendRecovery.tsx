@@ -101,6 +101,19 @@ function moveOld(key: string) {
   } catch {}
 }
 
+/** A new chat was made: its other unsent messages (`ids`) go on in it, kept from now on. Only Retry sends them. */
+function moveToMade(from: string, to: string, ids: string[], face: string) {
+  const now = Date.now();
+  ids.forEach((id, i) => {
+    const f = queues.get(from)?.get(id);
+    // One on its way still settles where it was sent.
+    if (!f || flying.has(id)) return;
+    // Its first try had no id the board knows, so an unclear one stays without the promise. `i` keeps their order in storage.
+    put(to, { ...f, requestId: id, mode: { ...f.mode, expectedFace: face }, blind: f.uncertain, reason: f.uncertain ? BLIND : f.reason, since: now + i, at: now });
+    drop(from, id);
+  });
+}
+
 /** Takes over what storage says about this chat's messages. One still on its way (from before a reload, or in another
  *  tab) counts as failed only once its time is up. */
 function restore(key: string) {
@@ -160,6 +173,8 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
     // The timer didn't get to it (a computer asleep): the first press only changes the words.
     if (last && aged(last) !== last) return void put(key, aged(last));
     const now = Date.now();
+    // Taken now: what is written after another press of New chat isn't part of the chat this one makes.
+    const others = [...queues.get(key)?.keys() ?? []].filter((id) => id !== last?.id);
     // After an unclear try the id stays, also when a later one is refused: the first may have gone in.
     const same = last?.uncertain ? last : undefined;
     const requestId = keep ? same?.requestId || crypto.randomUUID() : undefined;
@@ -183,6 +198,8 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
         ended();
         drop(key, sent.id);
       },
+      /** It made the chat with this key: the other messages unsent when it left wait there, meant for `face`. */
+      made(to: string, face: string) { moveToMade(key, to, others, face); },
       /** The board will never take it: no Retry is left. */
       giveUp() { drop(key, sent.id); },
       /** The board had it before (`find` looks where it is now): settled only when it is still there. */

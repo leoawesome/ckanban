@@ -13,7 +13,7 @@ The desk in the chat (the bar and its sheets are in `features/ticket`):
 
 `ErrorTurn` (`ConvTurn.tsx`): a ticket's failed run says why once, with "Try again" under it (on a phone in the red bar above the message box); quick chats keep "The run stopped with an error: …" and Retry.
 
-`SendRecovery.tsx`: a sent message stays in localStorage until the board confirms it, refuses it clearly or the user presses Dismiss, so the box with Retry also comes back after a reload and in another tab. Each message has one id; Retry after an unclear failure repeats it and the board takes it once ("Messages sent once" in `contracts/api.md`). When the board says it went in before, `findSent.ts` looks whether it is still in the chat. Quick chats use it too, except a new chat's first message; a form's answers stay in the form.
+`SendRecovery.tsx`: a sent message stays in localStorage until the board confirms it, refuses it clearly or the user presses Dismiss, so the box with Retry also comes back after a reload and in another tab. Each message has one id; Retry after an unclear failure repeats it and the board takes it once ("Messages sent once" in `contracts/api.md`). When the board says it went in before, `findSent.ts` looks whether it is still in the chat. Quick chats use it too, except a new chat's first message (once it has made the chat, the other unsent ones move there, get an id and wait for Retry); a form's answers stay in the form.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
