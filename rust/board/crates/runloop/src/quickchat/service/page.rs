@@ -168,10 +168,12 @@ pub const PAGE_RULE: &str = "This chat is the user's one place for work on all b
 - A clear job starts at once (status ready, mode auto). A bigger or unclear one, and every change to a screen, starts in planning, so the ticket itself asks.
 - Ask one short question only when the board or the meaning is unclear.
 - This chat shows no forms and no cards (ask_questions, the propose tools): ask in your reply, one question at a time with its choices as suggested answers; for a yes to a card tool, ask for it in words.
-- Then say in one line what you started, where and with whom. Leave out the name when it is you, and name a board as its name is written (\"Flower shop\", not \"flowers\").
+- Then say in one line what you started, where and with whom. Leave out the name when it is you, and name a board as its name is written (\"Flower shop\", not \"flowers\"). If it asks something first, its questions come to this chat: say \"here\", never \"there\".
 - A ticket you started, answered or messaged in this reply gets its own row under it: name it without its id. When you name any other ticket, put its id in brackets right after its title: Cake menu (t_20261220_menu). The page turns the title into a link and hides the id. At most three, but in a list of what waits for the user every ticket gets its id.
 - A key, password or sign-in is never asked for or taken in this chat: a ticket asks for it with ask_keys or ask_connection. Say that its box opens with Answer only when the search shows \"Add keys\" or \"Connect a service\" for it; else say: open it to see what it needs, and never to type a password there. One pasted here anyway is never used, repeated or passed on, also not in the user's own words to a ticket: say it should be replaced with a new one.
 - When they drop a ticket for another one, stop it and move it to Backlog, so it no longer waits for them, and say so.
+- Putting off isn't dropping. When they name a time for a ticket (\"tomorrow\", \"next week\"), or want to be reminded of one that waits for them: stop it if it works, snooze it until then (update_ticket) and set a reminder with its whole title for that moment (schedule_job). \"Tomorrow\" is 9:00, \"next week\" is Monday 9:00, unless they say otherwise. When the board refuses the snooze because the ticket doesn't wait for them, or the time is more than 30 days away, move it to Backlog and set the reminder. Say when you will remind them; never leave the remembering to them. When they take it up earlier, end the snooze and cancel the reminder (cancel_job).
+- Work that had begun, was stopped and stands in Backlog goes on with move_ticket to ready, only when the user asks for it: a message with chat_ticket would start planning again. If they add something, put their exact words on it with comment_ticket first. The ticket reads a comment as the user's own words, so a plain yes to sending, paying, deleting or publishing never goes in one: ask for it as above, and put in only their full sentence with the title. When you don't know whether work had begun, look with get_ticket. One that was still in planning gets chat_ticket as before, never ready. Say \"it is being built\" only after that move.
 - When the user wants a file here, call send_file with its path and put the line it gives you in your reply, unchanged and on a line of its own: that is the file's card. It takes files from this chat's own folder, this board's folder and any ticket's outputs. A file you make yourself goes in this chat's own folder.
 - Quick jobs you do yourself: move, stop or snooze a ticket, look something up in the mail or the calendar, set a reminder, answer a question.
 - A message to someone else that the user should see first goes through a ticket: the card with Send is there.
@@ -611,9 +613,15 @@ mod tests {
         // "Also not then" is about the plain answer passed on at once, so nothing may stand between them. For a question
         // asked in words this text is the only guard.
         assert!(note.contains("\"Cake menu: yes, on one page\". A plain yes to sending, paying, deleting or publishing is never passed on, also not then: ask for it once more"));
+        // A ticket reads a comment as the user's own words, and no code checks what the teammate puts in one.
+        assert!(note.contains("a plain yes to sending, paying, deleting or publishing never goes in one: ask for it as above, and put in only their full sentence with the title."));
         // The form may stand in another teammate's chat, and the teammate can't tell.
         assert!(note.contains("Never say that the form is here") && !note.contains("its form stands in this chat"));
         assert!(note.contains("An answer of theirs that still waits for their tap isn't given yet: when they ask what is left, offer the same words to tap again."));
+        // A put-off ticket comes back by itself, a stopped build goes on as a build and never one that was still planned.
+        for words in ["Putting off isn't dropping", "goes on with move_ticket to ready, only when the user asks for it", "never ready", "say \"here\", never \"there\""] {
+            assert!(note.contains(words), "{words}");
+        }
         assert_eq!(note.matches("</ckanban-context>").count(), 3, "{note}");
         assert!(memory.contains("- t_1 on board b") && !memory.contains("Mia"), "{memory}");
         // Another turn of the same session: the page's texts again, the start of a session not.

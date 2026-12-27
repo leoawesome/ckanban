@@ -6,7 +6,11 @@ import { deskMate, type DeskMate, type DeskState } from "../desk/desk";
 import { clockTime } from "../usage/limitText";
 
 /** What these rules read of a quick chat (its full type pulls in code only a browser has). */
-export interface ChatLike { id: string; face: string; running: boolean }
+export interface ChatLike {
+  id: string; face: string; running: boolean;
+  /** A teammate's home chat, shown on the Chat page and never by a face. */
+  botId?: string;
+}
 
 /** The floating settings endpoint also returns raw Agents. Only saved identities can start chats. */
 export function chatBots(ais: FloatingAi[] | null, mates?: { name: string }[]) {
@@ -114,9 +118,10 @@ export function foldFaces<T>(list: T[], fit: number): { shown: T[]; folded: T[] 
 /**
  * The "new reply" dots: a chat that was replying and stopped while its face's chat isn't the one open gives that face
  * a dot. `seen` keeps what each chat was last seen doing (chat id to its face and whether it replies); returns the face
- * to mark, or null.
+ * to mark, or null. A home chat is left out: its reply stands on the Chat page, and the face's window doesn't show it.
  */
 export function replyLanded(seen: Map<string, ChatLike>, chat: ChatLike, openAi: string | null): string | null {
+  if (chat.botId) return null;
   const was = seen.get(chat.id)?.running ?? false;
   seen.set(chat.id, { id: chat.id, face: chat.face, running: chat.running });
   if (!was || chat.running) return null;

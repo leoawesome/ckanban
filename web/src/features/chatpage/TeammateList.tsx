@@ -57,6 +57,16 @@ const unread = (c: PageChat, open: boolean) => !open && c.fresh === 0 && newRepl
 /** "Wren", "Wren and Moss", "Wren, Moss and Rosa". */
 const names = (l: string[]) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : l.join("");
 
+/** What the button to the teammates says about the chats that aren't open: how much news they have, else that one of them
+ *  answered. `mark`: the red count or the green dot; `words`: the same for a screen reader. */
+export function othersNews(chats: PageChat[], open: PageChat | null) {
+  const others = chats.filter((c) => c.bot !== open?.bot);
+  const news = others.reduce((n, c) => n + c.fresh, 0);
+  if (news) return { mark: <span className="chatp-fresh">{count(news)}</span>, words: `. ${news} new from others` };
+  const replied = others.filter((c) => unread(c, false)).map((c) => c.label);
+  return replied.length ? { mark: <span className="chatp-newreply" />, words: `. New reply from ${names(replied)}` } : { mark: null, words: "" };
+}
+
 /** What a teammate's row and the main one's tile both say. `open`: its chat shows, so its reply isn't new. */
 function mateWords(c: PageChat, tickets: PageTicket[] | null, open: boolean, mates?: ReadonlySet<string>) {
   const n = tickets ? countGroups(tickets, c.bot, mates) : null;
@@ -205,17 +215,15 @@ export function TeammateButton(mates: Mates) {
   const { page, chat } = mates;
   if (!chat) return null;
   const close = () => setShown(null);
-  const others = (page.state?.chats ?? []).filter((c) => c.bot !== chat.bot);
-  const news = others.reduce((n, c) => n + c.fresh, 0);
-  const replied = news ? [] : others.filter((c) => unread(c, false)).map((c) => c.label);
+  const { mark, words } = othersNews(page.state?.chats ?? [], chat);
   const model = modelWords(chat.runsOn);
   return (
     <>
       <button type="button" className="chatp-open" aria-haspopup="dialog" onClick={() => setShown("list")}
-        aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model].filter(Boolean).join(", ")}${news ? `. ${news} new from others` : replied.length ? `. New reply from ${names(replied)}` : ""}`}>
+        aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model].filter(Boolean).join(", ")}${words}`}>
         <MateFace who={chat.bot} size={40} />
         <span className="chatp-open-text">
-          <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{news > 0 && <span className="chatp-fresh">{count(news)}</span>}{replied.length > 0 && <span className="chatp-newreply" />}</span>
+          <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{mark}</span>
           {(chat.main || model) && <small>{chat.main && <span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>}{chat.main && model && " · "}{model && <span title={defaultTitle(chat.runsOn)}>{model}</span>}</small>}
         </span>
       </button>

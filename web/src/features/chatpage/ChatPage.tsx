@@ -10,7 +10,7 @@ import { ChatCorner, type ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
 import type { ChatPlace, TicketToOpen } from "./place";
-import { TeammateButton, TeammateList } from "./TeammateList";
+import { othersNews, TeammateButton, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
 import { MatesContext } from "./ticketWords";
 import { TicketsSide } from "./TicketsSide";
@@ -103,9 +103,10 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
   const list = <TeammateList {...mates}
     foot={wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
   const tickets = !phone && (wide || side === "tickets");
+  const elsewhere = othersNews(state.chats, chat);
   const other = !phone && !wide && (
-    <button type="button" className="btn chatp-other" onClick={() => setSide(tickets ? "mates" : "tickets")}>
-      {tickets ? <><TeamIcon size={16} aria-hidden /> Teammates</> : <><TicketIcon size={16} aria-hidden /> All tickets</>}
+    <button type="button" className="btn chatp-other" aria-label={tickets && elsewhere.words ? `Teammates${elsewhere.words}` : undefined} onClick={() => setSide(tickets ? "mates" : "tickets")}>
+      {tickets ? <><TeamIcon size={16} aria-hidden />Teammates{elsewhere.mark}</> : <><TicketIcon size={16} aria-hidden />All tickets</>}
     </button>
   );
   return (

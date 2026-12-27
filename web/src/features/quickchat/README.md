@@ -7,7 +7,7 @@ Quick chats with any teammate outside a ticket use floating faces and one pop-up
 - `accountBlock.ts`: what a refused send says about the plan or sign-in, shared with the Chat page.
 - `FloatingChats.tsx`: the shared faces at the bottom right (left of an open panel), the "+N" fold, the chat window and where it opens, the chooser.
 - `AiPick.tsx`: a face (`DeskFace`, with the clock while it rests), the window's teammate switch, and the chooser (on/off and order).
-- `useFloatingAis.ts`: who can float on the open board (`/api/floating-ais?profile=`; the choice is the same for every board and device) and the new-reply dots.
+- `useFloatingAis.ts`: who can float on the open board (`/api/floating-ais?profile=`; the choice is the same for every board and device) and the new-reply dots. Both, and the open window, leave out a teammate's home chat (`botId`): it stands on the Chat page only.
 - `floatingAis.ts`: the rules without React (names, lines, resting, order, which faces fit). Face ids are `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

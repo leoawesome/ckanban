@@ -11,6 +11,8 @@ import type { Handoff, Proposal, Question } from "./ticket";
 export interface QuickChat {
   runningFace?: string;
   id: string;
+  /** A teammate's home chat, shown on the Chat page and never by a face. */
+  botId?: string;
   sessionId: string;
   /** Manual or generated title, falling back to the opening line. */
   title: string;

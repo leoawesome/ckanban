@@ -138,6 +138,8 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   }, [slug, ai]);
   useEffect(() => subscribe((e) => {
     if (e.type === "chat.updated" && e.profile === slug) {
+      // A home chat stands on the Chat page only, as in the list the server gives.
+      if (e.chat?.botId) return;
       setPreview(c => c?.id === e.id ? (e.chat?.face && !e.chat.goneTeammate ? null : e.chat ?? null) : c);
       setChats((cs) => {
         if (!cs) return cs;

@@ -74,6 +74,15 @@ test("a reply that ends while its face's chat is closed gives that face a dot", 
   expect(replyLanded(new Map(), chat({ running: false }), null)).toBeNull();
 });
 
+test("a home chat (the Chat page) marks no face and isn't kept", () => {
+  const seen = new Map<string, ChatLike>();
+  const home = { id: "homeqa", botId: "qa", face: "teammate:qa" };
+  replyLanded(seen, chat({ ...home, running: true }), null);
+  expect(thinkingFaces(seen, null).size).toBe(0);
+  expect(replyLanded(seen, chat({ ...home, running: false }), null)).toBeNull();
+  expect(seen.size).toBe(0);
+});
+
 test("a face thinks while its chat replies and is closed, then shows a new reply until its chat opens", () => {
   const seen = new Map<string, ChatLike>();
   const fresh = new Set<string>();

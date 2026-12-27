@@ -10466,7 +10466,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-who-text h2 { font-size: var(--fs-md); }
 .chatp-who-text small { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .chatp-who-text small b { font-weight: 600; color: var(--text); }
-.chatp-other { flex: none; min-height: var(--tap-desk); }
+.chatp-other { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--tap-desk); }
 .chatp-empty { margin: auto; padding: var(--sp-6); max-width: 420px; text-align: center; color: var(--muted); }
 .chatp-empty > b { display: block; margin-top: var(--sp-4); color: var(--text); font-size: var(--fs-lg); }
 .chatp-empty .av { margin: 0 auto; }

@@ -1272,6 +1272,34 @@ test("on a phone the button has the dot for a new reply of another, and says who
   expect(top().querySelector(".chatp-newreply")).toBeNull();
 });
 
+test("in a narrow window the Teammates button counts the others' news, else has the dot and says whose; nothing for the open chat or on All tickets", async () => {
+  window.happyDOM.setInnerWidth(1000);
+  const ROSA = "c".repeat(32);
+  const replied = { last: lastSaid(1), seenAt: null };
+  chats = [mate(PIP, "Pip", { ...replied, fresh: 3 }), mate(MOSS, "Moss")];
+  await open();
+  const other = () => document.querySelector<HTMLElement>(".chatp-other")!;
+  const now = async (list: any[], label: string | null) => {
+    chats = list;
+    const reads = calls.filter((c) => c.path === "/api/chat-page").length;
+    await event({ type: "chatpage.updated", bot: MOSS });
+    await until(() => calls.filter((c) => c.path === "/api/chat-page").length > reads);
+    await until(() => other().getAttribute("aria-label") === label);
+    return [other().textContent!.trim(), !!other().querySelector(".chatp-newreply")];
+  };
+  // Only the open chat has something new.
+  expect([other().textContent!.trim(), other().getAttribute("aria-label"), other().querySelector(".chatp-newreply, .chatp-fresh")]).toEqual(["Teammates", null, null]);
+  expect(await now([chats[0], mate(MOSS, "Moss", replied)], "Teammates. New reply from Moss")).toEqual(["Teammates", true]);
+  const both = [chats[0], mate(MOSS, "Moss", replied), mate(ROSA, "Rosa", { fresh: 2 })];
+  expect(await now(both, "Teammates. 2 new from others")).toEqual(["Teammates2", false]);
+  other().click();
+  await until(() => document.querySelector(".chatp-mates"));
+  expect([other().textContent!.trim(), other().getAttribute("aria-label"), other().querySelector(".chatp-newreply, .chatp-fresh")]).toEqual(["All tickets", null, null]);
+  other().click();
+  await until(() => !document.querySelector(".chatp-mates"));
+  expect(await now([chats[0], mate(MOSS, "Moss")], null)).toEqual(["Teammates", false]);
+});
+
 test("the empty chat asks for work when the teammate has a job, and for its job when it has none", async () => {
   chats = [mate(PIP, "Pip"), mate(MOSS, "Moss", { does: "Looks after both shops' websites" })];
   await open();
