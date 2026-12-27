@@ -34,6 +34,6 @@ export interface AccountBlock {
   goesOn?: true;
   /** Chat page: the AI that stopped the message. The teammate may run on another one by now. */
   provider?: string;
-  /** Chat page: when a reply found its AI signed out. An older sign-in check says nothing about it. */
+  /** Chat page: when a reply or a new message found its AI signed out. An older sign-in check says nothing about it. */
   at?: string;
 }

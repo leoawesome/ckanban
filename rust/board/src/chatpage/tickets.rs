@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use super::ChatPage;
 use crate::index::desk::{People, rest, rests_json};
 use crate::index::recap::card_of;
+use crate::index::routes::{ask_of, last_words};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::index::view::attention_of;
@@ -56,12 +57,18 @@ impl ChatPage {
         crate::index::reply_here::answer_of(list, t, attention, &session, &|x| live.running(board, x))
     }
 
-    /// One ticket as a line shows it; `state` `gone` when it was deleted.
+    /// One ticket for the texts the teammate gets: `ask` is only what it really asks, as they call it a question.
     pub fn ticket(&self, board: &str, id: &str) -> Value {
-        self.ticket_with(board, id, &Ais::new())
+        self.ticket_now(board, id, &Ais::new(), false)
     }
 
+    /// One ticket as the page's row shows it: without a question `ask` has its last words.
     pub(super) fn ticket_with(&self, board: &str, id: &str, ais: &Ais) -> Value {
+        self.ticket_now(board, id, ais, true)
+    }
+
+    /// `state` `gone` when it was deleted.
+    fn ticket_now(&self, board: &str, id: &str, ais: &Ais, words: bool) -> Value {
         let index = &self.d.core.index;
         let list = index.list(board);
         let profile = self.data().profile(board).map(|p| p.record.0).unwrap_or_default();
@@ -80,9 +87,10 @@ impl ChatPage {
             None => ("waiting", t.get("updatedAt").cloned().unwrap_or(Value::Null)),
         };
         let people = index.people(board);
+        let ask = ask_of(t, &attention, session.as_ref()).or_else(|| last_words(&attention, session.as_ref()).filter(|_| words));
         json!({
             "board": board, "boardName": name, "id": id, "title": t.title, "state": state, "status": t.status,
-            "label": attention["label"], "ask": crate::index::routes::ask_of(t, &attention, session.as_ref()),
+            "label": attention["label"], "ask": ask,
             "who": people.sits(&list, t, &profile), "at": at, "runsOn": self.runs_on(&list, t, &profile, &people, ais),
             "answer": self.answer_here(board, &list, t, &attention),
             "rests": rests_json(&list, t, &attention, &|id| live.running(board, id)),
@@ -107,6 +115,8 @@ impl ChatPage {
             let (profile, people) = boards.entry(slug.into()).or_insert_with(|| (self.data().profile(slug).map(|p| p.record.0).unwrap_or_default(), self.d.core.index.people(slug)));
             let list = self.d.core.index.list(slug);
             let Some(t) = list.get(id) else { return };
+            let session = || t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| reads.live.session(s));
+            let line = if line.is_null() && attention["kind"] == "reply" { json!(last_words(attention, session().as_ref())) } else { line };
             out.push(json!({
                 "board": slug, "boardName": r["profileName"], "id": id, "title": t.title, "state": state, "status": t.status,
                 "label": attention["label"], "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),

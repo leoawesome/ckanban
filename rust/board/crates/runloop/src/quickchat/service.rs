@@ -131,9 +131,18 @@ struct RunState {
     wake_done: bool,
     /// The reply used a tool: what was asked may be done, whole or in part (`page::mark_acted`).
     acted: bool,
+    /// A wake that the user's message or Try again ended (`yield_wake`).
+    made_way: bool,
+    /// The user's Stop came after that, and the wake hadn't ended: whether it means the message the wake makes way for
+    /// (`page_stop`). The first press says; more of them mean the same reply.
+    stop_next: Option<bool>,
+    /// The `reply` of the wake that made way for this one: a Stop that names it means this reply too.
+    after: Option<String>,
 }
 
 struct ActiveChat {
+    /// The reply's own id while it runs, so Stop can say which one the user saw.
+    reply: String,
     recipient: Option<(String, &'static str)>,
     /// Shutdown must not requeue a reply already published by this run.
     home_cursor: Option<u64>,
@@ -652,6 +661,9 @@ impl QuickChats {
             out.insert("goneTeammate".into(), Value::String(gone));
         }
         out.insert("running".into(), Value::Bool(run.is_some()));
+        if let Some(r) = run.as_ref().filter(|_| c.contains_key("botId")) {
+            out.insert("reply".into(), json!(r.reply));
+        }
         if let Some((face, _)) = run.as_ref().and_then(|r| r.recipient.as_ref()) {
             out.insert("runningFace".into(), json!(face));
         }
@@ -818,9 +830,10 @@ impl QuickChats {
 
     /// `writer`: who wrote the message; a caller that doesn't know leaves it at the default, which is not the user.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, with: Option<Map<String, Value>>, next_run: bool, command: bool, expected: Option<&Value>, mut writer: Writer) -> Result<Value, ChatError> {
+    pub(super) fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, mut with: Option<Map<String, Value>>, next_run: bool, command: bool, expected: Option<&Value>, mut writer: Writer) -> Result<Value, ChatError> {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let retry = with.as_ref().and_then(|m| s(m,"homeRetry")).map(str::to_owned);
+        let answers = with.as_mut().and_then(|m| m.shift_remove("homeAnswers"));
         let mut msg = js::trim(text_in).to_string();
         if msg.is_empty() {
             return fail(400, "message is empty");
@@ -833,6 +846,10 @@ impl QuickChats {
         // The deterministic home id and creation share the normal send lock.
         let home_id=with.as_ref().filter(|m|m.contains_key("botId")).and_then(|m|s(m,"id")).map(str::to_owned);
         let id=id.or_else(||home_id.as_deref().filter(|key|self.file(slug,key).exists()));
+        // Under this lock, so of two taps in the same moment only one finds its question still open.
+        if let Some(a) = &answers && !id.is_some_and(|id| self.answerable(slug, id, a)) {
+            return fail(409, page::CHANGED);
+        }
         let mut c: Map<String, Value> = match id {
             None => {
                 let v = json!({
@@ -1017,6 +1034,7 @@ impl QuickChats {
         };
         let (done, _) = watch::channel(false);
         let run = Arc::new(ActiveChat {
+            reply: text::random_uuid(),
             recipient,
             home_cursor: c.contains_key("botId").then(|| home::count(&c)),
             slug: slug.to_string(),
@@ -1040,6 +1058,9 @@ impl QuickChats {
                 wake_again: false,
                 wake_done: false,
                 acted: false,
+                made_way: false,
+                stop_next: None,
+                after: None,
             }),
             done,
         });
@@ -1719,6 +1740,14 @@ impl QuickChats {
                 }
                 // Never past a usage limit from here: that waits for its time (`page_tick`) or the user.
                 self.page_next_locked(&run.slug, &run.id, false);
+                let (made_way, stop_next) = { let st = run.state.lock(); (st.made_way, st.stop_next) };
+                let next = self.runs.lock().get(&k).filter(|_| made_way).cloned();
+                if let Some(next) = next {
+                    next.state.lock().after = Some(run.reply.clone());
+                    if stop_next == Some(true) {
+                        self.stop(&run.slug, &run.id);
+                    }
+                }
             }
         }
         (gate.work_changed)();

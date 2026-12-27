@@ -26,7 +26,7 @@ pub mod once;
 pub mod done_check;
 pub use ckanban_board_sessions::runloop::{ask_pass, handoff_summary, ideas, live_pass, restart_asked, snippet_offer};
 pub mod try_it;
-mod waiting;
+pub(crate) mod waiting;
 pub mod prompt;
 mod queue;
 mod resting;

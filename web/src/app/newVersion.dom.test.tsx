@@ -14,7 +14,7 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
-const { askedUpdate, notQuiet, pageScript, RETRY_MS, STILL_MS } = await import("./newVersion");
+const { askedUpdate, notQuiet, onTouch, pageScript, RETRY_MS, STILL_MS, usedLately } = await import("./newVersion");
 const { underway } = await import("../lib/api");
 
 const page = (file: string) => `<!doctype html><html><head><script type="module" crossorigin src="/assets/${file}.js"></script></head><body></body></html>`;
@@ -298,6 +298,28 @@ test("keys, the mouse and a held pointer count for a while", () => {
   expect(notQuiet(realNow() + STILL_MS + 10)).toBe("in use");
   window.dispatchEvent(new Event("pointerup"));
   expect(notQuiet(realNow() + STILL_MS + 10)).toBeNull();
+});
+
+test("the window counts as used for a while after a touch; a pointer event without a move isn't one", () => {
+  const move = (x: number) => window.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: 5 }));
+  move(1);
+  const now = Date.now;
+  let told = 0;
+  const off = onTouch(() => { told++; });
+  try {
+    expect(usedLately(60_000)).toBe(true);
+    Date.now = () => now() + 61_000;
+    expect(usedLately(60_000)).toBe(false);
+    // The page moved under a mouse that lies still: the browser tells of a pointer, nobody touched it.
+    move(1);
+    expect([usedLately(60_000), told, notQuiet(Date.now())]).toEqual([false, 0, null]);
+    move(2);
+    expect([usedLately(60_000), told]).toEqual([true, 1]);
+    // Coming back to the window counts too, but holds no new version back.
+    Date.now = () => now() + 130_000;
+    window.dispatchEvent(new Event("focus"));
+    expect([usedLately(60_000), told, notQuiet(Date.now())]).toEqual([true, 2, null]);
+  } finally { off(); Date.now = now; }
 });
 
 test("the page's script is read from the board's page only", () => {

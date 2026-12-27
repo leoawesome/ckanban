@@ -25,6 +25,8 @@ export interface QuickChat {
   ticketId: string | null;
   error: string | null;
   running: boolean;
+  /** A teammate's home chat: the id of the reply that runs now, for Stop. */
+  reply?: string;
   /** What Claude is doing now. */
   activity: string | null;
   /** Messages waiting for a board restart to finish. */

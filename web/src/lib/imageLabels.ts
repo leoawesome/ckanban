@@ -4,16 +4,30 @@ import { filesAt, photosAt, uploadTokens } from "./attachText";
 /** A photo or another file (`name`) in the box: the label it shows, and the Markdown it stands for. */
 type Photo = { at: number; label: string; token: string; name?: string };
 type Note = { text: string; photos: Photo[]; caret?: number };
+/** A photo or file this box dropped, under the label it had then, with what the box showed `before` it went. */
+type Dropped = Photo & { before: Note };
+/** What may come back with this change: `dropped`, latest first, and what is selected after the change. */
+type Back = { dropped: Dropped[]; from: number; to: number };
 
-// Track only labels inserted by the picker. Typing or pasting identical text can't attach a photo.
+// Track only labels inserted by the picker, and those in `back`. Typing or pasting identical text can't attach a photo.
 // Expand a partial deletion (including phone backspace) to the whole label.
-export function editNote(before: Note, text: string): Note {
+export function editNote(before: Note, text: string, back?: Back): Note {
   const old = before.text;
-  if (!before.photos.length || old === text) return { text, photos: before.photos };
+  const dropped = back?.dropped ?? [];
+  if (!before.photos.length && !dropped.length || old === text) return { text, photos: before.photos };
   let left = 0, right = 0;
   const limit = Math.min(old.length, text.length);
-  while (left < limit && old[left] === text[left]) left++;
-  while (right < limit - left && old.at(-right - 1) === text.at(-right - 1)) right++;
+  if (back && dropped.length) {
+    // Two equal labels side by side: only the cursor says which one is new.
+    while (right < limit && right < text.length - back.to && old.at(-right - 1) === text.at(-right - 1)) right++;
+    while (left < limit - right && left < back.from && old[left] === text[left]) left++;
+    // The whole old text is back: labels numbered again since then stand for what they did in it. Not by one typed letter.
+    const whole = text.length - right - left > 1 && dropped.find(d => d.before.text === text && sameFiles(d.before, before, dropped));
+    if (whole) return { text, photos: whole.before.photos };
+  } else {
+    while (left < limit && old[left] === text[left]) left++;
+    while (right < limit - left && old.at(-right - 1) === text.at(-right - 1)) right++;
+  }
   // Adjacent labels share a prefix. Deleting the first line can make the
   // common prefix appear to end inside it. Compare whole labels instead.
   const delta = text.length - old.length;
@@ -24,15 +38,16 @@ export function editNote(before: Note, text: string): Note {
     if (p.at < old.length - right && old.length - right < last) end = last;
   }
   const inserted = text.slice(start, end + delta);
-  const labels = new Map(before.photos.filter(p => p.at >= start && p.at < end).map(p => [p.label, p]));
+  // Per label the ones it can stand for: what was in the changed part, then what was dropped earlier.
+  const labels = new Map<string, Photo[]>();
+  for (const p of [...before.photos.filter(p => p.at >= start && p.at < end), ...dropped.map(({ before: _, ...p }) => p)]) {
+    labels.set(p.label, [...labels.get(p.label) ?? [], p]);
+  }
   const kept: Photo[] = [];
   const any = [...labels.keys()].map(l => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   for (const m of any ? inserted.matchAll(new RegExp(any, "g")) : []) {
-    const p = labels.get(m[0]);
-    if (p) {
-      kept.push({ ...p, at: start + m.index });
-      labels.delete(m[0]);
-    }
+    const p = labels.get(m[0])?.shift();
+    if (p) kept.push({ ...p, at: start + m.index });
   }
   // Drop any remaining fragment of a damaged label, preserving newly typed text.
   const trimLeft = kept[0]?.at === start ? 0 : left - start;
@@ -43,6 +58,13 @@ export function editNote(before: Note, text: string): Note {
   result.photos.sort((a, b) => a.at - b.at);
   if (!trimLeft && !trimRight) result.caret = undefined;
   return result;
+}
+
+/** `old` holds exactly what is in the box now plus files that were dropped. */
+function sameFiles(old: Note, now: Note, dropped: Dropped[]) {
+  const was = new Set(old.photos.map(p => p.token));
+  const here = new Set(now.photos.map(p => p.token));
+  return now.photos.every(p => was.has(p.token)) && old.photos.every(p => here.has(p.token) || dropped.some(d => d.token === p.token));
 }
 
 function replaceRange(prev: Note, start: number, end: number, inserted: string): Note {
@@ -98,26 +120,50 @@ export function imageIndex(note: Note, index: number, toMarkdown: boolean, range
   return index + delta;
 }
 
-/** `onDrop` (chats): the finished photos and files that typing or deleting just took out of the text. */
-export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaElement>, uploads?: { remove: (token: string) => void }, chat = false, onDrop?: (gone: Photo[]) => void) {
+/**
+ * A finished photo or file that typing or cutting took out comes back when one change (paste, Cmd+Z) puts its label
+ * back, once each. Cmd+Z does so only while the browser itself brings the words back: often not once the box was
+ * rewritten (the labels left were numbered again, a backspace took a whole label).
+ * `onDrop` (chats): the finished photos and files that typing or deleting just took out of the text.
+ */
+export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaElement>, uploads?: { key?: string; remove: (token: string) => void }, chat = false, onDrop?: (gone: Photo[]) => void) {
   const note = uploads ? imageNote(markdown) : { text: markdown, photos: [] };
   const caret = useRef<number>();
   useLayoutEffect(() => {
     if (caret.current !== undefined) ref.current?.setSelectionRange(caret.current, caret.current);
     caret.current = undefined;
   });
+  const dropped = useRef<Dropped[]>([]);
+  // What the last change by hand made of the text: any other way to an empty box is Send.
+  const own = useRef<string>();
+  const key = uploads?.key;
+  useLayoutEffect(() => { dropped.current = []; }, [key]);
+  useLayoutEffect(() => {
+    if (markdown !== own.current) {
+      own.current = undefined;
+      if (!markdown.trim()) dropped.current = [];
+    }
+    // Back by the line's Undo.
+    dropped.current = dropped.current.filter(d => !markdown.includes(d.token));
+  }, [markdown]);
   function read(text: string) {
-    if (!note.photos.length) return text;
-    const changed = editNote(note, text);
-    const left = new Set(changed.photos.map(p => p.label));
-    const gone = note.photos.filter(p => !left.has(p.label));
+    if (!note.photos.length && !dropped.current.length) return text;
+    const el = ref.current;
+    const changed = editNote(note, text, { dropped: dropped.current, from: el?.selectionStart ?? text.length, to: el?.selectionEnd ?? text.length });
+    const same = (a: Photo) => (b: Photo) => a.label === b.label && a.token === b.token;
+    const gone = note.photos.filter(p => !changed.photos.some(same(p)));
+    const back = dropped.current.filter(d => changed.photos.some(p => p.token === d.token));
+    dropped.current = dropped.current.filter(d => !back.includes(d));
     const pending = new Set(uploadTokens(markdown));
     if (!chat) for (const p of gone) if (pending.has(p.token)) uploads?.remove(p.token);
     const finished = gone.filter(p => !pending.has(p.token));
+    dropped.current.unshift(...finished.map(p => ({ ...p, before: note })));
     if (finished.length) onDrop?.(finished);
     // Removing an image can renumber the remaining labels and reset a controlled textarea.
     const next = markdownOf(changed);
-    const at = changed.caret ?? ref.current?.selectionStart;
+    own.current = next;
+    // Cmd+Z leaves what came back selected: the next letter would take it out again.
+    const at = changed.caret ?? (back.length ? el?.selectionEnd : el?.selectionStart);
     caret.current = at === undefined ? at : imageIndex(imageNote(next), imageIndex(changed, at, true), false);
     return next;
   }

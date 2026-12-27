@@ -7,6 +7,7 @@ import { toast } from "../../components/toast";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { uploadTokens } from "../../lib/attachText";
+import { onTouch, usedLately } from "../../app/newVersion";
 import { api, subscribe, type ChatSaid, type PageChat, type PageTicket, type QuickChat } from "../../lib/api";
 import { autoGrowWide, growRoom } from "../../lib/autoGrow";
 import { draftKey } from "../../lib/drafts";
@@ -29,7 +30,7 @@ import { accountBlock, type Unsent } from "../quickchat/accountBlock";
 import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
 import { chatRows, splitReplies } from "./chatRows";
-import { useHeldWords } from "./heldWords";
+import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
 import type { PageChatData } from "./usePageChat";
 import type { TicketToOpen } from "./place";
@@ -46,6 +47,13 @@ const HANDOFF_RETRY_MS = 500;
 const OLDER_AT = 240;
 /** Closer to the end than this, the user has read what came last. */
 const AT_END = 60;
+
+/** News counts as read only so long after somebody used the window: a computer left open doesn't read it for him. */
+const READS_MS = 120_000;
+/** So shortly after one reply followed another, Stop means the one before: that is the one he saw. */
+const JUST_ENDED_MS = 800;
+/** The board's words for a suggested answer that came too late (`CHANGED` in quickchat/service/page.rs). */
+const TOO_LATE = "This question was answered or has changed. Your answer was not sent.";
 
 /** For this long after a tap or a key in a question, the chat doesn't move it. */
 const IN_FORM_MS = 30_000;
@@ -80,13 +88,15 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   const composer = useRef<HTMLTextAreaElement>(null);
   const images = useImagePaste(setDraft, "inline", { key, text: draft, target: composer });
   const [pending, setPending] = useState<Pending[]>([]);
-  const [block, setBlock] = useState<Unsent | null>(null);
+  const [block, setBlock] = useState<(Unsent & { inBox?: boolean }) | null>(null);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const sendingNow = useRef(false);
-  const recovery = useSendRecovery(key, draft, false);
-  /** A suggested answer put in the box to change (Edit): sent as it was, it isn't typed. */
-  const suggested = useRef("");
+  const recovery = useSendRecovery(key, draft, true);
+  /** A suggested answer put in the box to change (Edit), and the reply it stood under: sent as it was, it isn't typed.
+   *  Forgotten once the box is empty: the same words typed later are his own. */
+  const suggested = useRef<{ text: string; answers?: string }>({ text: "" });
+  useEffect(() => { if (!draft) suggested.current = { text: "" }; }, [draft]);
 
   // The reply being written, and a finished one until its saved copy is there.
   const [stream, setStream] = useState("");
@@ -120,6 +130,22 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     finish(streamNow.current);
     if (ended) void reload();
   }, [running, reload, finish]);
+  // Which reply Stop means: when one follows another right away, for a moment still the one before.
+  const reply = running ? live?.reply : undefined;
+  /** `shown`: when the messages on screen were read after the change (0: not yet); until then he sees the one before. */
+  const seen = useRef<{ now?: string; before?: string; shown: number; ended: number }>({ shown: 0, ended: 0 });
+  useLayoutEffect(() => {
+    if (!reply) return;
+    const s = seen.current;
+    if (s.now !== reply) {
+      seen.current = { now: reply, before: s.now && Date.now() - s.ended < JUST_ENDED_MS ? s.now : undefined, shown: 0, ended: 0 };
+      // The one he stopped has ended: the next in line isn't stopping.
+      setStopping(false);
+    }
+    return () => { seen.current.ended = Date.now(); };
+  }, [reply]);
+  useLayoutEffect(() => { seen.current.shown ||= Date.now(); }, [entries]);
+
   const waiting = useMemo(() => handoff.filter((h) => !saved(said, h)), [handoff, said]);
   useEffect(() => { if (waiting.length !== handoff.length) setHandoff(waiting); }, [waiting, handoff]);
   const handingOff = handoff.length > 0;
@@ -203,17 +229,26 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     return () => document.removeEventListener("visibilitychange", on);
   }, []);
   const reads = visible && atEnd && !covered && !!view;
-  useEffect(() => { if (reads && chat.fresh > 0) api.seenPageChat(bot).catch(() => {}); }, [reads, chat.fresh, bot]);
+  useEffect(() => {
+    if (!reads || !(chat.fresh > 0)) return;
+    const mark = () => { off(); api.seenPageChat(bot).catch(() => {}); };
+    const off = onTouch(mark);
+    if (usedLately(READS_MS)) mark();
+    return off;
+  }, [reads, chat.fresh, bot]);
 
   /** Sends the box, `given` (a tapped answer, Retry) without touching it, or a cut-off reply's question again (`token`). */
-  const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean } = {}) => {
+  const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean; answers?: string } = {}) => {
     const text = (o.given ?? (o.token ? "" : draft)).trim();
     if (sendingNow.current || stopping) return;
     if (!o.token && (!text || uploadTokens(text).length || (!o.tapped && (images.uploading || images.interrupted)))) return;
     const fromBox = o.given === undefined && !o.token;
+    const was = suggested.current;
     // The board keeps with the message whether the user typed it, so an AI's suggestion isn't taken for their own words.
-    const typed = o.retry ? !!o.retry.mode.typed : fromBox && text !== suggested.current;
-    const attempt = o.token ? undefined : recovery.start(text, { typed }, o.retry);
+    const typed = o.retry ? !!o.retry.mode.typed : fromBox && text !== suggested.current.text;
+    // An AI's suggestion names the reply it answers: the board refuses it once he has written anything newer.
+    const answers = o.retry ? o.retry.mode.answers : fromBox && !typed ? suggested.current.answers : o.answers;
+    const attempt = o.token ? undefined : recovery.start(text, { typed, answers }, o.retry);
     if (o.retry && !attempt) return;
     sendingNow.current = true;
     images.clearError();
@@ -227,17 +262,27 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     setBlock(null);
     const gone = () => setPending((ps) => ps.filter((p) => p.id !== id));
     try {
-      const r = await api.sendPageChat(bot, o.token ? { retry: o.token } : { text, typed });
+      const r = await api.sendPageChat(bot, o.token ? { retry: o.token } : { text, typed, answers, requestId: attempt?.requestId }, attempt?.signal);
       if (!("id" in r) && r.accountBlock) throw Object.assign(new Error(r.accountBlock.error), { status: 409, body: r.accountBlock });
       checkAnswer(r as QuickChat);
       attempt?.success();
-      setPending((ps) => ps.map((p) => (p.id === id ? { ...p, sent: true } : p)));
+      // It went in before, and nothing is ever taken out of this chat: it stands there already, among the ones `known`.
+      if ("sentBefore" in r && r.sentBefore) gone();
+      else setPending((ps) => ps.map((p) => (p.id === id ? { ...p, sent: true } : p)));
       void reload();
     } catch (e: any) {
       gone();
       const b = accountBlock(e);
-      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, fromBox ? () => setDraft(before) : undefined)) return;
-      setBlock({ text, info: b ?? { error: e.message } });
+      const late = !!answers && e.status === 409 && e.message === TOO_LATE;
+      const inStrip = !!attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, fromBox ? () => { suggested.current = was; setDraft(before); } : undefined);
+      if (inStrip && !late) return;
+      if (late) {
+        if (inStrip) attempt.giveUp();
+        // Back in the box he can send the words all the same, now that he knows.
+        else if (fromBox) suggested.current = { text };
+        void reload();
+      }
+      setBlock({ text, info: b ?? { error: e.message }, inBox: fromBox });
     } finally {
       sendingNow.current = false;
       setSending(false);
@@ -246,8 +291,17 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     }
   };
   const stop = () => {
+    const s = seen.current;
+    const named = reply && s.before && (!s.shown || Date.now() - s.shown < JUST_ENDED_MS) ? s.before : reply;
     setStopping(true);
-    api.stopPageChat(bot).catch((e) => { setStopping(false); toast(e.message, { tone: "error" }); });
+    api.stopPageChat(bot, named).then(async (r) => {
+      if (r.stopped !== false) return;
+      // Told so, he means the next one from now on.
+      seen.current.before = undefined;
+      const now = await reload();
+      setStopping(false);
+      if (now ? now.chat?.running : was.current) toast("That reply had just ended. Press Stop again to stop the next one.");
+    }).catch((e) => { setStopping(false); toast(e.message, { tone: "error" }); });
   };
 
   const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
@@ -277,11 +331,13 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     new Set(asked ? rows.slice(rows.indexOf(asked) + 1).flatMap((r) => r.tickets.map((t) => t.key)) : []), view?.tickets ?? {});
   const replies = quickReplies({ replies: open, later: [], old: false, busy });
   const edit = (words: string) => {
-    suggested.current = words.trim();
+    suggested.current = { text: words.trim(), answers: asked?.e.uuid };
     setDraft(words);
     requestAnimationFrame(() => { composer.current?.focus(); composer.current?.setSelectionRange(words.length, words.length); });
   };
-  const notice = block ?? kept;
+  const refusal = useRefusal(block, kept, chat.runsOn, draft);
+  useEffect(() => { if (refusal.gone) setBlock(null); }, [refusal.gone]);
+  const notice = refusal.held ? kept : (refusal.gone ? null : block) ?? kept;
   // One button for one thing: with the notice's "Try again" on screen the reply has none.
   const again = !!kept && notice === kept;
   const activity = live?.activity && live.activity !== "Starting…" && !repeats(live.activity, [...waiting.map((h) => h.text), said.at(-1)?.text ?? ""]) ? live.activity : null;
@@ -323,7 +379,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
-            <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true })} onEdit={edit} />
+            <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true, answers: asked?.e.uuid })} onEdit={edit} />
           </Turn>} />
         {shown.filter((p) => !p.queued).map((p) => (
           <UserMessage key={p.id} text={p.text} sending={!(p.sent && running)} seen={p.sent && running ? label : undefined} off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
@@ -345,7 +401,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
       )}
       {notice && (
         <div className="banner inline qc-block send-recovery" role="alert">
-          <span>{withCode(again ? held.text : notice.info.error)}</span>
+          <span>{withCode(again ? held.text + refusal.more : notice.info.error)}</span>
           {again && (token || kept!.text) && (
             <button type="button" className="btn small" disabled={sending} title="Goes on where the chat stopped"
               onClick={() => void send(token ? { token } : { given: kept!.text })}>{sending ? "Trying…" : "Try again"}</button>

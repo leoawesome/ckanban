@@ -442,10 +442,13 @@ export const api = {
   /** Every board's tickets that need the user, are ready to check or work now, and those done since `since`. */
   pageTickets: (since: string) => req<{ tickets: PageTicket[] }>("GET", `/api/chat-page/tickets?since=${encodeURIComponent(since)}`),
   pageChat: (bot: string, before?: string | null) => req<PageChatView>("GET", `${pageChatAt(bot)}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  /** `retry`: the last question again, after a reply that was cut off. */
-  /** `typed`: false for a suggested answer the user tapped. */
-  sendPageChat: (bot: string, m: { text: string; typed: boolean } | { retry: string }) => req<QuickChat | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m),
-  stopPageChat: (bot: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/stop`, {}),
+  /** `retry`: the last question again, after a reply that was cut off.
+   *  `typed`: false for a suggested answer the user tapped; `answers`: the uuid of the reply it stood under (409 once he wrote anything newer).
+   *  `requestId`: a Retry repeats its message's id, and the board takes a repeated id once (`sentBefore`: when). */
+  sendPageChat: (bot: string, m: { text: string; typed: boolean; answers?: string; requestId?: string } | { retry: string }, signal?: AbortSignal) =>
+    req<(QuickChat & { sentBefore?: string }) | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m, signal),
+  /** `reply`: the one on screen (`QuickChat.reply`). `stopped` false: another one runs by now, or none. An older board doesn't say. */
+  stopPageChat: (bot: string, reply?: string) => req<{ ok: true; stopped?: boolean }>("POST", `${pageChatAt(bot)}/stop`, { reply }),
   /** The user has the chat in front of them: its new lines count no more. */
   seenPageChat: (bot: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/seen`, {}),
   searchPageChat: (bot: string, q: string, from?: string) =>

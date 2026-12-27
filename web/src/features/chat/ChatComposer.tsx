@@ -26,7 +26,7 @@ type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | 
 const UNDO_MS = 8000;
 
 /** Typing or deleting took a photo or file out of the box: one line says so, with Undo. Files dropped while it stands join it. */
-function useRemovedLine(images: Props["images"], target: Props["target"]) {
+function useRemovedLine(draft: string, images: Props["images"], target: Props["target"]) {
   const box = useId();
   const line = useRef<{ id: number; until: number; tokens: string[] } | null>(null);
   // The box went away or shows another chat: its Undo would put the file in the wrong place.
@@ -37,7 +37,8 @@ function useRemovedLine(images: Props["images"], target: Props["target"]) {
   const latest = useRef(images);
   latest.current = images;
   return (gone: { label: string; token: string; name?: string }[]) => {
-    const before = line.current && Date.now() < line.current.until ? line.current.tokens : [];
+    // Without those that were back in the box until now.
+    const before = line.current && Date.now() < line.current.until ? line.current.tokens.filter((t) => !draft.includes(t)) : [];
     const tokens = [...before, ...gone.map((p) => p.token)];
     const text = tokens.length > 1 ? `${tokens.length} files removed`
       : gone[0].name === undefined ? `Photo ${gone[0].label.match(/\d+/)![0]} removed` : `Removed ${gone[0].name}`;
@@ -54,7 +55,7 @@ function useRemovedLine(images: Props["images"], target: Props["target"]) {
 /** Each chat owns its draft, uploads, keyboard shortcuts and send rules. */
 export function ChatComposer({ images, target, extra, running, stopping, onStop, onSend, sendOff,
   phone, draft, setDraft, field, hint, context, meta, pickers, warning, aside }: Props) {
-  const editor = useImageField(draft, target, images, true, useRemovedLine(images, target));
+  const editor = useImageField(draft, target, images, true, useRemovedLine(draft, images, target));
   const errorId = useId();
   return (
     <div className={`composer chat-composer${aside ? " with-aside" : ""}`}>

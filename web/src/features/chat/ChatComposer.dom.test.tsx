@@ -221,3 +221,156 @@ test("a saved draft with files shows labels after a reload and is sent as it was
   await sendIt();
   expect(sent).toEqual([`Look\n${CAKE}\n${PHOTO(1)}`]);
 });
+
+/** One change by the browser (cut, paste, Cmd+Z): the box's new text, and what is selected after it. */
+const change = (value: string, from: number, to = from) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area(), value);
+  area().setSelectionRange(from, to);
+  area().dispatchEvent(new Event("input", { bubbles: true }));
+});
+/** Typed by hand at the end of the box, one letter after another. */
+const typeAtEnd = async (words: string) => { for (const c of words) await typeOver(area().value + c); };
+const showBox = async (id: string, start: string) => {
+  const sent: string[] = [];
+  await act(async () => root.render(createElement(undoBox(sent), { key: id, id, start })));
+  return sent;
+};
+
+test("a photo's label cut and pasted elsewhere takes the photo along, and is sent from the new place", async () => {
+  const sent = await showBox("b1", `${PHOTO(1)} Look here`);
+  await change(" Look here", 0);
+  expect(document.querySelectorAll(".draft-photo").length).toBe(0);
+  await change(" Look [Image 1]here", 15);
+  expect(document.querySelectorAll(".draft-photo").length).toBe(1);
+  expect(area().selectionStart).toBe(15);
+  await sendIt();
+  expect(sent).toEqual([` Look ${PHOTO(1)}here`]);
+});
+
+test("the first of two photos cut and pasted before or after the other: each label stands for its own photo", async () => {
+  await showBox("b2", `${PHOTO(1)}${PHOTO(2)}`);
+  await change("[Image 2]", 0);
+  expect(area().value).toBe("[Image 1]");
+  await change("[Image 1][Image 1]", 9);
+  expect(loadSaved<string>(localStorage, "b2")).toBe(`${PHOTO(1)}${PHOTO(2)}`);
+  await change("[Image 2]", 0);
+  await change("[Image 1][Image 1]", 18);
+  expect(loadSaved<string>(localStorage, "b2")).toBe(`${PHOTO(2)}${PHOTO(1)}`);
+  expect(area().value).toBe("[Image 1][Image 2]");
+});
+
+test("the first of two photos deleted, then the whole old text back: both, in the old order", async () => {
+  const sent = await showBox("b3", `${PHOTO(1)}\n${PHOTO(2)}\nHi`);
+  await change("\n[Image 2]\nHi", 0);
+  await typeOver("\n[Image 1]\nHi there");
+  await change("[Image 1]\n[Image 2]\nHi", 22);
+  await sendIt();
+  expect(sent).toEqual([`${PHOTO(1)}\n${PHOTO(2)}\nHi`]);
+});
+
+test("Cmd+Z after typing over a file and a photo brings both back, with the cursor behind them", async () => {
+  const sent = await showBox("b4", `${CAKE}\n${PHOTO(1)}`);
+  await change("[", 1);
+  await change("[cake-prices.pdf]\n[Image 1]", 0, 27);
+  expect([area().selectionStart, area().selectionEnd]).toEqual([27, 27]);
+  await sendIt();
+  expect(sent).toEqual([`${CAKE}\n${PHOTO(1)}`]);
+});
+
+test("a label comes back once: pasted again, or typed by hand, it is only words", async () => {
+  const sent = await showBox("b5", `${PHOTO(1)}`);
+  await change("", 0);
+  await typeAtEnd("[Image 1]");
+  expect(document.querySelectorAll(".draft-photo").length).toBe(0);
+  await change("[Image 1][Image 1]", 18);
+  await change("[Image 1][Image 1][Image 1]", 27);
+  await sendIt();
+  expect(sent).toEqual([`[Image 1]${PHOTO(1)}[Image 1]`]);
+});
+
+test("the words of the second of two labels typed by hand don't bring the first photo back", async () => {
+  const sent = await showBox("b6", `${PHOTO(1)}\n${PHOTO(2)}`);
+  await change("[Image 2]", 0);
+  await typeAtEnd("\n[Image 2]");
+  await sendIt();
+  expect(sent).toEqual([`${PHOTO(2)}\n[Image 2]`]);
+});
+
+test("after Send, or in another chat, a pasted label attaches nothing", async () => {
+  const sent = await showBox("b7", PHOTO(1));
+  await change("", 0);
+  await undo();
+  await change("", 0);
+  await typeOver("Hello");
+  await sendIt();
+  await change("[Image 1]", 9);
+  await sendIt();
+  expect(sent).toEqual(["Hello", "[Image 1]"]);
+  // Taken out, put back with Undo, sent; the same box in another chat, without being built anew.
+  const Box = undoBox(sent);
+  save(localStorage, "b9", "");
+  await act(async () => root.render(createElement(Box, { key: "same", id: "b8", start: PHOTO(2) })));
+  await change("", 0);
+  await undo();
+  await sendIt();
+  await change("[Image 1]", 9);
+  await sendIt();
+  expect(sent.slice(2)).toEqual([PHOTO(2), "[Image 1]"]);
+  await act(async () => root.render(createElement(Box, { key: "same2", id: "b10", start: PHOTO(3) })));
+  await change("", 0);
+  await act(async () => root.render(createElement(Box, { key: "same2", id: "b9", start: "" })));
+  await change("[Image 1]", 9);
+  await sendIt();
+  expect(sent.at(-1)).toBe("[Image 1]");
+});
+
+test("back by paste, then Undo: the photo is there once; Undo first, then paste: also once", async () => {
+  const sent = await showBox("b11", `${PHOTO(1)}\nHi`);
+  await change("\nHi", 0);
+  await change("\nHi[Image 1]", 12);
+  await undo();
+  expect(loadSaved<string>(localStorage, "b11")).toBe(`\nHi${PHOTO(1)}`);
+  await change("\nHi", 3);
+  await undo();
+  await change(`${area().value}[Image 1]`, area().value.length + 9);
+  await sendIt();
+  expect(sent).toEqual([`\nHi\n${PHOTO(1)}[Image 1]`]);
+});
+
+test("the ✕ is final: a pasted label doesn't bring that photo back", async () => {
+  const sent = await showBox("b12", `${PHOTO(1)} Hi`);
+  await act(async () => document.querySelector<HTMLButtonElement>(".draft-photo-x")!.click());
+  await change(`[Image 1]${area().value}`, 9);
+  await sendIt();
+  expect(sent[0]).not.toContain("/api/attachments");
+});
+
+test("a photo cut out, another attached and sent: the first one's label attaches nothing after that", async () => {
+  const sent = await showBox("b13", PHOTO(1));
+  globalThis.fetch = (async (url: string) => Response.json(url === "/api/attachments" ? { url: `/api/attachments/${"4".repeat(32)}.png` } : { available: true })) as typeof fetch;
+  await change("", 0);
+  await act(async () => {
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(paste, { clipboardData: { files: [new File(["a"], "a.png", { type: "image/png" })] } });
+    area().dispatchEvent(paste);
+  });
+  for (let i = 0; i < 100 && area().value !== "[Image 1]"; i++) await act(() => new Promise<void>((r) => setTimeout(r, 5)));
+  await act(async () => {});
+  await sendIt();
+  await change("[Image 1]", 9);
+  await sendIt();
+  expect(sent).toEqual([PHOTO(4), "[Image 1]"]);
+});
+
+test("a photo that came back and is taken out again counts once in the removed line", async () => {
+  await showBox("b14", `${PHOTO(1)}${CAKE}`);
+  await change("[cake-prices.pdf]", 0);
+  await change("[Image 1][cake-prices.pdf]", 0, 9);
+  await change("[cake-prices.pdf]", 0);
+  expect(lines()).toEqual(["Photo 1 removed"]);
+  await change("[cake-prices.pdf][Image 1]", 26);
+  await change("[Image 1]", 0);
+  expect(lines()).toEqual(["Removed cake-prices.pdf"]);
+  await undo();
+  expect(area().value).toBe("[Image 1]\n[cake-prices.pdf]");
+});

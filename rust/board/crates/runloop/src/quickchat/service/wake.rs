@@ -101,6 +101,7 @@ impl QuickChats {
         }
         {
             let mut st = run.state.lock();
+            st.made_way = true;
             if st.stop_requested {
                 return;
             }
@@ -276,14 +277,53 @@ mod tests {
             if lined {
                 c.page_send(SLUG, &id, json!({ "text": "Bake a cake", "typed": true })).unwrap();
             }
-            c.page_stop(SLUG, &id);
+            c.page_stop(SLUG, &id, None);
+            // A second press means the same reply.
+            c.page_stop(SLUG, &id, None);
             c.finished(&run);
+            assert!(!lined || !c.runs.lock()[&key(SLUG, &page::home_id(&id))].state.lock().stop_requested);
             // Only a message in line goes out, as after any Stop.
             assert_eq!(c.page_turn(SLUG, &id).map(|t| t.text), lined.then(|| "Bake a cake".into()));
             let saved = c.get(SLUG, &page::home_id(&id)).unwrap();
             assert!(!saved.contains_key("homeRetryNext"));
             assert!(lined || saved["homePending"]["token"] == "t", "its Try again stays");
         }
+    }
+
+    #[tokio::test]
+    async fn stop_while_a_wake_still_ends_for_his_message_stops_that_message_too() {
+        let (_d, c, id) = with(true, json!({}));
+        let cid = page::home_id(&id);
+        assert!(c.page_wake(SLUG, &id, "x", 100.0, 1));
+        let run = c.runs.lock()[&key(SLUG, &cid)].clone();
+        for text in ["Bake a cake", "And a pie"] {
+            c.page_send(SLUG, &id, json!({ "text": text, "typed": true })).unwrap();
+        }
+        assert!(c.page_stop(SLUG, &id, Some(&run.reply)));
+        c.finished(&run);
+        let next = c.runs.lock()[&key(SLUG, &cid)].clone();
+        assert_eq!(c.page_turn(SLUG, &id).map(|t| t.text), Some("Bake a cake".into()));
+        assert!(next.state.lock().stop_requested);
+        // The one behind it goes out, as after any Stop.
+        c.finished(&next);
+        assert!(!c.runs.lock()[&key(SLUG, &cid)].state.lock().stop_requested);
+    }
+
+    #[tokio::test]
+    async fn stop_for_a_reply_that_has_ended_changes_nothing_and_a_wake_is_named_like_any_reply() {
+        let (_d, c, id) = with(true, json!({ "homePending": { "user": "Why?", "sourceMs": 5, "by": "user", "token": "t" } }));
+        let cid = page::home_id(&id);
+        assert!(c.page_wake(SLUG, &id, "x", 100.0, 1));
+        let run = c.runs.lock()[&key(SLUG, &cid)].clone();
+        c.page_send(SLUG, &id, json!({ "retry": "t" })).unwrap();
+        let waits = || c.get(SLUG, &cid).unwrap().contains_key("homeRetryNext");
+        assert!(!c.page_stop(SLUG, &id, Some("the one before")) && waits());
+        // The wake made way: its own id stops the question that comes after it, another one doesn't.
+        c.finished(&run);
+        let next = c.runs.lock()[&key(SLUG, &cid)].clone();
+        assert!(!c.page_stop(SLUG, &id, Some("the one before")) && !next.state.lock().stop_requested);
+        assert!(c.page_stop(SLUG, &id, Some(&run.reply)) && next.state.lock().stop_requested);
+        assert_eq!(c.page_view(SLUG, &id).unwrap()["reply"], json!(next.reply));
     }
 
     #[tokio::test]

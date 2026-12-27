@@ -76,3 +76,15 @@ test("the caret after a file's label maps onto the text and back", () => {
   expect(imageIndex(note, at, true)).toBe(cake(1).length);
   expect(imageIndex(note, cake(1).length, false)).toBe(at);
 });
+
+test("a label this box dropped stands for its photo again only when one change puts all of it back", () => {
+  const words = { text: "Hi ", photos: [] };
+  const dropped = [{ ...first, before: { text: "[Image 1]", photos: [first] } }];
+  const put = (before: string, after: string, at = after.length) =>
+    editNote({ ...words, text: before }, after, { dropped, from: at, to: at }).photos;
+  expect(put("Hi ", "Hi [Image 1]")).toEqual([expect.objectContaining({ at: 3, token: "one" })]);
+  expect(put("Hi [Image 1", "Hi [Image 1]")).toEqual([]);
+  expect(put("[Image 1", "[Image 1]")).toEqual([]);
+  expect(put("Hi ", "Hi [Image 2]")).toEqual([]);
+  expect(editNote(words, "Hi [Image 1]").photos).toEqual([]);
+});

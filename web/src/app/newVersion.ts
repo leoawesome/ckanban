@@ -48,16 +48,52 @@ export const LOOK_MS = 2000;
 /** Hands off keys, mouse and screen for this long, so a first letter isn't lost either. */
 export const STILL_MS = 5000;
 
+const PLACE = "ckanban.pageAfterLoad";
+/** The page loaded itself (a new version): nobody has to be there. */
+const loadedItself = () => { try { return sessionStorage.getItem(PLACE) !== null; } catch { return false; } };
+
 let touchedAt = -Infinity;
+/** As `touchedAt`; opening the window and coming back to it count too. */
+let usedAt = loadedItself() ? -Infinity : Date.now();
 let held = false;
 let listening = false;
+const onUse = new Set<() => void>();
+function used() {
+  usedAt = Date.now();
+  onUse.forEach((f) => f());
+}
 function listen() {
   if (listening) return;
   listening = true;
-  const on = (types: string[], fn: () => void) => { for (const t of types) window.addEventListener(t, fn, { capture: true, passive: true }); };
-  on(["keydown", "input", "wheel", "pointermove", "touchmove"], () => { touchedAt = Date.now(); });
-  on(["pointerdown", "touchstart"], () => { touchedAt = Date.now(); held = true; });
-  on(["pointerup", "pointercancel", "touchend", "touchcancel"], () => { touchedAt = Date.now(); held = false; });
+  const on = (types: string[], fn: (e: Event) => void) => { for (const t of types) window.addEventListener(t, fn, { capture: true, passive: true }); };
+  const touched = () => { touchedAt = Date.now(); used(); };
+  on(["keydown", "input", "wheel", "touchmove"], touched);
+  // The browser also sends one when the page moves under a mouse that lies still.
+  let x: number | undefined, y: number | undefined;
+  on(["pointermove"], (e) => {
+    const p = e as PointerEvent;
+    if (x !== undefined && p.clientX === x && p.clientY === y) return;
+    [x, y] = [p.clientX, p.clientY];
+    touched();
+  });
+  on(["pointerdown", "touchstart"], () => { held = true; touched(); });
+  on(["pointerup", "pointercancel", "touchend", "touchcancel"], () => { held = false; touched(); });
+  // The window itself, not a field in it.
+  on(["focus"], (e) => { if (!(e.target instanceof Node)) used(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") used(); }, true);
+  (window as Told).ckUsed = used;
+}
+
+/** Whether somebody used this window, or the ticket beside the chat, in the last `ms`. */
+export function usedLately(ms: number): boolean {
+  listen();
+  return Date.now() - usedAt < ms;
+}
+/** Calls `fn` at each such use; returns how to end it. */
+export function onTouch(fn: () => void): () => void {
+  listen();
+  onUse.add(fn);
+  return () => { onUse.delete(fn); };
 }
 
 /** Open windows, panels and forms, also those that keep no place in lib/layers.ts. `.qfoot`: a questions form not sent yet.
@@ -67,15 +103,15 @@ const OPEN = "[role=dialog], [role=alertdialog], dialog[open], .overlay, .side-p
 const KEPT = ".drawer-wrap > .panel, .push-prompt";
 
 /** The ticket beside the chat is this same app: what it says of itself (`shareQuiet`). Null: quiet, or not there. */
-type Told = Window & { ckNotQuiet?: () => string | null };
+type Told = Window & { ckNotQuiet?: () => string | null; ckUsed?: () => void };
 const ticketFrame = () => document.querySelector<HTMLIFrameElement>(`iframe[${FRAME_ATTR}]`);
 function frameNotQuiet(frame: HTMLIFrameElement | null): string | null {
   // A frame that shows the browser's own error page belongs to no site and can't be asked.
   try { return (frame?.contentWindow as Told | null | undefined)?.ckNotQuiet?.() ?? null; } catch { return null; }
 }
-/** In that frame: lets the page around it ask. */
+/** In that frame: lets the page around it ask, and tells it that somebody is there. */
 export function shareQuiet(busy: () => boolean) {
-  listen();
+  onTouch(() => { try { if (window.parent !== window) (window.parent as Told).ckUsed?.(); } catch { /* another site's page */ } });
   (window as Told).ckNotQuiet = () => (busy() ? "unsaved work in the ticket" : notQuiet());
 }
 
@@ -182,7 +218,6 @@ export function useNewVersion({ busy, reload }: { busy: () => boolean; reload: (
   return useRef((now: string, was: string | undefined) => back.current(now, was)).current;
 }
 
-const PLACE = "ckanban.pageAfterLoad";
 /** Keeps what the address doesn't say (the open page, the board's filters) over the page's own reload. */
 export function keepPlace(place: unknown) {
   try { sessionStorage.setItem(PLACE, JSON.stringify(place)); } catch { /* it opens on the board */ }

@@ -57,3 +57,12 @@ export function useHeldWords(kept: Unsent | null, on: Pick<RunsOn, "ai" | "aiNam
   if (!promised) return press(`${error} Then press Try again.`);
   return { text: `${error} ${waiting ? "Your messages go on by themselves then." : "Your message goes on by itself then."}`, goesOn: true, when: `goes on at ${clockTime(until)}` };
 }
+
+/** A refused message (`block`) over the box. `gone`: Claude is signed in again since. `held`: the message held before it
+ *  keeps the strip with its Try again, since both wait for the same sign-in; `more`: what the strip says then of the new one. */
+export function useRefusal(block: (Unsent & { inBox?: boolean }) | null, kept: Unsent | null, on: Pick<RunsOn, "ai"> | undefined, draft: string): { gone: boolean; held: boolean; more: string } {
+  const out = block?.info.code === "account-signed-out";
+  const held = out && kept?.info.code === "account-signed-out" && (!kept.info.provider || !on || kept.info.provider === on.ai);
+  const gone = useSignedIn(out && !held && on?.ai === "claude", block?.info.at);
+  return { gone, held, more: held && block.inBox && draft.trim() ? " Your new message is still in the box." : "" };
+}

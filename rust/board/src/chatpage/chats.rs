@@ -13,9 +13,11 @@ use super::{ChatPage, Fail, Place, news::quote, tickets::Ais};
 use crate::provider::CLAUDE;
 use crate::provider::catalog::provider_setting_keys;
 use crate::provider::claude::effort::ClaudeDefaults;
+use crate::quickchat::service::page::home_id;
 use crate::team::bots::Agent;
 use crate::team::people::runs_on_json;
 use crate::tickets::run_choice::model_name;
+use crate::tickets::sent_ids::{self, Sent};
 
 const PAGE: usize = 30;
 const PAGE_MAX: usize = 60;
@@ -203,7 +205,7 @@ impl ChatPage {
                 let (last, fresh) = if quiet { (Value::Null, 0) } else { (self.last(&at), self.fresh(&at, &seen)) };
                 chats.push(json!({
                     "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": main.as_ref() == Some(&b.id),
-                    "running": self.d.chats.is_running(home, &crate::quickchat::service::page::home_id(&b.id)),
+                    "running": self.d.chats.is_running(home, &home_id(&b.id)),
                     "last": last, "fresh": fresh, "runsOn": runs_on(&b.profile.agent),
                 }));
             }
@@ -349,15 +351,35 @@ impl ChatPage {
         Value::Object(out)
     }
 
-    /// `POST .../messages` `{text, typed}` or `{retry}`: 202 with the chat, or `{accountBlock}`.
+    /// `POST .../messages` `{text, typed, answers?, requestId?}` or `{retry}`: 202 with the chat, or `{accountBlock}`. A
+    /// message whose `requestId` went in before does nothing: the chat with `sentBefore`. (A retry's token works once.)
     pub fn send(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
-        let m = if body["retry"].is_string() { json!({ "retry": body["retry"] }) } else { json!({ "text": body["text"], "typed": body["typed"] }) };
-        self.d.chats.page_send(&at.home, &at.bot, m).map_err(|e| (409, e.to_string()))
+        let retry = body["retry"].is_string();
+        let ids = self.d.chats.sent_ids_path(&at.home, &home_id(&at.bot));
+        // Before anything else: a repeat of an answer that went in is that, and not one that came too late.
+        let sent = match sent_ids::claim(ids, body["requestId"].as_str().filter(|_| !retry)) {
+            Sent::New(claim) => claim,
+            Sent::Before(before) => {
+                let mut v = self.d.chats.page_view(&at.home, &at.bot).unwrap_or(json!({}));
+                before.mark(&mut v);
+                return Ok(v);
+            }
+            Sent::Busy => return Err((503, sent_ids::BUSY.into())),
+        };
+        let m = if retry { json!({ "retry": body["retry"] }) } else { json!({ "text": body["text"], "typed": body["typed"], "answers": body["answers"] }) };
+        let mut v = self.d.chats.page_send(&at.home, &at.bot, m).map_err(|e| (409, e.to_string()))?;
+        if v["accountBlock"].is_object() && v["id"].is_null() {
+            // Nothing went in, so the id stays free. The page asks whether the sign-in is newer than this.
+            v["accountBlock"]["at"] = time::iso(time::now_ms()).into();
+        } else {
+            sent.accepted(None);
+        }
+        Ok(v)
     }
 
-    pub fn stop(&self, at: &Place) -> Value {
-        self.d.chats.page_stop(&at.home, &at.bot);
-        json!({ "ok": true })
+    /// `POST .../stop` `{reply?}`: `stopped` false when another reply than the named one runs, or none.
+    pub fn stop(&self, at: &Place, body: &Value) -> Value {
+        json!({ "ok": true, "stopped": self.d.chats.page_stop(&at.home, &at.bot, body["reply"].as_str()) })
     }
 }
 

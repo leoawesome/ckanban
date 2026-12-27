@@ -77,18 +77,35 @@ pub fn path_parts(path: &str) -> Option<Vec<String>> {
 /// A finished run that named nothing to try: the card's words (`TRY_MISSING` in `web/src/features/board/cardState.ts`).
 const TRY_MISSING: &str = "No way to try this given. Check the work before you rely on it.";
 
+fn short(x: &str) -> String {
+    super::ask::cut(&x.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// What the AI said last; None when the user wrote after it.
+fn last_said(session: Option<&Value>) -> Option<&str> {
+    session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str()
+}
+
+/// The AI's last reply as one plain line of at most 200 characters.
+fn last_reply(session: Option<&Value>) -> Option<String> {
+    Some(short(&super::ask::plain_line(&super::ask::without_result(last_said(session)?)))).filter(|x| !x.is_empty())
+}
+
+/// The last words of a ticket that waits with a new reply in which `ask_of` finds no question. Not a question: say so
+/// where they go to an AI. Only for the Chat page and the search over all boards; the Inbox shows the label alone.
+pub fn last_words(attention: &Value, session: Option<&Value>) -> Option<String> {
+    (attention["kind"] == "reply" && super::ask::ask_line(last_said(session)?).is_none()).then(|| last_reply(session)).flatten()
+}
+
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
 /// `ASKED_IN_WORDS`). An open form says its first question, a Send card to whom it goes and how it starts. Work to check says what to try,
 /// else the start of its last reply, and a blocked or failed ticket why, as their cards do. Reads no file: all of it is in memory.
 pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
-    let short = |x: &str| super::ask::cut(&x.split_whitespace().collect::<Vec<_>>().join(" "));
-    let said = || session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str();
-    let reply = || Some(short(&super::ask::plain_line(&super::ask::without_result(said()?)))).filter(|x| !x.is_empty());
     if s("kind") == Some("review") {
         let Some(text) = t.get("tryIt").and_then(|x| x.get("text")).and_then(Value::as_str) else {
             // Nothing named to try: the start of the last reply, as the board's card shows it. "Stopped" says enough.
-            return if s("label") == Some("Ready for review") { reply() } else { None };
+            return if s("label") == Some("Ready for review") { last_reply(session) } else { None };
         };
         let text = short(text);
         return Some(if text.is_empty() { TRY_MISSING.into() } else { format!("Try this: {text}") });
@@ -98,7 +115,7 @@ pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<Stri
     if s("kind") == Some("blocked") && s("label") == Some("Blocked") {
         return match t.s("error").map(js_trim).filter(|e| !e.is_empty()) {
             Some(e) => Some(short(e)),
-            None => reply(),
+            None => last_reply(session),
         };
     }
     // Its own failed run (the page's `runFailed`): a failed task's label is the reason, a recovery or a corrupt file has
@@ -120,7 +137,7 @@ pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<Stri
     if !(s("kind") == Some("reply") || s("kind") == Some("questions") && matches!(s("label"), Some("Needs your answer" | "Answer Claude"))) {
         return None;
     }
-    super::ask::ask_line(said()?)
+    super::ask::ask_line(last_said(session)?)
 }
 
 /// The read routes over the index, with live state from `live`.
@@ -550,12 +567,13 @@ impl Reads {
                 let (attention, _) = attention_of(self.index.root(), slug, list, t, &*self.live, session.as_ref());
                 // Work to check asks nothing: its state says enough.
                 let ask = (attention["kind"] != "review").then(|| ask_of(t, &attention, session.as_ref())).flatten();
-                let since = ask.as_ref().map(|_| attention["since"].clone());
+                let said = last_words(&attention, session.as_ref());
+                let since = ask.as_ref().or(said.as_ref()).map(|_| attention["since"].clone());
                 let who = people.sits(list, t, profile);
                 let handle = bots.iter().find(|b| b.id == who).map_or(who.as_str(), |b| b.profile.name.as_str());
                 json!({
                     "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status,
-                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "since": since, "who": who, "handle": handle,
+                    "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "said": said, "since": since, "who": who, "handle": handle,
                     "parentId": t.parent_id, "rests": super::desk::rests_json(list, t, &attention, &|id| self.live.running(slug, id)),
                 })
             })
@@ -725,6 +743,22 @@ pub(super) mod tests {
         // The user wrote last, or there is no chat: nothing to show.
         assert_eq!(ask("user", "Thanks, looks good."), None);
         assert_eq!(ask_of(&t, &review, None), None);
+    }
+
+    #[test]
+    fn a_new_reply_without_a_question_has_last_words() {
+        let reply = json!({ "kind": "reply", "label": "New reply" });
+        let of = |role: &str, text: &str, a: &Value| last_words(a, Some(&json!({ "lastMessage": { "role": role, "text": text } })));
+        assert_eq!(of("assistant", "The plan is in the ticket.\n\n- One line\nCKANBAN_RESULT: {}", &reply).as_deref(), Some("The plan is in the ticket. One line"));
+        // Its question is the line then (`ask_of`), and nothing else has last words.
+        assert_eq!(of("assistant", "Done. **Shall I send it now?**", &reply), None);
+        assert_eq!(of("user", "Thanks", &reply), None);
+        assert_eq!(of("assistant", "CKANBAN_RESULT: {}", &reply), None);
+        assert_eq!(last_words(&reply, None), None);
+        for kind in ["questions", "review", "blocked", "failed", "limit", "proposal"] {
+            assert_eq!(of("assistant", "The plan is in the ticket.", &json!({ "kind": kind, "label": "Needs your answer" })), None, "{kind}");
+        }
+        assert_eq!(of("assistant", "The plan is in the ticket.", &Value::Null), None);
     }
 
     #[test]

@@ -183,8 +183,12 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     update(v => swapHolder(v, token, "", 0, 0).value);
   };
 
-  /** Undo of files that typing took out: back at the end of what is in the box now, with the caret behind them. */
-  const restore = (el: HTMLTextAreaElement, tokens: string[]) => edit(el, (v) => insertBlock(v, v.length, v.length, tokens), true);
+  /** Undo of files that typing took out: back at the end of what is in the box now, with the caret behind them.
+   *  One that came back by itself (its label pasted, Cmd+Z) stays where it is. */
+  const restore = (el: HTMLTextAreaElement, tokens: string[]) => edit(el, (v, start, end) => {
+    const missing = tokens.filter((t) => !v.includes(t));
+    return missing.length ? insertBlock(v, v.length, v.length, missing) : { value: v, start, end };
+  }, true);
 
   const handlers = {
     onFocus: (e: React.FocusEvent<HTMLTextAreaElement>) => { touched.current.add(e.currentTarget); },

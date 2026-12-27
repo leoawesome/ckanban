@@ -50,7 +50,7 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("PUT", []) => d.list_chat(&at, true).map(|v| (200, v)),
                     ("DELETE", []) => d.list_chat(&at, false).map(|v| (200, v)),
                     ("POST", ["messages"]) => d.send(&at, &sent()?).map(|v| (202, v)),
-                    ("POST", ["stop"]) => Ok((200, d.stop(&at))),
+                    ("POST", ["stop"]) => Ok((200, d.stop(&at, &sent().unwrap_or_default()))),
                     ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
                     ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
                     ("GET", ["search"]) => d.search(&at, &param(&query, "q").unwrap_or_default(), param(&query, "from").filter(|f| !f.is_empty()).as_deref()).map(|v| (200, v)),

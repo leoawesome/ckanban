@@ -5,7 +5,9 @@ import { refused } from "../../lib/refused";
 import type { PickedMention } from "../../lib/api/types/guests";
 import type { Found } from "./findSent";
 
-export type SendMode = { expectedFace?: string; mentions?: PickedMention[]; fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; restartEligible?: boolean };
+export type SendMode = { expectedFace?: string; mentions?: PickedMention[]; fresh?: boolean; keep?: boolean; typed?: boolean; own?: string; restartEligible?: boolean;
+  /** Chat page: the reply a suggested answer stood under. */
+  answers?: string };
 /** A message the board hasn't confirmed, refused into the box, or the user dismissed. */
 export type Failure = {
   /** Its first request's id; `requestId` is the one its next Retry repeats. */
@@ -178,6 +180,8 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
         ended();
         drop(key, sent.id);
       },
+      /** The board will never take it: no Retry is left. */
+      giveUp() { drop(key, sent.id); },
       /** The board had it before (`find` looks where it is now): settled only when it is still there. */
       async repeated(find: Promise<Found>) {
         const late = new Promise<Found>((done) => limit?.signal.addEventListener("abort", () => done("later")));

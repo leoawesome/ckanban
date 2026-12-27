@@ -1,6 +1,7 @@
 //! The Chat page's way to a teammate's home chat (`rust/board/src/chatpage/`): the same files and the same replies, read
 //! by row so the page can put its own lines between them. The page's texts reach a reply through `PageHooks`.
 use super::*;
+use crate::runloop::waiting::may_ask;
 use crate::team::bots::{Bot, Store};
 use std::io;
 
@@ -32,6 +33,9 @@ pub struct Turn {
     pub writer: Writer,
 }
 
+/// The refusal of a suggested answer that came too late, in the words of a ticket's question (`runloop/routes.rs`).
+pub const CHANGED: &str = "This question was answered or has changed. Your answer was not sent.";
+
 pub fn home_id(bot: &str) -> String {
     format!("home{bot}")
 }
@@ -56,7 +60,7 @@ impl QuickChats {
     /// The teammates who have a chat on this board with at least one message (names only, one folder listing).
     pub fn page_written(&self, slug: &str) -> Vec<String> {
         std::fs::read_dir(self.chats_dir(slug))
-            .map(|d| d.flatten().filter_map(|e| Some(e.file_name().to_str()?.strip_prefix("home")?.strip_suffix(".json")?.to_string())).collect())
+            .map(|d| d.flatten().filter_map(|e| Some(e.file_name().to_str()?.strip_prefix("home")?.strip_suffix(".json").filter(|b| !b.contains('.'))?.to_string())).collect())
             .unwrap_or_default()
     }
 
@@ -125,8 +129,8 @@ pub const PAGE_RULE: &str = "This chat is the user's one place for work on all b
 - Ask one short question only when the board or the meaning is unclear.
 - This chat shows no forms and no cards (ask_questions, the propose tools): ask in your reply, one question at a time with its choices as suggested answers; for a yes to a card tool, ask for it in words.
 - Then say in one line what you started, where and with whom. Leave out the name when it is you, and name a board as its name is written (\"Flower shop\", not \"flowers\").
-- A ticket you started, answered or messaged in this reply gets its own row under it: name it without its id. When you name any other ticket, put its id in brackets right after its title: Cake menu (t_20261220_menu). The page turns the title into a link and hides the id. At most three.
-- A key, password or sign-in is never asked for or taken in this chat: a ticket asks for it with ask_keys or ask_connection, and its box opens with Answer. One pasted here anyway is never used, repeated or passed on, also not in the user's own words to a ticket: say it should be replaced with a new one.
+- A ticket you started, answered or messaged in this reply gets its own row under it: name it without its id. When you name any other ticket, put its id in brackets right after its title: Cake menu (t_20261220_menu). The page turns the title into a link and hides the id. At most three, but in a list of what waits for the user every ticket gets its id.
+- A key, password or sign-in is never asked for or taken in this chat: a ticket asks for it with ask_keys or ask_connection. Say that its box opens with Answer only when the search shows \"Add keys\" or \"Connect a service\" for it; else say: open it to see what it needs, and never to type a password there. One pasted here anyway is never used, repeated or passed on, also not in the user's own words to a ticket: say it should be replaced with a new one.
 - When they drop a ticket for another one, stop it and move it to Backlog, so it no longer waits for them, and say so.
 - Quick jobs you do yourself: move, stop or snooze a ticket, look something up in the mail or the calendar, set a reminder, answer a question.
 - A message to someone else that the user should see first goes through a ticket: the card with Send is there.
@@ -444,6 +448,29 @@ impl QuickChats {
         self.emit(slug, &next);
     }
 
+    /// Whether a suggested answer still answers `reply` (its `uuid` on the page, "<bot>-<row>-reply"): the user has
+    /// written nothing newer, and the teammate has asked nothing newer by itself (a bare "Yes" would then read as the answer
+    /// to that). Other words the board made it say since don't count. The caller holds `writes`.
+    pub(super) fn answerable(&self, slug: &str, cid: &str, reply: &Value) -> bool {
+        let Some(c) = self.get(slug, cid) else { return false };
+        let named = |bot: &str| {
+            let n: u64 = reply.as_str()?.strip_prefix(bot)?.strip_prefix('-')?.strip_suffix("-reply")?.parse().ok()?;
+            (reply == &json!(format!("{bot}-{n}-reply"))).then_some(n)
+        };
+        let Some(n) = s(&c, "botId").and_then(named) else { return false };
+        if !queue(&c).is_empty() || c.get("homePending").is_some_and(Value::is_object) {
+            return false;
+        }
+        for row in (n.max(1)..=home::rows(&c)).rev() {
+            match self.history_row(slug, cid, &c, row) {
+                Ok(r) if row == n => return r["assistant"].is_string(),
+                Ok(r) if r["user"].is_null() && !r["assistant"].as_str().is_some_and(may_ask) => {}
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// The teammate moved from an AI at its limit to one that can't work now either (`block`, from `ready`): the held
     /// question, its writer and its text stay, and it waits for this AI from now on. The caller holds `writes`.
     fn held_by_now(&self, slug: &str, mut c: Map<String, Value>, block: Value, ai: &str) {
@@ -458,16 +485,34 @@ impl QuickChats {
     }
 
     /// The user's Stop on the page. It is their last word: a Try again that waited for a wake to end is taken back in the
-    /// same moment. Messages in line still go out. (`stop` itself also ends a wake for that press.) Blocking.
-    pub fn page_stop(&self, slug: &str, bot: &str) {
+    /// same moment, and so is the message a wake that hasn't ended yet makes way for. Messages in line behind it still go out. (`stop` itself also ends a wake for that press.) Blocking.
+    /// `reply`: the one they saw (the view's `reply`). When another runs by now, nothing changes; but one that a wake made
+    /// way for is meant by that wake's id too. None, from an older page: whatever runs. True: a reply was stopped.
+    pub fn page_stop(&self, slug: &str, bot: &str, reply: Option<&str>) -> bool {
         let cid = home_id(bot);
+        // Every reply starts and ends under this lock, so the one compared here is the one that stops.
         let _w = self.writes.lock();
-        if let Some(c) = self.get(slug, &cid).filter(|c| c.contains_key("homeRetryNext")) {
+        let run = self.runs.lock().get(&key(slug, &cid)).cloned();
+        if let (Some(run), Some(seen)) = (&run, reply)
+            && run.reply != seen
+            && run.state.lock().after.as_deref() != Some(seen)
+        {
+            return false;
+        }
+        let retry = self.get(slug, &cid).filter(|c| c.contains_key("homeRetryNext"));
+        if let Some(run) = &run {
+            let mut st = run.state.lock();
+            if st.made_way {
+                st.stop_next.get_or_insert(retry.is_none());
+            }
+        }
+        if let Some(c) = retry {
             let mut c = (*c).clone();
             c.shift_remove("homeRetryNext");
             self.save(slug, c);
         }
         self.stop(slug, &cid);
+        run.is_some()
     }
 }
 

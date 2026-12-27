@@ -11,7 +11,7 @@ use crate::runs::result::RunResult;
 
 /// A text that may ask the user something: a question mark, anything in bold (how runs mark what the user must do), or
 /// a board tag (tap replies, a form written as text).
-fn may_ask(text: &str) -> bool {
+pub(crate) fn may_ask(text: &str) -> bool {
     text.contains(['?', '\u{FF1F}', '\u{061F}']) || text.contains("**") || text.contains("<ckanban-")
 }
 

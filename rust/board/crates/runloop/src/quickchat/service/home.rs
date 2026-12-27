@@ -173,6 +173,8 @@ impl QuickChats {
                 );
                 if let Some(token) = retry {
                     fields.insert("homeRetry".into(), token.clone());
+                } else if let Some(reply) = body.get("answers").filter(|a| !a.is_null()) {
+                    fields.insert("homeAnswers".into(), reply.clone());
                 }
                 // Only the user's page gets here with a message; it says whether they typed it (`typed`).
                 let writer = match retry {

@@ -86,7 +86,9 @@ const type = async (el: HTMLInputElement | HTMLTextAreaElement, text: string) =>
 };
 const enter = async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await settled(); };
 const event = async (e: object) => { source.onmessage({ data: JSON.stringify({ profile: "shop", id: `home${PIP}`, ...e }) }); await settled(); };
-const sent = (end: string) => calls.filter((c) => c.path.endsWith(end) && c.how !== "GET").map((c) => c.body);
+const sent = (end: string) => calls.filter((c) => c.path.endsWith(end) && c.how !== "GET").map(({ body }) => { if (end !== "/messages") return body; const { requestId: _, ...rest } = body; return rest; });
+/** The ids of the messages sent, in order. */
+const sentIds = () => calls.filter((c) => c.path.endsWith("/messages") && c.how !== "GET").map((c) => c.body.requestId);
 
 test("the teammates: who is main, the last line, and what needs the user", async () => {
   chats = [mate(PIP, "Pip", { last: { at, from: "teammate", text: 'On it.\nCKANBAN_RESULT: {"status":"done"}' }, fresh: 2 }), mate(MOSS, "Moss", { last: { at, from: "board", what: "ready", text: "Rose boxes" } })];
@@ -660,7 +662,7 @@ test("a reply that was cut off sends its question again; suggested answers send 
   await event({ type: "chat.updated", chat: live });
   (await until(() => document.querySelector<HTMLElement>(".quick-reply"))).click();
   await until(() => sent("/messages").length === 2);
-  expect(sent("/messages")[1]).toEqual({ text: "Yes, go ahead", typed: false });
+  expect(sent("/messages")[1]).toEqual({ text: "Yes, go ahead", typed: false, answers: "r2" });
   expect(page()).not.toContain("ckanban-replies");
 });
 
@@ -801,6 +803,68 @@ test("a check from before the reply failed doesn't say that Claude is signed in 
   await until(() => page().includes("Claude is signed in again. Press Try again."));
 });
 
+/** The board refuses a message because Claude is signed out, as `POST .../messages` says it. */
+const refusal = () => Response.json({ accountBlock: { error: "Pip can't answer now: Claude is signed out.", code: "account-signed-out", ai: `teammate:${PIP}`, until: null, at: new Date().toISOString() } }, { status: 202 });
+const withSignIn = async (run: (set: (loggedIn: boolean) => Promise<void>) => Promise<void>) => {
+  let now: any = signIn(false);
+  const plain = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => (String(path).endsWith("/api/claude-signin") ? Response.json(now) : plain(path, init))) as unknown as typeof fetch;
+  await run(async (loggedIn) => {
+    now = { ...signIn(loggedIn), status: { ...signIn(loggedIn).status, checkedAt: new Date(Date.now() + 5).toISOString() } };
+    await event({ type: "claude-signin.updated", state: now });
+  });
+};
+test("a second message refused while one is held: the held one keeps its Try again, and after signing in the line says to press it", () => withSignIn(async (set) => {
+  entries = cutOff();
+  live.error = "Claude is signed out. Sign in, then press Try again.";
+  live.accountBlock = { ...LIMIT, error: live.error, code: "account-signed-out", until: null, provider: "claude", at: new Date(Date.now() - 1000).toISOString() };
+  answers[`POST chats/${PIP}/messages`] = refusal;
+  await open();
+  await type(box(), "And eggs");
+  await enter();
+  await until(() => page().includes("Your new message is still in the box."));
+  expect(box().value).toBe("And eggs");
+  expect(page()).toContain(live.error);
+  expect(button("Try again")).toBeDefined();
+  expect(document.querySelectorAll(".send-recovery")).toHaveLength(1);
+  await set(true);
+  await until(() => page().includes("Claude is signed in again. Press Try again. Your new message is still in the box."));
+  delete answers[`POST chats/${PIP}/messages`];
+  button("Try again").click();
+  await until(() => sent("/messages").length === 2);
+  expect(sent("/messages")[1]).toEqual({ retry: "tok" });
+  expect(box().value).toBe("And eggs");
+}));
+
+test("a refusal alone goes away once Claude is signed in again; one for another reason stays", () => withSignIn(async (set) => {
+  answers[`POST chats/${PIP}/messages`] = refusal;
+  await open();
+  await type(box(), "And eggs");
+  await enter();
+  await until(() => page().includes("Pip can't answer now: Claude is signed out."));
+  await set(true);
+  await until(() => !page().includes("Claude is signed out."));
+  expect(box().value).toBe("And eggs");
+  answers[`POST chats/${PIP}/messages`] = () => Response.json({ error: "The board is full." }, { status: 409 });
+  await enter();
+  await until(() => page().includes("The board is full."));
+  await set(false); await set(true);
+  await settled(50);
+  expect(page()).toContain("The board is full.");
+}));
+
+test("held by Claude and moved to an AI that is signed out too: the refusal says so", async () => {
+  chats = [mate(PIP, "Pip", { runsOn: { ai: "codex", aiName: "Codex", model: null, effort: null, modelLabel: null } })];
+  entries = cutOff();
+  live.accountBlock = { ...LIMIT, error: "Claude is signed out.", code: "account-signed-out", until: null, provider: "claude", at };
+  answers[`POST chats/${PIP}/messages`] = () => Response.json({ accountBlock: { error: "Codex isn't signed in.", code: "account-signed-out", ai: `teammate:${PIP}`, until: null } }, { status: 202 });
+  await open();
+  await until(() => page().includes("Now on Codex. Press Try again."));
+  await type(box(), "And eggs");
+  await enter();
+  await until(() => page().includes("Codex isn't signed in."));
+});
+
 test("another AI's sign-out isn't over because Claude is signed in", async () => {
   chats = [mate(PIP, "Pip", { runsOn: { ai: "codex", aiName: "Codex", model: null, effort: null, modelLabel: null } })];
   entries = cutOff();
@@ -917,7 +981,133 @@ test("a tapped answer that failed is still a tapped one at Retry", async () => {
   delete answers[`POST chats/${PIP}/messages`];
   again.click();
   await until(() => sent("/messages").length === 2);
-  expect(sent("/messages")).toEqual(Array(2).fill({ text: "Yes, go ahead", typed: false }));
+  expect(sent("/messages")).toEqual(Array(2).fill({ text: "Yes, go ahead", typed: false, answers: "r2" }));
+  expect(new Set(sentIds()).size).toBe(1);
+});
+
+const again = async () => {
+  root.unmount(); document.body.innerHTML = "";
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await open();
+};
+test("a message sent without network stays after a reload, isn't sent by itself, and Retry repeats its id; one that had gone in leaves no bubble", async () => {
+  answers[`POST chats/${PIP}/messages`] = () => { throw new Error("offline"); };
+  await open();
+  await type(box(), "Order flour");
+  await enter();
+  await until(() => page().includes("Retry is safe: it won't go in twice."));
+  expect(Object.keys(localStorage).filter((k) => k.startsWith("ckanban.sending."))).toHaveLength(1);
+  await again();
+  await until(() => page().includes("Retry is safe: it won't go in twice."));
+  expect(document.querySelector(".send-recovery")!.textContent).toContain("Order flour");
+  // The board is back, and the first try had gone in.
+  entries = [said("u1", "Order flour"), reply("r1", "Ordered.")];
+  answers[`POST chats/${PIP}/messages`] = () => Response.json({ ...live, sentBefore: at }, { status: 202 });
+  source.onopen?.();
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("Ordered."));
+  expect(sent("/messages")).toHaveLength(1);
+  button("Retry failed message").click();
+  await until(() => !document.querySelector(".send-recovery"));
+  await settled(50);
+  expect(sent("/messages")).toEqual(Array(2).fill({ text: "Order flour", typed: true }));
+  expect(new Set(sentIds()).size).toBe(1);
+  expect(sentIds()[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(document.querySelectorAll(".conv-msg.user")).toHaveLength(1);
+  expect(Object.keys(localStorage).filter((k) => k.startsWith("ckanban.sending."))).toEqual([]);
+});
+
+const LATE = "This question was answered or has changed. Your answer was not sent.";
+const stopButton = () => document.querySelector<HTMLButtonElement>(".go-btn.stop")!;
+const late = () => Response.json({ error: LATE }, { status: 409 });
+const hold = async (el: Element) => { el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); await settled(); };
+test("an answer tapped too late says so and is read again; at Retry too, and then no Retry is left", async () => {
+  entries = [said("u1", "Go"), reply("r2", 'Shall I?\n<ckanban-replies>["Yes, go ahead"]</ckanban-replies>')];
+  answers[`POST chats/${PIP}/messages`] = () => { entries = [...entries, said("u2", "No"), reply("r3", "Fine, I won't.")]; return late(); };
+  await open();
+  (await until(() => document.querySelector<HTMLElement>(".quick-reply"))).click();
+  await until(() => page().includes(LATE) && page().includes("Fine, I won't."));
+  expect(button("Retry failed message")).toBeUndefined();
+  button("Dismiss").click(); await settled();
+  expect(page()).not.toContain(LATE);
+  // The network was away at the first try.
+  entries = [reply("r4", 'And now?\n<ckanban-replies>["Yes, now"]</ckanban-replies>')];
+  answers[`POST chats/${PIP}/messages`] = () => { throw new Error("offline"); };
+  await event({ type: "chat.updated", chat: live });
+  (await until(() => document.querySelector<HTMLElement>(".quick-reply"))).click();
+  const retry = await until(() => button("Retry failed message"));
+  answers[`POST chats/${PIP}/messages`] = late;
+  retry.click();
+  await until(() => page().includes(LATE));
+  expect(button("Retry failed message")).toBeUndefined();
+  expect(document.querySelectorAll(".send-recovery")).toHaveLength(1);
+  expect(sent("/messages").at(-1)).toEqual({ text: "Yes, now", typed: false, answers: "r4" });
+});
+
+test("a suggested answer put in the box names its reply while it is unchanged; told that it came too late, he can still send the words", async () => {
+  entries = [reply("r2", 'Shall I?\n<ckanban-replies>["Yes, go ahead"]</ckanban-replies>')];
+  await open();
+  const chip = () => until(() => document.querySelector<HTMLElement>(".quick-reply"));
+  await hold(await chip());
+  await until(() => box().value === "Yes, go ahead");
+  await type(box(), "Yes, go ahead on Friday");
+  await enter();
+  await until(() => sent("/messages").length === 1);
+  expect(sent("/messages")[0]).toEqual({ text: "Yes, go ahead on Friday", typed: true });
+  root.unmount(); document.body.innerHTML = "";
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  answers[`POST chats/${PIP}/messages`] = late;
+  await open();
+  await hold(await chip());
+  await enter();
+  await until(() => page().includes(LATE));
+  expect(sent("/messages")[1]).toEqual({ text: "Yes, go ahead", typed: false, answers: "r2" });
+  // The words are back, and sending them after that is a message of its own.
+  expect(box().value).toBe("Yes, go ahead");
+  delete answers[`POST chats/${PIP}/messages`];
+  await enter();
+  await until(() => sent("/messages").length === 3);
+  expect(sent("/messages")[2]).toEqual({ text: "Yes, go ahead", typed: false });
+});
+
+test("Stop right after one reply followed another means the one he saw; when that had ended he is told, and the next press stops the new one", async () => {
+  live = { ...live, running: true, reply: "one" };
+  entries = [said("u1", "First"), said("u2", "Second", { queued: true })];
+  await open();
+  await settled(850); // Stop takes no tap right after it came.
+  live = { ...live, reply: "two" };
+  await event({ type: "chat.updated", chat: live });
+  // The page knows of the new one at once; what he sees changes half a second later, and only then his moment begins.
+  await settled(850);
+  answers[`POST chats/${PIP}/stop`] = () => Response.json({ ok: true, stopped: false });
+  stopButton().click();
+  await until(() => page().includes("That reply had just ended. Press Stop again to stop the next one."));
+  expect(page()).not.toContain("Stopping…");
+  answers[`POST chats/${PIP}/stop`] = () => Response.json({ ok: true, stopped: true });
+  (await until(() => stopButton() && !stopButton().disabled && stopButton())).click();
+  await until(() => sent("/stop").length === 2);
+  expect(sent("/stop")).toEqual([{ reply: "one" }, { reply: "two" }]);
+  await until(() => page().includes("Stopping…"));
+  // The next in line starts: it isn't the one being stopped, and after a moment Stop means it.
+  live = { ...live, reply: "three" };
+  await event({ type: "chat.updated", chat: live });
+  await until(() => !page().includes("Stopping…"));
+  await settled(1500);
+  stopButton().click();
+  await until(() => sent("/stop").length === 3);
+  expect(sent("/stop")[2]).toEqual({ reply: "three" });
+});
+
+test("a board from before the replies' own ids: Stop stops whatever runs", async () => {
+  live = { ...live, running: true };
+  await open();
+  await settled(850);
+  answers[`POST chats/${PIP}/stop`] = () => Response.json({ ok: true });
+  stopButton().click();
+  await until(() => sent("/stop").length === 1);
+  await settled(20);
+  expect(sent("/stop")).toEqual([{}]);
+  expect(page()).toContain("Stopping…");
 });
 
 test("a kept line that was taken out or replaced says so in words", async () => {
@@ -952,6 +1142,25 @@ test("the chat in front counts as seen; with a ticket over the page or the windo
   }
   document.dispatchEvent(new Event("visibilitychange"));
   await until(() => sent("/seen").length === 1);
+});
+
+test("news counts as read only while somebody uses the window: after 3 minutes without a touch it waits for the next one", async () => {
+  await open();
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 180_000;
+    chats = [mate(PIP, "Pip", { fresh: 1 })];
+    await event({ type: "chatpage.updated", bot: PIP });
+    await until(() => document.querySelector(".chatp-mate .chatp-fresh"));
+    await settled(50);
+    expect(sent("/seen")).toEqual([]);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+    await until(() => sent("/seen").length === 1);
+    // In use, the next news is read at once.
+    chats = [mate(PIP, "Pip", { fresh: 2 })];
+    await event({ type: "chatpage.updated", bot: PIP });
+    await until(() => sent("/seen").length === 2);
+  } finally { Date.now = real; }
 });
 
 test("a draft stays with its own chat", async () => {
@@ -1018,4 +1227,37 @@ test("Change opens what it keeps in mind; Save sends the revision it was read at
   (await until(() => button("Undo last change"))).click();
   await until(() => sent("/undo").length);
   expect(sent("/undo")).toEqual([{ revision: 4, target: 3 }]);
+});
+
+test("words he types himself are his, also when an earlier suggestion had the same words", async () => {
+  entries = [reply("r2", 'Shall I order?\n<ckanban-replies>["Yes"]</ckanban-replies>')];
+  await open();
+  await hold(await until(() => document.querySelector<HTMLElement>(".quick-reply")));
+  await until(() => box().value === "Yes");
+  await enter();
+  await until(() => sent("/messages").length === 1);
+  entries = [...entries, said("u3", "Yes"), reply("r3", "Ordered. Shall I tell the baker too?")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("tell the baker"));
+  await type(box(), "Yes");
+  await enter();
+  await until(() => sent("/messages").length === 2);
+  expect(sent("/messages")[1]).toEqual({ text: "Yes", typed: true });
+});
+test("the same after Edit was emptied and something else was written", async () => {
+  entries = [reply("r2", 'Shall I order?\n<ckanban-replies>["Yes"]</ckanban-replies>')];
+  await open();
+  await hold(await until(() => document.querySelector<HTMLElement>(".quick-reply")));
+  await until(() => box().value === "Yes");
+  await type(box(), "");
+  await type(box(), "No, wait");
+  await enter();
+  await until(() => sent("/messages").length === 1);
+  entries = [...entries, said("u3", "No, wait"), reply("r3", "Fine. Shall I ask again tomorrow?")];
+  await event({ type: "chat.updated", chat: live });
+  await until(() => page().includes("ask again tomorrow"));
+  await type(box(), "Yes");
+  await enter();
+  await until(() => sent("/messages").length === 2);
+  expect(sent("/messages")[1]).toEqual({ text: "Yes", typed: true });
 });
