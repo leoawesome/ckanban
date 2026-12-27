@@ -19,13 +19,27 @@ export type ChatRow = { uuid: string; at: string; layout: TurnLayout; tickets: N
 
 const named = (t: { board: string; ticketId: string; title: string }): NamedTicket => ({ key: `${t.board}/${t.ticketId}`, board: t.board, id: t.ticketId, title: t.title });
 
-export function chatRows(entries: ChatEntry[], now = Date.now()): ChatRow[] {
+const day = (at: string) => new Date(at).toDateString();
+const isNews = (e: ChatEntry) => e.kind === "news" || e.kind === "reminder";
+
+/** The first of the board's lines after `seen`, the user's last look: the ones the count counts. Null: none, or it may
+ *  stand in older messages that aren't loaded (`whole`: all of them are). */
+export function firstNews(entries: ChatEntry[], seen: string | null, whole: boolean): string | null {
+  const from = seen ? Date.parse(seen) : NaN;
+  const after = (e: ChatEntry) => Date.parse(e.at) > from;
+  if (isNaN(from) || !entries.length || (!whole && after(entries[0]))) return null;
+  return entries.find((e) => isNews(e) && after(e))?.uuid ?? null;
+}
+
+/** `fresh`: the entry the "New" line stands over (`firstNews`). */
+export function chatRows(entries: ChatEntry[], now = Date.now(), fresh: string | null = null): ChatRow[] {
   const rows: Omit<ChatRow, "layout">[] = [];
   const told = (e: ChatNews): NamedTicket => ({ ...named(e), news: { what: e.what, at: e.at } });
   for (const e of entries) {
     const last = rows.at(-1) as ChatRow | undefined;
     if (e.kind === "news") {
-      if (last?.kind === "news") {
+      // A row of news breaks at midnight and at the "New" line.
+      if (last?.kind === "news" && e.uuid !== fresh && day(e.at) === day(last.at)) {
         last.list.push(e);
         last.at = e.at;
         // Each ticket once, where its newest line stands.
@@ -33,8 +47,13 @@ export function chatRows(entries: ChatEntry[], now = Date.now()): ChatRow[] {
       } else rows.push({ uuid: e.uuid, at: e.at, kind: "news", list: [e], tickets: [told(e)] } as Omit<ChatRow, "layout">);
     } else rows.push({ uuid: e.uuid, at: e.at, kind: e.kind, e, tickets: e.kind === "reply" ? e.tickets.map(named) : [] } as Omit<ChatRow, "layout">);
   }
-  const layout = layoutTurns(rows.map((r) => ({ speaker: r.kind === "user" ? "user" : "teammate", at: r.at, reply: r.kind === "reply" })), now);
-  return rows.map((r, i) => ({ ...r, layout: i ? layout[i] : { ...layout[i], divider: dividerLabel(r.at, now) } }) as ChatRow);
+  const from = (r: Omit<ChatRow, "layout">) => (r as ChatRow).kind === "news" ? (r as Extract<ChatRow, { kind: "news" }>).list[0].at : r.at;
+  const layout = layoutTurns(rows.map((r) => ({ speaker: r.kind === "user" ? "user" : "teammate", at: r.at, from: from(r), reply: r.kind === "reply" })), now);
+  return rows.map((r, i) => {
+    const time = dividerLabel(from(r), now);
+    const divider = r.uuid === fresh ? `New · ${time}` : i ? layout[i].divider : time;
+    return { ...r, layout: { ...layout[i], divider } } as ChatRow;
+  });
 }
 
 /** The last row that names each ticket. */

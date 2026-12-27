@@ -1190,6 +1190,141 @@ test("news counts as read only while somebody uses the window: after 3 minutes w
   } finally { Date.now = real; }
 });
 
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const told = (id: string, min: number) => ({ uuid: `n-${id}`, at: ago(min), kind: "news", what: "ready", board: "shop", ticketId: id, title: id, text: "" });
+/** The chat's time lines and what stands in it, in order. */
+const inOrder = () => [...document.querySelectorAll(".chat-log .time-divider, .chat-log .tk-title, .chat-log .tk.name, .chat-log .conv-msg.user")].map((e) => e.classList.contains("time-divider") ? (/^New · /.test(e.textContent!) ? "NEW" : "time") : e.textContent!.trim());
+const setVisible = (v: "visible" | "hidden") => {
+  Object.defineProperty(document, "visibilityState", { value: v, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+
+test("a New line stands where the news since the last look begins, and stays once it counts as read", async () => {
+  chats = [mate(PIP, "Pip", { fresh: 3, seenAt: ago(8) })];
+  entries = [told("a", 12), told("b", 11), told("c", 10), { ...said("u", "Good night"), at: ago(7) }, told("d", 6), told("e", 5), told("f", 4)];
+  await open();
+  const want = ["time", "a", "b", "c", "Good night", "NEW", "d", "e", "f"];
+  await until(() => inOrder().includes("f"));
+  expect(inOrder()).toEqual(want);
+  await until(() => sent("/seen").length === 1);
+  chats = [mate(PIP, "Pip", { fresh: 0, seenAt: ago(0) })];
+  await event({ type: "chatpage.updated", bot: PIP });
+  await settled(400);
+  expect(inOrder()).toEqual(want);
+  // While he looks: no other line, and this one stays.
+  entries = [...entries, told("g", 0)];
+  chats = [mate(PIP, "Pip", { fresh: 1, seenAt: ago(0.01) })];
+  await event({ type: "chatpage.updated", bot: PIP });
+  await until(() => inOrder().includes("g"));
+  expect(inOrder()).toEqual([...want, "g"]);
+});
+
+test("in a row of news the New line stands between the old and the new; without a last look there is none", async () => {
+  entries = ["a", "b", "c", "d", "e", "f"].map((id, i) => told(id, 9 - i));
+  chats = [mate(PIP, "Pip", { fresh: 3, seenAt: ago(6.5) })];
+  await open();
+  await until(() => inOrder().includes("f"));
+  expect(inOrder()).toEqual(["time", "a", "b", "c", "NEW", "d", "e", "f"]);
+  root.unmount(); document.body.innerHTML = "";
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  chats = [mate(PIP, "Pip", { fresh: 6, seenAt: null })];
+  await open();
+  await until(() => inOrder().includes("f"));
+  expect(inOrder()).toEqual(["time", "a", "b", "c", "d", "e", "f"]);
+});
+
+test("news while he looks makes no New line; news while the window is hidden, or nobody was there for 10 minutes, does", async () => {
+  entries = [told("a", 9)];
+  chats = [mate(PIP, "Pip", { seenAt: ago(1) })];
+  const more = async (id: string, seenAt: string) => {
+    entries = [...entries, told(id, 0)];
+    chats = [mate(PIP, "Pip", { fresh: 1, seenAt })];
+    await event({ type: "chatpage.updated", bot: PIP });
+    await until(() => inOrder().includes(id));
+    await settled(400);
+  };
+  await open();
+  await until(() => inOrder().includes("a"));
+  await more("b", ago(1));
+  expect(inOrder()).toEqual(["time", "a", "b"]);
+  const between = ago(0);
+  await settled(20);
+  try {
+    setVisible("hidden");
+    await more("c", between);
+    setVisible("visible");
+    await settled();
+  } finally { setVisible("visible"); }
+  expect(inOrder()).toEqual(["time", "a", "b", "NEW", "c"]);
+  const real = Date.now, then = ago(0);
+  await settled(20);
+  try {
+    Date.now = () => real() + 11 * 60_000;
+    entries = [...entries, { ...told("d", 0), at: new Date(real() + 10 * 60_000).toISOString() }];
+    chats = [mate(PIP, "Pip", { fresh: 1, seenAt: then })];
+    await event({ type: "chatpage.updated", bot: PIP });
+    await until(() => inOrder().includes("d"));
+    await settled(400);
+    expect(inOrder().slice(-3)).toEqual(["c", "NEW", "d"]);
+  } finally { Date.now = real; }
+});
+
+test("back at a phone's window, news that is read only after the connection is back still gets the New line", async () => {
+  entries = [told("a", 9)];
+  chats = [mate(PIP, "Pip", { seenAt: ago(5) })];
+  await open();
+  await until(() => inOrder().includes("a"));
+  try {
+    setVisible("hidden");
+    await settled();
+  } finally { setVisible("visible"); }
+  entries = [...entries, told("b", 3)];
+  chats = [mate(PIP, "Pip", { fresh: 1, seenAt: ago(5) })];
+  await event({ type: "chatpage.updated", bot: PIP });
+  await until(() => inOrder().includes("NEW"));
+  expect(inOrder()).toEqual(["time", "a", "NEW", "b"]);
+});
+
+test("the main tile counts what needs the user as the list does, also what nobody here handed out", async () => {
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss")];
+  all = [...["a", "b", "c", "d"].map((id) => ticket(id, "asks")), ticket("roses", "asks", { by: null }), ticket("hers", "asks", { by: MOSS })];
+  await open();
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
+  await until(() => rows()[0]?.textContent!.includes("need you"));
+  expect(rows()[0].textContent).toContain("5 need you");
+  expect(rows()[1].textContent).toContain("1 needs you");
+});
+
+test("the arrow to the newest message steps aside while a button of a ticket's row lies under it, and is back after", async () => {
+  const watching: { el: Element; tell: (on: boolean) => void }[] = [];
+  const before = globalThis.IntersectionObserver;
+  Object.assign(globalThis, { IntersectionObserver: class {
+    constructor(private cb: (l: object[]) => void, private o?: { rootMargin?: string }) {}
+    observe(el: Element) { if (this.o?.rootMargin) watching.push({ el, tell: (isIntersecting) => this.cb([{ target: el, isIntersecting }]) }); }
+    unobserve() {} disconnect() { for (let i = watching.length; i--;) if ((watching[i] as any).by === this) watching.splice(i, 1); }
+  } });
+  try {
+    entries = [reply("r1", "Look.", { tickets: [named("Hours")] })];
+    tickets = [ticket("Hours", "check")];
+    await open();
+    await until(() => button("Mark done: Hours"));
+    const log = document.querySelector<HTMLElement>(".chat-log")!;
+    Object.defineProperty(log, "scrollHeight", { value: 3000, configurable: true });
+    Object.defineProperty(log, "clientHeight", { value: 500, configurable: true });
+    log.scrollTop = 1000;
+    log.dispatchEvent(new Event("scroll"));
+    await until(() => button("Jump to the latest message"));
+    await until(() => watching.some((w) => w.el === button("Mark done: Hours")));
+    const aside = () => document.querySelector(".chat-jump")!.classList.contains("aside");
+    const last = watching.findLast((w) => w.el === button("Mark done: Hours"))!;
+    expect(aside()).toBe(false);
+    last.tell(true);
+    await until(aside);
+    last.tell(false);
+    await until(() => !aside());
+  } finally { Object.assign(globalThis, { IntersectionObserver: before }); }
+});
+
 test("a draft stays with its own chat", async () => {
   chats.push(mate(MOSS, "Moss"));
   await open();

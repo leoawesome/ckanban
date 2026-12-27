@@ -100,7 +100,13 @@ describe("the Chat page", () => {
 
   test("new lines count until the user has seen the chat, and a deleted ticket says so", async () => {
     expect((await asUser(d.url, "GET", "/api/chat-page")).data).toMatchObject({ fresh: 3, chats: [{ fresh: 3, last: { from: "board", what: "reminder", text: "Call the printer" } }] });
+    // Where the news since the last look begins; the look itself moves it.
+    const seenAt = async () => (await d.api("GET", "/api/chat-page")).data.chats[0].seenAt;
+    expect(await seenAt()).toBeNull();
+    const looked = Date.now();
     expect((await asUser(d.url, "POST", `${chat}/seen`, {})).status).toBe(200);
+    expect(new Date(await seenAt()).toISOString()).toBe(await seenAt());
+    expect(Date.parse(await seenAt())).toBeGreaterThanOrEqual(looked);
     expect((await d.api("GET", "/api/chat-page")).data.fresh).toBe(0);
     expect((await asUser(d.url, "DELETE", "/api/profiles/two/tickets/t_20261201_same")).status).toBeLessThan(300);
     expect((await asUser(d.url, "GET", chat)).data.tickets["two/t_20261201_same"]).toMatchObject({ state: "gone", title: null });

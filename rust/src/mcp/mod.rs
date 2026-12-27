@@ -19,7 +19,7 @@ mod proposals;
 mod reads;
 mod schedules;
 pub mod send_cards;
-mod text;
+pub mod text;
 mod tickets;
 mod workflow;
 

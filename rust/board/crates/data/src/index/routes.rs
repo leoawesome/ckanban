@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use ckanban_core::home::DataDir;
+use ckanban_core::time::{iso, parse_date};
 use serde_json::{Map, Value, json};
 
 use super::attention::form_waiting;
@@ -114,6 +115,14 @@ pub fn said_above(t: &Tk, session: Option<&Value>) -> Option<Value> {
     let text = short(&super::ask::first_sentence(&reply));
     let ask = super::ask::ask_line(&reply).filter(|a| !super::ask::is_question(a) && !text.contains(a.as_str()));
     (!text.is_empty()).then(|| serde_json::json!({ "text": text, "ask": ask }))
+}
+
+/// What a plan that waits for Start work says beside its request, `{text, ask: null}`: the whole reply without the
+/// sentence `ask_of` shows. None when that finds none (the row then has the last words already) or nothing is left.
+pub fn said_of_plan(session: Option<&Value>) -> Option<Value> {
+    let reply = super::ask::without_result(last_said(session).filter(|x| !only_a_form(x))?);
+    let text = short(&super::ask::without_ask(&reply)?);
+    (!text.is_empty()).then(|| json!({ "text": text, "ask": null }))
 }
 
 /// A question asked in words, not in a form, a key box or a card (the page's `ASKED_IN_WORDS`).
@@ -553,23 +562,38 @@ impl Reads {
 
     /// `GET /api/tickets?scope=find`: tickets of every board together, newest first, a page at a time, from the index in
     /// memory. `q`: every word must be in the title, description or id (any order and case); finished tickets count too
-    /// then. `after`: `next` of the page before (`<id>/<board>`: two boards can have the same id).
+    /// then. `after`: `next` of the page before (`<id>/<board>`: two boards can have the same id). `doneSince` (ISO): only
+    /// what was finished since then, latest finished first; `next` then starts with that time, for two of one moment.
     fn find(&self, query: &str, boards: &[(String, Value)]) -> Answer {
         let status = param(query, "status").filter(|s| !s.is_empty());
         if let Some(s) = status.as_deref().filter(|s| !STATUSES.contains(s)) {
             return error(400, format!("status must be one of {} (not {s})", STATUSES.join(", ")));
         }
+        let since = match param(query, "doneSince").filter(|s| !s.is_empty()).map(|s| parse_date(&s).ok_or(s)) {
+            Some(Err(s)) => return error(400, format!("doneSince must be a time like 2026-12-26T08:00:00.000Z (not {s})")),
+            Some(Ok(_)) if status.as_deref().is_some_and(|s| s != "done") => return error(400, "doneSince lists finished tickets: leave out status, or use done"),
+            x => x.and_then(Result::ok),
+        };
         let words: Vec<String> = param(query, "q").unwrap_or_default().to_lowercase().split_whitespace().map(str::to_string).collect();
         let tool = param(query, "tool").as_deref() == Some("1");
         let after = param(query, "after").unwrap_or_default();
-        let after = after.split_once('/');
+        // The place in the list: when it was finished (0 without `doneSince`), id, board.
+        let after = match (since, &after.splitn(3, '/').collect::<Vec<_>>()[..]) {
+            (Some(_), [at, id, board]) if parse_date(at).is_some() => Some((parse_date(at).unwrap_or(0.0) as i64, id.to_string(), board.to_string())),
+            (Some(_), _) if !after.is_empty() => return error(400, "after must be the next of the page before, with the same doneSince"),
+            (None, _) => after.split_once('/').map(|(id, board)| (0, id.to_string(), board.to_string())),
+            _ => None,
+        };
         let limit = param(query, "limit").and_then(|l| l.parse::<usize>().ok()).filter(|l| *l > 0).unwrap_or(FIND_PAGE).min(FIND_MAX);
         let lists: Vec<_> = boards.iter().map(|(slug, name)| (slug, name, self.index.list(slug))).collect();
         let mut found: Vec<(&Tk, usize)> = Vec::new();
         for (b, (_, _, list)) in lists.iter().enumerate() {
             for &i in list.newest() {
                 let t = list.at(i);
-                let column = status.as_deref().map_or(!words.is_empty() || t.status != "done", |s| t.status == s);
+                let column = match since {
+                    Some(from) => t.status == "done" && finished(t).is_some_and(|at| at >= from),
+                    None => status.as_deref().map_or(!words.is_empty() || t.status != "done", |s| t.status == s),
+                };
                 if !column || (t.tool && !tool) {
                     continue;
                 }
@@ -582,12 +606,15 @@ impl Reads {
                 found.push((t, b));
             }
         }
-        let place = |x: &(&Tk, usize)| (x.0.id.clone(), lists[x.1].0.clone());
+        let place = |x: &(&Tk, usize)| (since.and_then(|_| finished(x.0)).unwrap_or(0.0) as i64, x.0.id.clone(), lists[x.1].0.clone());
         found.sort_by_cached_key(|x| std::cmp::Reverse(place(x)));
         let total = found.len();
-        let from = after.map_or(0, |(id, board)| found.partition_point(|x| place(x) >= (id.to_string(), board.to_string())));
+        let from = after.map_or(0, |a| found.partition_point(|x| place(x) >= a));
         let page = &found[from..total.min(from + limit)];
-        let next = (from + page.len() < total).then(|| page.last().map(place)).flatten().map(|(id, board)| format!("{id}/{board}"));
+        let next = (from + page.len() < total).then(|| page.last().map(place)).flatten().map(|(at, id, board)| match since {
+            Some(_) => format!("{}/{id}/{board}", iso(at as f64)),
+            None => format!("{id}/{board}"),
+        });
         // Who sits there is an id: its handle is what a reader (and a mention) needs.
         let bots = crate::team::bots::Store::new(self.index.root()).list(None).map(|r| r.bots).unwrap_or_default();
         let mut seats: std::collections::HashMap<usize, (Map<String, Value>, super::desk::People)> = Default::default();
@@ -605,7 +632,7 @@ impl Reads {
                 let who = people.sits(list, t, profile);
                 let handle = bots.iter().find(|b| b.id == who).map_or(who.as_str(), |b| b.profile.name.as_str());
                 json!({
-                    "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status,
+                    "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status, "doneAt": t.get("doneAt").filter(|_| t.status == "done"),
                     "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "said": said, "since": since, "who": who, "handle": handle,
                     "parentId": t.parent_id, "rests": super::desk::rests_json(list, t, &attention, &|id| self.live.running(slug, id)),
                 })
@@ -679,6 +706,11 @@ impl Reads {
     }
 }
 
+/// When it was finished, as a number. None without a time.
+fn finished(t: &Tk) -> Option<f64> {
+    t.s("doneAt").and_then(parse_date)
+}
+
 /// Tickets a page of `scope=find` holds, and at most.
 const FIND_PAGE: usize = 50;
 const FIND_MAX: usize = 200;
@@ -702,6 +734,25 @@ pub(super) mod tests {
         assert_eq!(result_of(&t(json!({ "id": "a", "tryIt": { "text": "Open it" } })), Some(&words)).as_deref(), Some("Try this: Open it"));
         assert_eq!(result_of(&t(json!({ "id": "a", "tryIt": { "text": "" } })), Some(&words)).as_deref(), Some("All baked."));
         assert_eq!(result_of(&t(json!({ "id": "a" })), None), None);
+    }
+
+    #[test]
+    fn what_a_ready_plan_says_beside_its_request() {
+        let said = |text: &str| said_of_plan(Some(&json!({ "lastMessage": { "role": "assistant", "text": text } }))).map(|x| x["text"].as_str().unwrap().to_string());
+        let of = |text: &str| said(text).unwrap();
+        assert_eq!(of("The plan is ready. **Press Start work to begin.** It can't take bookings yet."), "The plan is ready. It can't take bookings yet.");
+        // The dot after the bold goes with it, and a paragraph of its own needs none.
+        assert_eq!(of("## Plan\n\nThree pages.\n\n**Press Start work to begin**. No payments yet."), "Plan Three pages. No payments yet.");
+        assert_eq!(of("Three pages.\n\n**Press Start work to begin**\n\n- No payments yet\nCKANBAN_RESULT: {}"), "Three pages. No payments yet");
+        // Bold inside a sentence: that one stays whole.
+        assert_eq!(of("Three pages. **Press Start work now** once the baker sent the prices."), "Three pages. Press Start work now once the baker sent the prices.");
+        // A request too long for its line goes whole.
+        assert_eq!(of(&format!("Three pages. **Press {}.** No payments.", "字".repeat(300))), "Three pages. No payments.");
+        assert_eq!(of(&format!("{} **Press Start work to begin.**", "字".repeat(300))).chars().count(), 200);
+        for none in ["**Press Start work to begin.**", "The plan is in the ticket.", "Asked 1 question"] {
+            assert_eq!(said(none), None, "{none}");
+        }
+        assert_eq!(said_of_plan(Some(&json!({ "lastMessage": { "role": "user", "text": "Fine. **Press it now please.**" } }))), None);
     }
 
     #[test]

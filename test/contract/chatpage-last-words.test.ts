@@ -95,6 +95,26 @@ test("a form that comes back with work says above it what was done; one in plann
   expect((await list()).find((t) => t.id === built)).not.toHaveProperty("said");
 }, 60_000);
 
+test("the row of a ready plan says what the plan says, until it starts", async () => {
+  const ask = "Press Start work on the card when you want me to begin.";
+  const reply = `The plan is ready, and I'll build the page myself in one go. **${ask}** The page can't take real bookings until you choose a booking service.`;
+  const start = '\n<ckanban-replies>["Start work"]</ckanban-replies>';
+  const plan = (title: string, text: string) => ({ method: "POST", path: T("one"), body: { title, body: k.s.set(title.toLowerCase().replace(" ", "-"), [{ text: text + start }, { status: "done", summary: "Built.", text: "Built." }]), status: "planning", mode: "auto" } });
+  const [page, bare] = (await k.say("Plan both", [plan("Booking page", reply), plan("Price sign", `**${ask}**`)])).map((m) => m.data.id);
+  await Promise.all([k.told(1, page), k.told(1, bare)]);
+  const row = async (id: string) => (await asUser(k.d.url, "GET", chat)).data.tickets[`one/${id}`];
+  const waits = await row(page);
+  expect(waits).toMatchObject({ ask, said: { text: "The plan is ready, and I'll build the page myself in one go. The page can't take real bookings until you choose a booking service.", ask: null } });
+  expect(waits.answer.buttons).toMatchObject([{ do: "start" }]);
+  expect(await row(bare)).toMatchObject({ ask, said: null });
+  const listed = (await list()).find((t) => t.id === page);
+  expect(listed.ask).toBe(ask);
+  expect(listed).not.toHaveProperty("said");
+  expect((await k.d.api("PATCH", `${T("one")}/${page}`, { status: "ready" })).status).toBe(200);
+  await until(async () => (await row(page)).status !== "planning", 20_000, "the start");
+  expect((await row(page)).said).toBeNull();
+}, 60_000);
+
 test("a finished ticket's row keeps its result, also when the teammate closed it; the teammate's texts stay as they were", async () => {
   const make = (title: string, step: object) => ({ method: "POST", path: T("one"), body: { title, body: k.s.set(title.toLowerCase(), [step as any]), status: "ready", mode: "auto" } });
   const made = await k.say("Bake both", [

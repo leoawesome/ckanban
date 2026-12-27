@@ -258,7 +258,7 @@ impl ChatPage {
                 chats.push(json!({
                     "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": main.as_ref() == Some(&b.id),
                     "running": self.d.chats.is_running(home, &home_id(&b.id)),
-                    "last": last, "fresh": fresh, "runsOn": runs_on(&b.profile.agent),
+                    "last": last, "fresh": fresh, "seenAt": seen[home][&b.id].as_f64().map(time::iso), "runsOn": runs_on(&b.profile.agent),
                 }));
             }
             chats.sort_by(in_order);

@@ -15,6 +15,7 @@ import type { ChatPlace } from "./place";
 import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import type { ChatPageData } from "./useChatPage";
+import { useNewFrom } from "./useNewFrom";
 import { usePageChat } from "./usePageChat";
 import type { TicketToOpen } from "./place";
 
@@ -56,6 +57,8 @@ export function ChatPane(props: ChatPaneProps) {
 
 function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
   const data = usePageChat(chat.bot, home);
+  // Kept here, so the "New" line is still there after a look at a found message.
+  const newFrom = useNewFrom(chat);
   const [dialog, setDialog] = useState<"search" | "rules" | "menu" | null>(null);
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
   const current = ticket && !phone ? `${ticket.board}/${ticket.id}` : null;
@@ -88,7 +91,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         )}
         <TicketLinkContext.Provider value={links}><div className="chatp-body">
           {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onChange={change} onNewest={() => setHit(null)} />
-            : <LiveChat chat={chat} home={home} data={data} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} onChange={change} />}
+            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} onChange={change} />}
         </div></TicketLinkContext.Provider>
       </ChatTeammate.Provider>
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}

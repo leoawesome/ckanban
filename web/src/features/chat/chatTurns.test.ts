@@ -36,6 +36,16 @@ test("layoutTurns: a time divider after an hour's pause or a day change, which a
   expect(days[1].start).toBe(true);
 });
 
+test("layoutTurns: a row that began earlier is measured from its start, and what follows it from its end", () => {
+  const l = layoutTurns([
+    { speaker: "claude", at: at(0) },
+    { speaker: "claude", from: at(5), at: at(100) },
+    { speaker: "claude", from: at(110), at: at(300) },
+    { speaker: "claude", from: at(400), at: at(410) },
+  ], NOW);
+  expect(l.map((x) => x.divider)).toEqual([null, null, null, dividerLabel(at(400), NOW)]);
+});
+
 test("dividerLabel: Today and Yesterday, else the date", () => {
   const now = new Date(2026, 9, 25, 15, 0).getTime();
   expect(dividerLabel(new Date(2026, 9, 25, 14, 5).toISOString(), now)).toStartWith("Today ");

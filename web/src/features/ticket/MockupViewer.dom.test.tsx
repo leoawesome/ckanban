@@ -237,3 +237,93 @@ test("a # link inside a mockup scrolls to its place instead of loading the board
   expect(scrolled).toHaveBeenCalledTimes(1);
   expect(tap("#out")).toBe(false);
 });
+
+// Words written on the design the form has picked are a note to it: the pick stays. On another design they stand alone.
+const layout: Q = { question: "Which layout?", multiSelect: false, options: [{ label: "A", mockup: "a.html", recommended: true }, { label: "B", mockup: "b.html" }] };
+const closeIt = () => click(dialog()!.querySelector<HTMLElement>("[aria-label=Close]")!);
+/** The picked options, without the "Recommended" beside one. */
+const chosen = () => picked().map((t) => t!.replace("Recommended", ""));
+const main = () => click(document.querySelector<HTMLElement>(".qmain")!);
+const own = () => document.querySelector<HTMLTextAreaElement>(".qopts .qother")!;
+const review = () => [...document.querySelectorAll(".qsummary li > span, .qcheck-a")].map((e) => e.textContent);
+/** A tap on a heading of the shown design, and a comment on it. */
+const comment = async (note: string) => {
+  await message({ ck: "ck-comments", type: "pick", part: { kind: "heading", words: "Spring", near: "", selector: "h1", key: "h1|Spring" }, rect: { x: 0, y: 0, w: 10, h: 10 } }, frame()!.contentWindow);
+  await type(note, document.querySelector<HTMLTextAreaElement>(".mc-note")!);
+  await click([...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Add comment")!);
+};
+const LINE = "1. On `mockups/a.html`, heading `Spring` (`h1`): Smaller";
+
+for (const width of [1280, 390]) {
+  test(`words on the picked design keep the pick, in Review and in the message (${width}px)`, async () => {
+    window.happyDOM.setInnerWidth(width);
+    const { onSubmit } = await mount([layout, where]);
+    await preview(0);
+    expect(use().textContent).toBe(" Picked");
+    await type("Make the heading a bit smaller", remark());
+    expect(use().textContent).toBe(" Picked");
+    await closeIt();
+    expect(chosen()).toEqual(["A"]);
+    await main();
+    await main();
+    expect(review()[0]).toBe("A; Make the heading a bit smaller");
+    expect(onSubmit).not.toHaveBeenCalled();
+    await main();
+    expect(onSubmit.mock.calls[0][0]).toContain("- Which layout? → A; Make the heading a bit smaller");
+  });
+}
+
+test("a numbered comment on the picked design keeps the pick, also once it is taken out again", async () => {
+  await mount([layout, where]);
+  await preview(0);
+  await comment("Smaller");
+  expect([remark().value, use().textContent]).toEqual([LINE, " Picked"]);
+  await type("", remark());
+  await closeIt();
+  expect([own().value, chosen()]).toEqual(["", ["A"]]);
+});
+
+test("one question: words on the design it starts with keep it, and only its button sends", async () => {
+  const { onSubmit } = await mount([layout]);
+  await preview(0);
+  await type("Smaller", remark());
+  await key(remark(), "Enter");
+  expect([dialog(), chosen(), onSubmit.mock.calls.length]).toEqual([null, ["A"], 0]);
+  await main();
+  expect(onSubmit.mock.calls).toEqual([["My answers:\n- Which layout? → A; Smaller"]]);
+});
+
+test("words or a comment on another design than the picked one stand alone", async () => {
+  await mount([layout, where]);
+  await preview(0);
+  await flip("Next");
+  await type("Too busy", remark());
+  expect(use().textContent).toBe("Use this design");
+  await closeIt();
+  expect([chosen(), own().value]).toEqual([[], "Too busy"]);
+  act(() => root.unmount());
+  await mount([layout, where]);
+  await preview(1);
+  await comment("Too busy");
+  await closeIt();
+  expect(chosen()).toEqual([]);
+});
+
+test("spaces in the window make no pick, and the form's own box still takes a filled-in one away", async () => {
+  await mount([layout, where]);
+  await preview(0);
+  await type("  ", remark());
+  await closeIt();
+  expect(chosen()).toEqual(["A"]);
+  await type("Something else", own());
+  expect(chosen()).toEqual([]);
+});
+
+test("words written on the picked design, then taken out: it stays picked", async () => {
+  await mount([layout, where]);
+  await preview(0);
+  await type("Smaller", remark());
+  await type("", remark());
+  await closeIt();
+  expect([chosen(), own().placeholder]).toEqual([["A"], "Add a note to your pick"]);
+});

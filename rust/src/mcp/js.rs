@@ -329,6 +329,19 @@ pub fn local_time(iso: &str) -> String {
     }
 }
 
+/// A day or a time a tool is given, in ms: a plain day is its midnight on this Mac (not UTC, as `new Date` reads it), and
+/// a time may stand after a space, as `local_time` writes it.
+pub fn day_or_time(v: &str) -> Option<i64> {
+    use ckanban_core::time::parse_date;
+    let v = trim(v);
+    let at = match (v.len(), parse_date(v)) {
+        // A day whose midnight the clock change skips begins an hour later.
+        (10, Some(_)) => parse_date(&format!("{v}T00:00")).or_else(|| parse_date(&format!("{v}T01:00"))),
+        (_, at) => at.or_else(|| parse_date(&v.replacen(' ', "T", 1))),
+    };
+    at.map(|ms| ms as i64)
+}
+
 /// `localTime` of a JSON value (String(undefined) etc. are invalid dates).
 pub fn local_time_of(v: Option<&Value>) -> String {
     match v {

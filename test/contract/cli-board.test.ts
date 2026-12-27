@@ -152,12 +152,12 @@ describe("ticket chat, comment, stop, delete", () => {
 
 describe("ticket list, show, create, update: what is sent", () => {
   test("list: the query string in URLSearchParams order, and the More line repeats the flags", async () => {
-    serve(() => ({ json: { tickets: [ticket({ status: "done", tags: ["ui"] })], total: 5, doneLeft: 0, next: ID } }));
-    const r = await run(["ticket", "list", "--status", "Done", "--query", "  fix it ", "--limit", "2.7", "--after", "t_x", "--include-tool"]);
+    serve(() => ({ json: { tickets: [ticket({ status: "done", doneAt: "2026-12-26T08:20:00.000Z", tags: ["ui"] })], total: 5, doneLeft: 0, next: ID } }));
+    const r = await run(["ticket", "list", "--status", "Done", "--query", "  fix it ", "--limit", "2.7", "--after", "t_x", "--include-tool"], { env: { TZ: "Asia/Tokyo" } });
     expect(calls()[0].path).toBe("/api/profiles/alpha/tickets?scope=list&status=done&tool=1&q=fix+it&limit=2&after=t_x");
     expect(r.stdout).toBe([
       `Board alpha, matching "fix it" in done, newest first: 1 of 5 (after t_x).`,
-      `${ID}  [done]  Fix it  (#ui)`,
+      `${ID}  [done]  Fix it  (#ui)  done 2026-12-26 17:20`,
       `More: ckanban ticket list --status Done --query "  fix it " --limit 2 --include-tool --after ${ID}.`,
     ].join("\n") + "\n");
     serve(() => ({ json: { tickets: [], total: 0, doneLeft: 1, next: null } }));
@@ -183,6 +183,8 @@ describe("ticket list, show, create, update: what is sent", () => {
     serve((r) => (r.path.includes("/comments") ? { json: { comments: [], earlier: 0, total: 0 } } : { json: ticket() }));
     await run(["ticket", "show", ID, "--comments-before", "-1"]);
     expect(calls().map((s) => s.path)).toContain(`/api/profiles/alpha/tickets/${ID}/comments?last=50`);
+    serve((r) => (r.path.includes("/comments") ? { json: { comments: [], earlier: 0, total: 0 } } : { json: ticket({ status: "done", doneAt: "2026-12-26T08:20:00.000Z" }) }));
+    expect((await run(["ticket", "show", ID], { env: { TZ: "Asia/Tokyo" } })).stdout).toContain("\nstatus: done\ndone: 2026-12-26 17:20\nmode: ");
   });
 
   test("create: body defaults, title from the words, --needs and --tags cleaned, stdin body", async () => {

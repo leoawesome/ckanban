@@ -29,9 +29,10 @@ import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
 import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
-import { chatRows, splitReplies } from "./chatRows";
+import { chatRows, firstNews, splitReplies } from "./chatRows";
 import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
+import { useAside } from "./useAside";
 import type { PageChatData } from "./usePageChat";
 import type { TicketToOpen } from "./place";
 
@@ -70,10 +71,12 @@ function useRounds(covered: boolean): number {
   return n.current.rounds;
 }
 
-export function LiveChat({ chat, home, data, phone, covered, current, onOpenTicket, onChange }: {
+export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, onChange }: {
   chat: PageChat;
   home: string;
   data: PageChatData;
+  /** The user's last look before this visit: the "New" line stands over the first news after it. */
+  newFrom: string | null;
   phone: boolean;
   covered: boolean;
   current: string | null;
@@ -328,8 +331,8 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
     const end = shownNow.findLast((e) => e.kind === "user" || e.kind === "reply");
     // A reply that only waits and did nothing yet has no row.
     const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved ? end : null;
-    return { rows: chatRows(shownNow.filter((e) => e !== empty)), dropped: !!empty };
-  }, [entries, goesOn]);
+    return { rows: chatRows(shownNow.filter((e) => e !== empty), undefined, firstNews(entries, newFrom, !view?.older)), dropped: !!empty };
+  }, [entries, goesOn, newFrom, view?.older]);
   const lastRow = rows.at(-1);
   // The board's news and reminders after a reply that was cut off don't take its Retry away.
   const lastSaid = rows.findLast((r) => r.kind === "user" || r.kind === "reply");
@@ -356,6 +359,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
   // A reply after the board's news gets its name line too, as it has once it is saved.
   const afterUser = lastRow?.kind !== "reply" || shown.some((p) => !p.queued);
   askLast.current = !shown.length && !queued.length && !running && !streaming;
+  const aside = useAside(scroller, jump && (jump.fresh ? "new" : "arrow"), rows);
   useWorkingRing(scroller, running || !!stream);
 
   return (
@@ -404,7 +408,7 @@ export function LiveChat({ chat, home, data, phone, covered, current, onOpenTick
         {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} waitsFor={waitsFor} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>
-      <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
+      <div className={`chat-jump${aside ? " aside" : ""}`}>{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
       {failed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
           <span>{view ? "Couldn't refresh messages." : "Couldn't load messages."}</span>

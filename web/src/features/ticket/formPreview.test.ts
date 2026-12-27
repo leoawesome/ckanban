@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { formKey, loadSaved, save, type Store } from "../../lib/drafts";
 import { layersOf, openBackEntry, resetBackEntries } from "../../app/backEntry";
-import { closeOutput, flipTo, isPicked, loadProgress, openOutput, pickAnswer, pickFromPreview, previewOptions, typeAnswer, type FormPreview } from "./formPreview";
+import { closeOutput, flipTo, isPicked, loadProgress, openOutput, markAnswer, pickAnswer, pickFromPreview, previewOptions, typeAnswer, type FormPreview } from "./formPreview";
 import type { Answer, Progress } from "./questionForms";
 
 function memStore(): Store & { data: Map<string, string> } {
@@ -100,6 +100,16 @@ test("pick-one with words there: a tap keeps both, another option takes over, a 
   expect(pickAnswer(both, "A")).toMatchObject({ picked: [], otherOn: true, other: "my own" });
   // Without words a second tap leaves it picked.
   expect(pickAnswer(pickAnswer(words([], ""), "A"), "A").picked).toEqual(["A"]);
+});
+
+test("words on a design in its window: the pick counts as his own only on the picked one, and only with real words", () => {
+  const filled = words(["A"], "");
+  const box = (other: string) => ({ other, marks: [] });
+  expect(markAnswer(filled, box("mine"), false, "A")).toEqual({ picked: ["A"], otherOn: true, other: "mine", tapped: true });
+  expect(markAnswer(filled, box("mine"), false, "B")).toEqual({ picked: [], otherOn: true, other: "mine" });
+  expect(markAnswer(filled, box("mine"))).toEqual({ picked: [], otherOn: true, other: "mine" });
+  expect(markAnswer(filled, box("  "), false, "A").tapped).toBeUndefined();
+  expect(markAnswer(words(["A", "B"], ""), box("mine"), true, "A")).toEqual(words(["A", "B"], "mine"));
 });
 
 test("pick-any: typing never touches the picks", () => {

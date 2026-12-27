@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ChatEntry, ChatNews } from "../../lib/api";
-import { chatRows, newestRows, oneLine, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
+import { dividerLabel } from "../chat/chatTurns";
+import { chatRows, firstNews, newestRows, oneLine, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -58,4 +59,43 @@ test("the ids after ticket names stay out of Copy and one-line views, also cut o
   for (const cut of ["", "t", "t_", "t_2026", "t_20261220_me"]) expect(oneLine(`Started Cake menu (${cut}`)).toBe("Started Cake menu");
   expect(oneLine("…Cake menu (t_2026…")).toBe("…Cake menu…");
   expect(oneLine("Open until 14:00 (today")).toBe("Open until 14:00 (today");
+});
+
+const local = (day: number, h: number, m: number) => new Date(2026, 11, day, h, m).toISOString();
+const MORNING = new Date(2026, 11, 27, 8, 0).getTime();
+const line = (uuid: string, when: string): ChatNews => ({ ...news(uuid, "ready", uuid), at: when });
+
+test("the time over the board's lines is the first one's, and a group breaks at midnight", () => {
+  const rows = chatRows([reply("r", []), line("1", local(26, 23, 5)), line("2", local(27, 0, 40)), line("3", local(27, 1, 20))].map((e, i) => i ? e : { ...e, at: local(26, 21, 0) }), MORNING);
+  expect(rows.map((r) => [r.kind, r.layout.divider])).toEqual([
+    ["reply", dividerLabel(local(26, 21, 0), MORNING)],
+    ["news", dividerLabel(local(26, 23, 5), MORNING)],
+    ["news", dividerLabel(local(27, 0, 40), MORNING)],
+  ]);
+  expect(rows[1].layout.divider).toStartWith("Yesterday ");
+  expect(rows[2].tickets.map((t) => t.id)).toEqual(["2", "3"]);
+  // Also as the chat's first row.
+  expect(chatRows([line("2", local(27, 0, 40)), line("3", local(27, 3, 20))], MORNING)[0].layout.divider).toBe(dividerLabel(local(27, 0, 40), MORNING));
+});
+
+test("the first news after the last look: the board's lines only, and none while it may lie in older messages", () => {
+  const seen = local(26, 22, 45);
+  const said: ChatEntry = { uuid: "u", at: local(26, 22, 50), kind: "user", text: "Good night" };
+  const list = [line("1", local(26, 21, 0)), said, line("2", local(26, 23, 5)), line("3", local(27, 1, 0))];
+  expect(firstNews(list, seen, false)).toBe("2");
+  expect(firstNews(list, null, true)).toBeNull();
+  expect(firstNews(list, local(27, 1, 0), true)).toBeNull();
+  // Everything that is loaded came after the look: more may stand above.
+  expect(firstNews(list.slice(2), seen, false)).toBeNull();
+  expect(firstNews(list.slice(2), seen, true)).toBe("2");
+});
+
+test("the New line cuts a row of news, with the first new one's time in place of a time line", () => {
+  const list = [line("1", local(26, 21, 0)), line("2", local(26, 21, 5)), line("3", local(26, 21, 10)), line("4", local(26, 23, 5)), line("5", local(26, 23, 6)), line("6", local(26, 23, 7))];
+  const rows = chatRows(list, MORNING, "4");
+  expect(rows.map((r) => [r.tickets.map((t) => t.id), r.layout.divider])).toEqual([
+    [["1", "2", "3"], dividerLabel(local(26, 21, 0), MORNING)],
+    [["4", "5", "6"], `New · ${dividerLabel(local(26, 23, 5), MORNING)}`],
+  ]);
+  expect(chatRows(list, MORNING, null)).toHaveLength(1);
 });

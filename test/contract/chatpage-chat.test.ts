@@ -622,6 +622,73 @@ describe("the Chat page's chat", () => {
     }
   }, MANY_USER_REQUESTS_MS);
 
+  test("what was finished since a day: over all boards, latest finished first, each line with its time", async () => {
+    // Made first, finished last: by id "Rose page" would be the oldest. Two were finished in the same moment.
+    const all: [string, string, string, string, string | null][] = [
+      ["one", "t_20261120_rose", "Rose page", "done", "2026-12-03T08:20:00.000Z"],
+      ["two", "t_20261202_cake", "Cake menu", "done", "2026-12-02T15:30:00.000Z"],
+      ["one", "t_20261202_cake", "Cake sign", "done", "2026-12-02T15:30:00.000Z"],
+      // Midnight of 2 December in Tokyo is 15:00 UTC on the 1st.
+      ["two", "t_20261201_edge", "Oven list", "done", "2026-12-01T15:00:00.000Z"],
+      ["two", "t_20261201_late", "Old flyer", "done", "2026-12-01T14:59:00.000Z"],
+      ["one", "t_20261203_open", "Rose boxes", "planning", "2026-12-03T09:00:00.000Z"],
+      ["one", "t_20261203_none", "No time", "done", null],
+    ];
+    const p = await start(true, (home) => {
+      for (const [slug, id, title, status, done] of all) {
+        const dir = join(home, "profiles", slug, "tickets", id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "ticket.md"), `---\nid: ${id}\ntitle: ${title}\ncreatedAt: ${at(0)}\nupdatedAt: ${at(5)}\norder: 1\nmode: auto\nstatus: ${status}\n${done ? `doneAt: ${done}\n` : ""}---\nWords.\n`);
+      }
+    });
+    let mcp: Mcp | null = null;
+    try {
+      const find = (q: string) => p.d.api("GET", `/api/tickets?scope=find&${q}`);
+      const since = "doneSince=2026-12-01T15:00:00.000Z";
+      const titles = (r: any) => r.data.tickets.map((t: any) => t.title);
+      const first = await find(since);
+      expect(titles(first)).toEqual(["Rose page", "Cake menu", "Cake sign", "Oven list"]);
+      expect(first.data).toMatchObject({ total: 4, next: null, tickets: [{ doneAt: "2026-12-03T08:20:00.000Z" }, {}, {}, {}] });
+      expect((await find("")).data.tickets).toMatchObject([{ title: "Rose boxes", doneAt: null }]);
+      const paged: string[] = [];
+      for (let next: string | null = "", n = 0; next !== null && n < 9; n++) {
+        const r: any = await find(`${since}&limit=1${next && `&after=${encodeURIComponent(next)}`}`);
+        paged.push(...titles(r));
+        next = r.data.next;
+      }
+      expect(paged).toEqual(titles(first));
+      expect(titles(await find(`${since}&status=done&q=cake`))).toEqual(["Cake menu", "Cake sign"]);
+      for (const bad of [`${since}&status=review`, "doneSince=yesterday", `${since}&after=t_20261202_cake/two`]) expect((await find(bad)).status, bad).toBe(400);
+
+      mcp = await startMcp(p.d, { env: { TZ: "Asia/Tokyo" } });
+      const { text } = await mcp.call("list_tickets", { allBoards: true, doneSince: "2026-12-02" });
+      const [head, ...lines] = text.split("\n");
+      expect(head).toStartWith("All boards, finished since 2026-12-02 00:00, latest finished first: 4 of 4.");
+      expect(lines.map((l) => l.replace(/ {2}@.*/, ""))).toEqual([
+        'one  t_20261120_rose  [done 2026-12-03 17:20]  "Rose page"',
+        'two  t_20261202_cake  [done 2026-12-03 00:30]  "Cake menu"',
+        'one  t_20261202_cake  [done 2026-12-03 00:30]  "Cake sign"',
+        'two  t_20261201_edge  [done 2026-12-02 00:00]  "Oven list"',
+      ]);
+      const from = async (doneSince: string) => (await mcp!.call("list_tickets", { allBoards: true, doneSince, query: "cake", limit: 1 })).text;
+      expect(await from("2026-12-03 00:30")).toContain('with "cake", finished since 2026-12-03 00:30, latest finished first: 1 of 2.');
+      expect(await from("2026-12-03 00:31")).toBe('All boards, with "cake", finished since 2026-12-03 00:31: no tickets.');
+      for (const [args, words] of [[{ doneSince: "2026-12-02" }, "allBoards: true"], [{ allBoards: true, doneSince: "last week" }, "2026-12-26"], [{ allBoards: true, doneSince: "2026-12-02", status: "review" }, "doneSince"]] as const) {
+        const r = await mcp.call("list_tickets", args);
+        expect([r.isError, r.text.includes(words)], r.text).toEqual([true, true]);
+      }
+      // One board: only its Done lines end with the time.
+      const one = (await mcp.call("list_tickets", { profile: "one", status: "done" })).text;
+      expect(one).toMatch(/^t_20261120_rose {2}\[done\] {2}Rose page {2}done 2026-12-03 17:20$/m);
+      expect(one).toMatch(/\[done\] {2}No time$/m);
+      expect((await mcp.call("list_tickets", { profile: "one" })).text).toMatch(/Rose boxes$/m);
+      expect((await mcp.call("get_ticket", { profile: "one", id: "t_20261120_rose" })).text).toContain("\nstatus: done\ndone: 2026-12-03 17:20\n");
+    } finally {
+      await mcp?.close();
+      await p.stop();
+    }
+  }, MANY_USER_REQUESTS_MS);
+
   test("photos keep their link; the teammate keeps a line, searches the chat and finds tickets on every board", async () => {
     const ticket = (home: string, slug: string, id: string, title: string, body: string, status: string) => {
       const dir = join(home, "profiles", slug, "tickets", id);

@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use super::args::{js_str, truthy};
+use crate::mcp::text::done_at;
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
@@ -96,7 +97,7 @@ pub fn ticket_list_text(slug: &str, page: &Value, q: &ListQuery, more: impl Fn(&
         let n = tickets.len() as f64;
         let shown = if total.and_then(Value::as_f64).is_some_and(|t| n < t) { format!("{} of {}", tickets.len(), js_str(total)) } else { js_str(total) };
         lines.push(format!("Board {slug}, {what}, newest first: {shown}{}.", after.map(|a| format!(" (after {a})")).unwrap_or_default()));
-        lines.extend(tickets.iter().map(ticket_line));
+        lines.extend(tickets.iter().map(|t| ticket_line(t) + &done_at(t).map(|at| format!("  done {at}")).unwrap_or_default()));
     }
     if truthy(page.get("next")) {
         lines.push(format!("More: {}.", more(&field(page, "next"))));
@@ -120,6 +121,9 @@ pub fn ticket_text(t: &Value, comments: &[Value], earlier: f64, how: &str) -> St
         format!("status: {}", state(t)),
         format!("mode: {}", match t.get("mode") { None | Some(Value::Null) => "auto".into(), m => js_str(m) }),
     ];
+    if let Some(at) = done_at(t) {
+        lines.insert(3, format!("done: {at}"));
+    }
     let has = |k: &str| truthy(t.get(k));
     if has("jobId") {
         lines.push(format!("job: {} (created by this one-time job; see list_jobs)", field(t, "jobId")));

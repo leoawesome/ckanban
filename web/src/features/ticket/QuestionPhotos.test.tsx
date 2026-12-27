@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PhotoThumbs, QuestionPhotos } from "./QuestionPhotos";
@@ -9,6 +10,14 @@ const thumbs = (photos: string[], broken: string[] = []) =>
 
 test("no photos: nothing is drawn, so the form looks as before", () => {
   expect(renderToStaticMarkup(createElement(QuestionPhotos, { photos: [] }))).toBe("");
+});
+
+test("a question's pictures show whole; the thumbnails chat photos and Send cards share don't", () => {
+  expect(renderToStaticMarkup(createElement(QuestionPhotos, { photos: pics(1) }))).toContain('class="qphotos whole"');
+  expect(thumbs(pics(1))).not.toContain("whole");
+  const css = readFileSync(new URL("../../app/styles.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.qphotos\.whole img \{[^}]*object-fit: contain/);
+  expect(css).toMatch(/\.qthumb img \{[^}]*object-fit: cover/);
 });
 
 test("6 photos: 4 squares, +3 on the 4th", () => {

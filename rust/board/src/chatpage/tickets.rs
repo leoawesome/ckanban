@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use super::ChatPage;
 use crate::index::desk::{People, rest, rests_json};
 use crate::index::recap::card_of;
-use crate::index::routes::{ask_of, last_words, result_of, said_above};
+use crate::index::reply_here::offers_start;
+use crate::index::routes::{ask_of, last_words, result_of, said_above, said_of_plan};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::index::view::attention_of;
@@ -63,7 +64,7 @@ impl ChatPage {
     }
 
     /// One ticket as the page's row shows it: without a question `ask` has its last words, of a finished one its result,
-    /// and `said` what it says above its form.
+    /// and `said` what it says above its form, or what a plan says that waits for Start work.
     pub(super) fn ticket_with(&self, board: &str, id: &str, ais: &Ais) -> Value {
         self.ticket_now(board, id, ais, true)
     }
@@ -101,7 +102,8 @@ impl ChatPage {
             "rests": rests_json(&list, t, &attention, &|id| live.running(board, id)),
         });
         if words {
-            out["said"] = json!(said_above(t, session.as_ref()).filter(|_| own_form));
+            let plan = t.status == "planning" && out["answer"]["form"].is_null() && offers_start(&out["answer"]);
+            out["said"] = json!(if plan { said_of_plan(session.as_ref()) } else { said_above(t, session.as_ref()).filter(|_| own_form) });
         }
         out
     }

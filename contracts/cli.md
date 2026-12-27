@@ -365,7 +365,7 @@ const lines: string[] = [];
 if (!page.tickets.length) lines.push(`Board ${slug}: no ${what === "open work (not Done)" ? "open tickets (not Done)" : `tickets ${what}`}${q.after ? ` after ${q.after}` : ""}.`);
 else {
   const shown = page.tickets.length < page.total ? `${page.tickets.length} of ${page.total}` : `${page.total}`;
-  lines.push(`Board ${slug}, ${what}, newest first: ${shown}${q.after ? ` (after ${q.after})` : ""}.`, ...page.tickets.map(ticketLine));
+  lines.push(`Board ${slug}, ${what}, newest first: ${shown}${q.after ? ` (after ${q.after})` : ""}.`, ...page.tickets.map(listedLine));
 }
 if (page.next) lines.push(`More: ${more(page.next)}.`);
 if (page.matched && page.matched > page.total) lines.push(`${page.matched} tickets match; only the newest ${page.total} are listed: narrow the query or add a status.`);
@@ -398,7 +398,11 @@ const extra = [
 return `${t.id}  [${state(t)}]  ${t.title}${extra.length ? `  (${extra.join("; ")})` : ""}`;
 ```
 
-  Separators are two spaces.
+  Separators are two spaces. In a list a Done ticket's line ends with when it was finished, in local time (`listedLine`; `update`, `move` and groups don't have it):
+
+```ts
+const listedLine = (t) => ticketLine(t) + (t.status === "done" && t.doneAt ? `  done ${localTime(t.doneAt)}` : ""); // "  done 2026-12-26 17:20"
+```
 
 Example (`ckanban ticket list --limit 3` on a board with more open work):
 
@@ -425,6 +429,7 @@ const lines = [
   `${t.title}`,
   `id: ${t.id}`,
   `status: ${state(t)}`,
+  ...(t.status === "done" && t.doneAt ? [`done: ${localTime(t.doneAt)}`] : []),   // "done: 2026-12-26 17:20", local time
   `mode: ${t.mode ?? "auto"}`,
 ];
 if (t.jobId) lines.push(`job: ${t.jobId} (created by this one-time job; see list_jobs)`);
@@ -761,7 +766,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | Tool | HTTP route(s) | Purpose |
 |---|---|---|
 | `list_profiles` | GET `/api/profiles` | list boards and their folders (same text as `ckanban profiles`) |
-| `list_tickets` | GET `{t}?scope=list&...`, with `allBoards` GET `/api/tickets?scope=find` | a page of tickets (same text as `ticket list`, MCP wording for More/Done hints) |
+| `list_tickets` | GET `{t}?scope=list&...`, with `allBoards` GET `/api/tickets?scope=find` | a page of tickets (same text as `ticket list`, MCP wording for More/Done hints). `doneSince` only with `allBoards`: a day is its midnight on this Mac; those lines say `[done 2026-12-26 17:20]` |
 | `get_ticket` | GET `{t}/{id}`, GET `{t}/{id}/comments?last=50[&before=]` | one ticket with its newest comments (same text as `ticket show`), and every question and choice of its open form |
 | `get_family` | GET `{t}/{id}/family` | a ticket's whole family tree with sessions and last results |
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1`, in a Chat page reply GET `/api/chat-page/chats/{bot}/search?q=&from=` | search earlier chat messages of a ticket, or of the Chat page chat it runs in (there one line each: time, `ref`, who, the text as one JSON string, and whether it was cut; it asks for the next parts by itself until it has 10 hits or 5 seconds are over) |
@@ -867,7 +872,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | Tool | Arguments | Read-only |
 |---|---|---|
 | `list_profiles` | none | yes |
-| `list_tickets` | `profile` string, `allBoards` boolean, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `query` string, `limit` number, `after` string, `includeTool` boolean | yes |
+| `list_tickets` | `profile` string, `allBoards` boolean, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `doneSince` string, `query` string, `limit` number, `after` string, `includeTool` boolean | yes |
 | `get_ticket` | `profile` string, `id`* string, `commentsBefore` number | yes |
 | `get_family` | `profile` string, `id`* string | yes |
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `after` string, `includeTools` boolean | yes |

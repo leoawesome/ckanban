@@ -25,12 +25,14 @@ export function groupOf(state: PageTicketState): GroupId | null {
 /** It rests at a usage limit and goes on by itself: at the end of Working in the list, but it counts nowhere. */
 export const pausedItself = (t: Pick<PageTicket, "state" | "rests">): boolean => t.state === "waiting" && !!t.rests?.auto;
 
-/** How many tickets stand in each group; `by`: only those handed out by this teammate's chat. */
-export function countGroups(tickets: PageTicket[], by?: string): Record<GroupId, number> {
+/** How many tickets stand in each group; `by`: only those handed out by this teammate's chat. `mates` (for the
+ *  main one): "needs" also has those that none of these handed out, since their lines stand in its chat. */
+export function countGroups(tickets: PageTicket[], by?: string, mates?: ReadonlySet<string>): Record<GroupId, number> {
   const n: Record<GroupId, number> = { needs: 0, check: 0, working: 0, done: 0 };
   for (const t of tickets) {
     const g = groupOf(t.state);
-    if (g && (by === undefined || t.by === by)) n[g]++;
+    const nobodys = g === "needs" && !!mates && !(t.by && mates.has(t.by));
+    if (g && (by === undefined || t.by === by || nobodys)) n[g]++;
   }
   return n;
 }

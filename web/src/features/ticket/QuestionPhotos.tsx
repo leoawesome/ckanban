@@ -4,7 +4,8 @@ import { PhotoViewer } from "../../components/PhotoViewer";
 import { thumbnails } from "./formPhotos";
 
 /**
- * A question's photos (mockup a): up to 4 square thumbnails under the question, "+N" on the 4th when there are more.
+ * A question's photos (mockup a): up to 4 square thumbnails under the question, each showing the
+ * whole picture (`.whole`; chat photos and Send cards fill the square), "+N" on the 4th when there are more.
  * A tap opens them full size in the board (components/PhotoViewer.tsx); closing it goes back to the form as it was, since the
  * viewer lives in this component and the form keeps its own state. A photo that won't load shows a small placeholder.
  */
@@ -15,7 +16,7 @@ export function QuestionPhotos({ photos }: { photos: string[] }) {
   const fail = (src: string) => setBroken((s) => (s.has(src) ? s : new Set(s).add(src)));
   if (!photos.length) return null;
   return (
-    <div className="qphotos">
+    <div className="qphotos whole">
       <PhotoThumbs photos={photos} broken={broken} onOpen={setOpen} onBroken={fail} />
       {open !== null && <PhotoViewer photos={photos} start={open} broken={broken} onBroken={fail} onClose={() => setOpen(null)} />}
     </div>

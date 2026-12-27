@@ -20,6 +20,13 @@ test("the numbers beside a teammate count only what its chat handed out", () => 
   expect([needsText(1), needsText(2)]).toEqual(["1 needs you", "2 need you"]);
 });
 
+test("the main teammate also counts what needs the user and nobody in the list handed out", () => {
+  const all = [t("asks", "a"), t("stuck", "a"), t("asks", "a"), t("asks", "a"), t("asks"), t("asks", "b"), t("stuck", "hidden"), t("working"), t("check"), t("done")];
+  const mates = new Set(["a", "b"]);
+  expect(countGroups(all, "a", mates)).toEqual({ needs: 6, check: 0, working: 0, done: 0 });
+  expect(countGroups(all, "b")).toEqual({ needs: 1, check: 0, working: 0, done: 0 });
+});
+
 test("a rest whose time has passed names no time any more", () => {
   const ago = new Date(Date.now() - 60_000).toISOString();
   expect(askWords({ ...t("waiting"), rests: { until: ago, auto: true } })).toBe("Paused at a usage limit, goes on by itself");

@@ -12,8 +12,9 @@ export const GROUP_GAP_MS = 10 * 60_000;
 /** A "Today 14:05" divider after this long a pause (and at every day change). */
 export const DIVIDER_GAP_MS = 60 * 60_000;
 
-/** One row of the timeline: who said it ("claude", "user", "board", "peer:<ticket>"...), when, and whether it is a reply Claude wrote. */
-export interface TurnItem { speaker: string; at: string; reply?: boolean; face?: string | null; history?: boolean }
+/** One row of the timeline: who said it ("claude", "user", "board", "peer:<ticket>"...), when, and whether it is a reply Claude wrote.
+ *  from: when a row that holds several things began (`at`: its last one); the pause before it and its divider go by that. */
+export interface TurnItem { speaker: string; at: string; from?: string; reply?: boolean; face?: string | null; history?: boolean }
 
 /**
  * start: the first row of a turn (shows the avatar and name line). lastReply: the turn's last reply (its actions row
@@ -29,10 +30,11 @@ export function layoutTurns(items: TurnItem[], now = Date.now()): TurnLayout[] {
   let lastReply = -1;
   items.forEach((it, i) => {
     const prev = items[i - 1];
-    const t = ms(it.at), p = prev ? ms(prev.at) : NaN;
+    const from = it.from ?? it.at;
+    const t = ms(from), p = prev ? ms(prev.at) : NaN;
     const gap = Number.isFinite(t) && Number.isFinite(p) ? t - p : 0;
     const dayChange = Number.isFinite(t) && (!prev || (Number.isFinite(p) && dayKey(t) !== dayKey(p)));
-    const divider = Number.isFinite(t) && (dayChange && !!prev || gap >= DIVIDER_GAP_MS) ? dividerLabel(it.at, now) : null;
+    const divider = Number.isFinite(t) && (dayChange && !!prev || gap >= DIVIDER_GAP_MS) ? dividerLabel(from, now) : null;
     const start = !prev || prev.speaker !== it.speaker || prev.face !== it.face || prev.history !== it.history || gap >= GROUP_GAP_MS || !!divider;
     if (start) lastReply = -1;
     out.push({ start, lastReply: false, divider });

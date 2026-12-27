@@ -11,6 +11,7 @@ const { createElement, useEffect, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketsSide } = await import("./TicketsSide");
 const { TicketsLine } = await import("./TicketsLine");
+const { TicketRows } = await import("./TicketRows");
 const { useAllTickets } = await import("./useAllTickets");
 const { FRAME_ATTR, FRAME_GO, FRAME_SEARCH } = await import("../../app/ticketFrame");
 /** The page in the frame: what it is told, and what it says. */
@@ -116,6 +117,33 @@ test("a ticket that rests at a usage limit and goes on by itself stands at the e
   const ask = (key: string) => row(key)!.querySelector(".chatp-ask")!.textContent;
   expect([ask("east/t_rest"), ask("west/t_rest"), ask("east/t_pick")]).toEqual([`Paused until ${clock}, goes on by itself`, "Paused at a usage limit, goes on by itself", `Limit hit, over at ${clock}`]);
   expect(row("east/t_rest")!.closest(".chatp-row")!.querySelector(".chatp-act, .tk-answer")).toBeNull();
+});
+
+test("the row of a ready plan says what the plan says above its request; the list, and the row once it started, don't", async () => {
+  const buttons = [{ do: "start" as const }];
+  const plan: PageTicket = { ...t("east", "t_plan", "asks", "Booking page", "Press Start work when you want me to begin."), status: "planning", said: { text: "I'll build it myself. It can't take real bookings yet.", ask: null }, answer: { ticketId: "t_plan", id: "words:1", form: null, buttons } };
+  tickets = [plan];
+  const list = [{ key: "east/t_plan", board: "east", id: "t_plan", title: "Booking page" }];
+  let show = (_: PageTicket, _open = false) => {};
+  function Rows() {
+    const [{ now, open }, setNow] = useState({ now: plan, open: false });
+    show = (now, open = false) => setNow({ now, open });
+    return createElement("div", null, createElement(TicketRows, { list, tickets: { "east/t_plan": now }, place: () => "now", current: open ? "east/t_plan" : null, onOpen: () => {} }), createElement(TicketsSide, { all: useAllTickets(), ticket: null, onOpen: () => {}, onBack: () => {} }));
+  }
+  start(Rows);
+  await wait(() => get(".tk") && row("east/t_plan"));
+  const lines = () => all(".tk-words > .tk-title, .tk-words > .tk-ask").map((e) => e.textContent);
+  expect(lines()).toEqual(["Booking page", "I'll build it myself. It can't take real bookings yet.", "Press Start work when you want me to begin."]);
+  expect(all("button").some((b) => b.textContent === "Start work" && b.closest(".tk"))).toBe(true);
+  expect(row("east/t_plan")!.closest(".chatp-row")!.textContent).not.toContain("real bookings");
+  // With the ticket open beside the chat the words stay, only the button is there. Words above a form that stands there too stay away, as before.
+  show(plan, true);
+  await wait(() => !get(".tk-answer"));
+  expect(lines()).toHaveLength(3);
+  show({ ...plan, status: "review", answer: { ticketId: "t_plan", id: "f1", form: { key: "f1", questions: [] }, buttons: [] } }, true);
+  await wait(() => lines().length === 2);
+  show({ ...plan, state: "working", status: "ready", said: null, answer: null });
+  await wait(() => lines().length === 1);
 });
 
 test("with nothing but paused tickets the phone's line still opens the list, and counts none", async () => {

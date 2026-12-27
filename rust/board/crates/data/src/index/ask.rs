@@ -88,13 +88,32 @@ fn plain(md: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// One paragraph as `plain_line` writes it.
+fn plain_line_of(b: &str) -> String {
+    let mark = b.split_once(' ').filter(|(m, _)| matches!(*m, "-" | "+" | "*") || (!m.is_empty() && m.bytes().all(|c| c == b'#')));
+    plain(mark.map_or(b, |(_, rest)| rest))
+}
+
 /// The whole reply as one plain line: no code blocks, quotes, heading marks or bullets.
 pub(super) fn plain_line(md: &str) -> String {
-    let words = |b: &String| {
-        let mark = b.split_once(' ').filter(|(m, _)| matches!(*m, "-" | "+" | "*") || (!m.is_empty() && m.bytes().all(|c| c == b'#')));
-        plain(mark.map_or(b.as_str(), |(_, rest)| rest))
-    };
-    blocks(md).iter().map(words).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(" ")
+    blocks(md).iter().map(|b| plain_line_of(b)).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The reply as one plain line without the sentence `ask_line` finds in it; None when it finds none. A bold part inside a
+/// sentence stays, or the sentence would lose its words.
+pub(super) fn without_ask(md: &str) -> Option<String> {
+    let ask = ask_whole(md)?;
+    let end = |c: char| matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？');
+    let parts: Vec<String> = blocks(md).iter().map(|b| plain_line_of(b)).collect();
+    let mut out = parts.clone();
+    if let Some((n, i)) = parts.iter().enumerate().rev().find_map(|(n, p)| Some((n, p.rfind(&ask)?))) {
+        let (before, after) = (parts[n][..i].trim_end(), &parts[n][i + ask.len()..]);
+        let closed = ask.ends_with(end) || after.is_empty() || after.starts_with(end);
+        if closed && (before.is_empty() || before.ends_with(end) || before.ends_with([':', '：'])) {
+            out[n] = format!("{before} {}", after.trim_start_matches(end).trim_start()).trim().to_string();
+        }
+    }
+    Some(out.into_iter().filter(|b| !b.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
 /// The first sentence of a reply's first words, without heading marks and the like; a heading alone is passed over.
@@ -194,9 +213,14 @@ fn bolds(block: &str) -> Vec<String> {
 /// The bold sentence of a reply that says what the user must do: the last one that is a question, else the last one.
 /// Left out: code blocks, quotes, bold under three words and labels ("What I need:"). None when nothing fits.
 pub fn ask_line(md: &str) -> Option<String> {
+    ask_whole(md).map(|a| cut(&a))
+}
+
+/// `ask_line`, however long.
+fn ask_whole(md: &str) -> Option<String> {
     let mut all: Vec<String> = blocks(md).iter().flat_map(|b| bolds(b)).filter(|s| long_enough(s) && !s.ends_with([':', '：'])).collect();
     let at = all.iter().rposition(|s| is_question(s)).or(all.len().checked_sub(1))?;
-    Some(cut(&all.swap_remove(at)))
+    Some(all.swap_remove(at))
 }
 
 #[cfg(test)]

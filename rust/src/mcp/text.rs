@@ -51,9 +51,20 @@ pub fn ticket_line(tk: &Value) -> String {
     format!("{}  [{}]  {}{more}", sh(tk, "id"), state(tk), sh(tk, "title"))
 }
 
+/// When a Done ticket was finished, in local time.
+pub fn done_at(tk: &Value) -> Option<String> {
+    s(tk, "doneAt").filter(|at| s(tk, "status") == Some("done") && super::js::parse_iso(at).is_some()).map(super::js::local_time)
+}
+
+/// A line of a board's list: `ticket_line`, of a Done ticket with when it was finished.
+pub fn listed_line(tk: &Value) -> String {
+    format!("{}{}", ticket_line(tk), done_at(tk).map(|at| format!("  done {at}")).unwrap_or_default())
+}
+
 /// `ticketText`: one ticket with its comments.
 pub fn ticket_text(tk: &Value, comments: &[Value], earlier: Option<(i64, String)>) -> String {
     let mut lines = vec![sh(tk, "title"), format!("id: {}", sh(tk, "id")), format!("status: {}", state(tk))];
+    lines.extend(done_at(tk).map(|at| format!("done: {at}")));
     lines.push(format!("mode: {}", match get(tk, "mode") {
         None | Some(Value::Null) => "auto".into(),
         m => show(m),
@@ -227,7 +238,7 @@ pub fn ticket_list_text(slug: &str, page: &Value, q: &super::client::ListQuery, 
         let total = get(page, "total").and_then(Value::as_f64).unwrap_or(f64::NAN);
         let shown = if (tickets.len() as f64) < total { format!("{} of {}", tickets.len(), sh(page, "total")) } else { sh(page, "total") };
         lines.push(format!("Board {slug}, {what}, newest first: {shown}{}.", after.as_ref().map(|a| format!(" (after {a})")).unwrap_or_default()));
-        lines.extend(tickets.iter().map(ticket_line));
+        lines.extend(tickets.iter().map(listed_line));
     }
     if let Some(next) = ts(page, "next") {
         lines.push(format!("More: {}.", more(next)));

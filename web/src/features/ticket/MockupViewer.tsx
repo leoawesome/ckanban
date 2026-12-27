@@ -23,12 +23,13 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
   /** The pick button for an option, by the form's own rules (formPreview.ts `pickButton`). */
   button: (label: string) => { label: string; picked: boolean };
   disabled: boolean;
-  /** The form's own box for typed words on this question, between the mockup and the pick button. */
-  remark?: React.ReactNode;
+  /** The form's own box for typed words on this question, between the mockup and the pick button. It is told which option is shown. */
+  remark?: (shown: string) => React.ReactNode;
   /** Comments on this question's mockups. They are lines in `remark`'s box, so they go with the answers. */
   marks: FormMark[];
-  onMark: (mark: Omit<FormMark, "n">) => void;
-  onUnmark: (id: string) => void;
+  /** `shown`: the option on screen, as for `remark`. */
+  onMark: (mark: Omit<FormMark, "n">, shown: string) => void;
+  onUnmark: (id: string, shown: string) => void;
   /** Pick the shown option in the form (and close). */
   onUse: (label: string) => void;
   onClose: () => void;
@@ -58,7 +59,7 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
   const shown = useMemo(() => (html === undefined ? undefined : forPopup(html)), [html]);
   const c = useFrameComments({
     html: shown, file: mockup, list: marks.filter((m) => m.file === mockup), locked: disabled,
-    save: (mark) => onMark({ ...mark, file: mockup }), remove: onUnmark,
+    save: (mark) => onMark({ ...mark, file: mockup }, label), remove: (id) => onUnmark(id, label),
   });
   const { frame } = c;
   const close = useRef(onClose);
@@ -100,7 +101,7 @@ export function MockupViewer({ options, start, loadMockup, button, disabled, rem
             {/* The box lists the comments; only one whose part is gone has no number on the page to tap. */}
             {c.missing.size > 0 && <CommentCards c={c} list={c.list.filter((m) => c.missing.has(m.id))} />}
             {c.on && !c.list.length && <p className="mc-hint muted small">{PICK_HINT}</p>}
-            {remark}
+            {remark(label)}
           </div>
         )}
         {c.editor}

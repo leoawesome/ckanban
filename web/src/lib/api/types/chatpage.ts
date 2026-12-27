@@ -32,7 +32,9 @@ export interface PageChat {
   running: boolean;
   /** The newest thing said; `what` only with "board", `board` and `ticketId` only of a line about a ticket. Null: nothing yet. */
   last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder"; board?: string; ticketId?: string } | null;
+  /** The board's lines after `seenAt`, the user's last look (null: none yet; missing from an older board). */
   fresh: number;
+  seenAt?: string | null;
 }
 
 /** GET /api/chat-page/chats/:bot: the newest entries before `before`, oldest first. */
@@ -83,7 +85,8 @@ export interface PageTicket {
   label: string | null;
   /** What it asks, in one line; of one at work, what it does now; of a finished one, its result. */
   ask: string | null;
-  /** Only in a chat's rows, with an open form once work has begun: what its last reply says first, and what it tells the user to do. */
+  /** Only in a chat's rows, with an open form once work has begun: what its last reply says first, and what it tells the user to do;
+   *  or of a plan that waits for Start work: what it says beside its request (`ask` null). */
   said?: { text: string; ask: string | null } | null;
   /** Who sits at its desk: a teammate's id, or an AI's when no teammate does. */
   who: string | null;

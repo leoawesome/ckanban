@@ -84,9 +84,14 @@ export function typeAnswer(a: Answer, other: string, multiSelect?: boolean): Ans
   return { ...a, other, otherOn: words, picked: multiSelect || !words || a.tapped ? a.picked : [] };
 }
 
-/** The answer with its mockup comments changed (files/mockParts.ts): their lines are typed words like any other. */
-export function markAnswer(a: Answer, boxed: { other: string; marks: FormMark[] }, multiSelect?: boolean): Answer {
-  const { marks: _, ...rest } = typeAnswer(a, boxed.other, multiSelect);
+/**
+ * The answer with its mockup comments changed (files/mockParts.ts): their lines are typed words like any other.
+ * `shown`: the design on screen when they were written in its window. When it is the picked one, the words are a note
+ * to it, so an option only filled in beforehand counts as the user's own pick from then on. The form's own box passes none.
+ */
+export function markAnswer(a: Answer, boxed: { other: string; marks: FormMark[] }, multiSelect?: boolean, shown?: string): Answer {
+  const noted = !multiSelect && shown !== undefined && !!boxed.other.trim() && a.picked.includes(shown);
+  const { marks: _, ...rest } = typeAnswer(noted ? { ...a, tapped: true } : a, boxed.other, multiSelect);
   return boxed.marks.length ? { ...rest, marks: boxed.marks } : rest;
 }
 

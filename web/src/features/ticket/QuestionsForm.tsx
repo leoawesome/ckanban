@@ -185,10 +185,11 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   // "Or type your own": the words are part of the answer while they stand there (typeAnswer, pickAnswer). Typing also
   // stops a move to the next question that a tap just before started.
   const otherRef = useRef<HTMLTextAreaElement | null>(null);
-  const typeOther = (v: string) => {
+  // `shown`: typed in the mockup pop-up, on this design (markAnswer).
+  const typeOther = (v: string, shown?: string) => {
     clearTimeout(autoTimer.current);
     // A comment whose line was changed by hand becomes plain words.
-    update(step, (x) => markAnswer(x, { other: v, marks: marksIn({ other: v, marks: x.marks }) }, q.multiSelect));
+    update(step, (x) => markAnswer(x, { other: v, marks: marksIn({ other: v, marks: x.marks }) }, q.multiSelect, shown));
   };
 
   // A send in flight: the buttons and keys are off until it is done (the ref also stops a second tap in the same tick).
@@ -371,7 +372,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
             })}
             {/* An option only filled in beforehand gives way to typed words (typeAnswer): no note beside it. */}
             <AnswerBox key={step} value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""} inputRef={otherRef}
-              placeholder={a.picked.length && (q.multiSelect || a.tapped) ? "Add a note to your pick" : "Or type your own"} label="Your own answer" onChange={typeOther} onEnter={next} />
+              placeholder={a.picked.length && (q.multiSelect || a.tapped) ? "Add a note to your pick" : "Or type your own"} label="Your own answer" onChange={(v) => typeOther(v)} onEnter={next} />
           </div>
         </div>
       ) : steps ? (
@@ -423,12 +424,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
 
       {mockAt !== null && loadMockup && mocks[mockAt] && !summary && (
         <MockupViewer options={mocks} start={mockAt} marks={marksIn(a)}
-          onMark={(mark) => update(step, (x) => markAnswer(x, saveMark(x, mark), q.multiSelect))}
-          onUnmark={(id) => update(step, (x) => markAnswer(x, dropMark(x, id), q.multiSelect))} 
+          onMark={(mark, shown) => update(step, (x) => markAnswer(x, saveMark(x, mark), q.multiSelect, shown))}
+          onUnmark={(id, shown) => update(step, (x) => markAnswer(x, dropMark(x, id), q.multiSelect, shown))}
           loadMockup={loadMockup} disabled={disabled} onClose={() => setMockAt(null)}
           button={(label) => pickButton(sendsOnPick(total, q.multiSelect, a.other), a.picked.includes(label))}
-          remark={<AnswerBox value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""}
-            placeholder="What should change?" label="What should change?" onChange={typeOther} onEnter={() => setMockAt(null)} />}
+          remark={(shown) => <AnswerBox value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""}
+            placeholder="What should change?" label="What should change?" onChange={(v) => typeOther(v, shown)} onEnter={() => setMockAt(null)} />}
           onUse={(label) => {
             setMockAt(null);
             // "Picked" beside words is a yes to both: another pick would take the option off again (pickAnswer).

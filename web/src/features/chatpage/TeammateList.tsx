@@ -44,7 +44,7 @@ interface Mates {
   page: ChatPageData;
   /** The chat showing. */
   chat: PageChat | null;
-  /** For "1 needs you" and "2 working", the tickets this chat handed out (`by`), and for how the last line's ticket is now. */
+  /** For "1 needs you" and "2 working", the tickets this chat handed out (`by`; the main one's also those nobody here did), and for how the last line's ticket is now. */
   tickets: PageTicket[] | null;
   onPick: (bot: string) => void;
 }
@@ -52,8 +52,8 @@ interface Mates {
 const count = (n: number) => n > 99 ? "99+" : n;
 
 /** What a teammate's row and the main one's tile both say. */
-function mateWords(c: PageChat, tickets: PageTicket[] | null) {
-  const n = tickets ? countGroups(tickets, c.bot) : null;
+function mateWords(c: PageChat, tickets: PageTicket[] | null, mates?: ReadonlySet<string>) {
+  const n = tickets ? countGroups(tickets, c.bot, mates) : null;
   const model = modelWords(c.runsOn);
   return {
     said: c.running ? "Writing…" : lastText(c, tickets),
@@ -90,10 +90,10 @@ function MateRow({ c, tickets, open, onPick }: MateProps & { open: boolean; onPi
   );
 }
 
-/** The main teammate: a tile of its own above the others. `dragged`: who a drop here would make main. */
-function MainTile({ c, tickets, open, onPick, dragged }: MateProps & { open: boolean; onPick: (bot: string) => void; dragged: PageChat | null }) {
+/** The main teammate: a tile of its own above the others. `mates`: everybody in the list. `dragged`: who a drop here would make main. */
+function MainTile({ c, tickets, mates, open, onPick, dragged }: MateProps & { mates: ReadonlySet<string>; open: boolean; onPick: (bot: string) => void; dragged: PageChat | null }) {
   const { setNodeRef, isOver } = useDroppable({ id: "main" });
-  const { said, model, time, state, fresh } = mateWords(c, tickets);
+  const { said, model, time, state, fresh } = mateWords(c, tickets, mates);
   return (
     <button ref={setNodeRef} type="button" className="chatp-mate chatp-lead" aria-current={open ? "true" : undefined} onClick={() => onPick(c.bot)}>
       <MateFace who={c.bot} size={56} />
@@ -140,7 +140,7 @@ function MateRows({ page, chat, tickets, onPick, sheet }: Mates & { sheet?: bool
   const dragged = others.find((c) => c.bot === drag) ?? null;
   const rows = (
     <div className={`chatp-mates-list${dragged ? " dragging" : ""}`} {...hold}>
-      {main && <MainTile c={main} tickets={tickets} open={main.bot === chat?.bot} onPick={onPick} dragged={dragged} />}
+      {main && <MainTile c={main} tickets={tickets} mates={new Set(list.map((c) => c.bot))} open={main.bot === chat?.bot} onPick={onPick} dragged={dragged} />}
       {main && others.length > 0 && <h3 className="chatp-others">Others</h3>}
       {others.map((c) => <MateRow key={c.bot} c={c} tickets={tickets} open={c.bot === chat?.bot} onPick={onPick} />)}
     </div>

@@ -225,7 +225,7 @@ impl Client {
     /// Tickets of every board together (scope=find).
     pub async fn find_tickets(&self, q: &ListQuery) -> R<Value> {
         let mut p: Vec<(&str, String)> = vec![("scope", "find".into())];
-        let given = [("status", q.status.clone()), ("q", q.query.clone()), ("limit", q.limit.map(|l| l.to_string())), ("after", q.after.clone()), ("tool", q.tool.then(|| "1".into()))];
+        let given = [("status", q.status.clone()), ("q", q.query.clone()), ("limit", q.limit.map(|l| l.to_string())), ("after", q.after.clone()), ("tool", q.tool.then(|| "1".into())), ("doneSince", q.done_since.clone())];
         p.extend(given.into_iter().filter_map(|(k, v)| Some((k, v?))));
         self.get(&format!("/api/tickets?{}", query(&p)), vec![]).await
     }
@@ -649,4 +649,6 @@ pub struct ListQuery {
     pub query: Option<String>,
     pub limit: Option<i64>,
     pub after: Option<String>,
+    /// Only over all boards: finished since then (ISO).
+    pub done_since: Option<String>,
 }
