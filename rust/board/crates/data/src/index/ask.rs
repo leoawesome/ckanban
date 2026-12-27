@@ -97,6 +97,33 @@ pub(super) fn plain_line(md: &str) -> String {
     blocks(md).iter().map(words).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// The first sentence of a reply's first words, without heading marks and the like; a heading alone is passed over.
+/// A dot ends it only before a space and no small letter, so "e.g. pink", "1.50" and a list's "1." don't.
+pub(super) fn first_sentence(md: &str) -> String {
+    let all = blocks(md);
+    let line = |b: &String| Some(plain_line(b)).filter(|x| !x.is_empty());
+    let text = all.iter().filter(|b| !b.starts_with('#')).find_map(line).or_else(|| all.iter().find_map(line)).unwrap_or_default();
+    let c: Vec<(usize, char)> = text.char_indices().collect();
+    for (n, (_, x)) in c.iter().enumerate() {
+        let wide = matches!(x, '。' | '！' | '？');
+        if !wide && !matches!(x, '.' | '!' | '?' | '…') {
+            continue;
+        }
+        let end = n + 1 + c[n + 1..].iter().take_while(|(_, y)| matches!(y, '.' | '!' | '?' | '"' | '\'' | ')' | '”' | '’' | '」')).count();
+        let ends = wide || c.get(end).is_none_or(|(_, y)| *y == ' ') && !c.get(end + 1).is_some_and(|(_, y)| y.is_lowercase());
+        let number = *x == '.' && c[..n].iter().all(|(_, y)| y.is_ascii_digit());
+        if ends && !number {
+            return text[..c.get(end).map_or(text.len(), |(i, _)| *i)].to_string();
+        }
+    }
+    text
+}
+
+/// Whether a sentence is a question, also with a bracket or a quote mark after its "?".
+pub(super) fn is_question(s: &str) -> bool {
+    s.trim_end_matches([')', '"', '\'', '”', '’', ']', '）', '」']).ends_with(['?', '？'])
+}
+
 /// Three words or more; Chinese and the like have no spaces, so two of their letters count as a word.
 fn long_enough(s: &str) -> bool {
     let words = s.split(' ').count();
@@ -168,8 +195,7 @@ fn bolds(block: &str) -> Vec<String> {
 /// Left out: code blocks, quotes, bold under three words and labels ("What I need:"). None when nothing fits.
 pub fn ask_line(md: &str) -> Option<String> {
     let mut all: Vec<String> = blocks(md).iter().flat_map(|b| bolds(b)).filter(|s| long_enough(s) && !s.ends_with([':', '：'])).collect();
-    let asks = |s: &String| s.trim_end_matches([')', '"', '\'', '”', '’', ']', '）', '」']).ends_with(['?', '？']);
-    let at = all.iter().rposition(asks).or(all.len().checked_sub(1))?;
+    let at = all.iter().rposition(|s| is_question(s)).or(all.len().checked_sub(1))?;
     Some(cut(&all.swap_remove(at)))
 }
 
@@ -185,6 +211,22 @@ mod tests {
             assert_eq!(ask_line(c[1].as_str().unwrap()).as_deref(), c[2].as_str(), "{}", c[0]);
         }
         assert_eq!(ask_line(&format!("**Shall I {}?**", "🎂".repeat(300))).unwrap().chars().count(), 200);
+    }
+
+    #[test]
+    fn the_first_sentence_of_a_reply() {
+        for (md, first) in [
+            ("The gift cards work with 15, 25 and 50 euro. The page has buttons.", "The gift cards work with 15, 25 and 50 euro."),
+            ("## Result\n\nIt **works**! See `a.ts`.", "It works!"),
+            ("## Only this", "Only this"),
+            ("It costs 1.50 euro, e.g. for one (or two.) Then more.", "It costs 1.50 euro, e.g. for one (or two.)"),
+            ("Two things are left:\n- The login\n- The price", "Two things are left:"),
+            ("1. First the oven. Then the shop.", "1. First the oven."),
+            ("做好了。请看一下。", "做好了。"),
+            ("```\ncode. More\n```", ""),
+        ] {
+            assert_eq!(first_sentence(md), first, "{md}");
+        }
     }
 
     #[test]

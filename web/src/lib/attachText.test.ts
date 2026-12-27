@@ -58,6 +58,9 @@ test("file cards: kinds, sizes and links", () => {
   expect(fileKind("a.xlsx").cls).toBe("xls");
   expect(fileKind("a.pptx").type).toBe("PowerPoint");
   expect(fileKind("a.py")).toEqual({ tile: "PY", type: "Code", cls: "txt" });
+  // A page says what it is; its letters would say how it was made.
+  for (const n of ["hours.html", "HOURS.HTM"]) expect(fileKind(n)).toEqual({ tile: "WEB", type: "Page", cls: "txt" });
+  expect(fileKind("a.md")).toEqual({ tile: "MD", type: "Text", cls: "txt" });
   expect(fileKind("a.opus")).toEqual({ tile: "OPUS", type: "Audio", cls: "audio" });
   expect([0, 12.9, 305, 3725].map(formatTime)).toEqual(["0:00", "0:12", "5:05", "1:02:05"]);
   expect(formatSize(2.4 * 1024 * 1024)).toBe("2.4 MB");

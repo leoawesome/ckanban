@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::ChatPage;
 use crate::index::desk::{People, rest, rests_json};
 use crate::index::recap::card_of;
-use crate::index::routes::{ask_of, last_words};
+use crate::index::routes::{ask_of, last_words, result_of, said_above};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::index::view::attention_of;
@@ -62,7 +62,8 @@ impl ChatPage {
         self.ticket_now(board, id, &Ais::new(), false)
     }
 
-    /// One ticket as the page's row shows it: without a question `ask` has its last words.
+    /// One ticket as the page's row shows it: without a question `ask` has its last words, of a finished one its result,
+    /// and `said` what it says above its form.
     pub(super) fn ticket_with(&self, board: &str, id: &str, ais: &Ais) -> Value {
         self.ticket_now(board, id, ais, true)
     }
@@ -88,13 +89,21 @@ impl ChatPage {
         };
         let people = index.people(board);
         let ask = ask_of(t, &attention, session.as_ref()).or_else(|| last_words(&attention, session.as_ref()).filter(|_| words));
-        json!({
+        let ask = ask.or_else(|| result_of(t, session.as_ref()).filter(|_| words && state == "done"));
+        let answer = self.answer_here(board, &list, t, &attention);
+        // A task's form stands in its main ticket's row, whose last reply is about something else.
+        let own_form = !answer["form"].is_null() && answer["ticketId"] == *id;
+        let mut out = json!({
             "board": board, "boardName": name, "id": id, "title": t.title, "state": state, "status": t.status,
             "label": attention["label"], "ask": ask,
             "who": people.sits(&list, t, &profile), "at": at, "runsOn": self.runs_on(&list, t, &profile, &people, ais),
-            "answer": self.answer_here(board, &list, t, &attention),
+            "answer": answer,
             "rests": rests_json(&list, t, &attention, &|id| live.running(board, id)),
-        })
+        });
+        if words {
+            out["said"] = json!(said_above(t, session.as_ref()).filter(|_| own_form));
+        }
+        out
     }
 
     /// `GET /api/chat-page/tickets`: every board's tickets that need the user, are ready to check or work now, the
@@ -116,7 +125,11 @@ impl ChatPage {
             let list = self.d.core.index.list(slug);
             let Some(t) = list.get(id) else { return };
             let session = || t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| reads.live.session(s));
-            let line = if line.is_null() { json!(last_words(attention, session().as_ref())) } else { line };
+            let line = match (state, line) {
+                ("done", _) => json!(result_of(t, session().as_ref())),
+                (_, Value::Null) => json!(last_words(attention, session().as_ref())),
+                (_, line) => line,
+            };
             out.push(json!({
                 "board": slug, "boardName": r["profileName"], "id": id, "title": t.title, "state": state, "status": t.status,
                 "label": attention["label"], "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),

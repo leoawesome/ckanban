@@ -66,7 +66,7 @@ function restWords(t: PageTicket): string | null {
 const HAVE_READY = new Set(["Add keys", "Connect a service"]);
 const readyWords = (t: PageTicket): string | null => (t.state === "asks" && t.label && HAVE_READY.has(t.label) ? t.label : null);
 
-/** What it asks: its question, or the key or sign-in it waits for. One with only a button to press says why it stopped, and one at a usage limit when that is over. */
+/** What it asks, or a finished one's result: its question, or the key or sign-in it waits for. One with only a button to press says why it stopped, and one at a usage limit when that is over. */
 export const askWords = (t: PageTicket): string | null => t.ask ?? readyWords(t) ?? restWords(t) ?? (t.answer?.words === false ? t.label : null);
 
 export const needsText = (n: number) => `${n} ${n === 1 ? "needs" : "need"} you`;

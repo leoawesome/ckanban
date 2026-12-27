@@ -96,6 +96,8 @@ test("refused while a card to delete a ticket can still be pressed, also when th
   await write("Which ones?", 2);
   await ask(`Attic (${attic}): delete it?`);
   await refused(attic, "Yes");
+  // Why, in the board's log: one word, nothing of what was said.
+  expect(k.d.log()).toContain(`[board] chat page: two/${attic}: no plain answer (delete-card)\n`);
   // The ticket is gone, so nothing of the card is left to press.
   expect((await asUser(k.d.url, "DELETE", `${T("two")}/${old}`)).status).toBeLessThan(300);
   await write("I deleted it myself", 3);

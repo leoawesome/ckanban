@@ -81,8 +81,10 @@ export interface PageTicket {
   status: Status | null;
   /** The Inbox's words for what it needs ("Needs your answer"), null when it needs nothing. */
   label: string | null;
-  /** What it asks, in one line; of one at work, what it does now. */
+  /** What it asks, in one line; of one at work, what it does now; of a finished one, its result. */
   ask: string | null;
+  /** Only in a chat's rows, with an open form once work has begun: what its last reply says first, and what it tells the user to do. */
+  said?: { text: string; ask: string | null } | null;
   /** Who sits at its desk: a teammate's id, or an AI's when no teammate does. */
   who: string | null;
   /** When it started to be so. */

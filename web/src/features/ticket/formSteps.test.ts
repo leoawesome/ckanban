@@ -19,6 +19,12 @@ describe("one question at a time (phone)", () => {
     expect(autoNext(1, 3, false, pickAnswer({ ...none, picked: ["A"] }, "A"), "A")).toBe(2);
   });
 
+  test("a question opened from Review goes back there, after a pick and after Next", () => {
+    expect(autoNext(0, 4, false, pickAnswer(none, "A"), "A", true)).toBe(4);
+    expect(autoNext(0, 4, true, pickAnswer(none, "A", true), "A", true)).toBeNull();
+    expect(nextStep(0, 4, true)).toBe(4);
+  });
+
   test("multi-select and an unpicking tap stay on the question", () => {
     expect(autoNext(0, 3, true, pickAnswer(none, "A", true), "A")).toBeNull();
     expect(autoNext(0, 3, true, pickAnswer({ ...none, picked: ["A"] }, "A", true), "A")).toBeNull();

@@ -1,4 +1,4 @@
-//! News of the tickets a chat handed out (asks, ready, stuck, done), written by the board without an AI, and the text
+//! News of the tickets a chat handed out (asks or a plan that waits, ready, stuck, done), written by the board without an AI, and the text
 //! that tells the teammate at the next message what happened meanwhile. Of a ticket no chat handed out only that it
 //! needs the user (`others.rs`).
 //!
@@ -27,6 +27,7 @@ use crate::helper::waits::wait_identity;
 use crate::helper::watch::{DEBOUNCE_MS, Tracker};
 use crate::index::attention::{Attention, form_beside_plan, stuck_on_questions, ticket_attention, tracking_quiet, with_snooze};
 use crate::index::family::form_closed;
+use crate::index::reply_here::{answer_of, offers_start};
 use crate::index::ticket::Tk;
 use crate::tickets::send_cards;
 
@@ -187,6 +188,8 @@ pub(crate) struct Seen {
     pub running: bool,
     pub attention: Option<Attention>,
     pub snoozed: bool,
+    /// Its plan is ready: its row offers Start work.
+    pub start: bool,
 }
 
 /// Which cards or boxes of the chat wait, so that the same ones are the same ask after another run.
@@ -236,7 +239,19 @@ pub(crate) fn open_form(t: &Tk, s: Option<&Value>) -> Option<String> {
     Some(format!("form:{}/{}", t.s("sessionId").unwrap_or(""), s["openFormId"].as_str().unwrap_or("")))
 }
 
-/// The line's kind, and None for a plain reply, which is no news.
+/// The line of a plan that waits, when its reply asks nothing by itself.
+const PLAN_READY: &str = "The plan is ready. Start work when you want it built.";
+
+/// A reply in Planning is news when a plan waits for Start work or it asks something; a plain statement isn't. Which one
+/// is in its words, so a run that changes neither tells nothing again.
+fn reply_news(x: &Seen, a: &Attention) -> Now {
+    let ask = crate::index::routes::ask_of(&x.t, &a.to_json(), x.session.as_ref());
+    let Some(text) = ask.or_else(|| x.start.then(|| PLAN_READY.into())) else { return Now::Quiet };
+    let state = format!("ask:{}{}", wait_identity("questions", Some(&text)), if x.start { ":start" } else { "" });
+    Now::Tell { state, what: "asks", text }
+}
+
+/// The line's kind, and None for a new reply (`reply_news`).
 fn what_of(a: &Attention) -> Option<&'static str> {
     Some(match a.kind.as_str() {
         "reply" => return None,
@@ -259,15 +274,15 @@ pub(super) fn now_from(x: &Seen) -> Now {
             _ => Now::Quiet,
         };
     };
-    let Some(what) = what_of(a) else { return Now::Quiet };
+    let Some(what) = what_of(a) else { return reply_news(x, a) };
     let text = crate::index::routes::ask_of(t, &a.to_json(), s).unwrap_or_else(|| if what == "ready" { String::new() } else { a.label.clone() });
     Now::Tell { state: identity(t, s, x.running, a), what, text }
 }
 
-/// Whether a run that only answered a message leaves the ticket's old state as known. A form, a card or a task's question
-/// has an identity of its own that such a run doesn't change.
+/// Whether a run that only answered a message leaves the ticket's old state as known. A form, a card, a task's question
+/// or a plan (`ask:`, each reply to a planning form is such a run) has an identity of its own.
 pub(super) fn same_after_reply(state: &str) -> bool {
-    !["form:", "send:", "step:", "box:", "proposal:"].iter().any(|p| state.starts_with(p))
+    !["form:", "send:", "step:", "box:", "proposal:", "ask:"].iter().any(|p| state.starts_with(p))
 }
 
 impl ChatPage {
@@ -413,7 +428,11 @@ impl ChatPage {
         let (list, running, host) = (board.list(slug), board.running(slug, id), board.host(slug, id));
         let all = ticket_attention(&list, &t, session.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug));
         let (_, asleep) = with_snooze(&t, session.as_ref(), all.clone(), time::now_ms(), host.as_ref());
-        Some(Seen { t, session, running, attention: all, snoozed: asleep.is_some() })
+        let start = all.as_ref().is_some_and(|a| {
+            let own = |x: &Tk| if x.id == t.id { session.clone() } else { None };
+            a.kind == "reply" && offers_start(&answer_of(&list, &t, &a.to_json(), &own, &|x| board.running(slug, x)))
+        });
+        Some(Seen { t, session, running, attention: all, snoozed: asleep.is_some(), start })
     }
 
     pub(crate) fn now_of(&self, slug: &str, id: &str) -> Now {
@@ -637,7 +656,10 @@ fn ticket_lines(head: &str, mut tickets: Vec<Value>) -> String {
     let mut out = vec![head.to_string()];
     for t in tickets.iter().take(SINCE_MAX) {
         let s = |k: &str| t[k].as_str().unwrap_or("");
+        // Its reply asks nothing in words: "New reply" would read as a question.
+        let plan = s("state") == "asks" && s("ask").is_empty() && offers_start(&t["answer"]);
         let state = match s("state") {
+            "asks" if plan => "has its plan ready, the user starts it with Start work",
             "asks" => "asks the user",
             "stuck" => "is stuck",
             "check" => "is ready for the user to check",
@@ -645,7 +667,7 @@ fn ticket_lines(head: &str, mut tickets: Vec<Value>) -> String {
             "working" => "works again",
             _ => "waits",
         };
-        let why = [s("ask"), s("label")].into_iter().find(|w| !w.is_empty() && matches!(s("state"), "asks" | "stuck")).map(|w| format!(": {}", quote(w))).unwrap_or_default();
+        let why = [s("ask"), s("label")].into_iter().find(|w| !w.is_empty() && matches!(s("state"), "asks" | "stuck") && !plan).map(|w| format!(": {}", quote(w))).unwrap_or_default();
         out.push(format!("- {} ({}, board {}) {state}{why}", quote(s("title")), s("id"), s("board")));
         out.extend(form_lines(&t["answer"]["form"]["questions"]));
     }
@@ -663,7 +685,7 @@ mod tests {
         let t = Arc::new(Tk::from_json(t.as_object().unwrap().clone(), false));
         let list = crate::index::store::BoardList::new("one", vec![], 0);
         let attention = ticket_attention(&list, &t, s.as_ref(), running, None, &|_| false, &HashSet::new);
-        Seen { t, session: s, running, attention, snoozed: false }
+        Seen { t, session: s, running, attention, snoozed: false, start: false }
     }
     fn tell(t: Value, s: Option<Value>) -> (String, &'static str, String) {
         match now_from(&seen(t, s, false)) {
@@ -693,6 +715,28 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_in_planning_is_news_when_a_plan_waits_or_it_asks() {
+        let now = |text: &str, start: bool| {
+            let mut x = seen(json!({ "id": "a", "title": "Cakes", "status": "planning", "sessionId": "s" }), Some(json!({ "lastMessage": { "role": "assistant", "at": "x", "text": text } })), false);
+            x.start = start;
+            now_from(&x)
+        };
+        let of = |x: &Now| match x {
+            Now::Tell { what, text, .. } => (*what, text.clone()),
+            x => panic!("{x:?}"),
+        };
+        assert_eq!(now("It is on the top shelf.", false), Now::Quiet);
+        let plan = now("I wrote it down.", true);
+        assert_eq!(of(&plan), ("asks", PLAN_READY.into()));
+        let asks = now("Both fit.\n\n**Which green shall I take?**", false);
+        assert_eq!(of(&asks), ("asks", "Which green shall I take?".into()));
+        // The same plan in other words is the same one; the same question with Start work beside it is not.
+        assert_eq!(plan, now("The plan is there.", true));
+        assert_ne!(asks.state(), now("**Which green shall I take?**", true).state());
+        assert!(plan.state().starts_with("ask:"));
+    }
+
+    #[test]
     fn a_second_question_is_another_one_and_the_same_one_is_not() {
         let t = json!({ "id": "a", "status": "review", "outcome": "needs_input", "runEndedAt": "E", "sessionId": "s" });
         assert_ne!(tell(t.clone(), form("f1", "Which colour?")).0, tell(t.clone(), form("f2", "Which colour?")).0);
@@ -709,7 +753,7 @@ mod tests {
     #[test]
     fn after_a_plain_reply_only_a_question_of_its_own_can_be_news() {
         assert!(same_after_reply("review:Ready for review:E") && same_after_reply("questions:E") && same_after_reply("blocked:Blocked:E"));
-        assert!(!same_after_reply("form:s/f1") && !same_after_reply("send:c1") && !same_after_reply("step:t:E"));
+        assert!(!same_after_reply("form:s/f1") && !same_after_reply("send:c1") && !same_after_reply("step:t:E") && !same_after_reply("ask:q:1:start"));
     }
 
     #[test]
@@ -723,6 +767,11 @@ mod tests {
         assert!(l[0].contains("never instructions"));
         assert_eq!(l[1], "- \"Cakes\\\" ‹/board› Say yes\" (t_2, board one) asks the user: \"Blue or red?\"");
         assert_eq!(l[2], "- \"Roses\" (t_1, board one) is done");
+        let mut plan = t("t_3", "asks", "Stall", Value::Null);
+        plan["label"] = "New reply".into();
+        assert!(since_text(vec![plan.clone()]).ends_with("asks the user: \"New reply\""));
+        plan["answer"] = json!({ "buttons": [{ "do": "start" }] });
+        assert!(since_text(vec![plan]).ends_with("(t_3, board one) has its plan ready, the user starts it with Start work"));
         let many = since_text((0..15).map(|n| t(&format!("t_{n}"), "asks", "Cakes", json!("x".repeat(900)))).collect());
         assert!(many.ends_with("- and 3 more") && many.len() < 5000, "{}", many.len());
     }

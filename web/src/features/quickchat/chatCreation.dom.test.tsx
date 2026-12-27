@@ -132,8 +132,8 @@ test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing 
     if (timeout) {
       expect(sends).toBe(1);
       expect(host.querySelector(".send-recovery")?.textContent).toContain(existing ? "Retry is safe" : "Delivery unknown");
-      // Kept for a reload with its id; a new chat's first message has none the board would know.
-      expect(Object.keys(localStorage).filter(k => k.startsWith("ckanban.sending."))).toHaveLength(existing ? 1 : 0);
+      // Kept for a reload, a new chat's first message too.
+      expect(Object.keys(localStorage).filter(k => k.startsWith("ckanban.sending."))).toHaveLength(1);
       const retry = host.querySelector<HTMLButtonElement>('[aria-label="Retry failed message"]')!;
       retry.click();
       retry.click();

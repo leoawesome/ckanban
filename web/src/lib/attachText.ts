@@ -59,9 +59,18 @@ export function fileKind(name: string): FileKind {
   if (ext === "pptx") return { tile: "PPT", type: "PowerPoint", cls: "ppt" };
   if (IMAGE_EXTS.includes(ext)) return { tile: "IMG", type: "Image", cls: "img" };
   if (isAudio(name)) return { tile: ext.toUpperCase(), type: "Audio", cls: "audio" };
+  if (sentAs(name) === "page") return { tile: "WEB", type: "Page", cls: "txt" };
   if (ext === "md" || ext === "txt" || ext === "log") return { tile: ext.toUpperCase(), type: "Text", cls: "txt" };
   return { tile: ext.toUpperCase().slice(0, 4) || "FILE", type: ext === "csv" || ext === "tsv" ? "Table" : "Code", cls: "txt" };
 }
+
+/** What a click on the file's card shows in a window over the chat (SentFile.tsx); null: the browser opens it. */
+export function sentAs(name: string): "page" | "report" | null {
+  const ext = extOf(name);
+  return ext === "html" || ext === "htm" ? "page" : ext === "md" ? "report" : null;
+}
+/** A bigger report would hold up the page while it is drawn: it opens in a tab, as plain text. */
+export const SENT_REPORT_MAX = 2 * 1024 * 1024;
 
 /** Opens in a new tab (PDF, images, audio, text) rather than downloading (Office files). */
 export const opensInline = (name: string) => !["docx", "xlsx", "pptx"].includes(extOf(name));
@@ -87,6 +96,9 @@ export function fileHref(stored: string, name: string, download = false): string
 
 /** The name an attachment is stored under. */
 export const NAME = "[0-9a-f]{32}\\.[a-z0-9]+";
+const STORED = new RegExp(`^${NAME}$`);
+/** Whether this is a stored attachment's name and nothing more, no path ("../") that leads elsewhere on the board. */
+export const isStoredName = (name: string | undefined): name is string => !!name && STORED.test(name);
 /** A stored attachment in a link or image source: the UI URL, or the absolute path Claude was given. */
 export const ATTACHMENT_SRC = new RegExp(`(?:^|/)attachments/(${NAME})(?:[?#].*)?$`);
 

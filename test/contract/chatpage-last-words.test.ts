@@ -1,5 +1,6 @@
 /** A ticket that waits for the user and asked no question: its last words stand in its row and in the search over all boards, marked as no question (contracts/api.md, "Chat page"). */
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { until } from "./daemon";
 import { readJsonl } from "./files";
 import { defaultId } from "./huddle-bots";
@@ -79,3 +80,43 @@ test("in the chat the row says them too; no news line, and the teammate isn't to
   expect(prompt).toContain(`"Gift tags" (${ids.later}, board one) asks the user: "New reply"`);
   expect(prompt).not.toContain("Green it is");
 }, 60_000);
+
+test("a form that comes back with work says above it what was done; one in planning doesn't", async () => {
+  const text = "The gift cards work with 15, 25 and 50 euro. The page has three buttons.\n\n**Please restart the Mac**";
+  const asked = (question: string) => ({ ...form(question), text });
+  const built = await k.make("one", "Gift cards", [asked("Which picture?")]);
+  const planned = await k.make("one", "Card plan", [asked("Which paper?")], { status: "planning" });
+  await k.told(1, built);
+  await k.told(1, planned);
+  const { tickets } = (await asUser(k.d.url, "GET", chat)).data;
+  expect(tickets[`one/${built}`]).toMatchObject({ ask: "Which picture?", said: { text: "The gift cards work with 15, 25 and 50 euro.", ask: "Please restart the Mac" } });
+  expect(tickets[`one/${planned}`]).toMatchObject({ ask: "Which paper?", said: null });
+  // The list of all tickets shows the question alone.
+  expect((await list()).find((t) => t.id === built)).not.toHaveProperty("said");
+}, 60_000);
+
+test("a finished ticket's row keeps its result, also when the teammate closed it; the teammate's texts stay as they were", async () => {
+  const make = (title: string, step: object) => ({ method: "POST", path: T("one"), body: { title, body: k.s.set(title.toLowerCase(), [step as any]), status: "ready", mode: "auto" } });
+  const made = await k.say("Bake both", [
+    make("Buns", { status: "done", summary: "Baked.", text: "Baked.", tryIt: "Open the page" }),
+    make("Rolls", { status: "done", summary: "Baked.", text: "Twelve **rolls** are baked." }),
+  ]);
+  const [buns, rolls] = made.map((m) => m.data.id);
+  writeFileSync(k.plan, JSON.stringify([{ match: "Woken by the board", text: "NO_MESSAGE", calls: [buns, rolls].map((id) => ({ method: "PATCH", path: `${T("one")}/${id}`, body: { status: "done" } })) }]));
+  const row = async (id: string) => (await asUser(k.d.url, "GET", chat)).data.tickets[`one/${id}`];
+  await until(async () => (await row(buns)).state === "done" && (await row(rolls)).state === "done", 40_000, "both closed");
+  expect(await row(buns)).toMatchObject({ ask: "Try this: Open the page" });
+  expect(await row(rolls)).toMatchObject({ ask: "Twelve rolls are baked." });
+  const rows = await list();
+  expect([buns, rolls].map((id) => rows.find((t) => t.id === id).ask)).toEqual(["Try this: Open the page", "Twelve rolls are baked."]);
+
+  await k.say("How did it go?");
+  const prompt = (readJsonl(k.d.env.FAKE_ARGS_FILE) as any[]).findLast((x) => x.prompt?.startsWith("How did it go?")).prompt as string;
+  expect(prompt).toContain(`"Buns" (${buns}, board one) is done`);
+  expect(prompt).not.toMatch(/Open the page|rolls are baked/);
+
+  k.d.kill();
+  await k.d.exited();
+  await k.d.respawn();
+  expect(await until(async () => { const t = await row(buns); return t?.state === "done" ? t : null; }, 20_000, "the row")).toMatchObject({ ask: "Try this: Open the page" });
+}, 120_000);

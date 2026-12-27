@@ -72,13 +72,11 @@ function show(key: string, queue: Map<string, Failure>) {
   listeners.forEach((listener) => listener());
 }
 function put(key: string, f: Failure) {
-  if (f.requestId) {
-    // Its age counts from the first try: the board forgets an id after the same time (`prune`, sent_ids.rs).
-    save(browserStore(), prefixOf(key) + f.id, f, f.since);
-    if (loadSaved(browserStore(), prefixOf(key) + f.id)) stored.add(f.id);
-  }
+  // Its age counts from the first try: the board forgets an id after the same time (`prune`, sent_ids.rs).
+  save(browserStore(), prefixOf(key) + f.id, f, f.since);
+  if (loadSaved(browserStore(), prefixOf(key) + f.id)) stored.add(f.id);
   show(key, (queues.get(key) ?? new Map<string, Failure>()).set(f.id, f));
-  if (f.requestId) arm(key);
+  arm(key);
 }
 function drop(key: string, id: string) {
   forget(browserStore(), prefixOf(key) + id);
@@ -101,13 +99,15 @@ function moveOld(key: string) {
   } catch {}
 }
 
-/** A new chat was made: its other unsent messages (`ids`) go on in it, kept from now on. Only Retry sends them. */
+/** A new chat was made: its other unsent messages (`ids`) go on in it. Only Retry sends them. */
 function moveToMade(from: string, to: string, ids: string[], face: string) {
+  // Another tab may have sent, dismissed or moved one since: storage events come late.
+  restore(from);
   const now = Date.now();
   ids.forEach((id, i) => {
     const f = queues.get(from)?.get(id);
-    // One on its way still settles where it was sent.
-    if (!f || flying.has(id)) return;
+    // One on its way, here or in another tab, still settles where it was sent.
+    if (!f || f.sending || f.busy) return;
     // Its first try had no id the board knows, so an unclear one stays without the promise. `i` keeps their order in storage.
     put(to, { ...f, requestId: id, mode: { ...f.mode, expectedFace: face }, blind: f.uncertain, reason: f.uncertain ? BLIND : f.reason, since: now + i, at: now });
     drop(from, id);
@@ -146,14 +146,13 @@ function arm(key: string) {
   if (due.length) timers.set(key, setTimeout(() => restore(key), Math.max(0, Math.min(...due))));
 }
 
-/** `keep`: messages here carry an id the board remembers, so they outlive the page (not a new chat's first one). */
-export function useSendRecovery(key: string, draft: string, keep: boolean) {
+/** `known`: the board takes a repeated message here once. Not in a new chat: its messages are kept too, without that promise. */
+export function useSendRecovery(key: string, draft: string, known: boolean) {
   useLayoutEffect(() => {
-    if (!keep) return;
     watched.add(key);
-    moveOld(key);
+    if (known) moveOld(key);
     restore(key);
-  }, [key, keep]);
+  }, [key, known]);
   const failure = useSyncExternalStore(subscribe, () => {
     for (const f of queues.get(key)?.values() ?? []) if (!f.sending) return f;
   });
@@ -177,13 +176,13 @@ export function useSendRecovery(key: string, draft: string, keep: boolean) {
     const others = [...queues.get(key)?.keys() ?? []].filter((id) => id !== last?.id);
     // After an unclear try the id stays, also when a later one is refused: the first may have gone in.
     const same = last?.uncertain ? last : undefined;
-    const requestId = keep ? same?.requestId || crypto.randomUUID() : undefined;
+    const requestId = known ? same?.requestId || crypto.randomUUID() : undefined;
     const sent: Failure = {
       id: last?.id ?? requestId ?? crypto.randomUUID(), requestId, text, mode, reason: last?.reason ?? "",
-      uncertain: !!same, blind: !keep || same?.blind, since: same?.since ?? now, at: now,
+      uncertain: !!same, blind: !known || same?.blind, since: same?.since ?? now, at: now,
       ...(last ? { busy: true } : { sending: true }),
     };
-    const limit = keep ? new AbortController() : undefined;
+    const limit = known ? new AbortController() : undefined;
     const timer = limit && setTimeout(() => limit.abort(), SEND_LIMIT_MS);
     flying.add(sent.id);
     put(key, sent);

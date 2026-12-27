@@ -91,6 +91,31 @@ fn last_reply(session: Option<&Value>) -> Option<String> {
     Some(short(&super::ask::plain_line(&super::ask::without_result(last_said(session)?)))).filter(|x| !x.is_empty())
 }
 
+/// How a finished ticket's row says its result: what to try, else the AI's last words. Only for the Chat page.
+pub fn result_of(t: &Tk, session: Option<&Value>) -> Option<String> {
+    let text = t.get("tryIt").and_then(|x| x.get("text")).and_then(Value::as_str).map(short).filter(|x| !x.is_empty());
+    text.map(|x| format!("Try this: {x}")).or_else(|| last_reply(session))
+}
+
+/// The board's own words for a last message that is a form alone (`last_message` in `provider/claude/history/parser.rs`).
+fn only_a_form(text: &str) -> bool {
+    let n = text.strip_prefix("Asked ").and_then(|x| x.strip_suffix(" question").or_else(|| x.strip_suffix(" questions")));
+    n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// What the ticket says above its open form once work has begun, `{text, ask}`: its last reply's first sentence, and the
+/// bold sentence that tells the user to do something (`ask`, null without one, or when it is a question or already in the
+/// first). In Planning the reply only leads to the form. Only for the Chat page.
+pub fn said_above(t: &Tk, session: Option<&Value>) -> Option<Value> {
+    if matches!(t.status.as_str(), "planning" | "backlog") {
+        return None;
+    }
+    let reply = super::ask::without_result(last_said(session).filter(|x| !only_a_form(x))?);
+    let text = short(&super::ask::first_sentence(&reply));
+    let ask = super::ask::ask_line(&reply).filter(|a| !super::ask::is_question(a) && !text.contains(a.as_str()));
+    (!text.is_empty()).then(|| serde_json::json!({ "text": text, "ask": ask }))
+}
+
 /// A question asked in words, not in a form, a key box or a card (the page's `ASKED_IN_WORDS`).
 fn asked_in_words(attention: &Value) -> bool {
     attention["kind"] == "questions" && matches!(attention["label"].as_str(), Some("Needs your answer" | "Answer Claude"))
@@ -662,6 +687,22 @@ const FIND_MAX: usize = 200;
 pub(super) mod tests {
     use super::*;
     use crate::index::family::tests::tk;
+
+    #[test]
+    fn what_stands_above_a_form_and_what_a_finished_ticket_keeps() {
+        let t = |v: Value| Tk::from_json(v.as_object().unwrap().clone(), false);
+        let said = |status: &str, text: &str| said_above(&t(json!({ "id": "a", "status": status })), Some(&json!({ "lastMessage": { "role": "assistant", "text": text } })));
+        assert_eq!(said("review", "It works. More.\n\n**Please restart the Mac**"), Some(json!({ "text": "It works.", "ask": "Please restart the Mac" })));
+        assert_eq!(said("review", "**Please restart the Mac.** Then look."), Some(json!({ "text": "Please restart the Mac.", "ask": null })));
+        assert_eq!(said("review", "It works. **Which colour do you want?**"), Some(json!({ "text": "It works.", "ask": null })));
+        for (status, text) in [("planning", "It works."), ("review", "Asked 1 question"), ("review", "Asked 12 questions"), ("review", "CKANBAN_RESULT: {\"status\":\"questions\"}")] {
+            assert_eq!(said(status, text), None, "{status} {text}");
+        }
+        let words = json!({ "lastMessage": { "role": "assistant", "text": "All **baked**." } });
+        assert_eq!(result_of(&t(json!({ "id": "a", "tryIt": { "text": "Open it" } })), Some(&words)).as_deref(), Some("Try this: Open it"));
+        assert_eq!(result_of(&t(json!({ "id": "a", "tryIt": { "text": "" } })), Some(&words)).as_deref(), Some("All baked."));
+        assert_eq!(result_of(&t(json!({ "id": "a" })), None), None);
+    }
 
     #[test]
     fn only_a_reply_or_a_question_in_words_shows_its_ask() {

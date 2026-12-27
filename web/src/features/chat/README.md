@@ -13,7 +13,7 @@ The desk in the chat (the bar and its sheets are in `features/ticket`):
 
 `ErrorTurn` (`ConvTurn.tsx`): a ticket's failed run says why once, with "Try again" under it (on a phone in the red bar above the message box); quick chats keep "The run stopped with an error: …" and Retry.
 
-`SendRecovery.tsx`: a sent message stays in localStorage until the board confirms it, refuses it clearly or the user presses Dismiss, so the box with Retry also comes back after a reload and in another tab. Each message has one id; Retry after an unclear failure repeats it and the board takes it once ("Messages sent once" in `contracts/api.md`). When the board says it went in before, `findSent.ts` looks whether it is still in the chat. Quick chats use it too, except a new chat's first message (once it has made the chat, the other unsent ones move there, get an id and wait for Retry); a form's answers stay in the form.
+`SendRecovery.tsx`: a sent message stays in localStorage until the board confirms it, refuses it clearly or the user presses Dismiss, so the box with Retry also comes back after a reload and in another tab. Each message has one id; Retry after an unclear failure repeats it and the board takes it once ("Messages sent once" in `contracts/api.md`). When the board says it went in before, `findSent.ts` looks whether it is still in the chat. Quick chats use it too. A new chat's messages have no id the board knows, so they are kept with "Delivery unknown" and without that promise; once one has made the chat, the other unsent ones move there, get an id and wait for Retry; a form's answers stay in the form.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
@@ -34,5 +34,7 @@ Words selected in an AI's answer: `AskAbout.tsx` shows a small "Ask" button by t
 A task's side panel (`features/ticket/TaskSheet.tsx`) has file links of its own: a file opens over the panel. It has no tabs, so what a ticket's chat shows in Outputs opens there too, and "+N more files" unfolds in place.
 
 A ticket shared by link: people's messages come from `features/share/useShareChat.tsx`, placed between the entries; an entry with `share.ids` is drawn as those messages. `Transcript.tsx` drops links into the board when the reader isn't its owner (`lib/lookOnly.ts`), and the page of such a reader has its own chat (`features/sharepage/SharedChat.tsx`) built from this folder's rows.
+
+File cards (`fileCards` in `Transcript.tsx`): a plain click on a page or a report opens it over the chat (`features/files/SentFile.tsx`, loaded later because it imports from `Transcript.tsx`); other files, and a click with ⌘, Ctrl, Shift or the middle button, are the link's own: a new tab, or a download for Office files.
 
 Recordings (`audioPlayer.ts`): the sound of a file card with a play button is kept outside the page, so a redrawn chat goes on playing; it stops once no card shows it.

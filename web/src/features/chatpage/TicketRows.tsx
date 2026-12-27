@@ -91,8 +91,9 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   const here = question && !current && !listed && settled ? question : null;
   // Answered, or gone another way: nothing is left to hold.
   useEffect(() => (here ? () => onHold?.(n.key, false) : undefined), [!here]);
-  // A form says its question itself.
-  const ask = !said && (state === "asks" || state === "stuck" || state === "check" || pausedItself(t)) && !here?.form ? askWords(t) : null;
+  // A form says its question itself; what the ticket did stands above it.
+  const ask = !said && (state === "asks" || state === "stuck" || state === "check" || state === "done" || pausedItself(t)) && !here?.form ? askWords(t) : null;
+  const above = here?.form ? t.said : null;
   const act = gone || here ? null
     : (state === "asks" || there) && !current && !listed ? <button type="button" className="btn primary" aria-label={`Answer: ${title}`} onClick={answerThere}>Answer</button>
     : state === "check" ? <button type="button" className="btn" disabled={busy} aria-label={`Mark done: ${title}`}
@@ -104,7 +105,9 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
       {(now || gone) && <span className={`tk-state ${state}`}><i aria-hidden />{STATE_WORDS[state]}</span>}
       <span className="tk-words">
         <span className="tk-title">{title}</span>
-        {ask && <span className="tk-ask">{ask}</span>}
+        {ask && <span className={state === "done" ? "tk-ask tk-result" : "tk-ask"}>{ask}</span>}
+        {above && <span className="tk-ask">{above.text}</span>}
+        {above?.ask && <span className="tk-ask"><b>{above.ask}</b></span>}
         {said && <span className="tk-ask tk-said">{said}</span>}
         {place && !here && <span className="tk-place">{place}</span>}
       </span>

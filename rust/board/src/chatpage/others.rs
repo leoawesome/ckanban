@@ -272,7 +272,7 @@ mod tests {
         let t = Arc::new(Tk::from_json(t.as_object().unwrap().clone(), false));
         let list = crate::index::store::BoardList::new("one", vec![], 0);
         let attention = ticket_attention(&list, &t, session.as_ref(), running, None, &|_| false, &Default::default);
-        Seen { t, session, running, attention, snoozed: false }
+        Seen { t, session, running, attention, snoozed: false, start: false }
     }
     fn form() -> Option<Value> {
         Some(json!({ "openQuestions": 1, "openFormId": "f", "openForm": [{ "question": "Which colour?" }] }))

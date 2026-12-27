@@ -628,7 +628,7 @@ pub static WRITING_RULE: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Quick reply buttons under Claude's message in the ticket chat (`sessions::text::strip_replies` reads the block).
-pub const QUICK_REPLIES_RULE: &str = "Quick replies: when your message ends waiting on the user and their answer is likely short (ok, go ahead, or a pick between two or three options), end it with one block of 1 to 3 replies they can tap, the likely one first, each a few words written as the user would type them, for example <ckanban-replies>[\"go ahead\", \"Make it shorter\"]</ckanban-replies> (before the result line, if any). The board hides the block and shows buttons; a tap sends that text as the user's message. After a message went out, or when your reply ends waiting on someone's answer, in a chat you can read, offer \"Check for an answer\" (this asks the user nothing, so a result line stays \"done\"); when the user taps it, read only what is new, say in a line or two what changed and what is asked of them, and show any reply you suggest with offer_message; nothing goes out without their OK. Leave the block out when the answer needs real typing, when you ask with ask_questions, and when nothing waits on the user or on such an answer.";
+pub const QUICK_REPLIES_RULE: &str = "Quick replies: when your message ends waiting on the user and their answer is likely short (ok, go ahead, or a pick between two or three options), end it with one block of 1 to 3 replies they can tap, the likely one first, each a few words written as the user would type them, for example <ckanban-replies>[\"go ahead\", \"Make it shorter\"]</ckanban-replies> (before the result line, if any). The board hides the block and shows buttons; a tap sends that text as the user's message. After a message went out, or when your reply ends waiting on someone's answer, in a chat you can read, offer \"Check for an answer\" (this asks the user nothing, so a result line stays \"done\"); when the user taps it, read only what is new, say in a line or two what changed and what is asked of them, and show any reply you suggest with offer_message; nothing goes out without their OK. A choice between pictures is asked with ask_questions and its images, not with quick replies. Leave the block out when the answer needs real typing, when you ask with ask_questions, and when nothing waits on the user or on such an answer.";
 
 pub static REPLY_RULE: LazyLock<String> = LazyLock::new(|| cat!("# How to write your reply\n", *WRITING_RULE, "\n", QUICK_REPLIES_RULE));
 
@@ -890,6 +890,14 @@ fn start_scope_is_saved_in_planning_proposals() {
     assert!(rule.contains("## Target design"));
 }
 
+#[test]
+fn choices_are_complete_and_pictures_come_in_a_form() {
+    let rule = mockups_rule("/outputs");
+    assert!(!rule.contains("Needs changes"));
+    assert!(rule.contains("\"Looks good\" / \"Show me another version\""));
+    assert!(QUICK_REPLIES_RULE.contains("A choice between pictures is asked with ask_questions and its images"));
+}
+
 /// Planning chats draw HTML mockups for UI work as reply blocks (`mockupsRule`).
 pub fn mockups_rule(output_dir: &str) -> String {
     let dir = js::path_join(output_dir, MOCKUPS_DIR);
@@ -903,7 +911,7 @@ pub fn mockups_rule(output_dir: &str) -> String {
 </ckanban-mockup>
 - You decide how many variants are useful (often 2-5). Name them <letter>-<short-name>.html (letters, digits, dashes). Reuse a name to replace that mockup.
 - Next to the blocks, list the mockups in plain text, one line each saying how they differ. The user previews them in the ticket's Outputs tab.
-- Then ask for feedback with ONE ask_questions call, one question per design decision: alternatives for the same decision (e.g. a vs b) are options of one question; a mockup with no alternative gets its own question (e.g. "Board without the Ready column: OK?" with options like "Looks good" / "Needs changes"). Give each option that shows a mockup a "mockup" field with its file name, e.g. {"label":"a: two buttons","mockup":"a-two-buttons.html"}; the form shows a Preview link for it. Tell the user they can add a note to any question and nothing is sent until they submit.
+- Then ask for feedback with ONE ask_questions call, one question per design decision: alternatives for the same decision (e.g. a vs b) are options of one question; a mockup with no alternative gets its own question (e.g. "Board without the Ready column: OK?" with options like "Looks good" / "Show me another version"; the user types changes in the box under the options, so no option asks for them). Give each option that shows a mockup a "mockup" field with its file name, e.g. {"label":"a: two buttons","mockup":"a-two-buttons.html"}; the form shows a Preview link for it. Tell the user they can type changes in the box under the options.
 - When answers ask for changes, resend those mockups (same name) and ask again, only about the decisions still open.
 - Before you propose the final ticket for UI work, settle a chosen mockup for every decision, unless the user says to skip mockups. The proposed ticket must list the chosen mockups by absolute path ("#,
         dir,

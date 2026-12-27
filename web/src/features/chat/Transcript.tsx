@@ -1,8 +1,8 @@
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
-import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, isAudio, opensInline } from "../../lib/attachText";
+import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, isAudio, isStoredName, opensInline, SENT_REPORT_MAX, sentAs } from "../../lib/attachText";
 import { keepInside } from "./outsideText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
 import { useLookOnly } from "../../lib/lookOnly";
@@ -13,6 +13,7 @@ import { shortAddresses, ticketsInAddresses } from "./shortAddress";
 import { audioLeft, paintAudio, seekAudio, toggleAudio } from "./audioPlayer";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
+import { Modal } from "../../components/Modal";
 import { PhotoViewer } from "../../components/PhotoViewer";
 import { draftHtml, draftText } from "./draftText";
 import { copyRich } from "../../lib/share";
@@ -23,6 +24,13 @@ import { ClaudeFace } from "./ConvTurn";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 import { sourceLabel, splitCommandMentions, type SlashCommand } from "./slashText";
 import { TicketText } from "../../components/TicketText";
+
+/** Loaded later: it imports from here, and so do the readers it uses. After a board update its old file is gone. */
+const SentFile = lazy(() => import("../files/SentFile").catch(() => ({
+  default: ({ name, onClose }: { stored: string; name: string; onClose: () => void }) => (
+    <Modal title={name} onClose={onClose}><p role="status">Couldn't open this file here. Reload the page, or use Download on its card.</p></Modal>
+  ),
+})));
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -52,6 +60,8 @@ const markdown = new Marked({ breaks: true, renderer: tickBoxes });
 const PURIFY = {
   FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option", "style", "iframe", "object", "embed"],
   FORBID_ATTR: ["style", "action", "formaction"],
+  // The cards and links made below keep what a click opens in data-*: the text may never bring its own.
+  ALLOW_DATA_ATTR: false,
 };
 
 const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
@@ -343,8 +353,8 @@ const PLAYER_ICONS = '<svg class="icon play" width="18" height="18" viewBox="0 0
 
 /**
  * Links to attached files become cards: type tile, name, "PDF · 2.4 MB" (the size is filled in after render)
- * and a Download button. Clicking opens PDFs, images and text in a new tab and downloads Office files. A recording has a
- * play button in the tile's place and, once played, a slider (audioPlayer.ts).
+ * and a Download button. Clicking shows a page or a report over the chat (SentFile.tsx), opens PDFs, images and other text
+ * in a new tab and downloads Office files. A recording has a play button in the tile's place and, once played, a slider (audioPlayer.ts).
  */
 function fileCards(doc: Document) {
   doc.querySelectorAll("a").forEach((a) => {
@@ -361,6 +371,7 @@ function fileCards(doc: Document) {
     };
     const card = el("span", "file-card");
     card.dataset.stored = stored;
+    card.dataset.name = name;
     card.dataset.type = kind.type;
     const dl = el("a", "file-btn", "⤓") as HTMLAnchorElement;
     dl.href = fileHref(stored, name, true);
@@ -369,7 +380,6 @@ function fileCards(doc: Document) {
     dl.setAttribute("aria-label", `Download ${name}`);
     if (isAudio(stored)) {
       card.classList.add("audio");
-      card.dataset.name = name;
       card.dataset.type = "Audio";
       const play = el("button", "audio-play") as HTMLButtonElement;
       play.type = "button";
@@ -414,8 +424,10 @@ function fileCards(doc: Document) {
 /** Fill in the file cards' sizes ("PDF · 2.4 MB") once they are in the page. */
 function fillSizes(root: HTMLElement | null) {
   root?.querySelectorAll<HTMLElement>(".file-card[data-stored]").forEach((card) => {
-    void api.attachmentSize(card.dataset.stored!).then((n) => {
+    if (!isStoredName(card.dataset.stored)) return;
+    void api.attachmentSize(card.dataset.stored).then((n) => {
       const line = card.querySelector(".file-size");
+      if (n !== null) card.dataset.size = String(n);
       if (n !== null && line) line.textContent = `${card.dataset.type} · ${formatSize(n)}`;
     });
   });
@@ -521,6 +533,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   // A photo opened from this text: the viewer steps through this message's photos.
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);
+  const [sent, setSent] = useState<{ stored: string; name: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => fillSizes(ref.current), [html]);
   // New cards show what already plays, before anyone sees them; the sound itself is never part of the page.
@@ -539,13 +552,24 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
       onInput={(e) => {
         const slider = e.target as HTMLInputElement;
         const card = slider.closest<HTMLElement>(".file-card.audio");
-        if (card) seekAudio(card.dataset.stored!, Number(slider.value));
+        if (isStoredName(card?.dataset.stored)) seekAudio(card!.dataset.stored!, Number(slider.value));
       }}
       onClick={(e) => {
         const recording = (e.target as HTMLElement).closest<HTMLElement>(".file-card.audio");
         if (recording) {
           e.stopPropagation(); // e.g. a click on the ticket description opens its editor
-          if ((e.target as HTMLElement).closest(".audio-play")) toggleAudio(recording.dataset.stored!);
+          if ((e.target as HTMLElement).closest(".audio-play") && isStoredName(recording.dataset.stored)) toggleAudio(recording.dataset.stored);
+          return;
+        }
+        const given = (e.target as HTMLElement).closest<HTMLElement>(".file-open");
+        const file = given?.closest<HTMLElement>(".file-card");
+        const as = isStoredName(file?.dataset.stored) ? sentAs(file!.dataset.stored!) : null;
+        // Cmd/Ctrl/Shift-click keeps the browser's own way, and so does a report too big to draw here.
+        if (as && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) && !(as === "report" && Number(file!.dataset.size) > SENT_REPORT_MAX)) {
+          e.stopPropagation(); // e.g. a click on the ticket description opens its editor
+          e.preventDefault();
+          given!.focus({ preventScroll: true }); // Safari doesn't on a click, and the window gives the keyboard back to it
+          setSent({ stored: file!.dataset.stored!, name: file!.dataset.name! });
           return;
         }
         const srcBtn = (e.target as HTMLElement).closest(".diagram-src-btn");
@@ -616,6 +640,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
       }} />
     {zoomed && <DiagramZoom view={zoomed} onClose={() => setZoomed(null)} />}
     {photos && <PhotoViewer photos={photos.srcs} start={photos.at} onClose={() => setPhotos(null)} />}
+    {sent && <Suspense fallback={null}><SentFile {...sent} onClose={() => setSent(null)} /></Suspense>}
     </>
   );
 }

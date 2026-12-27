@@ -3,7 +3,7 @@
 //! become one wake once it is quiet for a moment. The reply itself is `quickchat/service/wake.rs`, which also keeps up
 //! to when a chat was woken (`homeWoke`), so nothing wakes twice.
 //!
-//! No wake for a question, a ticket that is Done or was stopped by someone, or one that goes on by itself (a follow-up,
+//! No wake for a question or a plan that waits, a ticket that is Done or was stopped by someone, or one that goes on by itself (a follow-up,
 //! a limit's reset). A ticket and the chat can't keep each other going: after `MAX` wakes in a row without the user
 //! only the board's line comes. A ticket made or written to in a wake counts on from that wake.
 
@@ -173,7 +173,7 @@ mod tests {
         let t = Arc::new(Tk::from_json(t.as_object().unwrap().clone(), false));
         let list = crate::index::store::BoardList::new("one", vec![], 0);
         let attention = ticket_attention(&list, &t, session.as_ref(), running, None, &|_| false, &Default::default);
-        let x = Seen { t, session, running, attention, snoozed: false };
+        let x = Seen { t, session, running, attention, snoozed: false, start: false };
         matches!(now_from(&x), Now::Tell { what, .. } if wakes(&x, what))
     }
 

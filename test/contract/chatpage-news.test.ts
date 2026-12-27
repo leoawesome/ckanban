@@ -431,6 +431,50 @@ test("a planned ticket's row has the quick buttons of its chat; Start work start
   await quiet();
 }, 120_000);
 
+test("a plan that waits, or a question in planning, is one new line; a plain statement is none", async () => {
+  const PLAN = "The plan is ready. Start work when you want it built.";
+  const planned = (title: string, steps: Step[]): Call => { const c = make("one", title, steps); return { ...c, body: { ...(c.body as object), status: "planning" } }; };
+  const card = { id: "tu_card", name: "mcp__ckanban__propose_ticket", input: { title: "Market stall", description: "## Goal\nA stall with a green roof." }, result: "Shown." };
+  const [stall, colour, shelf] = (await say("Plan the stall, the colour and the shelf", [
+    planned("Stall", [form("Which street?"), { text: "I wrote it down.", tools: [card] }, { ...done, waitFile: s.gate("stall").file }]),
+    planned("Colour", [{ text: "Both fit.\n\n**Which green shall I take?**" }]),
+    planned("Shelf", [{ text: "It is on the top shelf." }]),
+  ])).map((x) => x.data.id);
+  await told(1, stall);
+  await told(1, colour);
+  const ui = { headers: { "x-ckanban-source": "ui" } };
+  const row = async () => (await asUser(d.url, "GET", chat)).data.tickets[`one/${stall}`];
+  const sent = await asUser(d.url, "POST", `${T("one")}/${stall}/chat`, { text: "My answers:\n- Which street? → Red", answers: (await row()).answer.id }, ui);
+  expect(sent.status, sent.text).toBe(202);
+  await told(2, stall);
+  expect(lines().at(-1)).toMatchObject({ what: "asks", ticketId: stall, text: PLAN });
+  expect(lines().at(-1).ms - Date.parse((await view(d, "one", stall)).runEndedAt ?? (await row()).at)).toBeLessThan(10_000);
+  expect((await row()).answer.buttons[0]).toMatchObject({ do: "start" });
+
+  // The teammate hears what waits, not that somebody asked "New reply".
+  await say("How is the stall going?");
+  const prompt = (readJsonl(d.env.FAKE_ARGS_FILE) as any[]).findLast((x) => x.prompt?.startsWith("How is the stall going?")).prompt as string;
+  expect(prompt).toContain(`(${stall}, board one) has its plan ready, the user starts it with Start work`);
+  expect(prompt).toContain(`(${colour}, board one) asks the user: "Which green shall I take?"`);
+
+  d.kill();
+  await d.exited();
+  await d.respawn();
+  await quiet();
+  expect(news(stall)).toEqual([["asks", "Which street?"], ["asks", PLAN]]);
+  expect(news(colour)).toEqual([["asks", "Which green shall I take?"]]);
+  expect(news(shelf)).toEqual([]);
+
+  const start = await asUser(d.url, "PATCH", `${T("one")}/${stall}`, { status: "ready", sawStatus: "planning", answers: (await row()).answer.id }, ui);
+  expect(start.status, start.text).toBe(200);
+  await until(async () => (await row()).state === "working", 20_000, "the work");
+  await quiet();
+  expect(news(stall)).toHaveLength(2);
+  s.gate("stall").release();
+  await told(3, stall);
+  expect(news(stall).at(-1)).toEqual(["ready", "Try this: Open the page"]);
+}, 120_000);
+
 test("what the user does themselves is no news", async () => {
   await until(async () => (await view(d, "two", ids.Roses)).status === "review", 5_000, "Roses in Review");
   const before = news(ids.Roses);

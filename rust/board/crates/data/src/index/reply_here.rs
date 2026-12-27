@@ -83,6 +83,11 @@ fn quick(t: &Tk, s: Option<&Value>, kind: &str, start: bool) -> Value {
     out.into()
 }
 
+/// Whether the row of such an answer (`answer_of`) offers Start work: a plan waits for the user.
+pub fn offers_start(answer: &Value) -> bool {
+    answer["buttons"].as_array().into_iter().flatten().any(|b| b["do"] == "start")
+}
+
 /// Where the page keeps the form's picks: the first of the forms asked one after another without an answer
 /// (`formStates` in `web/src/features/ticket/questionForms.ts`). One the user closed ends such a row.
 fn form_key(t: &Tk, s: &Value) -> Option<String> {
@@ -236,6 +241,8 @@ mod tests {
         let bare = || json!({ "id": "a", "status": "planning", "sessionId": "s" });
         assert_eq!(buttons(bare(), json!({}), "reply", "New reply"), json!([]));
         assert_eq!(buttons(bare(), json!({ "replies": ["start work."] }), "reply", "New reply"), json!([{ "do": "start" }]));
+        assert!(offers_start(&json!({ "buttons": buttons(planned(), both.clone(), "reply", "New reply") })));
+        assert!(!offers_start(&json!({ "buttons": [say("Start work")] })) && !offers_start(&Value::Null));
         // Outside Planning the words are only words.
         let mut review = planned();
         review["status"] = "review".into();

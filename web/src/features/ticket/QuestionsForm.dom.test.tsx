@@ -764,3 +764,135 @@ test("Back, then another pick, moves on again", async () => {
   click(".qback");
   expect(picked()).toEqual(["Red"]);
 });
+
+// Round C9 C: a note beside a pick, and Change on Review.
+const boxSays = () => find("textarea.qother").getAttribute("placeholder");
+const four = [...three, { question: "How big?", multiSelect: false, options: [{ label: "Small" }, { label: "Large" }] }];
+/** Picks the first option of every question, up to Review (a pick-any one goes on with the main button). */
+async function toReview(qs: { multiSelect: boolean }[]) {
+  for (const q of qs) {
+    click(".qopt");
+    if (q.multiSelect) click(".qmain");
+    await settle(300);
+  }
+  await settle(750);
+}
+const given = () => [...document.querySelectorAll(".qcheck-a, .qsummary li > span")].map((e) => e.textContent);
+
+for (const width of [1280, 390]) {
+  const change = width === 390 ? ".qcheck-change" : ".qsummary button";
+  const review = width === 390 ? "Check your answers" : "review";
+
+  test(`once an answer is picked the empty box asks for a note, which goes out beside it (${width}px)`, async () => {
+    const { onSubmit } = await arrows({}, questions, width);
+    expect(boxSays()).toBe("Or type your own");
+    click(".qopt");
+    await settle(300);
+    expect(boxSays()).toBe("Or type your own"); // the next question has no pick yet
+    click(".qback");
+    expect(boxSays()).toBe("Add a note to your pick");
+    expect(find("textarea.qother").getAttribute("aria-label")).toBe("Your own answer");
+    await type("but darker");
+    click(".qmain");
+    click(".qopt");
+    await settle(1050);
+    click(".qmain");
+    await settle();
+    expect(onSubmit.mock.calls).toEqual([["My answers:\n- A color? → Blue; but darker\n- Where? → Office"]]);
+  });
+
+  test(`Change on Review comes back to Review after the new pick, and sends nothing (${width}px)`, async () => {
+    const { onSubmit } = await arrows({}, four, width);
+    await toReview(four);
+    expect(asks()).toBe(review);
+    click(change);
+    expect(asks()).toBe("A color?");
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    expect(asks()).toBe(review);
+    expect(given()).toEqual(["Red", "Office", "Now", "Small"]);
+    // A quick press meant for the question does nothing here.
+    click(".qmain");
+    await key("Enter");
+    await settle();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await settle(750);
+    click(".qmain");
+    await settle();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  test(`Change, words and Next come back to Review, where a double press sends nothing (${width}px)`, async () => {
+    const { onSubmit } = await arrows({}, four, width);
+    await toReview(four);
+    click(change);
+    await type("but darker");
+    click(".qmain");
+    expect(asks()).toBe(review);
+    expect(given()[0]).toBe("Blue; but darker");
+    click(".qmain");
+    await settle();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test(`a pick-any question opened by Change waits for Next (${width}px)`, async () => {
+    const qs = [{ ...questions[0]!, multiSelect: true }, ...four.slice(1)];
+    await arrows({}, qs, width);
+    await toReview(qs);
+    click(change);
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    expect(asks()).toContain("A color?");
+    click(".qmain");
+    expect(asks()).toBe(review);
+    expect(given()[0]).toBe("Blue; Red");
+  });
+
+  test(`Back ends the way to Review (${width}px)`, async () => {
+    await arrows({}, four, width);
+    await toReview(four);
+    const second = width === 390 ? ".qcheck li:nth-child(2) .qcheck-change" : ".qsummary li:nth-child(2) button";
+    click(second);
+    expect(asks()).toBe("Where?");
+    click(".qback");
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    expect(asks()).toBe("Where?");
+    await settle(750);
+    click(".qmain");
+    expect(asks()).toBe("When?");
+  });
+
+  test(`a reload ends the way to Review (${width}px)`, async () => {
+    const storageKey = `ckanban.qform.review.${width}`;
+    await arrows({ storageKey }, four, width);
+    await toReview(four);
+    click(change);
+    act(() => root.unmount());
+    await arrows({ storageKey }, four, width);
+    expect(asks()).toBe("A color?");
+    click(".qopt:nth-child(2)");
+    await settle(300);
+    expect(asks()).toBe("Where?");
+    localStorage.clear();
+  });
+}
+
+test("a dot ends the way to Review", async () => {
+  await arrows({}, four);
+  await toReview(four);
+  click(".qsummary button");
+  click(".qstep:nth-child(2)");
+  click(".qopt");
+  await settle(300);
+  expect(asks()).toBe("When?");
+});
+
+test("the button names Review when it leads there", async () => {
+  await arrows({}, four);
+  await toReview(four);
+  click(".qsummary button");
+  expect(find(".qmain").textContent).toBe("Review →");
+  click(".qstep:nth-child(1)");
+  expect(find(".qmain").textContent).toBe("Next →");
+});

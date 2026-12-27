@@ -523,6 +523,30 @@ for (const where of [".chat-log", ".chatp-row"]) test(`a stuck ticket with a car
   expect([opened, place.ticket]).toEqual(phone ? [["shop/Plan at its card"], null] : [[], { board: "shop", id: "Plan" }]);
 });
 
+test("what the ticket did stands above its form, the thing to do in bold; without it only the form", async () => {
+  entries = [newsOf("n1", "Cards")];
+  tickets = [{ ...asksForm("Cards"), said: { text: "The gift cards work.", ask: "Please restart the Mac" } }];
+  all = [tickets[0]];
+  await open();
+  await until(() => document.querySelector(".chat-log .qcard"));
+  const lines = () => [...document.querySelectorAll(".chat-log .tk-words > span")].map((e) => e.textContent);
+  expect(lines()).toEqual(["Cards", "The gift cards work.", "Please restart the Mac"]);
+  expect(document.querySelector(".chat-log .tk-ask b")!.textContent).toBe("Please restart the Mac");
+  // The list shows the question alone.
+  expect(document.querySelector(".chatp-row")!.textContent).not.toContain("The gift cards work.");
+  tickets = [asksForm("Cards")];
+  await event({ type: "chatpage.updated", bot: PIP });
+  await until(() => lines().length === 1);
+});
+
+test("a finished ticket's newest row keeps its result; an older place stays a name", async () => {
+  entries = [reply("r1", "On it.", { tickets: [named("Menu")] }), said("u1", "Thanks"), { ...newsOf("n1", "Menu"), what: "done" }, { ...newsOf("n2", "Sign"), what: "done" }];
+  tickets = [ticket("Menu", "done", { status: "done", ask: "Try this: Open the menu." }), ticket("Sign", "done", { status: "done" })];
+  await open();
+  await until(() => document.querySelector(".tk-result"));
+  expect([...document.querySelectorAll(".chat-log .tk")].map((e) => [e.className, e.querySelector(".tk-ask")?.textContent ?? null])).toEqual([["tk name", null], ["tk full", "Try this: Open the menu."], ["tk", null]]);
+});
+
 test("the question stands once: in the ticket beside the chat, or in the list, else in the chat", async () => {
   entries = [newsOf("n1", "Rose")];
   tickets = [asksForm("Rose")];

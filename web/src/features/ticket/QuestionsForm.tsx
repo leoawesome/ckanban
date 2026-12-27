@@ -109,9 +109,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   // step before: it does nothing. The button doesn't look off meanwhile, which would flicker. The user's own step ends the wait.
   const jumpedAt = useRef(-Infinity);
   const unlessJumped = (act: () => void) => () => { if (performance.now() - jumpedAt.current >= AUTO_GUARD_MS) act(); };
-  const setStep = (n: number) => {
+  // The question shown was opened from Review (Change): a pick, or Next, goes back there. Any other step ends that, and a reload.
+  const [fromReview, setFromReview] = useState(false);
+  const setStep = (n: number, change = false) => {
     clearTimeout(autoTimer.current);
     jumpedAt.current = -Infinity;
+    setFromReview(change);
     setProgress((p) => ({ ...p, step: n }));
   };
   const setNote = (v: string) => setProgress((p) => ({ ...p, note: v }));
@@ -170,12 +173,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     }
     update(step, (x) => pickAnswer(x, label, q.multiSelect));
     if (total === 1) return;
-    const to = autoNext(step, total, q.multiSelect, pickAnswer(a, label, q.multiSelect), label);
+    const to = autoNext(step, total, q.multiSelect, pickAnswer(a, label, q.multiSelect), label, fromReview);
     if (to === null) return;
     clearTimeout(autoTimer.current);
     autoTimer.current = setTimeout(() => {
+      setStep(to);
       jumpedAt.current = performance.now();
-      setProgress((p) => ({ ...p, step: to }));
     }, reducedMotion() ? 0 : AUTO_NEXT_MS);
   };
 
@@ -219,7 +222,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     });
   };
 
-  const next = () => (step < total - 1 || (total > 1 && step === total - 1) ? setStep(step + 1) : send());
+  const next = () => {
+    if (total === 1) return send();
+    setStep(nextStep(step, total, fromReview));
+    // Back on Review the main button sends: a second press of Next isn't meant for it.
+    if (fromReview) jumpedAt.current = performance.now();
+  };
 
   if (replaced) {
     return (
@@ -361,8 +369,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
                 </div>
               ) : option;
             })}
+            {/* An option only filled in beforehand gives way to typed words (typeAnswer): no note beside it. */}
             <AnswerBox key={step} value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""} inputRef={otherRef}
-              placeholder="Or type your own" label="Your own answer" onChange={typeOther} onEnter={next} />
+              placeholder={a.picked.length && (q.multiSelect || a.tapped) ? "Add a note to your pick" : "Or type your own"} label="Your own answer" onChange={typeOther} onEnter={next} />
           </div>
         </div>
       ) : steps ? (
@@ -373,7 +382,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
               <li key={i}>
                 <span className="qcheck-q">{plainMarkdown(qq.question)}</span>
                 <span className="qcheck-a">{answerText(answers[i])}</span>
-                <button type="button" className="link-btn qcheck-change" onClick={() => setStep(i)}
+                <button type="button" className="link-btn qcheck-change" onClick={() => setStep(i, true)}
                   aria-label={`Change your answer to: ${plainMarkdown(qq.question)}`}>Change</button>
               </li>
             ))}
@@ -386,7 +395,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
           <ol className="qsummary">
             {questions.map((qq, i) => (
               <li key={i}>
-                <button className="link-btn" onClick={() => setStep(i)}>{plainMarkdown(qq.question)}</button>
+                <button className="link-btn" onClick={() => setStep(i, true)}>{plainMarkdown(qq.question)}</button>
                 <span>{answerText(answers[i])}</span>
               </li>
             ))}
@@ -406,9 +415,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
         {summary || total === 1 ? (
           <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(send)}>{sending ? "Sending…" : total === 1 ? "Send answer" : "Send answers"}</button>
         ) : steps ? (
-          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(() => setStep(nextStep(step, total)))}>{nextLabel(a)}</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{nextLabel(a)}</button>
         ) : (
-          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{step === total - 1 ? "Review →" : "Next →"}</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{fromReview || step === total - 1 ? "Review →" : "Next →"}</button>
         )}
       </div>
 

@@ -1808,9 +1808,9 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .output-flip-count { min-width: var(--tap); text-align: center; flex: none; }
 .btn.output-use { flex: 1; gap: var(--sp-2); font-size: var(--fs-lg); font-weight: 600; }
 .btn.output-use.picked { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
-.output-view .md table { border-collapse: collapse; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
-.output-view .md th, .output-view .md td { border: 1px solid var(--border); padding: var(--sp-2) var(--sp-3); text-align: left; vertical-align: top; }
-.output-view .md h1 { font-size: var(--fs-xl); } .output-view .md h2 { font-size: var(--fs-lg); margin-top: var(--sp-5); }
+:is(.output-view, .sent-report) .md table { border-collapse: collapse; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+:is(.output-view, .sent-report) .md :is(th, td) { border: 1px solid var(--border); padding: var(--sp-2) var(--sp-3); text-align: left; vertical-align: top; }
+:is(.output-view, .sent-report) .md h1 { font-size: var(--fs-xl); } :is(.output-view, .sent-report) .md h2 { font-size: var(--fs-lg); margin-top: var(--sp-5); }
 
 /* unified chat */
 .chat-section { display: flex; flex-direction: column; }
@@ -3294,14 +3294,22 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .file-open { padding: var(--sp-3) 0 var(--sp-3) var(--sp-3h); color: inherit; text-decoration: none; }
 .draft-files .file-card { padding: var(--sp-3) var(--sp-2) var(--sp-3) var(--sp-3h); gap: var(--sp-3h); }
 .file-tile {
-  flex: none; width: 32px; height: 38px; border-radius: var(--r-sm); display: grid; place-items: center;
+  flex: none; width: 38px; height: 38px; border-radius: var(--r-sm); display: grid; place-items: center;
   font: 700 var(--fs-2xs)/1 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: 0.02em; color: var(--on-color); background: var(--file-any);
+  white-space: nowrap; overflow-wrap: normal;
 }
 .file-tile.pdf { background: var(--file-pdf); }
 .file-tile.doc { background: var(--file-doc); }
 .file-tile.xls { background: var(--file-xls); }
 .file-tile.ppt { background: var(--file-ppt); }
 .file-tile.img { background: var(--file-img); }
+/* A page or a report opened from its card (files/SentFile.tsx): a page in the mockup pop-up's frame (.mock-modal), a
+   report in the Automations frame, no wider than reads well. */
+.sent-file > .modal-head { gap: var(--sp-2); }
+.sent-file > .modal-head h3 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sent-report { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--sp-5) calc(var(--sp-6) + env(safe-area-inset-bottom)); font-size: var(--fs-lg); line-height: 1.6; }
+.sent-report:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sent-report > .md { max-width: 72ch; margin: 0 auto; }
 .file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .file-name { font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-size { font-size: var(--fs-xs); color: var(--muted); }
@@ -10501,7 +10509,9 @@ button.tk-go { cursor: pointer; }
 .tk.full .tk-place { margin-top: var(--sp-2); }
 .tk.has-act .tk-place { display: flex !important; align-items: center; min-height: 32px; padding-right: calc(3 * var(--sp-7) + var(--sp-5)); }
 .tk-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
-.tk.full .tk-words > .tk-said { display: -webkit-box; }
+/* A finished ticket's result: many of them in a row stay calm. */
+.tk-result { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tk.full .tk-words > :is(.tk-said, .tk-result) { display: -webkit-box; }
 /* A question answered in place: the ticket's own form (.qcard) under the title, the board's name last. */
 .tk.asking { display: flex; flex-direction: column; }
 .tk.asking > .tk-go { min-height: 0; padding-bottom: 0; }

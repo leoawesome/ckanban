@@ -118,11 +118,11 @@ fn names_only(reply: &str, title: &str, id: &str) -> Option<String> {
 impl ChatPage {
     /// Whether the teammate's reply right above the user's message asked about this ticket alone, and `q`, what the ticket
     /// asks now, is what it asked before that reply began. Reads the reply and at most a few months of lines; the titles of
-    /// every ticket are looked through in memory. Blocking.
-    fn asked_above(&self, at: &Place, slug: &str, x: &Seen, q: &Question, turn: &Turn) -> bool {
-        let Some(above) = self.d.chats.page_above(&at.home, &at.bot, turn) else { return false };
+    /// every ticket are looked through in memory. Err: which check said no, one word for the board's log. Blocking.
+    fn asked_above(&self, at: &Place, slug: &str, x: &Seen, q: &Question, turn: &Turn) -> Result<(), &'static str> {
+        let Some(above) = self.d.chats.page_above(&at.home, &at.bot, turn) else { return Err("reply") };
         if q.asked > above.began {
-            return false;
+            return Err("asked-later");
         }
         // The ticket said or heard nothing since either, and no card waits in it: a yes to that is given on the card.
         let index = &self.d.core.index;
@@ -134,15 +134,15 @@ impl ChatPage {
             last.is_some_and(|m| m <= above.began) && card_waiting(t, s.as_ref(), None).is_none()
         };
         if !quiet(&x.t) || q.by != x.t.id && !list.get(&q.by).is_some_and(|t| quiet(t)) {
-            return false;
+            return Err("not-quiet");
         }
         // News, or a ticket the reply itself started or wrote to: its row stands under the reply.
-        let Some(lines) = self.lines.between_sure(at, above.began - 1.0, turn.typed as f64) else { return false };
+        let Some(lines) = self.lines.between_sure(at, above.began - 1.0, turn.typed as f64) else { return Err("lines") };
         let other = |l: &Value| l["what"] == "handed" && (l["board"] != slug || l["ticketId"] != x.t.id.as_str());
         if lines.iter().any(|l| other(l) || super::lines::is_news(l) && super::lines::ms(l) > above.done) {
-            return false;
+            return Err("news");
         }
-        let Some(rest) = names_only(&above.text, &x.t.title, &x.t.id) else { return false };
+        let Some(rest) = names_only(&above.text, &x.t.title, &x.t.id) else { return Err("names") };
         // Another ticket named by its title only, or one whose title holds this one's id. The same id on another board
         // counts as another ticket.
         let id = x.t.id.to_lowercase();
@@ -150,7 +150,7 @@ impl ChatPage {
             let list = index.list(&board);
             for t in list.newest().iter().map(|&i| list.at(i)).filter(|t| board != slug || t.id != x.t.id) {
                 if t.id == x.t.id || t.title.to_lowercase().contains(&id) || t.status != "done" && has_words(&rest, &plain(&t.title)) {
-                    return false;
+                    return Err("other-title");
                 }
             }
         }
@@ -159,17 +159,23 @@ impl ChatPage {
         let there = |id: &Value| id.as_str().is_some_and(|id| self.boards().iter().any(|(b, _)| index.list(b).get(id).is_some()));
         let deletes = |t: &Tk| {
             let l = t.s("sessionId").map(|s| self.d.runs.sessions.entries(s)).unwrap_or_default();
-            l.is_empty() || l.iter().any(|e| e["deletion"]["ids"].as_array().is_some_and(|ids| ids.iter().any(&there)))
+            // Not readable: a card may wait in it.
+            if l.is_empty() {
+                return Err("no-transcript");
+            }
+            if l.iter().any(|e| e["deletion"]["ids"].as_array().is_some_and(|ids| ids.iter().any(&there))) { Err("delete-card") } else { Ok(()) }
         };
-        if deletes(&x.t) || q.by != x.t.id && list.get(&q.by).is_none_or(|t| deletes(t)) {
-            return false;
+        deletes(&x.t)?;
+        if q.by != x.t.id {
+            list.get(&q.by).ok_or("no-ticket").and_then(|t| deletes(t))?;
         }
         // Nor may another ticket's question hold it: its words may stand in the reply without its name.
-        let (_, Value::Array(waiting)) = self.d.core.reads.inbox() else { return false };
-        !waiting.iter().filter_map(|r| Some((r["profile"].as_str()?, r["id"].as_str()?))).filter(|r| *r != (slug, x.t.id.as_str()) && r.1 != q.by).any(|(b, i)| {
+        let (_, Value::Array(waiting)) = self.d.core.reads.inbox() else { return Err("inbox") };
+        let held = waiting.iter().filter_map(|r| Some((r["profile"].as_str()?, r["id"].as_str()?))).filter(|r| *r != (slug, x.t.id.as_str()) && r.1 != q.by).any(|(b, i)| {
             let s = index.list(b).get(i).and_then(|t| session(t));
             s.is_some_and(|s| format!("{}{}", s["openForm"], s["lastMessage"]).to_lowercase().contains(&id))
-        })
+        });
+        if held { Err("other-question") } else { Ok(()) }
     }
 
     fn question(&self, slug: &str, x: &Seen) -> Result<Question, Fail> {
@@ -232,7 +238,7 @@ impl ChatPage {
         // One that became this chat's in this very reply doesn't count: a message to the ticket can't stand in for the
         // user naming it.
         let own = entry.is_some_and(|e| before(&e.since));
-        let theirs = named || own || self.asked_above(at, slug, &seen, &q, &turn);
+        let theirs = named || own || self.asked_above(at, slug, &seen, &q, &turn).map_err(|why| eprintln!("[board] chat page: {slug}/{}: no plain answer ({why})", seen.t.id)).is_ok();
         if entry.is_none() && !theirs {
             return Err(no(409, NOT_THIS_CHAT));
         }

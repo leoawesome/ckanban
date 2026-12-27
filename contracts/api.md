@@ -2437,7 +2437,7 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
   reply that was cut off has `text` null and `incomplete`, and the last one a `retry` token; its `tickets` and `saved` are what came before the next question.
 - `news`: `what` (`asks`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
   board without an AI, once for each event that holds for 5 seconds, whatever the alert settings are, for the tickets this chat handed out
-  last (for others see below). A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A ticket is
+  last (for others see below). A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A new reply in Planning is an `asks` line when the ticket offers Start work (`text`: what it asks, else "The plan is ready. Start work when you want it built.") or asks something, once for the same words until it works again; it wakes nobody. A ticket is
   handed out when a reply in the chat makes, starts, moves on or writes to it (a task counts for its main ticket).
   What a reply writes to a ticket (ticket `POST .../chat`) reaches it as `Message from @pip on the Chat page: <text>`, with the history line
   `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. A questions form that waits there stays open (`keepsForm`) for the user's own answer, and the ticket's AI is told so; words the user types in the ticket while it works on such a message close it too. It moves a Backlog ticket to Planning, as the user's own
@@ -2472,7 +2472,9 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
 ```
 
 - `state`: `asks`, `check`, `stuck` (blocked, failed, at a limit, stalled), `working`, `done`, `waiting` (nothing runs and it needs nobody) or `gone`
-  (deleted: the other fields are null). `label` and `ask` are the Inbox's words, but a new reply, or a `Needs your answer` of the ticket itself, in which no question was found has its last words in `ask` (one plain line, at most 200 characters), which the Inbox leaves out; snoozed tickets aren't in the list. `who` sits at its desk.
+  (deleted: the other fields are null). `label` and `ask` are the Inbox's words, but a new reply, or a `Needs your answer` of the ticket itself, in which no question was found has its last words in `ask` (one plain line, at most 200 characters), which the Inbox leaves out, and of a `done` ticket `ask` is its result: `Try this: ` and its `tryIt`, else its last words, else null; snoozed tickets aren't in the list. `who` sits at its desk.
+- `said` (only in a chat's `tickets`): `{text, ask}` while the ticket's own form is open and its work has begun (not in Planning or Backlog), else null. `text`: the first sentence
+  of its last reply; `ask`: the bold sentence that tells the user to do something, null without one, when it is a question or stands in `text`. Both one plain line of at most 200 characters.
 - `rests`: `{until, auto}` at a usage limit, else null. `until`: when it is over (ISO), null when not known. `auto: true` (state `waiting`): it goes on by
   itself and needs nobody; it has no Inbox row and no alert. `auto: false` (state `stuck`): the user picks. A main ticket also rests with its tasks (the first
   one back), not while one of them works or its plan is paused. Waiting for an AI that isn't signed in or installed is no usage limit.
