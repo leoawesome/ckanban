@@ -27,17 +27,21 @@ fn chrome_time(ms: f64) -> i64 {
     ((ms / 1000.0 + WINDOWS_EPOCH_S) * 1e6) as i64
 }
 
-/// Runs `sql` on `db` and returns what it printed. Errors say what kind of failure it was, never sqlite's own text.
-async fn sqlite(db: &Path, readonly: bool, sql: &str) -> Result<String, &'static str> {
+/// Runs `sql` (one line) on `db` and returns what it printed. Errors say what kind of failure it was, never sqlite's own text.
+pub(super) async fn sqlite(db: &Path, readonly: bool, sql: &str) -> Result<String, &'static str> {
     let mut cmd = tokio::process::Command::new(login_copy::sqlite3_bin());
     // `-init /dev/null`: the user's own ~/.sqliterc never changes what runs here.
     cmd.args(["-batch", "-bail", "-init", "/dev/null"]);
     if readonly {
         cmd.arg("-readonly");
     }
-    let mut child = cmd.arg(db).arg(sql).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().map_err(|_| "sqlite3 is missing")?;
+    // The words go in by its input: every program on this Mac can read the arguments of another.
+    let mut child = cmd.arg(db).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().map_err(|_| "sqlite3 is missing")?;
     let mut out = child.stdout.take().ok_or("sqlite3 didn't answer")?;
+    let mut input = child.stdin.take().ok_or("sqlite3 didn't answer")?;
     let run = async {
+        let _ = tokio::io::AsyncWriteExt::write_all(&mut input, format!("{sql};\n").as_bytes()).await;
+        drop(input);
         let mut text = String::new();
         let _ = tokio::io::AsyncReadExt::read_to_string(&mut out, &mut text).await;
         (child.wait().await, text)

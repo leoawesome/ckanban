@@ -9,6 +9,7 @@
  * is now, into a folder of its own: web/dist may be the live board's.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { until, type Daemon } from "../contract/daemon";
@@ -20,6 +21,13 @@ export const SLUG = "corner-bakery";
 /** Stands in addresses of the shop: nothing the user sends or the browser keeps may hold it. */
 export const SECRET = "tr1al-s3cret";
 
+/** The history of a second browser: "ads" finds the first, and not the second. */
+export const TRIAL_ADS = [
+  { host: "app-ads.localhost", path: "/", title: "Bakery Ads", visits: 12, daysAgo: 2 },
+  { host: "threads.localhost", path: "/", title: "Threads", visits: 90, daysAgo: 0 },
+  { host: "news.localhost", path: "/terms", title: "Why small shops buy ads", visits: 1, daysAgo: 5 },
+];
+
 const cakes = [["Raspberry cake", "Serves 8", 32, "#f6b8c6"], ["Chocolate cake", "Serves 10", 38, "#8a5a41"], ["Lemon tart", "Serves 6", 21, "#f7d865"], ["Carrot cake", "Serves 8", 29, "#e6a05a"], ["Plum tart", "Serves 6", 24, "#7a4b78"]] as const;
 const page = (title: string, body: string) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${title}</title><style>
 *{box-sizing:border-box}body{margin:0;background:#fffaf3;color:#3b2320;font:16px/1.5 Georgia,serif}nav{display:flex;gap:26px;padding:18px 40px;border-bottom:1px solid #f0dfcb;font:15px -apple-system,sans-serif}nav b{font:700 21px Georgia;margin-right:auto;color:#8c2f4b}nav a{color:inherit;text-decoration:none}
@@ -30,6 +38,7 @@ label{display:block;font:600 14px -apple-system,sans-serif;margin-top:14px}input
 <nav><b>Corner Bakery</b><a class=h href=/cart>Cakes</a><a class=h>Bread</a><a href=/cart>Cart (4)</a></nav><main>${body}</main>`;
 const sum = (go: string) => `<div class=sum>Cakes <b>$91</b><br>Delivery <b>$6</b><hr>Total <b>$97</b>${go}</div>`;
 export const PAGES: Record<string, string> = {
+  "/": page("Bakery Ads", `<h1>Bakery Ads</h1><p class=k>Three ads run this week.</p>`),
   "/cart": page("Your cart", `<h1>Your cart</h1><p class=k>We keep your cart for 7 days.</p><div>${[...cakes, ...cakes, ...cakes].map(([n, s, p, c]) => `<div class=it><i style="background:${c}"></i><div><b>${n}</b><small>${s}</small></div><button aria-label="One more" onclick="this.textContent=Number(this.textContent)+1">1</button><span>$${p}</span></div>`).join("")}</div>${sum(`<a class=go id=checkout href="/checkout?token=${SECRET}">Go to checkout</a><a class=go id=terms target=_blank href=/terms>Terms</a>`)}`),
   "/checkout": page("Checkout", `<h1>Checkout</h1><div><label>Name<input id=name></label><label>Password<input type=password id=pw></label><label>Cake<select id=cake onchange="document.title='Cake: '+value">${cakes.map(([n]) => `<option>${n}`).join("")}</select></label><label>Pick-up day<input type=date id=day onchange="document.title='Day: '+value"></label><label>Note<textarea id=note></textarea></label></div>${sum(`<button class=go id=order onclick="document.title=confirm('Place the order for $97?')?'Ordered':'Not ordered'">Place order</button>`)}`),
   "/login": page("Sign in", `<h1>Sign in</h1><form method=post action=/welcome><label>Password<input type=password id=pw name=p></label><button class=go id=in>Sign in</button></form>`),
@@ -137,6 +146,8 @@ export interface Trial {
   windows(): string[];
   /** Ends the connections of the page, as a lost network does. */
   cut(): void;
+  /** One more board browser with a Chrome history of its own; its id. */
+  another(name: string, pages: { path: string; host?: string; title: string; visits: number; daysAgo: number }[]): Promise<string>;
   /** One call to the board browser, or to a tab in it. */
   call(method: string, params?: object, tab?: string): Promise<any>;
   /** The agent starts to work, with a tab of its own open on `path`; its tab's id. */
@@ -184,6 +195,7 @@ export async function startTrial(): Promise<Trial> {
   };
   const go = await front(d.url, built);
   let secret = "";
+  const others: string[] = [];
   return {
     d, shop: site, id, call, cut: go.cut,
     ticket: `${go.url}/#/${SLUG}/${id}`,
@@ -208,13 +220,25 @@ export async function startTrial(): Promise<Trial> {
       await ok(d.api("POST", "/api/board-browsers/everyday/tab", { token: secret, target: targetId }));
       return targetId;
     },
+    async another(name, pages) {
+      const { added } = await ok(asUser(d.url, "POST", "/api/board-browsers", { name }));
+      const dir = join(d.home, "browsers", added, "Default");
+      mkdirSync(dir, { recursive: true });
+      // The columns of Chrome's own file that the board reads. Any name before ".localhost" is this Mac.
+      const db = new Database(join(dir, "History"));
+      db.run("CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER DEFAULT 0)");
+      for (const p of pages) db.run("INSERT INTO urls(url, title, visit_count, last_visit_time) VALUES(?, ?, ?, ?)", [`http://${p.host ?? "localhost"}:${new URL(site.url).port}${p.path}`, p.title, p.visits, (Date.now() - p.daysAgo * 86_400_000 + 11_644_473_600_000) * 1000]);
+      db.close();
+      others.push(added);
+      return added;
+    },
     secret: () => secret,
     async rest() {
       await ok(d.api("POST", `${at}/stop`, {}));
       await until(async () => !(await d.api("GET", at)).data.running, 15_000, "the run to end");
     },
     async stop() {
-      await asUser(d.url, "POST", "/api/board-browsers/everyday/close", {}).catch(() => {});
+      for (const b of ["everyday", ...others]) await asUser(d.url, "POST", `/api/board-browsers/${b}/close`, {}).catch(() => {});
       // One that is still in use isn't closed that way.
       await call("Browser.close").catch(() => {});
       go.stop();
@@ -240,6 +264,7 @@ if (process.argv[2] === "--front") {
     process.exit(await p.exited);
   }
   const t = await startTrial();
+  await t.another("Bakery ads", TRIAL_ADS);
   console.log(`Trial board: ${t.ticket}\nIts Chat page: ${t.chat}\nThe shop: ${t.shop.url}/cart. Stop it with: kill ${process.pid}`);
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => void t.stop().then(() => process.exit(0)));
   await t.d.exited();

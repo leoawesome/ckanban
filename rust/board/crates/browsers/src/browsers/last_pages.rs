@@ -95,6 +95,24 @@ pub fn share_url(raw: &str) -> Option<String> {
     Some(u.to_string())
 }
 
+/// Query keys of a search: the address, and mostly the title, hold what the user typed.
+const SEARCH_KEYS: &[&str] = &["q", "query", "search", "search_query", "searchterm", "keyword", "keywords", "wd", "text"];
+
+/// The same for the user's own history: None for a sign-in, invite or callback page, also one that an app names in the
+/// fragment (`#/login`), and for a page of search results. `sorry` is Google's page for unusual traffic, which holds
+/// the search too.
+pub fn history_url(raw: &str) -> Option<String> {
+    let (u, auth) = cleaned_to(raw)?;
+    let full = url::Url::parse(raw.trim()).ok()?;
+    let route = full.fragment().and_then(route).unwrap_or_default();
+    let typed = |seg: &str| matches!(seg.to_ascii_lowercase().as_str(), "search" | "sorry" | "imgres");
+    let mut parts = u.path().split('/').chain(route.split('/'));
+    if auth || route.split('/').any(auth_segment) || parts.any(typed) || full.query_pairs().any(|(k, _)| SEARCH_KEYS.contains(&k.to_ascii_lowercase().as_str())) {
+        return None;
+    }
+    share_url(raw)
+}
+
 /// A fragment that is a route (`/...` or `!/...`), under the rules of a path: cut after a sign-in or invite word, no
 /// `;params`, nothing after a `?` or another `#`. A part that looks like a key with a secret (`/access_token=...`) ends
 /// it too. None for any other fragment.
@@ -342,5 +360,19 @@ mod tests {
         assert!(load(&tmp, "../x", 1).is_empty());
         assert!(schedule_dir(&tmp, "../s").is_none());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_history_leaves_out_sign_ins_and_searches() {
+        for no in [
+            "https://app.example/login", "https://app.example/#/login", "https://app.example/#!/reset-password/abc", "https://www.google.com/search?q=cake",
+            "https://www.google.com/sorry/index?continue=https://www.google.com/search?q=cake", "https://www.google.com/maps/search/cake", "https://www.bing.example/?q=cake",
+            "https://video.example/results?search_query=cake", "about:blank",
+        ] {
+            assert_eq!(history_url(no), None, "{no}");
+        }
+        for yes in ["https://app.example/#/cart", "https://shop.example/research?page=2", "https://app.example/"] {
+            assert_eq!(history_url(yes).as_deref(), Some(yes));
+        }
     }
 }

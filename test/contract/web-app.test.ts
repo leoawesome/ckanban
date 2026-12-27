@@ -269,6 +269,27 @@ describe.skipIf(!CHROME)("the user's own browser on no ticket", () => {
     await until(async () => !(await view()).plainWindow, 10_000, "the sign-in to end");
   });
 
+  test("the pages opened here are found again by a part of their address or name, without sign-ins", async () => {
+    const find = async (q: string) => (await user("POST", "/api/board-browsers/history", { q })).data.pages;
+    const w = await visit("/name?token=made-up-token", "Computer page");
+    const [page] = await until(async () => { const r = await find("comp"); return r.length ? r : null; }, 15_000, "the page in the history");
+    expect(page).toMatchObject({ browser: "everyday", browserName: "Everyday", title: "Computer page", own: true, site: false });
+    expect(page.url).toMatch(/\/name(\?|$)/);
+    expect(page.url).not.toContain("made-up-token");
+    expect((await find("localhost"))[0].site).toBe(true);
+    // Earlier tests stood on /login many times.
+    expect((await find("")).map((p: any) => new URL(p.url).pathname)).not.toContain("/login");
+    expect(await find("sign in")).toEqual([]);
+    w.send({ t: "end" });
+
+    const path = "/api/board-browsers/history", body = JSON.stringify({ q: "comp" });
+    const refused = async (headers: Record<string, string>) => (await fetch(d.url + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body })).status;
+    expect(await Promise.all([
+      refused({}), refused({ origin: "http://evil.example" }), refused({ origin: d.url, "x-ckanban-run": `${SLUG}/t_20260101_none` }),
+      refused({ origin: d.url, "x-ckanban-huddle-agent": "qa" }), refused({ origin: d.url, "x-ckanban-agent": "someone" }), refused({ origin: d.url }),
+    ])).toEqual([403, 403, 403, 403, 403, 403]);
+  });
+
   test("what the user typed, and the login, are in none of the board's files", () => {
     const files = (readdirSync(d.home, { recursive: true }) as string[]).filter((f) => !/^browsers\/everyday\/(?!ckanban)/.test(f) && statSync(join(d.home, f), { throwIfNoEntry: false })?.isFile());
     expect(files.length).toBeGreaterThan(5);

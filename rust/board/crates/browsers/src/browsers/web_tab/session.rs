@@ -43,6 +43,10 @@ const CLEAR_QUALITY: u32 = 85;
 const URL_MAX: usize = 4000;
 const NO_FILES: (&str, &str) = ("Files can't be downloaded here. Use Chrome window for that.", "Files can't be downloaded here. Use Open on your Mac for that.");
 const TITLE_MAX: usize = 300;
+/// A title that changes while the page stands there is written to the history this often.
+const TITLES: u8 = 3;
+/// A page is in the history once it stood this long: one that changes its address all the time can't fill it.
+const STOOD: Duration = Duration::from_secs(2);
 const WORDS_MAX: usize = 2000;
 
 /// What the calls beside the session found. The first field is the tab they looked at.
@@ -168,6 +172,10 @@ struct Session<'a> {
     swapped: bool,
     said_page: Value,
     said_field: Value,
+    /// The page that is in the user's history now, and how often its title was written there.
+    visited: (String, String, u8),
+    /// The address that stands there, and since when.
+    stands: (String, Instant),
     /// When each line was last said (there are only the few of this file).
     said_notes: Vec<(&'static str, Instant)>,
     /// Raised when queued input no longer fits: another page, a question.
@@ -271,6 +279,8 @@ pub async fn run(
         swapped: false,
         said_page: Value::Null,
         said_field: Value::Null,
+        visited: Default::default(),
+        stands: (String::new(), Instant::now()),
         said_notes: Vec::new(),
         turn,
         needs: None,
@@ -550,6 +560,37 @@ impl Session<'_> {
             self.say(&v);
             self.said_page = v;
         }
+    }
+
+    /// Each second: a page that stands there goes into the user's history (`history.rs`), its title again when that
+    /// comes later. Not what opens during a sign-in.
+    fn visit(&mut self) {
+        let t = self.top();
+        if self.hold.sign.is_some() || self.needs.is_some() || !t.ok || t.loading || t.crashed || web_pages::web_url(&t.url).is_none() {
+            return;
+        }
+        let (url, title) = (t.url.clone(), t.title.clone());
+        if self.stands.0 != url {
+            self.stands = (url, Instant::now());
+            return;
+        }
+        if self.stands.1.elapsed() < STOOD {
+            return;
+        }
+        let again = self.visited.0 == url;
+        // A title that keeps changing (a counter, a clock) isn't written each time.
+        if again && (title.is_empty() || title == self.visited.1 || self.visited.2 >= TITLES) {
+            return;
+        }
+        self.visited = (url.clone(), title.clone(), if again { self.visited.2 + 1 } else { 0 });
+        let bb = self.hold.b.board_browsers.clone();
+        let Ok(folder) = bb.folder(&self.hold.browser) else { return };
+        tokio::task::spawn_blocking(move || {
+            // Without the address: it isn't for the log.
+            if let Err(e) = super::super::history::note(&folder, &url, &title, again, ckanban_core::time::now_ms()) {
+                eprintln!("[browsers] a page wasn't added to the history: {e}");
+            }
+        });
     }
 
     fn say_field(&mut self, field: Value) {
@@ -1376,6 +1417,7 @@ impl Session<'_> {
     }
 
     fn each_second(&mut self) {
+        self.visit();
         // What a page does by itself: a title, a field that got the cursor.
         if self.link.is_some() && self.view.show && self.reads.is_empty() {
             self.reads.push(Instant::now());

@@ -166,3 +166,17 @@ export interface DeviceView {
   using: DeviceUser[];
   waiting: DeviceUser[];
 }
+
+/** A page the user visited (`browserHistory`). Titles come from the pages: words to show, nothing more. */
+export interface VisitedPage {
+  browser: string;
+  browserName: string;
+  url: string;
+  title: string;
+  /** The last visit, in milliseconds. */
+  at: number;
+  /** Opened inside the app; else it comes from Chrome's own history, where tasks' pages are too. */
+  own: boolean;
+  /** The words typed stand in the site's name. */
+  site: boolean;
+}

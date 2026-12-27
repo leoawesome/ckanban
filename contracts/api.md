@@ -321,6 +321,15 @@ One page and one sign-in per browser; another window takes over. `start` has no 
   that Chrome, as after a sign-in window (`ckanban-keep-logins.json` in the browser's folder: a time and names of sites).
 - What the user types is never saved or logged.
 
+`POST /api/board-browsers/history` `{q}` gives the pages the user visited, for the address bar: the same callers as the WebSocket
+(a run, an agent or another program gets 403; the Origin is needed). 200 `{pages: [{browser, browserName, url, title, at, own, site}]}`,
+at most 8 for what was typed (at most 3 of one site in one browser), or with an empty `q` the last ones (at most 30).
+- Two sources in each board browser: Chrome's own history, searched where it is and never changed, and the pages opened inside the
+  app (`own: true`, `ckanban-history.json`; Chrome doesn't note those). `site`: the words are in the site's name.
+- Words count where a word begins ("ads" finds `app-ads.example.com`, not `threads.example.com`); only when nothing does, anywhere.
+- Left out: sign-in, invite and reset pages, search results, pages that stood for less than 2 seconds in the app, pages open during a sign-in, and what in an address may be a
+  secret. Titles come from the pages: untrusted words. `q` is never saved or logged.
+
 ## System and misc
 
 | Method | Path | Request | Success | Errors |
@@ -1160,6 +1169,7 @@ board's or a ticket's list, by `browsers` or by `chrome` (both 403 for anyone el
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
 | POST | `/api/board-browsers/:id/copy-logins` | `{profile, sites}`: a Chrome profile folder from `/api/chrome-profiles` and site names; user only | 200 `{ok: true, copied, cookies, handSignIn, google, message}` | 400 bad body, 403 user only or the Mac's keychain refused, 404 unknown browser or profile, 408 keychain question unanswered, 409 a copy into it is going on, `BrowserError` when Chrome can't start |
 | DELETE | `/api/board-browsers/:id/sites/:site` | user only | 200 `BrowsersView`: the site is off `sites` (a login page its window only showed), its `check` is worked out again from the sites left (none left: `check` null, "Not checked"), and `lastSite` is cleared when it was that site; copied and hand sign-ins stay | 403, 404 unknown browser or a site it doesn't list |
+| POST | `/api/board-browsers/history` | `{q}`; user only, see "The user's own browser on no ticket" | 200 `{pages}` | 403 |
 | GET | `/api/board-browsers/:id/web` | WebSocket, see "The user's own browser on no ticket" | 101 | 400, 403, 404 |
 | GET | `/api/board-browsers/:id/copied-logins` | user only (read) | 200 `{sites: [{site, from, at, profile}], health: {<site>: {state, endsAt, reason, markedAt}}}` | 403, 404 unknown browser |
 | GET | `/api/chrome-profiles` | user only (read) | 200 `{profiles: [{folder, name}]}` | 403 |

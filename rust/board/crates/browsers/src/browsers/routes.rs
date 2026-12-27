@@ -285,6 +285,23 @@ impl Browsers {
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
         ctx.user_only(m, req.headers(), peer, "Changing board browsers").await?;
         let view = || self.browsers_view();
+        // The user's visited pages for the address bar. A POST: what they typed stands in no address, and the Origin is
+        // checked. As private as the browser itself, so with its checks.
+        if p.len() == 2 && p[1] == "history" && m == Method::POST {
+            Self::own_page_only(req.headers(), peer, ctx, "The browsers' history").await?;
+            let b = body_or_empty(req).await?;
+            let q = field(&b, "q").and_then(Value::as_str).unwrap_or("");
+            let all = bb.ids().into_iter().filter_map(|id| bb.folder(&id).ok().map(|f| (id, f))).collect();
+            let found = super::history::look(all, q, ckanban_core::time::now_ms()).await;
+            let pages: Vec<Value> = found
+                .into_iter()
+                .filter_map(|f| {
+                    let name = bb.get(&f.browser)?.name;
+                    Some(json!({ "browser": f.browser, "browserName": name, "url": f.page.url, "title": f.page.title, "at": f.page.at, "own": f.page.own, "site": f.site }))
+                })
+                .collect();
+            return ctx.ok(json!({ "pages": pages }));
+        }
         if p.len() == 1 && m == Method::POST {
             let b = body_or_empty(req).await?;
             let added = bb.add(field(&b, "name").unwrap_or(&Value::Null), field(&b, "note"), field(&b, "sharing")).await.map_err(be)?;

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchChrome, Page, type Chrome } from "../../scripts/speedcheck/cdp";
-import { CHROME, SLUG, startTrial, type Trial } from "../fixtures/web-trial";
+import { CHROME, SLUG, startTrial, TRIAL_ADS, type Trial } from "../fixtures/web-trial";
 import { until } from "./daemon";
 import { asUser } from "./user-browser";
 
@@ -24,7 +24,18 @@ const wv = `document.querySelector(".wv")`;
 const address = `document.querySelector(".wv-address input")`;
 const composer = `document.querySelector(".chatp .chat-composer textarea")`;
 const shown = async (what: string, ms = 15_000) => { if ((await p.waitFor(what, ms)) === null) { await shot("failed"); throw new Error(`never there: ${what}\n${await p.eval("document.body.innerText.slice(0, 900)")}`); } };
-const press = async (what: string) => { await shown(what); const r = (await p.rect(what))!; await (phone ? p.tap(r) : p.click(r)); };
+/** Once it stands still: a page that loads moves its buttons. */
+const press = async (what: string) => {
+  await shown(what);
+  let r = (await p.rect(what))!;
+  for (let i = 0, still = 0; i < 40 && still < 3; i++) {
+    await Bun.sleep(50);
+    const now = await p.rect(what);
+    still = now && now.x === r.x && now.y === r.y ? still + 1 : 0;
+    r = now ?? r;
+  }
+  await (phone ? p.tap(r) : p.click(r));
+};
 const says = (words: string) => shown(`${wv}?.innerText.includes(${JSON.stringify(words)})`);
 /** The page stands there: its address, and a picture of it. */
 const stands = (path: string) => shown(`document.querySelector(".wv-sheet:not([hidden])") && document.activeElement !== ${address} && ${address}.value.endsWith(${JSON.stringify(path)}) && !document.querySelector(".wv-top .spinner")`);
@@ -40,6 +51,8 @@ const shot = async (name: string) => {
   await p.eval(`document.documentElement.dataset.theme = "light"`);
 };
 const size = async (w: number, h: number, touch: boolean) => { phone = touch; await p.size(w, h, touch); };
+/** The page stood long enough for the history. */
+const noted = (words: string) => until(async () => (await asUser(t.d.url, "POST", "/api/board-browsers/history", { q: words })).data.pages.some((x: any) => x.own), 15_000, "the page in the history");
 const view = async () => (await t.d.api("GET", "/api/board-browsers")).data.boardBrowsers[0];
 /** Where the picture stands, and a tap on a part of the page in it. */
 async function onPage(x: number, y: number) {
@@ -50,7 +63,7 @@ async function onPage(x: number, y: number) {
 async function part(sel: string) {
   const all = (await t.call("Target.getTargets", { filter: [{}] })).targetInfos as any[];
   const tab = all.find((x) => x.type === "other" && x.attached)!.targetId;
-  const r = JSON.parse((await t.call("Runtime.evaluate", { expression: `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true }, tab)).result.value);
+  const r = JSON.parse((await t.call("Runtime.evaluate", { expression: `(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true }, tab)).result.value);
   await onPage(r.x, r.y);
 }
 /** The task's own question for a sign-in, as its browser tools ask it. */
@@ -103,6 +116,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     expect(web[1]).toBe(1280);
     await part("#checkout");
     await stands("/checkout?token=tr1al-s3cret");
+    await noted("checkout");
 
     await press(named("Full screen"));
     await shown(`${pane}.hasAttribute("data-full")`);
@@ -234,6 +248,71 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await press(`document.querySelector(".bw-modal .auto-item")`);
     await shown(named("Look around"));
     await shot("phone-browsers");
+  });
+  test("part of an address finds the pages of every browser, and opens one where its login is", async () => {
+    const ads = await t.another("Bakery ads", TRIAL_ADS);
+    const list = `document.querySelector(".wv-found")`, row = (words: string) => `[...document.querySelectorAll(".wv-found-row")].find((b) => b.innerText.includes(${JSON.stringify(words)}))`;
+    const chosen = `(${list}?.querySelector("[aria-selected=true]")?.innerText ?? "")`;
+    const types = async (words: string) => { await press(address); await Bun.sleep(100); await p.type(words); };
+    const enter = () => p.eval(`document.querySelector(".wv-address").requestSubmit()`);
+    const start = async () => { await p.goto("about:blank"); await p.goto(t.chat); };
+
+    await size(1280, 800, false);
+    await start();
+    await press(named("Browser"));
+    await go("/cart");
+    await stands("/cart");
+    await noted("cart");
+    await press(named("Close the browser"));
+    await shown(`!${pane}`);
+    await press(named("Browser"));
+    // The last pages by day, from the app and then Chrome's; not the sign-in page that was open.
+    await shown(`${row("Threads")} && document.querySelector(".wv-day h4")?.textContent === "Today"`);
+    expect<unknown>(await p.eval(`/\\/login|s3cret/.test(${wv}.innerText)`)).toBe(false);
+    await shot("history-start");
+    await types("ads");
+    await shown(`${chosen}.includes("app-ads.localhost") && ${chosen}.includes("in Bakery ads")`);
+    expect<unknown>(await p.eval(`${list}.innerText.includes("Threads")`)).toBe(false);
+    expect<unknown>(await p.eval(`${list}.innerText.includes("Search Google for “ads”")`)).toBe(true);
+    await shot("history-ads");
+    // Escape closes the list, and not the browser.
+    await p.key("Escape");
+    await shown(`!${list} && ${pane}`);
+    // At once, before the list came.
+    await types("ads");
+    await enter();
+    await shown(`document.querySelector(".wv-sheet:not([hidden])") && ${address}.value.startsWith("app-ads.localhost") && document.querySelector(".wv-named")?.textContent === "Bakery ads"`, 30_000);
+    await shot("history-other");
+    expect((await t.d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((b: any) => b.id === ads).state).not.toBe("stopped");
+    await noted("app-ads");
+    // From the app's own history now (Chrome starts a new file in place of the made-up one). Words that the site's name
+    // doesn't hold open no page by themselves.
+    await types("bakery");
+    await shown(`${list}?.innerText.includes("Bakery Ads")`);
+    expect<unknown>(await p.eval(chosen)).toBe("");
+    await p.key("ArrowDown");
+    await shown(`${chosen}.includes("Bakery Ads")`);
+    await p.key("Escape");
+    await press(named("Close the browser"));
+    await shown(`!${pane}`);
+
+    await size(390, 844, true);
+    await start();
+    await press(`[...document.querySelectorAll(".phone-nav button")].find((b) => b.textContent.trim().startsWith("Menu"))`);
+    await press(`[...document.querySelectorAll(".sheet-item")].find((b) => b.textContent === "Browser")`);
+    await shown(row("Bakery Ads"));
+    await shot("history-phone-start");
+    await types("ads");
+    await size(390, 465, true);
+    await shown(`${chosen}.includes("app-ads.localhost")`);
+    await shot("history-phone-keyboard");
+    expect<unknown>(await p.eval(`[...document.querySelectorAll(".wv-found-row")].every((b) => b.getBoundingClientRect().height >= 44) && document.documentElement.scrollWidth`)).toBe(390);
+    await press(`${list}.querySelector("[aria-selected=true]")`);
+    await size(390, 844, true);
+    await shown(`document.querySelector(".wv-sheet:not([hidden])") && ${address}.value.startsWith("app-ads.localhost")`, 30_000);
+    await shot("history-phone-page");
+    await press(named("Close the browser"));
+    await shown(`!${wv}`);
   });
   test("no page error on the way", () => { expect(p.takeErrors().filter((e) => !/favicon|404/.test(e))).toEqual([]); });
 });

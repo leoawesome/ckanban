@@ -17,6 +17,7 @@ pub mod browser_setup;
 pub mod cdp;
 pub mod chromes;
 pub mod devices;
+pub mod history;
 pub mod js;
 pub mod last_pages;
 pub mod keep_logins;

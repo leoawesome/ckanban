@@ -19,7 +19,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
   return parts.length ? `?${parts.join("&")}` : "";
 };
 import type { BoardWork, Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
-import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, WebPagesState } from "./types/browsers";
+import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, VisitedPage, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
 import type { ChatPageState, ChatRules, PageChatSearch, PageChatView, PageTicket } from "./types/chatpage";
@@ -165,6 +165,8 @@ export const api = {
   /** Board browsers (server: board-browsers.ts, routes in http.ts /api/board-browsers). */
   addBoardBrowser: (input: { name: string; note?: string; sharing?: "shared" | "single" }) => req<BrowsersState & { added: string }>("POST", "/api/board-browsers", input),
   /** The own-Chrome opt-in: lets a ticket pick the user's own Chrome (Claude only). */
+  /** Pages the user visited in any board browser that fit what they type; the last ones when that is empty. */
+  browserHistory: (q: string) => req<{ pages: VisitedPage[] }>("POST", "/api/board-browsers/history", { q }),
   setOwnChrome: (on: boolean) => req<BrowsersState>("PATCH", "/api/board-browsers", { ownChrome: on }),
   updateBoardBrowser: (id: string, patch: { name?: string; keepRunning?: boolean; startUrl?: string | null; note?: string | null; sharing?: "shared" | "single"; default?: true; inApp?: boolean }) =>
     req<BrowsersState>("PATCH", `/api/board-browsers/${encodeURIComponent(id)}`, patch),

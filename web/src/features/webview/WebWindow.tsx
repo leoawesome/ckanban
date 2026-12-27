@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackEntry } from "../../app/backEntry";
 import { ChatIcon, ChevronLeftIcon, CloseIcon, ExternalIcon, MaximizeIcon, RefreshIcon, RestoreIcon, WindowIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
-import { api, ownWebSocketUrl, webSocketUrl, type WebPageRow } from "../../lib/api";
+import { api, ownWebSocketUrl, webSocketUrl, type VisitedPage, type WebPageRow } from "../../lib/api";
 import { machine } from "../../lib/host";
 import { useLayer } from "../../lib/layers";
 import { isTouch } from "../../lib/sheet";
 import { CommentCards } from "../files/MockComments";
 import { code, sendLabel } from "../files/mockParts";
 import { useDeskName } from "../ticket/DeskName";
+import { enterPick, isAddress, searchUrl } from "./addressWords";
 import { isPicked, isTyped, PickBox, TypingBox } from "./FieldBox";
 import { PageView } from "./PageView";
 import { QuestionBox } from "./QuestionBox";
 import { ChromeCover, GoogleCover } from "./ChromeCover";
+import { FoundPages, LastPages, useVisited } from "./VisitedPages";
 import { useWebComments } from "./useWebComments";
 import { WebSession, type WebState } from "./webSession";
 import { shortUrl, type PictureHead, type ViewSize, type WebField } from "./webTalk";
@@ -47,13 +49,15 @@ export interface WebWindowProps {
   onClose: () => void;
   /** Something went to the chat: it closes and the chat shows. */
   onChat?: () => void;
-  /** A page stands in it. */
-  onPage?: (url: string, title: string) => void;
+  /** The pages the user visited are offered, those of every browser: opens one in the browser it is from. */
+  onOther?: (browser: string, url: string) => void;
+  /** The browser's name, when it isn't the one pages usually open in. */
+  named?: string;
 }
 
 /** A web page the user uses, and on a ticket comments on, in one of the board's browsers. */
 export function WebWindow(props: WebWindowProps) {
-  const { ticket, url: first, browser, sign, pages, note, pane, onClose, onPage } = props;
+  const { ticket, url: first, browser, sign, pages, note, pane, onClose, onOther, named } = props;
   const { slug, id: ticketId } = ticket ?? { slug: "", id: "" };
   const onChat = props.onChat ?? onClose;
   const phone = usePhone();
@@ -123,9 +127,8 @@ export function WebWindow(props: WebWindowProps) {
     };
   }, []);
 
-  const heard = useRef({ onPage, onClose });
-  heard.current = { onPage, onClose };
-  useEffect(() => { if (page?.url && !page.loading && !page.needs) heard.current.onPage?.(page.url, page.title); }, [page]);
+  const heard = useRef({ onClose });
+  heard.current = { onClose };
   // "I'm signed in" on the task, or its 30 minutes were over: nothing is left to do here.
   const over = s.closed?.why === "done" ? s.closed : null;
   useEffect(() => {
@@ -162,6 +165,7 @@ export function WebWindow(props: WebWindowProps) {
     if (c.busy()) return;
     session.open(url);
   };
+  const pick = onOther && ((p: VisitedPage) => (p.browser === browser ? go(p.url) : onOther(p.browser, p.url)));
   /** Typed words in the open editor are added or cancelled first. */
   const close = () => { if (!c.busy()) onClose(); };
   const usable = s.link === "on" && !!s.drawn && !!page && !page.needs && !s.error && !s.questions.length;
@@ -267,7 +271,7 @@ export function WebWindow(props: WebWindowProps) {
         <button type="button" className="icon-btn" aria-label="Reload" title="Reload" disabled={!page || !!page.needs || s.link !== "on"} onClick={() => { if (!c.busy()) session.reload(); }}>
           {page?.loading ? <span className="spinner" aria-hidden /> : <RefreshIcon size={16} />}
         </button>
-        <Address url={page?.url ?? (idle ? "" : session.asked)} autoFocus={!first} bad={s.badAddress ? "wv-line" : undefined} onGo={go} />
+        <Address url={page?.url ?? (idle ? "" : session.asked)} autoFocus={!first} bad={s.badAddress ? "wv-line" : undefined} onGo={go} here={browser ?? ""} named={named} onPick={pick} idle={idle} under={view} />
         {!phone && ticket && commentButton}
         {!phone && chromeButton}
         {!phone && signedButton}
@@ -285,7 +289,7 @@ export function WebWindow(props: WebWindowProps) {
           <PageView session={session} state={s} canvas={canvas} c={c} boxed={boxed} onTap={onTap} leave={() => (comment.current?.disabled === false ? comment.current : view.current?.closest(".wv")?.querySelector<HTMLElement>(".wv-top input"))?.focus()} />
           {s.chrome ? <ChromeCover chrome={s.chrome} browser={s.browser?.id ?? browser ?? ""} onBack={() => session.again()} />
             : page?.needs && s.link === "on" ? <GoogleCover phone={phone} onOpen={toChrome} />
-            : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}
+            : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} last={pick && <LastPages here={browser ?? ""} onPick={pick} />} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}
           {s.questions[0] && <QuestionBox key={s.questions[0].id} q={s.questions[0]} onAnswer={(ok, text) => session.answer(s.questions[0], ok, text)} />}
         </div>
         {!phone && (c.on || c.list.length > 0) && (
@@ -320,23 +324,66 @@ export function WebWindow(props: WebWindowProps) {
   );
 }
 
-function Address({ url, autoFocus, bad, onGo }: { url: string; autoFocus: boolean; bad?: string; onGo: (url: string) => void }) {
+/** How long Enter waits for the pages of the last letters typed. */
+const ENTER_MS = 700;
+
+/** With `onPick` it offers the pages the user visited while they type, and words that aren't an address go to Google. */
+function Address({ url, autoFocus, bad, onGo, here, named, onPick, idle, under }: {
+  url: string; autoFocus: boolean; bad?: string; onGo: (url: string) => void;
+  here: string; named?: string; onPick?: (p: VisitedPage) => void; idle: boolean; under: React.RefObject<HTMLElement>;
+}) {
   const [text, setText] = useState<string | null>(null);
   const box = useRef<HTMLInputElement>(null);
-  const leave = () => { setText(null); box.current?.blur(); };
+  const id = useId();
+  const typed = text ?? "";
+  // With nothing typed the last pages stand in the page's place already.
+  const looking = !!onPick && text !== null && text !== url && (!!typed.trim() || !idle);
+  const { got, ask } = useVisited(looking ? typed.trim() : null);
+  const search = !!typed.trim() && !isAddress(typed);
+  const pages = got?.pages ?? [];
+  const open = looking && !!got && (pages.length > 0 || search);
+  /** The row the arrow keys went to, by what it opens: a new list may have it elsewhere. Null: the one Enter opens by itself. */
+  const [moved, setMoved] = useState<string | null>(null);
+  const rows = [...pages.map((p) => `${p.browser} ${p.url}`), ...(search ? ["search"] : [])];
+  const went = moved === null ? -1 : rows.indexOf(moved);
+  const at = went >= 0 ? went : enterPick(typed, pages);
+  // Raised by whatever the user does next: an Enter that still waits for the pages is off then.
+  const turn = useRef(0);
+  useEffect(() => () => { turn.current++; }, []);
+  const typing = (to: string | null) => { turn.current++; setText(to); setMoved(null); };
+  const leave = () => { typing(null); box.current?.blur(); };
   // Escape puts the address back before it closes anything.
   useLayer(leave, { active: text !== null && text !== url });
+  const pick = (p: VisitedPage) => { leave(); onPick?.(p); };
+  const look = () => { const to = searchUrl(typed); leave(); onGo(to); };
+  const enter = async () => {
+    const to = (text ?? url).trim();
+    if (!to) return leave();
+    if (!onPick || text === null || text === url) { leave(); return onGo(to); }
+    if (went >= 0) return went < pages.length ? pick(pages[went]) : look();
+    const mine = ++turn.current;
+    // Typed fast: the pages on the screen are still those of fewer letters.
+    const now = isAddress(to) ? [] : got?.q === to ? pages : await Promise.race([ask(to), new Promise<VisitedPage[]>((r) => setTimeout(() => r([]), ENTER_MS))]);
+    if (mine !== turn.current) return;
+    leave();
+    if (enterPick(to, now) === 0) onPick(now[0]);
+    else onGo(isAddress(to) ? to : searchUrl(to));
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!open || !rows.length || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    e.preventDefault();
+    turn.current++;
+    setMoved(rows[e.key === "ArrowDown" ? (at + 1) % rows.length : (at <= 0 ? rows.length : at) - 1]);
+  };
   return (
-    <form className="wv-address" onSubmit={(e) => {
-      e.preventDefault();
-      const to = (text ?? url).trim();
-      leave();
-      if (to) onGo(to);
-    }}>
-      <input ref={box} aria-label="Web address" placeholder="Type a web address" inputMode="url" autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" autoFocus={autoFocus}
+    <form className="wv-address" onSubmit={(e) => { e.preventDefault(); void enter(); }}>
+      {named && text === null && <span className="wv-named" title={`This page is open in “${named}”`}>{named}</span>}
+      <input ref={box} aria-label="Web address" placeholder={onPick ? "Address or page name" : "Type a web address"} inputMode={onPick ? "text" : "url"} autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" autoFocus={autoFocus}
+        {...(onPick ? { role: "combobox", "aria-autocomplete": "list", "aria-expanded": open, "aria-controls": open ? id : undefined, "aria-activedescendant": open && at >= 0 ? `${id}-${at}` : undefined } as const : {})}
         aria-invalid={!!bad} aria-describedby={bad} data-saved={shortUrl(url)} value={text ?? shortUrl(url)} title={url || undefined}
-        onFocus={(e) => { const el = e.currentTarget; setText(url); requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }}
-        onBlur={() => setText(null)} onChange={(e) => setText(e.target.value)} />
+        onFocus={(e) => { const el = e.currentTarget; typing(url); requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }}
+        onBlur={() => typing(null)} onChange={(e) => typing(e.target.value)} onKeyDown={onKey} />
+      {open && under.current && createPortal(<FoundPages id={id} got={pages} typed={typed} search={search} at={at} here={here} onPick={pick} onSearch={look} />, under.current)}
     </form>
   );
 }
@@ -344,14 +391,14 @@ function Address({ url, autoFocus, bad, onGo }: { url: string; autoFocus: boolea
 const GOES_BY_ITSELF = "It opens here by itself when it is free.";
 
 /** What stands in the page's place while there is none: pages to open, who has the browser, or what went wrong. */
-function Cover({ s, who, asking, idle, pages, note, sign, ticket, onOpen, onAgain, onAsk }: {
-  s: WebState; who: string; asking: boolean; idle: boolean; pages: WebWindowProps["pages"]; note?: ReactNode; sign?: string; ticket: boolean; onOpen: (url: string) => void; onAgain: () => void; onAsk: () => void;
+function Cover({ s, who, asking, idle, pages, note, last, sign, ticket, onOpen, onAgain, onAsk }: {
+  s: WebState; who: string; asking: boolean; idle: boolean; pages: WebWindowProps["pages"]; note?: ReactNode; last?: ReactNode; sign?: string; ticket: boolean; onOpen: (url: string) => void; onAgain: () => void; onAsk: () => void;
 }) {
   if (idle) {
     return (
       <div className="wv-cover start">
-        {pages.length ? <h4>Opened before</h4> : <p className="muted">Type a web address above to open a page.</p>}
-        {pages.map((p) => (
+        {last ?? (pages.length ? <h4>Opened before</h4> : <p className="muted">Type a web address above to open a page.</p>)}
+        {!last && pages.map((p) => (
           <button key={p.url} type="button" onClick={() => onOpen(p.url)}><WindowIcon size={16} /><span>{p.name || shortUrl(p.url)}</span></button>
         ))}
         {note}
