@@ -2428,7 +2428,8 @@ knows. Never a hidden file or one in a hidden folder.
   its reminders and its tickets' news stand in the main teammate's chat.
   `last.from`: `you`, `teammate` or `board`; a line of the board about a ticket has its `board` and `ticketId`. `runsOn`: as in "One list of teammates", on the chats' home board; for a
   teammate without a chosen model, `model` and `modelLabel` are the home board's, else the AI's usual one, with `modelDefault: true`. Not known: `model` null.
-- `fresh`: the board's lines after the last `seen`. Replies don't count. `seenAt`: when that was (null: never), so the page can show where they begin.
+- `fresh`: the board's lines after the last `seen`. Replies don't count. `seenAt`: when that was (null: never), so the page can show where they begin. The page compares
+  `last.at` of a teammate's reply with `seenAt` to mark a new reply, and posts `seen` for it too.
 
 A chat's `entries` are oldest first; `older` (null at the beginning) goes into `before` for the page above. Each has `uuid`, `at` and `kind`:
 
@@ -2475,7 +2476,7 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
   (deleted: the other fields are null). `label` and `ask` are the Inbox's words, but a new reply, or a `Needs your answer` of the ticket itself, in which no question was found has its last words in `ask` (one plain line, at most 200 characters), which the Inbox leaves out, and of a `done` ticket `ask` is its result: `Try this: ` and its `tryIt`, else its last words, else null; snoozed tickets aren't in the list. `who` sits at its desk.
 - `said` (only in a chat's `tickets`): `{text, ask}` while the ticket's own form is open and its work has begun (not in Planning or Backlog), or `ask: null` and `text` alone while a plan waits whose `answer` offers `start`: then the whole last reply without the
   sentence in the ticket's `ask`, null when that reply has no such sentence or nothing else. Else null. Of a form `text` is the first sentence
-  of its last reply; `ask`: the bold sentence that tells the user to do something, null without one, when it is a question or stands in `text`. Both one plain line of at most 200 characters.
+  of its last reply; `ask`: the bold sentence that tells the user to do something, null without one, when it is a question or stands in `text`. Both one plain line of at most 200 characters; a plan's text, when cut, ends at a whole word.
 - `rests`: `{until, auto}` at a usage limit, else null. `until`: when it is over (ISO), null when not known. `auto: true` (state `waiting`): it goes on by
   itself and needs nobody; it has no Inbox row and no alert. `auto: false` (state `stuck`): the user picks. A main ticket also rests with its tasks (the first
   one back), not while one of them works or its plan is paused. Waiting for an AI that isn't signed in or installed is no usage limit.
@@ -2490,7 +2491,7 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
   The page sends the answer as the ticket's own form does, `POST .../tickets/<ticketId>/chat`, with `answers: <id>`: when that question was
   answered or replaced meanwhile the board refuses it with 409 and writes nothing.
   `buttons` are the quick buttons the ticket's own chat shows now, the main one first: `{do: "start", oneSession?}` (Start work; only in
-  Planning, never while a plan waits that the user has to read first), `{do: "retry"}` (its run failed), `{do: "say", text}` (a suggested reply),
+  Planning, never while a plan waits that the user has to read first), `{do: "retry"}` (its run failed), `{do: "say", text}` (a suggested reply; beside `start` one that is exactly "go ahead" is left out, it means the same),
   and alone, with `words: false` (nothing to write), `{do: "check"}` (the done check failed twice), `{do: "tryNow"}` (a usage limit) or `{do: "open"}` (a card in the ticket has to be read first). The page does
   each through the ticket's own route (`PATCH .../tickets/:id`, `/chat`, `/done-check`, `/desk/try-now`), with `answers: <id>` in the body: 409 "The
   ticket has moved on, so this tap did nothing." when that isn't the ticket's question any more. `answers` only ever refuses; who may call is as before.

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ChatEntry, ChatNews } from "../../lib/api";
 import { dividerLabel } from "../chat/chatTurns";
-import { chatRows, firstNews, newestRows, oneLine, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
+import { chatRows, firstNews, newestRows, newReply, oneLine, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -98,4 +98,15 @@ test("the New line cuts a row of news, with the first new one's time in place of
     [["4", "5", "6"], `New · ${dividerLabel(local(26, 23, 5), MORNING)}`],
   ]);
   expect(chatRows(list, MORNING, null)).toHaveLength(1);
+});
+
+test("a teammate's reply after the last look is new; his own message, the board's line and an older board's chat aren't", () => {
+  const chat = (from: "you" | "teammate" | "board", seenAt?: string | null) => ({ last: { at: at(5), from, text: "Two names." }, seenAt });
+  expect(newReply(chat("teammate", at(6)))).toBe(true);
+  expect(newReply(chat("teammate", null))).toBe(true);
+  expect(newReply(chat("teammate", at(4)))).toBe(false);
+  expect(newReply(chat("teammate"))).toBe(false);
+  expect(newReply(chat("you", at(6)))).toBe(false);
+  expect(newReply(chat("board", null))).toBe(false);
+  expect(newReply({ last: null, seenAt: null })).toBe(false);
 });

@@ -31,6 +31,8 @@ export interface Answer {
   tapped?: boolean;
   /** Comments on this question's mockups. Each also stands as a line in `other`, which is what gets sent (files/mockParts.ts). */
   marks?: FormMark[];
+  /** The designs (option labels) on screen while the user typed in the mockup window (formPreview.ts `wordsOn`): answerText names them in front of the words when one isn't picked. */
+  about?: string[];
 }
 
 /** Progress saved while answering; `sig` ties it to these exact questions. */
@@ -109,7 +111,7 @@ export function carriedProgress(questions: Question[], before: Question[], saved
     if (ownPick(before[j], a)) return a;
     if (!a.other.trim()) return base.answers[i];
     // Only words: beside the picks of a "pick any" the new recommendation stands, on a pick-one they are the answer.
-    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: true, other: a.other, ...(a.marks ? { marks: a.marks } : {}) };
+    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: true, other: a.other, ...(a.marks ? { marks: a.marks } : {}), ...(a.about ? { about: a.about } : {}) };
   });
   return { ...base, answers, note: old.note };
 }
@@ -246,9 +248,16 @@ const NOT_YOUR_PICK = / \(not your pick: [^\n]*\)$/;
 export const shownAnswers = (text: string) =>
   (isAnswersMessage(text) ? text.replace(new RegExp(NOT_YOUR_PICK.source, "gm"), "") : text);
 
-/** One answer as the sent message shows it: the picked options, then the typed text, joined with "; ". */
+/** 'On "b: cards": ' before words written on a design that isn't picked, so they aren't taken for the picked one or for all. */
+function aboutText({ about = [], picked }: Answer): string {
+  if (about.every((l) => picked.includes(l))) return "";
+  const names = about.map((l) => `"${l.replace(/\s*\n\s*/g, " ").trim()}"`);
+  return `On ${[names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ")}: `;
+}
+
+/** One answer as the sent message shows it: the picked options, then the typed text (aboutText in front), joined with "; ". */
 export function answerText(a: Answer): string {
-  const parts = [...a.picked, ...(a.otherOn && a.other.trim() ? [a.other.trim()] : [])];
+  const parts = [...a.picked, ...(a.otherOn && a.other.trim() ? [aboutText(a) + a.other.trim()] : [])];
   // Indent extra lines so a multi-line answer stays inside its list item.
   // Older messages said "(no preference)" here; parseAnswers shows either as written.
   return parts.length ? parts.join("; ").replace(/\n/g, "\n  ") : "skipped";

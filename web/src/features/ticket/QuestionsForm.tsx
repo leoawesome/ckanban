@@ -6,7 +6,7 @@ import { browserStore, forget, loadSaved } from "../../lib/drafts";
 import { type Answer, answersMessage, answerText, carriedProgress, fresh, parseAnswers, type Progress, startProgress } from "./questionForms";
 import { CheckIcon } from "../../components/icons";
 import { keyboardTaken } from "./formKeyboard";
-import { markAnswer, mockupOptions, pickAnswer, pickButton, typeAnswer } from "./formPreview";
+import { markAnswer, mockupOptions, pickAnswer, pickButton, typeAnswer, wordsOn } from "./formPreview";
 import { dropMark, marksIn, saveMark } from "../files/mockParts";
 import { MockupViewer } from "./MockupViewer";
 import { usePersistentState } from "../../hooks/usePersistentState";
@@ -185,11 +185,11 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
   // "Or type your own": the words are part of the answer while they stand there (typeAnswer, pickAnswer). Typing also
   // stops a move to the next question that a tap just before started.
   const otherRef = useRef<HTMLTextAreaElement | null>(null);
-  // `shown`: typed in the mockup pop-up, on this design (markAnswer).
+  // `shown`: typed in the mockup pop-up, on this design (markAnswer, wordsOn).
   const typeOther = (v: string, shown?: string) => {
     clearTimeout(autoTimer.current);
     // A comment whose line was changed by hand becomes plain words.
-    update(step, (x) => markAnswer(x, { other: v, marks: marksIn({ other: v, marks: x.marks }) }, q.multiSelect, shown));
+    update(step, (x) => wordsOn(markAnswer(x, { other: v, marks: marksIn({ other: v, marks: x.marks }) }, q.multiSelect, shown), shown));
   };
 
   // A send in flight: the buttons and keys are off until it is done (the ref also stops a second tap in the same tick).

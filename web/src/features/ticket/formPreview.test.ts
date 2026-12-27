@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { formKey, loadSaved, save, type Store } from "../../lib/drafts";
 import { layersOf, openBackEntry, resetBackEntries } from "../../app/backEntry";
-import { closeOutput, flipTo, isPicked, loadProgress, openOutput, markAnswer, pickAnswer, pickFromPreview, previewOptions, typeAnswer, type FormPreview } from "./formPreview";
+import { closeOutput, flipTo, isPicked, loadProgress, openOutput, markAnswer, pickAnswer, pickFromPreview, previewOptions, typeAnswer, wordsOn, type FormPreview } from "./formPreview";
 import type { Answer, Progress } from "./questionForms";
 
 function memStore(): Store & { data: Map<string, string> } {
@@ -110,6 +110,18 @@ test("words on a design in its window: the pick counts as his own only on the pi
   expect(markAnswer(filled, box("mine"))).toEqual({ picked: [], otherOn: true, other: "mine" });
   expect(markAnswer(filled, box("  "), false, "A").tapped).toBeUndefined();
   expect(markAnswer(words(["A", "B"], ""), box("mine"), true, "A")).toEqual(words(["A", "B"], "mine"));
+});
+
+test("words on a design remember it once, until they are gone", () => {
+  const box = (other: string) => ({ other, marks: [] });
+  const b = wordsOn(markAnswer(words(["A"], ""), box("mine"), false, "B"), "B");
+  expect(b).toEqual({ picked: [], otherOn: true, other: "mine", about: ["B"] });
+  expect(wordsOn(markAnswer(b, box("mine too"), false, "B"), "B").about).toEqual(["B"]);
+  expect(wordsOn(markAnswer(b, box("mine too"), false, "C"), "C").about).toEqual(["B", "C"]);
+  expect(wordsOn(markAnswer(b, box("mine too")), undefined).about).toEqual(["B"]);
+  // The key goes too, or the form would count as changed.
+  for (const shown of ["B", undefined]) expect(wordsOn(markAnswer(b, box(" "), false, shown), shown)).not.toHaveProperty("about");
+  expect(pickAnswer(b, "A").about).toEqual(["B"]);
 });
 
 test("pick-any: typing never touches the picks", () => {

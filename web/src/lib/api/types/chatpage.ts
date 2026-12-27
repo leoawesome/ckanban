@@ -32,7 +32,8 @@ export interface PageChat {
   running: boolean;
   /** The newest thing said; `what` only with "board", `board` and `ticketId` only of a line about a ticket. Null: nothing yet. */
   last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder"; board?: string; ticketId?: string } | null;
-  /** The board's lines after `seenAt`, the user's last look (null: none yet; missing from an older board). */
+  /** The board's lines after `seenAt`, the user's last look (null: none yet; missing from an older board). A teammate's reply
+   *  after it is new (`newReply` in chatRows.ts): the row's green dot, no count. */
   fresh: number;
   seenAt?: string | null;
 }

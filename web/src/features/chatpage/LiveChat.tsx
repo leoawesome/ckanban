@@ -29,7 +29,7 @@ import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
 import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
-import { chatRows, firstNews, splitReplies } from "./chatRows";
+import { chatRows, firstNews, newReply, splitReplies } from "./chatRows";
 import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
 import { useAside } from "./useAside";
@@ -236,7 +236,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const round = useRounds(covered);
   useLayoutEffect(() => autoGrowWide(composer.current, phone, 8, growRoom(composer.current)), [draft, phone]);
 
-  // The user has the chat in front of them, at its end: its lines count no more.
+  // The user has the chat in front of them, at its end: its lines count no more, and its reply isn't new.
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
   useEffect(() => {
     const on = () => setVisible(document.visibilityState === "visible");
@@ -244,13 +244,15 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     return () => document.removeEventListener("visibilitychange", on);
   }, []);
   const reads = visible && atEnd && !covered && !!view;
+  const unseen = chat.fresh > 0 || newReply(chat);
   useEffect(() => {
-    if (!reads || !(chat.fresh > 0)) return;
+    if (!reads || !unseen) return;
     const mark = () => { off(); api.seenPageChat(bot).catch(() => {}); };
     const off = onTouch(mark);
     if (usedLately(READS_MS)) mark();
     return off;
-  }, [reads, chat.fresh, bot]);
+    // A second reply may come before the board has noted the look at the first.
+  }, [reads, unseen, chat.fresh, chat.last?.at, bot]);
 
   /** Sends the box, `given` (a tapped answer, Retry) without touching it, or a cut-off reply's question again (`token`). */
   const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean; answers?: string } = {}) => {
@@ -386,8 +388,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         {view && !entries.length && !shown.length && !running && !streaming && (
           <div className="chatp-empty">
             <MateFace who={bot} size={64} />
-            <b>Tell {label} what it looks after</b>
-            <p>It keeps that in mind, gives the work to tickets on any board, and tells you here when one needs you.</p>
+            <b>{chat.does ? `Give ${label} something to do` : `Tell ${label} what it looks after`}</b>
+            <p>{chat.does ? "It hands the work" : "It keeps that in mind, gives the work"} to tickets on any board, and tells you here when one needs you.</p>
           </div>
         )}
         <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} onOpenTicket={onOpenTicket} onChange={onChange}

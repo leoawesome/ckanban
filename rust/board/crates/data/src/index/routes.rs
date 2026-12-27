@@ -82,6 +82,21 @@ fn short(x: &str) -> String {
     super::ask::cut(&x.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// `short`, but cut at the end of its last whole word, without a comma or colon left there. Text without a space near the
+/// cut (Chinese, a long address) is cut as `short` does.
+fn short_at_word(x: &str) -> String {
+    let line = x.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = short(&line);
+    let Some(kept) = cut.strip_suffix('…').filter(|_| cut != line) else { return cut };
+    if line[kept.len()..].starts_with(' ') {
+        return format!("{}…", kept.trim_end_matches([',', ':']));
+    }
+    match kept.rsplit_once(' ') {
+        Some((words, part)) if part.chars().count() <= 30 => format!("{}…", words.trim_end_matches([',', ':'])),
+        _ => cut,
+    }
+}
+
 /// What the AI said last; None when the user wrote after it.
 fn last_said(session: Option<&Value>) -> Option<&str> {
     session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str()
@@ -121,7 +136,7 @@ pub fn said_above(t: &Tk, session: Option<&Value>) -> Option<Value> {
 /// sentence `ask_of` shows. None when that finds none (the row then has the last words already) or nothing is left.
 pub fn said_of_plan(session: Option<&Value>) -> Option<Value> {
     let reply = super::ask::without_result(last_said(session).filter(|x| !only_a_form(x))?);
-    let text = short(&super::ask::without_ask(&reply)?);
+    let text = short_at_word(&super::ask::without_ask(&reply)?);
     (!text.is_empty()).then(|| json!({ "text": text, "ask": null }))
 }
 
@@ -749,6 +764,16 @@ pub(super) mod tests {
         // A request too long for its line goes whole.
         assert_eq!(of(&format!("Three pages. **Press {}.** No payments.", "字".repeat(300))), "Three pages. No payments.");
         assert_eq!(of(&format!("{} **Press Start work to begin.**", "字".repeat(300))).chars().count(), 200);
+        // Cut at the end of a word, without the comma or colon that stood there.
+        let long = format!("{} it prepares an email with every order of the day. **Press Start work to begin.**", "a".repeat(180));
+        assert_eq!(of(&long), format!("{} it prepares an…", "a".repeat(180)));
+        for mark in [",", ":"] {
+            let text = format!("{} it lists{mark} strawberries and more. **Press Start work to begin.**", "a".repeat(185));
+            assert_eq!(of(&text), format!("{} it lists…", "a".repeat(185)), "{mark}");
+        }
+        // A word that ends right at the limit stays, and a gap further back than 30 characters (a long address) doesn't count.
+        assert_eq!(of(&format!("{} end more words. **Press Start work to begin.**", "a".repeat(195))), format!("{} end…", "a".repeat(195)));
+        assert_eq!(of(&format!("See {}. **Press Start work to begin.**", "x".repeat(300))), format!("See {}…", "x".repeat(195)));
         for none in ["**Press Start work to begin.**", "The plan is in the ticket.", "Asked 1 question"] {
             assert_eq!(said(none), None, "{none}");
         }

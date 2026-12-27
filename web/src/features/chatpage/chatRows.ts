@@ -1,6 +1,6 @@
 // The chat's rows from its entries: whose turn, the day marks, the board's news in a row together, and which row of a ticket is
 // its newest (only that one has buttons). No React here, so the tests need no page.
-import type { ChatEntry, ChatNews, ChatReminder, ChatReply, ChatSaid, PageTicket } from "../../lib/api";
+import type { ChatEntry, ChatNews, ChatReminder, ChatReply, ChatSaid, PageChat, PageTicket } from "../../lib/api";
 import { plainPreview } from "../../lib/time";
 import { dividerLabel, layoutTurns, type TurnLayout } from "../chat/chatTurns";
 
@@ -62,6 +62,11 @@ export function newestRows(rows: ChatRow[]): Map<string, string> {
   for (const r of rows) for (const t of r.tickets) at.set(t.key, r.uuid);
   return at;
 }
+
+/** The teammate answered after the user's last look at its chat (the board's own lines have the count). A board from before
+ *  `seenAt` can't say. */
+export const newReply = ({ last, seenAt }: Pick<PageChat, "last" | "seenAt">): boolean =>
+  last?.from === "teammate" && seenAt !== undefined && (seenAt === null || Date.parse(seenAt) < Date.parse(last.at));
 
 /** What a row shows of a ticket it names: all of it (`now`), its name alone, or nothing. */
 export type TicketPlace = "now" | "name" | "none";

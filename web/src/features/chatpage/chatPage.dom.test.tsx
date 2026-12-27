@@ -1199,6 +1199,90 @@ const setVisible = (v: "visible" | "hidden") => {
   document.dispatchEvent(new Event("visibilitychange"));
 };
 
+const lastSaid = (min: number, from = "teammate") => ({ at: ago(min), from, text: "Which one do you like?" });
+const dots = () => [...document.querySelectorAll(".chatp-mate:has(.chatp-newreply)")].map((e) => e.querySelector("b")!.textContent);
+
+test("a reply that came while he was in another chat has a dot, never the open chat; opening it posts seen once and the dot goes", async () => {
+  chats = [mate(PIP, "Pip", { last: lastSaid(3), seenAt: ago(1) }), mate(MOSS, "Moss", { last: lastSaid(1), seenAt: ago(5) })];
+  await open();
+  expect(dots()).toEqual(["Moss"]);
+  const row = document.querySelectorAll<HTMLElement>(".chatp-mate")[1];
+  expect(row.textContent).toContain("Which one do you like?, new reply");
+  expect(row.classList.contains("unread")).toBe(true);
+  expect(sent("/seen")).toEqual([]);
+  row.click();
+  await until(() => sent("/seen").length === 1);
+  expect(calls.find((c) => c.path.endsWith("/seen"))!.path).toContain(MOSS);
+  // Its own chat never has the dot, also before the board knows of the look.
+  expect(dots()).toEqual([]);
+  chats = [chats[0], { ...chats[1], seenAt: ago(0) }];
+  await event({ type: "chatpage.updated", bot: MOSS });
+  await settled(400);
+  document.querySelector<HTMLElement>(".chatp-lead")!.click();
+  await until(() => place.bot === PIP);
+  await settled();
+  expect(dots()).toEqual([]);
+  expect(sent("/seen")).toHaveLength(1);
+});
+
+test("the main tile has the dot too; none after his own message, on an older board, or beside a count", async () => {
+  chats = [mate(PIP, "Pip", { last: lastSaid(1), seenAt: null }), mate(MOSS, "Moss", { last: lastSaid(1), seenAt: ago(5) })];
+  await open();
+  document.querySelectorAll<HTMLElement>(".chatp-mate")[1].click();
+  await until(() => place.bot === MOSS && dots().includes("Pip"));
+  const now = async (more: object) => {
+    chats = [mate(PIP, "Pip", more), chats[1]];
+    const reads = calls.filter((c) => c.path === "/api/chat-page").length;
+    await event({ type: "chatpage.updated", bot: PIP });
+    await until(() => calls.filter((c) => c.path === "/api/chat-page").length > reads);
+    await settled(20);
+    return dots();
+  };
+  expect(await now({ last: lastSaid(1, "you"), seenAt: ago(5) })).toEqual([]);
+  expect(await now({ last: lastSaid(1), seenAt: ago(5) })).toEqual(["Pip"]);
+  expect(await now({ last: lastSaid(1) })).toEqual([]);
+  expect(await now({ last: lastSaid(1), seenAt: ago(5), fresh: 2 })).toEqual([]);
+  expect(document.querySelector(".chatp-lead .chatp-fresh")!.textContent).toBe("2");
+});
+
+test("a second reply while he looks is seen too", async () => {
+  chats = [mate(PIP, "Pip", { last: lastSaid(2), seenAt: ago(5) })];
+  await open();
+  await until(() => sent("/seen").length === 1);
+  // It comes before the board has said that the first one was seen.
+  chats = [mate(PIP, "Pip", { last: lastSaid(0), seenAt: ago(5) })];
+  await event({ type: "chat.updated" });
+  await until(() => sent("/seen").length === 2);
+});
+
+test("on a phone the button has the dot for a new reply of another, and says whose; with news only the count", async () => {
+  const ROSA = "c".repeat(32);
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss", { last: lastSaid(1), seenAt: null })];
+  await open({ phone: true });
+  const top = () => document.querySelector<HTMLElement>(".chatp-open")!;
+  const label = "Teammates. Open: Pip, main teammate, Opus 5.6";
+  expect(top().getAttribute("aria-label")).toBe(`${label}. New reply from Moss`);
+  expect(top().querySelector(".chatp-newreply")).not.toBeNull();
+  chats = [...chats, mate(ROSA, "Rosa", { last: lastSaid(1), seenAt: null })];
+  await event({ type: "chatpage.updated", bot: ROSA });
+  await until(() => top().getAttribute("aria-label") === `${label}. New reply from Moss and Rosa`);
+  chats = [chats[0], chats[1], mate(ROSA, "Rosa", { fresh: 2 })];
+  await event({ type: "chatpage.updated", bot: ROSA });
+  await until(() => top().getAttribute("aria-label") === `${label}. 2 new from others`);
+  expect(top().querySelector(".chatp-newreply")).toBeNull();
+});
+
+test("the empty chat asks for work when the teammate has a job, and for its job when it has none", async () => {
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss", { does: "Looks after both shops' websites" })];
+  await open();
+  const empty = () => document.querySelector(".chatp-empty")?.textContent;
+  await until(() => empty());
+  expect(empty()).toBe("Tell Pip what it looks afterIt keeps that in mind, gives the work to tickets on any board, and tells you here when one needs you.");
+  document.querySelectorAll<HTMLElement>(".chatp-mate")[1].click();
+  await until(() => empty()?.includes("Moss"));
+  expect(empty()).toBe("Give Moss something to doIt hands the work to tickets on any board, and tells you here when one needs you.");
+});
+
 test("a New line stands where the news since the last look begins, and stays once it counts as read", async () => {
   chats = [mate(PIP, "Pip", { fresh: 3, seenAt: ago(8) })];
   entries = [told("a", 12), told("b", 11), told("c", 10), { ...said("u", "Good night"), at: ago(7) }, told("d", 6), told("e", 5), told("f", 4)];

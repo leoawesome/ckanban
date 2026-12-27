@@ -27,11 +27,11 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function mount(questions: Q[], opts: { onSubmit?: (t: string) => unknown; load?: (m: string) => Promise<string> } = {}) {
+async function mount(questions: Q[], opts: { onSubmit?: (t: string) => unknown; load?: (m: string) => Promise<string>; storageKey?: string } = {}) {
   const onSubmit = mock((t: string) => opts.onSubmit?.(t) as Promise<unknown> | void);
   const loadMockup = mock(opts.load ?? (async (m: string) => `<p>${m}</p>`));
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(createElement(QuestionsForm, { questions, answered: false, disabled: false, onSubmit, loadMockup })));
+  await act(async () => root.render(createElement(QuestionsForm, { questions, answered: false, disabled: false, onSubmit, loadMockup, storageKey: opts.storageKey })));
   return { onSubmit, loadMockup };
 }
 const dialog = () => document.querySelector<HTMLElement>("[role=dialog]");
@@ -326,4 +326,97 @@ test("words written on the picked design, then taken out: it stays picked", asyn
   await type("", remark());
   await closeIt();
   expect([chosen(), own().placeholder]).toEqual([["A"], "Add a note to your pick"]);
+});
+
+// Words on a design that isn't the picked one go out with its name in front, as the form shows it; they still pick nothing.
+const vases: Q = { question: "Which design?", multiSelect: false, options: [{ label: "a: vase wall", mockup: "a.html", recommended: true }, { label: "b: shelf of vases", mockup: "b.html" }] };
+const PRICE = "Put the price at the top";
+const ON_B = `On "b: shelf of vases": ${PRICE}`;
+/** On to Review, what it says there, then Send and the answer in the message. */
+const sentAnswer = async (onSubmit: { mock: { calls: unknown[][] } }) => {
+  await main();
+  await main();
+  const says = review()[0];
+  await main();
+  return [says, (onSubmit.mock.calls[0][0] as string).split("\n").find((l) => l.startsWith("- Which design?"))!.slice("- Which design? → ".length)];
+};
+
+for (const width of [1280, 390]) {
+  test(`words on the design that isn't picked name it, in Review and in the message, and pick nothing (${width}px)`, async () => {
+    window.happyDOM.setInnerWidth(width);
+    const { onSubmit } = await mount([vases, where]);
+    await preview(1);
+    await type(PRICE, remark());
+    await closeIt();
+    expect([chosen(), own().value]).toEqual([[], PRICE]);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(await sentAnswer(onSubmit)).toEqual([ON_B, ON_B]);
+  });
+}
+
+test("words on the first design, then Use this design on the second: the words keep the first one's name", async () => {
+  const { onSubmit } = await mount([vases, where]);
+  await preview(0);
+  await type(PRICE, remark());
+  await flip("Next");
+  await click(use());
+  expect(chosen()).toEqual(["b: shelf of vases"]);
+  const says = `b: shelf of vases; On "a: vase wall": ${PRICE}`;
+  expect(await sentAnswer(onSubmit)).toEqual([says, `${says} (not your pick: a: vase wall)`]);
+});
+
+test("words on both designs name both", async () => {
+  const { onSubmit } = await mount([vases, where]);
+  await preview(1);
+  await type(PRICE, remark());
+  await flip("Next");
+  await type(`${PRICE}, please`, remark());
+  await closeIt();
+  const says = `On "b: shelf of vases" and "a: vase wall": ${PRICE}, please`;
+  expect(await sentAnswer(onSubmit)).toEqual([says, says]);
+});
+
+test("words taken out again, then others in the form's own box: no name", async () => {
+  const { onSubmit } = await mount([vases, where]);
+  await preview(1);
+  await type(PRICE, remark());
+  await type("", remark());
+  await closeIt();
+  await type("Something else", own());
+  expect(await sentAnswer(onSubmit)).toEqual(["Something else", "Something else"]);
+});
+
+test("more words in the form's own box, and a reload, keep the name", async () => {
+  const storageKey = "ckanban.qform.t.about";
+  await mount([vases, where], { storageKey });
+  await preview(1);
+  await type(PRICE, remark());
+  await closeIt();
+  await type(`${PRICE}, bigger`, own());
+  act(() => root.unmount());
+  const { onSubmit } = await mount([vases, where], { storageKey });
+  expect(own().value).toBe(`${PRICE}, bigger`);
+  expect(await sentAnswer(onSubmit)).toEqual([`${ON_B}, bigger`, `${ON_B}, bigger`]);
+  localStorage.clear();
+});
+
+test("pick any: words on a design that isn't among the picks name it", async () => {
+  const { onSubmit } = await mount([{ ...vases, multiSelect: true }, where]);
+  await preview(1);
+  await type(PRICE, remark());
+  await closeIt();
+  expect(chosen()).toEqual(["a: vase wall"]);
+  const says = `a: vase wall; ${ON_B}`;
+  expect(await sentAnswer(onSubmit)).toEqual([says, says]);
+});
+
+test("a numbered comment alone names its file already: no name in front", async () => {
+  const { onSubmit } = await mount([vases, where]);
+  await preview(0);
+  await comment("Smaller");
+  await flip("Next");
+  await type(`${LINE}\nx`, remark());
+  await type(LINE, remark());
+  await click(use());
+  expect((await sentAnswer(onSubmit))[0]).toBe(`b: shelf of vases; ${LINE}`);
 });

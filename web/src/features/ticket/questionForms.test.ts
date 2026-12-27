@@ -1,7 +1,7 @@
 // Question forms: small safe markdown (web/src/features/ticket/miniMarkdown.ts), the optional context, and replies that only repeat a form.
 import { expect, test } from "bun:test";
 import { inlineMarkdown, miniMarkdown, plainMarkdown } from "./miniMarkdown";
-import { answersMessage, isAnswersMessage, shownAnswers, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
+import { answersMessage, answerText, isAnswersMessage, shownAnswers, type Answer, type Progress, parseAnswers, repeatsForm, signature, startProgress, carriedProgress } from "./questionForms";
 
 test("markdown: raw HTML is escaped, never passed through", () => {
   expect(miniMarkdown(`<img src=x onerror="alert(1)"> & <script>x</script>`))
@@ -93,6 +93,19 @@ test("a pick with own words goes out as both, and comes back without the note", 
   expect(parseAnswers(sent, layoutQs.slice(0, 1)).answers).toEqual(["b: cards; but wider\nand calmer"]);
 });
 
+test("words on designs that aren't all picked get the designs' names in front", () => {
+  const on = (about: string[], ...picked: string[]): Answer => ({ picked, otherOn: true, other: "bigger\nprice", about });
+  expect(answerText(on(["b: cards"]))).toBe('On "b: cards": bigger\n  price');
+  expect(answerText(on(["b: cards"], "b: cards"))).toBe("b: cards; bigger\n  price");
+  expect(answerText(on(["a", "b"], "a"))).toBe('a; On "a" and "b": bigger\n  price');
+  expect(answerText(on(["a", "b", "c"]))).toBe('On "a", "b" and "c": bigger\n  price');
+  expect(answerText(on(["b:\n cards "]))).toBe('On "b: cards": bigger\n  price');
+  expect(answerText({ ...on(["b"], "a"), otherOn: false, other: "" })).toBe("a");
+  // It comes back from the message as Review showed it.
+  const sent = answersMessage(layoutQs.slice(0, 1), [on(["b: cards"])]);
+  expect(parseAnswers(sent, layoutQs.slice(0, 1)).answers).toEqual(['On "b: cards": bigger\nprice']);
+});
+
 test("progress saved before a pick and words went together still loads; words set aside then count again", () => {
   const saved = (a: Answer): Progress => ({ sig: signature(layoutQs), answers: [a, pick(), pick()], step: 1, note: "n" });
   const plain = saved(pick("b: cards"));
@@ -132,6 +145,9 @@ test("asked again after a typed message: only the user's own picks and words com
   // Pick any: everything taken off is his choice; words beside an untouched pick get the new recommendation.
   expect(carry(turned, saved(tapped, words, pick())).answers[2]).toEqual(pick());
   expect(carry(turned, saved(tapped, words, { ...pick("API"), otherOn: true, other: "docs" })).answers[2]).toEqual({ ...pick("UI"), otherOn: true, other: "docs" });
+  // The designs the words are about come along.
+  const about = { ...words, about: ["b: cards"] };
+  expect(carry(turned, saved(about, words, pick("API"))).answers[0]).toEqual(about);
   // Words typed and deleted again leave nothing of his.
   expect(carry(turned, saved(pick(), words, pick("API"))).answers[0]).toEqual(pick("b: cards"));
   // Other text, other options or the other kind of question: new. The order doesn't matter.

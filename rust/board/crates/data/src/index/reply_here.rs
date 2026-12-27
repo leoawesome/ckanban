@@ -35,9 +35,13 @@ pub fn moved_on(t: &Tk, s: Option<&Value>, running: bool, asked: Option<&str>) -
     (question_id(t, s, running).as_deref() != Some(asked)).then(|| (409, "The ticket has moved on, so this tap did nothing.".into()))
 }
 
-/// "Start work" as a suggested reply, whatever its case and end.
+/// Whether a suggested reply is exactly `words`, whatever its case and end.
+fn says(text: &str, words: &str) -> bool {
+    text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case(words)
+}
+
 fn says_start(text: &str) -> bool {
-    text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("start work")
+    says(text, "start work")
 }
 
 /// Whether the ticket offers Start work of its own now (`offersStart` in `web/src/features/ticket/TicketDrawer.tsx`), and
@@ -58,7 +62,7 @@ fn may_start(list: &BoardList, t: &Tk, s: Option<&Value>, running: &dyn Fn(&str)
 fn quick(t: &Tk, s: Option<&Value>, kind: &str, start: bool) -> Value {
     let get = |k: &str| s.and_then(|s| s.get(k));
     let cut = t.get("interrupted").is_some_and(|i| truthy(i.get("partial")));
-    let mut says: Vec<&str> = get("replies").filter(|_| !cut).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut replies: Vec<&str> = get("replies").filter(|_| !cut).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
     let mut out = vec![];
     if kind == "failed" {
         out.push(json!({ "do": "retry" }));
@@ -66,20 +70,21 @@ fn quick(t: &Tk, s: Option<&Value>, kind: &str, start: bool) -> Value {
         let card = t.get("cardWrite");
         let written = card.is_some_and(|c| truthy(c.get("before")) || truthy(c.get("same")));
         // Under other suggested answers the next step is an answer, as in the ticket.
-        let plan = written && (truthy(get("pendingProposal")) || kind == "reply" && says.is_empty());
-        if plan || says.iter().any(|x| says_start(x)) {
+        let plan = written && (truthy(get("pendingProposal")) || kind == "reply" && replies.is_empty());
+        if plan || replies.iter().any(|x| says_start(x)) {
             let mut b = json!({ "do": "start" });
             if get("smallJob") == Some(&Value::Bool(true)) {
                 b["oneSession"] = true.into();
             }
             out.push(b);
-            says.retain(|x| !says_start(x));
+            // "go ahead" starts the work too (`PLANNING_GO_AHEAD_RULE`), so beside the button it is a second one for the same.
+            replies.retain(|x| !says_start(x) && !says(x, "go ahead"));
         }
     }
     if proposal_pending(t, s) {
-        says.retain(|x| !says_start(x));
+        replies.retain(|x| !says_start(x));
     }
-    out.extend(says.iter().map(|x| json!({ "do": "say", "text": x })));
+    out.extend(replies.iter().map(|x| json!({ "do": "say", "text": x })));
     out.into()
 }
 
@@ -232,6 +237,13 @@ mod tests {
         let both = card(json!({ "replies": ["Start work", "Change something first"] }));
         assert_eq!(buttons(planned(), both.clone(), "reply", "New reply"), json!([{ "do": "start" }, say("Change something first")]));
         assert_eq!(buttons(planned(), card(json!({ "smallJob": true })), "reply", "New reply"), json!([{ "do": "start", "oneSession": true }]));
+        // One button for one thing.
+        for go in ["go ahead", "Go ahead.", " Go ahead! "] {
+            let got = buttons(planned(), card(json!({ "replies": [go, "Heading even smaller"] })), "reply", "New reply");
+            assert_eq!(got, json!([{ "do": "start" }, say("Heading even smaller")]), "{go}");
+        }
+        let blue = card(json!({ "replies": ["Go ahead with blue", "Heading even smaller"] }));
+        assert_eq!(buttons(planned(), blue, "reply", "New reply"), json!([{ "do": "start" }, say("Go ahead with blue"), say("Heading even smaller")]));
         // The plan from an earlier reply: Start work waits while this one has answers of its own.
         assert_eq!(buttons(planned(), json!({}), "reply", "New reply"), json!([{ "do": "start" }]));
         assert_eq!(buttons(planned(), json!({ "replies": ["Blue", "Red"] }), "reply", "New reply"), json!([say("Blue"), say("Red")]));
@@ -247,6 +259,13 @@ mod tests {
         let mut review = planned();
         review["status"] = "review".into();
         assert_eq!(buttons(review, both.clone(), "questions", "Needs your answer"), json!([say("Start work"), say("Change something first")]));
+        // Without Start work beside it "go ahead" stays: in Review, and in Planning without a plan.
+        let go = json!({ "replies": ["go ahead", "Heading even smaller"] });
+        let whole = json!([say("go ahead"), say("Heading even smaller")]);
+        let mut review = planned();
+        review["status"] = "review".into();
+        assert_eq!(buttons(review, card(go.clone()), "questions", "Needs your answer"), whole);
+        assert_eq!(buttons(bare(), go, "reply", "New reply"), whole);
         // A plan the user has to read first: no yes to it from here.
         let mut edited = planned();
         edited["cardWrite"] = json!({ "skipped": { "uuid": "p1", "why": "edited" } });

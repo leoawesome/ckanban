@@ -6,7 +6,7 @@
 import { forget, loadSaved, save, type Store } from "../../lib/drafts";
 import { type Answer, fresh, type Progress, startProgress } from "./questionForms";
 import { findOutput } from "../files/outputFind";
-import type { FormMark } from "../files/mockParts";
+import { dropMark, type FormMark } from "../files/mockParts";
 
 // Only the fields used here (structurally the same as api.ts's), so the root typecheck and bun tests can load this file.
 interface Question {
@@ -91,9 +91,17 @@ export function typeAnswer(a: Answer, other: string, multiSelect?: boolean): Ans
  */
 export function markAnswer(a: Answer, boxed: { other: string; marks: FormMark[] }, multiSelect?: boolean, shown?: string): Answer {
   const noted = !multiSelect && shown !== undefined && !!boxed.other.trim() && a.picked.includes(shown);
-  const { marks: _, ...rest } = typeAnswer(noted ? { ...a, tapped: true } : a, boxed.other, multiSelect);
-  return boxed.marks.length ? { ...rest, marks: boxed.marks } : rest;
+  const { marks: _, about, ...rest } = typeAnswer(noted ? { ...a, tapped: true } : a, boxed.other, multiSelect);
+  return { ...rest, ...(boxed.marks.length ? { marks: boxed.marks } : {}), ...(about && ownWords(boxed) ? { about } : {}) };
 }
+
+/** Whether the box holds more than its numbered comments, whose lines name their file already. */
+const ownWords = (boxed: { other: string; marks?: FormMark[] }): boolean =>
+  !!(boxed.marks ?? []).reduce((b, m) => dropMark(b, m.id), boxed).other.trim();
+
+/** The answer after words typed in the mockup window: it remembers the design on screen (`shown`), which answerText names. The form's own box passes none. */
+export const wordsOn = (a: Answer, shown?: string): Answer =>
+  shown === undefined || a.about?.includes(shown) || !ownWords(a) ? a : { ...a, about: [...(a.about ?? []), shown] };
 
 /** The form's progress as it would show now: saved, or where a new form starts. */
 export function loadProgress(store: Store | null, from: FormPreview): Progress {
