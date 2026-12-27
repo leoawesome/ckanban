@@ -14,6 +14,7 @@ use super::board::{ActiveRun, RunError, RunLoop, RunSpend, now_iso, obj, ts};
 use super::prompt::{RunBrowsers, comment, follow_up_place, prompt_ticket};
 use super::rules;
 use super::done_check;
+use crate::families::plan::ASKED_IN_WORDS;
 use crate::git::landing::Session;
 use crate::git::repo::RepoKind;
 use crate::index::desk;
@@ -1536,6 +1537,16 @@ impl RunLoop {
             only_waits = true;
             result = Some(RunResult { status: "done".into(), ..r.clone() });
         }
+        // A question it asked in its reply before a task's result woke it (`families::plan::ASKED_IN_WORDS`) is still open
+        // when the run ends well without asking again: only the user, or `close_question`, ends it. A new question
+        // takes its place, and so does moving its own card or a start by the user.
+        if let Some(r) = result.as_ref().filter(|r| current.is(ASKED_IN_WORDS) && r.status != "blocked") {
+            if r.status == "done" && chat.is_some() && target.is_none() {
+                result = Some(RunResult { status: "questions".into(), ..r.clone() });
+            } else {
+                self.patch_quiet(slug, id, obj(json!({ ASKED_IN_WORDS: null })));
+            }
+        }
         // The way of working the user described, and when the ticket's offer to save it may show. Before the early
         // ends below: a reply that keeps the card in its column can carry one too.
         if let Some(p) = super::snippet_offer::patch(&current.json, result.as_ref(), &now_iso()) {
@@ -1877,7 +1888,14 @@ impl RunLoop {
         // Its form may be from this very run.
         self.sessions.refresh(slug, id, &sid);
         let s = self.sessions.summary(&sid).ok_or_else(none)?;
-        let form = s.get("openFormId").and_then(Value::as_str).filter(|_| js::truthy(s.get("openQuestions"))).ok_or_else(none)?.to_string();
+        let form = s.get("openFormId").and_then(Value::as_str).filter(|_| js::truthy(s.get("openQuestions"))).map(str::to_string);
+        // No form: the question it asked in its reply before a task's result woke it.
+        if form.is_none() && t.is(ASKED_IN_WORDS) {
+            let t = self.patch(slug, id, obj(json!({ ASKED_IN_WORDS: null }))).map_err(|e| RunError { status: 500, message: e.message })?;
+            self.note(slug, id, &format!("Took its question back: {why}"));
+            return Ok(t);
+        }
+        let form = form.ok_or_else(none)?;
         // Their answers are waiting for this AI to read them.
         if t.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(|x| x.get("text").and_then(Value::as_str).is_some_and(|m| m.trim_start().starts_with(rules::ANSWER_PREFIX)))) {
             return Err(RunError::conflict("the user has just answered this question; their answer reaches you as a message"));

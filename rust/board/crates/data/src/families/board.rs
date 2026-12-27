@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use super::plan::{children, family_sig, finished_line, kid_waits_on_user, late_problem, trouble, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, resumed_line, seen_after_stuck, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
+use super::plan::{ASKED_IN_WORDS, wakes_beside_question, children, family_sig, finished_line, kid_waits_on_user, late_problem, trouble, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, result_sig, resumed_line, seen_after_stuck, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
 use super::rules::{MAX_LEVEL, Moved, groups_of, is_feature, link_problem, next_round_title, subtree_ids, would_loop, without_plan_link};
 use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
@@ -150,6 +150,8 @@ fn plan_in(meta: &Map<String, Value>) -> Option<Map<String, Value>> {
 }
 
 /// The note when a ticket in Done goes back to Review because its run asked the user something.
+/// The longest question kept from a reply (`ASKED_IN_WORDS`), in characters.
+const ASKED_MAX: usize = 1500;
 pub const UNPARKED_ASKING: &str = "Moved back from Done: it asks you a question.";
 /// The note when a ticket in Done goes back to Review because its follow-up's run failed or couldn't start.
 pub const UNPARKED_FAILED: &str = "Moved back from Done: its follow-up failed.";
@@ -875,6 +877,9 @@ impl Families {
                 if meta.get("outcome").is_some_and(|o| ckanban_core::jsnum::truthy(Some(o))) && meta.get("outcome").and_then(Value::as_str) != Some("done") {
                     p.insert("outcome".into(), Value::Null);
                 }
+                if meta.get(ASKED_IN_WORDS).is_some_and(|a| !a.is_null()) {
+                    p.insert(ASKED_IN_WORDS.into(), Value::Null);
+                }
                 Ok(Some(p))
             })?
             .ok_or_else(|| Self::not_found(id))?;
@@ -1257,7 +1262,18 @@ impl Families {
         if !self.save_plan(slug, &planner.id, from, plan) {
             return false;
         }
-        let tail = if planner.main { "Write in its chat to carry on." } else { "Its main ticket can resume it once that is fixed." };
+        let asks = planner.main && reason == crate::index::attention::STUCK_ON_QUESTIONS;
+        // A result woke it while its question waited, and the question still does: said already.
+        if asks && from.get("state").and_then(Value::as_str) == Some("stuck") && from.get("reason").and_then(Value::as_str) == Some(reason) {
+            return true;
+        }
+        let tail = if asks {
+            "Answer in its chat; its tasks go on meanwhile."
+        } else if planner.main {
+            "Write in its chat to carry on."
+        } else {
+            "Its main ticket can resume it once that is fixed."
+        };
         self.note(slug, &planner.id, &format!("Stuck: {reason}. {tail}"));
         // A stuck plan waits on the user: a main ticket parked in Done that hosts schedules' or automations' tasks
         // shows it in Review. Not when its own run was stopped (the user moved it to Done or pressed Stop), and an
@@ -1687,7 +1703,6 @@ impl Families {
             return false;
         }
         let held = planner.main && (planner.status == "backlog" || done_main);
-        let quiet = state == "stuck";
         // A main ticket parked in Done still starts its schedules' and automations' tasks; its other tasks wait.
         let to_start: Vec<&String> = step.start.iter().filter(|cid| !held || (done_main && kids.iter().any(|k| &k.id == *cid && loop_task(k)))).collect();
         for cid in to_start.iter().copied() {
@@ -1728,6 +1743,10 @@ impl Families {
             plan.insert("seen".into(), Value::Object(seen));
             cards = step.events.iter().filter(|e| e.result).filter_map(|e| self.result_card(slug, &e.child_id)).collect();
         }
+        // A plan that only waits for the user's answer still wakes its main ticket for each result: work that doesn't
+        // need the answer goes on, and the question stays open. Nothing else moves such a plan.
+        let news = plan.get("inbox").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        let quiet = state == "stuck" && !(news && wakes_beside_question(&plan, planner));
         let starts = !step.start.is_empty();
         let with_cards = |written: bool, cards: Vec<Value>| {
             if written {
@@ -1818,11 +1837,29 @@ impl Families {
         s.and_then(|s| s.get("openForm").cloned()).filter(|f| !f.is_null()).unwrap_or_else(|| json!([]))
     }
 
+    /// What a main ticket asked in its reply, without a form, while the user hasn't answered: the end of that reply, where
+    /// the question is. Kept on the ticket from its first wake on (`ASKED_IN_WORDS`), as later replies come after it.
+    fn asked_in_words(&self, slug: &str, t: &Tk) -> Option<String> {
+        if crate::index::family::ask_closed(t) {
+            return None;
+        }
+        if let Some(kept) = t.s(ASKED_IN_WORDS) {
+            return Some(kept.to_string());
+        }
+        let said = if t.outcome_is("needs_input") { self.last_summary(slug, t) } else { String::new() };
+        let said = js_trim(&said);
+        let cut = said.chars().count().saturating_sub(ASKED_MAX);
+        let end: String = said.chars().skip(cut).collect();
+        (!end.is_empty()).then(|| if cut > 0 { format!("…{end}") } else { end })
+    }
+
     /// `wake`: the planner's session resumes with what happened (several events as one message). Nothing happens
     /// when the file's plan is no longer `from` (the pass goes again); true when the wake was written and sent.
     #[allow(clippy::too_many_arguments)]
     fn wake(&self, slug: &str, planner: &Arc<Tk>, from: &Map<String, Value>, mut plan: Map<String, Value>, kind: &str, events: Vec<String>, kids: &[Arc<Tk>], cards: Vec<Value>) -> bool {
         let open: Vec<crate::prompts::types::Question> = serde_json::from_value(self.open_form(planner)).unwrap_or_default();
+        let asked = if planner.main && open.is_empty() { self.asked_in_words(slug, planner) } else { None };
+        let form = !open.is_empty();
         let list = self.list(slug);
         let table = wake_table(kids, &list, &|id| self.is_running(slug, id));
         let pt: crate::prompts::types::Ticket = serde_json::from_value(Value::Object(planner.json.clone())).unwrap_or_default();
@@ -1835,6 +1872,7 @@ impl Families {
                 board: slug.into(),
                 group: Some(!planner.main),
                 open: Some(open),
+                asked: asked.clone(),
             },
         );
         let (sig, no_progress, _) = progress_step(&plan, &family_sig(kids.iter().map(|k| &**k)));
@@ -1848,8 +1886,18 @@ impl Families {
             return false;
         }
         self.add_results(slug, &planner.id, cards);
+        if asked.as_deref() != planner.s(ASKED_IN_WORDS) {
+            // Only while this wake is the last word: the user's answer may have come in just now, and it clears `awaiting`.
+            let _ = self.change(slug, &planner.id, |meta| {
+                let waits = plan_in(meta).is_some_and(|p| p.get("awaiting").and_then(Value::as_str) == Some(kind));
+                Ok(waits.then(|| one(ASKED_IN_WORDS, asked.map(Value::from).unwrap_or(Value::Null))))
+            });
+        }
         let runs = self.runs();
-        runs.auto_fresh(slug, &planner.id);
+        // A fresh chat would lose the open form.
+        if !form {
+            runs.auto_fresh(slug, &planner.id);
+        }
         if planner.main {
             if planner.status == "done" && self.open_steps(slug, &planner.id) {
                 self.unpark_main(slug, &planner.id, "its steps are still at work", false);

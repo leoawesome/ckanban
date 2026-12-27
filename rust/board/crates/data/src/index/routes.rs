@@ -144,7 +144,8 @@ pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<Stri
     if !(s("kind") == Some("reply") || asked_in_words(attention)) {
         return None;
     }
-    super::ask::ask_line(last_said(session)?)
+    // Asked before a task's result woke it, when the newest reply asks nothing.
+    super::ask::ask_line(last_said(session)?).or_else(|| super::ask::ask_line(t.s(crate::families::plan::ASKED_IN_WORDS)?))
 }
 
 /// The read routes over the index, with live state from `live`.

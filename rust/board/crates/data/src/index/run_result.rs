@@ -79,8 +79,8 @@ fn read(file: &Path, len: u64) -> std::io::Result<Option<String>> {
 }
 
 /// Starts of lines only the board writes. "Could not start" and "Run failed" say why there is no result, so they stay.
-const BOARD_LINES: [&str; 48] = [
-    "(no output)", "Task of t_", "Tool ticket of t_", "Linked as part of t_", "Now a task of t_", "Became a main ticket", "Made its own work",
+const BOARD_LINES: [&str; 49] = [
+    "(no output)", "Took its question back: ", "Task of t_", "Tool ticket of t_", "Linked as part of t_", "Now a task of t_", "Became a main ticket", "Made its own work",
     "Made from a quick chat", "Made from an idea a run of ", "Created as a main ticket",
     "Moved it to ", "Moved back from ", "Moved here from ", "Back to Review: ", "Back to Done: ", "Marked done anyway: ", "Couldn't move it to ",
     "Planner moved ", "Planner changed ", "Planner marked ", "Planner released ", "Planner stopped ", "Planner interrupted ",

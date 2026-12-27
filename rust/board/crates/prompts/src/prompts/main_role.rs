@@ -322,6 +322,26 @@ pub struct MainWake {
     pub board: String,
     pub group: Option<bool>,
     pub open: Option<Vec<Question>>,
+    /// What it asked in its reply, without a form, and the user hasn't answered.
+    pub asked: Option<String>,
+}
+
+/// What a wake says while the user's answer is missing ("" when nothing was asked): a result is never that answer.
+fn unanswered_rule(form: bool, asked: Option<&str>) -> String {
+    let asked = asked.filter(|a| !a.is_empty());
+    if !form && asked.is_none() {
+        return String::new();
+    }
+    let words = asked.map_or(String::new(), |a| {
+        cat!(
+            "\n\n# Question still open\nYou asked the user this in your reply and they haven't answered yet: this message is from the board, not their answer. Handle the update as asked above. Then end your reply with the same question in one or two sentences (with the same quick replies, if you gave any) and use status \"questions\", so they still see it. Only when something has settled it for certain, call close_question with why instead.\nWhat you said:\n",
+            a,
+        )
+    });
+    cat!(
+        words,
+        "\n\nGo on with all work that doesn't depend on the answer. Until the user answers, never act as if they had said yes, above all for sending, paying, deleting or publishing.",
+    )
 }
 
 /// Wakes a main ticket (or a tool group) with what happened in its family (`mainWakePrompt`).
@@ -372,6 +392,7 @@ pub fn main_wake_prompt(t: &Ticket, o: &MainWake) -> String {
                 o.table,
                 "\n\nEnd with status \"blocked\" (or \"questions\" after asking with ask_questions) only when the user must decide or fix something; otherwise \"done\".",
                 open_questions_rule(o.open.as_ref().unwrap_or(&empty)),
+                unanswered_rule(o.open.as_ref().is_some_and(|q| !q.is_empty()), o.asked.as_deref()),
                 "\n\n",
                 result_rule_for(t, if group { TOOL_RESULT_RULE } else { RESULT_RULE }),
                 "\n\n",

@@ -904,6 +904,10 @@ impl RunLoop {
             }
             t = self.patch(slug, id, obj(json!({ "plan": plan })))?;
         }
+        // The user's own message answers what it asked in its reply.
+        if t.is(crate::families::plan::ASKED_IN_WORDS) && opts.from_user() && !opts.carries_on && !opts.board_resume && !local {
+            t = self.patch(slug, id, obj(json!({ crate::families::plan::ASKED_IN_WORDS: null })))?;
+        }
         if t.main && t.plan_state() == Some("paused") && user && !opts.follow_up && !local && self.families.resume_stopped_plan(slug, id, "you wrote in its chat") {
             t = self.get(slug, id).unwrap_or(t);
         }

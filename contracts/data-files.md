@@ -548,6 +548,11 @@ removes the whole folder (`Store.deleteTicket`).
 - **A question in Done:** a ticket in Done whose run ends asking the user something (a main ticket's follow-up that ends
   `blocked` too) goes back to Review; a main ticket that asked gets the note "Moved back from Done: it asks you a
   question." A card the user moved or stopped during that run, a tracked main ticket and a run that ends well stay.
+- **A main ticket's open question:** its run that asks leaves the plan `stuck` with the reason `there are questions for
+  you`. Each task's result still wakes the main ticket then; the question stays open, and the wake says that the result
+  is no answer. A question asked in the reply, without a form, is kept meanwhile in `askedInWords` (the end of that
+  reply): a run that ends `done` without asking again still leaves the ticket at `needs_input`. The user's own message,
+  a new question, a plan Resume or `close_question` sets it to null.
 - **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user,
   its stuck plan, or another task's late problem (see api.md) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own

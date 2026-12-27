@@ -51,7 +51,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/base/src/chat/", ["chat"]],
   ["rust/board/crates/data/src/index/lookup.rs", ["tickets-lookup"]],
   ["rust/board/crates/data/src/families/run_plan.rs", ["run-plan"]],
-  ["rust/board/crates/data/src/families/board.rs", ["task-runs-again"]],
+  ["rust/board/crates/data/src/families/board.rs", ["task-runs-again", "main-question-wake"]],
   ["rust/board/crates/data/src/tickets/task_who.rs", ["who-does-tasks"]],
   // Making, changing and moving tickets: their answers are recorded (golden/board-writes.json).
   ["rust/board/crates/data/src/tickets/writer.rs", ["board-writes", "board-family-writes", "ticket"]],

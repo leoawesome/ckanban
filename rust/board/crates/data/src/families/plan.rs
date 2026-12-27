@@ -333,6 +333,18 @@ pub fn stuck_cleared(plan: &Map<String, Value>, main: &Tk, main_asks: bool, kids
     }
 }
 
+/// The ticket field with the question a main ticket asked in its reply, kept while its tasks' results wake it: the user's
+/// own message, a new question or `close_question` clears it.
+pub const ASKED_IN_WORDS: &str = "askedInWords";
+
+/// A plan stuck only on the main ticket's question, whose tasks' results still wake the main ticket. Not one whose own
+/// run went wrong meanwhile: that needs the user first.
+pub fn wakes_beside_question(plan: &Map<String, Value>, main: &Tk) -> bool {
+    main.main
+        && plan.get("reason").and_then(Value::as_str) == Some(crate::index::attention::STUCK_ON_QUESTIONS)
+        && !["blocked", "failed", "stopped", "limit"].iter().any(|o| main.outcome_is(o))
+}
+
 /// How a main ticket's own run made its plan stuck, for `resumed_line`; None when the plan is stuck for another reason.
 fn own_run_ended(reason: &str) -> Option<&'static str> {
     if reason == crate::index::attention::STUCK_ON_QUESTIONS {
