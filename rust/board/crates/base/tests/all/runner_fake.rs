@@ -182,6 +182,51 @@ async fn a_message_that_lands_after_claudes_result_gets_its_own_turn() {
     assert!(res[1].contains("Reply: one more thing"));
 }
 
+/// A run that got two messages while it worked, which Claude then answers together (`FAKE_MERGE`).
+async fn answered_together(e: &Env, grace_ms: Option<u64>) -> (std::sync::Arc<runner::RunOutput>, Vec<Value>) {
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let s = seen.clone();
+    let mut o = opts(e, stream_args(), Box::new(move |ev| s.lock().push(ev.clone())));
+    o.input = Some("do it".into());
+    o.grace_ms = grace_ms;
+    let h = runner::start_run(o);
+    until("input open", || h.pid().is_some()).await;
+    assert!(h.send("also A", false));
+    assert!(h.send("also B", false));
+    let Ok(r) = tokio::time::timeout(Duration::from_secs(8), h.wait()).await else {
+        h.stop();
+        panic!("the run didn't end after its last answer");
+    };
+    let seen = seen.lock().clone();
+    (r, seen)
+}
+
+#[tokio::test]
+async fn messages_claude_answers_together_are_each_read_and_the_run_ends() {
+    let Some(e) = env(&[("FAKE_MERGE", "2")]) else { return };
+    // The default grace is longer than the test waits: the run ends because every message counts as read.
+    let (r, seen) = answered_together(&e, None).await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let res = results(&r.events);
+    assert_eq!(res.len(), 2);
+    assert!(res[1].contains("Reply: also A + also B"), "{}", res[1]);
+    // Each reader finds the text it sent.
+    for events in [&r.events, &seen] {
+        let said: Vec<&Value> = events.iter().filter(|e| ty(e) == "user" && e["isReplay"] == true).collect();
+        let texts: Vec<&str> = said.iter().map(|e| e["message"]["content"][0]["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["do it", "also A", "also B"]);
+        assert!(said.iter().all(|e| e["message"]["content"].as_array().unwrap().len() == 1));
+    }
+}
+
+#[tokio::test]
+async fn a_message_claude_never_says_back_does_not_keep_a_finished_run_open() {
+    let Some(e) = env(&[("FAKE_MERGE", "2"), ("FAKE_MERGE_LOST", "1")]) else { return };
+    let (r, _) = answered_together(&e, Some(500)).await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(results(&r.events).len(), 2);
+}
+
 #[tokio::test]
 async fn permission_asks_are_answered_for_the_run_kind() {
     let Some(e) = env(&[("FAKE_MODE", "asks")]) else { return };

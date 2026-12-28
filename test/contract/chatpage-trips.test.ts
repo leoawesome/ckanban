@@ -142,6 +142,28 @@ test("a visit that asks goes on with the user's exact words, in the same chat", 
   expect(run.prompt).toContain("Half, please.");
 }, 90_000);
 
+test("a visit that got more messages while it worked ends and its answer comes back", async () => {
+  plans(
+    { match: "Count the tulips", text: "9 tulips." },
+    { match: "How many tulips?", calls: [go("two", "Count the tulips [merge:2]")], text: "Counting." },
+  );
+  await say("How many tulips?");
+  await until(() => visits("Count the tulips").length, 20_000, "the visit");
+  await until(async () => !(await view()).chat.running, 10_000, "the reply");
+  const [{ chat: visit }] = await lines();
+  plans(
+    { match: BACK, text: "Nine, four and two." },
+    { match: "Also the lilies", text: "9 tulips, 4 lilies, 2 irises." },
+    { match: "And the others?", calls: ["Also the lilies", "And the irises"].map((ask) => go("two", ask, { visit })), text: "Asked for those too." },
+  );
+  await say("And the others?");
+  // Well under the time the board gives a run that went quiet.
+  await until(async () => (await texts()).at(-1) === "reply: Nine, four and two.", 9_000, "the answer");
+  expect(await lines()).toEqual([]);
+  expect(visits("Count the tulips")).toHaveLength(1);
+  expect(answers().at(-1)!.prompt).toContain("4 lilies, 2 irises.");
+}, 60_000);
+
 test("Stop ends a visit and no answer comes from it", async () => {
   const [before, g] = [answers().length, gate()];
   plans({ match: "Read every page", calls: wait(g.file), text: "Never." }, { match: "Read it all", calls: [go("two", "Read every page")], text: "Reading." });

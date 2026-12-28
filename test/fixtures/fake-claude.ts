@@ -38,6 +38,9 @@
 // FAKE_CONTEXT_GATE=<path>: the board's check of how full a chat is (`-p /context`, started by itself after a run) waits
 // until that file exists before it is recorded, and writes <path>.waiting meanwhile (a check that starts late on a busy
 // Mac). With it set, a check ends right after it is recorded, so it never holds up the next one.
+// FAKE_MERGE=<n> (or `[merge:<n>]` in the first prompt): the first turn ends once n more messages wait unread; they then get one
+// turn together, said back as one message with a part for each, like the real CLI (2.1.358). FAKE_MERGE_LOST=1: only the
+// first of them is said back.
 // With --input-format stream-json it reads user messages from stdin like the real CLI: messages that
 // arrive mid-run are picked up at the next step (replayed with --replay-user-messages), later ones
 // get their own turn, and it exits at end of input.
@@ -217,12 +220,20 @@ function take(text: string, uuid?: string) {
   if (process.env.FAKE_HEARD_FILE) appendFileSync(process.env.FAKE_HEARD_FILE, JSON.stringify({ session: sessionId, text, env: process.env.CKANBAN_HUDDLE_AGENT ?? null }) + "\n");
   if (replay) emit({ type: "user", ...(uuid ? { uuid } : {}), message: { role: "user", content: [{ type: "text", text }] }, isReplay: true });
 }
+/** Messages that waited for a turn and get it together. */
+function takeMerged(texts: string[]) {
+  heard.push(...texts);
+  const said = process.env.FAKE_MERGE_LOST ? texts.slice(0, 1) : texts;
+  if (replay) emit({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content: said.map((text) => ({ type: "text", text })) }, isReplay: true });
+}
 /** Pick up messages sent while "working", as the real CLI does between steps. */
 function drain() {
+  if (merge) return;
   while (inbox.length) take(inbox.shift()!);
 }
 
 const first = streamIn ? await nextMessage() : null;
+const merge = Number(process.env.FAKE_MERGE ?? /\[merge:(\d+)\]/.exec(first ?? "")?.[1] ?? 0);
 const gate = process.env.FAKE_CONTEXT_GATE;
 if (gate && args.includes("/context") && !existsSync(gate)) {
   appendFileSync(`${gate}.waiting`, "1\n");
@@ -646,6 +657,7 @@ const bgMs = process.env.FAKE_BG_MS === "never" ? Infinity : Number(process.env.
 const background = mode === "background" || mode === "bgsilent" || process.env.FAKE_BG === "1";
 if (background) emit({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg1", task_type: "local_bash", description: "Count timeouts" }] });
 
+if (merge) while (inbox.length < merge && !eof) await Bun.sleep(10);
 drain();
 const steered = heard.slice(1);
 const status = step?.status ?? plan?.status ?? (mode === "blocked" ? "blocked" : mode === "questions" ? "questions" : "done");
@@ -694,9 +706,13 @@ if (background) {
 
 // Messages that arrive after the turn ended get a turn of their own.
 while (streamIn) {
-  const next = await nextMessage();
+  let next = await nextMessage();
   if (next === null) break;
-  take(next);
+  if (merge) {
+    const texts = [next, ...inbox.splice(0)];
+    takeMerged(texts);
+    next = texts.join(" + ");
+  } else take(next);
   plan = planFor(next);
   planTools();
   const reply = `Reply: ${next}${plan?.text ? `\n${plan.text}` : ""}\nCKANBAN_RESULT: ${JSON.stringify({ status: plan?.status ?? "done", prUrl: pr, summary: `reply ${next}` })}`;

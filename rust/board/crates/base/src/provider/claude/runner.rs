@@ -28,7 +28,8 @@ pub use crate::provider::run::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWait
 
 /// How long `stop_task` waits for Claude Code's answer.
 pub const CONTROL_TIMEOUT_MS: u64 = 10_000;
-/// After Claude's last task finishes, how long to wait for the turn it starts before ending input anyway.
+/// Between turns, how long to wait for the turn Claude should start (its last task finished, or a message it hasn't said
+/// back) before ending input anyway. Claude still answers what it was sent before its input ended.
 pub const BACKGROUND_GRACE_MS: u64 = 10_000;
 /// After Claude's turn ended with a result line, how long background tasks still running may go on before the board
 /// stops them so the run can end (a watch that never ends, such as a `pgrep -f` loop matching its own shell).
@@ -172,6 +173,31 @@ pub fn control_response(ev: &Value) -> Value {
 /// One user message on Claude's stdin (stream-json).
 pub fn user_message(text: &str) -> String {
     js::stringify(&json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })) + "\n"
+}
+
+/// Messages that waited for a turn get it together, and Claude says them back as one message with a text part for each
+/// (seen in Claude Code 2.1.358). Split into one event per message, as the board sent them: everything that asks "was
+/// this message read?" counts the events or looks for the exact text. The first keeps the uuid.
+fn each_message(mut ev: Value) -> Vec<Value> {
+    let merged = ev.get("type").and_then(Value::as_str) == Some("user")
+        && js::truthy(ev.get("isReplay"))
+        && ev.pointer("/message/content").and_then(Value::as_array).is_some_and(|c| c.len() > 1 && c.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text")));
+    if !merged {
+        return vec![ev];
+    }
+    let parts = ev["message"]["content"].take();
+    let mut out = Vec::new();
+    for part in parts.as_array().into_iter().flatten() {
+        let mut one = ev.clone();
+        one["message"]["content"] = json!([part]);
+        if !out.is_empty()
+            && let Some(o) = one.as_object_mut()
+        {
+            o.remove("uuid");
+        }
+        out.push(one);
+    }
+    out
 }
 
 /// Switches Claude Code's own claude.ai artifact tools on in a `claude -p` run (`mcp__claude-artifacts__*`): headless
@@ -481,8 +507,18 @@ impl Run {
             self.unread += 1;
             self.idle_timer = None;
             self.sweep = None;
+            // Its turn hasn't had time to start.
+            self.grace = None;
+            self.await_turn();
         }
         true
+    }
+
+    /// Between turns with a message Claude hasn't said back: it starts a turn for it at once, or it won't at all.
+    fn await_turn(&mut self) {
+        if self.idle && self.unread > 0 && self.tasks.is_empty() && self.grace.is_none() && self.writer.is_some() {
+            self.grace = Some(Instant::now() + Duration::from_millis(self.opts.grace_ms.unwrap_or(BACKGROUND_GRACE_MS)));
+        }
     }
 
     /// Ends Claude's input. Unless forced (stop, exit), a message the handle queued just now keeps it open: it is
@@ -677,7 +713,13 @@ impl Run {
         // Messages the handle sent before this line count before anything is decided on it.
         self.drain();
         self.output_seen();
-        let Some(mut ev) = js::parse(line) else { return };
+        let Some(ev) = js::parse(line) else { return };
+        for ev in each_message(ev) {
+            self.handle_event(ev);
+        }
+    }
+
+    fn handle_event(&mut self, mut ev: Value) {
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         // Permission asks and other requests to the host: answer them, they aren't part of the conversation.
         if ty == "control_request" {
@@ -758,6 +800,7 @@ impl Run {
                 self.sweep = Some(Instant::now() + Duration::from_millis(self.opts.result_grace_ms.unwrap_or(RESULT_TASK_GRACE_MS)));
             }
         }
+        self.await_turn();
         if ty == "result" {
             self.stop_credit();
         }
@@ -814,8 +857,18 @@ impl Run {
             }
         }
         if self.grace.is_some_and(|t| t <= now) {
-            self.grace = None;
+            // A message queued just now starts the wait again (`write`).
             self.drain();
+        }
+        if self.grace.is_some_and(|t| t <= now) {
+            self.grace = None;
+            if self.idle && self.tasks.is_empty() {
+                // No turn came for these: they were read without a word of it, and must not keep the run open.
+                self.unread = 0;
+                if self.cut.is_none() {
+                    self.sent.clear();
+                }
+            }
             if self.quiet() {
                 self.finish();
             }
