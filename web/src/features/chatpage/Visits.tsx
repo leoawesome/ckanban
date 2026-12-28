@@ -61,12 +61,15 @@ function SignIn({ v, label, busy, press, stop }: { v: PageVisit; label: string; 
   const phone = usePhone();
   const stage = signInStage(p);
   const on = `${label} goes on by itself after that.`;
-  const more = stage === "queued" ? `The sign-in opens when the browser is free. ${on}`
+  const more = stage === "queued" ? `The sign-in opens when the browser is free. Open it now, and the work in that browser waits. ${on}`
     : stage === "open" || stage === "closing" ? `The sign-in is open ${p.windowInApp ? "here in the app" : `on your ${machine()}`}. ${label} goes on when you close it.`
     : `In the ${p.browserName} browser. ${on}`;
   return (
     <Row say tone="asks" state={`Needs you · ${v.name}`} title={stage === "again" ? `${p.siteName} is still signed out` : `Sign in to ${p.siteName}`} more={more}>
-      {stage === "queued" ? <button type="button" className="btn" disabled={busy} onClick={() => void press(() => api.cancelBoardBrowserWindow(p.browser))}>Cancel</button>
+      {stage === "queued" ? <>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => void press(() => api.openBoardBrowserWindowNow(p.browser))}>{busy ? "Opening…" : "Open it now"}</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void press(() => api.cancelBoardBrowserWindow(p.browser))}>Cancel</button>
+        </>
         : stage === "open" || stage === "closing" ? <>
           <button type="button" className="btn primary" disabled={busy || stage === "closing"} onClick={() => void press(() => api.signInPauseDone(p.browser, v.board, v.chat))}>{stage === "closing" ? "Going on…" : "I'm signed in"}</button>
           {p.windowInApp && stage === "open" && <button type="button" className="btn" onClick={() => signInInApp({ ...p, inApp: true })}>Show the sign-in</button>}

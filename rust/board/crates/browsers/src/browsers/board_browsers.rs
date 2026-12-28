@@ -292,6 +292,8 @@ pub struct BrowserDeps {
     pub folder_used: Arc<dyn Fn(PathBuf) -> Fut<bool> + Send + Sync>,
     /// Asks a process to quit cleanly (SIGTERM): the user's plain window, which has no port to ask.
     pub quit: Arc<dyn Fn(u32) -> bool + Send + Sync>,
+    /// Brings a process's windows in front of the others.
+    pub front: Arc<dyn Fn(u32) + Send + Sync>,
     /// Whether Google's sign-in cookie is in the browser (port, a tab); None when the look failed.
     pub google_in: Arc<dyn Fn(u16, String) -> Fut<Option<bool>> + Send + Sync>,
     /// The board's clock (idle times), in ms.
@@ -320,6 +322,7 @@ impl BrowserDeps {
             windows: Arc::new(|pid| Box::pin(plain::mac_windows(pid))),
             folder_used: Arc::new(|dir| Box::pin(real_folder_used(dir))),
             quit: Arc::new(plain::sigterm),
+            front: Arc::new(plain::to_front),
             google_in: Arc::new(|port, target| Box::pin(async move { cdp::google_signed_in(port, &target, Duration::from_secs(5)).await })),
             now: Arc::new(ckanban_core::time::now_ms),
             idle_ms: IDLE_MS,
@@ -2027,6 +2030,7 @@ impl BoardBrowsers {
             if self.state.lock().plain.get(id).is_some_and(|p| p.app.is_some()) {
                 return Err(err(409, in_app::IN_APP_OPEN));
             }
+            self.show_plain(id);
             return Ok((true, plain::plain_open_message()));
         }
         let wait = || {
@@ -2106,6 +2110,9 @@ impl BoardBrowsers {
             Opened::Shown => Ok((true, plain::plain_open_message())),
             Opened::Started(rt) => {
                 self.state.lock().empty_ticks.remove(id);
+                if let Some(pid) = rt.pid {
+                    (self.d.front)(pid);
+                }
                 self.guard_window(id, &rt);
                 Ok((true, format!("The window is open on this {MACHINE}. Tasks keep working. To sign in to something, use Sign in to a site.")))
             }
@@ -3033,6 +3040,7 @@ pub(crate) mod tests {
             windows: Arc::new(|_| Box::pin(async { None })),
             folder_used: Arc::new(|_| Box::pin(async { false })),
             quit: Arc::new(|_| true),
+            front: Arc::new(|_| {}),
             google_in: Arc::new(|_, _| Box::pin(async { None })),
             now: Arc::new(ckanban_core::time::now_ms),
             idle_ms: IDLE_MS,

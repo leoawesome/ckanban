@@ -178,6 +178,34 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await shown(`!${pane}`);
   });
 
+  test("a task uses the browser: the Chrome window waits and names it, and opens at once with Open it now", async () => {
+    await t.work("/terms");
+    await press(named("Browser"));
+    await go("/cart");
+    await stands("/cart");
+    const n = t.windows().length;
+    await press(`[...document.querySelectorAll(".wv button")].find((b) => /Chrome window/.test(b.getAttribute("aria-label") ?? b.textContent) && b.checkVisibility())`);
+    await says("The Chrome window isn't open yet");
+    await says("Cart keeps its cakes after a reload");
+    expect(t.windows().length).toBe(n);
+    await shot("desk-waits");
+    await press(named("Open it now"));
+    await until(async () => t.windows().length === n + 1, 15_000, "the window");
+    expect(t.windows().at(-1)).toContain("/cart");
+    await says("The page is open in Chrome on your");
+    expect((await view()).windowPending).toBe(false);
+    // Asked again: that window, no second one.
+    expect((await asUser(t.d.url, "POST", "/api/board-browsers/everyday/open-now", {})).data.opened).toBe(true);
+    expect(t.windows().length).toBe(n + 1);
+    await press(named("Close that window"));
+    await stands("/cart");
+    await press(named("Close the browser"));
+    await shown(`!${pane}`);
+    expect((await asUser(t.d.url, "POST", "/api/board-browsers/everyday/open-now", {})).status).toBe(409);
+    expect((await t.d.api("POST", "/api/board-browsers/everyday/open-now", {})).status).toBe(403);
+    await t.rest();
+  });
+
   test("a task's sign-in from its ticket: it waits, and goes on after it", async () => {
     const { goesOn } = await asksSignIn();
     await p.goto(t.ticket);
@@ -233,6 +261,14 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await stands("/login");
     await shot("phone-page");
     expect<unknown>(await p.eval(`(() => { const r = ${wv}.getBoundingClientRect(); return [r.width, r.height, document.documentElement.scrollWidth]; })()`)).toEqual([390, 844, 390]);
+    // A task works in it: the window on the computer waits, until the user says now or stays.
+    await t.work("/terms");
+    await press(`[...document.querySelectorAll(".wv button")].find((b) => /^Open on your/.test(b.textContent.trim()) && b.checkVisibility())`);
+    await shown(named("Open it now"));
+    await shot("phone-waits");
+    await press(named("Stay here"));
+    await stands("/login");
+    await t.rest();
     await part("#pw");
     await shown(`document.querySelector(".wv-type")`);
     await size(390, 465, true);

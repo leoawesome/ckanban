@@ -1035,7 +1035,8 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   hidden Chrome is closed cleanly and started with a window; a window already open is shown). While a run that isn't
   paused holds the browser, both wait (`windowPending`) and the window asked for opens once the last such run lets go or
   pauses; for a sign-in this holds for a normal window runs joined too. A queued sign-in isn't replaced by a Look
-  around. cancel-window drops the queued window (`cancelled: false` when none was).
+  around. cancel-window drops the queued window (`cancelled: false` when none was). open-now opens a queued window
+  without AI at once: the runs in the browser wait until it closes. Asked for while it is open, that window comes to the front.
 - Google sign-in switch (`browsers/sign_in_switch.rs`), while a normal window is open: the board keeps one connection
   to its Chrome, catches main-frame document requests to Google's sign-in pages on `accounts.google.com`
   (`/ServiceLogin*`, `/signin`, `/v3/signin/*`, `/signin/v2/*`, `/AddSession`, `/AccountChooser`, `/InteractiveLogin`;
@@ -1163,6 +1164,7 @@ board's or a ticket's list, by `browsers` or by `chrome` (both 403 for anyone el
 | POST | `/api/board-browsers/:id/open` | `{url?}`; user only | Look around, the normal window: 200 `BrowsersView` plus `opened` and `message` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/sign-in` | `{url?}`; user only | the window without AI: same as open | same |
 | POST | `/api/board-browsers/:id/cancel-window` | user only | 200 `BrowsersView` plus `cancelled`: the queued window won't open | 403, 404 unknown browser |
+| POST | `/api/board-browsers/:id/open-now` | user only | 200 `BrowsersView` plus `opened` and `message`: the queued window without AI is open, or was already and came to the front | 403, 404 unknown browser, 409 none waits (nor for a queued Look around), `BrowserError` |
 | POST | `/api/board-browsers/:id/signed-in` | user only | 200 `BrowsersView`: every run waiting for a sign-in in it hears `done` | 403, 404 unknown browser or no run waits |
 | POST | `/api/board-browsers/:id/screen` | user only | 200 `image/jpeg` of the login tab, `cache-control: no-store`, header `x-page-site` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/input` | tap or typing object passed to `BoardBrowsers.input`; user only | 200 `{ok: true}` | 403, `BrowserError` |

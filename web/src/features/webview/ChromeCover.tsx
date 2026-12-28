@@ -3,6 +3,7 @@ import { ExternalIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api, onReconnect, subscribe } from "../../lib/api";
 import { machine } from "../../lib/host";
+import { queuedLine } from "../browsers/signInWords";
 import type { InChrome } from "./webTalk";
 
 /** In the page's place: Google refuses sign-ins inside other apps. */
@@ -22,7 +23,9 @@ export function GoogleCover({ phone, onOpen }: { phone: boolean; onOpen: () => v
  */
 export function ChromeCover({ chrome, browser, onBack }: { chrome: InChrome; browser: string; onBack: () => void }) {
   const [queued, setQueued] = useState(chrome.state === "queued");
+  const [busyWith, setBusyWith] = useState<string[]>([]);
   const [closing, setClosing] = useState(false);
+  const [opening, setOpening] = useState(false);
   const back = useRef(onBack);
   back.current = onBack;
   const failed = chrome.state === "failed";
@@ -34,7 +37,10 @@ export function ChromeCover({ chrome, browser, onBack }: { chrome: InChrome; bro
       api.browsers().then((s) => {
         if (!live || n !== latest) return;
         const b = s.boardBrowsers.find((x) => x.id === browser);
-        if (b?.plainWindow || b?.windowPending) return setQueued(!b.plainWindow);
+        if (b?.plainWindow || b?.windowPending) {
+          setBusyWith(b.holders.filter((h) => !h.paused).map((h) => (h.kind === "chat" ? "a quick chat" : h.title ?? "a task that was deleted")));
+          return setQueued(!b.plainWindow);
+        }
         live = false;
         back.current();
       }, () => {});
@@ -52,6 +58,15 @@ export function ChromeCover({ chrome, browser, onBack }: { chrome: InChrome; bro
       setClosing(false);
     }
   };
+  const now = async () => {
+    setOpening(true);
+    try {
+      await api.openBoardBrowserWindowNow(browser);
+    } catch (e) {
+      toast((e as Error).message, { tone: "error" });
+    }
+    setOpening(false);
+  };
   if (failed) {
     return (
       <div className="wv-cover" role="status">
@@ -63,9 +78,10 @@ export function ChromeCover({ chrome, browser, onBack }: { chrome: InChrome; bro
   }
   return (
     <div className="wv-cover">
-      <b role="status">{queued ? "The Chrome window is next" : `The page is open in Chrome on your ${machine()}`}</b>
-      <p className="muted">{queued ? chrome.text : "Close that window when you are done. The page then opens again here."}</p>
-      <button type="button" className="btn" disabled={closing} onClick={() => void end()}>{closing ? "Closing…" : queued ? "Stay here" : "Close that window"}</button>
+      <b role="status">{queued ? "The Chrome window isn't open yet" : `The page is open in Chrome on your ${machine()}`}</b>
+      <p className="muted">{queued ? queuedLine(busyWith, machine()) : "Close that window when you are done. The page then opens again here."}</p>
+      {queued && <button type="button" className="btn primary" disabled={opening || closing} onClick={() => void now()}>{opening ? "Opening…" : "Open it now"}</button>}
+      <button type="button" className="btn" disabled={closing || opening} onClick={() => void end()}>{closing ? "Closing…" : queued ? "Stay here" : "Close that window"}</button>
     </div>
   );
 }

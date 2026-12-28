@@ -74,7 +74,7 @@ if (import.meta.main) {
     const at = Math.round(performance.now() * 10) / 10;
     if (typeof e.data !== "string") {
       say({ ...head, at, jpeg: Buffer.from(e.data as ArrayBuffer).toString("base64") });
-      if (seen) ws.send(JSON.stringify({ t: "seen", n: head.n }));
+      if (seen && head) ws.send(JSON.stringify({ t: "seen", n: head.n }));
       head = null;
       return;
     }

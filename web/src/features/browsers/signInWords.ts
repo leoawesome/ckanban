@@ -25,10 +25,11 @@ export function quoted(titles: string[]): string {
   return q.length < 2 ? q.join("") : `${q.slice(0, -1).join(", ")} and ${q[q.length - 1]}`;
 }
 
-/** The line of a window that waits for the tasks using its browser. `mac`: what to call the board's computer. */
-export function queuedLine(busyWith: string[], mac: string): string {
+/** The line of a window that waits for the tasks using its browser. `mac`: what to call the board's computer.
+ * `now`: Open it now is beside it (every window but Look around's, which tasks work beside). */
+export function queuedLine(busyWith: string[], mac: string, now = true): string {
   const who = busyWith.length ? quoted(busyWith) : "the task using it";
-  return `The window opens on your ${mac} when ${who} ${busyWith.length > 1 ? "are" : "is"} done with this browser.`;
+  return `The window opens on your ${mac} when ${who} ${busyWith.length > 1 ? "are" : "is"} done with this browser.${now ? " Or open it now: that work then waits until you close the window." : ""}`;
 }
 
 /** `waited`: how long the task has waited, as text ("2 min"). `done`: the wait just ended (the pause is its last look). */

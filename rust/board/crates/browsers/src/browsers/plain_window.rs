@@ -265,6 +265,8 @@ impl BoardBrowsers {
                 return Err(err(404, NO_SUCH));
             }
             if s.plain.contains_key(id) {
+                drop(s);
+                self.show_plain(id);
                 return Ok(open);
             }
             if !take && s.in_use_unpaused(id) > 0 {
@@ -282,6 +284,29 @@ impl BoardBrowsers {
         match job.await {
             Ok(r) => r.map(|()| open),
             Err(_) => Err(err(500, "The window couldn't be opened. Try again.")),
+        }
+    }
+
+    /// The window is open already: it comes to the front, as it may be behind others.
+    pub(super) fn show_plain(&self, id: &str) {
+        if let Some(pid) = self.state.lock().plain.get(id).and_then(|p| p.pid) {
+            (self.d.front)(pid);
+        }
+    }
+
+    /// Open it now: the window without AI that waits behind other work (`pending`) opens at once, and that work waits
+    /// until it closes. The user asked for that, knowing who uses the browser. It stays queued until it is open
+    /// (`open_plain_now`): when this fails it opens once the browser is free, unless it was cancelled meanwhile.
+    pub async fn open_waiting(self: &Arc<Self>, id: &str) -> Result<String, BrowserError> {
+        let page = self.state.lock().pending.get(id).filter(|w| w.plain).map(|w| w.page.clone());
+        match page {
+            Some(page) => self.open_plain(id, page, true).await,
+            // It opened by itself meanwhile.
+            None if self.signing_in(id) => {
+                self.show_plain(id);
+                Ok(plain_open_message())
+            }
+            None => Err(err(409, "No window is waiting any more. Press the button again.")),
         }
     }
 
@@ -313,8 +338,15 @@ impl BoardBrowsers {
                     self.remove_marker(id, &dir);
                     err(502, format!("Chrome couldn't start: {e}"))
                 })?;
-                if let Some(p) = self.state.lock().plain.get_mut(id) {
-                    p.pid = Some(pid);
+                {
+                    let mut s = self.state.lock();
+                    if let Some(p) = s.plain.get_mut(id) {
+                        p.pid = Some(pid);
+                    }
+                    // The queued one is this one.
+                    if s.pending.get(id).is_some_and(|w| w.plain) {
+                        s.pending.remove(id);
+                    }
                 }
                 let opening = url.as_deref().map(|u| format!(", opening {}", sign_in::site_of(u).unwrap_or_else(|| "a blank page".into()))).unwrap_or_default();
                 self.note(id, &format!("window opened for the user (plain, no debugging port){opening}"));
@@ -592,6 +624,24 @@ pub async fn mac_windows(pid: u32) -> Option<usize> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// Brings the windows of the process `pid` to the front (a Mac; no permission needed). Best effort, beside the caller.
+pub fn to_front(pid: u32) {
+    if !ckanban_core::host::MAC {
+        return;
+    }
+    let script = format!("ObjC.import('AppKit'); var a = $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}); if (!a.isNil()) {{ a.unhide; a.activateWithOptions(3) }}");
+    tokio::spawn(async move {
+        let run = tokio::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", &script])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .status();
+        let _ = tokio::time::timeout(Duration::from_secs(5), run).await;
+    });
+}
+
 /// SIGTERM: Chrome's own clean quit (it saves its cookies and session first).
 pub fn sigterm(pid: u32) -> bool {
     if pid == 0 || pid > i32::MAX as u32 {
@@ -679,6 +729,7 @@ mod tests {
                 Box::pin(async move { Some(n) })
             }),
             folder_used: Arc::new(|_| Box::pin(async { false })),
+            front: Arc::new(|_| {}),
             quit: Arc::new(move |pid| {
                 if u6.load(Ordering::SeqCst) == pid {
                     u6.store(0, Ordering::SeqCst);
@@ -755,6 +806,42 @@ mod tests {
         assert!(!bb.signing_in("g"));
         // Relaunched with the port, never while the plain one ran.
         assert!(started.lock().last().unwrap().iter().any(|a| a == "--remote-debugging-port=0"));
+    }
+
+    #[tokio::test]
+    async fn a_window_behind_a_task_opens_at_once_when_asked_and_comes_to_the_front_again() {
+        let d = tempfile::tempdir().unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let mut deps = deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), started.clone(), Arc::new(AtomicU32::new(2)), true);
+        let front = Arc::new(Mutex::new(Vec::new()));
+        let f = front.clone();
+        deps.front = Arc::new(move |pid| f.lock().push(pid));
+        let (broken, spawn) = (Arc::new(AtomicU32::new(0)), deps.spawn.clone());
+        let b = broken.clone();
+        deps.spawn = Arc::new(move |argv| if b.load(Ordering::SeqCst) == 1 { Err("no".into()) } else { spawn(argv) });
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
+        bb.init().await;
+        let token = bb.grant("b/t_1", &["g".to_string()], Holder { kind: "task", slug: "b".into(), id: "t_1".into() });
+        bb.claim(&token, "g").await.unwrap();
+        let before = started.lock().len();
+        for _ in 0..2 {
+            assert!(!bb.open_window_as("g", &json!("https://notes.example/t/1"), true).await.unwrap().0, "it waits, however often it is asked");
+        }
+        assert_eq!(started.lock().len(), before);
+        // Chrome doesn't start: it stays queued, and a cancel still drops it.
+        broken.store(1, Ordering::SeqCst);
+        let failed = bb.open_waiting("g").await.is_err();
+        broken.store(0, Ordering::SeqCst);
+        assert!(failed && !bb.signing_in("g") && bb.view().0[0]["windowPending"].as_bool().unwrap());
+        bb.open_waiting("g").await.unwrap();
+        assert_eq!(started.lock().last().unwrap().last().unwrap(), "https://notes.example/t/1");
+        assert!(bb.signing_in("g") && !bb.view().0[0]["windowPending"].as_bool().unwrap());
+        assert!(front.lock().is_empty());
+        // Asked again, from anywhere: the same window, in front.
+        bb.open_waiting("g").await.unwrap();
+        assert!(bb.open_window_as("g", &Value::Null, true).await.unwrap().0);
+        assert_eq!((front.lock().clone(), started.lock().len()), (vec![900, 900], before + 1));
+        assert!(bb.open_waiting("nope").await.is_err());
     }
 
     #[tokio::test]

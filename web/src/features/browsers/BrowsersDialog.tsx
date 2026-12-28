@@ -375,9 +375,12 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
         <div className="bw-note" role="status">
           <span>
             <strong>{b.signInPending ? "Your sign-in is next" : "Your window is next"}</strong>{" "}
-            {queuedLine(users.filter((h) => !h.paused).map((h) => (h.kind === "chat" ? "a quick chat" : h.title ?? "a task that was deleted")), machine())}
+            {queuedLine(users.filter((h) => !h.paused).map((h) => (h.kind === "chat" ? "a quick chat" : h.title ?? "a task that was deleted")), machine(), !!b.signInPending)}
           </span>
-          <button className="btn" disabled={!!busy} onClick={() => void run("cancel", () => api.cancelBoardBrowserWindow(b.id))}>Cancel</button>
+          <div className="browser-acts">
+            {b.signInPending && <button className="btn primary" disabled={!!busy} onClick={() => void run("now", () => api.openBoardBrowserWindowNow(b.id))}>{busy === "now" ? "Opening…" : "Open it now"}</button>}
+            <button className="btn" disabled={!!busy} onClick={() => void run("cancel", () => api.cancelBoardBrowserWindow(b.id))}>Cancel</button>
+          </div>
         </div>
       ) : looking ? (
         <div className="bw-note" role="status">

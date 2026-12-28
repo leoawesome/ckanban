@@ -42,8 +42,8 @@ function useShownPause(ticket: Ticket): { pause: Pause | null; done: boolean } {
 }
 
 /**
- * The banner (`place` "banner", on top of the ticket) or the chat card (`place` "chat"). One button at a time: Sign in
- * (the sign-in window at the site's page), Cancel while that window waits for a working task, I'm signed in while it is
+ * The banner (`place` "banner", on top of the ticket) or the chat card (`place` "chat"). One main button at a time: Sign in
+ * (the sign-in window at the site's page), Open it now (or Cancel) while that window waits for a working task, I'm signed in while it is
  * open (closing the window does the same). Inside the app, Show the sign-in brings it back from another window.
  */
 export function SignInPauseBanner({ slug, ticket, onError, place = "banner" }: {
@@ -75,7 +75,10 @@ export function SignInPauseBanner({ slug, ticket, onError, place = "banner" }: {
       {w.stage !== "done" && (
         <div className="sip-actions">
           {w.stage === "queued"
-            ? <button className="btn" disabled={busy} onClick={() => void act(() => api.cancelBoardBrowserWindow(p.browser))}>Cancel</button>
+            ? <>
+              <button className="btn primary" disabled={busy} onClick={() => void act(() => api.openBoardBrowserWindowNow(p.browser))}>{busy ? "Opening…" : "Open it now"}</button>
+              <button className="btn" disabled={busy} onClick={() => void act(() => api.cancelBoardBrowserWindow(p.browser))}>Cancel</button>
+            </>
             : w.stage === "open" || w.stage === "closing"
               ? <>
                 <button className="btn primary" disabled={busy || w.stage === "closing"} onClick={() => void act(() => api.signInPauseDone(p.browser, slug, ticket.id))}>{w.stage === "closing" ? "Carrying on…" : "I'm signed in"}</button>

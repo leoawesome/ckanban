@@ -30,12 +30,12 @@ test("the banner has one button per state, each calling its own route, and says 
     const base = "/api/board-browsers/work";
     for (const [state, label, route] of [
       [{}, "Sign in", `POST ${base}/sign-in-pause/open`],
-      [{ window: "queued", busyWith: ["Report"] }, "Cancel", `POST ${base}/cancel-window`],
+      [{ window: "queued", busyWith: ["Report"] }, "Open it now", `POST ${base}/open-now`],
       [{ again: true }, "Try again", `POST ${base}/sign-in-pause/open`],
       [{ window: "open", windowSite: "buildkite.com" }, "I'm signed in", `POST ${base}/sign-in-pause/done`],
     ] as [object, string, string][]) {
       await show({ ...pause, ...state });
-      expect(buttons().map((b) => b.textContent)).toEqual([label]);
+      expect(buttons().map((b) => b.textContent)).toEqual(label === "Open it now" ? [label, "Cancel"] : [label]);
       calls.length = 0;
       await act(async () => buttons()[0].click());
       expect(calls).toEqual([route]);

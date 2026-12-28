@@ -351,6 +351,11 @@ impl Browsers {
             let cancelled = bb.cancel_window(&id);
             return ctx.ok(merge(view(), json!({ "cancelled": cancelled })));
         }
+        // Open it now: that window opens at once, and the work it waited for waits instead.
+        if p.len() == 3 && p[2] == "open-now" && m == Method::POST {
+            let message = bb.open_waiting(&id).await.map_err(be)?;
+            return ctx.ok(merge(view(), json!({ "opened": true, "message": message })));
+        }
         // "I'm signed in" on the browser's page (signed in by picture, no window open): every task waiting there.
         if p.len() == 3 && p[2] == "signed-in" && m == Method::POST {
             bb.signed_in(&id).map_err(be)?;

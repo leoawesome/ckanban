@@ -183,6 +183,8 @@ export const api = {
   /** Sign in to a site: the sign-in window at `url`; tasks wait until it closes. `opened: false`: it waits for a task. */
   signInBoardBrowser: (id: string, url?: string) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in`, url ? { url } : {}),
   /** Cancel: a window queued behind a working task won't open. */
+  /** The window that waits behind other work opens at once; that work waits until it closes. */
+  openBoardBrowserWindowNow: (id: string) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/open-now`, {}),
   cancelBoardBrowserWindow: (id: string) => req<BrowsersState & { cancelled: boolean }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/cancel-window`, {}),
   /** "I'm signed in" with no window open (signed in by picture): every task waiting on that browser goes on. */
   boardBrowserSignedIn: (id: string) => req<BrowsersState>("POST", `/api/board-browsers/${encodeURIComponent(id)}/signed-in`, {}),

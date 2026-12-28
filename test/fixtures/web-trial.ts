@@ -196,6 +196,7 @@ export async function startTrial(): Promise<Trial> {
   };
   const go = await front(d.url, built);
   let secret = "";
+  const earlier = new Set<string>();
   const others: string[] = [];
   return {
     d, shop: site, id, call, cut: go.cut,
@@ -205,7 +206,7 @@ export async function startTrial(): Promise<Trial> {
     async work(path) {
       await ok(d.api("POST", `${at}/chat`, { text: "Look at the cart in the browser." }));
       // The run's own browser tools, by hand: they hold the browser with the run's secret and say which tab is theirs.
-      const before = secret;
+      earlier.add(secret);
       secret = await until(async () => {
         const f = Bun.file(d.env.FAKE_ARGS_FILE);
         if (!(await f.exists())) return null;
@@ -213,7 +214,7 @@ export async function startTrial(): Promise<Trial> {
           const { args } = JSON.parse(l), i = args.indexOf("--mcp-config");
           const a: string[] | undefined = i < 0 ? undefined : JSON.parse(args[i + 1]).mcpServers?.["browser-everyday"]?.args;
           const got = a?.includes("--claim") ? a[a.indexOf("--claim") + 1]! : "";
-          if (got && got !== before) return got;
+          if (got && !earlier.has(got)) return got;
         }
       }, 15_000, "the run's Claude");
       await ok(d.api("POST", "/api/board-browsers/everyday/claim", { token: secret }));

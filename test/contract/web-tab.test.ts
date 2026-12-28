@@ -820,6 +820,7 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
     const w = await visit(id, "/", "Home");
     const { session } = w.heard.find((m) => m.t === "started")!;
     tap(w, 200, 160);
+    await w.until("the box", (m) => m.t === "field" && !!m.field);
     w.send({ t: "text", text: "still here" });
     await w.until("the text", (m) => m.t === "field" && m.field?.value === "still here");
     const n = w.heard.findLast((m) => m.t === "picture")!.n;
