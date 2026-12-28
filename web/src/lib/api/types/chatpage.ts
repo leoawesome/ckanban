@@ -96,8 +96,8 @@ export interface ChatReply {
 export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }
 export interface ChatReminder { uuid: string; at: string; kind: "reminder"; what: "reminder"; text: string }
 
-/** `check`: ready to check. `waiting`: nothing runs and it needs nobody (Backlog, a pause). `gone`: deleted. */
-export type PageTicketState = "asks" | "check" | "stuck" | "working" | "waiting" | "done" | "gone";
+/** `check`: ready to check. `snoozed`: the user put it off. `waiting`: nothing runs and it needs nobody (Backlog, a pause). `gone`: deleted. */
+export type PageTicketState = "asks" | "check" | "stuck" | "snoozed" | "working" | "waiting" | "done" | "gone";
 export interface PageTicket {
   board: string;
   boardName: string;
@@ -108,6 +108,8 @@ export interface PageTicket {
   status: Status | null;
   /** The Inbox's words for what it needs ("Needs your answer"), null when it needs nothing. */
   label: string | null;
+  /** Only with `snoozed`: when it comes back. */
+  snoozedUntil?: string | null;
   /** What it asks, in one line; of one at work, what it does now; of a finished one, its result. */
   ask: string | null;
   /** Only in a chat's rows, with an open form once work has begun: what its last reply says first, and what it tells the user to do;

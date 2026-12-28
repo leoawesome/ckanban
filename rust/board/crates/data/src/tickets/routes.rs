@@ -23,7 +23,7 @@ use super::sent_ids::{self, Sent};
 use super::writer::{Refusal, Tickets, bad, block, now};
 use crate::api::SessionInfo;
 use crate::index::Reads;
-use crate::index::attention::{snooze_key, ticket_attention};
+use crate::index::attention::ticket_attention;
 use crate::index::family::feature_root;
 use crate::index::routes::{param, path_parts};
 use crate::index::text::js_trim;
@@ -77,6 +77,11 @@ impl Req {
     /// Every "the user's call, not a run's" check tests this, so a remote agent's key never has rights a run lacks.
     pub fn not_user(&self) -> bool {
         self.run.is_some() || self.agent.is_some()
+    }
+
+    /// The user themselves: not a run or chat, a huddle seat, a remote agent, or a Claude session outside the board.
+    pub fn users_own(&self) -> bool {
+        !self.not_user() && !self.huddle && self.live.is_none() && !self.source.as_deref().is_some_and(|s| s.starts_with("outside"))
     }
 
     /// Who is asking, for `Who::rights`.
@@ -244,10 +249,13 @@ pub struct Writes {
     chat_extras: std::sync::OnceLock<Arc<dyn super::upper_routes::ExtrasRoutes>>,
     /// The helper (P1a): the user opened a ticket (its reminders stop); true when a reminder was pending.
     opened: std::sync::OnceLock<Opened>,
+    /// The helper: which urgent questions of a ticket are open now, by their identity.
+    urgent: std::sync::OnceLock<UrgentNow>,
 }
 
 /// `notifier.opened(slug, id)`; the third argument is true for the page's own automatic "seen" (`{ auto: true }`).
 pub type Opened = Arc<dyn Fn(&str, &str, bool) -> bool + Send + Sync>;
+pub type UrgentNow = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
 
 /// `body(req)`: the JSON body; 400 when it isn't JSON.
 fn body(req: &Req) -> Result<Value, Refusal> {
@@ -264,7 +272,7 @@ pub fn body_obj(req: &Req) -> Result<Map<String, Value>, Refusal> {
 
 impl Writes {
     pub fn new(tickets: Arc<Tickets>, reads: Arc<Reads>, sessions: Arc<dyn SessionInfo>, save_keys: SaveKeys) -> Writes {
-        Writes { tickets, reads, sessions, save_keys, in_flight: Default::default(), colleague_keys: Default::default(), families: Default::default(), runs: Default::default(), chat_extras: Default::default(), opened: Default::default() }
+        Writes { tickets, reads, sessions, save_keys, in_flight: Default::default(), colleague_keys: Default::default(), families: Default::default(), runs: Default::default(), chat_extras: Default::default(), opened: Default::default(), urgent: Default::default() }
     }
 
     pub fn set_colleague_keys(&self, k: Arc<dyn ColleagueKeys>) {
@@ -289,6 +297,10 @@ impl Writes {
     /// The helper's `opened` (P1a): opening a ticket stops its reminders.
     pub fn set_opened(&self, f: Opened) {
         let _ = self.opened.set(f);
+    }
+
+    pub fn set_urgent(&self, f: UrgentNow) {
+        let _ = self.urgent.set(f);
     }
 
     /// `view(profile, t)` for the run loop's routes.
@@ -391,6 +403,27 @@ impl Writes {
 
     /// The answer; None when this isn't one of these routes (it goes on to Bun).
     pub fn answer(&self, req: &Req) -> Option<Reply> {
+        let reply = self.answer_route(req)?;
+        Some(self.after_user_act(req, reply))
+    }
+
+    /// The user acted on the ticket themselves (`snooze::acts`): its snooze is over, also in the answer they get.
+    fn after_user_act(&self, req: &Req, reply: Reply) -> Reply {
+        let Reply::Json(status @ 200..300, v) = reply else { return reply };
+        let parts = path_parts(&req.path).unwrap_or_default();
+        let p: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let v = match p.as_slice() {
+            ["profiles", slug, "tickets", id, rest @ ..]
+                if req.users_own() && super::snooze::acts(&req.method, rest) && self.tickets.end_snooze_by_user(slug, id) && v["id"] == **id && v.get("snooze").is_some() =>
+            {
+                self.view_now(slug, id)
+            }
+            _ => v,
+        };
+        Reply::Json(status, v)
+    }
+
+    fn answer_route(&self, req: &Req) -> Option<Reply> {
         if !wanted(&req.method, &req.path) {
             return None;
         }
@@ -1605,6 +1638,10 @@ impl Writes {
         }
         let t = self.tickets.move_to(slug, id, &target).map_err(|(_, e)| bad(e))?;
         self.hooks().close_huddles(slug, id);
+        if req.users_own() {
+            self.tickets.end_snooze(&target, &t.id);
+        }
+        let t = self.tickets.get(&target, &t.id).unwrap_or(t);
         if let Some(live) = &req.live {
             self.tickets.note(&target, &t.id, &format!("Moved here from {} {}.", self.who().board_name(slug), self.who().by(live, &target)));
         }
@@ -1686,14 +1723,17 @@ impl Writes {
         let list = self.tickets.list(slug);
         let root = self.root();
         let a = ticket_attention(&list, &t, session.as_ref(), live.running(slug, id), host.as_ref(), &|x| live.running(slug, x), &|| schedule_ids(&root, slug));
-        let Some(a) = a else { return Err((409, "this ticket doesn't need you, nothing to snooze".into())) };
+        if a.is_none() {
+            return Err((409, "this ticket doesn't need you, nothing to snooze".into()));
+        }
         let until = if forever {
             SNOOZE_FOREVER.to_string()
         } else {
             ckanban_core::time::iso(ckanban_core::time::now_ms() + hours * 3_600_000.0)
         };
-        let key = snooze_key(&t, session.as_ref(), &a, host.as_ref());
-        let t = self.tickets.patch(slug, id, one(json!({ "until": until, "key": key })))?;
+        // The urgent questions the user puts off with it: only a new one ends the snooze (`helper/watch.rs`).
+        let urgent = self.urgent.get().map(|f| f(slug, id)).unwrap_or_default();
+        let t = self.tickets.patch(slug, id, one(json!({ "until": until, "urgent": urgent })))?;
         Ok(Reply::Json(200, self.view(slug, &t)))
     }
 

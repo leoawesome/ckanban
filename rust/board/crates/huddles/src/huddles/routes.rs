@@ -331,6 +331,10 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
             Some(v) => jsv::js_string(Some(v)),
         };
         let msg = hs.post(slug, &hid, &me, &text, kind, status, src)?;
+        // The user's own words in it: what the huddle asked them is dealt with.
+        if !named && r.live.is_none() && s(&me, "kind") == "human" && let Some(tickets) = hs.tickets() {
+            tickets.end_snooze_by_user(slug, s(&h, "hostTicket"));
+        }
         return Ok((201, Value::Object(msg)));
     }
     if m == "PUT" && action == Some("brief") && handle.is_none() {

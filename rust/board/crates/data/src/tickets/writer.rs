@@ -509,6 +509,13 @@ impl Tickets {
         self.store_update(slug, id, &patch, false)
     }
 
+    /// As `update_quiet`, for a note of the board's own: the ticket's "last changed" stays, and with it its place in lists.
+    pub fn update_unseen(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
+        let lock = self.lock(slug);
+        let _g = lock.lock();
+        self.store_update(slug, id, &patch, true)
+    }
+
     /// `Board.addComment` (`from`: another ticket's run left it, shown as Claude's) and the ticket's view sent.
     pub fn add_comment(&self, slug: &str, id: &str, text: &str, from: Option<&str>) -> Result<Value, Refusal> {
         let c = self.store_comment(slug, id, if from.is_some() { "ai" } else { "user" }, text, from)?;
@@ -977,9 +984,10 @@ impl Tickets {
         }
         let new_status = clean.get("status").and_then(Value::as_str).map(str::to_string);
         if new_status.is_some() {
-            // Moved by hand: the user takes it from here (no automatic continue, no auto huddle wait, no snooze).
+            // Moved by hand: the user takes it from here (no automatic continue, no auto huddle wait). Only their own
+            // move ends a snooze.
             for k in ["limit", "autoHuddle", "snooze"] {
-                if truthy(current.get(k)) {
+                if truthy(current.get(k)) && (by_user || k != "snooze") {
                     clean.insert(k.into(), Value::Null);
                 }
             }

@@ -532,23 +532,29 @@ pub fn tracking_quiet(t: &Tk) -> bool {
     tracking_on(t) && tracking_break(t).is_none()
 }
 
-/// `snoozeKey`.
-pub fn snooze_key(t: &Tk, s: Option<&Value>, a: &Attention, huddle: Option<&Value>) -> String {
+/// When the ticket's snooze ends; None: it has none, or its time has come. It lasts until then whatever the ticket does;
+/// what ends it early takes it off the ticket (`Tickets::end_snooze`).
+pub fn snooze_until(t: &Tk, now: f64) -> Option<&str> {
+    get_str(t.get("snooze"), "until").filter(|u| parse_date(u).is_some_and(|u| u > now))
+}
+
+/// A snooze saved before 28 Dec 2026 has a `key` and ended with any change of it; one that had ended that way stays
+/// ended. The helper's stock-take at the start turns the ones that still hold into today's kind.
+pub fn old_snooze_over(t: &Tk, s: Option<&Value>, a: &Attention, huddle: Option<&Value>) -> bool {
+    get_str(t.get("snooze"), "key").is_some_and(|k| k != old_snooze_key(t, s, a, huddle))
+}
+
+fn old_snooze_key(t: &Tk, s: Option<&Value>, a: &Attention, huddle: Option<&Value>) -> String {
     let asks = if a.kind == "huddle" { format!("{}|{}", a.since, or_empty(get(huddle, "latest"))) } else { String::new() };
     [a.kind.clone(), a.label.clone(), or_empty(get(get(s, "lastMessage"), "at")), or_empty(t.get("lastRunAt")), or_empty(t.get("outcome")), asks].join("|")
 }
 
 /// `withSnooze`: (attention, snoozed) where snoozed is `{attention, until}`.
 pub fn with_snooze(t: &Tk, s: Option<&Value>, a: Option<Attention>, now: f64, huddle: Option<&Value>) -> (Option<Attention>, Option<(Attention, String)>) {
-    let z = t.get("snooze");
-    if let (Some(a), true) = (&a, truthy(z)) {
-        let until = get_str(z, "until");
-        let live = until.and_then(parse_date).is_some_and(|u| u > now);
-        if live && get_str(z, "key") == Some(snooze_key(t, s, a, huddle).as_str()) {
-            return (None, Some((a.clone(), until.unwrap_or("").to_string())));
-        }
+    match (a, snooze_until(t, now)) {
+        (Some(a), Some(until)) if !old_snooze_over(t, s, &a, huddle) => (None, Some((a, until.to_string()))),
+        (a, _) => (a, None),
     }
-    (a, None)
 }
 
 /// `userWaitReason`: why a plan child waits on the user.
@@ -801,5 +807,14 @@ mod tests {
         let t = tk(json!({"id": "z", "status": "review", "snooze": {"until": "9999-12-31T23:59:59.000Z", "key": "review|Ready for review||||"}}));
         let (a, z) = with_snooze(&t, None, Some(Attention::new("review", "Ready for review", "u")), 0.0, None);
         assert!(a.is_none() && z.is_some());
+        // Saved by an older version: something had ended it, so it stays over.
+        let (a, z) = with_snooze(&t, None, Some(Attention::new("questions", "Answer 1 question", "u")), 0.0, None);
+        assert!(a.is_some() && z.is_none());
+        // Today's lasts until its time, whatever the ticket needs meanwhile.
+        let t = tk(json!({"id": "z", "status": "review", "outcome": "failed", "lastRunAt": "2026-12-28T10:00:00.000Z", "snooze": {"until": "1970-01-01T00:00:01.000Z", "urgent": []}}));
+        let (a, z) = with_snooze(&t, None, Some(Attention::new("questions", "Answer 1 question", "u")), 999.0, None);
+        assert!(a.is_none() && z.is_some_and(|z| z.0.kind == "questions" && z.1 == "1970-01-01T00:00:01.000Z"));
+        let (a, z) = with_snooze(&t, None, Some(Attention::new("questions", "Answer 1 question", "u")), 1001.0, None);
+        assert!(a.is_some() && z.is_none());
     }
 }

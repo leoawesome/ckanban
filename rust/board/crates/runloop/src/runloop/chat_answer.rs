@@ -20,6 +20,7 @@ impl RunLoop {
         // The user's own message: it ends any chain of runs that started each other.
         let t = self.chat_from(slug, id, text, opts, Some(None))?;
         self.user_replied(slug, id);
+        self.tickets.end_snooze_by_user(slug, id);
         if let Some(main) = self.close_questions_about(slug, &t, waited) {
             self.emit_ticket(slug, &main);
         }

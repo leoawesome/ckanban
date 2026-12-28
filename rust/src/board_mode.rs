@@ -756,6 +756,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     core.on_stop("helper", stop);
     let hc = helper.core.clone();
     writes.set_opened(Arc::new(move |slug: &str, id: &str, auto: bool| hc.opened_how(slug, id, auto)));
+    let watch = helper.watch.clone();
+    writes.set_urgent(Arc::new(move |slug: &str, id: &str| watch.urgent_now(slug, id)));
     let hc = helper.core.clone();
     runs.set_user_typed(Arc::new(move || hc.user_typed()));
     let h = helper.clone();

@@ -2,6 +2,8 @@
 // answered right there. One that asks for nothing is a single line, and an older place of a ticket is only its name.
 import { useContext, useEffect, useState } from "react";
 import type { PageTicket } from "../../lib/api";
+import { useNow } from "../../hooks/useNow";
+import { snoozedText } from "../../lib/snooze";
 import { sentTime } from "../../lib/time";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { AnswerHere } from "./AnswerHere";
@@ -83,6 +85,8 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   const listed = useListed() === n.key;
   const settled = useSettled(t.at, !!n.news);
   const title = t.title ?? n.title;
+  const until = state === "snoozed" ? t.snoozedUntil : null;
+  const clock = useNow(!!until);
   const gone = t.state === "gone";
   const open = () => onOpen({ board: t.board, id: t.id });
   /** Into its card, form or box. */
@@ -103,7 +107,7 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   const place = [t.boardName, rowWho(t, mates)].filter(Boolean).join(" · ");
   const inside = (
     <>
-      {(now || gone) && <span className={`tk-state ${state}`}><i aria-hidden />{STATE_WORDS[state]}</span>}
+      {(now || gone) && <span className={`tk-state ${state}`}><i aria-hidden />{until ? snoozedText(until, clock) : STATE_WORDS[state]}</span>}
       <span className="tk-words">
         <span className="tk-title">{title}</span>
         {above && <span className="tk-ask">{above.text}</span>}

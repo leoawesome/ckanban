@@ -43,6 +43,8 @@ export function TicketsLine({ all, covered, onOpen }: {
   ].filter((p) => p.n);
   // Nothing else is open: without this the paused ones couldn't be reached. They have no count.
   if (!parts.length && all.tickets?.some(pausedItself)) parts.push({ id: "paused", n: 0, text: "Paused" });
+  // Nor could the snoozed ones, when they are all there is.
+  if (!parts.length && n.snoozed) parts.push({ id: "snoozed", n: n.snoozed, text: `${n.snoozed} snoozed` });
   return (
     <>
       {parts.length > 0 && (

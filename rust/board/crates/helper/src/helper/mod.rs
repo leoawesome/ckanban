@@ -46,7 +46,6 @@ use self::core::HelperCore;
 use self::runner::{Emit, HelperRunner, SideFn};
 use self::watch::Watcher;
 use crate::bus::Bus;
-use crate::index::attention::{ticket_attention, with_snooze};
 
 /// How long the alert count waits after a write before it is worked out again (writes come in bursts).
 pub const ALERTS_SETTLE: Duration = Duration::from_millis(200);
@@ -88,20 +87,8 @@ impl Helper {
         // The open-alert count: `alerts`, and `unread` for old pages.
         let on_alerts: messages::Unread = Arc::new(move |n| b.emit_json(json!({ "type": "messages.updated", "unread": n, "alerts": n })));
         let core = HelperCore::new(root, board.clone(), sender, now.clone(), Some(on_alerts), on_closed);
-        let clock = now.clone();
-        let snoozed: runner::SnoozedUntil = Arc::new(move |slug: &str, id: &str| {
-            let t = board.ticket(slug, id)?;
-            let until = t.get("snooze").and_then(|z| z.get("until")).and_then(Value::as_str)?;
-            let now = clock();
-            if ckanban_core::time::parse_date(until).is_none_or(|u| u <= now) {
-                return None;
-            }
-            let s = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| board.session(s));
-            let list = board.list(slug);
-            let host = board.host(slug, id);
-            let a = ticket_attention(&list, &t, s.as_ref(), board.running(slug, id), host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug));
-            with_snooze(&t, s.as_ref(), a, now, host.as_ref()).1.map(|(_, until)| until)
-        });
+        let c = core.clone();
+        let snoozed: runner::SnoozedUntil = Arc::new(move |slug: &str, id: &str| c.snoozed_until(slug, id));
         let runner = HelperRunner::new(core.clone(), side, emit.clone(), snoozed);
         let watch = Watcher::new(core.clone());
         Arc::new(Helper { core, runner, watch, emit, notify: std::sync::OnceLock::new() })

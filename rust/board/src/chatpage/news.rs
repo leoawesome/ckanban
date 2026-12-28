@@ -51,10 +51,25 @@ struct Marks {
     stopped: HashMap<Key, f64>,
     /// What a ticket no chat handed out needs after the user changed it themselves (`others.rs`): no news.
     by_user: HashMap<Key, String>,
+    /// When the snoozes end that hid what a ticket needs: nothing else happens on it then, so it is looked at.
+    asleep: HashMap<Key, f64>,
     /// Boards that were deleted.
     gone: Vec<String>,
     /// A board may be new: look whether one was never taken stock of (`others.rs`).
     boards: bool,
+}
+
+impl Marks {
+    fn wake_up(&mut self, now: f64) {
+        let Marks { asleep, dirty, .. } = self;
+        asleep.retain(|k, until| {
+            let over = *until <= now;
+            if over {
+                dirty.insert(k.clone());
+            }
+            !over
+        });
+    }
 }
 
 pub struct Watch {
@@ -331,7 +346,8 @@ impl ChatPage {
     }
 
     fn nothing_to_do(&self) -> bool {
-        let m = self.watch.marks.lock();
+        let mut m = self.watch.marks.lock();
+        m.wake_up(time::now_ms());
         m.dirty.is_empty() && m.gone.is_empty() && !m.boards && self.watch.tracker.lock().unsettled().is_empty()
     }
 
@@ -427,7 +443,10 @@ impl ChatPage {
         let session = if t.status == "done" || t.status == "backlog" && !stuck_on_questions(&t) { None } else { t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| board.session(s)) };
         let (list, running, host) = (board.list(slug), board.running(slug, id), board.host(slug, id));
         let all = ticket_attention(&list, &t, session.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug));
-        let (_, asleep) = with_snooze(&t, session.as_ref(), all.clone(), time::now_ms(), host.as_ref());
+        let asleep = with_snooze(&t, session.as_ref(), all.clone(), time::now_ms(), host.as_ref()).1;
+        if let Some(until) = asleep.as_ref().and_then(|(_, until)| time::parse_date(until)).filter(|_| self.watch.on()) {
+            self.watch.marks.lock().asleep.insert(key(slug, id), until);
+        }
         let start = all.as_ref().is_some_and(|a| {
             let own = |x: &Tk| if x.id == t.id { session.clone() } else { None };
             a.kind == "reply" && offers_start(&answer_of(&list, &t, &a.to_json(), &own, &|x| board.running(slug, x)))

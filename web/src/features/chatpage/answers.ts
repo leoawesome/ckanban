@@ -77,6 +77,8 @@ export function openReplies(replies: string[], at: string, named: NamedTicket[],
     if (newsOf.has(key)) return false;
     if (!t) return true;
     const row = rowAnswer(t, sentFor(key));
+    // Put off: nothing about it is asked here until it is back.
+    if (row.state === "snoozed") return false;
     return !row.said && (row.state === "asks" || row.state === "stuck" || (row.state !== "gone" && !!t.at && Date.parse(t.at) <= Date.parse(at)));
   };
   return replies.filter((r) => { const keys = about(r); return !keys.length || keys.some(open); });
@@ -89,6 +91,7 @@ export function useOpenReplies(...of: Parameters<typeof openReplies>): string[] 
 let listed: string | null = null;
 /** The ticket whose question is open in the list. */
 export const useListed = () => useSyncExternalStore(listen, () => listed);
+export const listedNow = () => listed;
 export function setListed(key: string | null) {
   if (listed === key) return;
   listed = key;

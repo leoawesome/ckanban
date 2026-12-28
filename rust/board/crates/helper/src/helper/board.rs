@@ -26,6 +26,8 @@ pub trait HelperBoard: Send + Sync {
     fn has_checkin(&self, slug: &str) -> bool;
     /// Writes an "ai" comment on a ticket.
     fn add_comment(&self, slug: &str, id: &str, text: &str);
+    /// Writes the ticket's snooze, or takes it off (None).
+    fn set_snooze(&self, _slug: &str, _id: &str, _to: Option<Value>) {}
     /// Where links point: the phone address when phone access is on, else this Mac's.
     fn base_url(&self) -> String;
 }

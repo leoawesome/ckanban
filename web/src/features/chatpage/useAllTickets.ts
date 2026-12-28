@@ -19,18 +19,42 @@ export interface AllTickets {
   reload: () => void;
   /** Shows the ticket as done at once, while `save` tells the board; when that fails the row is as it was. */
   finish: (t: PageTicket, save: () => Promise<boolean>) => Promise<void>;
+  /** The same for any change: `as` draws the row. `save` may say how it stands once saved, until the list is read again. */
+  change: (t: PageTicket, as: Drawn, save: () => Promise<boolean | Drawn>) => Promise<void>;
+}
+type Drawn = (t: PageTicket) => PageTicket;
+
+/** Reads again once the first snooze of `tickets` is over: no event tells of that. */
+export function useSnoozeEnd(tickets: readonly Pick<PageTicket, "snoozedUntil">[], read: () => void) {
+  const first = Math.min(...tickets.map((t) => (t.snoozedUntil ? Date.parse(t.snoozedUntil) : Infinity)));
+  const now = useRef(read);
+  now.current = read;
+  useEffect(() => {
+    if (!isFinite(first)) return;
+    let timer: ReturnType<typeof setTimeout>, gap = 1000;
+    // Asked again, less and less often, when this device's clock is ahead of the board's. A far end: 24 days at a time.
+    const wait = () => {
+      timer = setTimeout(() => {
+        if (Date.now() >= first) { now.current(); gap = Math.min(gap * 2, 60_000); }
+        wait();
+      }, Math.min(Math.max(first - Date.now(), 0) + gap, 2 ** 31 - 1));
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [first]);
 }
 
 /** Every board's tickets as the page shows them: the list on the right, the phone's line and the numbers beside the teammates. */
 export function useAllTickets(): AllTickets {
   const [got, setGot] = useState<{ tickets: PageTicket[] | null; error: string | null }>({ tickets: null, error: null });
-  /** Marked done here, since when. A read that began before the board had saved it doesn't know yet. */
-  const [finished, setFinished] = useState<ReadonlyMap<string, string>>(new Map());
-  const saved = useRef(new Set<string>());
+  /** What was changed here, last thing for each ticket. A read that began before the board had saved it doesn't know yet. */
+  const [mine, setMine] = useState<ReadonlyMap<string, Drawn>>(new Map());
+  const saved = useRef(new Map<string, Drawn>());
   const load = useRef(() => {});
-  const forget = (keys: Iterable<string>) => setFinished((m) => {
+  /** Undo comes while a read is under way: what was drawn since stays. */
+  const forget = (drawn: Iterable<[string, Drawn]>) => setMine((m) => {
     const next = new Map(m);
-    for (const k of keys) next.delete(k);
+    for (const [k, as] of drawn) if (next.get(k) === as) next.delete(k);
     return next.size === m.size ? m : next;
   });
   useEffect(() => {
@@ -48,7 +72,7 @@ export function useAllTickets(): AllTickets {
         .then((r) => {
           if (gone) return;
           setGot({ tickets: r.tickets, error: null });
-          known.forEach((k) => saved.current.delete(k));
+          known.forEach(([k, as]) => { if (saved.current.get(k) === as) saved.current.delete(k); });
           forget(known);
         })
         .catch((e: Error) => { if (!gone) setGot((g) => ({ ...g, error: e.message || "The tickets can’t be read." })); })
@@ -61,18 +85,31 @@ export function useAllTickets(): AllTickets {
     const safety = setInterval(() => { if (document.visibilityState === "visible") soon(); }, SAFETY_MS);
     return () => { gone = true; off.forEach((f) => f()); clearInterval(safety); if (timer) clearTimeout(timer); };
   }, []);
-  const [actions] = useState(() => ({
-    reload: () => load.current(),
-    finish: async (t: PageTicket, save: () => Promise<boolean>) => {
+  const [actions] = useState(() => {
+    const change: AllTickets["change"] = async (t, as, save) => {
       const key = keyOf(t);
+      let drawn = as;
       saved.current.delete(key);
-      setFinished((m) => new Map(m).set(key, new Date().toISOString()));
-      if (await save()) saved.current.add(key);
-      else forget([key]);
+      setMine((m) => new Map(m).set(key, as));
+      const done = await save();
+      if (typeof done === "function") {
+        drawn = done;
+        setMine((m) => (m.get(key) === as ? new Map(m).set(key, done) : m));
+      }
+      if (done) saved.current.set(key, drawn);
+      else forget([[key, drawn]]);
       load.current();
-    },
-  }));
-  const tickets = !got.tickets || !finished.size ? got.tickets
-    : got.tickets.map((t) => { const at = finished.get(keyOf(t)); return at && t.state !== "done" ? { ...t, state: "done" as const, label: null, ask: null, answer: null, at } : t; });
+    };
+    return {
+      reload: () => load.current(),
+      change,
+      finish: (t: PageTicket, save: () => Promise<boolean>) => {
+        const at = new Date().toISOString();
+        return change(t, (x) => (x.state === "done" ? x : { ...x, state: "done", label: null, ask: null, answer: null, at }), save);
+      },
+    };
+  });
+  useSnoozeEnd(got.tickets ?? [], actions.reload);
+  const tickets = !got.tickets || !mine.size ? got.tickets : got.tickets.map((t) => mine.get(keyOf(t))?.(t) ?? t);
   return { tickets, error: got.error, ...actions };
 }

@@ -9,13 +9,14 @@ export const GROUPS = [
   { id: "needs", title: "Needs you", states: ["asks", "stuck"] },
   { id: "check", title: "Ready to check", states: ["check"] },
   { id: "working", title: "Working", states: ["working"] },
+  { id: "snoozed", title: "Snoozed", states: ["snoozed"] },
   { id: "done", title: "Done today", states: ["done"] },
 ] as const satisfies readonly { id: string; title: string; states: readonly PageTicketState[] }[];
 export type GroupId = (typeof GROUPS)[number]["id"];
 
 /** A ticket's state in the words of a row: "Corner bakery · Needs you". */
 export const STATE_WORDS: Record<PageTicketState, string> = {
-  asks: "Needs you", stuck: "Stuck", check: "Ready to check", working: "Working", waiting: "Waiting", done: "Done", gone: "Deleted",
+  asks: "Needs you", stuck: "Stuck", check: "Ready to check", snoozed: "Snoozed", working: "Working", waiting: "Waiting", done: "Done", gone: "Deleted",
 };
 
 export function groupOf(state: PageTicketState): GroupId | null {
@@ -28,7 +29,7 @@ export const pausedItself = (t: Pick<PageTicket, "state" | "rests">): boolean =>
 /** How many tickets stand in each group; `by`: only those handed out by this teammate's chat. `mates` (for the
  *  main one): "needs" also has those that none of these handed out, since their lines stand in its chat. */
 export function countGroups(tickets: PageTicket[], by?: string, mates?: ReadonlySet<string>): Record<GroupId, number> {
-  const n: Record<GroupId, number> = { needs: 0, check: 0, working: 0, done: 0 };
+  const n: Record<GroupId, number> = { needs: 0, check: 0, working: 0, snoozed: 0, done: 0 };
   for (const t of tickets) {
     const g = groupOf(t.state);
     const nobodys = g === "needs" && !!mates && !(t.by && mates.has(t.by));

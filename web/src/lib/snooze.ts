@@ -3,9 +3,13 @@ import { timeUntil } from "./time";
 
 /**
  * Snooze (1 day, the s key), for an hour, for a week, until I unsnooze, or until a set moment (`snoozeMorning`), which
- * a menu entry carries so that its label and the tap mean the same one. Any of them ends when the ticket changes.
+ * a menu entry carries so that its label and the tap mean the same one. It lasts until then, whatever the ticket does; only
+ * something new that is urgent, or the user acting on the ticket, ends it before (contracts/api.md, "/snooze").
  */
 export type SnoozeLength = "hour" | "day" | "week" | "forever" | { until: string };
+
+/** What still brings it back before its end. */
+export const UNLESS_URGENT = ", unless something urgent comes up";
 
 /** "Until I unsnooze" is stored as this far-off end (src/helper/attention.ts SNOOZE_FOREVER). */
 export const SNOOZE_FOREVER = "9999-12-31T23:59:59.000Z";
@@ -22,14 +26,24 @@ export function snoozeMorning(now = Date.now()): { until: string } {
   return { until: new Date(d.getFullYear(), d.getMonth(), d.getDate() + (d.getHours() < 5 ? 0 : 1), 9).toISOString() };
 }
 
+export interface SnoozeChoice { label: string; title: string; len: SnoozeLength }
 /** The lengths a menu offers above "for a day". Make them when the menu is drawn: the morning's label names its end. */
-export function shortSnoozes(now = Date.now()): { label: string; title: string; len: SnoozeLength }[] {
+export function shortSnoozes(now = Date.now()): SnoozeChoice[] {
   const morning = snoozeMorning(now);
   return [
-    { label: "Snooze for an hour", title: "Hide it for an hour, or until something changes", len: "hour" },
-    { label: `Snooze ${snoozeWords(morning, now)}`, title: `Hide it ${snoozeWords(morning, now)}, or until something changes`, len: morning },
+    { label: "Snooze for an hour", title: `Hide it for an hour${UNLESS_URGENT}`, len: "hour" },
+    { label: `Snooze ${snoozeWords(morning, now)}`, title: `Hide it ${snoozeWords(morning, now)}${UNLESS_URGENT}`, len: morning },
   ];
 }
+
+/** And the ones after them. */
+export const longSnoozes: readonly SnoozeChoice[] = [
+  { label: "Snooze for a week", title: `Hide it for a week${UNLESS_URGENT}`, len: "week" },
+  { label: "Snooze until I unsnooze", title: `Hide it until you unsnooze it${UNLESS_URGENT}`, len: "forever" },
+];
+export const daySnooze: SnoozeChoice = { label: "Snooze for a day", title: `Hide it for a day${UNLESS_URGENT}`, len: "day" };
+/** All five, for a menu of its own. */
+export const allSnoozes = (now = Date.now()): SnoozeChoice[] => [...shortSnoozes(now), daySnooze, ...longSnoozes];
 
 /** When a snooze of this length that starts now ends. */
 export function snoozeUntil(len: SnoozeLength, now = Date.now()): string {

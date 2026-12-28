@@ -44,7 +44,8 @@ export function duration(fromIso: string, to = Date.now()): string {
 export function timeUntil(iso: string): string {
   const s = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
   if (s < 60) return "any moment";
-  if (s < 3600) return `in ${Math.round(s / 60)}m`;
+  // By the rounded number: "in 60m" is an hour.
+  if (Math.round(s / 60) < 60) return `in ${Math.round(s / 60)}m`;
   if (s < 86400) return `in ${Math.round(s / 3600)}h`;
   return `in ${Math.round(s / 86400)}d`;
 }

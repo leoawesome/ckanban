@@ -63,7 +63,7 @@ export function TrackingRow({ tickets, open, onToggle, drop, lit, children }: {
     <section ref={setNodeRef} className={`column tile col-tracking${open ? "" : " calm-clear"}${lit && drop === "take" ? " over" : ""}${drop ? " drag-on" : ""}`} aria-label="Tracking">
       <h2 className="track-title">
         <button type="button" className="track-head" aria-expanded={open} aria-controls={open ? list : undefined} onClick={onToggle}
-          title="Tickets on Tracking only: they never ask for you. Follow-ups still come. Snoozed tickets rest here too, until the snooze ends or something changes.">
+          title="Tickets on Tracking only: they never ask for you. Follow-ups still come. Snoozed tickets rest here too, until the snooze ends or something urgent comes up.">
           <span className="need-clear-ok track-eye" aria-hidden><EyeIcon size={16} /></span>
           <span className="need-clear-title">Tracking</span>
           <span className="track-count" aria-label={`${n} ${n === 1 ? "ticket" : "tickets"}`}>{n}</span>

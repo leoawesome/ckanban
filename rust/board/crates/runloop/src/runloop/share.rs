@@ -44,6 +44,7 @@ impl RunLoop {
         let t = self.chat_from(slug, id, &text, ChatOptions::default(), Some(None))?;
         sent.accepted(None);
         self.user_replied(slug, id);
+        self.tickets.end_snooze_by_user(slug, id);
         if let Some(main) = self.close_questions_about(slug, &t, waited) {
             self.emit_ticket(slug, &main);
         }

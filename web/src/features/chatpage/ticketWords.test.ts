@@ -15,16 +15,16 @@ test("the numbers beside a teammate count only what its chat handed out", () => 
   // One that rests and goes on by itself is neither working nor waiting for the user.
   const rests = { ...t("waiting", "a"), rests: { until: null, auto: true } };
   const all = [t("asks", "a"), t("stuck"), t("check", "a"), t("working", "b"), t("done", "a"), t("waiting", "a"), rests];
-  expect(countGroups(all)).toEqual({ needs: 2, check: 1, working: 1, done: 1 });
-  expect(countGroups(all, "a")).toEqual({ needs: 1, check: 1, working: 0, done: 1 });
+  expect(countGroups(all)).toEqual({ needs: 2, check: 1, working: 1, snoozed: 0, done: 1 });
+  expect(countGroups(all, "a")).toEqual({ needs: 1, check: 1, working: 0, snoozed: 0, done: 1 });
   expect([needsText(1), needsText(2)]).toEqual(["1 needs you", "2 need you"]);
 });
 
 test("the main teammate also counts what needs the user and nobody in the list handed out", () => {
   const all = [t("asks", "a"), t("stuck", "a"), t("asks", "a"), t("asks", "a"), t("asks"), t("asks", "b"), t("stuck", "hidden"), t("working"), t("check"), t("done")];
   const mates = new Set(["a", "b"]);
-  expect(countGroups(all, "a", mates)).toEqual({ needs: 6, check: 0, working: 0, done: 0 });
-  expect(countGroups(all, "b")).toEqual({ needs: 1, check: 0, working: 0, done: 0 });
+  expect(countGroups(all, "a", mates)).toEqual({ needs: 6, check: 0, working: 0, snoozed: 0, done: 0 });
+  expect(countGroups(all, "b")).toEqual({ needs: 1, check: 0, working: 0, snoozed: 0, done: 0 });
 });
 
 test("a rest whose time has passed names no time any more", () => {

@@ -18,8 +18,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// A board whose one ticket, its chat and its run the test sets.
-struct Board {
-    ticket: Mutex<Value>,
+pub(super) struct Board {
+    pub(super) ticket: Mutex<Value>,
     /// A step of it (`t2`) with the same chat, when the test has one.
     step: Mutex<Option<Value>>,
     session: Mutex<Value>,
@@ -67,25 +67,32 @@ impl HelperBoard for Board {
         false
     }
     fn add_comment(&self, _: &str, _: &str, _: &str) {}
+    fn set_snooze(&self, _: &str, id: &str, snooze: Option<Value>) {
+        assert_eq!(id, "t1");
+        self.ticket.lock()["snooze"] = snooze.unwrap_or(Value::Null);
+    }
     fn base_url(&self) -> String {
         "http://localhost:4000".into()
     }
 }
 
-struct NoSend;
-impl Sender for NoSend {
-    fn send(&self, _: Value, _: Vec<String>) -> BoxFuture<'static, Result<Vec<Value>, String>> {
-        Box::pin(async { Ok(vec![]) })
+struct Log(Arc<Mutex<Vec<Value>>>);
+impl Sender for Log {
+    fn send(&self, out: Value, targets: Vec<String>) -> BoxFuture<'static, Result<Vec<Value>, String>> {
+        self.0.lock().push(out);
+        Box::pin(async move { Ok(targets.iter().map(|c| json!({ "channel": c, "ok": true, "error": null })).collect()) })
     }
     fn facts(&self) -> BoxFuture<'static, Facts> {
         Box::pin(async { Facts::default() })
     }
 }
 
-struct Rig {
-    h: Arc<Helper>,
-    board: Arc<Board>,
-    clock: Arc<AtomicU64>,
+pub(super) struct Rig {
+    pub(super) h: Arc<Helper>,
+    pub(super) board: Arc<Board>,
+    pub(super) clock: Arc<AtomicU64>,
+    /// What went out: its level and its text.
+    pub(super) sent: Arc<Mutex<Vec<Value>>>,
     dir: std::path::PathBuf,
 }
 
@@ -96,7 +103,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn new(name: &str, ticket: Value) -> Rig {
+    pub(super) fn new(name: &str, ticket: Value) -> Rig {
         let dir = std::env::temp_dir().join(format!("helper-main-question-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -105,15 +112,16 @@ impl Rig {
         let c = clock.clone();
         let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || c.load(Ordering::SeqCst) as f64);
         let board = Arc::new(Board { ticket: Mutex::new(ticket), step: Mutex::new(None), session: Mutex::new(json!({})), running: AtomicBool::new(false) });
+        let sent = Arc::new(Mutex::new(Vec::new()));
         let side: SideFn = Arc::new(|_| Box::pin(async { SideCallResult::Err { error: "no reply".into(), cost_usd: None } }));
-        let h = Helper::with_clock(&dir, board.clone(), Arc::new(NoSend), side, Arc::new(Bus::new()), None, now);
+        let h = Helper::with_clock(&dir, board.clone(), Arc::new(Log(sent.clone())), side, Arc::new(Bus::new()), None, now);
         h.watch.stock_take();
-        Rig { h, board, clock, dir }
+        Rig { h, board, clock, sent, dir }
     }
 
     /// The ticket, its chat and its run as given; the watcher looks until that has settled and what it finds is sent.
     /// The labels of what it sent.
-    async fn now(&self, running: bool, ticket: Value, session: Value) -> Vec<String> {
+    pub(super) async fn now(&self, running: bool, ticket: Value, session: Value) -> Vec<String> {
         self.board.running.store(running, Ordering::SeqCst);
         *self.board.session.lock() = session;
         let t = {
@@ -152,7 +160,7 @@ fn main_ticket(plan: Value) -> Value {
     json!({ "id": "t1", "title": "Shop", "status": "review", "main": true, "sessionId": "s1", "outcome": "done", "plan": plan, "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" })
 }
 /// The chat with this form open since `at`; `form` is the form's own id (asked again: a new one).
-fn asks(form: &str, question: &str, at: &str) -> Value {
+pub(super) fn asks(form: &str, question: &str, at: &str) -> Value {
     json!({ "openQuestions": 1, "openFormId": form, "openForm": [{ "question": question }], "lastMessage": { "role": "assistant", "text": "One thing.", "at": at } })
 }
 const Q: &str = "Which colour?";

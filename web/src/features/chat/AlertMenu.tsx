@@ -3,7 +3,7 @@ import { MoreIcon } from "../../components/icons";
 import { MenuSheet } from "../../components/MenuSheet";
 import { afterBackSteps } from "../../app/backEntry";
 import { useLayer } from "../../lib/layers";
-import { shortSnoozes, type SnoozeLength } from "../../lib/snooze";
+import { daySnooze, shortSnoozes, type SnoozeLength } from "../../lib/snooze";
 import { STOP_HINT } from "../helper/helper";
 
 /**
@@ -47,7 +47,7 @@ export function CardMenu({ disabled, onStop, onNotUrgent, onDetails, onDone, onS
         <MenuSheet onClose={() => setOpen(false)}>
           <div className="inbox-menu alert-menu" role="menu" ref={menu} onKeyDown={onKey}>
             {onDone && <button role="menuitem" className="menu-item" onClick={pick(onDone)}><span className="menu-label">Mark done</span></button>}
-            {onSnooze && [...shortSnoozes(), { label: "Snooze for a day", title: "Hide it for a day, or until something changes", len: "day" as const }].map((s) => (
+            {onSnooze && [...shortSnoozes(), daySnooze].map((s) => (
               <button key={s.label} role="menuitem" className="menu-item" title={s.title} onClick={pick(() => onSnooze(s.len))}><span className="menu-label">{s.label}</span></button>
             ))}
             {(onDone || onSnooze) && <div className="menu-sep" role="separator" />}

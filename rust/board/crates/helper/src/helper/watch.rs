@@ -18,7 +18,7 @@ use super::messages::NewMessage;
 use super::notify_settings::kind_on;
 use super::waits::{NewWait, is_open, record_key, rs, send_identity, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
-use crate::index::attention::{form_beside_plan, step_wait, stuck_on_questions, ticket_attention, tracking_on, tracking_quiet};
+use crate::index::attention::{form_beside_plan, snooze_until, step_wait, stuck_on_questions, ticket_attention, tracking_on, tracking_quiet};
 use crate::index::family::{feature_rows, form_closed};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
@@ -371,6 +371,45 @@ impl Watcher {
         out
     }
 
+    /// The urgent questions open on the ticket now, by identity: a snooze keeps them, so only a new one ends it.
+    pub fn urgent_now(&self, slug: &str, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.wait_of(slug, id).into_iter().chain(self.step_asks(slug, id).into_iter().map(|a| a.wait)).filter(|w| w.urgent).map(|w| w.identity).collect();
+        out.dedup();
+        out
+    }
+
+    /// A question marked urgent that wasn't open when the user snoozed the ticket ends its snooze, before it is told.
+    fn end_for_urgent<'a>(&self, slug: &str, id: &str, waits: impl Iterator<Item = &'a NewWait>) {
+        let Some(t) = self.core.board.ticket(slug, id) else { return };
+        if snooze_until(&t, (self.core.now)()).is_none() {
+            return;
+        }
+        let known = t.get("snooze").and_then(|z| z.get("urgent")).and_then(Value::as_array);
+        let new = |w: &NewWait| w.urgent && !known.is_some_and(|k| k.iter().any(|x| x.as_str() == Some(&w.identity)));
+        if waits.into_iter().any(new) {
+            self.core.board.set_snooze(slug, id, None);
+        }
+    }
+
+    /// An urgent alert raised on the ticket, or on a task for its main ticket: the snooze of both is over.
+    fn end_for_alert(&self, slug: &str, id: &str) {
+        let main = self.core.board.ticket(slug, id).filter(|t| t.tool).and_then(|_| main_ticket_of(&self.core.board.list(slug), id));
+        for id in main.iter().map(|m| m.id.as_str()).chain([id]) {
+            if self.core.board.ticket(slug, id).is_some_and(|t| js::truthy(t.get("snooze"))) {
+                self.core.board.set_snooze(slug, id, None);
+            }
+        }
+    }
+
+    /// A snooze saved by an older version that still holds goes on by today's rule (`old_snooze_over`).
+    fn renew_snooze(&self, slug: &str, t: &Tk) {
+        if t.get("snooze").and_then(|z| z.get("key")).is_some()
+            && let Some(until) = self.core.snoozed_until(slug, &t.id)
+        {
+            self.core.board.set_snooze(slug, &t.id, Some(json!({ "until": until, "urgent": self.urgent_now(slug, &t.id) })));
+        }
+    }
+
     /// The start-up stock-take: what already waits, reconciled with the waits file. Blocking (every ticket).
     pub fn stock_take(&self) {
         let now = (self.core.now)();
@@ -380,6 +419,8 @@ impl Watcher {
                 let id = t.id.clone();
                 let w = self.wait_of(&slug, &id);
                 let asks = self.step_asks(&slug, &id);
+                self.renew_snooze(&slug, t);
+                self.end_for_urgent(&slug, &id, w.iter().chain(asks.iter().filter(|a| a.with_you).map(|a| &a.wait)));
                 {
                     let mut st = self.st.lock();
                     let WatchState { from_alert, went_out, .. } = &mut *st;
@@ -469,6 +510,14 @@ impl Watcher {
                 fire.push(w.clone());
             }
             fire.extend(self.observe_steps(&key, slug, id, &asks, &back, after.flatten(), now));
+            // Once it has held as long as an alert must, and before the alert is routed.
+            let holds: Vec<&NewWait> = {
+                let st = self.st.lock();
+                let held = |k: &str, w: &NewWait| st.tracker.settled_of(k).flatten().as_deref() == Some(&w.identity);
+                let steps = asks.iter().filter(|a| a.with_you && held(&format!("{key}~{}", a.step_id), &a.wait)).map(|a| &a.wait);
+                w.iter().filter(|w| held(&key, w)).chain(steps).collect()
+            };
+            self.end_for_urgent(slug, id, holds.into_iter());
         }
         let settings = self.core.settings();
         fire.into_iter().filter(|w| kind_on(&settings, &w.kind) && self.core.board.ticket(&w.board, &w.ticket_id).is_some() && self.core.board.has_profile(&w.board)).collect()
@@ -578,6 +627,9 @@ impl Watcher {
             v["reason"] = "tracking".into();
             return Ok(v);
         }
+        if urgent {
+            self.end_for_alert(slug, id);
+        }
         let label = if target.id == id { text.clone() } else { format!("{}: {text}", t.title) };
         let why = why.map(js::trim).filter(|w| !w.is_empty()).map(str::to_string);
         let wait = NewWait {
@@ -588,9 +640,19 @@ impl Watcher {
             question: label.clone(),
             label: label.clone(),
             since: iso(now),
-            urgent: true,
+            urgent,
             why: why.clone(),
         };
+        // The user put the ticket off: told when the snooze ends.
+        if !urgent && let Some(until) = self.core.snoozed_until(slug, &target.id) {
+            self.core.route(wait).await;
+            self.core.lock().waits.set_notify_user(slug, id, now);
+            board.add_comment(slug, id, &format!("Kept until the snooze ends: {text}"));
+            let mut v = none;
+            v["reason"] = "snoozed".into();
+            v["heldUntil"] = until.into();
+            return Ok(v);
+        }
         // An urgent one at night, when the user didn't allow night alerts: held for the morning the way the helper
         // holds any urgent wait (it goes out when the night ends).
         if urgent && let Some(morning) = self.core.night_hold(&settings) {
@@ -745,6 +807,7 @@ impl Watcher {
         if !still() {
             return None;
         }
+        self.end_for_alert(slug, id);
         let title = self.core.board.ticket(slug, id).map(|t| t.title.clone()).unwrap_or_default();
         let board_name = self.core.board.board_name(slug);
         let body = format!("A task is waiting for you: sign in to {site} in the board browser \"{browser}\".");

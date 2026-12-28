@@ -82,6 +82,14 @@ impl HelperBoard for BoardSide {
             eprintln!("helper: can't comment on {slug}/{id}: {e}");
         }
     }
+    /// A new one is the old one in today's words (`renew_snooze`): nothing happened on the ticket, so its time stays.
+    fn set_snooze(&self, slug: &str, id: &str, to: Option<Value>) {
+        if to.is_none() {
+            self.tickets.end_snooze(slug, id);
+        } else if let Err((_, e)) = self.tickets.update_unseen(slug, id, [("snooze".to_string(), to.unwrap_or_default())].into_iter().collect()) {
+            eprintln!("helper: can't keep the snooze of {slug}/{id}: {e}");
+        }
+    }
     fn base_url(&self) -> String {
         match self.remote.active() {
             Some(r) => crate::gate::request::remote_url(&r.host),

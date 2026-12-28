@@ -5,6 +5,10 @@ import { settled, until as wait } from "../../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
+/** A finger instead of a mouse. Said for the whole file: the page keeps its first answer's query. */
+let finger = false;
+const media = window.matchMedia.bind(window);
+window.matchMedia = ((q: string) => (q.includes("pointer: coarse") ? { get matches() { return finger; }, addEventListener() {}, removeEventListener() {} } : media(q))) as typeof window.matchMedia;
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 const { createElement, useEffect, useState } = await import("react");
@@ -13,6 +17,7 @@ const { TicketsSide } = await import("./TicketsSide");
 const { TicketsLine } = await import("./TicketsLine");
 const { TicketRows } = await import("./TicketRows");
 const { useAllTickets } = await import("./useAllTickets");
+const { LEAVE_MS, SETTLE_MS } = await import("../../hooks/useSafeClear");
 const { FRAME_ATTR, FRAME_GO, FRAME_SEARCH } = await import("../../app/ticketFrame");
 /** The page in the frame: what it is told, and what it says. */
 type Told = { do: string; n: number; board?: string; id?: string; answer?: boolean };
@@ -40,12 +45,13 @@ let saveFails = false;
 /** Holds the save of a status until it is let go. */
 let hold: Promise<void> | null = null;
 const patches: { path: string; body: Record<string, unknown> }[] = [];
+const snoozes: string[] = [];
 const original = globalThis.fetch;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   fail = saveFails = false;
   hold = null;
-  patches.length = told.length = 0;
+  patches.length = told.length = snoozes.length = 0;
   // Two boards with the same ticket id.
   tickets = [t("east", "t_one", "asks", "Opening hours", "Until when?"), t("west", "t_one", "check", "Rose boxes", "Try this: Open the page."), t("east", "t_two", "check", "Gift wrap"),
     t("east", "t_run", "working", "Pickup times"), t("west", "t_old", "done", "Bigger sign"), t("east", "t_wait", "waiting", "Paused one")];
@@ -64,10 +70,22 @@ beforeEach(() => {
       }
       return Response.json({ id: m[2], title: hit.title, status: hit.status, order: 1, tags: [] });
     }
+    const z = /^\/api\/profiles\/(\w+)\/tickets\/(\w+)\/snooze$/.exec(url.pathname);
+    if (z) {
+      const hit = tickets.find((x) => x.board === z[1] && x.id === z[2])!, on = init?.method === "POST";
+      snoozes.push(`${on ? "on" : "off"} ${z[1]}/${z[2]} ${init?.body ?? ""}`.trim());
+      await hold;
+      if (saveFails) return Response.json({ error: "The board is busy." }, { status: 500 });
+      const { hours = 24 } = on ? JSON.parse(String(init!.body)) : {};
+      tickets = tickets.map((x) => (x !== hit ? x : on ? { ...x, state: "snoozed", ask: null, snoozedUntil: new Date(Date.now() + hours * 3600_000).toISOString() } : { ...x, state: "asks", snoozedUntil: undefined, ask: "What it asks now?" }));
+      return Response.json({ id: z[2], title: hit.title, attention: on ? null : { kind: "questions", label: "Needs your answer", since: hit.at } });
+    }
     return new Promise(() => {});
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
+  // Messages outlive the page they stood on.
+  all('.toast [aria-label="Dismiss"]').forEach((b) => b.click());
   root.unmount();
   document.body.innerHTML = "";
   globalThis.fetch = original;
@@ -161,6 +179,146 @@ test("a stuck ticket says so in the tile of those that need the user", async () 
   start(Side);
   await wait(() => row("east/t_bad"));
   expect([words()[0], row("east/t_bad")!.querySelector(".chatp-meta")!.textContent]).toEqual(["Needs you 1", "Stuck · Corner bakery"]);
+});
+
+/** An hour off: back in 1h. */
+const nap = (board: string, id: string, title: string, hours = 1): PageTicket => ({ ...t(board, id, "snoozed", title), snoozedUntil: new Date(Date.now() + hours * 3600_000 + 5000).toISOString() });
+const clock = (title: string) => get(`[aria-label="Snooze: ${title}"]`);
+const button = (label: string) => all("button").find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
+const undo = () => wait(() => all(".toast button").find((b) => b.textContent?.startsWith("Undo")));
+const items = () => all("[role=menuitem]").map((b) => b.textContent);
+
+test("a row that waits has a clock with the Inbox's five choices; one leaves at once, and Undo brings it back as it was", async () => {
+  start(Side);
+  await wait(() => row("east/t_one"));
+  // Only what waits for the user.
+  expect(all(".row-snooze").map((b) => b.getAttribute("aria-label"))).toEqual(["Snooze: Opening hours", "Snooze: Rose boxes", "Snooze: Gift wrap"]);
+  clock("Opening hours")!.click();
+  await wait(() => items().length);
+  expect(items()).toEqual(["Snooze for an hour", expect.stringMatching(/^Snooze until (tomorrow 9:00|9:00 today)$/), "Snooze for a day", "Snooze for a week", "Snooze until I unsnooze"]);
+  let go = () => {};
+  hold = new Promise((r) => { go = r; });
+  button("Snooze for an hour")!.click();
+  // Before the board has answered.
+  await wait(() => !words().includes("Needs you 1"));
+  expect(words()).toEqual(["Ready to check 2", "Rose boxes", "Gift wrap", "Working 1", "Pickup times", "Snoozed 1", "Done today 1"]);
+  go();
+  const back = await undo();
+  expect(snoozes).toEqual(['on east/t_one {"hours":1}']);
+  expect(get(".toast")!.textContent).toContain("Snoozed for an hour: Opening hours");
+  hold = new Promise((r) => { go = r; });
+  back.click();
+  await wait(() => words()[0] === "Needs you 1");
+  expect([row("east/t_one")!.querySelector(".chatp-ask")!.textContent, words().some((w) => w!.startsWith("Snoozed"))]).toEqual(["Until when?", false]);
+  go();
+  await wait(() => snoozes.length === 2);
+  expect(snoozes[1]).toBe("off east/t_one");
+});
+
+test("a snooze or an unsnooze the board didn't save puts the row back and says so", async () => {
+  tickets = [t("east", "t_one", "asks", "Opening hours", "Until when?"), nap("west", "t_nap", "Rose boxes")];
+  saveFails = true;
+  start(Side);
+  (await wait(() => row("east/t_one"))).focus();
+  press("s");
+  await wait(() => snoozes.length && words()[0] === "Needs you 1" && get(".toast"));
+  expect(snoozes).toEqual(["on east/t_one {}"]);
+  expect(get(".toast")!.textContent).toContain("Couldn't snooze Opening hours: The board is busy.");
+  get(".chatp-fold")!.click();
+  await settled(LEAVE_MS + SETTLE_MS);
+  button("Unsnooze: Rose boxes")!.click();
+  await wait(() => snoozes.length === 2 && all(".toast").some((x) => x.textContent!.includes("Couldn't unsnooze Rose boxes")));
+  await wait(() => row("west/t_nap") && words().includes("Snoozed 1"));
+});
+
+test("Snoozed stands above Done today, folded, the soonest back first; its rows say when, open the ticket, and Unsnooze brings one back", async () => {
+  tickets = [nap("west", "t_long", "Rose boxes", 5), nap("east", "t_soon", "Gift wrap"), { ...nap("east", "t_never", "Bigger sign"), snoozedUntil: "9999-12-31T23:59:59.000Z" }, t("west", "t_old", "done", "Tulips")];
+  start(Side);
+  const fold = await wait(() => get(".chatp-fold"));
+  expect([words(), fold.getAttribute("aria-expanded")]).toEqual([["Snoozed 3", "Done today 1"], "false"]);
+  fold.click();
+  await wait(() => row("east/t_soon"));
+  expect(words()).toEqual(["Snoozed 3", "Gift wrap", "Rose boxes", "Bigger sign", "Done today 1"]);
+  expect(all(".chatp-meta").map((m) => m.textContent)).toEqual(["Corner bakery · back in 1h", "Flower shop · back in 5h", "Corner bakery · until you unsnooze"]);
+  expect(get(".row-snooze")).toBeNull();
+  button("Unsnooze: Gift wrap")!.click();
+  await wait(() => words()[0] === "Needs you 1" && row("east/t_soon")!.querySelector(".chatp-ask")?.textContent === "What it asks now?");
+  expect(snoozes).toEqual(["off east/t_soon"]);
+  await settled(SETTLE_MS);
+  row("west/t_long")!.click();
+  await wait(beside);
+});
+
+test("the keyboard goes through the clock's menu, Esc gives it back to the clock, and the list's own keys rest meanwhile", async () => {
+  start(Side);
+  const at = await wait(() => clock("Rose boxes"));
+  at.focus();
+  at.click();
+  await wait(() => document.activeElement?.textContent === "Snooze for an hour");
+  press("ArrowUp");
+  expect(document.activeElement!.textContent).toBe("Snooze until I unsnooze");
+  press("ArrowDown");
+  press("ArrowDown");
+  press("d");
+  expect([document.activeElement!.textContent!.startsWith("Snooze until"), patches]).toEqual([true, []]);
+  press("Escape");
+  await wait(() => !items().length);
+  expect(document.activeElement).toBe(at);
+});
+
+test("the list is read again when the first snooze is over", async () => {
+  tickets = [{ ...nap("east", "t_nap", "Gift wrap"), snoozedUntil: new Date(Date.now() + 200).toISOString() }];
+  start(Side);
+  await wait(() => words()[0] === "Snoozed 1");
+  tickets = [t("east", "t_nap", "check", "Gift wrap", "Try this: Wrap one.")];
+  await wait(() => words()[0] === "Ready to check 1");
+});
+
+test("on a touch screen a swipe left snoozes for a day; a short one, or one to the right, doesn't", async () => {
+  finger = true;
+  try {
+    start(Side);
+    await wait(() => get(".swipe-row"));
+    const swipe = (key: string, dx: number) => {
+      const face = row(key)!.closest<HTMLElement>(".swipe-row")!;
+      face.setPointerCapture = () => {};
+      const at = (type: string, x: number) => face.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: 10 }));
+      at("pointerdown", 200);
+      at("pointermove", 200 + dx / 2);
+      at("pointermove", 200 + dx);
+      at("pointerup", 200 + dx);
+    };
+    // One at work has nothing to put off.
+    expect(row("east/t_run")!.closest(".swipe-row")).toBeNull();
+    swipe("east/t_one", 180);
+    swipe("east/t_one", -60);
+    await settled(250);
+    expect([snoozes, patches]).toEqual([[], []]);
+    swipe("east/t_one", -180);
+    await wait(() => words().includes("Snoozed 1"));
+    expect(snoozes).toEqual(["on east/t_one {}"]);
+    expect((await wait(() => get(".toast"))).textContent).toContain("Snoozed for a day: Opening hours");
+  } finally { finger = false; }
+});
+
+test("with nothing but snoozed tickets the phone's line still opens the list; one more that waits is what it says", async () => {
+  window.happyDOM.setInnerWidth(390);
+  try {
+    tickets = [nap("east", "t_nap", "Rose page"), nap("west", "t_nap", "Tulips")];
+    start(Line);
+    const line = await wait(() => get(".chatp-line"));
+    expect(line.textContent).toBe("All tickets: 2 snoozed");
+    line.click();
+    (await wait(() => get(".chatp-fold"))).click();
+    await wait(() => row("east/t_nap"));
+  } finally { window.happyDOM.setInnerWidth(1280); }
+});
+
+test("in the chat a snoozed ticket is one line with its end, without its question", async () => {
+  const list = [{ key: "east/t_nap", board: "east", id: "t_nap", title: "Rose page" }];
+  start(() => createElement(TicketRows, { list, tickets: { "east/t_nap": nap("east", "t_nap", "Rose page") }, place: () => "now", current: null, onOpen: () => {} }));
+  const line = await wait(() => get(".tk"));
+  expect([line.querySelector(".tk-state")!.textContent, line.querySelector(".tk-words")!.textContent, line.className, all("button").length]).toEqual(["Snoozed · back in 1h", "Rose pageCorner bakery", "tk", 1]);
 });
 
 test("nothing at all has a line, and a failed first read can be asked again", async () => {

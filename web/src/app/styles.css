@@ -5757,6 +5757,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet > .same-files-menu .sf-files { font-size: var(--fs-sm); }
   .menu-sheet > *::before { content: ""; display: block; width: 36px; height: 4px; border-radius: var(--r-sm); background: var(--border); margin: var(--sp-2) auto var(--sp-3); }
   .menu-sheet :is(.menu-item, .select-item, .inbox-item, .hd-round-pick) { min-height: 44px; font-size: var(--fs-lg); }
+  .menu-sheet .row-snooze-title { display: block; white-space: normal; margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
   .menu-sheet .menu-label .menu-sub { font-size: var(--fs-sm); }
   .menu-sheet .menu-value { font-size: var(--fs-md); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
@@ -10564,6 +10565,7 @@ button.tk-go { cursor: pointer; }
 .tk-state:is(.asks, .stuck, .check) i { background: var(--warn); }
 .tk-state.working i { background: var(--info); }
 .tk-state.done i { background: var(--ok); }
+.tk-state.snoozed i { background: var(--muted); }
 .tk-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tk-title { font-size: var(--fs-md); font-weight: 600; line-height: 1.35; }
 .tk-place { font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
@@ -10722,7 +10724,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-tile { flex: none; padding: var(--sp-2h) var(--sp-2) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); }
 .chatp-tile.is-needs { background: color-mix(in srgb, var(--warn) var(--tile-mix), var(--surface)); border-color: color-mix(in srgb, var(--warn) 22%, var(--border)); }
 .chatp-tile.is-working { background: color-mix(in srgb, var(--info) var(--tile-mix), var(--surface)); border-color: color-mix(in srgb, var(--info) 22%, var(--border)); }
-.chatp-tile.is-done { padding-bottom: var(--sp-2h); }
+.chatp-tile.shut { padding-bottom: var(--sp-2h); }
 .chatp-sheet { background: var(--bg); }
 .chatp-list ul { margin: 0; padding: 0; list-style: none; }
 .chatp-none { margin: 0; padding: var(--sp-7) var(--sp-5); text-align: center; color: var(--muted); }
@@ -10735,12 +10737,18 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-group b { color: var(--text); font-weight: 600; }
 :is(.chatp-group, .chatp-line) i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 :is(.chatp-group, .chatp-line > span).is-working i { background: var(--info); }
-.chatp-line > .is-paused i { background: var(--muted); }
+:is(.chatp-group.is-snoozed, .chatp-line > .is-paused, .chatp-line > .is-snoozed) i { background: var(--muted); }
 .chatp-group.is-done i { background: var(--ok); }
 /* A row that is marked done shrinks away, as in the Inbox. */
 .chatp-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out); }
 .chatp-row.leaving { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
-.chatp-row.leaving .chatp-row-in { overflow: hidden; }
+.chatp-row > * { min-width: 0; }
+.chatp-row.leaving > * { min-height: 0; overflow: hidden; }
+.chatp-row:has(.row-more-menu) { position: relative; z-index: var(--z-raised); }
+/* Its tile's colour shows through, until a finger moves it. */
+.chatp-row .swipe-face { background: none; }
+.chatp-row .swipe-row { border-radius: var(--r-md); }
+.chatp-row .swipe-row[data-dir] .swipe-face { background: var(--surface); }
 /* The title has the whole width; the button lies on the last line, in the same place as the row's own. */
 .chatp-row-in { min-width: 0; min-height: 0; display: grid; border-radius: var(--r-md); }
 .chatp-row-in > * { grid-area: 1 / 1; }
@@ -10753,10 +10761,22 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-meta { font-size: var(--fs-xs); color: var(--muted); }
 .has-act > .chatp-go .chatp-meta { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; margin-top: var(--sp-1); padding-right: calc(3 * var(--sp-7) + var(--sp-5)); }
 .chatp-stuck { font-weight: 600; color: var(--warn); }
-.chatp-act { position: relative; align-self: end; justify-self: end; margin: 0 var(--sp-3h) var(--sp-3) 0; min-height: 32px; }
+.chatp-acts { position: relative; align-self: end; justify-self: end; display: flex; align-items: flex-end; gap: var(--sp-2); margin: 0 var(--sp-3h) var(--sp-3) 0; }
+.chatp-act { position: relative; min-height: 32px; }
+/* The clock beside it (RowMore in Inbox.tsx): quiet, the menu under it as wide as its words. */
+.row-snooze { width: 32px; height: 32px; }
+.row-snooze:active, .row-snooze[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.has-act:has(.row-more) > .chatp-go .chatp-meta { padding-right: calc(4 * var(--sp-7) + var(--sp-6)); }
+.row-snooze-title { display: none; }
+/* Its menu ends where the row's button does. */
+.chatp-acts .row-more { position: static; }
+.chatp-acts .row-more-menu { min-width: 236px; white-space: nowrap; }
+.chatp-row.snoozed .chatp-title { color: var(--muted); }
 @media (hover: hover) { :is(.chatp-row-in, .chatp-fold):hover { background: color-mix(in srgb, var(--text) 5%, transparent); } .chatp-line:hover { background: var(--surface-2); } }
 @media (max-width: 720px), (pointer: coarse) {
   .chatp-act, .chatp-fold { min-height: var(--tap); }
+  .row-snooze { width: var(--tap); height: var(--tap); }
+  .chatp-acts { gap: var(--sp-3); }
   .has-act > .chatp-go .chatp-meta { min-height: var(--tap); }
 }
 .chatp-go:active, .chatp-line:active { opacity: 0.75; }
@@ -10782,8 +10802,8 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-row-answer { padding: 0 0 var(--sp-3); }
 .chatp-row-answer > .tk-answer { padding-inline: var(--sp-3h); }
 /* A stopped ticket's one button stands where Answer does; words about a failed tap get a line of their own. */
-.chatp-alone { position: relative; align-self: end; justify-self: end; }
-.chatp-alone:has(.tk-answer-error) { grid-area: 2 / 1; }
+.chatp-alone { position: relative; }
+.chatp-acts:has(.tk-answer-error) { grid-area: 2 / 1; }
 .chatp-alone .quick-row { justify-content: flex-end; margin: 0; }
 .chatp-alone .quick-row > button { min-height: 32px; }
 @media (max-width: 720px), (pointer: coarse) { .chatp-alone .quick-row > button { min-height: var(--tap); } }
@@ -10812,10 +10832,6 @@ button.tk-go:active { opacity: 0.75; }
 @media (max-width: 720px) {
   .chatp-sheet .chatp-list { padding-top: 0; }
   .chatp-sheet .chatp-mate { min-height: 56px; }
-  .chatp-row-in:has(.chatp-act) { flex-wrap: wrap; padding-bottom: var(--sp-3); }
-  .chatp-row-in > .chatp-go { flex: 1 0 100%; }
-  .chatp-act { flex: 1; min-height: var(--tap); margin: 0 var(--sp-3); }
-  .chatp-row-in:has(.chatp-alone) { padding-bottom: var(--sp-3); }
   .chatp-alone > .tk-answer { padding: 0 var(--sp-3); }
 }
 @media (prefers-reduced-motion: reduce) { .chatp-row { transition: none; } }

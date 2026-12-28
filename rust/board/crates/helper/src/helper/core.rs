@@ -13,6 +13,7 @@ use ckanban_core::time::{iso, parse_date};
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use serde_json::{Map, Value, json};
 
+use crate::index::attention::{old_snooze_over, snooze_until, ticket_attention};
 use super::board::HelperBoard;
 use super::channels::{Sender, send_all};
 use super::messages::{self, MessageStore, Msg, NewMessage};
@@ -346,6 +347,24 @@ impl HelperCore {
         json!({ "key": rs(rec, "key"), "board": board, "boardName": self.board.board_name(board), "ticketId": id, "title": title, "question": rs(rec, "question") })
     }
 
+    /// Until when the ticket is snoozed, also while it works: nothing of it reaches the user before, but what is urgent
+    /// and new, which ends the snooze first (`watch.rs`).
+    pub fn snoozed_until(&self, slug: &str, id: &str) -> Option<String> {
+        let t = self.board.ticket(slug, id)?;
+        let until = snooze_until(&t, self.now())?.to_string();
+        if t.get("snooze").and_then(|z| z.get("key")).is_none() {
+            return Some(until);
+        }
+        let s = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.board.session(s));
+        let (list, host) = (self.board.list(slug), self.board.host(slug, id));
+        let a = ticket_attention(&list, &t, s.as_ref(), self.board.running(slug, id), host.as_ref(), &|x| self.board.running(slug, x), &|| self.board.schedule_ids(slug))?;
+        (!old_snooze_over(&t, s.as_ref(), &a, host.as_ref())).then_some(until)
+    }
+
+    fn rec_snoozed(&self, r: &Rec) -> bool {
+        self.snoozed_until(rs(r, "board"), rs(r, "ticketId")).is_some()
+    }
+
     /// A ticket waits (or a new question on a waiting ticket): open a record and hand it to the runner, or send it.
     pub async fn route(self: &Arc<Self>, w: NewWait) -> Rec {
         let settings = self.settings();
@@ -358,9 +377,11 @@ impl HelperCore {
             let was_urgent = existed && before.as_ref().is_some_and(|b| rb(b, "urgent"));
             (st.waits.add_seen(&w, false, None, seen), existed, was_urgent)
         };
+        // Put off by the user: it stays untold, and goes out when the snooze ends (`tick`, or the helper's next look).
+        let snoozed = self.snoozed_until(&w.board, &w.ticket_id).is_some();
         // A message to send is shown whole, with its Send: nobody has to word or group it first. At night it waits like
         // any other question.
-        if super::waits::send_cards_of(&w.identity).is_some() && self.night_hold(&settings).is_none() {
+        if !snoozed && super::waits::send_cards_of(&w.identity).is_some() && self.night_hold(&settings).is_none() {
             if ro(&rec, "toldAt").is_none() {
                 self.send_message_alerts(&rec, &settings).await;
             }
@@ -374,7 +395,7 @@ impl HelperCore {
             }
             return rec;
         }
-        if ro(&rec, "toldAt").is_some() {
+        if ro(&rec, "toldAt").is_some() || snoozed {
             return rec;
         }
         if self.plugged(&settings) && self.hold_for_morning(vec![rec.clone()]).is_empty() {
@@ -898,6 +919,7 @@ impl HelperCore {
         let due: Vec<Rec> = open
             .into_iter()
             .filter(|r| ro(r, "fallbackAt").is_some() && waits::rms(r, "fallbackAt") <= now && last.is_none_or(|l| l < waits::rms(r, "queuedAt")))
+            .filter(|r| !self.rec_snoozed(r))
             .collect();
         let fallback = if due.is_empty() { due } else { self.hold_for_morning(due) };
         if !fallback.is_empty() {
@@ -905,12 +927,12 @@ impl HelperCore {
             let keys: Vec<String> = fallback.iter().map(|r| rs(r, "key").to_string()).collect();
             self.send_direct(&keys, "fallback").await;
         }
-        let due: Vec<Rec> = self
-            .lock()
-            .waits
-            .open()
+        // Apart, so the lock isn't held while the snoozes are read.
+        let open = self.lock().waits.open();
+        let due: Vec<Rec> = open
             .into_iter()
             .filter(|r| ro(r, "toldAt").is_none() && ro(r, "seenInChatAt").is_none() && ro(r, "digestAt").is_some() && waits::rms(r, "digestAt") <= now)
+            .filter(|r| !self.rec_snoozed(r))
             .collect();
         let digest = if due.is_empty() { due } else { self.hold_for_morning(due) };
         if !digest.is_empty() {
@@ -991,7 +1013,7 @@ impl HelperCore {
                 }
             }
         }
-        let held: Vec<Rec> = open.into_iter().filter(|r| ro(r, "toldAt").is_none()).collect();
+        let held: Vec<Rec> = open.into_iter().filter(|r| ro(r, "toldAt").is_none() && !self.rec_snoozed(r)).collect();
         if !held.is_empty() {
             self.digest(held, "digest", &format!("{} stopped watching your alerts; these were waiting for the next message.", first_up(&self.who()))).await;
         }

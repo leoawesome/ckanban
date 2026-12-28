@@ -394,6 +394,8 @@ The only code that writes `ticket.md`. Ported from `src/core/store.ts` (the writ
 `src/board/board-tickets.ts`, `board.ts` (`patch`, `addComment`), the routes of `src/api/tickets*.ts`,
 `ticket-cards.ts`, `ticket-info.ts` (snooze, seen), `ticket-actions.ts` (move), `profiles.ts`, `attachments.ts`,
 `avatars.ts`, `snippets.ts`, and `runRights` from `context.ts`.
+- `snooze.rs`: which acts of the user end a snooze (`acts`: a new route that means "I'm on it" goes in there). Until its time only those, and
+  something new that is urgent (`helper/watch.rs`, `end_for_urgent`), end one; `index/attention.rs` only reads the clock.
 - `writer::Tickets` (`Core::tickets`): `create`, `update`, `patch`, `delete`, `move_to`, `add_comment`, `note`,
   `mark_started_by`. Each write takes the board's write lock, writes the file through `ckanban_core::ticket`, puts the
   ticket in the index's listing (`Index::saved`, Bun's `placeTicket`) and sends `ticket.updated`/`ticket.deleted`.

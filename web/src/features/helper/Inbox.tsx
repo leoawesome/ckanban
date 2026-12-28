@@ -1,5 +1,5 @@
 import { focusStop, inboxStops, stepStop, stopOf } from "./inboxStops";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent } from "react";
 import { TRY_MISSING } from "../board/cardState";
 import type { InboxItem } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
@@ -8,11 +8,11 @@ import { attentionGoal, CHECK } from "../board/attentionGoal";
 import { answers, groupInbox, marksDone } from "../board/inboxOrder";
 import { useSafeClear } from "../../hooks/useSafeClear";
 import { fullTime, waitedFor } from "../../lib/time";
-import { shortSnoozes, snoozeEndText, snoozeForever, type SnoozeLength } from "../../lib/snooze";
+import { longSnoozes, shortSnoozes, snoozeEndText, snoozeForever, UNLESS_URGENT, type SnoozeLength } from "../../lib/snooze";
 import { useNow } from "../../hooks/useNow";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { SwipeRow } from "./SwipeRow";
-import { MoreIcon } from "../../components/icons";
+import { ClockIcon, MoreIcon } from "../../components/icons";
 import { isHeldLine, rowLine, type HelperStatus } from "./helper";
 import { alertsMateWords } from "./alertsMateText";
 import { HelperStatusLine, NoticeWords } from "../chat/Messages";
@@ -67,14 +67,28 @@ type RowAction = { label: string; title?: string; sub?: string; sep?: boolean; r
  * The ⋯ next to a row's one button: the row's other actions (Snooze, ...) in a small menu, a bottom sheet on a phone.
  * Shown where there is no hover to reveal them (the Inbox on touch screens). `actions` is asked for when the menu is
  * drawn: a label can name a time of day.
+ * `snooze`: the Chat page's clock instead of ⋯, for a menu of snoozes alone. The keyboard goes into it, and Esc back to its button.
  */
-export function RowMore({ label, actions }: { label: string; actions: () => RowAction[] }) {
+export function RowMore({ label, actions, snooze = false }: { label: string; actions: () => RowAction[]; snooze?: boolean }) {
   const [open, setOpen] = useState(false);
   // Opens upward when the list (or the window) has no room for it below, e.g. on the last row.
   const [up, setUp] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  useLayer(() => setOpen(false), { active: open });
+  const button = useRef<HTMLButtonElement>(null);
+  useLayer(() => { setOpen(false); if (snooze) button.current?.focus(); }, { active: open });
+  const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>(".menu-item") ?? [])];
+  useEffect(() => { if (open && snooze) items()[0]?.focus({ preventScroll: true }); }, [open]);
+  const onKey = (e: KeyboardEvent) => {
+    // The list around it has keys of its own.
+    e.stopPropagation();
+    if (e.key === "Tab") return setOpen(false);
+    const list = items(), at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const to = stepStop(e.key, at);
+    if (to === null) return;
+    e.preventDefault();
+    list[(to + list.length) % list.length]?.focus();
+  };
   useLayoutEffect(() => {
     if (!open) return setUp(false);
     const m = menu.current;
@@ -96,17 +110,18 @@ export function RowMore({ label, actions }: { label: string; actions: () => RowA
   }, [open]);
   return (
     <span className="row-more" ref={root}>
-      <button className="btn ghost row-more-btn" tabIndex={-1} aria-haspopup="menu" aria-expanded={open} aria-label={`More for ${label}`}
-        onClick={() => setOpen((v) => !v)}>
-        <MoreIcon size={16} />
+      <button type="button" ref={button} className={snooze ? "icon-btn row-snooze" : "btn ghost row-more-btn"} tabIndex={snooze ? undefined : -1} aria-haspopup="menu" aria-expanded={open}
+        aria-label={snooze ? `Snooze: ${label}` : `More for ${label}`} title={snooze ? "Snooze" : undefined} onClick={() => setOpen((v) => !v)}>
+        {snooze ? <ClockIcon size={16} /> : <MoreIcon size={16} />}
       </button>
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
-          <div className={`inbox-menu row-more-menu${up ? " up" : ""}`} role="menu" ref={menu}>
+          <div className={`inbox-menu row-more-menu${up ? " up" : ""}`} role="menu" ref={menu} onKeyDown={snooze ? onKey : undefined}>
+            {snooze && <p className="row-snooze-title" role="presentation">{label}</p>}
             {actions().map((a) => (
               <Fragment key={a.label}>
                 {a.sep && <div className="menu-sep" role="separator" />}
-                <button className="menu-item" title={a.title} onClick={() => { setOpen(false); a.run(); }}>
+                <button type="button" role="menuitem" className="menu-item" title={a.title} onClick={() => { setOpen(false); a.run(); }}>
                   <span className="menu-label">{a.label}{a.sub && <small className="menu-sub">{a.sub}</small>}</span>
                 </button>
               </Fragment>
@@ -237,12 +252,9 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const snooze = () => clear(key, () => onSnooze(i, true));
     const open = { label: attentionGoal(i.attention)?.button === CHECK ? CHECK : answers(i) ? "Answer" : "Open", title: tip("Open the ticket", "(Enter)"), run: () => pick(i, answers(i) ? onAnswer : onPick) };
     const markDone = { label: "Mark done", title: tip("Move it to Done", "(d)"), run: done };
-    const snoozeIt = { label: "Snooze", title: tip("Hide it from the Inbox and counts for a day, or until something changes", "(s)"), run: snooze };
+    const snoozeIt = { label: "Snooze", title: tip(`Hide it from the Inbox and counts for a day${UNLESS_URGENT}`, "(s)"), run: snooze };
     const short = () => shortSnoozes().map((s) => ({ label: s.label, title: s.title, run: () => clear(key, () => onSnooze(i, true, s.len)) }));
-    const longer = [
-      { label: "Snooze for a week", title: "Hide it for a week, or until something changes", run: () => clear(key, () => onSnooze(i, true, "week")) },
-      { label: "Snooze until I unsnooze", title: "Hide it until you unsnooze it, or until something changes", run: () => clear(key, () => onSnooze(i, true, "forever")) },
-    ];
+    const longer = longSnoozes.map((s) => ({ label: s.label, title: s.title, run: () => clear(key, () => onSnooze(i, true, s.len)) }));
     const track = onTrack ? [{ label: "Tracking only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : [];
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;
@@ -330,7 +342,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
                     <button role="menuitem" data-entry={keyOf(i)} className="inbox-item" onClick={() => pick(i)} title={touch ? undefined : "Enter opens · s unsnoozes · d marks done"}>
                       <span className="inbox-title">{i.title}</span>
                       <span className="inbox-why">
-                        {i.attention.label} · <time dateTime={i.snoozedUntil} title={snoozeForever(i.snoozedUntil) ? "Snoozed until you unsnooze it, or until something changes" : `Snoozed until ${fullTime(i.snoozedUntil!)}`}>{snoozeEndText(i.snoozedUntil!, now)}</time>
+                        {i.attention.label} · <time dateTime={i.snoozedUntil} title={snoozeForever(i.snoozedUntil) ? `Snoozed until you unsnooze it${UNLESS_URGENT}` : `Snoozed until ${fullTime(i.snoozedUntil!)}`}>{snoozeEndText(i.snoozedUntil!, now)}</time>
                         {several && <> · {i.profileName}</>}
                       </span>
                     </button>

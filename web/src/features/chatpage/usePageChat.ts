@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, onReconnect, subscribe, type ChatEntry, type PageChatView, type PageTicket } from "../../lib/api";
 
+import { keyOf, useSnoozeEnd } from "./useAllTickets";
+
 /** Live updates come several at once: one read for all of them. */
 const GAP_MS = 500;
 
@@ -28,8 +30,6 @@ export function mergeNewest(prev: PageChatView | null, r: PageChatView): PageCha
   return { ...r, entries: [...prev.entries.slice(0, at), ...entries], older: prev.older, tickets: { ...prev.tickets, ...r.tickets } };
 }
 const same = (a: ChatEntry, b: ChatEntry) => a.uuid === b.uuid && JSON.stringify(a) === JSON.stringify(b);
-
-const keyOf = (t: Pick<PageTicket, "board" | "id">) => `${t.board}/${t.id}`;
 
 /** `from`: the page that ends with a search's hit (its `before`); null: the newest, kept up to date. */
 export function usePageChat(bot: string, home: string | null, from: string | null = null): PageChatData {
@@ -97,6 +97,7 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
         }
       }, GAP_MS);
     };
+    due.current = (keys) => { keys.forEach((k) => stale.add(k)); later(); };
     const off = [onReconnect(() => void reload()), subscribe((e) => {
       if (e.type === "ticket.updated" || e.type === "ticket.deleted") {
         const k = `${e.profile}/${e.type === "ticket.updated" ? e.ticket.id : e.id}`;
@@ -121,6 +122,10 @@ export function usePageChat(bot: string, home: string | null, from: string | nul
     })];
     return () => { off.forEach((f) => f()); if (timer) clearTimeout(timer); };
   }, [bot, home, from, reload, put]);
+
+  // A snooze that runs out: the row says again what its ticket needs.
+  const due = useRef((_: string[]) => {});
+  useSnoozeEnd(Object.values(view?.tickets ?? {}), () => due.current(Object.values(now.current?.tickets ?? {}).filter((t) => t.snoozedUntil && Date.parse(t.snoozedUntil) <= Date.now()).map(keyOf)));
 
   const loadOlder = useCallback(() => {
     const before = now.current?.older;

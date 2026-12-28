@@ -379,6 +379,9 @@ pub fn message_result_text(r: &Value) -> String {
     if reason == Some("tracking") {
         return "Not sent: this ticket is on Tracking only, so it never asks for the user. If the user really must act now, turn tracking off first (update_ticket with tracking: false), then send it.".into();
     }
+    if reason == Some("snoozed") {
+        return "Kept for later: the user snoozed this ticket, so they are told when the snooze ends. Only an urgent message (urgent: true) reaches them before; use it when harm grows while it waits.".into();
+    }
     if t(r, "urgent") {
         return urgent_result_text(r);
     }

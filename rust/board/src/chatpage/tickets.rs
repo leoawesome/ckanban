@@ -80,11 +80,13 @@ impl ChatPage {
         };
         let live = &*self.d.core.reads.live;
         let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
-        let (attention, _) = attention_of(index.root(), board, &list, t, live, session.as_ref());
+        let (attention, snoozed) = attention_of(index.root(), board, &list, t, live, session.as_ref());
         let works = || live.running(board, id) || (t.main && list.direct_tasks(id).any(|k| live.running(board, &k.id)));
         let (state, at) = match attention["kind"].as_str() {
             Some(kind) => (state_of(kind), attention["since"].clone()),
             None if t.status == "done" => ("done", t.get("doneAt").cloned().unwrap_or(Value::Null)),
+            // The user put it off: what it needs isn't shown until then.
+            None if !snoozed.is_null() => ("snoozed", snoozed["attention"]["since"].clone()),
             None if works() => ("working", t.get("runStartedAt").cloned().unwrap_or(Value::Null)),
             None => ("waiting", t.get("updatedAt").cloned().unwrap_or(Value::Null)),
         };
@@ -101,15 +103,18 @@ impl ChatPage {
             "answer": answer,
             "rests": rests_json(&list, t, &attention, &|id| live.running(board, id)),
         });
+        if state == "snoozed" {
+            out["snoozedUntil"] = snoozed["until"].clone();
+        }
         if words {
             let plan = t.status == "planning" && out["answer"]["form"].is_null() && offers_start(&out["answer"]);
-            out["said"] = json!(if plan { said_of_plan(session.as_ref()) } else { said_above(t, session.as_ref()).filter(|_| own_form) });
+            out["said"] = json!(if state == "snoozed" { None } else if plan { said_of_plan(session.as_ref()) } else { said_above(t, session.as_ref()).filter(|_| own_form) });
         }
         out
     }
 
     /// `GET /api/chat-page/tickets`: every board's tickets that need the user, are ready to check or work now, the
-    /// ones that rest at a usage limit and go on by themselves (`waiting` with `rests`), and what was done since `since`
+    /// ones the user snoozed (`snoozed`, with `snoozedUntil`), the ones that rest at a usage limit and go on by themselves (`waiting` with `rests`), and what was done since `since`
     /// (the page sends its own midnight).
     pub fn all_tickets(&self, since: &str) -> Value {
         let reads = &self.d.core.reads;
@@ -132,17 +137,25 @@ impl ChatPage {
                 (_, Value::Null) => json!(last_words(attention, session().as_ref())),
                 (_, line) => line,
             };
-            out.push(json!({
+            let mut v = json!({
                 "board": slug, "boardName": r["profileName"], "id": id, "title": t.title, "state": state, "status": t.status,
                 "label": attention["label"], "ask": line, "who": people.sits(&list, t, profile), "at": at, "by": handed.get(&(slug.to_string(), id.to_string())),
                 "runsOn": self.runs_on(&list, t, profile, people, &ais),
                 "answer": self.answer_here(slug, &list, t, attention),
                 "rests": rests_json(&list, t, attention, &|id| reads.live.running(slug, id)),
-            }));
+            });
+            if state == "snoozed" {
+                v["snoozedUntil"] = r["snoozedUntil"].clone();
+            }
+            out.push(v);
         };
         if let (_, Value::Array(rows)) = reads.inbox() {
-            for r in rows.iter().filter(|r| r["snoozedUntil"].is_null()) {
+            for r in &rows {
                 let a = &r["attention"];
+                if !r["snoozedUntil"].is_null() {
+                    row(r, "snoozed", &Value::Null, Value::Null, a["since"].clone());
+                    continue;
+                }
                 row(r, state_of(a["kind"].as_str().unwrap_or("")), a, r["ask"].clone(), a["since"].clone());
             }
         }

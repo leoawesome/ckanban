@@ -12,6 +12,7 @@ mod helper_main_question;
 mod helper_opened;
 mod helper_reminders;
 mod helper_runner;
+mod helper_snooze;
 mod helper_urgent_message;
 mod launch_args;
 mod helper_tracking;
