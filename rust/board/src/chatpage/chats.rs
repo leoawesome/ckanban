@@ -1,8 +1,9 @@
 //! The chats: the list of teammates, one chat's entries (messages, replies and the board's lines, by time) and
 //! sending. The messages are the teammate's home chat on the chats' home board (`QuickChats::page_*`).
 
-use std::cell::LazyCell;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::Path;
 
 use ckanban_core::time;
@@ -203,6 +204,22 @@ fn add_marks(lines: &Reading, from: f64, to: f64, its: impl Fn(f64) -> bool, e: 
     }
 }
 
+/// A board some chat works on, with what its Claude would run on when nobody names a model (read when asked).
+struct OnBoard {
+    profile: Map<String, Value>,
+    claude: OnceCell<Option<String>>,
+}
+
+impl OnBoard {
+    fn of(profile: Map<String, Value>) -> OnBoard {
+        OnBoard { profile, claude: OnceCell::new() }
+    }
+}
+
+fn board_json(slug: &str, profile: &Map<String, Value>) -> Value {
+    json!({ "slug": slug, "name": profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(slug) })
+}
+
 impl ChatPage {
     pub(crate) fn place(&self, bot: &str) -> Result<Place, Fail> {
         let (_, home) = self.settings().map_err(|e| (500, e))?;
@@ -235,14 +252,15 @@ impl ChatPage {
             let (ais, seen) = (self.ais(), self.files.load("seen.json").unwrap_or_default());
             // Two folder listings say who has a chat: nothing is read for the others.
             let (written, told) = (self.d.chats.page_written(home), self.lines.chats(home));
-            let board = self.d.chats.profile(home).unwrap_or_default();
-            // Small settings files, read once and only when a teammate names no model.
-            let claude = LazyCell::new(|| ClaudeDefaults::read(&Default::default(), board.get("path").and_then(Value::as_str).map(Path::new)).usual_model());
-            // What a chat runs on, in the order its reply takes it: the teammate's model, the home board's, the AI's usual one.
-            let runs_on = |a: &Agent| {
+            // Small settings files, read once per board and the second only when a teammate names no model.
+            let own = OnBoard::of(self.d.chats.profile(home).unwrap_or_default());
+            let mut elsewhere: HashMap<String, OnBoard> = HashMap::new();
+            // What a chat runs on, in the order its reply takes it: the teammate's model, the board's it works on, the AI's usual one.
+            let runs_on = |a: &Agent, on: &OnBoard| {
+                let board = &on.profile;
                 let own = a.model.as_deref().filter(|m| !m.is_empty());
                 let of_board = || board.get(provider_setting_keys(&a.provider).0).and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string);
-                let usual = || if a.provider == CLAUDE { claude.clone() } else { ais.iter().find(|i| i.id == a.provider)?.default_model().map(|m| m.id.clone()) };
+                let usual = || if a.provider == CLAUDE { on.claude.get_or_init(|| ClaudeDefaults::read(&Default::default(), board.get("path").and_then(Value::as_str).map(Path::new)).usual_model()).clone() } else { ais.iter().find(|i| i.id == a.provider)?.default_model().map(|m| m.id.clone()) };
                 let model = own.map(str::to_string).or_else(of_board).or_else(usual);
                 let mut v = runs_on_json(&ais, &a.provider, model.as_deref(), a.effort.as_deref());
                 if let Some(m) = model.filter(|_| own.is_none()) {
@@ -258,10 +276,19 @@ impl ChatPage {
                 let at = Place { home: home.clone(), bot: b.id.clone() };
                 let quiet = !written.contains(&b.id) && !told.contains(&b.id);
                 let (last, fresh) = if quiet { (Value::Null, 0) } else { (self.last(&at), self.fresh(&at, &seen)) };
+                let at_home = self.d.chats.home_board(&b.id);
+                let (runs, home_board) = match &at_home {
+                    Some((slug, profile)) if slug != home => {
+                        let on = elsewhere.entry(slug.clone()).or_insert_with(|| OnBoard::of(profile.clone()));
+                        (runs_on(&self.d.chats.page_agent(&b.id, slug).unwrap_or_else(|| b.profile.agent.clone()), on), board_json(slug, profile))
+                    }
+                    Some((slug, profile)) => (runs_on(&b.profile.agent, &own), board_json(slug, profile)),
+                    None => (runs_on(&b.profile.agent, &own), Value::Null),
+                };
                 chats.push(json!({
                     "bot": b.id, "handle": b.profile.name, "label": b.profile.label, "does": b.profile.does, "main": main.as_ref() == Some(&b.id),
                     "running": self.d.chats.is_running(home, &home_id(&b.id)),
-                    "last": last, "fresh": fresh, "seenAt": seen[home][&b.id].as_f64().map(time::iso), "runsOn": runs_on(&b.profile.agent),
+                    "last": last, "fresh": fresh, "seenAt": seen[home][&b.id].as_f64().map(time::iso), "runsOn": runs, "homeBoard": home_board,
                 }));
             }
             chats.sort_by(in_order);

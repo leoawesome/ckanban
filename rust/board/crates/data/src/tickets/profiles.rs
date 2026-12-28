@@ -478,6 +478,7 @@ fn delete(w: &Writes, req: &Req, data: &DataDir, slug: &str, name: &str) -> Resu
     if !hooks.board_left(slug).is_empty() {
         hooks.stop_board(slug);
     }
+    hooks.board_deleted(slug);
     w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": null }));
     if let (Some(live), Err(e)) = (&req.live, gone)
         && e.kind() != std::io::ErrorKind::NotFound

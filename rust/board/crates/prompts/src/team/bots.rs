@@ -342,7 +342,12 @@ impl Store {
     pub fn put_configured(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>) -> io::Result<String> {
         self.put_profile(revision, id, p, ais, routines, None, None)
     }
-    pub(super) fn put_profile(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>) -> io::Result<String> {
+    pub(super) fn put_profile(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>) -> io::Result<String> {
+        self.put_profile_at(revision, id, p, ais, routines, soul, by, None)
+    }
+    /// `home`: None leaves its home board as it is, `Some(None)` takes it away. In the same write as the profile.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn put_profile_at(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>, home:Option<Option<String>>) -> io::Result<String> {
         let id_out = match id {
             Some(id) => id.to_owned(),
             None => token()?,
@@ -401,6 +406,11 @@ impl Store {
                     starts_off: !first,
                     generation: revision,
                 });
+            }
+            match home {
+                None => {}
+                Some(None) => _ = i.routing.homes.remove(&id_out),
+                Some(Some(b)) => _ = i.routing.homes.insert(id_out.clone(), key(&b)?.into()),
             }
             Ok(())
         })?;

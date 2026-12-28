@@ -21,6 +21,7 @@ import {
   type Access,
   type Profile,
 } from "./botHome";
+import { HomeBoardSheet } from "./HomeBoardSheet";
 import { BotRoutines } from "./BotRoutines";
 
 type Target = { slug: string; id: string };
@@ -408,7 +409,7 @@ function Chat({ slug, id, home, onClose, reload }: Target & { home: Home; onClos
 }
 
 /**
- * A shared teammate's profile inside its page (TeammatePage.tsx): the head with Chat, How it works (what it runs on, its instructions, Memory),
+ * A shared teammate's profile inside its page (TeammatePage.tsx): the head with Chat, How it works (what it runs on, its home board, its instructions, Memory),
  * Routines, and Access and activity. `now` and `children` are the page's own parts between them; they show while the
  * profile loads, and when it can't be read.
  */
@@ -426,7 +427,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
   const [home, setHome] = useState<Home>(),
     [error, setError] = useState(""),
     [tick, setTick] = useState(0);
-  const [panel, setPanel] = useState<"agent" | "chat" | "soul">(),
+  const [panel, setPanel] = useState<"agent" | "chat" | "soul" | "home">(),
     [notice, setNotice] = useState("");
   const flashes = { soul: useSavedFlash(), boardSoul: useSavedFlash() };
   const reload = useCallback(() => setTick((t) => t + 1), []);
@@ -452,7 +453,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
     };
   }, [path, tick]);
   const close = () => setPanel(undefined);
-  const open = (p: "agent" | "soul") => () => {
+  const open = (p: "agent" | "soul" | "home") => () => {
     reload();
     setPanel(p);
   };
@@ -477,6 +478,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
               sub={[AI_NAMES[home.profile.agent.provider], home.profile.agent.model, home.profile.agent.effort].filter(Boolean).join(" · ")}
               onClick={open("agent")}
             />
+            <Line title="Home board" sub={home.homeBoard?.name ?? "None"} onClick={open("home")} />
             {home.profile.agent.provider === "claude" && <AccountsLine onClick={onAccounts} />}
             <div className="bot-own">
               <b>Instructions only @{home.profile.name} gets</b>
@@ -523,6 +525,9 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
         />
       )}
       {home && panel === "chat" && <Chat slug={slug} id={id} home={home} reload={reload} onClose={close} />}
+      {home && panel === "home" && (
+        <HomeBoardSheet slug={slug} id={id} label={home.profile.label} now={home.homeBoard ?? null} onClose={close} onSaved={() => { reload(); refreshTeam(); }} />
+      )}
       {home && panel === "soul" && (
         <Modal
           guardKind="changes"

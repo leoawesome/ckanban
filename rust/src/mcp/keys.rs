@@ -81,7 +81,7 @@ pub(super) fn box_place(cx: &Ctx, no_box: &str) -> R<(String, Option<String>)> {
     if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
         return err(no_box);
     }
-    if let Some((board, _)) = cx.quick_chat() {
+    if let Some(board) = cx.chat_board() {
         return Ok((board.to_string(), None));
     }
     match (cx.run_profile(), cx.run_ticket()) {
@@ -169,7 +169,7 @@ static HOME_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:~|\$HOME
 
 async fn backup_file(a: &Value, cx: &Ctx) -> R<String> {
     // Inside a run or a quick chat, always its own board (like its keys); outside, the board of the folder or `profile`.
-    let slug = match cx.run_profile().or_else(|| cx.quick_chat().map(|(b, _)| b)) {
+    let slug = match cx.run_profile().or_else(|| cx.chat_board()) {
         Some(p) => p.to_string(),
         None => cx.slug(a).await?,
     };

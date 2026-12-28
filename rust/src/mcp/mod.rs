@@ -461,6 +461,12 @@ impl Ctx {
         let (board, id) = self.env.get(client::QUICK_CHAT_ENV)?.split_once('/')?;
         (!board.is_empty() && !id.is_empty()).then_some((board, id))
     }
+    /// The board a chat's tools mean when none is named: where it works. For a teammate with a home board that isn't the
+    /// board its chat is saved on (`quick_chat`).
+    pub fn chat_board(&self) -> Option<&str> {
+        let (saved_on, _) = self.quick_chat()?;
+        Some(self.env.get(client::CHAT_BOARD_ENV).filter(|b| !b.is_empty()).unwrap_or(saved_on))
+    }
     /// The teammate whose own ongoing chat this process runs in (chat id `home<teammate's id>`).
     pub fn home_chat(&self) -> Option<&str> {
         self.quick_chat()?.1.strip_prefix("home").filter(|b| !b.is_empty())
@@ -494,7 +500,7 @@ impl Ctx {
                 _ => Ok(board.to_string()),
             };
         }
-        let explicit = js::s(args, "profile").filter(|p| !js::trim(p).is_empty()).map(str::to_string).or_else(|| self.run_profile().or_else(|| self.quick_chat().map(|q| q.0)).map(str::to_string));
+        let explicit = js::s(args, "profile").filter(|p| !js::trim(p).is_empty()).map(str::to_string).or_else(|| self.run_profile().or_else(|| self.chat_board()).map(str::to_string));
         let profiles = self.client.list_profiles().await?;
         let list = profiles.as_array().cloned().unwrap_or_default();
         let slug = if self.remote.is_some() {

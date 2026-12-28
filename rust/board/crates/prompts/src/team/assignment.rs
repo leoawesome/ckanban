@@ -10,12 +10,51 @@ pub(super) struct Routing {
     pub(super) hidden: BTreeSet<String>,
     pub(super) core: Option<String>,
     pub(super) boards: BTreeMap<String, Option<String>>,
+    /// Teammate's id -> the board its Chat page chat works on. Nobody in here: the chats' own board, as always.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) homes: BTreeMap<String, String>,
 }
 
 fn conflict(e: io::Error) -> Fail {
     Fail::new(409, e.to_string())
 }
 impl Store {
+    /// Every teammate's home board, by the teammate's id. A board in here may be gone by now: the caller looks.
+    pub fn homes(&self) -> io::Result<BTreeMap<String, String>> {
+        Ok(self.current()?.routing.homes)
+    }
+    /// Sets or takes away (None) a teammate's home board. The caller has checked that the board exists.
+    pub fn set_home(&self, revision: u64, id: &str, board: Option<&str>) -> io::Result<()> {
+        self.change(revision, |i| {
+            if !i.enabled || !i.bots.iter().any(|b| b.id == id) {
+                return Err(bad("Unknown teammate ID"));
+            }
+            match board {
+                Some(b) => i.routing.homes.insert(id.into(), key(b)?.into()),
+                None => i.routing.homes.remove(id),
+            };
+            Ok(())
+        })
+    }
+    /// A deleted board is nobody's home any more, so a new board of the same name doesn't become it. True: it was one.
+    pub fn leave_home(&self, board: &str) -> io::Result<bool> {
+        for tries in (0..5).rev() {
+            let i = self.current()?;
+            if !i.routing.homes.values().any(|b| b == board) {
+                return Ok(false);
+            }
+            match self.change(i.revision, |i| {
+                i.routing.homes.retain(|_, b| b != board);
+                Ok(())
+            }) {
+                Ok(()) => return Ok(true),
+                Err(e) if tries == 0 => return Err(e),
+                // Somebody else saved in between.
+                Err(_) => {}
+            }
+        }
+        Ok(false)
+    }
     fn routing(&self, slug: Option<&str>) -> io::Result<Who> {
         let i = self.current()?;
         let g = self.scope(None)?;
@@ -46,6 +85,7 @@ impl Store {
             .and_then(|s| i.routing.boards.get(s))
             .map_or_else(|| b.settings.contains_key(if g.settings.contains_key("coreAgent") { "coreOverride" } else { "defaultTeammate" }), Option::is_some);
         let hidden = i.routing.hidden.clone();
+        let homes = i.routing.homes.clone();
         let list = Self::project(i, slug, &g, &b, true);
         w.board_override = list.default.filter(|d| Some(d) != w.core_agent.as_ref() || explicit);
         if explicit && w.board_override.is_none() {
@@ -60,6 +100,9 @@ impl Store {
                     .unwrap()
                     .clone(),
             );
+            if let Some(home) = homes.get(&bot.id) {
+                row.insert("homeBoard".into(), json!(home));
+            }
             if hidden.contains(&bot.id) { w.archive.push(row) } else { w.rows.push(row) }
         }
         Ok(w)
@@ -91,7 +134,7 @@ impl Team {
             return Err(Fail::new(400, "Teammates use global scope"));
         }
         if b.as_object().is_none_or(|o| {
-            o.keys().any(|k| !matches!(k.as_str(), "scope" | "name" | "handle" | "label" | "does" | "provider" | "model" | "effort" | "revision" | "instructions"))
+            o.keys().any(|k| !matches!(k.as_str(), "scope" | "name" | "handle" | "label" | "does" | "provider" | "model" | "effort" | "revision" | "instructions" | "homeBoard"))
         }) {
             return Err(Fail::new(400, "Use teammate profile fields only. Write its instructions with action write_instructions."));
         }
@@ -100,6 +143,12 @@ impl Team {
             None | Some(Value::Null) => None,
             Some(_) if id.is_some() => return Err(Fail::new(400, "Instructions are changed on their own, not with the profile.")),
             Some(v) => Some(v.as_str().ok_or_else(|| Fail::new(400, "instructions must be text"))?.trim()).filter(|t| !t.is_empty()),
+        };
+        // None: not said. Some(None): no home board.
+        let home = match b.get("homeBoard") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(v) => Some(Some(self.home_board(v)?)),
         };
         let _guard = self.naming_closed();
         let s = self.registry();
@@ -146,9 +195,42 @@ impl Team {
             None => roster.revision,
             Some(v) => v.as_u64().ok_or_else(|| Fail::new(400, "Invalid revision"))?,
         };
-        let key = s.put_profile(revision, id, p, &self.ais(), None, instructions, by).map_err(conflict)?;
+        let key = s.put_profile_at(revision, id, p, &self.ais(), None, instructions, by, home).map_err(conflict)?;
         self.kept_who.lock().clear();
         self.who(slug).get(&key).cloned().ok_or_else(|| Fail::new(409, "Reload Team"))
+    }
+    /// The board a home names: its slug, else its name when only one board has it.
+    fn home_board(&self, v: &Value) -> Result<String, Fail> {
+        let said = v.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| Fail::new(400, "homeBoard must be a board's slug, or null for no home board"))?;
+        let boards = self.dir.list_profiles().map_err(conflict)?;
+        if let Some(slug) = boards.iter().filter_map(|p| p.slug()).find(|s| *s == said) {
+            return Ok(slug.into());
+        }
+        let mut named = boards.iter().filter(|p| p.record.str("name").is_some_and(|n| n.trim().to_lowercase() == said.to_lowercase())).filter_map(|p| p.slug());
+        match (named.next(), named.next()) {
+            (Some(slug), None) => Ok(slug.into()),
+            _ => Err(Fail::new(404, format!("There is no one board \"{said}\". Name it by its slug (list_profiles)."))),
+        }
+    }
+    /// A teammate's home board for its Chat page chat; None: the chats' own board. Nothing else of the teammate changes.
+    pub fn set_home(&self, id: &str, home: &Value) -> Result<Option<String>, Fail> {
+        let home = if home.is_null() { None } else { Some(self.home_board(home)?) };
+        let _guard = self.naming_closed();
+        let s = self.registry();
+        let (revision, _) = s.status().map_err(conflict)?;
+        s.set_home(revision, id, home.as_deref()).map_err(conflict)?;
+        self.kept_who.lock().clear();
+        Ok(home)
+    }
+    /// `Store::leave_home` for the board that was just deleted.
+    pub fn leave_home(&self, board: &str) -> Result<bool, Fail> {
+        if !self.personal_enabled() {
+            return Ok(false);
+        }
+        let _guard = self.naming_closed();
+        let was = self.registry().leave_home(board).map_err(conflict)?;
+        self.kept_who.lock().clear();
+        Ok(was)
     }
     pub fn hide_bot(&self, slug: &str, id: &str, hide: bool, revision: u64) -> Result<(), Fail> {
         let _guard = self.naming_closed();

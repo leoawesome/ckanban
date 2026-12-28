@@ -39,6 +39,11 @@ export interface ChatPaneProps {
 
 const NONE: ChatEntry[] = [];
 
+/** What the header says after the model. */
+const whereWords = ({ main, homeBoard, does }: PageChat) =>
+  homeBoard ? `${main ? "your main teammate, " : ""}at home on ${homeBoard.name}`
+    : main ? "your main teammate, on all boards" : does || "works on all your boards";
+
 export function ChatPane(props: ChatPaneProps) {
   const { chat, page, top, onOpenTeammate } = props;
   const home = page.state?.home ?? null;
@@ -83,7 +88,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         ) : (
           <header className="chatp-head chatp-who">
             <MateFace who={chat.bot} size={32} />
-            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{model && <><b title={defaultTitle(chat.runsOn)}>{model}</b> · </>}{chat.main ? "your main teammate, on all boards" : chat.does || "works on all your boards"}</small></div>
+            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{model && <><b title={defaultTitle(chat.runsOn)}>{model}</b> · </>}{whereWords(chat)}</small></div>
             {side}
             <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} /></button>
             <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />

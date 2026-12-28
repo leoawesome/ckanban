@@ -1,5 +1,5 @@
 import { DndContext, DragOverlay, MouseSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { ChevronDownIcon, PlusIcon, StarIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
@@ -72,7 +72,7 @@ function mateWords(c: PageChat, tickets: PageTicket[] | null, open: boolean, mat
   const n = tickets ? countGroups(tickets, c.bot, mates) : null;
   const model = modelWords(c.runsOn);
   return {
-    said: c.running ? "Writing…" : lastText(c, tickets),
+    said: <>{c.homeBoard && <><em>{c.homeBoard.name}</em> · </>}{c.running ? "Writing…" : lastText(c, tickets)}</>,
     model: model && <span className="chatp-model" title={defaultTitle(c.runsOn)}><span className="sr-only">, on </span>{model}</span>,
     time: c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{when(c.last.at)}</time>,
     state: n?.needs ? <i className="needs">{needsText(n.needs)}</i> : n?.working ? <i className="working">{n.working} working</i> : null,
@@ -209,7 +209,7 @@ export function TeammateList({ foot, ...mates }: Mates & { /** What stands under
   );
 }
 
-/** Phones: who is open, whether it is the main one, its model, and how much news the others have or that one of them answered. A tap opens all teammates as a sheet. */
+/** Phones: who is open, whether it is the main one, its model, its home board, and how much news the others have or that one of them answered. A tap opens all teammates as a sheet. */
 export function TeammateButton(mates: Mates) {
   const [shown, setShown] = useState<"list" | "new" | null>(null);
   const { page, chat } = mates;
@@ -217,14 +217,17 @@ export function TeammateButton(mates: Mates) {
   const close = () => setShown(null);
   const { mark, words } = othersNews(page.state?.chats ?? [], chat);
   const model = modelWords(chat.runsOn);
+  const runs = model && <span title={defaultTitle(chat.runsOn)}>{model}</span>, home = chat.homeBoard?.name;
+  // The end is cut on a narrow phone: after "Main" the board goes first.
+  const under = (chat.main ? [<span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>, home, runs] : [runs, home]).filter(Boolean);
   return (
     <>
       <button type="button" className="chatp-open" aria-haspopup="dialog" onClick={() => setShown("list")}
-        aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model].filter(Boolean).join(", ")}${words}`}>
+        aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model, chat.homeBoard && `at home on ${chat.homeBoard.name}`].filter(Boolean).join(", ")}${words}`}>
         <MateFace who={chat.bot} size={40} />
         <span className="chatp-open-text">
           <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{mark}</span>
-          {(chat.main || model) && <small>{chat.main && <span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>}{chat.main && model && " · "}{model && <span title={defaultTitle(chat.runsOn)}>{model}</span>}</small>}
+          {under.length > 0 && <small>{under.map((x, i) => <Fragment key={i}>{i > 0 && " · "}{x}</Fragment>)}</small>}
         </span>
       </button>
       {shown === "list" && (

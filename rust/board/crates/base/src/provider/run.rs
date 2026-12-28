@@ -207,7 +207,7 @@ impl RunHandle {
 }
 
 /// A run's identity vars: each run gets its own, never the ones of a run the daemon was started from.
-pub const RUN_IDENTITY_ENV: [&str; 5] = ["CKANBAN_TEAM_TOKEN", "CKANBAN_TICKET", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", "CKANBAN_ASK"];
+pub const RUN_IDENTITY_ENV: [&str; 6] = ["CKANBAN_TEAM_TOKEN", "CKANBAN_CHAT_BOARD", "CKANBAN_TICKET", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", "CKANBAN_ASK"];
 
 /// `inheritedEnv`: the environment minus run identity vars, so a child can't act as a run it doesn't belong to.
 pub fn inherited_env(env: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {

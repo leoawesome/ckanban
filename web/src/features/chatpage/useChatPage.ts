@@ -17,8 +17,11 @@ export function useChatPage(): ChatPageData {
   const [state, setState] = useState<ChatPageState | null>(null);
   const latest = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The boards whose settings show here: where the chats are kept, and the teammates' home boards.
+  const boards = useRef(new Set<string | null>());
   const home = useRef<string | null>(null);
   home.current = state?.on ? state.home : null;
+  boards.current = new Set(state?.on ? [state.home, ...state.chats.flatMap((c) => c.homeBoard?.slug ?? [])] : []);
   const put = useCallback((s: ChatPageState) => { latest.current++; setState(s); }, []);
   const reload = useCallback(() => {
     const n = ++latest.current;
@@ -29,7 +32,7 @@ export function useChatPage(): ChatPageData {
     const soon = () => { timer.current ??= setTimeout(() => { timer.current = null; reload(); }, GAP_MS); };
     reload();
     const off = [subscribe((e) => {
-      if (e.type === "chatpage.updated" || e.type === "core-agent.updated" || (e.type === "profile.updated" && e.slug === home.current) || (e.type === "chat.updated" && e.profile === home.current && e.id.startsWith("home"))) soon();
+      if (e.type === "chatpage.updated" || e.type === "core-agent.updated" || (e.type === "profile.updated" && boards.current.has(e.slug)) || (e.type === "chat.updated" && e.profile === home.current && e.id.startsWith("home"))) soon();
     }), onReconnect(reload)];
     return () => {
       off.forEach((f) => f());

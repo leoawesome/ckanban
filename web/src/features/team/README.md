@@ -7,6 +7,8 @@ The Team page has three tabs (saved in `ckanban.team.view`):
 - **Teammates**: a card each (`TeammateList.tsx`: default first, then A to Z; All, Busy and Resting; Find from 13 teammates). A card opens the teammate at full width (`TeammatePage.tsx`: head with Chat and Start a meeting, Right now, How it works, Routines, Jobs, Meetings, Access and activity, Make default, Delete); a shared teammate's own parts are in `BotProfile.tsx`. The cards stay mounted out of sight, so going back finds the same scroll and keyboard place. When no AI is signed in it shows "Nobody can work yet" with a Sign in row per AI.
 - **Squads**: `../huddle/HuddleTemplates.tsx` (each squad's purpose and faces, a sheet with who is in it, Start a meeting, Edit or Copy to change, Reset or Delete), then past meetings (`../huddle/HuddleList`), which used to be the Huddles segment.
 
+"Home board" under "How it works" opens `HomeBoardSheet.tsx`: the board the teammate's chat on the Chat page happens on, or none. Its message has Undo.
+
 A teammate on Claude has an Accounts row under "How it works": it opens Defaults for all boards at the Claude card with the accounts open, and Back returns to the teammate (`accounts` in `TeamRequest`).
 
 The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, a switch with two big buttons, **This board** and **All boards** (each with its counts), then the open side in two columns (one on phones). Find looks on both sides: its count takes the switch's place and each match sits under its side's name. Add starts with the open side's scope. After Add, Edit or Undo the page opens the side the line is on and puts the keyboard on it (`reveal`); an Undo in the list of changes says where the line went, with Show.

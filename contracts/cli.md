@@ -702,6 +702,7 @@ Internal, not in the usage text: the board passes it in a run's `--mcp-config`. 
 | `CKANBAN_TICKET` | ticket, mcp tools | `<slug>/<ticket id>` of the board run this process is in: picks the profile, sent as `x-ckanban-run` |
 | `CKANBAN_HUDDLE_AGENT` | mcp tools | huddle participant identity (`<huddle>/<handle>/<token>`), sent as `x-ckanban-huddle-agent` |
 | `CKANBAN_QUICK_CHAT` | every BoardClient request | quick chat identity, sent as `x-ckanban-quick-chat` |
+| `CKANBAN_CHAT_BOARD` | mcp tools | the board a Chat page reply runs on when that isn't the board in `CKANBAN_QUICK_CHAT` (its teammate has a home board): what the tools mean by "this board" |
 | `CKANBAN_CALL_TOKEN` | `call` | automation check script token (required) |
 | `CKANBAN_CLAUDE_BIN` | artifact, mcp install/uninstall/status, MCP artifact tools | Claude Code binary (default `claude`) |
 | `CKANBAN_ARTIFACT_MODEL` | artifact, MCP artifact tools | model for the artifact helper session (default `haiku`) |
@@ -739,7 +740,7 @@ From a full grep of `process.env` and env-object reads under `src/`:
 | `CKANBAN_NO_LOG_COMPRESS` | any non-empty value turns off the background run log compression job |
 | `CKANBAN_SNAPSHOT_LIMIT_MS` | how long saving the folder before a message may take (default 2000 ms); tests raise it |
 | `CKANBAN_UNDO_SAVE_LIMIT_MS` | how long saving the folder before a rewind may take (default 60000 ms) |
-| `CKANBAN_TICKET`, `CKANBAN_HUDDLE_AGENT`, `CKANBAN_OUTPUT_DIR` | run identity vars: removed from the env children inherit (`inheritedEnv`), then set per run by the daemon (`CKANBAN_TICKET=<slug>/<id>`, `CKANBAN_OUTPUT_DIR=<ticket outputs>`, huddle agent `<hid>/<handle>/<token>`); `CKANBAN_QUICK_CHAT=<slug>/<chat id>` is set for quick chat runs. Terminals opened by the board drop `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CKANBAN_TICKET` |
+| `CKANBAN_TICKET`, `CKANBAN_HUDDLE_AGENT`, `CKANBAN_OUTPUT_DIR` | run identity vars: removed from the env children inherit (`inheritedEnv`), then set per run by the daemon (`CKANBAN_TICKET=<slug>/<id>`, `CKANBAN_OUTPUT_DIR=<ticket outputs>`, huddle agent `<hid>/<handle>/<token>`); `CKANBAN_QUICK_CHAT=<slug>/<chat id>` is set for quick chat runs, and `CKANBAN_CHAT_BOARD=<slug>` for a Chat page reply that runs on another board than its chat is kept on. Terminals opened by the board drop `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CKANBAN_TICKET` |
 | `CLAUDE_CONFIG_DIR` | Claude Code config folder (default `~/.claude`): `projects/` session files, usage, forks, commands; `.claude.json` is `$CLAUDE_CONFIG_DIR/.claude.json` else `~/.claude.json` |
 | `CODEX_HOME` | Codex config folder for MCP registration (default `~/.codex`) |
 | `HOME` | `~` expansion in paths typed in the UI; board browser Chrome lookup |
@@ -807,7 +808,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `run_schedule` | POST `{p}/schedules/{id}/run` | run a schedule now |
 | `schedule_history` | GET `{p}/schedules`, GET `{p}/schedules/{id}/history` | a schedule's run and edit history |
 | `schedule_job` | POST `{p}/jobs` | run a ticket or a command once at a set time |
-| `list_jobs` | GET `{p}/jobs[?ticketId=]` | list one-time jobs |
+| `list_jobs` | GET `{p}/jobs[?ticketId=]` | list one-time jobs; in a Chat page reply on a home board also this chat's own reminders |
 | `update_job` | PATCH `{p}/jobs/{id}` | change a job |
 | `cancel_job` | POST `{p}/jobs/{id}/cancel` | cancel a job |
 | `run_job_now` | POST `{p}/jobs/{id}/run` | run a job now |
@@ -941,7 +942,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look), `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global) |  |
+| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global), `homeBoard` string |  |
 | `manage_teammate` | `action`* string (list\|settings\|instructions\|write_instructions\|undo_instructions\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|avatar\|hide\|restore), `name` string, `place` string (everywhere\|board\|chat_page), `text` string, `target` integer, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `ai` string, `animal` string, `tile` string, `revision` integer |  |
 | `open_memory` | `id` string, `query` string, `profile` string, `changes` boolean | yes |
 | `keep_for_chat` | `text` string, `instead` string |  |

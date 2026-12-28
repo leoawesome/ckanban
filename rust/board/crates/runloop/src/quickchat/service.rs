@@ -149,6 +149,8 @@ struct ActiveChat {
     home_cursor: Option<u64>,
     slug: String,
     id: String,
+    /// Where this reply works, settled when it starts: a new home board counts from the next one.
+    at: WorksAt,
     /// The message this run started with, until Claude has it (a restart before then sends it again).
     prompt: String,
     writer: Writer,
@@ -158,6 +160,14 @@ struct ActiveChat {
     question: Option<Value>,
     state: Mutex<RunState>,
     done: watch::Sender<bool>,
+}
+
+/// The board a chat's replies work on: its folder, browser, saved keys, connections and memory.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct WorksAt {
+    pub slug: String,
+    /// It is the teammate's home board; else the board the chat is saved on.
+    pub home: bool,
 }
 
 /// Called after each run of a chat ends, with the board and the chat id.
@@ -441,7 +451,8 @@ impl QuickChats {
             return None;
         }
         if let Some(id)=s(c,"botId") {
-            let roster=crate::team::bots::Store::new(&self.dir.root).list(Some(slug)).ok()?;
+            let at = self.works_at(slug, s(c, "id").unwrap_or(""));
+            let roster=crate::team::bots::Store::new(&self.dir.root).list(Some(&at.slug)).ok()?;
             return self.ready(&home::talk(roster.select(id).ok()?)).err();
         }
         self.ready(&self.talk(slug, c)).err()
@@ -683,14 +694,19 @@ impl QuickChats {
     }
 
     /// Boards with a quick chat replying now: what a restart also waits for (`onRestartBusy`).
-    /// The chats replying now, for `RunLoop::active_list`.
+    /// The chats replying now, for `RunLoop::active_list`. `worksOn`: the board the reply works on, when that isn't the
+    /// one its chat is kept on.
     pub fn working(&self) -> Vec<Value> {
-        let mut runs: Vec<(String, String)> = self.runs.lock().values().map(|r| (r.slug.clone(), r.id.clone())).collect();
+        let mut runs: Vec<(String, String, String)> = self.runs.lock().values().map(|r| (r.slug.clone(), r.id.clone(), r.at.slug.clone())).collect();
         runs.sort();
         runs.into_iter()
-            .map(|(b, id)| {
+            .map(|(b, id, at)| {
                 let title = self.get(&b, &id).map(|c| s(&c, "title").map(str::to_string).unwrap_or_else(|| text::full_title(s(&c, "firstMessage")).to_string()));
-                json!({ "kind": "quickChat", "title": title, "board": b, "id": id, "carriesOn": true })
+                let mut row = json!({ "kind": "quickChat", "title": title, "board": b, "id": id, "carriesOn": true });
+                if at != b {
+                    row["worksOn"] = json!(at);
+                }
+                row
             })
             .collect()
     }
@@ -948,7 +964,8 @@ impl QuickChats {
                 return fail(409, "Wait for this home reply to finish");
             }
             let conflict = |e: std::io::Error| ChatError { status: 409, message: e.to_string() };
-            let roster = crate::team::bots::Store::new(&self.dir.root).list(Some(slug)).map_err(conflict)?;
+            let at = self.works_at(slug, &cid);
+            let roster = crate::team::bots::Store::new(&self.dir.root).list(Some(&at.slug)).map_err(conflict)?;
             let b = roster.select(bot).map_err(conflict)?;
             if cid != format!("home{bot}") {
                 return fail(409, "Unknown teammate home");
@@ -1031,15 +1048,26 @@ impl QuickChats {
     }
 
     fn start(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>, writer: Writer) {
-        self.start_run(slug, profile, c, prompt, recipient, writer, None);
+        self.start_run(slug, profile, c, prompt, recipient, writer, None, None);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn start_run(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>, writer: Writer, wake: Option<wake::Wake>) {
+    fn start_run(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>, writer: Writer, wake: Option<wake::Wake>, was_at: Option<WorksAt>) {
         let id = s(&c, "id").unwrap_or("").to_string();
         let prompt = match crate::runloop::restart_asked::told(&self.dir.root, &format!("{slug}/{id}"), "quick") {
             Some(note) => format!("{prompt}\n\n{}", crate::prompts::chat::restart_done_note(&note)),
             None => prompt,
+        };
+        // A reply that goes on after a restart stays on the board it began on (`was_at`), while that board exists.
+        let mut at = was_at.filter(|a| self.profile(&a.slug).is_some()).unwrap_or_else(|| self.works_at(slug, &id));
+        let profile = match (at.slug != slug).then(|| self.profile(&at.slug)) {
+            None => profile,
+            Some(Some(p)) => p,
+            // Deleted in this very moment.
+            Some(None) => {
+                at = WorksAt { slug: slug.into(), home: false };
+                profile
+            }
         };
         let (done, _) = watch::channel(false);
         let run = Arc::new(ActiveChat {
@@ -1048,6 +1076,7 @@ impl QuickChats {
             home_cursor: c.contains_key("botId").then(|| home::count(&c)),
             slug: slug.to_string(),
             id: id.clone(),
+            at,
             writer,
             question: page::question_of(&c, &prompt).filter(|_| wake.is_none()),
             prompt,
@@ -1116,7 +1145,8 @@ impl QuickChats {
 
     fn execute(self: Arc<Self>, run: Arc<ActiveChat>, profile: Map<String, Value>, c: Chat, again: Again) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
         Box::pin(async move {
-            let (slug, id) = (run.slug.clone(), run.id.clone());
+            // `slug`: where the chat is saved. `work`: the board this reply works on.
+            let (slug, id, work) = (run.slug.clone(), run.id.clone(), run.at.slug.clone());
             let prompt_in = run.prompt.clone();
             // If a queued reply cannot start, the chat
             // keeps the route's 409 words in `error` and the whole answer (and the message not sent) in `accountBlock`.
@@ -1126,7 +1156,7 @@ impl QuickChats {
             let run3 = run.clone();
             let got = tokio::task::spawn_blocking(move || {
                 let run = run3;
-                let talk = me.talk(&sl, &c0);
+                let talk = me.talk(&run.at.slug, &c0);
                 if recipient.is_some_and(|(face, _)| face != talk.face) {
                     if run.wake.is_none() {
                         me.hold(&sl, &cid, Map::new(), ai::block(&talk.face, "owner-missing", "This chat changed teammates.".into(), None), &unsent, &run.writer);
@@ -1157,8 +1187,8 @@ impl QuickChats {
             let mut home_memory=None;
             let mut page_note=None;
             if let Some(bot)=s(&c,"botId").map(str::to_owned) {
-                let (me,sl,cid,c0)=(self.clone(),slug.clone(),id.clone(),c.clone());
-                let (saved,memory,note)=tokio::task::spawn_blocking(move || me.prepare_home(&sl,&cid,&bot,&c0)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+                let (me,sl,at,cid,c0)=(self.clone(),slug.clone(),run.at.clone(),id.clone(),c.clone());
+                let (saved,memory,note)=tokio::task::spawn_blocking(move || me.prepare_home(&sl,&at,&cid,&bot,&c0)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
                 c=saved;
                 home_memory=Some(memory);
                 page_note=note.map(|n| if run.question.is_some() && page::acted(&c) { format!("{n}\n\n{}", page::sent_again()) } else { n });
@@ -1240,15 +1270,15 @@ impl QuickChats {
             }
             let mut setup = {
                 let me = self.clone();
-                let (sl, p, c0, t) = (slug.clone(), profile.clone(), c.clone(), talk.clone());
-                tokio::task::spawn_blocking(move || me.run_setup(&sl, &p, &c0, &t, resume)).await.map_err(|e| e.to_string())??
+                let (sl, wk, p, c0, t) = (slug.clone(), work.clone(), profile.clone(), c.clone(), talk.clone());
+                tokio::task::spawn_blocking(move || me.run_setup(&sl, &wk, &p, &c0, &t, resume)).await.map_err(|e| e.to_string())??
             };
             let live_pass = crate::runloop::live_pass::LivePass::issue(&mut setup.identity, None);
             setup.cwd = PathBuf::from(Self::chat_cwd(&c, &profile));
             // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
             let conn_key = format!("chat:{slug}/{id}");
             if let Some(conns) = self.connections.get().cloned() {
-                let (sl, k) = (slug.clone(), conn_key.clone());
+                let (sl, k) = (work.clone(), conn_key.clone());
                 let got = tokio::task::spawn_blocking(move || conns.for_run(&sl, ai, &k)).await.unwrap_or_default();
                 if let Some(tools) = setup.tools.as_mut() {
                     crate::runs::connections::add_servers(&mut tools.servers, &got.servers);
@@ -1327,7 +1357,7 @@ impl QuickChats {
                 let out = self.chats_dir(&slug).join(&id).join("outputs");
                 // A side question gets its ticket's browsers, and none of the notes: its instructions stay the ticket's.
                 let aside = side::seed(&c).and_then(|_| side::ticket(&c));
-                let browsers = board.browsers_picked_by(&slug, &id, &lease, &out, ai, aside).await;
+                let browsers = board.browsers_picked_by(&work, &id, &lease, &out, ai, aside).await;
                 // Only the daemon creates chat output folders. A screenshot finishing after
                 // deletion must never recreate one. Serialize with deletion and check the chat still exists.
                 if !browsers.servers.is_empty() {
@@ -1657,9 +1687,10 @@ impl QuickChats {
     /// `contextSpec` (the Context panel): the chat's run flags and environment, or None without a saved session;
     /// Err when the chat can't run (one an older ckanban's Telegram front desk made). Blocking.
     pub fn context_spec(&self, slug: &str, id: &str) -> Result<Option<crate::chat::context::ContextSpec>, String> {
-        let (Some(c), Some(profile)) = (self.get(slug, id), self.profile(slug)) else { return Ok(None) };
+        let work = self.works_at(slug, id).slug;
+        let (Some(c), Some(profile)) = (self.get(slug, id), self.profile(&work)) else { return Ok(None) };
         // Claude's own `/context` only reads a Claude conversation.
-        let talk = self.talk(slug, &c);
+        let talk = self.talk(&work, &c);
         if talk.ai != crate::provider::CLAUDE || talk.missing_owner() {
             return Ok(None);
         }
@@ -1667,7 +1698,7 @@ impl QuickChats {
         if !self.session_exists(&sid) {
             return Ok(None);
         }
-        let mut setup = self.run_setup(slug, &profile, &c, &talk, true)?;
+        let mut setup = self.run_setup(slug, &work, &profile, &c, &talk, true)?;
         let cwd = Self::chat_cwd(&c, &profile);
         setup.cwd = cwd.clone().into();
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
@@ -1677,8 +1708,10 @@ impl QuickChats {
     }
 
     /// The run a message of the chat starts (`runSetup`), without its folder and message: as the teammate it is with
-    /// (`talk`: its instructions, model and effort),. Blocking.
-    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, talk: &Talk, resume: bool) -> Result<RunSetup, String> {
+    /// (`talk`: its instructions, model and effort). `slug`: where the chat is saved; `work` and its `profile`: the board
+    /// it works on. Blocking.
+    #[allow(clippy::too_many_arguments)]
+    fn run_setup(&self, slug: &str, work: &str, profile: &Map<String, Value>, c: &Map<String, Value>, talk: &Talk, resume: bool) -> Result<RunSetup, String> {
         // A chat an older ckanban's Telegram front desk made took outside text: it never runs with a chat's rights.
         if js::truthy(c.get("frontDesk")) {
             return Err(FRONT_DESK_GONE.into());
@@ -1686,14 +1719,14 @@ impl QuickChats {
         // The board's saved keys first (read for each run, so a key saved meanwhile reaches the next reply); the board's
         // own variables and the chat's fixed ones win.
         let mut env = match self.key_env.get() {
-            Some(f) => f(slug),
+            Some(f) => f(work),
             None => BTreeMap::new(),
         };
         let key_names: Vec<String> = env.keys().cloned().collect();
         env.extend(self.opts.env.clone());
         let tools = match &self.opts.mcp {
-            Some(f) => f(slug),
-            None => self.tool_set(slug),
+            Some(f) => f(work),
+            None => self.tool_set(work),
         };
         let effort = match profile.get("effort").and_then(Value::as_str) {
             Some("ultracode") => Some("xhigh".to_string()),
@@ -1704,7 +1737,7 @@ impl QuickChats {
         let mut note = if c.contains_key("trip") {
             trip::note(name, slug, path, &self.chats_dir(slug).join(s(c, "id").unwrap_or("")).join("outputs"), &key_names)
         } else {
-            format!("{} {}", text::quick_chat_note(name, slug, path), text::quick_chat_keys_note(&key_names))
+            format!("{} {}", text::quick_chat_note(name, work, path), text::quick_chat_keys_note(&key_names))
         };
         let row = talk.row.as_ref();
         if let Some(p) = row.and_then(crate::team::presets::own_prompt) {
@@ -1721,10 +1754,10 @@ impl QuickChats {
             model: profile.get("model").and_then(Value::as_str).map(str::to_string),
             effort,
             tools: Some(tools),
-            identity: Identity { quick_chat: Some(format!("{slug}/{}", s(c, "id").unwrap_or(""))), ..Default::default() },
+            identity: Identity { quick_chat: Some(format!("{slug}/{}", s(c, "id").unwrap_or(""))), chat_board: (work != slug).then(|| work.to_string()), ..Default::default() },
             env,
             board: profile.clone(),
-            features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(slug)), artifacts: crate::provider::artifacts_on(Some(profile)), ultracode: false },
+            features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(work)), artifacts: crate::provider::artifacts_on(Some(profile)), ultracode: false },
             ..Default::default()
         };
         fit_to_ai(&mut setup, profile, talk.ai, on.as_ref());
@@ -1927,6 +1960,9 @@ impl QuickChats {
                     if let Some((face, _)) = &run.recipient {
                         interrupted["face"] = json!(face);
                     }
+                    if c.contains_key("botId") {
+                        interrupted["worksAt"] = json!({ "board": run.at.slug, "home": run.at.home });
+                    }
                     c.insert("interrupted".into(), interrupted);
                     if st.acted {
                         page::set_acted(&mut c, run.question.as_ref());
@@ -1959,6 +1995,7 @@ impl QuickChats {
     /// The teammates' home chats: once the Chat page is there (`set_page`), so a reply that goes on gets the page's
     /// texts, and what waits in line goes out.
     pub fn recover_homes(&self) {
+        self.drop_lost_homes();
         self.recover_some(true);
         self.page_tick();
     }
@@ -1998,6 +2035,7 @@ impl QuickChats {
         let interrupted = js::truthy(next.get("interrupted"));
         let cut = next.shift_remove("interrupted").filter(|_| interrupted);
         let generated = cut.as_ref().is_some_and(|v| v["prompt"].is_null());
+        let was_at = cut.as_ref().and_then(|v| Some(WorksAt { slug: v["worksAt"]["board"].as_str()?.into(), home: v["worksAt"]["home"] == true }));
         let pending = next.shift_remove("pending").unwrap_or_default();
         let mut texts: Vec<(String, Writer)> = Vec::new();
         for item in cut.iter().chain(pending.as_array().into_iter().flatten()) {
@@ -2037,7 +2075,7 @@ impl QuickChats {
         if !texts.is_empty() {
             let writer = Writer::join(&texts);
             let prompt = texts.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join("\n\n");
-            self.start(slug, profile, next, prompt, recipient, writer);
+            self.start_run(slug, profile, next, prompt, recipient, writer, None, was_at);
         }
     }
 

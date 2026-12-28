@@ -12,11 +12,15 @@ export interface Access {
 export type Profile = { name: string; label: string; does: string; agent: RunsOn };
 export type Page = "soul" | "boardSoul";
 export type Note = { revision: number; text: string };
+/** The board a teammate's chat on the Chat page happens on. */
+export type HomeBoard = { slug: string; name: string };
 export type Home = {
   revision: number;
   profile: Profile;
   access: Access;
   snapshot: Record<Page, Note>;
+  /** Null: none, or that board is gone. */
+  homeBoard?: HomeBoard | null;
   activity: { idle: boolean; cursor: number };
   chat: (QuickChat & { homeRetry?: string }) | null;
 };

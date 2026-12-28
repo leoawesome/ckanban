@@ -16,6 +16,8 @@ pub const DAEMON_DOWN: &str = "ckanban daemon not running, run `ckanban install`
 pub const RUN_ENV: &str = "CKANBAN_TICKET";
 pub const RUN_HEADER: &str = "x-ckanban-run";
 pub const QUICK_CHAT_ENV: &str = "CKANBAN_QUICK_CHAT";
+/// The board a teammate's chat works on, when it is saved on another one (`Identity::chat_board`).
+pub const CHAT_BOARD_ENV: &str = "CKANBAN_CHAT_BOARD";
 pub const QUICK_CHAT_HEADER: &str = "x-ckanban-quick-chat";
 pub const HUDDLE_AGENT_ENV: &str = "CKANBAN_HUDDLE_AGENT";
 pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";

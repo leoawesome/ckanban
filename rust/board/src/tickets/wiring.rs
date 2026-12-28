@@ -38,6 +38,11 @@ pub struct Wired {
     pub chats: Option<Arc<crate::quickchat::QuickChats>>,
 }
 
+/// Whether work of `active_list` is the board's: kept there, or (a teammate's chat at home) done there.
+fn works_on(work: &Value, slug: &str) -> bool {
+    work["board"] == slug || work["worksOn"] == slug
+}
+
 impl BoardHooks for Wired {
     /// A helper-rule card's Add (`ticket-cards.ts`): the line goes into "What the helper knows about you" unless it is
     /// there already (Ok(true)); a full list is refused, the user chooses what goes.
@@ -81,7 +86,7 @@ impl BoardHooks for Wired {
         s.cancel_for_delete(slug, job_ids, titles, by).iter().map(|j| s.job_view(slug, j)).collect()
     }
     fn working(&self, slug: &str) -> Vec<Value> {
-        self.runs.as_ref().map(|r| r.runs.active_list().into_iter().filter(|w| w["board"] == slug).collect()).unwrap_or_default()
+        self.runs.as_ref().map(|r| r.runs.active_list().into_iter().filter(|w| works_on(w, slug)).collect()).unwrap_or_default()
     }
 
     fn board_work(&self, slug: &str) -> Vec<Value> {
@@ -106,8 +111,8 @@ impl BoardHooks for Wired {
             r.runs.stop_board(slug);
         }
         if let Some(c) = &self.chats {
-            for x in c.working().iter().filter(|x| x["board"] == slug) {
-                c.stop(slug, x["id"].as_str().unwrap_or(""));
+            for x in c.working().iter().filter(|x| works_on(x, slug)) {
+                c.stop(x["board"].as_str().unwrap_or(slug), x["id"].as_str().unwrap_or(""));
             }
         }
         if let Some(s) = &self.schedules {
@@ -408,6 +413,11 @@ impl BoardHooks for Wired {
         out
     }
 
+    fn board_deleted(&self, slug: &str) {
+        if let Some(c) = &self.chats {
+            c.board_deleted(slug);
+        }
+    }
     fn kill_shells(&self, slug: &str) {
         if let Some(b) = &self.browsers {
             b.shells.kill(slug);

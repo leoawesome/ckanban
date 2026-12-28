@@ -747,7 +747,7 @@ async fn list_bots(a: &Value, cx: &Ctx) -> R<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| json!({"id":r["botId"],"handle":r["handle"],"label":r["label"],"does":r["does"],"runsOn":r["runsOn"],"canWork":r["canWork"],"why":r["why"]}))
+        .map(|r| json!({"id":r["botId"],"handle":r["handle"],"label":r["label"],"does":r["does"],"homeBoard":r["homeBoard"],"runsOn":r["runsOn"],"canWork":r["canWork"],"why":r["why"]}))
         .collect();
     Ok(json!({"default":team["default"],"bots":rows}).to_string())
 }

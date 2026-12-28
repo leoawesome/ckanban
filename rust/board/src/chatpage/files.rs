@@ -36,7 +36,7 @@ impl ChatPage {
         let outputs = self.d.chats.page_folder(&at.home, &at.bot);
         let mut roots = vec![outputs.clone()];
         // The teammate works in this folder, as a run does in its ticket's.
-        roots.extend(self.d.chats.profile(&at.home).and_then(|p| p.get("path")?.as_str().filter(|p| !p.is_empty()).map(PathBuf::from)));
+        roots.extend(self.d.chats.page_works_in(&at.home, &at.bot));
         roots.extend(self.outputs_of(path));
         roots.extend(self.trip_outputs(at, path));
         self.d.runs.send_from(path, &Folders { roots, outputs, chat: true })

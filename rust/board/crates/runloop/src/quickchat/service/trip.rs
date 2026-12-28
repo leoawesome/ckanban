@@ -278,6 +278,10 @@ impl QuickChats {
         }
         let run = self.runs.lock().get(&key(home, &cid)).cloned();
         let (Some(run), Some(h)) = (run.filter(|r| !r.state.lock().stop_requested), self.get(home, &cid)) else { return fail(409, "This reply was stopped.") };
+        // This very reply works there. A visit from before that board became its home may still go on.
+        if visit.is_none() && run.at.home && run.at.slug == board {
+            return fail(409, format!("You are on \"{name}\" already: it is your home board. Do it here, in this reply, without a visit."));
+        }
         let mut l = trips(&h);
         let (asked, words, depth) = match (turn, run.wake) {
             (Some(t), _) => (t.ms, t.text, 0),

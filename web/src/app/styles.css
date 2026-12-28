@@ -9554,6 +9554,12 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-sheet .tp-sub { margin: 0 0 var(--sp-3); color: var(--muted); }
 .tp-sheet .tp-foot { display: flex; flex-wrap: wrap; gap: var(--sp-3); padding-top: var(--sp-5); }
 .tp-opts { display: flex; flex-direction: column; }
+/* Home board: the boards scroll between the title and Save. */
+.modal.tp-home { display: flex; flex-direction: column; max-width: 460px; max-height: min(640px, calc(var(--page-h) - 2 * var(--sp-6))); overflow: hidden; }
+.modal.tp-home > * { flex: none; }
+.modal.tp-home > .tp-opts:not(.modal-head):not(.modal-grip) { flex: 0 1 auto; min-height: 104px; margin-inline: 0; padding-inline: calc(var(--sp-5) - var(--sp-2h)); width: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.tp-home .dk-opt { flex: none; min-height: 52px; padding-inline: var(--sp-2h); }
+.tp-home .tp-hint { padding-top: var(--sp-2h); }
 .tp-grp { margin: var(--sp-4) 0 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .tp-give { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); min-height: 56px; padding: var(--sp-2h) 0; border-bottom: 1px solid var(--border); }
 .tp-give .tp-ln-n { flex: 1 1 9em; } /* large text: the picker goes under the job */
@@ -10486,6 +10492,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-mate-line + .chatp-mate-line { margin-top: var(--sp-1); }
 .chatp-mate-line > :is(b, small, .chatp-model) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chatp-mate-line > b { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.chatp-mate em { font-style: normal; font-weight: 600; color: var(--text); }
 /* A long name is cut before its model is. */
 .chatp-model { flex: 0 0 auto; max-width: 60%; }
 .chatp-mate-line > time { flex: none; margin-left: auto; }

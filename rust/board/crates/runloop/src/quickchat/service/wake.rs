@@ -71,7 +71,7 @@ impl QuickChats {
         if rests || !page::queue(&c).is_empty() || needs_recovery(&c) || js::truthy(c.get("ticketId")) || js::truthy(c.get("accountBlock")) || js::truthy(c.get("homeRetryNext")) || upto.is_some_and(|u| woke(&c) >= u) || trips.is_some_and(|a| !trip::trips(&c).iter().any(|t| t.asked == a) || trip::trips(&c).iter().any(|t| t.asked == a && t.state == trip::State::Away)) {
             return false;
         }
-        let Ok(roster) = Store::new(&self.dir.root).list(Some(slug)) else { return false };
+        let Ok(roster) = Store::new(&self.dir.root).list(Some(&self.works_at(slug, &cid).slug)) else { return false };
         let (Ok(b), Some(profile)) = (roster.select(bot), self.profile(slug)) else { return false };
         if self.ready(&home::talk(b)).is_err() {
             return false;
@@ -102,7 +102,7 @@ impl QuickChats {
             return false;
         }
         let wake = Wake { ms: now_ms() as u64, depth, before: woke(&c), trips };
-        self.start_run(slug, profile, next.clone(), text.to_string(), recipient, By::Board.into(), Some(wake));
+        self.start_run(slug, profile, next.clone(), text.to_string(), recipient, By::Board.into(), Some(wake), None);
         self.emit(slug, &next);
         true
     }

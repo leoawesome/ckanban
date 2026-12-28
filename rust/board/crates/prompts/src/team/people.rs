@@ -153,6 +153,8 @@ impl Team {
                     out["botId"] = name.into();
                     out["origin"] = p["origin"].clone();
                     out["handle"] = p["handle"].clone();
+                    // Null also when that board was deleted a moment ago.
+                    out["homeBoard"] = text(p, "homeBoard").and_then(|h| self.profile_map(h).map(|b| json!({ "slug": h, "name": text(&b, "name").unwrap_or(h) }))).into();
                     out["eligibleDefault"] = json!(out["canWork"] == true || !out["restsTill"].is_null());
                 }
                 out

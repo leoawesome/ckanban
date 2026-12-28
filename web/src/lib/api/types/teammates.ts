@@ -16,6 +16,8 @@ export interface BoardTeammate {
   aiOf: ProviderId | null;
   isDefault: boolean;
   shared?: boolean;
+  /** The board its chat on the Chat page happens on; null: none. */
+  homeBoard?: { slug: string; name: string } | null;
   /** It can work now; if not, till when it rests (when known) and why. */
   canWork: boolean;
   restsTill: string | null;

@@ -537,7 +537,14 @@ async fn list_jobs(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
     let tid = opt_str(a, "ticketId");
     let js_ = cx.client.list_jobs(&slug, tid).await?;
-    let jobs = js_.as_array().cloned().unwrap_or_default();
+    let mut jobs = js_.as_array().cloned().unwrap_or_default();
+    // The reminders of this chat lie beside it, on another board than the one it works on.
+    if let Some(at) = reminders_board(a, cx).filter(|_| tid.is_none())
+        && let Ok(l) = cx.client.list_jobs(&at, None).await
+    {
+        let mine = |j: &&Value| is_reminder(j) && get(j, "chat").and_then(|c| s(c, "bot")) == cx.home_chat();
+        jobs.extend(l.as_array().into_iter().flatten().filter(mine).cloned());
+    }
     if jobs.is_empty() {
         return Ok(match tid {
             Some(t) => format!("Ticket {t} has no scheduled jobs."),
@@ -576,8 +583,26 @@ fn for_remote(j: &Value) -> Value {
 /// What a remote agent sees in place of a command job's command or a reminder's words.
 const HIDDEN_COMMAND: &str = "(hidden from remote agents)";
 
+/// Where this chat's reminders lie, when that isn't the board its tools mean (`Ctx::chat_board`) and none is named.
+fn reminders_board(a: &Value, cx: &Ctx) -> Option<String> {
+    let (saved_on, _) = cx.quick_chat()?;
+    (opt_str(a, "profile").is_none() && cx.chat_board() != Some(saved_on)).then(|| saved_on.to_string())
+}
+
+/// The board of the job `id` names: the one meant, or for a reminder of this chat the one it lies on.
+async fn job_board(a: &Value, cx: &Ctx) -> R<String> {
+    if let Some(at) = reminders_board(a, cx)
+        && let Some(id) = opt_str(a, "id")
+        && let Ok(l) = cx.client.list_jobs(&at, None).await
+        && l.as_array().into_iter().flatten().any(|j| is_reminder(j) && s(j, "id") == Some(id))
+    {
+        return Ok(at);
+    }
+    cx.slug(a).await
+}
+
 async fn update_job(a: &Value, cx: &Ctx) -> R<String> {
-    let slug = cx.slug(a).await?;
+    let slug = job_board(a, cx).await?;
     let mut patch = Map::new();
     if let Some(n) = s(a, "name") {
         patch.insert("name".into(), json!(n));
@@ -601,13 +626,13 @@ async fn update_job(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn cancel_job(a: &Value, cx: &Ctx) -> R<String> {
-    let slug = cx.slug(a).await?;
+    let slug = job_board(a, cx).await?;
     let j = cx.client.job_action(&slug, req_str(a, "id")?, "cancel", &cx.caller()).await?;
     Ok(format!("Cancelled: {}", job_line(&j)))
 }
 
 async fn run_job_now(a: &Value, cx: &Ctx) -> R<String> {
-    let slug = cx.slug(a).await?;
+    let slug = job_board(a, cx).await?;
     let j = cx.client.job_action(&slug, req_str(a, "id")?, "run", &cx.caller()).await?;
     if s(&j, "state") == Some("failed") {
         let msg = get(&j, "result").and_then(|r| get(r, "message")).filter(|m| !m.is_null()).map_or("unknown error".into(), |m| js::show(Some(m)));

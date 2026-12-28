@@ -143,6 +143,26 @@ test("the model stands in the list and in the header; a quiet teammate says what
   expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["What Moss keeps in mind", "Open Moss in Team", "Make main"]);
 });
 
+test("a home board starts the line in the list and stands in the header, on a phone after the model; its changes are read", async () => {
+  chats = [mate(PIP, "Pip", { homeBoard: { slug: "shop", name: "Flower shop" } }), mate(MOSS, "Moss", { does: "Sorts customer mail", homeBoard: { slug: "bakery", name: "Bakery" }, last: { at, from: "teammate", text: "Two loaves left." } })];
+  await open();
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
+  expect(rows()[0].querySelector(".chatp-said")!.textContent).toBe(", Flower shop · No messages yet");
+  expect(rows()[1].querySelector("small")!.innerHTML).toBe("<em>Bakery</em> · Two loaves left.");
+  expect(document.querySelector(".chatp-who small")!.textContent).toBe("Opus 5.6 · your main teammate, at home on Flower shop");
+  rows()[1].click();
+  await until(() => document.querySelector(".chatp-who small")!.textContent === "Opus 5.6 · at home on Bakery");
+  chats = [chats[0], mate(MOSS, "Moss", { homeBoard: { slug: "bakery", name: "Bread shop" } })];
+  await event({ type: "profile.updated", slug: "bakery" });
+  await until(() => rows()[1].textContent!.includes("Bread shop"));
+  root.unmount(); document.body.innerHTML = "";
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await open({ phone: true });
+  const top = document.querySelector<HTMLElement>(".chatp-open")!;
+  expect(top.querySelector("small")!.textContent).toBe("Main · Flower shop · Opus 5.6");
+  expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, main teammate, Opus 5.6, at home on Flower shop");
+});
+
 test("a model nobody chose is named, with a title that says it is the default; a chosen one has none", async () => {
   const runs = { ai: "claude", aiName: "Claude", model: "opus", effort: null, modelLabel: "Claude Opus 5.6", modelDefault: true };
   chats = [mate(PIP, "Pip", { runsOn: runs }), mate(MOSS, "Moss")];

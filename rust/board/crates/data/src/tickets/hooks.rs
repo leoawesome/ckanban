@@ -231,6 +231,8 @@ pub trait BoardHooks: Send + Sync {
     }
     /// A board's terminal shells end (its folder changed or it was deleted, R9).
     fn kill_shells(&self, _slug: &str) {}
+    /// The board is deleted, before anyone is told and its name is free again: it is no teammate's home board any more.
+    fn board_deleted(&self, _slug: &str) {}
     /// Tells a ticket's run something (`board.chat`, R7a); used by key cards after the keys are saved.
     fn chat_next_run(&self, _slug: &str, _id: &str, _text: &str) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async { Err(NOT_YET.to_string()) })

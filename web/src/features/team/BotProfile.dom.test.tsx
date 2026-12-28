@@ -9,6 +9,7 @@ const { BotEditor, BotProfile } = await import("./BotProfile");
 let accounts = 0;
 const { ScheduleRoutines } = await import("./BotRoutines");
 const { BotNavigation } = await import("./botHome");
+const { Toaster } = await import("../../components/toast");
 
 test("a new teammate looks around unless that is switched off", async () => {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -198,6 +199,63 @@ test("saving a teammate's own instructions says Saved beside that Save, also aft
     await until(() => notes()[0] === "✓ Saved");
   } finally {
     root.unmount();
+    globalThis.fetch = original;
+  }
+});
+
+test("Home board: None at first, picked with the keyboard, saved with an Undo; a refusal stays in the window", async () => {
+  const original = globalThis.fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const agent = { provider: "claude", effort: null, model: null };
+  const boards = [{ slug: "red", name: "Flower shop" }, { slug: "old", name: "Attic", lessUsed: true }, { slug: "blue", name: "Bakery" }];
+  const note = { text: "", revision: 0 };
+  let homeBoard: { slug: string; name: string } | null = null, refuse = true, team = 0;
+  const saved: unknown[] = [];
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (path === "/api/profiles") return Response.json(boards);
+    if (path.endsWith("/bot1/home")) {
+      if (refuse) return Response.json({ error: "The teammates changed. Try again." }, { status: 409 });
+      const slug = JSON.parse(String(init.body)).homeBoard;
+      saved.push(slug);
+      homeBoard = boards.find((b) => b.slug === slug) ?? null;
+      return Response.json({ homeBoard });
+    }
+    if (path.endsWith("/routines")) return Response.json({ look: {}, sources: { details: [] }, suggestions: [] });
+    return Response.json({ profile: { name: "pip", label: "Pip", agent, does: "" }, homeBoard, snapshot: { soul: note, boardSoul: note }, access: { agent, connections: [] }, activity: { idle: true, cursor: 0 }, revision: 1 });
+  }) as any;
+  const all = <T extends HTMLElement>(q: string) => [...document.querySelectorAll<T>(q)];
+  const button = (label: string) => all<HTMLButtonElement>("button").find((b) => b.textContent!.trim() === label)!;
+  const row = () => all("[aria-label='How it works'] button").find((b) => b.textContent!.startsWith("Home board"))!;
+  const radios = () => all("[role=radiogroup] [role=radio]");
+  try {
+    root.render(<><BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => { team++; }} onMemory={() => {}} onAccounts={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile><Toaster /></>);
+    (await until(row)).click();
+    await until(() => radios().length === 4);
+    expect(document.querySelector(".modal h3")!.textContent).toBe("Pip’s home board");
+    expect(radios().map((r) => r.querySelector("b")!.textContent)).toEqual(["No home board", "Flower shop", "Bakery", "Attic"]);
+    expect(radios()[0].getAttribute("aria-checked")).toBe("true");
+    expect(button("Save").disabled).toBe(true);
+    expect(document.querySelector(".modal .tp-hint")).toBeNull();
+    const arrow = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    radios()[0].focus();
+    arrow();
+    await until(() => radios()[1].getAttribute("aria-checked") === "true");
+    arrow();
+    await until(() => radios()[2].getAttribute("aria-checked") === "true");
+    expect(document.querySelector(".modal .tp-hint")!.textContent).toStartWith("Your chat with Pip happens in Bakery.");
+    button("Save").click();
+    await until(() => document.querySelector(".modal [role=alert]")?.textContent?.includes("Try again"));
+    refuse = false;
+    button("Save").click();
+    await until(() => !document.querySelector(".modal") && row().textContent!.includes("Bakery"));
+    expect(document.querySelector(".toast")!.textContent).toContain("Pip’s home is Bakery");
+    all<HTMLButtonElement>(".toast button").find((b) => b.textContent!.startsWith("Undo"))!.click();
+    await until(() => row().textContent === "Home boardNone");
+    expect(saved).toEqual(["blue", null]);
+    expect(team).toBe(2);
+  } finally {
+    root.unmount();
+    document.body.innerHTML = "";
     globalThis.fetch = original;
   }
 });

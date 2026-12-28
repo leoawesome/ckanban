@@ -27,8 +27,10 @@ export interface PageChat {
   does: string;
   /** The page's own main teammate, else the default one. */
   main: boolean;
-  /** On the chats' home board. `modelDefault`: nobody chose this model for the teammate, it is the board's or its AI's now. */
+  /** On the board its replies run on. `modelDefault`: nobody chose this model for the teammate, it is the board's or its AI's now. */
   runsOn: RunsOn & { modelDefault?: true };
+  /** The board its replies here run on; null (or missing from an older board): none, it visits a board for each request. */
+  homeBoard?: { slug: string; name: string } | null;
   running: boolean;
   /** The newest thing said; `what` only with "board", `board` and `ticketId` only of a line about a ticket. Null: nothing yet. */
   last: { at: string; from: "you" | "teammate" | "board"; text: string; what?: ChatNews["what"] | "reminder"; board?: string; ticketId?: string } | null;

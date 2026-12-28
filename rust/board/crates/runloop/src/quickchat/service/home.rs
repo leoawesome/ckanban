@@ -49,7 +49,51 @@ pub(super) fn talk(bot: &Bot) -> Talk {
         gone: None,
     }
 }
+/// What the user calls a board.
+pub(super) fn name_of(slug: &str, profile: &Map<String, Value>) -> String {
+    s(profile, "name").filter(|n| !n.is_empty()).unwrap_or(slug).to_string()
+}
+
 impl QuickChats {
+    /// The teammate's home board with its settings; None without one, and when that board is gone. A small file or two.
+    pub fn home_board(&self, bot: &str) -> Option<(String, Map<String, Value>)> {
+        let slug = Store::new(&self.dir.root).homes().ok()?.remove(bot)?;
+        let profile = self.profile(&slug)?;
+        Some((slug, profile))
+    }
+
+    /// Board `slug` was deleted: it is nobody's home any more, so a new board of the same name doesn't become it.
+    pub fn board_deleted(&self, slug: &str) {
+        match self.team.get().map(|t| t.leave_home(slug)) {
+            Some(Ok(true)) => self.bus.emit_json(json!({ "type": "core-agent.updated" })),
+            Some(Err(e)) => eprintln!("[board] home board {slug}: {}", e.message),
+            _ => {}
+        }
+    }
+
+    /// The same for boards that went while the program was off, or whose `board_deleted` couldn't be saved.
+    pub(super) fn drop_lost_homes(&self) {
+        let homes: std::collections::BTreeSet<String> = Store::new(&self.dir.root).homes().unwrap_or_default().into_values().collect();
+        for slug in homes.iter().filter(|b| self.profile(b).is_none()) {
+            self.board_deleted(slug);
+        }
+    }
+
+    /// Where the next reply of chat `id`, saved on board `slug`, works: a teammate's chat on the Chat page on its home
+    /// board, everything else where it is saved. Asked anew for every reply, so a new home needs no move of the chat.
+    pub(super) fn works_at(&self, slug: &str, id: &str) -> WorksAt {
+        let home = id.strip_prefix("home").filter(|_| self.on_page(slug)).and_then(|bot| self.home_board(bot));
+        home.map_or_else(|| WorksAt { slug: slug.into(), home: false }, |(slug, _)| WorksAt { slug, home: true })
+    }
+
+    /// The folder this teammate's chat works in now: its running reply's board, else the next one's.
+    pub fn page_works_in(&self, slug: &str, bot: &str) -> Option<PathBuf> {
+        let cid = page::home_id(bot);
+        let now = self.runs.lock().get(&key(slug, &cid)).map(|r| r.at.slug.clone());
+        let profile = self.profile(&now.unwrap_or_else(|| self.works_at(slug, &cid).slug))?;
+        s(&profile, "path").filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
     pub(super) fn access(&self, slug: &str, a: &Agent) -> Value {
         let ai = a.provider.as_str();
         let ids = self
@@ -79,7 +123,9 @@ impl QuickChats {
     ) -> io::Result<Value> {
         let store = Store::new(&self.dir.root);
         let global = store.list(None)?;
-        let roster = store.list(Some(slug))?;
+        // A teammate at home on another board runs there as that board has it.
+        let at = parts.first().filter(|_| parts.get(1).is_some_and(|a| a == "message")).map(|id| self.works_at(slug, &page::home_id(id)));
+        let roster = store.list(Some(at.as_ref().map_or(slug, |a| &a.slug)))?;
         if global.revision != roster.revision {
             return Err(Error::other("Teammate list changed"));
         }
@@ -126,6 +172,7 @@ impl QuickChats {
                 });
                 Ok(
                     json!({"id":id,"revision":global.revision,"profile":profile,"access":self.access(slug,&bot.profile.agent),
+                    "homeBoard":self.home_board(id).map(|(slug, p)| json!({"slug":slug,"name":name_of(&slug, &p)})),
                     "snapshot":store.snapshot(id,slug)?,"chat":chat,
                     "activity":{"idle":idle,"cursor":cursor}}),
                 )
@@ -149,6 +196,14 @@ impl QuickChats {
                 // Open pages name what each teammate runs on.
                 self.bus.emit_json(json!({ "type": "core-agent.updated" }));
                 Ok(json!({"id":id,"revision":global.revision+1}))
+            }
+            // Its Chat page chat works on this board from the next message on; null: on the chats' own board again.
+            "home" => {
+                let team = self.team.get().ok_or_else(|| Error::other("The board is still starting. Try again in a moment."))?;
+                let to = body.get("homeBoard").ok_or_else(|| Error::other("homeBoard must be a board's slug or null"))?;
+                team.set_home(id, to).map_err(|e| Error::other(e.message))?;
+                self.bus.emit_json(json!({ "type": "core-agent.updated" }));
+                Ok(json!({ "homeBoard": self.home_board(id).map(|(slug, p)| json!({"slug":slug,"name":name_of(&slug, &p)})) }))
             }
             "message" => {
                 let retry = body.get("retry");
@@ -384,6 +439,7 @@ impl QuickChats {
     pub(super) fn prepare_home(
         &self,
         slug: &str,
+        at: &WorksAt,
         cid: &str,
         id: &str,
         c: &Chat,
@@ -395,20 +451,24 @@ impl QuickChats {
         if bot.id != id {
             return Err(Error::other("Wrong teammate"));
         }
-        let notes = Store::new(&self.dir.root).snapshot(id, slug)?;
+        let notes = Store::new(&self.dir.root).snapshot(id, &at.slug)?;
         let on_page = self.on_page(slug);
         let mut stamp = json!([bot.generation, bot.profile, notes.revisions()]);
         // Switching the page on or off starts a new session: the page's texts belong to its own turns only.
         if on_page {
             stamp.as_array_mut().expect("made above").push(json!("chat page"));
         }
+        // On another board than before it starts anew there: another folder, other tools and another board's memory.
+        if at.slug != slug {
+            stamp.as_array_mut().expect("made above").push(json!({ "board": at.slug }));
+        }
         let mut memory = format!("You are {} (@{}). {}", bot.profile.label, bot.profile.name, bot.profile.does);
-        for part in [notes.context(), crate::team::memory::for_run(&self.dir, slug, &bot.profile.agent.provider, None, true)] {
+        for part in [notes.context(), crate::team::memory::for_run(&self.dir, &at.slug, &bot.profile.agent.provider, None, true)] {
             if !part.is_empty() {
                 memory.push_str(&format!("\n{part}"));
             }
         }
-        let note = on_page.then(|| self.page_note(slug, id));
+        let note = on_page.then(|| self.page_note(slug, id, at));
         if c.get("homeStamp") == Some(&stamp) && !(on_page && page::is_long(c, now_ms())) {
             return Ok((c.clone(), memory, note));
         }
@@ -484,7 +544,7 @@ async fn a_home_chat_carries_the_note_only_once_something_was_written() -> io::R
     let memory = || -> io::Result<String> {
         let bot = store.list(None)?.select(&id)?.clone();
         let chat = c.save(SLUG, obj(json!({"id":cid,"botId":id,"homeBot":bot})));
-        Ok(c.prepare_home(SLUG, &cid, &id, &chat)?.1)
+        Ok(c.prepare_home(SLUG, &c.works_at(SLUG, &cid), &cid, &id, &chat)?.1)
     };
     let none = memory()?;
     assert!(none.starts_with("You are ") && !none.contains("Your own instructions") && !none.ends_with('\n'), "{none}");
