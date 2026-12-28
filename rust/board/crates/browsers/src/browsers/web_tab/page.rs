@@ -130,7 +130,9 @@ fn guards() -> Vec<(&'static str, Value)> {
         // Documents only: their answers are read for a redirect to something that isn't a web page, a file to save or a
         // password question (which Chrome only tells about when it also held the request itself).
         ("Fetch.enable", json!({ "patterns": [documents("Request"), documents("Response")], "handleAuthRequests": true })),
-        ("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "iframe" }] })),
+        // Frames wait until they are guarded too. Chrome holds the page's workers as well then, also when only frames are
+        // asked for, and tells nobody: so they are asked for, to let them go (`worker_in`).
+        ("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "iframe" }, { "type": "worker" }] })),
     ]
 }
 
@@ -270,6 +272,12 @@ impl Page {
         }
         self.cdp.post("Runtime.runIfWaitingForDebugger", json!({}), Some(session));
         self.frames.lock().insert(frame.into(), session.into());
+    }
+
+    /// A worker of the page or of a frame (`parent`) waits to start: it shows nothing, so it goes, and is left alone.
+    pub fn worker_in(&self, parent: &str, session: &str) {
+        self.cdp.post("Runtime.runIfWaitingForDebugger", json!({}), Some(session));
+        self.cdp.post("Target.detachFromTarget", json!({ "sessionId": session }), Some(parent));
     }
 
     pub fn frame_out(&self, session: &str) {

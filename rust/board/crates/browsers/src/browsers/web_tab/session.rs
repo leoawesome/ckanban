@@ -1020,7 +1020,7 @@ impl Session<'_> {
             "Page.screencastFrame" => self.live_picture(&target, &session, &p),
             "Target.attachedToTarget" => {
                 if let (Some(s), Some(f)) = (p["sessionId"].as_str(), p["targetInfo"]["targetId"].as_str()) {
-                    page.frame_in(f, s);
+                    if p["targetInfo"]["type"] == json!("worker") { page.worker_in(&session, s) } else { page.frame_in(f, s) }
                 }
             }
             "Target.detachedFromTarget" => page.frame_out(p["sessionId"].as_str().unwrap_or("")),

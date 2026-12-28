@@ -68,6 +68,12 @@ const PAGES: Record<string, string> = {
   "/mail": page("Mail", `<a href="mailto:a@example.com" style="${at(20, 20)}">Mail</a><button style="${at(20, 80)}" onclick="location='mailto:b@example.com'">Script</button><a target=_blank href="mailto:c@example.com" style="${at(20, 140)}">New window</a><button style="${at(20, 200)}" onclick="document.body.append(Object.assign(document.createElement('iframe'),{src:'mailto:d@example.com'}));document.title='framed'">Frame</button>`),
   "/mail-early": page("Early", `<button style="${at(20, 20)}" onclick="location='mailto:f@example.com'">Mail</button><img src=/silent>`),
   "/mail-loop": page("Loop", "", `location = "mailto:e@example.com"`),
+  // A helper of the page's own, one that this helper starts, and one of a frame of another site.
+  "/workers": page("Workers", `<iframe src="http://localhost:PORT/worker-frame"></iframe>`, `const said = new Set(), tell = (x) => { said.add(x); document.title = "work: " + [...said].sort(); };
+    const code = (c) => URL.createObjectURL(new Blob([c], { type: "text/javascript" }));
+    addEventListener("message", (e) => tell(e.data));
+    new Worker(code("postMessage('page'); new Worker(URL.createObjectURL(new Blob([\\"postMessage('nested')\\"]))).onmessage = (e) => postMessage(e.data);")).onmessage = (e) => tell(e.data);`),
+  "/worker-frame": page("Worker frame", "", `new Worker(URL.createObjectURL(new Blob(["postMessage('frame')"]))).onmessage = (e) => parent.postMessage(e.data, "*");`),
   "/flood": page("Flood", "", `setInterval(() => { window.open("/second"); window.open(""); window.open("mailto:a@example.com"); window.open("file:///etc/passwd"); }, 100)`),
 };
 
@@ -762,6 +768,11 @@ describe.skipIf(!CHROME)("the user's own browser on a ticket", () => {
     w.send({ t: "tap", x: 60 / 390, y: 40 / 700 });
     await w.until("the tap", titled("clicked"));
     await end(w);
+  });
+
+  // WhatsApp stayed on its loading screen: Chrome held the page's workers and told nobody.
+  test("a page's workers run, those of a worker and of a frame of another site too", async () => {
+    await visit(await ticket("Workers"), "/workers", "work: frame,nested,page");
   });
 
   test("a page can't notice it", async () => {
