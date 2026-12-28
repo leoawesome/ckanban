@@ -8527,6 +8527,19 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .chat-log .conv-msg.user :is(pre, .code-block) code { background: none; color: inherit; }
 .chat-log .conv-msg.user ::selection { background: var(--on-me-bubble); color: var(--me-bubble); }
 .chat-log .conv-msg.user:focus-visible, .chat-log .conv-msg.user :focus-visible { outline-color: var(--on-me-bubble); }
+/* Words quoted with "Ask" in a sent message: a line at the left and smaller, softer text, so the sender's own words
+   stand out. Mixed from the bubble's own text colour, so it fits every bubble in light and dark. The comment sits close
+   under its quote; the next quote starts further down. Draft cards in replies keep their own look (.draft-card). */
+:is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md blockquote {
+  margin: var(--sp-5) 0 0; padding: 0 0 0 var(--sp-3h); border-left: 3px solid color-mix(in srgb, currentColor 60%, transparent);
+  color: color-mix(in srgb, currentColor 76%, transparent); font-size: var(--fs-md); line-height: 1.5;
+}
+:is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md blockquote + :not(blockquote) { margin-top: var(--sp-2h); }
+:is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md blockquote :is(ul, ol) { margin-block: 0.5em; }
+/* A quote inside a quote: its own line, no softer than the quote around it. */
+:is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md blockquote blockquote { margin-top: var(--sp-3); color: inherit; }
+:is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md :is(blockquote, blockquote > *):first-child { margin-top: 0; }
+:is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md blockquote > :last-child { margin-bottom: 0; }
 /* Editing a message Claude hasn't read: the box turns back into a plain field. */
 .chat-log .conv-msg.user.editing { background: var(--them-bubble); color: var(--text); }
 .chat-log .conv-msg.user.editing .queued-actions .btn:not(.primary) { background: var(--surface); color: var(--text); border-color: transparent; }
