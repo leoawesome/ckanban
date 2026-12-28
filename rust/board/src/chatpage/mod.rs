@@ -9,6 +9,7 @@
 //! through the hooks `rust/src/board_mode.rs` sets.
 
 pub mod answers;
+pub mod asked;
 pub mod chats;
 pub mod files;
 pub mod handed;

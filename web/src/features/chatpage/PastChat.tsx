@@ -53,7 +53,7 @@ export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChan
         {!view && !failed && <div className="muted" role="status"><span className="spinner" /> Loading the message…</div>}
         {failed && <p role="alert">Couldn't load the message. <button type="button" className="btn small" onClick={() => void reload()}>Retry</button></p>}
         {older === "failed" && <div className="load-earlier" role="status"><span className="small">Couldn't load older messages. </span><button type="button" className="btn ghost small" onClick={loadOlder}>Retry</button></div>}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} onOpenTicket={onOpenTicket} onChange={onChange} />
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} who={chat} onOpenTicket={onOpenTicket} onChange={onChange} />
       </div>
       <div className="chatp-past">
         <span>You're looking at older messages.</span>

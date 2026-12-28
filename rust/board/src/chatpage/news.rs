@@ -562,7 +562,7 @@ impl ChatPage {
                 let title = self.d.core.index.list(&k.0).get(&k.1).map(|t| t.title.clone()).unwrap_or_default();
                 // Another time the same state comes back it was told something else in between, at another time.
                 let once = format!("{id}:{state}@{}", e.told_at);
-                self.write_line(&self.seen_place(&e.at.home, &e.at.bot), Line { what: what.into(), ticket: Some(k.clone()), title, text, key: Some(once) }).map(|_| ())
+                self.write_line(&self.seen_place(&e.at.home, &e.at.bot), Line { what: what.into(), ticket: Some(k.clone()), title, text, key: Some(once), ..Line::default() }).map(|_| ())
             }
             _ => Ok(()),
         }
@@ -608,7 +608,8 @@ impl ChatPage {
         // From the question of the last reply: what came while the teammate wrote it isn't in it.
         let last = (1..=rows).rev().take(20).filter_map(|n| chats.page_row(home, bot, n).ok()).find(|r| r["assistant"].is_string());
         let now = time::now_ms();
-        let from = last.and_then(|r| r["sourceMs"].as_f64().filter(|m| *m > 0.0).or_else(|| time::value_ms(r.get("at")))).unwrap_or(0.0).max(now - SINCE_DAYS * 86_400_000.0);
+        let from = last.and_then(|r| r["sourceMs"].as_f64().filter(|m| *m > 0.0).or_else(|| time::value_ms(r.get("at")))).unwrap_or(0.0);
+        let (told, from) = (from, from.max(now - SINCE_DAYS * 86_400_000.0));
         let mut seen: HashSet<Key> = HashSet::new();
         let at = super::Place { home: home.into(), bot: bot.into() };
         let news = self.lines.since(&at, from);
@@ -623,14 +624,18 @@ impl ChatPage {
         let record = self.record().unwrap_or_default();
         let (own, others): (Vec<Key>, Vec<Key>) = keys.into_iter().partition(|k| record.contains_key(k));
         let now = |l: Vec<Key>| l.iter().map(|k| self.ticket(&k.0, &k.1)).collect::<Vec<Value>>();
-        [since_text(now(own)), others_text(now(others))].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
+        [since_text(now(own)), others_text(now(others)), self.asked_since(&at, told)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 }
 
 /// Another's words inside the board's text: one line in quotes, that can't close the quote or open a tag.
 pub fn quote(s: &str) -> String {
+    quote_up_to(s, QUOTE_MAX)
+}
+
+pub(super) fn quote_up_to(s: &str, max: usize) -> String {
     let one = s.split_whitespace().collect::<Vec<_>>().join(" ").replace('<', "‹").replace('>', "›");
-    let cut: String = one.chars().take(QUOTE_MAX).collect();
+    let cut: String = one.chars().take(max).collect();
     json!(if cut.len() < one.len() { format!("{cut}…") } else { cut }).to_string()
 }
 

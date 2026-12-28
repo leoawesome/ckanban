@@ -23,7 +23,7 @@ import type { BoardWork, Health, Profile, RepoKind, SetupDetection, Snippet, Sni
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, VisitedPage, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
-import type { ChatPageState, ChatRules, PageChatSearch, PageChatView, PageTicket } from "./types/chatpage";
+import type { ChatPageState, ChatRules, Exchange, PageChatSearch, PageChatView, PageTicket } from "./types/chatpage";
 import type { DreamChange, DreamDay, DreamingState, Suggestions } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
@@ -459,6 +459,8 @@ export const api = {
   /** A teammate's visit to another board (`PageVisit`): no answer comes from a stopped one. */
   stopVisit: (bot: string, board: string, chat: string) => req<{ ok: true; stopped: boolean }>("POST", `${pageChatAt(bot)}/trips/${encodeURIComponent(board)}/${encodeURIComponent(chat)}/stop`, {}),
   visitAgain: (bot: string, board: string, chat: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/trips/${encodeURIComponent(board)}/${encodeURIComponent(chat)}/again`, {}),
+  /** What two teammates wrote to each other, newest page first; `before`: an `older`. */
+  exchange: (bot: string, board: string, chat: string, before?: number) => req<Exchange>("GET", `${pageChatAt(bot)}/talks/${encodeURIComponent(board)}/${encodeURIComponent(chat)}${before !== undefined ? `?before=${before}` : ""}`),
   /** The user has the chat in front of them: its new lines count no more. */
   seenPageChat: (bot: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/seen`, {}),
   searchPageChat: (bot: string, q: string, from?: string) =>

@@ -138,7 +138,7 @@ impl ChatPage {
     }
 
     /// The chat whose reply this pass belongs to, while the page is on; None for every other caller.
-    fn chat_by(&self, live: &Live) -> Option<Place> {
+    pub(super) fn chat_by(&self, live: &Live) -> Option<Place> {
         if !live.proven() || live.seat != Seat::Quick {
             return None;
         }
@@ -210,7 +210,8 @@ impl ChatPageHook for Ear {
     fn writer(&self, live: &Live) -> Option<String> {
         let p = self.0.upgrade()?;
         let at = p.chat_by(live)?;
-        Some(p.name_of(&at.bot))
+        // One who was asked writes in its own name, also when the ticket reports to the chat of the one who asked.
+        Some(p.name_of(&p.d.chats.trip_actor(&live.board, &live.id).unwrap_or(at.bot)))
     }
 }
 

@@ -11,6 +11,9 @@
 //!   The answer's row and the end of those trips are one write (`patch`), so an answer is neither lost nor given twice:
 //!   a wake that anything cuts off finds its trips still there and comes again (`trips_tick`).
 //! - It has nothing to do with the tickets' news: `homeWoke` stays as it is.
+//! - A message to another teammate (`talk.rs`) is a trip too: its chat is that teammate's (`Trip::to`). Every trip's own
+//!   chat can send such messages in turn. So the chat a trip was sent from (`of`) is a teammate's own or another trip's,
+//!   and a trip is over only when everybody it asked has answered.
 use super::*;
 use crate::prompts::js::context;
 use crate::team::bots::Store;
@@ -67,6 +70,78 @@ pub struct Trip {
     /// The user pressed Try again while its question's answer was being written: that answer doesn't know what it
     /// brings, so it gets one of its own. Until the next answer starts.
     pub again: bool,
+    /// The other teammate whose chat it is (`talk.rs`), and its name then; "": the teammate itself went.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub to: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub to_name: String,
+    /// Only with `to`: the question whose answer was being written when this was sent, 0 for none. While that one is still
+    /// here the user hasn't heard of it: this one's answer is for both, and nothing answers it before.
+    #[serde(skip_serializing_if = "none")]
+    pub after: u64,
+    /// The reply its line stands under, when that isn't `asked`'s (`place`).
+    #[serde(skip_serializing_if = "none")]
+    pub row: u64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn none(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Trip {
+    fn is(&self, board: &str, chat: &str) -> bool {
+        self.board == board && self.chat == chat
+    }
+
+    /// Who or what it is, for the user.
+    fn called(&self) -> &str {
+        if self.to.is_empty() { &self.name } else { &self.to_name }
+    }
+}
+
+/// The question that this one goes on from and that the user hasn't heard of (`Trip::after`).
+fn before(l: &[Trip], asked: u64) -> Option<u64> {
+    let a = l.iter().find(|t| t.asked == asked && t.after > 0)?.after;
+    l.iter().any(|t| t.asked == a).then_some(a)
+}
+
+/// The trips one answer is for: the question's, and those of the one it goes on from. Of a chat only the newest.
+fn group(l: &[Trip], asked: u64) -> Vec<Trip> {
+    let mut out: Vec<Trip> = l.iter().filter(|t| t.asked == asked).cloned().collect();
+    if let Some(a) = before(l, asked) {
+        let old: Vec<Trip> = l.iter().filter(|t| t.asked == a && !out.iter().any(|o| o.is(&t.board, &t.chat))).cloned().collect();
+        out.splice(0..0, old);
+    }
+    out
+}
+
+fn in_group(l: &[Trip], t: &Trip, asked: u64) -> bool {
+    t.asked == asked || before(l, asked) == Some(t.asked)
+}
+
+/// The reply a trip's line stands under: while the user hasn't heard anything since, the one of the first question.
+fn place(l: &[Trip], asked: u64) -> u64 {
+    let row = |a: u64| l.iter().find(|t| t.asked == a && t.row > 0).map(|t| t.row);
+    let first = before(l, asked);
+    row(asked).or_else(|| first.map(|a| row(a).unwrap_or(a))).unwrap_or(asked)
+}
+
+/// Before a trip goes on from question `asked`: what that one went on from becomes part of it, so a long talk keeps one
+/// or two trips for each chat however long it gets.
+fn fold(l: &mut Vec<Trip>, asked: u64) {
+    if before(l, asked).is_none() {
+        return;
+    }
+    let (row, mine) = (place(l, asked), group(l, asked));
+    let all = l.clone();
+    l.retain(|t| !in_group(&all, t, asked));
+    l.extend(mine.into_iter().map(|t| Trip { asked, after: 0, row, ..t }));
+}
+
+/// The answer that wake `ms` was to write to question `asked` waits: the wake wrote on to a teammate.
+fn goes_on(l: &[Trip], asked: u64, ms: u64) -> bool {
+    l.iter().any(|t| t.asked == ms && t.after == asked)
 }
 
 pub(super) fn trips(c: &Map<String, Value>) -> Vec<Trip> {
@@ -84,33 +159,66 @@ fn put(c: &mut Map<String, Value>, l: &[Trip]) {
 /// An answer to this question starts now: it knows all its trips (`Trip::again`).
 pub(super) fn none_again(c: &mut Map<String, Value>, asked: u64) {
     let mut l = trips(c);
-    l.iter_mut().filter(|t| t.asked == asked).for_each(|t| t.again = false);
+    let all = l.clone();
+    l.iter_mut().filter(|t| in_group(&all, t, asked)).for_each(|t| t.again = false);
     put(c, &l);
 }
 
-/// The questions whose trips have all ended and that wait for their answer, oldest first. One whose trips were all
-/// stopped gets none.
+/// Whether this question waits for its answer now: all its trips have ended, and not all of them were stopped.
+pub(super) fn ready(l: &[Trip], asked: u64) -> bool {
+    let of = group(l, asked);
+    !l.iter().any(|t| t.after == asked) && of.iter().all(|t| t.state != State::Away) && of.iter().any(|t| t.state != State::Stopped)
+}
+
+/// The oldest question that is `ready`.
 fn due(l: &[Trip]) -> Option<u64> {
     let mut asked: Vec<u64> = l.iter().map(|t| t.asked).collect();
     asked.sort_unstable();
     asked.dedup();
-    asked.into_iter().find(|a| {
-        let mut of = l.iter().filter(|t| t.asked == *a);
-        of.clone().all(|t| t.state != State::Away) && of.any(|t| t.state != State::Stopped)
-    })
+    asked.into_iter().find(|a| ready(l, *a))
 }
 
-/// `patch`'s two words of its own for `homeTrips`: `homeTripsDone` (this question has its answer) and `homeTripsTold`
-/// (a turn of the user that began then was told of the trips stopped before it). Both leave out what is on its way.
+/// For a trip's own chat: everybody it asked is through, so it gets their answers, all in one message. Up to which
+/// question they are; None: nobody was asked, someone still works, or all were stopped.
+fn all_back(l: &[Trip]) -> Option<u64> {
+    let over = l.iter().all(|t| t.state != State::Away) && l.iter().any(|t| t.state != State::Stopped);
+    l.iter().map(|t| t.asked).max().filter(|_| over)
+}
+
+/// In a teammate's own chat: the teammates whose exchange the user stopped, by id, and when (ms). Until a later message of
+/// the user no reply there writes to them, also not in a new exchange.
+const HOME_HALTED: &str = "homeHalted";
+
+/// The user wants these teammates again (`keep` says which stay stopped).
+fn unhalt(c: &mut Map<String, Value>, keep: impl Fn(&str, f64) -> bool) {
+    let Some(mut m) = c.get(HOME_HALTED).and_then(Value::as_object).cloned() else { return };
+    m.retain(|to, at| keep(to, at.as_f64().unwrap_or(0.0)));
+    if m.is_empty() {
+        c.shift_remove(HOME_HALTED);
+    } else {
+        c.insert(HOME_HALTED.into(), Value::Object(m));
+    }
+}
+
+/// `patch`'s words of its own for `homeTrips`: `homeTripsDone` (this question has its answer), `homeTripsTold`
+/// (a turn of the user that began then was told of the trips stopped before it) and, in a trip's own chat, `tripHeard`
+/// (it has read the answers of everybody asked up to then). All leave out what is on its way.
 pub(super) fn clear(c: &mut Map<String, Value>, patch: &mut Map<String, Value>) {
     let (done, told) = (patch.shift_remove("homeTripsDone").and_then(|v| v.as_u64()), patch.shift_remove("homeTripsTold").and_then(|v| v.as_f64()));
-    if done.is_none() && told.is_none() {
+    let heard = patch.shift_remove("tripHeard").and_then(|v| v.as_u64());
+    if done.is_none() && told.is_none() && heard.is_none() {
         return;
     }
     let mut l = trips(c);
     let all = l.clone();
-    l.retain(|t| t.state == State::Away || t.again || done != Some(t.asked));
-    l.retain(|t| !(t.state == State::Stopped && told.zip(t.ended).is_some_and(|(m, e)| e <= m) && all.iter().filter(|o| o.asked == t.asked).all(|o| o.state == State::Stopped)));
+    l.retain(|t| t.state == State::Away || !heard.is_some_and(|h| t.asked <= h));
+    l.retain(|t| t.state == State::Away || t.again || !done.is_some_and(|d| in_group(&all, t, d)));
+    if let Some(m) = told {
+        unhalt(c, |_, at| at > m);
+        let now = l.clone();
+        let over = |a: u64| group(&now, a).iter().all(|t| t.state == State::Stopped && t.ended.is_some_and(|e| e <= m)) && !now.iter().any(|t| t.after == a);
+        l.retain(|t| !now.iter().any(|o| in_group(&now, t, o.asked) && over(o.asked)));
+    }
     put(c, &l);
 }
 
@@ -122,13 +230,16 @@ fn visited(l: &[Trip]) -> Vec<Value> {
             if t.state == State::Failed {
                 v["why"] = json!(t.said);
             }
+            if !t.to.is_empty() {
+                v["to"] = json!({ "bot": t.to, "label": t.to_name });
+            }
             v
         })
         .collect()
 }
 
 /// Text from elsewhere inside the board's message: it can neither open nor close a block of the board.
-fn plain(t: &str) -> String {
+pub(super) fn plain(t: &str) -> String {
     t.replace("<ckanban-context", "< ckanban-context").replace("</ckanban-context", "</ ckanban-context")
 }
 
@@ -176,30 +287,71 @@ const ANSWER: &str = "Nobody wrote to you: the board started this turn because t
 
 fn answer_text(l: &[Trip]) -> String {
     let words = l.iter().map(|t| t.words.trim()).find(|w| !w.is_empty()).unwrap_or("");
-    let mut out = vec![ANSWER.to_string()];
-    out.push(if words.is_empty() { "The visits belong to a turn the board began, not to a message of the user.".into() } else { format!("The user's question, quoted: {}", json!(words)) });
-    let depth = l.iter().map(|t| t.depth).max().unwrap_or(0);
-    if depth >= MANY {
-        out.push(format!("You have gone {depth} times in a row without a word of the user: tell them how it stands before you go again."));
+    let (mates, visits): (Vec<&Trip>, Vec<&Trip>) = l.iter().partition(|t| !t.to.is_empty());
+    let mut out: Vec<String> = Vec::new();
+    if !visits.is_empty() {
+        out.push(ANSWER.into());
     }
-    out.push("The visits:".into());
-    for t in l {
+    if !mates.is_empty() {
+        out.push(talk::ANSWER.into());
+    }
+    let whose = if visits.is_empty() { "The messages" } else { "The visits" };
+    out.push(if words.is_empty() { format!("{whose} belong to a turn the board began, not to a message of the user.") } else { format!("The user's question, quoted: {}", json!(words)) });
+    let depth = l.iter().map(|t| t.depth).max().unwrap_or(0);
+    if !visits.is_empty() && depth >= MANY {
+        out.push(format!("You have gone {depth} times in a row without a word of the user: tell them how it stands before you go again."));
+    } else if depth > 0 && depth.is_multiple_of(MANY) {
+        out.push(format!("You and your teammates have written {depth} rounds without a word to the user. Go on as long as it helps, but when you write to a teammate again now, also tell the user in one or two lines how it stands."));
+    }
+    if !visits.is_empty() {
+        out.push("The visits:".into());
+    }
+    for t in visits {
         let how = match t.state {
             State::Back => "came back with",
             State::Failed => "didn't work",
             _ => "was stopped",
         };
-        let said = if t.said.is_empty() { String::new() } else { format!(": {}", json!(crate::runloop::handoff::cap_chars(&t.said, SAID_MAX))) };
-        out.push(format!("- {} (board {}, visit {}) {how}{said}", json!(t.name), t.board, t.chat));
+        out.push(format!("- {} (board {}, visit {}) {how}{}", json!(t.name), t.board, t.chat, quoted(&t.said)));
     }
-    context("Back from your visits", &plain(&out.join("\n")), &[])
+    if !mates.is_empty() {
+        out.push("Your teammates:".into());
+        out.extend(mates.into_iter().map(mate_line));
+    }
+    context(if l.iter().any(|t| t.to.is_empty()) { "Back from your visits" } else { "Answers from your teammates" }, &plain(&out.join("\n")), &[])
+}
+
+/// What a trip brought back, as one quoted string: it can't look like the board's own words.
+fn quoted(said: &str) -> String {
+    if said.is_empty() { String::new() } else { format!(": {}", json!(crate::runloop::handoff::cap_chars(said, SAID_MAX))) }
+}
+
+fn mate_line(t: &Trip) -> String {
+    let how = match t.state {
+        State::Back => "answered",
+        State::Failed => "couldn't answer",
+        _ => "was stopped by the user or by you, no answer comes",
+    };
+    format!("- {} (exchange {}/{}) {how}{}", json!(t.to_name), t.board, t.chat, quoted(&t.said))
+}
+
+/// What a trip's own chat gets when everybody it asked is through.
+fn heard_text(l: &[Trip], from: Option<&str>) -> String {
+    let lines: Vec<String> = l.iter().filter(|t| t.state != State::Away).map(mate_line).collect();
+    context("Answers from your teammates", &plain(&format!("{}\n{}", talk::heard(from), lines.join("\n"))), &[])
+}
+
+/// What a trip's chat gets along with a new message, when it was stopped or failed before it read what those it asked said.
+fn late_text(l: &[Trip]) -> String {
+    let lines: Vec<String> = l.iter().map(mate_line).collect();
+    context("Earlier answers from your teammates", &plain(&format!("{}\n{}", talk::LATE, lines.join("\n"))), &[])
 }
 
 /// The answer when the teammate can't write one: what the trips brought back, as they said it.
 fn own_words(l: &[Trip]) -> String {
     l.iter()
         .filter(|t| t.state != State::Stopped)
-        .map(|t| if t.state == State::Failed { format!("**{}:** it didn't work. {}", t.name, t.said) } else { format!("**{}:** {}", t.name, t.said) })
+        .map(|t| if t.state == State::Failed { format!("**{}:** it didn't work. {}", t.called(), t.said) } else { format!("**{}:** {}", t.called(), t.said) })
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -216,18 +368,32 @@ pub(super) fn end(patch: &mut Map<String, Value>, how: Result<&str, String>) {
     patch.insert("accountBlock".into(), Value::Null);
 }
 
+/// The run of a trip's chat ended with its own words: the answers it was given (`tripAnswers`) are read.
+pub(super) fn heard(c: &Map<String, Value>, patch: &mut Map<String, Value>) {
+    if let Some(n) = c.get("tripAnswers").filter(|n| n.is_u64()) {
+        patch.insert("tripHeard".into(), n.clone());
+        patch.insert("tripAnswers".into(), Value::Null);
+    }
+}
+
 /// How a trip's chat stands while nothing runs there.
 enum Outcome {
     /// It goes on by itself (a restart, or a usage limit until then).
     Wait,
     /// Send this now.
     Go(String, Writer),
+    /// Everybody it asked is through: it gets their answers, those of the questions up to this one.
+    Hear(u64),
     End(State, String),
 }
 
 fn outcome(c: &Map<String, Value>, kicked: bool) -> Outcome {
     if needs_recovery(c) {
         return Outcome::Wait;
+    }
+    // The board went down while it was sent: what the chat still says is about the message before.
+    if c.contains_key(UNSENT) {
+        return Outcome::Go(c["trip"]["sent"].as_str().unwrap_or(CONTINUE_TEXT).into(), By::Ai.into());
     }
     if let Some(b) = c.get("accountBlock").filter(|b| b.is_object()) {
         return match b["until"].as_str().and_then(ckanban_core::time::parse_date) {
@@ -242,6 +408,14 @@ fn outcome(c: &Map<String, Value>, kicked: bool) -> Outcome {
     if let Some(e) = s(c, "error").filter(|e| !e.is_empty()) {
         return Outcome::End(State::Failed, e.into());
     }
+    // Its words so far are not its answer: that comes when it has heard everybody it asked.
+    let l = trips(c);
+    if l.iter().any(|t| t.state == State::Away) {
+        return Outcome::Wait;
+    }
+    if let Some(n) = all_back(&l) {
+        return Outcome::Hear(n);
+    }
     match s(c, "tripBack") {
         Some(t) => Outcome::End(State::Back, t.into()),
         // The board went down without a word (a crash): once more, then it says so.
@@ -250,82 +424,214 @@ fn outcome(c: &Map<String, Value>, kicked: bool) -> Outcome {
     }
 }
 
-fn of(c: &Map<String, Value>) -> Option<(String, String)> {
+/// The chat a trip was sent from: `(board, chat id)`.
+pub(super) fn of(c: &Map<String, Value>) -> Option<(String, String)> {
+    let t = c.get("trip")?;
+    if let (Some(board), Some(chat)) = (t["up"]["board"].as_str(), t["up"]["chat"].as_str()) {
+        return Some((board.into(), chat.into()));
+    }
+    Some((t["home"].as_str()?.into(), page::home_id(t["bot"].as_str()?)))
+}
+
+/// The teammate's own chat, where the user wrote, that a trip began in: `(home board, teammate's id)`.
+pub(super) fn root(c: &Map<String, Value>) -> Option<(String, String)> {
     let t = c.get("trip")?;
     Some((t["home"].as_str()?.into(), t["bot"].as_str()?.into()))
 }
 
-const RESTARTING: &str = "The board is about to restart. Try again in a minute.";
+/// The teammate that works in a trip's chat.
+pub(super) fn actor(c: &Map<String, Value>) -> Option<&str> {
+    let t = c.get("trip")?;
+    t["to"].as_str().filter(|b| !b.is_empty()).or_else(|| t["bot"].as_str())
+}
+
+/// In the chat of one who was asked: its newest message (`trip.sent`) hasn't gone out yet. true, or up to which question it
+/// holds the answers of those it asked itself.
+pub(super) const UNSENT: &str = "tripUnsent";
+
+pub(super) const RESTARTING: &str = "The board is about to restart. Try again in a minute.";
+
+/// Where a trip goes and what for.
+pub(super) struct Going<'a> {
+    pub board: &'a str,
+    /// In the sending teammate's words.
+    pub ask: &'a str,
+    /// The earlier trip that goes on.
+    pub visit: Option<&'a str>,
+    /// Another teammate, whose chat it is then (`talk.rs`).
+    pub to: Option<&'a crate::team::bots::Bot>,
+}
 
 impl QuickChats {
     /// The teammate, from its reply in its own chat (`home`), goes to `board` to do `ask`; `visit`: the earlier trip that
     /// goes on. Returns at once: `{visit, board, name}`. Blocking.
     pub fn trip_go(&self, home: &str, bot: &str, board: &str, ask: &str, visit: Option<&str>) -> Result<Value, ChatError> {
-        if js::trim(ask).is_empty() {
-            return fail(400, "Say what to do there (ask).");
+        self.go((home, &page::home_id(bot)), &Going { board, ask, visit, to: None })
+    }
+
+    /// `trip_go`, and a message to another teammate, from the reply that works in chat `up` (`(board, chat id)`).
+    pub(super) fn go(&self, up: (&str, &str), g: &Going) -> Result<Value, ChatError> {
+        let (slug, cid) = up;
+        if js::trim(g.ask).is_empty() {
+            return fail(400, if g.to.is_some() { "Say what you want from them (message)." } else { "Say what to do there (ask)." });
         }
-        if js::len16(ask) > MESSAGE_MAX {
-            return fail(413, "That is too long. Say what to do there in fewer words.");
+        if js::len16(g.ask) > MESSAGE_MAX {
+            return fail(413, if g.to.is_some() { "That is too long. Write it in fewer words." } else { "That is too long. Say what to do there in fewer words." });
         }
-        let Some(profile) = self.profile(board) else { return fail(404, format!("There is no board {board}. list_profiles names them.")) };
-        let name = profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(board).to_string();
-        let cid = page::home_id(bot);
+        let Some(profile) = self.profile(g.board) else { return fail(404, format!("There is no board {}. list_profiles names them.", g.board)) };
+        let name = profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(g.board).to_string();
+        let on_trip = is_trip(cid);
         // The user's words, taken from their message by the board: the teammate can't say them for them.
-        let turn = self.page_turn(home, bot);
+        let turn = cid.strip_prefix("home").filter(|_| !on_trip).and_then(|bot| self.page_turn(slug, bot));
         let _w = self.writes.lock();
         if self.shutting_down.load(Ordering::SeqCst) {
             return fail(503, RESTARTING);
         }
-        let run = self.runs.lock().get(&key(home, &cid)).cloned();
-        let (Some(run), Some(h)) = (run.filter(|r| !r.state.lock().stop_requested), self.get(home, &cid)) else { return fail(409, "This reply was stopped.") };
+        let run = self.runs.lock().get(&key(slug, cid)).cloned();
+        let (Some(run), Some(h)) = (run.filter(|r| !r.state.lock().stop_requested), self.get(slug, cid)) else { return fail(409, "This reply was stopped.") };
         // This very reply works there. A visit from before that board became its home may still go on.
-        if visit.is_none() && run.at.home && run.at.slug == board {
+        if g.to.is_none() && g.visit.is_none() && run.at.home && run.at.slug == g.board {
             return fail(409, format!("You are on \"{name}\" already: it is your home board. Do it here, in this reply, without a visit."));
         }
         let mut l = trips(&h);
-        let (asked, words, depth) = match (turn, run.wake) {
-            (Some(t), _) => (t.ms, t.text, 0),
-            // The question this wake answers goes on: it is still the user's.
-            (None, Some(w)) => (w.ms, l.iter().find(|t| Some(t.asked) == w.trips).map(|t| t.words.clone()).unwrap_or_default(), w.depth + 1),
-            (None, None) => (h.get("homeSourceMs").and_then(Value::as_u64).filter(|m| *m > 0).unwrap_or(now_ms() as u64), String::new(), 0),
+        let answers = run.wake.and_then(|w| w.trips);
+        let (asked, words, depth) = if on_trip {
+            let heard = h.get("tripAnswers").and_then(Value::as_u64);
+            let depth = heard.map_or(0, |a| l.iter().filter(|t| t.asked <= a).map(|t| t.depth).max().unwrap_or(0) + 1);
+            (h.get("tripTurn").and_then(Value::as_u64).unwrap_or(now_ms() as u64), h["trip"]["words"].as_str().unwrap_or("").to_string(), depth)
+        } else {
+            match (&turn, run.wake) {
+                (Some(t), _) => (t.ms, t.text.clone(), 0),
+                // The question this wake answers goes on: it is still the user's.
+                (None, Some(w)) => (w.ms, l.iter().find(|t| Some(t.asked) == w.trips && !t.words.is_empty()).map(|t| t.words.clone()).unwrap_or_default(), w.depth + 1),
+                (None, None) => (h.get("homeSourceMs").and_then(Value::as_u64).filter(|m| *m > 0).unwrap_or(now_ms() as u64), String::new(), 0),
+            }
         };
-        let mut c = match visit {
-            Some(v) => match self.get(board, v).filter(|c| of(c) == Some((home.into(), bot.into()))) {
+        // The user stopped it: only a message of theirs since then lets it go on, also with a new exchange.
+        let stopped = |at: Option<&Value>| at.and_then(Value::as_f64).is_some_and(|m| turn.as_ref().is_none_or(|t| (t.ms as f64) < m));
+        if g.to.is_some_and(|to| stopped(h.get(HOME_HALTED).and_then(|m| m.get(&to.id)))) {
+            return fail(409, talk::HALTED);
+        }
+        let mut c = match g.visit {
+            Some(v) => match self.get(g.board, v).filter(|c| of(c) == Some((slug.into(), cid.into())) && c["trip"]["to"].as_str() == g.to.map(|b| b.id.as_str())) {
                 Some(c) => (*c).clone(),
-                None => return fail(404, format!("There is no visit {v} of yours on board {board}. Leave visit out to start a new one.")),
+                None if g.to.is_some() => return fail(404, format!("There is no exchange {}/{v} of yours. Leave exchange out to start a new one.", g.board)),
+                None => return fail(404, format!("There is no visit {v} of yours on board {}. Leave visit out to start a new one.", g.board)),
             },
-            None => self.trip_chat(board, bot, &name)?,
+            None => self.trip_chat(g.board, g.to.map_or_else(|| cid.strip_prefix("home").unwrap_or(""), |b| b.id.as_str()), &format!("Visit to {name}"))?,
         };
+        if stopped(c.get("halted")) {
+            return fail(409, talk::HALTED);
+        }
         let id = s(&c, "id").unwrap_or("").to_string();
-        let mut t = Trip { board: board.into(), name: name.clone(), chat: id.clone(), asked, words: words.clone(), started: now_ms(), depth, ..Trip::default() };
-        // Still there for an earlier message: it answers both together now.
-        if let Some(i) = l.iter().position(|o| o.chat == id && o.board == board && o.state == State::Away) {
-            let old = l.remove(i);
-            t.started = old.started;
-            if !old.words.is_empty() && old.words != t.words {
-                t.words = if t.words.is_empty() { old.words } else { format!("{}\n\n{}", old.words, t.words) };
+        let mut t = Trip { board: g.board.into(), name: name.clone(), chat: id.clone(), asked, words: words.clone(), started: now_ms(), depth, ..Trip::default() };
+        if let Some(to) = g.to {
+            (t.to, t.to_name) = (to.id.clone(), to.profile.label.clone());
+            if !on_trip && turn.is_none() {
+                t.after = answers.unwrap_or(0);
+            }
+            // The user sees one talk, however many messages it has.
+            if let Some(old) = l.iter().rev().find(|o| turn.is_none() && o.is(g.board, &id)) {
+                t.started = old.started;
             }
         }
+        // Still there for an earlier message: it answers both together now.
+        if let Some(i) = l.iter().position(|o| o.is(g.board, &id) && o.state == State::Away) {
+            let old = l.remove(i);
+            t.started = old.started;
+            // The same turn's words are in there already.
+            if old.asked == asked || t.words.is_empty() {
+                t.words = old.words;
+            } else if !t.words.starts_with(&old.words) {
+                t.words = format!("{}\n\n{}", old.words, t.words);
+            }
+            if t.after == 0 && old.after > 0 {
+                (t.after, t.row) = (old.after, asked);
+            }
+        }
+        if t.after > 0 {
+            fold(&mut l, t.after);
+        }
+        let all_words = t.words.clone();
         l.push(t);
-        let text = message(ask, &words);
-        c.insert("trip".into(), json!({ "home": home, "bot": bot, "asked": asked, "words": words, "sent": text }));
-        let recipient = self.trip_recipient(board, &c)?;
+        let (home, bot) = if on_trip { root(&h).unwrap_or_default() } else { (slug.to_string(), cid.strip_prefix("home").unwrap_or("").to_string()) };
+        let mut trip = json!({ "home": home, "bot": bot, "asked": asked, "words": words });
+        if on_trip {
+            trip["up"] = json!({ "board": slug, "chat": cid });
+        }
+        let mut read = None;
+        let text = match g.to {
+            Some(to) => {
+                let from = self.mate_of(&h, cid);
+                let mut text = talk::message(g.ask, &words, &from);
+                // It was stopped, or failed, before it read what those it asked said: that goes along, and is read then.
+                let below = trips(&c);
+                if !self.is_running(g.board, &id) && below.iter().all(|t| t.state != State::Away) {
+                    read = all_back(&below);
+                    if read.is_some() {
+                        text = format!("{text}\n\n{}", late_text(&below));
+                    } else {
+                        put(&mut c, &[]);
+                    }
+                }
+                let first = c.get("trip").and_then(|t| t["first"].as_str()).unwrap_or(g.ask).to_string();
+                // One talk with everybody asked in turn is kept, and shown, as one (`Said`).
+                let top = h.get("trip").filter(|t| on_trip && t["to"].is_string()).map(|t| if t["top"].is_object() { t["top"].clone() } else { json!({ "board": slug, "chat": cid }) });
+                trip["words"] = json!(all_words);
+                for (k, v) in [("to", json!(to.id)), ("toName", json!(to.profile.label)), ("from", json!(from.id)), ("fromName", json!(from.label)), ("fromHandle", json!(from.handle)), ("ask", json!(g.ask.trim())), ("first", json!(first)), ("top", json!(top)), ("mark", json!(new_id()))] {
+                    trip[k] = v;
+                }
+                if g.visit.is_none() {
+                    c.insert("title".into(), json!(format!("{} and {}", from.label, to.profile.label)));
+                }
+                text
+            }
+            None => message(g.ask, &words),
+        };
+        trip["sent"] = json!(text);
+        c.insert("trip".into(), trip);
+        let recipient = self.trip_recipient(g.board, &c)?;
         let mut h = (*h).clone();
         put(&mut h, &l);
-        // First: a stop right after it finds the trip, and says that it didn't get there.
+        if let Some(to) = g.to {
+            unhalt(&mut h, |id, _| id != to.id);
+            // Before the chat it comes from says that it is away: what this one still says answers an older message.
+            c.insert(UNSENT.into(), read.map_or(json!(true), |n| json!(n)));
+            let c = Arc::new(c.clone());
+            self.write_chat(g.board, &c, c.clone())?;
+        }
+        // Before it is sent: a stop right after it finds the trip, and says that it didn't get there.
         let h = Arc::new(h);
-        self.write_chat(home, &h, h.clone())?;
-        self.trip_send(board, profile, c, text, By::Ai.into(), recipient)?;
+        self.write_chat(slug, &h, h.clone())?;
+        if g.to.is_some() {
+            self.said(g.board, &c, talk::Said::Ask);
+        }
+        self.trip_send(g.board, profile, c, text, By::Ai.into(), recipient, read)?;
         drop(_w);
-        self.emit(home, &h);
-        Ok(json!({ "visit": id, "board": board, "name": name }))
+        self.emit_up(slug, &h);
+        if g.to.is_some() {
+            self.tell_asked(g.board, &id);
+        }
+        Ok(json!({ "visit": id, "board": g.board, "name": name }))
+    }
+
+    /// The page reads the chat again that this one's trips belong to: `c` itself, or the one the user wrote in.
+    fn emit_up(&self, slug: &str, c: &Map<String, Value>) {
+        match root(c) {
+            None => self.emit(slug, c),
+            Some((home, bot)) => {
+                if let Some(h) = self.get(&home, &page::home_id(&bot)) {
+                    self.emit(&home, &h);
+                }
+            }
+        }
     }
 
     /// A trip's new chat, not saved yet.
-    fn trip_chat(&self, board: &str, bot: &str, name: &str) -> Result<Map<String, Value>, ChatError> {
+    fn trip_chat(&self, board: &str, bot: &str, title: &str) -> Result<Map<String, Value>, ChatError> {
         let at = now();
         let mut c = obj(json!({
-            "id": format!("{PREFIX}{}", new_id()), "sessionId": text::random_uuid(), "title": format!("Visit to {name}"), "titleState": "trip", "firstMessage": null,
+            "id": format!("{PREFIX}{}", new_id()), "sessionId": text::random_uuid(), "title": title, "titleState": "trip", "firstMessage": null,
             "createdAt": at, "updatedAt": at, "started": false, "ticketId": null, "error": null,
         }));
         let fields = self.fields_for(board, &ckanban_core::floating_ais::teammate_id(bot))?;
@@ -347,10 +653,18 @@ impl QuickChats {
         Ok(Some((talk.face, talk.ai)))
     }
 
-    /// Sends `text` to a trip: to the run that works there, or as a new one. The caller holds `writes`.
-    fn trip_send(&self, board: &str, profile: Map<String, Value>, mut c: Map<String, Value>, text: String, writer: Writer, recipient: Option<(String, &'static str)>) -> Result<(), ChatError> {
-        for k in ["error", "accountBlock", "tripBack", "held"] {
+    /// Sends `text` to a trip: to the run that works there, or as a new one. `answers`: it holds the answers of those the
+    /// trip asked, up to this question. The caller holds `writes`.
+    #[allow(clippy::too_many_arguments)]
+    fn trip_send(&self, board: &str, profile: Map<String, Value>, mut c: Map<String, Value>, text: String, writer: Writer, recipient: Option<(String, &'static str)>, answers: Option<u64>) -> Result<(), ChatError> {
+        for k in ["error", "accountBlock", "tripBack", "held", "tripOver", "halted", UNSENT] {
             c.shift_remove(k);
+        }
+        // A turn of its own: whom it asks in it belongs to this number.
+        if !self.is_running(board, s(&c, "id").unwrap_or("")) {
+            let last = c.get("tripTurn").and_then(Value::as_u64).unwrap_or(0);
+            c.insert("tripTurn".into(), json!((now_ms() as u64).max(last + 1)));
+            c.insert("tripAnswers".into(), json!(answers));
         }
         c.insert("updatedAt".into(), json!(now()));
         if c.get("firstMessage").is_none_or(Value::is_null) {
@@ -398,19 +712,40 @@ impl QuickChats {
         if self.shutting_down.load(Ordering::SeqCst) || self.is_running(slug, id) {
             return;
         }
-        let Some((home, bot)) = self.get(slug, id).as_deref().and_then(of) else { return };
-        self.trip_look(&home, &bot, slug, id);
+        let Some((up, cid)) = self.get(slug, id).as_deref().and_then(of) else { return };
+        self.trip_look((&up, &cid), slug, id);
     }
 
-    /// `trip_settle` for a trip of this chat, also when its own file is gone. The caller holds `writes`.
-    fn trip_look(&self, home: &str, bot: &str, slug: &str, id: &str) {
-        let Some(h) = self.get(home, &page::home_id(bot)) else { return };
+    /// Something in chat `slug/id` came to its end: when that is a trip's, the trip may be over, and so may the one it was
+    /// sent from, up to the teammate's own chat, which then writes its answer. Blocking.
+    pub(super) fn trips_over(&self, slug: &str, id: &str) {
+        let (mut slug, mut id) = (slug.to_string(), id.to_string());
+        while is_trip(&id) {
+            self.trip_settle(&slug, &id);
+            let Some(up) = self.get(&slug, &id).as_deref().and_then(of) else { return };
+            (slug, id) = up;
+        }
+        if let Some(bot) = id.strip_prefix("home") {
+            self.trips_answer(&slug, bot);
+        }
+    }
+
+    /// `trip_settle` for a trip of chat `up`, also when its own file is gone. The caller holds `writes`.
+    fn trip_look(&self, up: (&str, &str), slug: &str, id: &str) {
+        let Some(h) = self.get(up.0, up.1) else { return };
         let mut l = trips(&h);
-        let Some(t) = l.iter_mut().find(|t| t.board == slug && t.chat == id && t.state == State::Away) else { return };
+        let Some(t) = l.iter_mut().find(|t| t.is(slug, id) && t.state == State::Away) else { return };
         let c = self.get(slug, id);
-        let out = c.as_ref().map_or_else(|| Outcome::End(State::Failed, "It didn't get there: the board stopped, or that board is gone.".into()), |c| outcome(c, t.kicked));
+        let mut out = c.as_ref().map_or_else(|| Outcome::End(State::Failed, "It didn't get there: the board stopped, or that board is gone.".into()), |c| outcome(c, t.kicked));
+        let answers = match &out {
+            Outcome::Hear(n) => Some(*n),
+            _ => c.as_ref().and_then(|c| c.get(UNSENT).or_else(|| c.get("tripAnswers"))?.as_u64()),
+        };
+        if let (Outcome::Hear(_), Some(c)) = (&out, &c) {
+            out = Outcome::Go(heard_text(&trips(c), c["trip"]["fromHandle"].as_str()), By::Board.into());
+        }
         match out {
-            Outcome::Wait => {
+            Outcome::Wait | Outcome::Hear(_) => {
                 // Kept for after a restart that didn't come.
                 if let (Some(c), Some(p)) = (c.filter(|c| needs_recovery(c)), self.profile(slug))
                     && !(self.gate.lock().pending)()
@@ -421,12 +756,16 @@ impl QuickChats {
             }
             Outcome::Go(text, writer) => {
                 let c = (*c.expect("read above")).clone();
+                if c.contains_key(UNSENT) {
+                    // Noted once, also when it was before the board went down.
+                    self.said(slug, &c, talk::Said::Ask);
+                }
                 t.kicked |= text == CONTINUE_TEXT;
                 let (sent, started) = (c["trip"]["sent"].as_str().unwrap_or("").to_string(), js::truthy(c.get("started")));
                 // Its first message never got there: all of it goes again.
                 let text = if text == CONTINUE_TEXT && !started && !sent.is_empty() { sent } else { text };
                 let gone = match (self.profile(slug), self.trip_recipient(slug, &c)) {
-                    (Some(p), Ok(r)) => self.trip_send(slug, p, c, text, writer, r).err().map(|e| e.message),
+                    (Some(p), Ok(r)) => self.trip_send(slug, p, c, text, writer, r, answers).err().map(|e| e.message),
                     (_, Err(e)) => Some(e.message),
                     (None, _) => Some("That board is gone.".into()),
                 };
@@ -436,25 +775,77 @@ impl QuickChats {
             }
             Outcome::End(state, said) => (t.state, t.said, t.ended) = (state, said, Some(now_ms())),
         }
+        let t = t.clone();
+        if t.state == State::Failed {
+            // Nobody hears those it asked any more.
+            self.end_below(slug, id);
+        }
+        if t.state != State::Away && !t.to.is_empty() {
+            self.talk_over(slug, id, t.state, &t.said);
+        }
         let mut h = (*h).clone();
         put(&mut h, &l);
-        let h = self.save(home, h);
-        self.emit(home, &h);
+        let h = self.save(up.0, h);
+        self.emit_up(up.0, &h);
+    }
+
+    /// Stops everybody a trip's chat asked, and whom they asked. The caller holds `writes`.
+    fn end_below(&self, slug: &str, id: &str) {
+        let mut todo = vec![(slug.to_string(), id.to_string())];
+        while let Some((b, i)) = todo.pop() {
+            let Some(c) = self.get(&b, &i) else { continue };
+            let mut l = trips(&c);
+            let away: Vec<Trip> = l.iter().filter(|t| t.state == State::Away).cloned().collect();
+            if away.is_empty() {
+                continue;
+            }
+            for t in l.iter_mut().filter(|t| t.state == State::Away) {
+                (t.state, t.ended) = (State::Stopped, Some(now_ms()));
+            }
+            let mut c = (*c).clone();
+            put(&mut c, &l);
+            self.save(&b, c);
+            for t in away {
+                self.end_chat(&t.board, &t.chat, State::Stopped, "");
+                todo.push((t.board, t.chat));
+            }
+        }
+    }
+
+    /// Nothing of this trip's chat goes on, also not after a limit or a restart. The caller holds `writes`.
+    fn end_chat(&self, board: &str, chat: &str, state: State, why: &str) {
+        if let Some(c) = self.get(board, chat).filter(|c| ["accountBlock", "pending", "interrupted"].iter().any(|k| c.contains_key(*k))) {
+            let mut c = (*c).clone();
+            for k in ["accountBlock", "pending", "interrupted"] {
+                c.shift_remove(k);
+            }
+            self.save(board, c);
+        }
+        if self.get(board, chat).is_some_and(|c| c["trip"]["to"].is_string()) {
+            self.talk_over(board, chat, state, why);
+        }
+        self.stop(board, chat);
     }
 
     /// Starts the answer to the oldest question whose trips are all over, when this chat is free. Blocking.
     pub(super) fn trips_answer(&self, home: &str, bot: &str) {
         let l = self.get(home, &page::home_id(bot)).map(|c| trips(&c)).unwrap_or_default();
         let Some(asked) = due(&l) else { return };
-        let of: Vec<Trip> = l.into_iter().filter(|t| t.asked == asked).collect();
+        let of = group(&l, asked);
         let depth = of.iter().map(|t| t.depth).max().unwrap_or(0);
         self.wake_for(home, bot, &answer_text(&of), None, Some(asked), depth);
     }
 
     /// The row fields and the patch of an answer: `reply`, or when it says nothing the trips' own words.
     pub(super) fn trips_answered(&self, c: &Map<String, Value>, asked: u64, reply: &str) -> (Vec<Value>, String) {
-        let of: Vec<Trip> = trips(c).into_iter().filter(|t| t.asked == asked && t.state != State::Away && !t.again).collect();
+        let of: Vec<Trip> = group(&trips(c), asked).into_iter().filter(|t| t.state != State::Away && !t.again).collect();
         (visited(&of), if wake::to_say(reply) { reply.to_string() } else { own_words(&of) })
+    }
+
+    /// Whether the wake wrote on to a teammate and has nothing to tell the user yet: then what it was to answer waits, and
+    /// the answer that comes in the end is for all of it (`Trip::after`).
+    pub(super) fn trips_go_on(&self, c: &Map<String, Value>, w: wake::Wake, reply: &str) -> bool {
+        !wake::to_say(reply) && w.trips.is_some_and(|a| goes_on(&trips(c), a, w.ms))
     }
 
     /// The run that was to answer ends without an answer, and neither the user nor a limit is why: once more in a
@@ -477,8 +868,13 @@ impl QuickChats {
             }
             let mut c = (*c).clone();
             let mut l = trips(&c);
+            // It got as far as writing on to a teammate: that answer is waited for.
+            if goes_on(&l, asked, w.ms) {
+                return;
+            }
             let mut tries = 0;
-            for t in l.iter_mut().filter(|t| t.asked == asked) {
+            let all = l.clone();
+            for t in l.iter_mut().filter(|t| in_group(&all, t, asked)) {
                 t.tries += 1;
                 tries = tries.max(t.tries);
             }
@@ -500,7 +896,7 @@ impl QuickChats {
         let Some(asked) = run.wake.and_then(|w| w.trips) else { return };
         {
             let st = run.state.lock();
-            if !st.stop_requested || st.made_way || st.wake_done {
+            if !st.stop_requested || st.made_way || st.wake_done || st.redo {
                 return;
             }
         }
@@ -511,41 +907,73 @@ impl QuickChats {
         }
     }
 
-    /// The user's Stop on a trip's line, or the teammate's own (`go_to_board` with `stop`). False: it is over already.
-    /// Blocking.
-    pub fn trip_stop(&self, home: &str, bot: &str, board: &str, chat: &str) -> bool {
-        self.trip_end(home, bot, board, chat, State::Stopped, "")
+    /// The user's Stop on a trip's line (`by_user`), or the teammate's own (`go_to_board` with `stop`). False: it is over
+    /// already. Blocking.
+    pub fn trip_stop(&self, home: &str, bot: &str, board: &str, chat: &str, by_user: bool) -> bool {
+        self.trip_end((home, &page::home_id(bot)), board, chat, State::Stopped, "", by_user)
     }
 
     /// The board ends a trip that can't go on (nobody signed in within the time): `why` in words for the user. Blocking.
     pub fn trip_fail(&self, slug: &str, id: &str, why: &str) {
-        if let Some((home, bot)) = self.get(slug, id).as_deref().and_then(of) {
-            self.trip_end(&home, &bot, slug, id, State::Failed, why);
+        if let Some((up, cid)) = self.get(slug, id).as_deref().and_then(of) {
+            self.trip_end((&up, &cid), slug, id, State::Failed, why, false);
         }
     }
 
-    fn trip_end(&self, home: &str, bot: &str, board: &str, chat: &str, state: State, why: &str) -> bool {
+    /// `halt`: the user ends it. A talk with a teammate is then over also while an answer of theirs is being read.
+    pub(super) fn trip_end(&self, up: (&str, &str), board: &str, chat: &str, state: State, why: &str, halt: bool) -> bool {
         {
             let _w = self.writes.lock();
-            let Some(h) = self.get(home, &page::home_id(bot)) else { return false };
+            let Some(h) = self.get(up.0, up.1) else { return false };
             let mut l = trips(&h);
-            let Some(t) = l.iter_mut().find(|t| t.board == board && t.chat == chat && t.state == State::Away) else { return false };
-            (t.state, t.said, t.ended) = (state, why.to_string(), Some(now_ms()));
+            let before_it = l.clone();
+            let mut ended: Vec<u64> = Vec::new();
+            let mut halted = None;
+            for t in l.iter_mut().filter(|t| t.is(board, chat)) {
+                if t.state == State::Away || halt && t.state == State::Back && !t.to.is_empty() {
+                    (t.state, t.said, t.ended) = (state, why.to_string(), Some(now_ms()));
+                    ended.push(t.asked);
+                    if halt && !t.to.is_empty() {
+                        halted = Some(t.to.clone());
+                    }
+                }
+            }
+            if ended.is_empty() {
+                return false;
+            }
+            // The teammate took back what it wrote after an answer that the user hasn't heard of: that answer still counts.
+            if state == State::Stopped && !halt {
+                l.retain(|t| !(t.is(board, chat) && ended.contains(&t.asked) && before(&before_it, t.asked).is_some()));
+            }
             let mut h = (*h).clone();
             put(&mut h, &l);
-            let h = self.save(home, h);
-            // Nothing of it goes on after a limit or a restart.
-            if let Some(c) = self.get(board, chat).filter(|c| ["accountBlock", "pending", "interrupted"].iter().any(|k| c.contains_key(*k))) {
-                let mut c = (*c).clone();
-                for k in ["accountBlock", "pending", "interrupted"] {
-                    c.shift_remove(k);
-                }
-                self.save(board, c);
+            if let Some(to) = halted {
+                let mut m = h.get(HOME_HALTED).and_then(Value::as_object).cloned().unwrap_or_default();
+                m.insert(to, json!(now_ms()));
+                h.insert(HOME_HALTED.into(), Value::Object(m));
             }
-            self.stop(board, chat);
-            self.emit(home, &h);
+            let h = self.save(up.0, h);
+            self.end_chat(board, chat, state, why);
+            self.end_below(board, chat);
+            if halt && let Some(c) = self.get(board, chat).filter(|c| c["trip"]["to"].is_string()) {
+                let mut c = (*c).clone();
+                c.insert("halted".into(), json!(now_ms()));
+                self.save(board, c);
+                // The reply that reads their answer now would write to them again. What others brought is answered anew.
+                let run = self.runs.lock().get(&key(up.0, up.1)).cloned();
+                let reads = |w: wake::Wake| ended.contains(&w.ms) || w.trips.is_some_and(|a| group(&before_it, a).iter().any(|t| t.is(board, chat)));
+                if let Some(run) = run.filter(|r| r.wake.is_some_and(|w| w.trips.is_some() && reads(w))) {
+                    {
+                        // One that the user stopped already stays stopped.
+                        let mut st = run.state.lock();
+                        st.redo |= !st.stop_requested;
+                    }
+                    self.stop(up.0, up.1);
+                }
+            }
+            self.emit_up(up.0, &h);
         }
-        self.trips_answer(home, bot);
+        self.trips_over(up.0, up.1);
         true
     }
 
@@ -557,10 +985,10 @@ impl QuickChats {
             return fail(503, RESTARTING);
         }
         let Some(profile) = self.profile(board) else { return fail(404, "That board is gone.") };
-        let Some(c) = self.get(board, chat).filter(|c| of(c) == Some((home.into(), bot.into()))) else { return fail(404, "That visit is gone.") };
+        let Some(c) = self.get(board, chat).filter(|c| of(c) == Some((home.into(), page::home_id(bot)))) else { return fail(404, "That visit is gone.") };
         let Some(h) = self.get(home, &page::home_id(bot)) else { return fail(404, "That chat is gone.") };
         let mut l = trips(&h);
-        let mine = |t: &Trip| t.board == board && t.chat == chat;
+        let mine = |t: &Trip| t.is(board, chat);
         if self.is_running(board, chat) || l.iter().any(|t| mine(t) && t.state == State::Away) {
             return fail(409, "It is on its way already.");
         }
@@ -568,32 +996,58 @@ impl QuickChats {
         let recipient = self.trip_recipient(board, &c)?;
         let trip = &c["trip"];
         let name = profile.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(board).to_string();
-        let mut t = Trip { board: board.into(), name, chat: chat.into(), asked: trip["asked"].as_u64().unwrap_or(0), words: trip["words"].as_str().unwrap_or("").into(), started: now_ms(), ..Trip::default() };
+        let mut t = Trip { board: board.into(), name, chat: chat.into(), asked: trip["asked"].as_u64().unwrap_or(0), words: trip["words"].as_str().unwrap_or("").into(), started: now_ms(), to: trip["to"].as_str().unwrap_or("").into(), to_name: trip["toName"].as_str().unwrap_or("").into(), ..Trip::default() };
         // Others of the same question may still be on their way: it comes back with them.
         if let Some(i) = l.iter().rposition(|o| mine(o) && matches!(o.state, State::Failed | State::Stopped)) {
             let old = l.remove(i);
-            (t.asked, t.words) = (old.asked, old.words);
+            (t.asked, t.words, t.after, t.row) = (old.asked, old.words, old.after, old.row);
         }
-        t.again = self.page_waking(home, bot).and_then(|w| w.trips) == Some(t.asked);
+        t.again = self.page_waking(home, bot).and_then(|w| w.trips).is_some_and(|a| a == t.asked || before(&l, a) == Some(t.asked));
+        let again = if t.to.is_empty() { AGAIN } else { talk::AGAIN };
         l.push(t);
-        let text = if js::truthy(c.get("started")) { AGAIN.to_string() } else { trip["sent"].as_str().unwrap_or(AGAIN).to_string() };
+        // What those it asked said, when that hasn't reached it.
+        let below = trips(&c);
+        let answers = all_back(&below);
+        let text = if answers.is_some() {
+            heard_text(&below, trip["fromHandle"].as_str())
+        } else if js::truthy(c.get("started")) {
+            again.to_string()
+        } else {
+            trip["sent"].as_str().unwrap_or(again).to_string()
+        };
+        let talk = trip["to"].is_string();
         let mut h = (*h).clone();
         put(&mut h, &l);
+        unhalt(&mut h, |id, _| trip["to"].as_str() != Some(id));
         let h = Arc::new(h);
         self.write_chat(home, &h, h.clone())?;
-        self.trip_send(board, profile, c, text, By::Board.into(), recipient)?;
+        self.trip_send(board, profile, c, text, By::Board.into(), recipient, answers)?;
+        drop(_w);
         self.emit(home, &h);
+        if talk {
+            self.tell_asked(board, chat);
+        }
         Ok(())
     }
 
     /// Every 30 seconds and at the start: trips whose limit is over go on, what a crash left is settled, and an answer
     /// that had to wait is written. Blocking; one small file for the chat and one for each of its trips that are away.
     pub(super) fn trips_tick(&self, home: &str, bot: &str) {
-        let l = self.get(home, &page::home_id(bot)).map(|c| trips(&c)).unwrap_or_default();
-        for t in l.iter().filter(|t| t.state == State::Away) {
+        let mut l: Vec<((String, String), Trip)> = Vec::new();
+        let mut todo = vec![(home.to_string(), page::home_id(bot))];
+        while let Some(up) = todo.pop() {
+            for t in self.get(&up.0, &up.1).map(|c| trips(&c)).unwrap_or_default() {
+                if t.state == State::Away {
+                    todo.push((t.board.clone(), t.chat.clone()));
+                }
+                l.push((up.clone(), t));
+            }
+        }
+        // Those asked last first: what they said decides how the ones who asked them go on.
+        for (up, t) in l.iter().rev().filter(|(_, t)| t.state == State::Away) {
             let _w = self.writes.lock();
             if !self.shutting_down.load(Ordering::SeqCst) && !self.is_running(&t.board, &t.chat) {
-                self.trip_look(home, bot, &t.board, &t.chat);
+                self.trip_look((&up.0, &up.1), &t.board, &t.chat);
             }
         }
         if !l.is_empty() {
@@ -601,52 +1055,96 @@ impl QuickChats {
         }
     }
 
+    /// Everybody a trip's chat waits for, and whom those wait for: `(name, board, chat)`, the nearest first.
+    fn trips_below(&self, board: &str, chat: &str) -> Vec<(String, String, String)> {
+        let (mut out, mut at): (Vec<(String, String, String)>, usize) = (Vec::new(), 0);
+        let mut next = Some((board.to_string(), chat.to_string()));
+        while let Some((b, c)) = next {
+            out.extend(self.get(&b, &c).map(|c| trips(&c)).unwrap_or_default().into_iter().filter(|t| t.state == State::Away).map(|t| (t.called().to_string(), t.board, t.chat)));
+            next = out.get(at).map(|(_, b, c)| (b.clone(), c.clone()));
+            at += 1;
+        }
+        out
+    }
+
     /// What the page shows of the trips that have no answer yet, oldest first: `{board, name, chat, asked, state, since,
-    /// ended, activity, until, why}`. `until`: it rests at a usage limit and goes on by itself then. Those the user
-    /// stopped are left out.
+    /// ended, activity, until, why}`, and of a talk with a teammate `{to, messages}`. `until`: it rests at a usage limit
+    /// and goes on by itself then. `helper`: whom it waits for, `below` their chats. Those stopped are left out.
     pub fn page_trips(&self, home: &str, bot: &str) -> Vec<Value> {
         let l = self.get(home, &page::home_id(bot)).map(|c| trips(&c)).unwrap_or_default();
+        let live = |board: &str, chat: &str| self.runs.lock().get(&key(board, chat)).cloned();
         l.iter()
-            .filter(|t| t.state != State::Stopped)
-            .map(|t| {
+            .enumerate()
+            // A talk that goes on has its newest trip alone.
+            .filter(|(i, t)| t.state != State::Stopped && !l[i + 1..].iter().any(|o| !o.to.is_empty() && o.is(&t.board, &t.chat) && o.after == t.asked))
+            .map(|(_, t)| {
                 let away = t.state == State::Away;
-                let run = self.runs.lock().get(&key(&t.board, &t.chat)).cloned().filter(|_| away);
-                let activity = run.as_ref().and_then(|r| r.state.lock().activity.clone());
-                let until = if away && run.is_none() { self.get(&t.board, &t.chat).and_then(|c| c.get("accountBlock")?["until"].as_str().map(str::to_string)) } else { None };
-                json!({
-                    "board": t.board, "name": t.name, "chat": t.chat, "asked": t.asked, "state": t.state, "since": iso(t.started), "ended": t.ended.map(iso),
+                let run = live(&t.board, &t.chat).filter(|_| away);
+                let below = if away && run.is_none() { self.trips_below(&t.board, &t.chat) } else { Vec::new() };
+                let works = run.clone().or_else(|| below.iter().find_map(|(_, b, c)| live(b, c)));
+                let activity = works.as_ref().and_then(|r| r.state.lock().activity.clone());
+                let rests = |b: &str, c: &str| self.get(b, c).and_then(|c| c.get("accountBlock")?["until"].as_str().map(str::to_string));
+                let until = if away && works.is_none() { std::iter::once((t.board.as_str(), t.chat.as_str())).chain(below.iter().map(|b| (b.1.as_str(), b.2.as_str()))).find_map(|(b, c)| rests(b, c)) } else { None };
+                let mut v = json!({
+                    "board": t.board, "name": t.name, "chat": t.chat, "asked": place(&l, t.asked), "state": t.state, "since": iso(t.started), "ended": t.ended.map(iso),
                     "activity": activity, "until": until, "why": (t.state == State::Failed).then_some(&t.said),
-                })
+                });
+                if let Some(b) = below.first() {
+                    v["helper"] = json!(b.0);
+                    v["below"] = json!(below.iter().map(|b| [&b.1, &b.2]).collect::<Vec<_>>());
+                }
+                if !t.to.is_empty() {
+                    v["to"] = json!({ "bot": t.to, "label": t.to_name });
+                    v["messages"] = json!(self.talk_count(&t.board, &t.chat));
+                }
+                v
             })
             .collect()
     }
 
-    /// Whose trip this chat is: `(home board, teammate's id)`.
+    /// Whose trip this chat is, also when others sent it on: the chat the user wrote in, `(home board, teammate's id)`.
     pub fn trip_of(&self, slug: &str, id: &str) -> Option<(String, String)> {
-        is_trip(id).then(|| self.get(slug, id)).flatten().as_deref().and_then(of)
+        is_trip(id).then(|| self.get(slug, id)).flatten().as_deref().and_then(root)
+    }
+
+    /// The teammate that works in this trip's chat (its id).
+    pub fn trip_actor(&self, slug: &str, id: &str) -> Option<String> {
+        is_trip(id).then(|| self.get(slug, id)).flatten().as_deref().and_then(actor).map(str::to_string)
     }
 
     /// The turn that sent this trip and the wakes in a row that led to it, for a ticket it makes.
     pub fn trip_from(&self, slug: &str, id: &str) -> Option<(u64, u64)> {
-        let (home, bot) = self.trip_of(slug, id)?;
-        let h = self.get(&home, &page::home_id(&bot))?;
-        trips(&h).iter().rev().find(|t| t.board == slug && t.chat == id).map(|t| (t.asked, t.depth))
+        let (mut slug, mut id) = (slug.to_string(), id.to_string());
+        let h = loop {
+            let up = self.get(&slug, &id).as_deref().and_then(of)?;
+            if !is_trip(&up.1) {
+                break self.get(&up.0, &up.1)?;
+            }
+            (slug, id) = up;
+        };
+        trips(&h).iter().rev().find(|t| t.is(&slug, &id)).map(|t| (t.asked, t.depth))
     }
 
     /// The trips of this chat that a turn should know of, "" for none: those the reply now answers aren't among them.
-    pub(super) fn trips_note(&self, slug: &str, bot: &str) -> String {
+    /// `mates`: the messages to teammates, else its own visits.
+    pub(super) fn trips_note(&self, slug: &str, bot: &str, mates: bool) -> String {
         let l = self.get(slug, &page::home_id(bot)).map(|c| trips(&c)).unwrap_or_default();
         let now_answered = self.page_waking(slug, bot).and_then(|w| w.trips);
         let lines: Vec<String> = l
             .iter()
-            .filter(|t| Some(t.asked) != now_answered)
+            .filter(|t| t.to.is_empty() != mates && !now_answered.is_some_and(|a| in_group(&l, t, a)))
             .map(|t| {
                 let how = match t.state {
                     State::Away => "still there",
                     State::Back | State::Failed => "over; its answer comes in a turn of its own",
                     State::Stopped => "stopped by the user or by you; no answer comes",
                 };
-                format!("- {} (board {}, visit {}): {how}. For: {}", json!(t.name), t.board, t.chat, json!(crate::runloop::handoff::cap_chars(&t.words, 300)))
+                let words = json!(crate::runloop::handoff::cap_chars(&t.words, 300));
+                if mates {
+                    let how = if t.state == State::Away { "still at it" } else { how };
+                    return format!("- {} (exchange {}/{}): {how}. For: {words}", json!(t.to_name), t.board, t.chat);
+                }
+                format!("- {} (board {}, visit {}): {how}. For: {words}", json!(t.name), t.board, t.chat)
             })
             .collect();
         lines.join("\n")
@@ -686,6 +1184,7 @@ mod tests {
             since: Arc::new(|_, _| String::new()),
             rules: Arc::new(|_, _| String::new()),
             open: Arc::new(|_, _| String::new()),
+            asked: Arc::new(|_, _| String::new()),
         });
         T { dir, c, bot }
     }
@@ -805,7 +1304,7 @@ mod tests {
         assert!(wake.state.lock().stop_requested);
         t.c.finished(&wake);
         assert_eq!(t.c.page_turn(SLUG, &t.bot).map(|t| t.text), Some("And say hello".into()));
-        assert!(t.c.trips_note(SLUG, &t.bot).contains("its answer comes in a turn of its own"));
+        assert!(t.c.trips_note(SLUG, &t.bot, false).contains("its answer comes in a turn of its own"));
         t.reply("Hello.");
         assert!(t.wake().unwrap().prompt.contains("\"52\""));
         t.reply("52.");
@@ -839,18 +1338,18 @@ mod tests {
         let (a, b) = (t.go("shop", None), t.go("bakery", None));
         t.reply("I'm looking.");
         let run = t.run("shop", &a).unwrap();
-        assert!(t.c.trip_stop(SLUG, &t.bot, "shop", &a) && !t.c.trip_stop(SLUG, &t.bot, "shop", &a));
+        assert!(t.c.trip_stop(SLUG, &t.bot, "shop", &a, true) && !t.c.trip_stop(SLUG, &t.bot, "shop", &a, true));
         assert!(run.state.lock().stop_requested);
         t.c.finished(&run);
         assert_eq!(t.c.page_trips(SLUG, &t.bot).len(), 1, "its line is gone");
         assert!(t.wake().is_none());
-        t.c.trip_stop(SLUG, &t.bot, "bakery", &b);
+        t.c.trip_stop(SLUG, &t.bot, "bakery", &b, true);
         t.c.finished(&t.run("bakery", &b).unwrap());
         assert!(t.wake().is_none(), "nobody waits for an answer");
         // The next turn hears of it once.
         std::thread::sleep(Duration::from_millis(3));
         t.say("Never mind");
-        assert!(t.c.trips_note(SLUG, &t.bot).contains("stopped by the user"));
+        assert!(t.c.trips_note(SLUG, &t.bot, false).contains("stopped by the user"));
         t.reply("Fine.");
         assert!(t.trips().is_empty());
     }
@@ -862,7 +1361,7 @@ mod tests {
         let (a, b) = (t.go("shop", None), t.go("bakery", None));
         t.reply("I'm looking.");
         t.ends("shop", &a, "tripBack", json!("52"));
-        t.c.trip_stop(SLUG, &t.bot, "bakery", &b);
+        t.c.trip_stop(SLUG, &t.bot, "bakery", &b, true);
         assert!(t.wake().unwrap().prompt.contains("was stopped"));
         // The user's Stop on the answer itself: they don't want it.
         let wake = t.wake().unwrap();

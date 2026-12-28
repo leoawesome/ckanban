@@ -281,6 +281,10 @@ impl Client {
     pub async fn go_to_board(&self, bot: &str, body: &Value) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/trips", super::js::enc(bot)), Some(body), vec![]).await
     }
+    /// ask_teammate: the caller's pass says which chat it comes from.
+    pub async fn ask_teammate(&self, body: &Value) -> R<Value> {
+        self.req("POST", "/api/chat-page/ask", Some(body), vec![]).await
+    }
     /// send_file from a teammate's reply on the Chat page (`chatpage/files.rs`).
     pub async fn send_chat_file(&self, bot: &str, path: &str) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/send-file", super::js::enc(bot)), Some(&json!({ "path": path })), vec![]).await

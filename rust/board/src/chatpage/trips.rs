@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{ChatPage, Fail, Place};
 use crate::quickchat::service::ChatError;
 
-fn fail(e: ChatError) -> Fail {
+pub(super) fn fail(e: ChatError) -> Fail {
     (e.status, e.message)
 }
 
@@ -23,18 +23,21 @@ fn board_of(boards: &[(String, String)], said: &str) -> Option<String> {
 }
 
 impl ChatPage {
+    pub(super) fn board_said(&self, said: &str) -> Result<String, Fail> {
+        let boards = self.boards();
+        board_of(&boards, said).ok_or_else(|| {
+            let l: Vec<String> = boards.iter().map(|b| format!("{} (\"{}\")", b.0, b.1)).collect();
+            (404, format!("There is no one board \"{said}\". The boards: {}.", l.join(", ")))
+        })
+    }
+
     /// `POST .../trips` `{board, ask, visit?}` or `{board, visit, stop: true}`, from the teammate's own reply. Blocking.
     pub fn trip(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
-        let boards = self.boards();
-        let said = body["board"].as_str().unwrap_or("");
-        let Some(board) = board_of(&boards, said) else {
-            let l: Vec<String> = boards.iter().map(|b| format!("{} (\"{}\")", b.0, b.1)).collect();
-            return Err((404, format!("There is no one board \"{said}\". The boards: {}.", l.join(", "))));
-        };
+        let board = self.board_said(body["board"].as_str().unwrap_or(""))?;
         let visit = body["visit"].as_str().map(str::trim).filter(|v| !v.is_empty());
         if body["stop"] == true {
             let visit = visit.ok_or((400, "Name the visit to stop.".to_string()))?;
-            return Ok(json!({ "stopped": self.d.chats.trip_stop(&at.home, &at.bot, &board, visit) }));
+            return Ok(json!({ "stopped": self.d.chats.trip_stop(&at.home, &at.bot, &board, visit, false) }));
         }
         self.d.chats.trip_go(&at.home, &at.bot, &board, body["ask"].as_str().unwrap_or(""), visit).map_err(fail)
     }
@@ -45,19 +48,26 @@ impl ChatPage {
             self.d.chats.trip_again(&at.home, &at.bot, board, chat).map_err(fail)?;
             return Ok(json!({ "ok": true }));
         }
-        Ok(json!({ "ok": true, "stopped": self.d.chats.trip_stop(&at.home, &at.bot, board, chat) }))
+        Ok(json!({ "ok": true, "stopped": self.d.chats.trip_stop(&at.home, &at.bot, board, chat, true) }))
     }
 
     /// The trips without an answer yet (`QuickChats::page_trips`), each with `signInPause` (as a ticket's) and `waits`
-    /// (the one-at-a-time browser it stands in line for).
+    /// (the one-at-a-time browser it stands in line for). They may be those of a teammate it asked in turn: `signInAt`
+    /// (`{board, chat}`) says whose sign-in it is then.
     pub(super) fn trips(&self, at: &Place) -> Vec<Value> {
         let mut l = self.d.chats.page_trips(&at.home, &at.bot);
-        if let Some(b) = &self.d.runs.browsers {
-            for t in l.iter_mut().filter(|t| t["state"] == "away") {
-                let (board, chat) = (t["board"].as_str().unwrap_or("").to_string(), t["chat"].as_str().unwrap_or("").to_string());
-                t["signInPause"] = json!(b.board_browsers.sign_in_pause_view(&board, &chat));
-                t["waits"] = json!(b.trip_waits(&board, &chat));
+        for t in l.iter_mut().filter(|t| t["state"] == "away") {
+            let below = t.as_object_mut().and_then(|t| t.shift_remove("below"));
+            let Some(b) = &self.d.runs.browsers else { continue };
+            let word = |v: &Value| v.as_str().unwrap_or("").to_string();
+            let own = (word(&t["board"]), word(&t["chat"]));
+            let at: Vec<(String, String)> = std::iter::once(own.clone()).chain(below.iter().flat_map(|l| l.as_array()).flatten().map(|c| (word(&c[0]), word(&c[1])))).collect();
+            let pause = at.iter().find_map(|c| Some((c, b.board_browsers.sign_in_pause_view(&c.0, &c.1)?)));
+            if let Some((c, _)) = pause.as_ref().filter(|(c, _)| **c != own) {
+                t["signInAt"] = json!({ "board": c.0, "chat": c.1 });
             }
+            t["signInPause"] = json!(pause.map(|p| p.1));
+            t["waits"] = json!(at.iter().find_map(|c| b.trip_waits(&c.0, &c.1)));
         }
         l
     }

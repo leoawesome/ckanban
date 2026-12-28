@@ -204,7 +204,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const [atEnd, setAtEnd] = useState(true);
   /** Where the log stood, to keep the same line in place when older messages come in above it. */
   const stood = useRef({ first: "", last: "", height: 0, top: 0 });
-  const last = entries.at(-1);
+  // A teammate's question to this one is no news: it says nothing at the arrow.
+  const last = entries.findLast((e) => e.kind !== "asked");
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -385,14 +386,14 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
               : <span className="muted small">{older === "loading" ? "Loading older messages…" : ""}</span>}
           </div>
         )}
-        {view && !entries.length && !shown.length && !running && !streaming && (
+        {view && !entries.some((e) => e.kind !== "asked") && !shown.length && !running && !streaming && (
           <div className="chatp-empty">
             <MateFace who={bot} size={64} />
             <b>{chat.does ? `Give ${label} something to do` : `Tell ${label} what it looks after`}</b>
             <p>{chat.does ? "It hands the work" : "It keeps that in mind, gives the work"} to tickets on any board, and tells you here when one needs you.</p>
           </div>
         )}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} onOpenTicket={onOpenTicket} onChange={onChange}
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} who={chat} onOpenTicket={onOpenTicket} onChange={onChange}
           cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           visits={{ bot, label, live: view?.trips ?? [], onPressed: () => void reload() }}

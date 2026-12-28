@@ -15,6 +15,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "chat_ticket" => chat_ticket(a, cx).await,
         "answer_ticket" => answer_ticket(a, cx).await,
         "go_to_board" => go_to_board(a, cx).await,
+        "ask_teammate" => ask_teammate(a, cx).await,
         "ask_ticket" => ask_ticket(a, cx).await,
         "merge_into_main" => merge_into_main(a, cx).await,
         "land_milestone" => land_milestone(a, cx).await,
@@ -46,7 +47,7 @@ async fn answer_ticket(a: &Value, cx: &Ctx) -> R<String> {
 /// A visit to another board from the Chat page (`quickchat/service/trip.rs`). The user's words go along by themselves.
 async fn go_to_board(a: &Value, cx: &Ctx) -> R<String> {
     if cx.on_visit() {
-        return err("You are on a visit already. Do here what this board can do, and say in your report which other board is needed: from your own chat you can go there too.");
+        return err("You are on a visit already, or in an exchange with a teammate. Do here what this board can do, and say in your last message which other board is needed.");
     }
     let Some(bot) = cx.home_chat() else { return err("go_to_board works in a teammate's chat on the Chat page. Here, pass the other board as profile to the tools, or make a ticket there") };
     let (board, visit) = (req_str(a, "board")?, opt_str(a, "visit"));
@@ -56,6 +57,26 @@ async fn go_to_board(a: &Value, cx: &Ctx) -> R<String> {
     }
     let r = cx.client.go_to_board(bot, &json!({ "board": board, "ask": req_str(a, "ask")?, "visit": visit })).await?;
     Ok(format!("You are on your way to \"{}\" (board {}, visit {}). When every visit of this question is over the board starts a turn for you here with what you found, and you write the answer then. Now tell the user in one short line where you are looking, and end your reply.", sh(&r, "name"), sh(&r, "board"), sh(&r, "visit")))
+}
+
+/// A message to another teammate from the Chat page, or from a visit or exchange that began there
+/// (`quickchat/service/talk.rs`). Who writes is known from the pass; the user's words go along by themselves.
+async fn ask_teammate(a: &Value, cx: &Ctx) -> R<String> {
+    if cx.home_chat().is_none() && !cx.on_visit() {
+        return err("ask_teammate works in a teammate's chat on the Chat page. Here, tag the teammate in the ticket, start a huddle, or make a ticket for it");
+    }
+    let exchange = opt_str(a, "exchange");
+    if t(a, "stop") {
+        let r = cx.client.ask_teammate(&json!({ "exchange": exchange, "stop": true })).await?;
+        return Ok(if t(&r, "stopped") { "Stopped. No answer comes from it.".into() } else { "That exchange was over already.".into() });
+    }
+    let r = cx.client.ask_teammate(&json!({ "teammate": opt_str(a, "teammate"), "message": req_str(a, "message")?, "board": opt_str(a, "board"), "exchange": exchange })).await?;
+    let sent = format!("Sent to @{} (exchange {}, on board \"{}\"). They answer beside their other work. When everybody you wrote to in this turn has answered, the board starts a turn for you here with what they said.", sh(&r, "handle"), sh(&r, "exchange"), sh(&r, "name"));
+    Ok(if cx.on_visit() {
+        format!("{sent} Your own answer goes out after that. Now end your reply: don't wait.")
+    } else {
+        format!("{sent} You write the user the answer then. Now tell the user in one short line whom you are asking, and end your reply. When you wrote on in a turn the board started and have nothing new for the user, your whole reply is NO_MESSAGE.")
+    })
 }
 
 async fn ask_ticket(a: &Value, cx: &Ctx) -> R<String> {

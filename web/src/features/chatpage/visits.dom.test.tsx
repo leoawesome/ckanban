@@ -21,6 +21,10 @@ const pause = { browser: "shop", browserName: "Flower shop", site: "admin.exampl
 const asked = [{ uuid: "u1", at: at(1), kind: "user", text: "How much today?" }, { uuid: "r1", at: at(2), kind: "reply", text: "Looking.", tickets: [], saved: null, asked: ms(1) }];
 const answer = (visited: object[], uuid = "r2", min = 5) => ({ uuid, at: at(min), kind: "reply", text: "The answer.", tickets: [], saved: null, asked: ms(1), visited });
 
+const mira = { bot: "mira", label: "Mira" };
+const mate = (more: object = {}) => visit("flowers", { chat: "trip-mira", to: mira, messages: 1, ...more });
+const said = (min: number, fromName: string, toName: string, text: string, what = "said") => ({ n: min, at: at(min), what, from: fromName.toLowerCase(), fromName, to: toName.toLowerCase(), toName, text });
+let talk = { board: "flowers", chat: "trip-mira", by: "Pip", byUser: true, entries: [said(3, "Mira", "Pip", "Which size?"), said(4, "Pip", "Mira", "Size 14.")], older: 90 as number | null };
 let root: ReturnType<typeof createRoot>, calls: string[];
 const original = globalThis.fetch;
 beforeEach(() => {
@@ -28,6 +32,7 @@ beforeEach(() => {
   globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
     calls.push(`${init.method ?? "GET"} ${new URL(path, location.href).pathname}${init.method === "POST" && init.body !== "{}" ? ` ${init.body}` : ""}`);
     if (path.includes("/conversation")) return Response.json({ entries: [{ uuid: "a", role: "user", kind: "text", at: at(2), text: "Look up the sales\n\n<ckanban-context note=\"x\">secret</ckanban-context>" }, { uuid: "b", role: "assistant", kind: "text", at: at(3), text: "52 euro." }], start: 0, total: 2 });
+    if (path.includes("/talks/")) return Response.json(path.includes("before=") ? { ...talk, entries: [said(1, "Pip", "Mira", "The tags print too small.")], older: null } : talk);
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -36,7 +41,7 @@ afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch
 
 let pressed = 0;
 async function show(entries: object[], live: object[] | null) {
-  root.render(createElement(ChatEntries, { rows: chatRows(entries as any), tickets: {}, current: null, onOpenTicket() {}, onChange() {}, ...(live ? { visits: { bot: "pip", label: "Pip", live: live as any, onPressed: () => { pressed++; } } } : {}) }));
+  root.render(createElement(ChatEntries, { rows: chatRows(entries as any), tickets: {}, current: null, who: { bot: "pip", label: "Pip" }, onOpenTicket() {}, onChange() {}, ...(live ? { visits: { bot: "pip", label: "Pip", live: live as any, onPressed: () => { pressed++; } } } : {}) }));
   await settled();
 }
 const rows = () => [...document.querySelectorAll(".visit")].map((r) => [...r.querySelectorAll(".visit-words > span")].map((s) => s.textContent));
@@ -109,4 +114,54 @@ test("a visit's sign-in alert opens the teammate's chat", () => {
   expect(a.label).toBe("Open chat");
   a.run();
   expect(location.hash).toBe("#/~chat/pip");
+});
+
+test("a message to a teammate: whom it asks, the number of messages once there are several, whom that one waits for", async () => {
+  await show(asked, [mate()]);
+  expect(rows()).toEqual([["Asking Mira", "Using Browser shop", "25s"]]);
+  expect(buttons().map((b) => b.getAttribute("aria-label"))).toEqual(["Stop: Mira"]);
+  await show(asked, [mate({ messages: 12, helper: "Sam" })]);
+  expect(rows()[0].slice(0, 3)).toEqual(["Asking Mira", "Waiting for Sam", "12 messages · 25s"]);
+  await show(asked, [mate({ state: "back", messages: 2, ended: at(3) })]);
+  expect(rows()[0].slice(0, 2)).toEqual(["Mira answered", "Pip is reading the answer"]);
+  await press("Stop");
+  expect(calls).toEqual(["POST /api/chat-page/chats/pip/trips/flowers/trip-mira/stop"]);
+});
+
+test("the sign-in of one asked in turn goes to that one's chat", async () => {
+  await show(asked, [mate({ helper: "Sam", signInPause: pause, signInAt: { board: "bakery", chat: "trip-sam" } })]);
+  expect(rows()[0]).toEqual(["Needs you · Mira", "Sign in to Shop Admin", "In the Flower shop browser. Sam goes on by itself after that."]);
+  await press("Sign in");
+  expect(calls).toEqual(['POST /api/board-browsers/shop/sign-in-pause/open {"slug":"bakery","ticket":"trip-sam"}']);
+});
+
+test("after the answer Asked Mira opens who said what to whom, with what came before; while it goes on the line does", async () => {
+  const v = done("flowers", { chat: "trip-mira", to: mira });
+  await show([...asked, answer([v, done("bakery")])], []);
+  expect([...document.querySelectorAll(".visited")].map((x) => x.textContent)).toEqual(["Asked Mira", "Visited Corner bakery"]);
+  document.querySelector<HTMLButtonElement>(".visited button")!.click();
+  await settled();
+  expect(calls.filter((c) => c.includes("/chats/"))).toEqual(["GET /api/chat-page/chats/pip/talks/flowers/trip-mira"]);
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("Pip and Mira");
+  expect(dialog.textContent).toContain("Pip sent this because you asked.");
+  [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Show earlier messages")!.click();
+  await settled();
+  expect([...dialog.querySelectorAll(".exchange-line")].map((l) => [l.querySelector("b")!.textContent, l.querySelector(".md")!.textContent!.trim()])).toEqual([
+    ["Pip to Mira", "The tags print too small."], ["Mira to Pip", "Which size?"], ["Pip to Mira", "Size 14."]]);
+  await show([...asked, answer([v])], [mate({ messages: 4 })]);
+  expect([...document.querySelectorAll(".visited")].map((x) => x.textContent)).toEqual(["4 messages"]);
+});
+
+test("the one who was asked has one quiet line that opens the same; one that is gone has no button", async () => {
+  const line = (state: string) => ({ uuid: "q", at: at(3), kind: "asked", from: { bot: "pip", label: "Pip" }, board: "flowers", chat: "trip-mira", text: "When can this be fixed?", state, ended: null });
+  for (const [state, words] of [["back", "Answered"], ["away", "Not answered yet"], ["failed", "Couldn't answer"], ["stopped", "Stopped"]]) {
+    await show([line(state)], null);
+    expect(rows()[0].slice(0, 2)).toEqual(["Pip asked Pip", "When can this be fixed?"]);
+    expect(rows()[0][2]).toStartWith(`${words} · `);
+  }
+  await press("Read it");
+  expect(calls.filter((c) => c.includes("/chats/"))).toEqual(["GET /api/chat-page/chats/pip/talks/flowers/trip-mira"]);
+  await show([line("gone")], null);
+  expect(buttons()).toHaveLength(0);
 });

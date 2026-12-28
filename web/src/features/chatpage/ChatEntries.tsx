@@ -11,6 +11,7 @@ import { replyText } from "../ticket/simplifyText";
 import { ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow } from "./chatRows";
 import { NewsTime, TicketRows } from "./TicketRows";
 import { visitKey, VisitRows, VisitsDone, type VisitUse } from "./Visits";
+import { AskedRow, ExchangeDialog, type ExchangeAt } from "./Exchange";
 import { EarlierChat } from "../chat/EarlierChat";
 import type { TicketToOpen } from "./place";
 
@@ -20,7 +21,7 @@ export const Words = memo(function Words({ text, writing }: { text: string; writ
 });
 export const shownReply = (text: string) => replyText(splitReplies(text).text);
 
-export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, cut, under, visits }: {
+export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, cut, under, visits, who }: {
   rows: ChatRow[];
   tickets: Record<string, PageTicket>;
   current: string | null;
@@ -43,6 +44,8 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   under?: ReactNode;
   /** The teammate's visits to other boards. Left out around a search's hit: nothing can be pressed there. */
   visits?: VisitUse;
+  /** Whose chat it is. */
+  who: { bot: string; label: string };
 }) {
   /** The question the user is in: it keeps its row while the chat goes on below it. */
   const [held, setHeld] = useState<{ key: string; row: string } | null>(null);
@@ -52,6 +55,8 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   /** Where each visit stands last, and what was done on the one that is open. */
   const lastVisit = new Map(rows.flatMap((r) => (r.kind === "reply" ? (r.e.visited ?? []).map((v): [string, string] => [visitKey(v), r.uuid]) : [])));
   const [visit, setVisit] = useState<VisitDone | null>(null);
+  const [exchange, setExchange] = useState<ExchangeAt | null>(null);
+  const open = (v: Pick<PageVisit, "board" | "chat" | "to"> & { name: string }) => (v.to ? setExchange({ board: v.board, chat: v.chat, names: [who.label, v.to.label] }) : setVisit(v as VisitDone));
   // Tried again it goes on in its place under that answer; else a visit stands under the reply that sent it.
   const again = (v: PageVisit) => rows.some((r) => r.kind === "reply" && r.uuid === lastVisit.get(visitKey(v)) && v.asked <= Date.parse(r.at) && r.e.visited!.some((d) => visitKey(d) === visitKey(v) && d.state === "failed"));
   const away = (visits?.live ?? []).filter((v) => !again(v));
@@ -87,8 +92,8 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
               </div>
             )}
             {list(r, i)}
-            {visits && away.some((v) => sentBy(v.asked) === r.uuid) && <VisitRows list={away.filter((v) => sentBy(v.asked) === r.uuid)} use={visits} />}
-            {r.e.visited && <VisitsDone list={r.e.visited} at={r.at} use={visits} again={again} newest={(k) => lastVisit.get(k) === r.uuid} onOpen={setVisit} />}
+            {visits && away.some((v) => sentBy(v.asked) === r.uuid) && <VisitRows list={away.filter((v) => sentBy(v.asked) === r.uuid)} use={visits} onOpen={open} />}
+            {r.e.visited && <VisitsDone list={r.e.visited} at={r.at} use={visits} again={again} newest={(k) => lastVisit.get(k) === r.uuid} onOpen={open} />}
             {r.e.saved && (
               <div className="chatp-saved">
                 <CheckIcon size={14} aria-hidden />{ruleChanged(r.e.saved) ? <div>{r.e.saved.split("\n").map((l, n) => <div key={n}>{l}</div>)}</div> : <span title={r.e.saved}>Saved</span>}
@@ -98,14 +103,16 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
             {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => withoutIds(shownReply(r.e.text!))} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
           </>,
         ) : r.kind === "news" ? turn(list(r, i))
+          : r.kind === "asked" ? turn(<AskedRow e={r.e} label={who.label} onOpen={setExchange} />)
           : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span><NewsTime at={r.at} /></div>)}
         {r.uuid === lastReply && under}
       </Fragment>
     );
   })}
   {/* Its reply is still being written, or stands further up than what is loaded. */}
-  {visits && loose.length > 0 && <Turn start={false} avatar={null} className="no-av"><VisitRows list={loose} use={visits} /></Turn>}
+  {visits && loose.length > 0 && <Turn start={false} avatar={null} className="no-av"><VisitRows list={loose} use={visits} onOpen={open} /></Turn>}
   {visit && <EarlierChat slug={visit.board} ticketId={visit.chat} visit title={`Visit to ${visit.name}`} onClose={() => setVisit(null)} />}
+  {exchange && <ExchangeDialog key={visitKey(exchange)} bot={who.bot} x={exchange} count={visits?.live.find((v) => visitKey(v) === visitKey(exchange))?.messages} onClose={() => setExchange(null)} />}
   </>;
 }
 

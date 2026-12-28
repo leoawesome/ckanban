@@ -33,7 +33,7 @@ export function startRoomDaemon(opts: StartOptions = {}) {
   });
 }
 
-export function fixtureBot(d: Daemon, name: string, agent?: Record<string, unknown> | null): string {
+export function fixtureBot(d: Daemon, name: string, agent?: Record<string, unknown> | null, label = name): string {
   const root = join(d.home, "bots-v1", "active");
   const file = join(root, "index.json");
   const index = JSON.parse(readFileSync(file, "utf8"));
@@ -43,7 +43,7 @@ export function fixtureBot(d: Daemon, name: string, agent?: Record<string, unkno
   index.bots = index.bots.filter((b: any) => b.id !== id);
   if (agent) {
     mkdirSync(join(root, id), { recursive: true });
-    index.bots.push({ id, profile: { name, label: name, does: "", agent } });
+    index.bots.push({ id, profile: { name, label, does: "", agent } });
   }
   index.revision++;
   writeFileSync(file + ".tmp", JSON.stringify(index));

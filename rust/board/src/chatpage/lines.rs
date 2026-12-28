@@ -15,10 +15,12 @@ use super::Place;
 
 /// The kinds that are rows of their own in the chat. `handed` and `saved` belong to the reply they came with.
 pub const NEWS: [&str; 5] = ["asks", "ready", "stuck", "done", "reminder"];
+/// Another teammate wrote to this one (`asked.rs`). A row of its own that is no news: it counts nowhere.
+pub const ASKED: &str = "asked";
 
 #[derive(Clone, Debug, Default)]
 pub struct Line {
-    /// `asks`, `ready`, `stuck`, `done` (a ticket), `reminder`, `handed` (a ticket) or `saved`.
+    /// `asks`, `ready`, `stuck`, `done` (a ticket), `reminder`, `handed` (a ticket), `saved` or `asked`.
     pub what: String,
     /// The ticket: its board and id.
     pub ticket: Option<(String, String)>,
@@ -28,6 +30,17 @@ pub struct Line {
     pub text: String,
     /// What it stands for: a second line with the same key isn't written, also after a restart.
     pub key: Option<String>,
+    /// The exchange of an `asked` line.
+    pub talk: Option<Talk>,
+}
+
+/// An exchange: its board, its chat, and the teammate who asked.
+#[derive(Clone, Debug, Default)]
+pub struct Talk {
+    pub board: String,
+    pub chat: String,
+    pub bot: String,
+    pub label: String,
 }
 
 pub struct Lines {
@@ -40,6 +53,11 @@ pub fn ms(l: &Value) -> f64 {
 
 pub fn is_news(l: &Value) -> bool {
     l["what"].as_str().is_some_and(|w| NEWS.contains(&w))
+}
+
+/// Whether the page shows it as a row of its own.
+pub fn is_row(l: &Value) -> bool {
+    is_news(l) || l["what"] == ASKED
 }
 
 /// A board's slug and a teammate's id are folder names here.
@@ -89,11 +107,16 @@ impl Lines {
         }
         let now = time::now_ms();
         let iso = time::iso(now);
-        let v = json!({
+        let mut v = json!({
             "uuid": crate::runs::js::random_uuid(), "ms": now, "at": iso, "what": l.what,
             "board": l.ticket.as_ref().map(|t| &t.0), "ticketId": l.ticket.as_ref().map(|t| &t.1),
             "title": l.title, "text": l.text, "key": l.key,
         });
+        if let Some(t) = l.talk {
+            v["board"] = t.board.into();
+            v["chat"] = t.chat.into();
+            v["from"] = json!({ "bot": t.bot, "label": t.label });
+        }
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let f = dir.join(format!("{}.jsonl", &iso[..7]));
         // A last line without its end (a power cut) must not swallow this one.

@@ -68,7 +68,7 @@ impl QuickChats {
         }
         let Some(c) = self.get(slug, &cid) else { return false };
         let rests = c.get("homeWakeAfter").and_then(Value::as_f64).is_some_and(|t| t > now_ms());
-        if rests || !page::queue(&c).is_empty() || needs_recovery(&c) || js::truthy(c.get("ticketId")) || js::truthy(c.get("accountBlock")) || js::truthy(c.get("homeRetryNext")) || upto.is_some_and(|u| woke(&c) >= u) || trips.is_some_and(|a| !trip::trips(&c).iter().any(|t| t.asked == a) || trip::trips(&c).iter().any(|t| t.asked == a && t.state == trip::State::Away)) {
+        if rests || !page::queue(&c).is_empty() || needs_recovery(&c) || js::truthy(c.get("ticketId")) || js::truthy(c.get("accountBlock")) || js::truthy(c.get("homeRetryNext")) || upto.is_some_and(|u| woke(&c) >= u) || trips.is_some_and(|a| !trip::ready(&trip::trips(&c), a)) {
             return false;
         }
         let Ok(roster) = Store::new(&self.dir.root).list(Some(&self.works_at(slug, &cid).slug)) else { return false };
@@ -152,6 +152,9 @@ impl QuickChats {
     pub(super) fn record_wake(&self, slug: &str, cid: &str, w: Wake, reply: &str) -> std::io::Result<Map<String, Value>> {
         let _w = self.writes.lock();
         let mut c = (*self.get(slug, cid).ok_or_else(|| std::io::Error::other("no chat"))?).clone();
+        if self.trips_go_on(&c, w, reply) {
+            return Ok(Map::new());
+        }
         // A cut-off question becomes a row of its own before this one, as before the user's next message.
         let stamp = c.get("homeStamp").cloned();
         let cut_off = c.get("homePending").is_some_and(Value::is_object);
@@ -197,6 +200,7 @@ mod tests {
             since: Arc::new(|_, _| String::new()),
             rules: Arc::new(|_, _| String::new()),
             open: Arc::new(|_, _| String::new()),
+            asked: Arc::new(|_, _| String::new()),
         }
     }
 

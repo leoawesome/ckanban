@@ -5,7 +5,7 @@ import { fullTime, plainPreview, sentTime } from "../../lib/time";
 import { oneLine } from "./chatRows";
 
 const WHO: Record<ChatSearchHit["kind"], (label: string) => string> = {
-  user: () => "You", reply: (label) => label, news: () => "News", reminder: () => "Reminder",
+  user: () => "You", reply: (label) => label, news: () => "News", reminder: () => "Reminder", asked: () => "A teammate's question",
 };
 
 /** Finds a message in this chat, however old. The newest hits come first, a part of the chat at a time. */

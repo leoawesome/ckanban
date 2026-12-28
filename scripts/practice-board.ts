@@ -28,7 +28,7 @@ const PIP = "a".repeat(32);
 const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after?: (d: Daemon) => Promise<void> }> = {
   mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
   feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
-  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news", tickets: chatPage },
+  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news; tell Pip to ask Mira something", tickets: chatPage, after: mira },
   usage: { about: "Plan usage: what used the 5-hour limit now and in earlier sessions, on three boards", tickets: usage },
   huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
 };
@@ -395,6 +395,19 @@ function chatPage(b: Board): void {
   ]);
 }
 
+/** A second teammate, and what the stand-ins say when Pip is told to ask her something. */
+async function mira(d: Daemon): Promise<void> {
+  const { fixtureBot } = await import("../test/contract/huddle-bots");
+  fixtureBot(d, "mira", { provider: "claude" }, "Mira");
+  const ask = "The price tags print too small to read from the counter. When can this be fixed?";
+  writeFileSync(join(ROOT, "plan.json"), JSON.stringify([
+    { match: "What did Pip", text: "Pip asked when the price tags can be fixed. I said today, after one test print." },
+    { match: "you wrote to are through", text: "Mira can fix it today. The tag template uses the small size, and it needs one test print." },
+    { match: ask, text: "The tag template uses the small size. I can fix it today; it needs one test print." },
+    { match: "Mira", calls: [{ method: "POST", path: "/api/chat-page/ask", body: { teammate: "Mira", message: ask } }], text: "I'm asking Mira." },
+  ]));
+}
+
 function huddleHost(b: Board): void {
   b.ticket("page", "New order page: is it ready for customers?", "review", {
     body: "Check the new order page together before it goes live.", hoursAgo: 2,
@@ -444,7 +457,7 @@ try {
     cmd: command(server),
     // The stand-in saves its replies, with ids, like the real one: Rewind and Fork need both.
     // It would answer a wake of the Chat page with a line that says nothing, so none comes.
-    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1", CKANBAN_CHAT_WAKE_MS: "86400000", ...(planUse ? { CKANBAN_USAGE_URL: planUse.url } : {}) },
+    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts"), FAKE_UUIDS: "1", FAKE_TRANSCRIPT: "1", CKANBAN_CHAT_WAKE_MS: "86400000", FAKE_PLAN_FILE: join(ROOT, "plan.json"), ...(planUse ? { CKANBAN_USAGE_URL: planUse.url } : {}) },
     before({ home, claudeDir, project }) {
       // Belt and braces: never a real folder.
       for (const p of [home, claudeDir, project]) if (!realpathSync(p).startsWith(`${ROOT}/`)) throw new Error(`refusing to use ${p}`);

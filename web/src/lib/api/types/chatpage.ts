@@ -70,11 +70,18 @@ export interface PageVisit {
   signInPause: SignInPause | null;
   /** The browser it waits for in line, and who has that now. */
   waits: { browser: string; by: { title: string | null; since: string | null } | null } | null;
+  /** Its chat is another teammate's: this one wrote to them. `messages`: how many there are in the exchange. */
+  to?: { bot: string; label: string };
+  messages?: number;
+  /** The teammate it asked in turn and waits for. */
+  helper?: string;
+  /** The sign-in is needed in that one's chat. */
+  signInAt?: { board: string; chat: string };
 }
 /** One that has its answer, on that answer. `took` in ms. */
-export interface VisitDone { board: string; name: string; chat: string; state: "back" | "failed" | "stopped"; took: number | null; why?: string }
+export interface VisitDone { board: string; name: string; chat: string; state: "back" | "failed" | "stopped"; took: number | null; why?: string; to?: { bot: string; label: string } }
 
-export type ChatEntry = ChatSaid | ChatReply | ChatNews | ChatReminder;
+export type ChatEntry = ChatSaid | ChatReply | ChatNews | ChatReminder | ChatAsked;
 export interface ChatSaid {
   uuid: string; at: string; kind: "user"; text: string;
   /** Sent while a reply was on its way: it goes when that one is done. */
@@ -97,6 +104,15 @@ export interface ChatReply {
 /** The board's own line about a ticket this chat handed out; how the ticket is now is in `tickets`. */
 export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }
 export interface ChatReminder { uuid: string; at: string; kind: "reminder"; what: "reminder"; text: string }
+
+/** Another teammate wrote to this one: one line for the whole exchange, no news. `state` is how it stands now; `gone`: its record was removed. */
+export interface ChatAsked {
+  uuid: string; at: string; kind: "asked"; from: { bot: string; label: string }; board: string; chat: string; text: string;
+  state: "away" | "back" | "failed" | "stopped" | "gone"; ended: string | null;
+}
+/** GET .../talks/:board/:chat, oldest first. `by`: who wrote first; `byUser`: a message of the user started it. */
+export interface Exchange { board: string; chat: string; by: string; byUser: boolean; entries: ExchangeLine[]; older: number | null }
+export interface ExchangeLine { n: number; at: string; what: "said" | "failed" | "stopped"; from: string; fromName: string; to: string; toName: string; text: string }
 
 /** `check`: ready to check. `snoozed`: the user put it off. `waiting`: nothing runs and it needs nobody (Backlog, a pause). `gone`: deleted. */
 export type PageTicketState = "asks" | "check" | "stuck" | "snoozed" | "working" | "waiting" | "done" | "gone";

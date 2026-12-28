@@ -252,7 +252,7 @@ impl ChatPage {
             let bot = self.main_chat().ok_or("there is no teammate")?;
             let since = share.as_ref().and_then(|a| a["since"].as_str()).or(x.attention.as_ref().map(|a| a.since.as_str())).unwrap_or("");
             let once = format!("other:{id}:{state}@{since}");
-            self.write_line(&Place { home, bot }, Line { what: what.into(), ticket: Some(k.clone()), title: x.t.title.clone(), text, key: Some(once) })?;
+            self.write_line(&Place { home, bot }, Line { what: what.into(), ticket: Some(k.clone()), title: x.t.title.clone(), text, key: Some(once), ..Line::default() })?;
         }
         save()?;
         settled();

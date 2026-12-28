@@ -1,6 +1,6 @@
 // The chat's rows from its entries: whose turn, the day marks, the board's news in a row together, and which row of a ticket is
 // its newest (only that one has buttons). No React here, so the tests need no page.
-import type { ChatEntry, ChatNews, ChatReminder, ChatReply, ChatSaid, PageChat, PageTicket } from "../../lib/api";
+import type { ChatAsked, ChatEntry, ChatNews, ChatReminder, ChatReply, ChatSaid, PageChat, PageTicket } from "../../lib/api";
 import { plainPreview } from "../../lib/time";
 import { dividerLabel, layoutTurns, type TurnLayout } from "../chat/chatTurns";
 
@@ -14,6 +14,7 @@ export type ChatRow = { uuid: string; at: string; layout: TurnLayout; tickets: N
   | { kind: "user"; e: ChatSaid }
   | { kind: "reply"; e: ChatReply }
   | { kind: "reminder"; e: ChatReminder }
+  | { kind: "asked"; e: ChatAsked }
   /** The board's lines that came one after another. */
   | { kind: "news"; list: ChatNews[] });
 

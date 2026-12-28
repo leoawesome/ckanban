@@ -22,14 +22,20 @@ pub fn from_reply(parts: &[String]) -> bool {
     parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "send-file") || parts.len() == 4 && parts[3] == "trips")
 }
 
+/// A teammate writes to another one, from its reply in a chat of the page or in a chat that began there. The path names
+/// no chat: the caller's pass does (`ChatPage::asker`).
+pub fn asks(method: &str, parts: &[String]) -> bool {
+    method == "POST" && parts.len() == 2 && parts[1] == "ask"
+}
+
 /// The user's, and the teammate's own from its reply in that same chat: looking for older messages, opening
 /// one, and keeping a line.
 pub fn also_from_reply(method: &str, parts: &[String]) -> bool {
     parts.get(1).is_some_and(|p| p == "chats") && parts.len() == 4 && matches!((method, parts[3].as_str()), ("GET", "search" | "message") | ("POST", "rules"))
 }
 
-/// The status and answer. Everything here reads or writes files, so it runs on the blocking pool.
-pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &str, body: &[u8]) -> (u16, Value) {
+/// The status and answer. `asker`: for `asks`, the chat the call comes from. Everything here reads or writes files, so it runs on the blocking pool.
+pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &str, body: &[u8], asker: Option<(String, String)>) -> (u16, Value) {
     let (d, method, parts, query, body) = (d.clone(), method.to_string(), parts.to_vec(), query.to_string(), body.to_vec());
     let r = tokio::task::spawn_blocking(move || {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
@@ -40,6 +46,10 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
             ("GET", ["tickets"]) => {
                 let since = param(&query, "since").and_then(|s| ckanban_core::time::parse_date(&s)).ok_or((400, "since is required (an ISO time)".to_string()))?;
                 Ok((200, d.all_tickets(&ckanban_core::time::iso(since))))
+            }
+            ("POST", ["ask"]) => {
+                let up = asker.ok_or((403, "Only a teammate's own reply on the Chat page can write to a teammate here.".to_string()))?;
+                d.ask(&up, &sent()?).map(|v| (200, v))
             }
             (m, ["chats", bot, rest @ ..]) => {
                 if !d.settings().map_err(|e| (500, e))?.0 {
@@ -57,6 +67,7 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("POST", ["send-file"]) => d.send_file(&at, &sent()?).map(|v| (201, v)),
                     ("POST", ["trips"]) => d.trip(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["trips", board, chat, what @ ("stop" | "again")]) => d.trip_press(&at, board, chat, *what == "again").map(|v| (200, v)),
+                    ("GET", ["talks", board, chat]) => d.talk(&at, board, chat, param(&query, "before").and_then(|b| b.parse().ok()), param(&query, "limit").and_then(|l| l.parse().ok())).map(|v| (200, v)),
                     ("GET", ["search"]) => d.search(&at, &param(&query, "q").unwrap_or_default(), param(&query, "from").filter(|f| !f.is_empty()).as_deref()).map(|v| (200, v)),
                     ("GET", ["message"]) => {
                         // No neighbours unless asked for; a number that is none counts as none.

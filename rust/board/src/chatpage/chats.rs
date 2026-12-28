@@ -116,7 +116,7 @@ fn newer(lines: &Reading, rows: u64, row_at: impl Fn(u64) -> Result<Value, Fail>
         row += 1;
     }
     let to = found.get(limit - 1).map_or(f64::INFINITY, |f| f.0.0);
-    found.extend(lines.between(start.0, to).filter(|l| lines::is_news(l)).map(line_spot).filter(above).take(limit).map(|s| (s, false)));
+    found.extend(lines.between(start.0, to).filter(|l| lines::is_row(l)).map(line_spot).filter(above).take(limit).map(|s| (s, false)));
     found.sort_by(|a, b| older(&a.0, &b.0));
     found.truncate(limit);
     Ok((found, row.min(rows)))
@@ -169,7 +169,12 @@ fn back(lines: &Reading, bot: &str, rows: u64, row_at: impl Fn(u64) -> Result<Va
     }
     // With enough rows, a line older than all of them isn't on this page: no month before theirs is opened.
     let from = if found.len() > limit { found.iter().map(|f| f.0.0).fold(f64::INFINITY, f64::min) } else { f64::NEG_INFINITY };
-    for l in lines.newest(from, end.0, limit + 1, |l| lines::is_news(l) && within(&line_spot(l))) {
+    for l in lines.newest(from, end.0, limit + 1, |l| lines::is_row(l) && within(&line_spot(l))) {
+        if l["what"] == lines::ASKED {
+            let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": lines::ASKED, "from": l["from"], "board": l["board"], "chat": l["chat"], "text": l["text"] });
+            found.push((line_spot(l), 0, e));
+            continue;
+        }
         let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
             "what": l["what"], "board": l["board"], "ticketId": l["ticketId"], "title": l["title"], "text": l["text"] });
         found.push((line_spot(l), 0, e));
@@ -376,6 +381,7 @@ impl ChatPage {
                 entries.push(json!({ "uuid": format!("{}-{}", at.bot, q["id"].as_str().unwrap_or("")), "at": q["at"], "kind": "user", "text": q["text"], "queued": true }));
             }
         }
+        self.mark_asked(&mut entries);
         let tickets = self.named_in(&entries);
         Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets, "trips": self.trips(at) }))
     }

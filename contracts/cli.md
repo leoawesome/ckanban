@@ -780,6 +780,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `chat_ticket` | POST `{t}/{id}/chat` | send a chat message to a ticket (may start a run) |
 | `answer_ticket` | POST `/api/chat-page/chats/:bot/answer` body `{board, ticketId}` | give the user's own message of this turn to a ticket as their answer; refused anywhere but in a teammate's own chat (`CKANBAN_QUICK_CHAT` = `<board>/home<bot>`) |
 | `go_to_board` | POST `/api/chat-page/chats/:bot/trips` body `{board, ask, visit}` or `{board, visit, stop}` | go to a board from a teammate's own chat, without a ticket; refused anywhere else, also on a visit |
+| `ask_teammate` | POST `/api/chat-page/ask` body `{teammate, message, board, exchange}` or `{exchange, stop}` | write to another teammate from a chat on the Chat page, or from a visit or exchange that began there; refused anywhere else |
 | `comment_ticket` | POST `{t}/{id}/comments` | add a comment |
 | `stop_ticket` | POST `{t}/{id}/stop` | stop a ticket's run |
 | `delete_ticket` | GET `{p}/jobs?scheduledBy={id}`, DELETE `{t}/{id}` (body `{cancelJobs, force}` when asked) | delete a ticket; work in progress is only deleted with `force`, the first answer says what would be lost; the answer lists the waiting jobs it scheduled that stay, or the ones cancelled, and copies kept for their unsaved changes |
@@ -865,7 +866,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `restart_board` | POST `/api/restart`, or `/api/restart/now` with `now: true` | restart the board when it is quiet, or at once; the answer then lists everything it cut off and what does not carry on; asked again within 10 minutes it needs `again: true` |
 | `run_control` | by `action`, all under `{t}/{id}`: POST `/done-check`, `/pr/merge`, `/pr/resolve-conflicts`, `/pr/send-failures`, `/run-undo/{run}/undo` or `/redo`, `/stall`, `/limit`, `/desk/carry`, `/desk/undo`, `/fresh-chat`; GET, PATCH, POST, DELETE of a waiting message `/queued/{message}` | what the board's buttons on a ticket do: done anyway, retry the done check, merge a pull request, undo a run, handle a quiet run, continue after the usage limit, hand over, waiting messages |
 
-98 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+99 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -900,6 +901,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `chat_ticket` | `profile` string, `id`* string, `message`* string |  |
 | `answer_ticket` | `profile` string, `id`* string |  |
 | `go_to_board` | `board`* string, `ask` string, `visit` string, `stop` boolean |  |
+| `ask_teammate` | `teammate` string, `message` string, `board` string, `exchange` string, `stop` boolean |  |
 | `ask_ticket` | `profile` string, `id`* string, `question`* string |  |
 | `merge_into_main` | `profile` string |  |
 | `land_milestone` | `profile` string, `summary`* string |  |

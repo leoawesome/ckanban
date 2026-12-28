@@ -42,6 +42,7 @@ pub mod page;
 mod routines;
 pub(crate) mod side;
 pub mod trip;
+pub mod talk;
 pub mod wake;
 
 const DRAFT_THROTTLE_MS: u64 = 120;
@@ -130,6 +131,8 @@ struct RunState {
     wake_again: bool,
     /// A wake got to its end.
     wake_done: bool,
+    /// The user stopped the talk with a teammate that the wake was reading: what else it had to answer is answered anew.
+    redo: bool,
     /// The reply used a tool: what was asked may be done, whole or in part (`page::mark_acted`).
     acted: bool,
     /// A wake that the user's message or Try again ended (`yield_wake`).
@@ -208,6 +211,8 @@ pub struct QuickChats {
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
     /// The Chat page's part of a home chat's reply (`page.rs`).
     pub(super) page: std::sync::OnceLock<page::PageHooks>,
+    /// The line in the chat of a teammate that another one wrote to (`talk.rs`).
+    pub(super) asked: std::sync::OnceLock<talk::OnAsked>,
     claude_login: std::sync::OnceLock<Arc<dyn crate::provider::catalog::ClaudeLogin>>,
     browser_runs: std::sync::OnceLock<Weak<crate::runloop::RunLoop>>,
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
@@ -333,6 +338,7 @@ impl QuickChats {
                 connections: std::sync::OnceLock::new(),
                 team: std::sync::OnceLock::new(),
                 page: std::sync::OnceLock::new(),
+                asked: std::sync::OnceLock::new(),
                 claude_login: std::sync::OnceLock::new(),
                 browser_runs: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
@@ -638,7 +644,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeTrips","tripBack"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeTrips","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -1095,6 +1101,7 @@ impl QuickChats {
                 last_activity: 0.0,
                 wake_again: false,
                 wake_done: false,
+                redo: false,
                 acted: false,
                 made_way: false,
                 stop_next: None,
@@ -1294,7 +1301,7 @@ impl QuickChats {
                 None
             };
             let did_carry = carried.is_some();
-            if let Some(bot) = c.get("trip").and_then(|t| t["bot"].as_str()).map(str::to_owned) {
+            if let Some(bot) = trip::actor(&c).map(str::to_owned) {
                 let (me, sl) = (self.clone(), slug.clone());
                 home_memory = Some(if resume { String::new() } else { tokio::task::spawn_blocking(move || me.trip_memory(&sl, &bot, ai)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())? });
             }
@@ -1552,6 +1559,9 @@ impl QuickChats {
                     let report = result.and_then(|e| e["result"].as_str()).unwrap_or(&draft);
                     let wordless = result.is_some_and(|e| js::truthy(e.get("is_error"))) || report.trim().is_empty();
                     trip::end(&mut patch, if wordless { Err("It came back without a word.".into()) } else { Ok(report) });
+                    if !wordless {
+                        trip::heard(&c2, &mut patch);
+                    }
                 }
                 me.patch(&run2.slug, &run2.id, patch)?;
                 None
@@ -1734,7 +1744,9 @@ impl QuickChats {
             _ => None,
         };
         let (name, path) = (profile.get("name").unwrap_or(&Value::Null), profile.get("path").unwrap_or(&Value::Null));
-        let mut note = if c.contains_key("trip") {
+        let mut note = if c.get("trip").is_some_and(|t| t["to"].is_string()) {
+            talk::note(&c["trip"], name, slug, path, &self.chats_dir(slug).join(s(c, "id").unwrap_or("")).join("outputs"), &key_names)
+        } else if c.contains_key("trip") {
             trip::note(name, slug, path, &self.chats_dir(slug).join(s(c, "id").unwrap_or("")).join("outputs"), &key_names)
         } else {
             format!("{} {}", text::quick_chat_note(name, work, path), text::quick_chat_keys_note(&key_names))
@@ -1827,12 +1839,7 @@ impl QuickChats {
         }
         (gate.work_changed)();
         if self.shutting_down.load(Ordering::SeqCst) { return; }
-        if let Some((home, bot)) = self.trip_of(&run.slug, &run.id) {
-            self.trip_settle(&run.slug, &run.id);
-            self.trips_answer(&home, &bot);
-        } else if let Some(bot) = run.id.strip_prefix("home") {
-            self.trips_answer(&run.slug, bot);
-        }
+        self.trips_over(&run.slug, &run.id);
         let hooks: Vec<_> = self.run_ended.lock().clone();
         for f in hooks {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&run.slug, &run.id)));
