@@ -143,6 +143,56 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await press(named("Close the browser"));
   });
 
+  test("Esc: twice in the page, once on the browser's bar, never from the chat; full screen goes first", async () => {
+    const note = `document.querySelector(".wv-again span")?.textContent`, page = `document.querySelector(".wv-sheet canvas")`;
+    await press(named("Browser"));
+    await go("/cart");
+    await stands("/cart");
+    await press(composer);
+    await p.key("Escape");
+    await press(page);
+    await p.key("Escape");
+    await shown(`${note} === "Press Esc again to close the browser"`);
+    await shot("desk-esc");
+    // Too late is a first one again.
+    await shown(`!${note}`);
+    expect<unknown>(await p.eval(`!!${pane}`)).toBe(true);
+    await p.key("Escape");
+    await shown(note);
+    await p.key("Escape");
+    await shown(`!${pane}`);
+
+    await press(named("Browser"));
+    await go("/cart");
+    await stands("/cart");
+    await press(named("Full screen"));
+    await press(page);
+    await p.key("Escape");
+    await shown(`${note} === "Press Esc again to leave full screen"`);
+    await p.key("Escape");
+    await shown(`${pane} && !${pane}.hasAttribute("data-full")`);
+    // From the page to the bar, and closed from there at once.
+    await press(page);
+    await p.key("F6");
+    await shown(`document.activeElement === ${address}`);
+    await p.key("Escape");
+    await shown(`!${pane}`);
+  });
+
+  test("Enlarge in the ticket beside the chat fills the whole window, and Esc brings the ticket back", async () => {
+    await t.work("/cart");
+    await p.goto("about:blank");
+    await p.goto(`${t.chat}/anyone/${SLUG}/${t.id}`);
+    const inside = `document.querySelector(".chatp-ticket iframe")?.contentDocument`;
+    await shown(`${inside}?.querySelector(".live-tab-img")`, 25_000);
+    await p.eval(`${inside}.querySelector(".live-tab-head button").click()`);
+    await shown(`${inside}.querySelector(".live-view") && document.querySelector(".chatp-ticket iframe").getBoundingClientRect().width === 1280`);
+    await shot("desk-enlarge");
+    await p.key("Escape");
+    await shown(`!${inside}.querySelector(".live-view") && document.querySelector(".chatp-ticket iframe").getBoundingClientRect().width < 700`);
+    await t.rest();
+  });
+
   test("a narrow window: the browser takes the chat's place", async () => {
     await size(1000, 700, false);
     await shown(`document.querySelector(".chatp-corner [data-browser-button]")`);

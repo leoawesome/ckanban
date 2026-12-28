@@ -1787,6 +1787,11 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .wv-keys { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; font-size: var(--fs-lg); }
 /* The keyboard is in the page (a ring round it, as its field isn't seen). */
 .wv-pane.tabbed::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--pick); pointer-events: none; }
+/* After the first Escape in the page (PageView.tsx). */
+.wv-again { position: absolute; inset: var(--sp-5) 0 auto; z-index: 1; display: flex; justify-content: center; padding: 0 var(--sp-4); pointer-events: none; }
+.wv-again span { padding: var(--sp-3h) var(--sp-5); border-radius: var(--r-pill); background: var(--text); color: var(--bg); font-weight: 600;
+  text-align: center; box-shadow: var(--shadow-pop); animation: fade-in var(--dur-fast) var(--ease-out); }
+.wv-again kbd { margin: 0 var(--sp-1); background: transparent; border-color: currentColor; color: inherit; }
 .wv-hint { position: absolute; left: 50%; bottom: var(--sp-4); transform: translateX(-50%); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; pointer-events: none; }
 :is(.wv-look, .wv-sel) { position: absolute; border-radius: var(--r-sm); outline: 2px solid var(--pin); outline-offset: 2px; pointer-events: none; }
 .wv-look { outline: 2px dashed var(--pick); }

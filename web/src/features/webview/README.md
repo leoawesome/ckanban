@@ -15,6 +15,7 @@ The comments themselves, their editor and cards are those of a mockup (`features
 Rules to keep:
 - The page is untrusted. Its words come in only through `readBoard`, show as plain text, and stand in code marks in the message.
 - What the user types is never saved or logged. Words in the address go to the board only, and to Google only on Enter or its row, never while typing. The value of a password field never reaches this page: any field that shows dots, or did since the page was opened, also in a frame of the same site or an open shadow root. What a page itself shows in plain letters is in the picture, as for anyone who looks.
+- Escape in the page goes to the page; a second one while the note about it stands closes the browser (full screen goes first). Anywhere else in the browser one is enough, and in the chat it is the chat's. F6 goes from the page to the bar.
 - A question of the page is answered only by its own buttons: not by Escape, Return, a click beside it or closing the window.
 - Comments, rows in Outputs and messages hold the page's `share` address only. The full one may carry a secret: it stays in memory, to get back to the page.
 - No picture is asked for while the window or the board is hidden (`seen` waits).

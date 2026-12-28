@@ -3,6 +3,7 @@
 // watched: a click or tap on the picture says so, and nothing is ever sent to the browser.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useFrameOver } from "../../app/ticketFrame";
 import { KeyHint } from "../../components/KeyHint";
 import { Modal } from "../../components/Modal";
 import { ZoomSlider, ZoomStage, usePinch, useZoom } from "../../components/ZoomPicture";
@@ -23,6 +24,8 @@ export function LiveView({ name, url, src, alt, status, error, onClose }: {
   error: string | null;
   onClose: () => void;
 }) {
+  // In the ticket beside the chat it gets the whole window, as a photo does.
+  useFrameOver("window");
   const box = useRef<HTMLDivElement>(null);
   const zoomer = useZoom();
   usePinch(box, zoomer);

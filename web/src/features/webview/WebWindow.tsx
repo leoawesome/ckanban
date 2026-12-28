@@ -127,8 +127,8 @@ export function WebWindow(props: WebWindowProps) {
     };
   }, []);
 
-  const heard = useRef({ onClose });
-  heard.current = { onClose };
+  const heard = useRef({ onClose, close: onClose });
+  heard.current.onClose = onClose;
   // "I'm signed in" on the task, or its 30 minutes were over: nothing is left to do here.
   const over = s.closed?.why === "done" ? s.closed : null;
   useEffect(() => {
@@ -168,6 +168,20 @@ export function WebWindow(props: WebWindowProps) {
   const pick = onOther && ((p: VisitedPage) => (p.browser === browser ? go(p.url) : onOther(p.browser, p.url)));
   /** Typed words in the open editor are added or cancelled first. */
   const close = () => { if (!c.busy()) onClose(); };
+  // Beside the chat no window around it hears Escape. Anywhere but in the page (PageView.tsx) one closes the browser, and
+  // while the user is in the chat it is the chat's. An open menu or full screen takes it first (lib/layers.ts).
+  const beside = !!pane && !phone;
+  heard.current.close = close;
+  useEffect(() => {
+    if (!beside) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.repeat) return;
+      const at = e.target as HTMLElement | null;
+      if (at === document.body || at?.closest?.(".wv")) heard.current.close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [beside]);
   const usable = s.link === "on" && !!s.drawn && !!page && !page.needs && !s.error && !s.questions.length;
   const setOn = (on: boolean) => { if (!c.busy() && (usable || !on)) c.setOn(on); };
   useLayer(() => setOn(false), { active: c.on && !c.editing });
@@ -286,7 +300,8 @@ export function WebWindow(props: WebWindowProps) {
       <span className="sr-only" role="status">{page?.loading ? "Loading the page" : page?.title && !page.needs ? `${page.title} is open` : ""}</span>
       <div className="wv-mid">
         <div ref={view} className="wv-view">
-          <PageView session={session} state={s} canvas={canvas} c={c} boxed={boxed} onTap={onTap} leave={() => (comment.current?.disabled === false ? comment.current : view.current?.closest(".wv")?.querySelector<HTMLElement>(".wv-top input"))?.focus()} />
+          <PageView session={session} state={s} canvas={canvas} c={c} boxed={boxed} onTap={onTap} leave={() => (comment.current?.disabled === false ? comment.current : view.current?.closest(".wv")?.querySelector<HTMLElement>(".wv-top input"))?.focus()}
+            out={beside && pane.full ? { does: "leave full screen", go: () => pane.onFull(false) } : { does: "close the browser", go: close }} />
           {s.chrome ? <ChromeCover chrome={s.chrome} browser={s.browser?.id ?? browser ?? ""} onBack={() => session.again()} />
             : page?.needs && s.link === "on" ? <GoogleCover phone={phone} onOpen={toChrome} />
             : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} last={pick && <LastPages here={browser ?? ""} onPick={pick} />} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}

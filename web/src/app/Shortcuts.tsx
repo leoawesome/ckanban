@@ -119,6 +119,14 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     ],
   },
   {
+    title: "Browser inside the app",
+    keys: [
+      [["Esc"], "In the page: goes to the page, again closes the browser (from full screen: beside the chat first)"],
+      [["Esc"], "On its own bar: close the browser (a changed address goes back first)"],
+      [["F6"], "From the page to the browser's own bar"],
+    ],
+  },
+  {
     title: "Floating chat (on a computer)",
     keys: [
       [["O"], "New chat"],

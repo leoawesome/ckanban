@@ -14,8 +14,8 @@ const SCROLL_MS = 16;
 const STILL_PX = 5;
 /** A finger held this long takes hold of what is under it (a slider) instead of scrolling the page. */
 const HOLD_MS = 350;
-/** Escape twice within this time leaves the page for the window's own buttons. */
-const TWICE_MS = 700;
+/** So long the note about a second Escape stands, and that long the second one counts. */
+const AGAIN_MS = 2500;
 const DOUBLE_MS = 450;
 const LINE_PX = 16;
 
@@ -26,7 +26,7 @@ const share = (v: number) => Math.max(0, Math.min(1, v));
  * accents, an input method and paste work; it is emptied at once and nothing of it is kept. While commenting, a click or
  * the keyboard's cross picks a part instead.
  */
-export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
+export function PageView({ session, state, canvas, c, boxed, onTap, leave, out }: {
   session: WebSession;
   state: WebState;
   canvas: RefObject<HTMLCanvasElement>;
@@ -36,6 +36,8 @@ export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
   onTap: (at: { x: number; y: number }) => void;
   /** Moves the keyboard to the window's buttons. */
   leave: () => void;
+  /** Escape twice in the page: what it does, as the note says it ("close the browser"). */
+  out: { does: string; go: () => void };
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -45,17 +47,32 @@ export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
   /** The keyboard's cross while commenting, in shares of the picture; null until an arrow key is used. */
   const [cross, setCross] = useState<{ x: number; y: number } | null>(null);
   const blocked = state.questions.length > 0 || state.link !== "on" || !!state.error;
-  const now = useRef({ c, blocked, cross, onTap, boxed });
-  now.current = { c, blocked, cross, onTap, boxed };
+  const now = useRef({ c, blocked, cross, onTap, boxed, leave });
+  now.current = { c, blocked, cross, onTap, boxed, leave };
   const send = (m: ToBoard) => { if (!now.current.blocked) session.send(m); };
 
-  // Escape belongs to the page while the keyboard is in it (a menu there closes); twice leaves the page.
-  const escaped = useRef(0);
+  // Escape belongs to the page while the keyboard is in it (a menu there closes). A second one, while the note about it
+  // stands, closes the browser or makes it small again.
+  const [again, setAgain] = useState(false);
+  /** Escape is still down: a key held long is one press. */
+  const down = useRef(false);
   useLayer(() => {
-    if (Date.now() - escaped.current < TWICE_MS) return leave();
-    escaped.current = Date.now();
+    if (down.current) return;
+    down.current = true;
+    if (again) { setAgain(false); return out.go(); }
+    setAgain(true);
     send({ t: "key", key: "Escape" });
   }, { active: focused && !c.on });
+  useEffect(() => {
+    const up = (e: KeyboardEvent) => { if (e.key === "Escape") down.current = false; };
+    window.addEventListener("keyup", up, true);
+    return () => window.removeEventListener("keyup", up, true);
+  }, []);
+  useEffect(() => {
+    if (!again) return;
+    const t = setTimeout(() => setAgain(false), AGAIN_MS);
+    return () => clearTimeout(t);
+  }, [again]);
 
   useEffect(() => {
     setCross(null);
@@ -150,7 +167,10 @@ export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       const { c, cross } = now.current;
-      if (c.on) {
+      if (e.key !== "Escape") setAgain(false);
+      // As in any browser: from the page to the browser's own buttons.
+      if (e.key === "F6") now.current.leave();
+      else if (c.on) {
         const step = e.shiftKey ? 64 : 16;
         const move = { ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] }[e.key];
         const r = canvas.current?.getBoundingClientRect();
@@ -204,6 +224,7 @@ export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
         if ((e.target as Element).closest(".wv-mark")) return;
         clicked.current = true;
         setTabbed(false);
+        setAgain(false);
         // The keyboard goes with the click, without the browser choosing another place for it.
         e.preventDefault();
         if (!c.editing) keys.current?.focus({ preventScroll: true });
@@ -258,7 +279,7 @@ export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
       onPointerLeave={() => { if (c.on) c.leave(); }}>
       <textarea ref={keys} className="wv-keys" inputMode={boxed ? "none" : undefined} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} aria-describedby="wv-keys-help"
         aria-label={c.on ? `Picture of ${title}. Arrow keys move a cross, Enter comments on the part under it` : `The web page${state.page?.title ? ` ${title}` : ""}. What you type goes to it`}
-        onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setTabbed(false); clicked.current = false; }} onKeyUp={(e) => { if (e.key === "Tab" && !tabbed && !clicked.current) setTabbed(true); }} />
+        onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setAgain(false); down.current = false; setTabbed(false); clicked.current = false; }} onKeyUp={(e) => { if (e.key === "Tab" && !tabbed && !clicked.current) setTabbed(true); }} />
       <div className="wv-sheet" hidden={!state.drawn}>
         <canvas ref={canvas} aria-hidden />
         {c.on && c.ready && (
@@ -274,9 +295,10 @@ export function PageView({ session, state, canvas, c, boxed, onTap, leave }: {
           </>
         )}
       </div>
-      <span className="sr-only" id="wv-keys-help">{c.on ? "Escape stops commenting." : "Press Escape twice to get to the browser's buttons."}</span>
+      <span className="sr-only" id="wv-keys-help">{c.on ? "Escape stops commenting." : `Press F6 to get to the browser's buttons, Escape twice to ${out.does}.`}</span>
       <span className="sr-only" role="status">{c.on && cross && c.look ? partLabel(c.look.part) : ""}</span>
-      {tabbed && !c.on && <span className="wv-hint" aria-hidden>Keys go to the page. Esc twice: back to the buttons</span>}
+      {tabbed && !c.on && <span className="wv-hint" aria-hidden>Keys go to the page. F6: back to the buttons</span>}
+      <div className="wv-again" role="status">{again && <span>Press <kbd>Esc</kbd> again to {out.does}</span>}</div>
     </div>
   );
 }
