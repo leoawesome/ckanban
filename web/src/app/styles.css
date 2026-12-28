@@ -10737,7 +10737,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-group b { color: var(--text); font-weight: 600; }
 :is(.chatp-group, .chatp-line) i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 :is(.chatp-group, .chatp-line > span).is-working i { background: var(--info); }
-:is(.chatp-group.is-snoozed, .chatp-line > .is-paused, .chatp-line > .is-snoozed) i { background: var(--muted); }
+:is(.chatp-group.is-waiting, .chatp-group.is-snoozed, .chatp-line > .is-paused, .chatp-line > .is-waiting, .chatp-line > .is-snoozed) i { background: var(--muted); }
 .chatp-group.is-done i { background: var(--ok); }
 /* A row that is marked done shrinks away, as in the Inbox. */
 .chatp-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out); }

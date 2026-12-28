@@ -10,6 +10,8 @@ use super::followup_wait::{Ask, parse_ask, words};
 use super::followup_waits::Asked;
 use super::followup::{FOLLOW_UP_LATE_MS, FOLLOW_UP_NOTE_MAX, FOLLOW_UP_REASON_MAX, follow_up_time, format_at, iso_ms, log_follow_up};
 use super::types::ChatOptions;
+use crate::families::board::question_end;
+use crate::families::plan::ASKED_IN_WORDS;
 use crate::index::ticket::Tk;
 use crate::runs::js;
 
@@ -185,9 +187,7 @@ impl RunLoop {
     pub fn wake_follow_up(&self, slug: &str, id: &str, manual: bool) -> Result<Arc<Tk>, RunError> {
         // `auto_fresh` asks for the chat's size under the lock below: read here if the board hasn't since its start (kept
         // from then on), so no transcript is parsed while the lock is held.
-        if let Some(s) = self.get(slug, id).as_deref().and_then(|t| t.s("sessionId")).filter(|s| !s.is_empty()) {
-            let _ = self.sessions.summary_now(s);
-        }
+        let said = self.get(slug, id).as_deref().and_then(|t| t.s("sessionId")).filter(|s| !s.is_empty()).and_then(|s| self.sessions.summary_now(s));
         // One decision: the button and the watcher can't both wake it.
         let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
@@ -230,6 +230,10 @@ impl RunLoop {
         {
             tr.insert("wokeAt".into(), Value::String(iso(now)));
             woke.insert("tracking".into(), Value::Object(tr));
+        }
+        let kept = question_kept(&t, said.as_ref());
+        if kept.as_deref() != t.s(ASKED_IN_WORDS) {
+            woke.insert(ASKED_IN_WORDS.into(), kept.map_or(Value::Null, Value::String));
         }
         self.patch(slug, id, woke)?;
         match self.chat(slug, id, &text, ChatOptions { follow_up: true, ..Default::default() }) {
@@ -302,6 +306,23 @@ impl RunLoop {
         }
         self.patch(slug, id, obj(json!({ "seenAt": iso(now) })))
     }
+}
+
+/// The question a ticket in Planning still has for the user when a check wakes it (`ASKED_IN_WORDS`): the check's reply comes
+/// after it. The one its last reply asked, unless Tracking only was turned on since; else the one kept from an earlier check.
+fn question_kept(t: &Tk, s: Option<&Value>) -> Option<String> {
+    let kept = t.s(ASKED_IN_WORDS).map(str::to_string);
+    if t.status != "planning" || t.tool {
+        return kept;
+    }
+    let last = s.and_then(|s| s.get("lastMessage"));
+    let text = |k: &str| last.and_then(|m| m.get(k)).and_then(Value::as_str).unwrap_or("");
+    let let_go = crate::index::attention::tracking_on(t) && t.get("tracking").and_then(|x| x.get("since")).and_then(Value::as_str).is_some_and(|since| since > text("at"));
+    // An open form stays open by itself. A check that ended with a question may have asked it without a sign of one.
+    let form = crate::index::attention::form_waiting(t, s).is_some();
+    let ended_asking = t.outcome_is("needs_input") && !crate::index::family::ask_closed(t) && text("role") == "assistant";
+    let asked = (crate::index::attention::reply_asks(s) || ended_asking) && !form && !let_go;
+    asked.then(|| question_end(&crate::index::ask::without_result(text("text")))).flatten().or(kept)
 }
 
 /// A main ticket about to get a run anyway: from Ready, or its plan is waking it (`Families::wake`) or will for an
@@ -395,5 +416,32 @@ mod tests {
         let paused = due(&b, "Paused", main_with(json!({ "state": "paused", "inbox": ["finished: t_1"] })));
         let now = b.runs.due_follow_ups("b");
         assert!(now.contains(&parked) && now.contains(&paused), "{now:?}");
+    }
+
+    // Bug t_20261228_3avn: after a check the question from before it was gone from Needs you.
+    #[test]
+    fn a_question_asked_before_a_check_is_kept_for_the_user() {
+        let kept = |more: Value, said: &str| {
+            let mut t = json!({ "id": "a", "status": "planning" });
+            t.as_object_mut().unwrap().extend(obj(more));
+            let s = json!({ "lastMessage": { "role": "assistant", "at": SET, "text": said } });
+            question_kept(&Tk::from_json(obj(t), false), Some(&s))
+        };
+        let asks = "No answer yet.\n\n**Shall I write to the owner?**";
+        assert_eq!(kept(json!({}), asks).as_deref(), Some(asks));
+        assert_eq!(kept(json!({}), "No answer yet. I look again at noon."), None);
+        // From before an earlier check, and this one's reply asked nothing; a newer question takes its place.
+        assert_eq!(kept(json!({ "askedInWords": "Which size?" }), "Nothing new.").as_deref(), Some("Which size?"));
+        assert_eq!(kept(json!({ "askedInWords": "Which size?" }), asks).as_deref(), Some(asks));
+        // Put on Tracking only after the question: the user let it go. Before it: the question is newer.
+        let tracking = |since: &str| json!({ "tracking": { "on": true, "since": since } });
+        assert_eq!(kept(tracking("2026-12-01T10:30:00.000Z"), asks), None);
+        assert_eq!(kept(tracking("2026-12-01T09:00:00.000Z"), asks).as_deref(), Some(asks));
+        // A check that ended with status "questions", and an open form, which needs no keeping.
+        assert_eq!(kept(json!({ "outcome": "needs_input" }), "I need your word on the size.").as_deref(), Some("I need your word on the size."));
+        let open = json!({ "openQuestions": 1, "openFormId": "f1", "lastMessage": { "role": "assistant", "at": SET, "text": asks } });
+        assert_eq!(question_kept(&Tk::from_json(obj(json!({ "id": "a", "status": "planning" })), false), Some(&open)), None);
+        // Work in Review stands under Ready to check, as before.
+        assert_eq!(kept(json!({ "status": "review" }), asks), None);
     }
 }

@@ -1542,7 +1542,10 @@ impl RunLoop {
         // takes its place, and so does moving its own card or a start by the user.
         if let Some(r) = result.as_ref().filter(|r| current.is(ASKED_IN_WORDS) && r.status != "blocked") {
             if r.status == "done" && chat.is_some() && target.is_none() {
-                result = Some(RunResult { status: "questions".into(), ..r.clone() });
+                // In Planning the kept question itself shows (`own_attention`).
+                if current.status != "planning" {
+                    result = Some(RunResult { status: "questions".into(), ..r.clone() });
+                }
             } else {
                 self.patch_quiet(slug, id, obj(json!({ ASKED_IN_WORDS: null })));
             }

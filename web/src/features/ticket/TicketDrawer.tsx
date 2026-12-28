@@ -1046,7 +1046,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // A person's message has its own buttons in the chat, so no prompt repeats them.
   const goalLabel = att?.kind === "share" ? null : goal?.button ?? null;
   const turn = turnStep({ status: ticket.status, working, att, goalLabel, reason, finished, isTask,
-    taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun, snoozed: rests ? ticket.snoozed!.attention.kind : undefined });
+    taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun, comesBack: !!ticket.followUp && !ticket.followUp.missedAt, snoozed: rests ? ticket.snoozed!.attention.kind : undefined });
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? clickStart : clickDone;
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
   const turnBar = !resume && !(questionLabel && formAttention) && turn && (phone || turn.kind === "done") && !restsHere && !inMeeting && !need?.found ? {

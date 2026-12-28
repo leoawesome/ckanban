@@ -314,6 +314,7 @@ function chatPage(b: Board): void {
     flyr: on("flyr", SLUG, "Flyer for the spring market"),
     sign: on("sign", SLUG, "Bigger text on the opening hours sign"),
     tags: on("tags", SLUG, "Price tags with the new logo"),
+    mill: on("mill", "recipes", "Ask the mill for the spring flour prices"),
   };
   const make = (x: SampleTicket, status: string, o: Parameters<Board["ticket"]>[3]) => b.ticket(x.key, x.title, status, { board: x.board, ...o });
   make(t.hour, "review", {
@@ -348,6 +349,16 @@ function chatPage(b: Board): void {
     hoursAgo: 0.2, chat: ["Make a flyer for the spring market.", "I start with the picture."],
     fields: { outcome: "failed", error: JSON.stringify("The run stopped because the connection was lost.") },
   });
+  // They come back by themselves: one from the chat with an older plan, and one on Tracking only.
+  const check = (hours: number, note: string) => JSON.stringify({ dueAt: new Date(Date.now() + hours * 3600_000).toISOString(), note, cancelOnReply: false, setAt: new Date().toISOString() });
+  make(t.mill, "planning", {
+    hoursAgo: 0.1, body: "## Goal\nThe spring prices for flour are in the recipe book.\n", chat: ["Ask the mill for the spring prices.", "The mill hasn't answered yet. I look again later today, and write a reminder for you if there is still nothing."],
+    fields: { cardWrite: JSON.stringify({ uuid: "tu_mill", before: { title: "Flour prices", body: "" } }), followUp: check(3, "Look for the mill's answer.") },
+  });
+  b.ticket("name", "Buy a short web address for the shop", "planning", {
+    hoursAgo: 4, chat: ["Buy cornerbakery.example when it is free.", "It is still taken. I look again tomorrow."],
+    fields: { tracking: JSON.stringify({ on: true, since: new Date(Date.now() - 24 * 3600_000).toISOString() }), followUp: check(24, "Look whether the web address is free.") },
+  });
   make(t.slot, "ready", { hoursAgo: 1, work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]) });
   make(t.cart, "done", { hoursAgo: 0.4, fields: { lastActivity: "The cart stays as it was after a reload." } });
   make(t.bred, "done", { hoursAgo: 26, fields: { lastActivity: "Both sizes are in the recipe." } });
@@ -367,6 +378,7 @@ function chatPage(b: Board): void {
       { ago: 70, user: "The price tags still have the old logo", reply: "The new logo goes on them in a new ticket.", handed: [t.tags] },
       { ago: 45, user: "Remind me in 25 minutes to call the printer", reply: "I'll remind you at the time you said." },
       { ago: 28, user: "Plan gift cards, and make a flyer for the spring market", reply: "Both are new tickets: one plans the gift cards, one makes the flyer.", handed: [t.card, t.flyr] },
+      { ago: 17, user: "Ask the mill what flour costs in spring", reply: "The recipe book asks them and looks for the answer.", handed: [t.mill] },
       { ago: 15, user: "The text on the opening hours sign is too small", reply: "Making it bigger in a new ticket.", handed: [t.sign] },
     ], news: [
       { ago: day + 200, what: "done", ticket: t.bred },

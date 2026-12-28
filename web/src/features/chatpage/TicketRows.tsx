@@ -10,7 +10,7 @@ import { AnswerHere } from "./AnswerHere";
 import { useListed, useRowAnswer } from "./answers";
 import { unknownTicket, type NamedTicket, type TicketPlace } from "./chatRows";
 import { markDone } from "./markDone";
-import { askWords, MatesContext, pausedItself, rowWho, STATE_WORDS } from "./ticketWords";
+import { askWords, checksItself, checkWords, MatesContext, pausedItself, rowWho, STATE_WORDS } from "./ticketWords";
 import type { TicketToOpen } from "./place";
 
 export function MateFace({ who, size }: { who: string; size: number }) {
@@ -86,7 +86,8 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   const settled = useSettled(t.at, !!n.news);
   const title = t.title ?? n.title;
   const until = state === "snoozed" ? t.snoozedUntil : null;
-  const clock = useNow(!!until);
+  const check = state === "waiting" && checksItself(t) ? t.followUp! : null;
+  const clock = useNow(!!until || !!check);
   const gone = t.state === "gone";
   const open = () => onOpen({ board: t.board, id: t.id });
   /** Into its card, form or box. */
@@ -107,7 +108,7 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   const place = [t.boardName, rowWho(t, mates)].filter(Boolean).join(" · ");
   const inside = (
     <>
-      {(now || gone) && <span className={`tk-state ${state}`}><i aria-hidden />{until ? snoozedText(until, clock) : STATE_WORDS[state]}</span>}
+      {(now || gone) && <span className={`tk-state ${state}`}><i aria-hidden />{until ? snoozedText(until, clock) : STATE_WORDS[state]}{check && ` · ${checkWords(check, clock)}`}</span>}
       <span className="tk-words">
         <span className="tk-title">{title}</span>
         {above && <span className="tk-ask">{above.text}</span>}
@@ -119,8 +120,9 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
       {n.news && <NewsTime at={n.news.at} />}
     </>
   );
+  // With its next check in the state's words the title needs a line of its own.
   return (
-    <li className={`tk${ask || act || said || here ? " full" : ""}${gone ? " gone" : ""}${current ? " cur" : ""}${act ? " has-act" : ""}${here ? " asking" : ""}`}
+    <li className={`tk${ask || act || said || here || check ? " full" : ""}${gone ? " gone" : ""}${current ? " cur" : ""}${act ? " has-act" : ""}${here ? " asking" : ""}`}
       onFocus={here && onHold ? (e) => { if ((e.target as Element).closest(".tk-answer")) onHold(n.key, true); } : undefined}
       // Another window in front takes the keyboard too: the user is still in this question.
       onBlur={here && onHold ? (e) => { if (!e.currentTarget.contains(e.relatedTarget) && document.hasFocus()) onHold(n.key, false); } : undefined}>

@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import type { PageChat, PageTicket, PageTicketState } from "../../lib/api";
 import type { RunsOn } from "../../lib/api/types/chatpage";
+import { followUpLabel } from "../ticket/followUpText";
 import { clockTime } from "../usage/limitText";
 import { modelWords } from "./modelWords";
 
@@ -9,6 +10,8 @@ export const GROUPS = [
   { id: "needs", title: "Needs you", states: ["asks", "stuck"] },
   { id: "check", title: "Ready to check", states: ["check"] },
   { id: "working", title: "Working", states: ["working"] },
+  // Without what rests at a usage limit (pausedItself); `inGroup` picks them.
+  { id: "waiting", title: "Waiting", states: [] },
   { id: "snoozed", title: "Snoozed", states: ["snoozed"] },
   { id: "done", title: "Done today", states: ["done"] },
 ] as const satisfies readonly { id: string; title: string; states: readonly PageTicketState[] }[];
@@ -26,12 +29,24 @@ export function groupOf(state: PageTicketState): GroupId | null {
 /** It rests at a usage limit and goes on by itself: at the end of Working in the list, but it counts nowhere. */
 export const pausedItself = (t: Pick<PageTicket, "state" | "rests">): boolean => t.state === "waiting" && !!t.rests?.auto;
 
+/** It comes back by itself at its next check and needs nobody. */
+export const checksItself = (t: Pick<PageTicket, "state" | "rests" | "followUp">): boolean => t.state === "waiting" && !!t.followUp && !pausedItself(t);
+
+/** The group a ticket stands in. */
+export const inGroup = (t: PageTicket): GroupId | null => (checksItself(t) ? "waiting" : groupOf(t.state));
+
+/** When it checks again, in the words of the card's badge inside a line: "follows up today 16:00", "waits for the board restart". */
+export function checkWords(f: NonNullable<PageTicket["followUp"]>, now: number): string {
+  const words = followUpLabel(f, new Date(now));
+  return words[0].toLowerCase() + words.slice(1);
+}
+
 /** How many tickets stand in each group; `by`: only those handed out by this teammate's chat. `mates` (for the
  *  main one): "needs" also has those that none of these handed out, since their lines stand in its chat. */
 export function countGroups(tickets: PageTicket[], by?: string, mates?: ReadonlySet<string>): Record<GroupId, number> {
-  const n: Record<GroupId, number> = { needs: 0, check: 0, working: 0, snoozed: 0, done: 0 };
+  const n: Record<GroupId, number> = { needs: 0, check: 0, working: 0, waiting: 0, snoozed: 0, done: 0 };
   for (const t of tickets) {
-    const g = groupOf(t.state);
+    const g = inGroup(t);
     const nobodys = g === "needs" && !!mates && !(t.by && mates.has(t.by));
     if (g && (by === undefined || t.by === by || nobodys)) n[g]++;
   }

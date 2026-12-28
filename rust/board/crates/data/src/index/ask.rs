@@ -223,6 +223,25 @@ fn ask_whole(md: &str) -> Option<String> {
     Some(all.swap_remove(at))
 }
 
+/// The last sentence that ends in a question mark, bold or not; a "?" inside a web address is none.
+fn question(md: &str) -> Option<String> {
+    blocks(md).iter().rev().find_map(|b| {
+        let c: Vec<char> = plain_line_of(b).chars().collect();
+        let ends = |i: usize| {
+            let next = c[i + 1..].iter().find(|x| !matches!(x, ')' | '"' | '\'' | '”' | '’' | ']' | '）' | '」' | '?' | '？'));
+            matches!(c[i], '。' | '！' | '？') || matches!(c[i], '.' | '!' | '?' | '…') && next.is_none_or(|x| *x == ' ')
+        };
+        let at = (0..c.len()).rev().find(|&i| matches!(c[i], '?' | '？') && ends(i))?;
+        let from = (0..at).rev().find(|&i| ends(i)).map_or(0, |i| i + 1);
+        Some(cut(c[from..=at].iter().collect::<String>().trim_start_matches([' ', ')', '"', '\'', '”', '’', '?', '？'])))
+    })
+}
+
+/// What a reply asks the user, marked in bold (`ask_line`) or only in its words.
+pub(super) fn asked(md: &str) -> Option<String> {
+    ask_line(md).or_else(|| question(md))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +254,21 @@ mod tests {
             assert_eq!(ask_line(c[1].as_str().unwrap()).as_deref(), c[2].as_str(), "{}", c[0]);
         }
         assert_eq!(ask_line(&format!("**Shall I {}?**", "🎂".repeat(300))).unwrap().chars().count(), 200);
+    }
+
+    #[test]
+    fn a_question_without_bold() {
+        for (md, asks) in [
+            ("No answer yet. Shall I write to the owner? I'd wait.", Some("Shall I write to the owner?")),
+            ("还没有回复。要我再问一次吗？", Some("要我再问一次吗？")),
+            ("Two left. Red? Or blue (the light one?)", Some("Or blue (the light one?")),
+            ("**Pay the baker today.** Or shall I?", Some("Pay the baker today.")),
+            ("See https://x.example/?a=b and [the page](https://x.example/a?b).", None),
+            ("> Can you come?\n\nThe baker wrote that.", None),
+            ("```\na ? b\n```\nI look again at noon.", None),
+        ] {
+            assert_eq!(asked(md).as_deref(), asks, "{md}");
+        }
     }
 
     #[test]

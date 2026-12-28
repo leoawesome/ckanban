@@ -57,6 +57,7 @@ pub struct BoardList {
     inboxable: OnceLock<Vec<usize>>,
     open: OnceLock<Vec<usize>>,
     seated: OnceLock<Vec<usize>>,
+    checks: OnceLock<Vec<usize>>,
 }
 
 impl BoardList {
@@ -110,6 +111,7 @@ impl BoardList {
             inboxable: OnceLock::new(),
             open: OnceLock::new(),
             seated: OnceLock::new(),
+            checks: OnceLock::new(),
         }
     }
 
@@ -182,6 +184,11 @@ impl BoardList {
     /// The tickets that aren't Done (`listOpenTickets`).
     pub fn open(&self) -> &[usize] {
         self.open.get_or_init(|| (0..self.tickets.len()).filter(|&i| self.tickets[i].status != "done").collect())
+    }
+    /// The open tickets that come back by themselves (`attention::next_check`), tasks left out (their main ticket speaks for
+    /// them). Worked out once per listing.
+    pub fn checks(&self) -> &[usize] {
+        self.checks.get_or_init(|| self.open().iter().copied().filter(|&i| !self.tickets[i].tool && super::attention::next_check(&self.tickets[i]).is_some()).collect())
     }
     /// The open tickets somebody sits at or visits (`desk::taken`), worked out once per listing: what "Right now" and
     /// the teammates' counts look through, instead of the board.

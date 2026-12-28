@@ -2,7 +2,7 @@
 import type { Status } from "../../../features/board/columns";
 import type { QuickChat } from "./chat";
 import type { BoardTeammate } from "./teammates";
-import type { Question, SignInPause } from "./ticket";
+import type { Question, SignInPause, Ticket } from "./ticket";
 
 /** What a teammate or a ticket runs on, in the Team list's shape. */
 export type RunsOn = BoardTeammate["runsOn"];
@@ -110,6 +110,8 @@ export interface PageTicket {
   label: string | null;
   /** Only with `snoozed`: when it comes back. */
   snoozedUntil?: string | null;
+  /** Only with `waiting`: its next check, when it comes back by itself. */
+  followUp?: Pick<NonNullable<Ticket["followUp"]>, "dueAt" | "wait"> | null;
   /** What it asks, in one line; of one at work, what it does now; of a finished one, its result. */
   ask: string | null;
   /** Only in a chat's rows, with an open form once work has begun: what its last reply says first, and what it tells the user to do;

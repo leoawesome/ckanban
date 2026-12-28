@@ -557,6 +557,9 @@ removes the whole folder (`Store.deleteTicket`).
   is no answer. A question asked in the reply, without a form, is kept meanwhile in `askedInWords` (the end of that
   reply): a run that ends `done` without asking again still leaves the ticket at `needs_input`. The user's own message,
   a new question, a plan Resume or `close_question` sets it to null.
+- **A question from before a check:** the same field on a ticket in Planning: when its follow-up wakes it and its last reply asked
+  something that isn't answered, the question is kept there and the ticket stays with "New reply", whatever the check's reply says.
+  Turning Tracking only on lets it go too, also when that was done after the question and before the check.
 - **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user,
   its stuck plan, or another task's late problem (see api.md) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own

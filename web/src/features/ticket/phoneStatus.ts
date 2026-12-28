@@ -133,7 +133,7 @@ export type TurnStep = { kind: "goal" | "start" | "done"; text: string; label: s
  * The phone Chat tab's one-line bar above the message box, so a phone never needs the Ticket tab for the next step.
  * "Your turn" (the attention, with its own button) wins; else Start work in Backlog/Planning (not while the chat's
  * newest proposal card waits to be written or shows its own Start work, nor for a task its main ticket starts, nor for a
- * main ticket whose tasks already run), else Mark done in Review (a snoozed question offers neither) or
+ * main ticket whose tasks already run, nor while it waits for its own next check), else Mark done in Review (a snoozed question offers neither) or
  * Mark done once every task of a main ticket's plan is done (the board moves it to Review then). Nothing while Claude works.
  */
 export function turnStep(o: {
@@ -143,6 +143,8 @@ export function turnStep(o: {
   cardOffersStart?: boolean;
   /** A main ticket whose tasks already run or wait in its plan (tasksUnderWay): no Start work. */
   tasksRun?: boolean;
+  /** It looks again by itself at a set time and needs nobody: no Start work (that stays in the ticket's sheet). */
+  comesBack?: boolean;
   /** What it waits for while it is snoozed (its kind): only finished work still offers its button, Mark done. */
   snoozed?: string;
 }): TurnStep | null {
@@ -151,7 +153,7 @@ export function turnStep(o: {
   if (o.status === "done") return null;
   if (o.finished) return { kind: "done", text: o.reason || "every task is done", label: "Mark done", tone: "ok" };
   if (o.status === "review") return { kind: "done", text: o.reason || "review the result", label: "Mark done", tone: o.att ? attTone(o.att.kind) : "ok" };
-  if ((o.status === "backlog" || o.status === "planning") && !o.taskWaits && !o.proposalPending && !o.cardOffersStart && !o.tasksRun) {
+  if ((o.status === "backlog" || o.status === "planning") && !o.taskWaits && !o.proposalPending && !o.cardOffersStart && !o.tasksRun && !(o.comesBack && !o.att)) {
     return { kind: "start", text: o.reason || "ready when you are", label: o.isTask ? "Start this task" : "Start work", tone: o.att ? attTone(o.att.kind) : "accent" };
   }
   return null;

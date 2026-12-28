@@ -333,8 +333,9 @@ pub fn stuck_cleared(plan: &Map<String, Value>, main: &Tk, main_asks: bool, kids
     }
 }
 
-/// The ticket field with the question a main ticket asked in its reply, kept while its tasks' results wake it: the user's
-/// own message, a new question or `close_question` clears it.
+/// The ticket field with the question a main ticket asked in its reply, kept while its tasks' results wake it, or a ticket in
+/// Planning while its own checks do: the user's own message, a new question or `close_question` clears it, and in Planning
+/// turning Tracking only on.
 pub const ASKED_IN_WORDS: &str = "askedInWords";
 
 /// A plan stuck only on the main ticket's question, whose tasks' results still wake the main ticket. Not one whose own

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageTicket } from "../../lib/api";
-import { askWords, countGroups, groupOf, needsText, openWho, rowWho } from "./ticketWords";
+import { askWords, checkWords, countGroups, groupOf, needsText, openWho, rowWho } from "./ticketWords";
 
 const t = (state: PageTicket["state"], by: string | null = null) => ({ state, by }) as PageTicket;
 
@@ -14,17 +14,18 @@ test("a stuck ticket needs the user, and a paused or deleted one stands in no gr
 test("the numbers beside a teammate count only what its chat handed out", () => {
   // One that rests and goes on by itself is neither working nor waiting for the user.
   const rests = { ...t("waiting", "a"), rests: { until: null, auto: true } };
-  const all = [t("asks", "a"), t("stuck"), t("check", "a"), t("working", "b"), t("done", "a"), t("waiting", "a"), rests];
-  expect(countGroups(all)).toEqual({ needs: 2, check: 1, working: 1, snoozed: 0, done: 1 });
-  expect(countGroups(all, "a")).toEqual({ needs: 1, check: 1, working: 0, snoozed: 0, done: 1 });
+  const followUp = { dueAt: "2099-01-01T09:00:00.000Z" };
+  const all = [t("asks", "a"), t("stuck"), t("check", "a"), t("working", "b"), t("done", "a"), t("waiting", "a"), rests, { ...rests, followUp }, { ...t("waiting", "b"), followUp }];
+  expect(countGroups(all)).toEqual({ needs: 2, check: 1, working: 1, waiting: 1, snoozed: 0, done: 1 });
+  expect(countGroups(all, "a")).toEqual({ needs: 1, check: 1, working: 0, waiting: 0, snoozed: 0, done: 1 });
   expect([needsText(1), needsText(2)]).toEqual(["1 needs you", "2 need you"]);
 });
 
 test("the main teammate also counts what needs the user and nobody in the list handed out", () => {
   const all = [t("asks", "a"), t("stuck", "a"), t("asks", "a"), t("asks", "a"), t("asks"), t("asks", "b"), t("stuck", "hidden"), t("working"), t("check"), t("done")];
   const mates = new Set(["a", "b"]);
-  expect(countGroups(all, "a", mates)).toEqual({ needs: 6, check: 0, working: 0, snoozed: 0, done: 0 });
-  expect(countGroups(all, "b")).toEqual({ needs: 1, check: 0, working: 0, snoozed: 0, done: 0 });
+  expect(countGroups(all, "a", mates)).toEqual({ needs: 6, check: 0, working: 0, waiting: 0, snoozed: 0, done: 0 });
+  expect(countGroups(all, "b")).toEqual({ needs: 1, check: 0, working: 0, waiting: 0, snoozed: 0, done: 0 });
 });
 
 test("a rest whose time has passed names no time any more", () => {
@@ -59,4 +60,10 @@ test("over an open ticket a teammate's default model isn't named: the ticket's o
   const elsewhere = { ...t("asks"), board: "flowers", who: "p" };
   expect(openWho(elsewhere, mates)).toEqual({ name: "Pip", model: "Claude default" });
   expect(openWho({ ...elsewhere, runsOn: { ...on, model: "sonnet", modelLabel: "Claude Sonnet 5.6" } }, mates)).toEqual({ name: "Pip", model: "Sonnet 5.6" });
+});
+
+test("a next check is said in the words of the card's badge", () => {
+  const now = new Date(2026, 11, 28, 9, 0).getTime(), at = (h: number) => new Date(2026, 11, 28, h, 0).toISOString();
+  const says = (hour: number, wait?: object) => checkWords({ dueAt: at(hour), wait } as never, now);
+  expect([says(16), says(37), says(8), says(20, { kind: "restart" })]).toEqual(["follows up today 16:00", "follows up tomorrow 13:00", "follows up soon", "waits for the board restart"]);
 });

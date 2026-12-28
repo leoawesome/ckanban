@@ -4,6 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::ChatPage;
+use crate::index::attention::next_check;
 use crate::index::desk::{People, rest, rests_json};
 use crate::index::recap::card_of;
 use crate::index::reply_here::offers_start;
@@ -25,6 +26,11 @@ pub fn state_of(attention_kind: &str) -> &'static str {
         "blocked" | "failed" | "limit" | "stalled" => "stuck",
         _ => "asks",
     }
+}
+
+/// Its next check, for the badge's words on the page (`followUpText.ts`): when, and what it waits for.
+fn check_json(t: &Tk) -> Value {
+    next_check(t).map_or(Value::Null, |f| json!({ "dueAt": f["dueAt"], "wait": f["wait"] }))
 }
 
 /// The AIs with their models' names, asked for at most once for a whole list, and only when a ticket needs them.
@@ -106,6 +112,9 @@ impl ChatPage {
         if state == "snoozed" {
             out["snoozedUntil"] = snoozed["until"].clone();
         }
+        if state == "waiting" {
+            out["followUp"] = check_json(t);
+        }
         if words {
             let plan = t.status == "planning" && out["answer"]["form"].is_null() && offers_start(&out["answer"]);
             out["said"] = json!(if state == "snoozed" { None } else if plan { said_of_plan(session.as_ref()) } else { said_above(t, session.as_ref()).filter(|_| own_form) });
@@ -114,7 +123,8 @@ impl ChatPage {
     }
 
     /// `GET /api/chat-page/tickets`: every board's tickets that need the user, are ready to check or work now, the
-    /// ones the user snoozed (`snoozed`, with `snoozedUntil`), the ones that rest at a usage limit and go on by themselves (`waiting` with `rests`), and what was done since `since`
+    /// ones the user snoozed (`snoozed`, with `snoozedUntil`), the ones that rest at a usage limit and go on by themselves (`waiting` with `rests`) or come
+    /// back at their next check (`waiting` with `followUp`), and what was done since `since`
     /// (the page sends its own midnight).
     pub fn all_tickets(&self, since: &str) -> Value {
         let reads = &self.d.core.reads;
@@ -147,6 +157,9 @@ impl ChatPage {
             if state == "snoozed" {
                 v["snoozedUntil"] = r["snoozedUntil"].clone();
             }
+            if state == "waiting" {
+                v["followUp"] = check_json(t);
+            }
             out.push(v);
         };
         if let (_, Value::Array(rows)) = reads.inbox() {
@@ -174,12 +187,16 @@ impl ChatPage {
             let Some(slug) = p.slug() else { continue };
             let list = self.d.core.index.list(slug);
             // The desks in use, kept with the listing. A task rests on its main ticket's card.
-            let cards: std::collections::BTreeSet<usize> = list.seated().iter().filter(|&&i| rest(list.at(i)).is_some_and(|r| r.1)).filter_map(|&i| card_of(&list, i)).collect();
-            for t in cards.into_iter().map(|c| list.at(c)) {
+            let rests: std::collections::BTreeSet<usize> = list.seated().iter().filter(|&&i| rest(list.at(i)).is_some_and(|r| r.1)).filter_map(|&i| card_of(&list, i)).collect();
+            // Those that come back by themselves are kept with the listing too: no look at the whole board.
+            let checks: std::collections::BTreeSet<usize> = list.checks().iter().copied().collect();
+            for (i, t) in rests.union(&checks).map(|&i| (i, list.at(i))) {
+                let works = || reads.live.running(slug, &t.id) || (t.main && list.direct_tasks(&t.id).any(|k| reads.live.running(slug, &k.id)));
                 let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| reads.live.session(s));
                 let (attention, snoozed) = attention_of(self.d.core.index.root(), slug, &list, t, &*reads.live, session.as_ref());
                 // What it asks was put off: it isn't in the list, as in the Inbox.
-                if !attention.is_null() || !snoozed.is_null() || rests_json(&list, t, &attention, &|id| reads.live.running(slug, id)).is_null() {
+                let waits = || checks.contains(&i) && !works() || !rests_json(&list, t, &attention, &|id| reads.live.running(slug, id)).is_null();
+                if !attention.is_null() || !snoozed.is_null() || !waits() {
                     continue;
                 }
                 let r = json!({ "profile": slug, "profileName": p.name(), "id": t.id });

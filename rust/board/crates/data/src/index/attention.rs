@@ -263,7 +263,7 @@ fn pending_unanswered(s: Option<&Value>, list: &str, t: &Tk, cards: &str) -> boo
 }
 
 /// The questions form open in its chat, as the badge's words.
-pub(super) fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
+pub fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
     let q = if form_closed(t, s) { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
     (q > 0.0).then(|| format!("Answer {} question{}", js_string(q), if q == 1.0 { "" } else { "s" }))
 }
@@ -293,6 +293,33 @@ pub fn form_beside_plan(t: &Tk, s: Option<&Value>) -> bool {
 pub fn waits_for_restart(t: &Tk) -> bool {
     let f = t.get("followUp");
     t.status == "review" && t.outcome_is("done") && !t.is("prUrl") && get_str(get(f, "wait"), "kind") == Some("restart") && !truthy(get(f, "missedAt"))
+}
+
+/// The check the ticket comes back for by itself (`followUp`), unless it was missed.
+pub fn next_check(t: &Tk) -> Option<&Value> {
+    t.get("followUp").filter(|f| truthy(Some(f)) && !truthy(f.get("missedAt")))
+}
+
+/// Whether the teammate's last reply asks the user something: in words, in bold (how it marks what the user must do) or
+/// with suggested answers. "Check for an answer" asks nothing. When in doubt it does: a missed question is worse.
+pub fn reply_asks(s: Option<&Value>) -> bool {
+    let last = get(s, "lastMessage");
+    let offers = |r: &Value| r.as_str().is_some_and(|r| !r.trim().trim_end_matches('.').eq_ignore_ascii_case("check for an answer"));
+    get_str(last, "role") == Some("assistant")
+        && (get(s, "replies").and_then(Value::as_array).is_some_and(|r| r.iter().any(offers))
+            || get_str(last, "text").is_some_and(|x| super::ask::asked(&super::ask::without_result(x)).is_some()))
+}
+
+/// A card wrote its plan into the ticket (`cardWrite`), and it wasn't undone.
+pub(super) fn plan_written(t: &Tk) -> bool {
+    let card = t.get("cardWrite");
+    truthy(get(card, "before")) || truthy(get(card, "same"))
+}
+
+/// In Planning with nothing open: it comes back by itself at its next check. An older plan the user talked over since
+/// doesn't wait for its start any more; the one its newest card wrote does.
+fn only_waits_for_its_check(t: &Tk, s: Option<&Value>) -> bool {
+    next_check(t).is_some() && !reply_asks(s) && !(plan_written(t) && truthy(get(s, "pendingProposal")))
 }
 
 fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<Attention> {
@@ -372,7 +399,9 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
         return Some(Attention::new("review", if t.outcome_is("stopped") { "Stopped" } else { "Ready for review" }, since));
     }
     let last = get(s, "lastMessage");
-    if t.status == "planning" && get_str(last, "role") == Some("assistant") && !truthy(get(last, "peerReply")) && !t.is("interrupted") {
+    // A question from before its last check (`ASKED_IN_WORDS`) is open whatever that check said.
+    let replied = || get_str(last, "role") == Some("assistant") && !truthy(get(last, "peerReply")) && !t.is("interrupted") && !only_waits_for_its_check(t, s);
+    if t.status == "planning" && (t.is(crate::families::plan::ASKED_IN_WORDS) || replied()) {
         return Some(Attention::new("reply", "New reply", since));
     }
     None
@@ -636,6 +665,55 @@ mod tests {
         // Another wait or only a time may need the user meanwhile (a pull request to merge): as before.
         assert_eq!(at(json!({"followUp": {"wait": {"kind": "pr"}}}), None, None).as_deref(), Some("Ready for review"));
         assert_eq!(at(json!({"followUp": {"dueAt": "2026-12-27T02:00:00.000Z"}}), None, None).as_deref(), Some("Ready for review"));
+    }
+
+    /// A ticket in Planning with a check of its own to come: (what it is asked with, the reply and what the chat holds).
+    fn checks(more: Value, reply: &str, chat: Value) -> Option<String> {
+        let mut t = json!({"id": "a", "status": "planning", "sessionId": "s", "followUp": {"dueAt": "2026-12-28T08:00:00.000Z", "note": "check"}});
+        t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let mut s = json!({"lastMessage": {"role": "assistant", "at": "2026-12-28T05:00:00.000Z", "text": reply}});
+        s.as_object_mut().unwrap().extend(chat.as_object().unwrap().clone());
+        ticket_attention(&board(vec![]), &tk(t), Some(&s), false, None, &|_| false, &HashSet::new).map(|a| a.label)
+    }
+    const WAITS: &str = "The baker hasn't answered [your question](https://chat.example/p1?thread=2&cid=3) yet. I'll look again at 16:00.\n\nCKANBAN_RESULT: {\"status\":\"done\",\"prUrl\":\"https://x.example/?a=b? \"}";
+
+    // Bug t_20261228_3avn: a ticket that only waits for its own next check stood under Needs you, with Start work.
+    #[test]
+    fn a_planned_ticket_that_waits_for_its_own_check_asks_nothing() {
+        let old_plan = json!({"uuid": "p1", "before": {"title": "x", "body": ""}});
+        assert_eq!(checks(json!({}), WAITS, json!({})), None);
+        // A plan from days ago, talked over since: no card waits for its start.
+        assert_eq!(checks(json!({"cardWrite": old_plan}), WAITS, json!({})), None);
+        assert_eq!(checks(json!({}), WAITS, json!({"replies": ["Check for an answer"]})), None);
+        // Tracking only, just woken by its check, which set the next one.
+        let woke = json!({"on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-28T05:00:00.000Z"});
+        assert_eq!(checks(json!({"tracking": woke}), WAITS, json!({})), None);
+        // Without a check to come the ordinary rule is back.
+        assert_eq!(checks(json!({"followUp": null}), WAITS, json!({})).as_deref(), Some("New reply"));
+        assert_eq!(checks(json!({"followUp": {"dueAt": "2026-12-28T04:00:00.000Z", "missedAt": "m"}}), WAITS, json!({})).as_deref(), Some("Missed follow-up"));
+    }
+
+    #[test]
+    fn a_planned_ticket_with_a_check_to_come_still_asks_what_is_open() {
+        let label = |more: Value, reply: &str, chat: Value| checks(more, reply, chat).unwrap_or_default();
+        for asks in ["No answer yet.\n\n**Shall I write to the owner?**", "No answer yet. Shall I write to the owner?", "还没有回复。要我再问一次吗？", "**Send me the price list** and I go on."] {
+            assert_eq!(label(json!({}), asks, json!({})), "New reply", "{asks}");
+        }
+        assert_eq!(label(json!({}), WAITS, json!({"replies": ["go ahead", "Check for an answer"]})), "New reply");
+        // Asked before the check, no answer since: it stays, whatever the check's own reply says, also when that was cut off.
+        assert_eq!(label(json!({"askedInWords": "Shall I write to the owner?"}), WAITS, json!({})), "New reply");
+        assert_eq!(label(json!({"askedInWords": "Shall I write?", "interrupted": {"partial": "I"}}), WAITS, json!({})), "New reply");
+        assert_eq!(label(json!({}), WAITS, json!({"openQuestions": 1})), "Answer 1 question");
+        assert_eq!(label(json!({}), WAITS, json!({"pendingTeammates": ["t"]})), "Review proposed teammate");
+        assert_eq!(label(json!({}), WAITS, json!({"pendingKeys": ["k"]})), "Add keys");
+        assert_eq!(label(json!({}), WAITS, json!({"pendingConnects": ["k"]})), "Connect a service");
+        // The plan its card wrote still waits for Start work.
+        let plan = json!({"pendingProposal": {"title": "a"}, "pendingProposalId": "p1"});
+        assert_eq!(label(json!({"cardWrite": {"uuid": "p1", "before": {"title": "x", "body": ""}}}), WAITS, plan.clone()), "New reply");
+        assert_eq!(checks(json!({"cardWrite": {"undone": "p1"}}), WAITS, plan), None);
+        for (outcome, says) in [("failed", "Run failed"), ("blocked", "Blocked"), ("limit", "Limit hit"), ("needs_input", "Needs your answer")] {
+            assert_eq!(label(json!({"outcome": outcome}), WAITS, json!({})), says);
+        }
     }
 
     #[test]

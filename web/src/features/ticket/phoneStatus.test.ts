@@ -91,6 +91,13 @@ test("turn bar: no Start work for a main ticket whose tasks already run", () => 
   expect(ts({ status: "planning", tasksRun: true, att: { kind: "questions", label: "Answer 2 questions" }, goalLabel: "Answer", reason: "answer 2 questions" })?.kind).toBe("goal");
 });
 
+test("turn bar: no Start work while the ticket comes back by itself; a question still leads", () => {
+  expect(ts({ status: "planning", comesBack: true })).toBeNull();
+  expect(ts({ status: "review", comesBack: true })?.label).toBe("Mark done");
+  expect(ts({ status: "planning", comesBack: true, att: { kind: "reply", label: "Asked you" }, goalLabel: "Answer", reason: "asked you" })?.kind).toBe("goal");
+  expect(ts({ status: "planning", comesBack: true, att: { kind: "reply", label: "Plan ready" }, reason: "plan ready" })?.kind).toBe("start");
+});
+
 test("tasksUnderWay: a task running or queued, or a running plan with open tasks", () => {
   const card = (running: string[], open = 0) => ({ running, open });
   expect(tasksUnderWay({ main: true, familyCard: card(["t_1"]) })).toBe(true);

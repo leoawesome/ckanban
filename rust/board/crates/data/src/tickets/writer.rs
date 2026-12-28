@@ -872,6 +872,10 @@ impl Tickets {
             if truthy(Some(v)) {
                 if !crate::index::attention::tracking_on(&current) || crate::index::attention::tracking_break(&current).is_some() {
                     clean.insert("tracking".into(), json!({ "on": true, "since": now() }));
+                    // The user lets the question from before its last check go.
+                    if current.status == "planning" && current.is(crate::families::plan::ASKED_IN_WORDS) {
+                        clean.insert(crate::families::plan::ASKED_IN_WORDS.into(), Value::Null);
+                    }
                 }
             } else if current.get("tracking").is_some_and(|x| !x.is_null()) {
                 clean.insert("tracking".into(), Value::Null);

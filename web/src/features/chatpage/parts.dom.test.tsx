@@ -314,6 +314,47 @@ test("with nothing but snoozed tickets the phone's line still opens the list; on
   } finally { window.happyDOM.setInnerWidth(1280); }
 });
 
+/** It comes back by itself in `hours`. */
+const checks = (board: string, id: string, title: string, hours: number): PageTicket => ({ ...t(board, id, "waiting", title), status: "planning", followUp: { dueAt: new Date(Date.now() + hours * 3600_000).toISOString() } });
+
+test("Waiting stands between Working and Snoozed, folded, the soonest check first; its rows say when and only open the ticket", async () => {
+  tickets = [t("east", "t_run", "working", "Pickup times"), checks("west", "t_long", "Rose boxes", 5), checks("east", "t_soon", "Gift wrap", 2), nap("east", "t_nap", "Bigger sign"),
+    { ...checks("east", "t_rest", "Paused one", 1), rests: { until: null, auto: true } }, t("east", "t_idle", "waiting", "Nothing set")];
+  start(Side);
+  const fold = await wait(() => get(".is-waiting .chatp-fold"));
+  expect([words(), fold.getAttribute("aria-expanded")]).toEqual([["Working 1", "Pickup times", "Paused one", "Waiting 2", "Snoozed 1"], "false"]);
+  fold.focus();
+  press("ArrowDown");
+  expect(document.activeElement!.textContent).toBe("Snoozed 1");
+  fold.click();
+  await wait(() => row("east/t_soon"));
+  expect(words()).toEqual(["Working 1", "Pickup times", "Paused one", "Waiting 2", "Gift wrap", "Rose boxes", "Snoozed 1"]);
+  expect(all(".is-waiting .chatp-meta").map((m) => m.textContent)).toEqual(["Corner bakery · follows up in 2 hours", "Flower shop · follows up in 5 hours"]);
+  expect(all(".is-waiting ul button").length).toBe(2);
+  row("east/t_soon")!.focus();
+  press("s");
+  press("d");
+  expect([snoozes, patches]).toEqual([[], []]);
+  row("east/t_soon")!.click();
+  await wait(beside);
+});
+
+test("with nothing but waiting tickets the phone's line still opens the list", async () => {
+  tickets = [checks("east", "t_soon", "Gift wrap", 2)];
+  start(Line);
+  const line = await wait(() => get(".chatp-line"));
+  expect(line.textContent).toBe("All tickets: 1 waiting");
+  line.click();
+  expect((await wait(() => get(".chatp-fold"))).textContent).toBe("Waiting 1");
+});
+
+test("in the chat a ticket that waits for its check says when, without Start work or an answer box", async () => {
+  const list = [{ key: "east/t_soon", board: "east", id: "t_soon", title: "Gift wrap" }];
+  start(() => createElement(TicketRows, { list, tickets: { "east/t_soon": checks("east", "t_soon", "Gift wrap", 2) }, place: () => "now", current: null, onOpen: () => {} }));
+  const line = await wait(() => get(".tk"));
+  expect([line.querySelector(".tk-state")!.textContent, line.querySelector(".tk-words")!.textContent, line.className, all("button").length]).toEqual(["Waiting · follows up in 2 hours", "Gift wrapCorner bakery", "tk full", 1]);
+});
+
 test("in the chat a snoozed ticket is one line with its end, without its question", async () => {
   const list = [{ key: "east/t_nap", board: "east", id: "t_nap", title: "Rose page" }];
   start(() => createElement(TicketRows, { list, tickets: { "east/t_nap": nap("east", "t_nap", "Rose page") }, place: () => "now", current: null, onOpen: () => {} }));

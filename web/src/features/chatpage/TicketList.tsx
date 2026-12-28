@@ -15,7 +15,7 @@ import type { PageTicket } from "../../lib/api";
 import { AnswerHere } from "./AnswerHere";
 import { listedNow, setListed, useListed, useRowAnswer } from "./answers";
 import { canSnooze, snooze, unsnooze } from "./snooze";
-import { askWords, GROUPS, groupOf, MatesContext, pausedItself, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
+import { askWords, checkWords, GROUPS, inGroup, MatesContext, pausedItself, rowWho, STATE_WORDS, type GroupId } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 
 /** The server sends at most this many done ones (DONE_MAX in tickets.rs). */
@@ -83,13 +83,30 @@ function SnoozedRow({ t, leaving, onOpen, onBack }: { t: PageTicket; leaving: bo
   );
 }
 
+/** One that comes back by itself at its next check: its board and when. The ticket has Follow up now and Stop. */
+function WaitingRow({ t, onOpen }: { t: PageTicket; onOpen: OpenRow }) {
+  const now = useNow();
+  return (
+    <li className="chatp-row">
+      <div className="chatp-row-in">
+        <button type="button" className="chatp-go" data-ticket={keyOf(t)} onClick={() => onOpen(t, false)}>
+          <span className="chatp-words">
+            <span className="chatp-title">{t.title}</span>
+            <span className="chatp-meta">{t.boardName} · {checkWords(t.followUp!, now)}</span>
+          </span>
+        </button>
+      </div>
+    </li>
+  );
+}
+
 /** What a swipe does: left puts it off for a day, as in the Inbox. */
 const SWIPES = { done: false, snooze: true };
-const FOLDED: ReadonlySet<GroupId> = new Set(["snoozed", "done"]);
+const FOLDED: ReadonlySet<GroupId> = new Set(["waiting", "snoozed", "done"]);
 
 /**
- * Every board's tickets in the board's tiles, one for each group: the right side on a computer, the sheet on a phone. Snoozed
- * (soonest back first) and Done today are folded until a click. A row that waits has a clock beside its button (snooze.tsx). What rests at a usage limit and goes on by itself stands at the end of Working. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done and s snoozes it for a day (or ends its snooze) as in the Inbox. Answer opens its question in the row.
+ * Every board's tickets in the board's tiles, one for each group: the right side on a computer, the sheet on a phone. Waiting
+ * (soonest check first), Snoozed (soonest back first) and Done today are folded until a click. A row that waits has a clock beside its button (snooze.tsx). What rests at a usage limit and goes on by itself stands at the end of Working. A tile shows 30 rows, then 30 more for each "Show more". ↑↓, Home and End go through the rows, Enter opens one, d marks one done and s snoozes it for a day (or ends its snooze) as in the Inbox. Answer opens its question in the row.
  */
 export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }) {
   const { page, more } = usePaged();
@@ -155,9 +172,10 @@ export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }
   const groups = new Map<GroupId, PageTicket[]>();
   const paused = all.tickets.filter(pausedItself);
   for (const t of all.tickets) {
-    const g = groupOf(t.state);
+    const g = inGroup(t);
     if (g) groups.set(g, [...(groups.get(g) ?? []), t]);
   }
+  groups.get("waiting")?.sort((a, b) => a.followUp!.dueAt.localeCompare(b.followUp!.dueAt));
   groups.get("snoozed")?.sort((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? ""));
   const working = groups.get("working")?.length ?? 0;
   if (paused.length) groups.set("working", [...(groups.get("working") ?? []), ...paused]);
@@ -181,6 +199,7 @@ export function TicketList({ all, onOpen }: { all: AllTickets; onOpen: OpenRow }
           <section key={id} className={`chatp-tile is-${id}`} aria-labelledby={`chatp-g-${id}`}>
             {head}
             <ul>{shown.map((t) => (id === "snoozed" ? <SnoozedRow key={keyOf(t)} t={t} leaving={leaving(keyOf(t))} onOpen={open} onBack={bringBack} />
+              : id === "waiting" ? <WaitingRow key={keyOf(t)} t={t} onOpen={open} />
               : <Row key={keyOf(t)} t={t} leaving={leaving(keyOf(t))} onOpen={open} onDone={(x) => void finish(x)} onSnooze={putOff} />))}</ul>
             <ShowMore total={list.length} shown={shown.length} onClick={(e) => {
               const i = stops().indexOf(e.currentTarget);

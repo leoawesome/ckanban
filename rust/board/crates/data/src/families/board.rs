@@ -152,6 +152,14 @@ fn plan_in(meta: &Map<String, Value>) -> Option<Map<String, Value>> {
 /// The note when a ticket in Done goes back to Review because its run asked the user something.
 /// The longest question kept from a reply (`ASKED_IN_WORDS`), in characters.
 const ASKED_MAX: usize = 1500;
+
+/// The end of a reply, where its question is, as `ASKED_IN_WORDS` keeps it. None: the reply is empty.
+pub fn question_end(said: &str) -> Option<String> {
+    let said = js_trim(said);
+    let cut = said.chars().count().saturating_sub(ASKED_MAX);
+    let end: String = said.chars().skip(cut).collect();
+    (!end.is_empty()).then(|| if cut > 0 { format!("…{end}") } else { end })
+}
 pub const UNPARKED_ASKING: &str = "Moved back from Done: it asks you a question.";
 /// The note when a ticket in Done goes back to Review because its follow-up's run failed or couldn't start.
 pub const UNPARKED_FAILED: &str = "Moved back from Done: its follow-up failed.";
@@ -1847,10 +1855,7 @@ impl Families {
             return Some(kept.to_string());
         }
         let said = if t.outcome_is("needs_input") { self.last_summary(slug, t) } else { String::new() };
-        let said = js_trim(&said);
-        let cut = said.chars().count().saturating_sub(ASKED_MAX);
-        let end: String = said.chars().skip(cut).collect();
-        (!end.is_empty()).then(|| if cut > 0 { format!("…{end}") } else { end })
+        question_end(&said)
     }
 
     /// `wake`: the planner's session resumes with what happened (several events as one message). Nothing happens

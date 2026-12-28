@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use ckanban_core::jsnum::truthy;
 
-use super::attention::{card_waiting, form_waiting, proposal_pending};
+use super::attention::{card_waiting, form_waiting, next_check, plan_written, proposal_pending};
 use super::family::form_closed;
 use super::store::BoardList;
 use super::ticket::Tk;
@@ -67,10 +67,10 @@ fn quick(t: &Tk, s: Option<&Value>, kind: &str, start: bool) -> Value {
     if kind == "failed" {
         out.push(json!({ "do": "retry" }));
     } else if start {
-        let card = t.get("cardWrite");
-        let written = card.is_some_and(|c| truthy(c.get("before")) || truthy(c.get("same")));
-        // Under other suggested answers the next step is an answer, as in the ticket.
-        let plan = written && (truthy(get("pendingProposal")) || kind == "reply" && replies.is_empty());
+        // Under other suggested answers the next step is an answer, as in the ticket. So it is when the ticket comes back
+        // by itself, or has a question from before its last check: then only a plan its newest card wrote starts here.
+        let older = || kind == "reply" && replies.is_empty() && next_check(t).is_none() && !t.is(crate::families::plan::ASKED_IN_WORDS);
+        let plan = plan_written(t) && (truthy(get("pendingProposal")) || older());
         if plan || replies.iter().any(|x| says_start(x)) {
             let mut b = json!({ "do": "start" });
             if get("smallJob") == Some(&Value::Bool(true)) {
@@ -247,6 +247,13 @@ mod tests {
         // The plan from an earlier reply: Start work waits while this one has answers of its own.
         assert_eq!(buttons(planned(), json!({}), "reply", "New reply"), json!([{ "do": "start" }]));
         assert_eq!(buttons(planned(), json!({ "replies": ["Blue", "Red"] }), "reply", "New reply"), json!([say("Blue"), say("Red")]));
+        // Its next check comes by itself, or a question from before the last check waits: an old plan isn't the next step.
+        for (k, v) in [("followUp", json!({ "dueAt": "D" })), ("askedInWords", json!("Which size?"))] {
+            let mut t = planned();
+            t[k] = v;
+            assert_eq!(buttons(t.clone(), json!({}), "reply", "New reply"), json!([]), "{k}");
+            assert_eq!(buttons(t, card(json!({})), "reply", "New reply"), json!([{ "do": "start" }]), "{k}");
+        }
         // It asks in words: the answer comes first.
         assert_eq!(buttons(planned(), json!({}), "questions", "Needs your answer"), json!([]));
         // No plan in the ticket, and the teammate doesn't offer it.
