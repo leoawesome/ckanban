@@ -253,8 +253,10 @@
   --sp-5: 16px;
   --sp-6: 24px;
   --sp-7: 32px;
-  /* Reading widths: the ticket chat and plan column, and the quick-chat and huddle threads. */
+  /* Reading widths: the plan and usage column, a ticket's chat (the face and a reply's longest lines), and the quick-chat
+     and huddle threads. */
   --read-max: 1100px;
+  --chat-max: 800px;
   /* The shared ticket's page: its chat and lists, its message box, and how far down a phone's door card starts. */
   --shp-read: 720px;
   --shp-box: 760px;
@@ -2549,7 +2551,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--err-soft); }
 
 /* ============ chat, claude.ai style ============ */
-/* Reading column of the chat and plan tab: centred, grows when the panel is dragged wider. */
+/* Reading column of the chat: centred, and as wide as a reply gets, so the space left and right of it is equal. */
+.panel-main .ticket-chat { --read-max: var(--chat-max); }
 .panel-main .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; }
 .panel-main .chat-log {
   flex: 1; max-height: none; min-height: 0; overflow-y: auto; gap: var(--sp-4);
