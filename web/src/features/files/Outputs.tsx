@@ -102,12 +102,20 @@ const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;
  * Appended to previewed HTML. Pages made for a desktop (a fixed-width card centred with flexbox, say) overflow a phone
  * on both sides, and the part off the left edge can't be scrolled to. Lay the page out wide enough for everything to
  * fit, then zoom it out to the frame's width (not below 60%, past that it scrolls, from the left edge).
+ * It measures again after a click, since a click can change the layout. What a row inside the page cuts off (a slider's
+ * cards, slid or scrolled out of sight) is not page width. A page that cuts off its own sides is measured as if nothing
+ * in it had been moved by a transform, so a slider there gives the same size after every step.
  */
 const FIT_SCRIPT = `<script>(function(){var d=document.documentElement,on=0;
-function fit(){if(on){d.style.zoom="";d.style.minWidth="";on=0}var vw=d.clientWidth,w=vw;window.scrollTo(0,window.scrollY);
-for(var i=0;i<3&&document.body;i++){var l=0,e=document.body.getElementsByTagName("*"),n=Math.min(e.length,5000);
-for(var j=0;j<n;j++){var r=e[j].getBoundingClientRect();if(r.width&&r.left<l)l=r.left}
-var need=Math.ceil(Math.max(d.scrollWidth,w-2*l));if(need<=w+1)break;w=need;d.style.minWidth=w+"px";on=1}
+function shift(s,e){var m=s.transform.match(/^matrix(3d)?\\((.+)\\)$/),x=m?+m[2].split(",")[m[1]?12:4]:0,t=parseFloat(s.translate)||0;
+return x+(/^\\S+%/.test(s.translate)?t*(e.offsetWidth||0)/100:t)}
+function fit(){if(on){d.style.zoom="";d.style.minWidth="";on=0}var vw=d.clientWidth,w=vw;window.scrollTo(0,window.scrollY);if(!document.body)return;
+var cut=/hidden|clip/.test(getComputedStyle(d).overflowX+getComputedStyle(document.body).overflowX);
+for(var i=0;i<3;i++){var l=0,right=0,e=document.body.getElementsByTagName("*"),n=Math.min(e.length,5000),seen=new Map();
+for(var j=0;j<n;j++){var s=getComputedStyle(e[j]),up=seen.get(e[j].parentNode)||{x:0,out:false},x=up.x+(cut?shift(s,e[j]):0);
+seen.set(e[j],{x:x,out:up.out||s.overflowX!=="visible"});if(up.out)continue;
+var r=e[j].getBoundingClientRect();if(r.width){l=Math.min(l,r.left-x);right=Math.max(right,r.right-x)}}
+var need=Math.ceil(Math.max(cut?right:d.scrollWidth,w-2*l));if(need<=w+1)break;w=need;d.style.minWidth=w+"px";on=1}
 if(on)d.style.zoom=String(Math.max(vw/w,0.6))}
 var t;function later(){clearTimeout(t);t=setTimeout(fit,60)}
 addEventListener("load",fit);addEventListener("resize",later);addEventListener("click",later,true);fit()})()</script>`;

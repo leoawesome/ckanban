@@ -420,3 +420,45 @@ test("a numbered comment alone names its file already: no name in front", async 
   await click(use());
   expect((await sentAnswer(onSubmit))[0]).toBe(`b: shelf of vases; ${LINE}`);
 });
+
+// The script that fits a drawing to the preview, run on a page whose sizes are given here (happy-dom lays nothing out).
+function fitted(html: string, boxes: Record<string, [left: number, width: number]>, page = { shown: 390, wide: 390 }) {
+  const doc = document.implementation.createHTMLDocument("");
+  doc.body.innerHTML = html;
+  const d = doc.documentElement;
+  Object.defineProperty(d, "clientWidth", { value: page.shown });
+  Object.defineProperty(d, "scrollWidth", { get: () => Math.max(page.wide, parseFloat(d.style.minWidth) || 0) });
+  for (const el of doc.body.querySelectorAll<HTMLElement>("*")) {
+    el.getBoundingClientRect = () => {
+      const [left, width] = boxes[el.id] ?? [0, page.shown];
+      return { left, width, right: left + width } as DOMRect;
+    };
+  }
+  const script = forPopup("").match(/<script>([\s\S]*?)<\/script>/)![1];
+  const clicks: (() => void)[] = [];
+  const run = new Function("document", "window", "getComputedStyle", "addEventListener", "setTimeout", "clearTimeout", script);
+  run(doc, { scrollTo() {}, scrollY: 0 }, (el: HTMLElement) => ({ overflowX: el.style.overflowX || el.style.overflow || "visible", transform: el.style.transform || "none", translate: "none" }),
+    (type: string, fn: () => void) => { if (type === "click") clicks.push(fn); }, (fn: () => void) => fn(), () => {});
+  return { zoom: () => d.style.zoom || "1", click: () => clicks.forEach((fn) => fn()), boxes };
+}
+
+for (const how of ["auto", "scroll", "hidden", "clip"]) {
+  test(`sliding a row (overflow ${how}) inside a drawing doesn't zoom the preview out`, () => {
+    const f = fitted(`<div id="row" style="overflow-x:${how}"><div id="track"><p id="card"></p></div></div>`, { track: [0, 1680], card: [0, 200] });
+    expect(f.zoom()).toBe("1");
+    for (let i = 1; i <= 4; i++) {
+      f.boxes.track = [-210 * i, 1680];
+      f.boxes.card = [-210 * i, 200];
+      f.click();
+      expect(f.zoom()).toBe("1");
+    }
+  });
+}
+
+test("a drawing cut off on the left still zooms out to fit, also after a click changes its layout", () => {
+  const f = fitted(`<div id="wide"></div>`, { wide: [0, 390] });
+  expect(f.zoom()).toBe("1");
+  f.boxes.wide = [-65, 520];
+  f.click();
+  expect(Number(f.zoom())).toBeLessThan(1);
+});
