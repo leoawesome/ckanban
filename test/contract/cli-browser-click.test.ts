@@ -105,6 +105,20 @@ describe.skipIf(!CHROME)("browser_click says when the click missed", () => {
     }
   });
 
+  // Chrome may have filled in a saved one, and what a snapshot says ends up in a chat.
+  test("a snapshot never says what is in a password field, also after the page shows it", async () => {
+    await call("browser_evaluate", { function: `() => { const d = document.createElement("div"); d.id = "login"; d.innerHTML = '<input id=u value=sam><input id=p type=password value=hush-1><input id=q autocomplete="section-a current-password" value=hush-2><input type=password value=hush-3 style="display:none"><input id=twin value=hush-3>'; document.body.prepend(d); }` });
+    const first = await call("browser_snapshot", {});
+    await call("browser_evaluate", { function: `() => { document.querySelector("#p").type = "text"; }` });
+    const after = await call("browser_snapshot", {});
+    await call("browser_evaluate", { function: `() => { document.querySelector("#login").remove(); }` });
+    for (const s of [first, after]) {
+      expect(s).toContain('value="sam"');
+      expect(s.match(/password filled in/g)).toHaveLength(3);
+      expect(s).not.toContain("hush");
+    }
+  });
+
   test("a menu that opens on hover, at once or after 200 ms: the next click reaches its item", async () => {
     for (const id of ["menu", "slow-menu"]) {
       expect(await click({ selector: `#${id}` })).toEqual({ answer: "Clicked.", hits: [`${id} ${id}-box`] });

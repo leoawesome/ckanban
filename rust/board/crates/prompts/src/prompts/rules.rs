@@ -357,9 +357,10 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
         &turn,
         r#"
 - Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute.
-- A site not listed as signed in may still be: open it in one of these browsers and look before you ask the user."#,
+- A site not listed as signed in may still be: open it in one of these browsers and look before you ask the user.
+- Where Chrome has filled in a saved login on a sign-in page, you may sign in with it. Never read, print, picture, save or write down a password: no script or snapshot that gives a password field's value, no "show password", none in a chat, file or message."#,
         if place == Place::Chat {
-            "\n- If sign-in is required, don't sign in yourself. Ask the user to sign in from Browsers, Sign in to a site, naming the site and browser, then reply here to continue.".to_string()
+            "\n- If sign-in is required and no saved login is filled in, don't sign in yourself. Ask the user to sign in from Browsers, Sign in to a site, naming the site and browser, then reply here to continue.".to_string()
         } else {
             let example = if claude {
                 let server = list.iter().find(|b| b.available).map(|b| b.server.as_str()).unwrap_or("browser-<id>");
@@ -368,7 +369,7 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
                 String::new()
             };
             let (sees, ends) = if place == Place::Trip { ("a line in your chat", "end with a report") } else { ("a banner on this task", "end your run as blocked") };
-            format!("\n- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, don't sign in yourself: call that browser's `browser_ask_sign_in` tool{example} and wait. The user sees {sees} with a Sign in button; you go on when they close that window. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and {ends}, saying which site needs a sign-in in which browser (\"{named}\").")
+            format!("\n- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, and no saved login is filled in there, don't sign in yourself: call that browser's `browser_ask_sign_in` tool{example} and wait. The user sees {sees} with a Sign in button; you go on when they close that window. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and {ends}, saying which site needs a sign-in in which browser (\"{named}\").")
         },
     )
 }
@@ -1141,6 +1142,16 @@ mod tests {
         assert!(HUDDLE_NOW_RULE.contains("trigger `user`"));
         assert!(land_rule("remote", false, false, None).ends_with(TEST_ONCE));
         assert!(!land_rule("plain", false, false, None).contains(TEST_ONCE));
+    }
+
+    #[test]
+    fn a_filled_in_saved_login_may_be_used_and_its_password_never_shown() {
+        let b = BoardBrowserChoice { id: "everyday".into(), name: "Everyday".into(), server: "browser-everyday".into(), available: true, default: true, ..Default::default() };
+        for place in [Place::Task, Place::Chat, Place::Trip] {
+            let note = board_browsers_note(&[b.clone()], false, "claude", true, place);
+            assert!(note.contains("you may sign in with it. Never read, print, picture, save or write down a password"), "{note}");
+            assert!(note.contains("no saved login is filled in"), "{note}");
+        }
     }
 
     #[test]

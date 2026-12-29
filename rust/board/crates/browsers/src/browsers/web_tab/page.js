@@ -228,7 +228,9 @@
       return { taken: true, w: v.w, h: v.h };
     }
     const el = at.el?.closest?.("select,input");
-    if (!el || !opensWindow(el)) return { taken: false, w: v.w, h: v.h };
+    // "Forgot password" and the like: not a login being sent.
+    const link = !!at.el?.closest?.("a[href]")?.getAttribute("href").match(/^(?!#|javascript:)./i);
+    if (!el || !opensWindow(el)) return { taken: false, w: v.w, h: v.h, link };
     el.focus({ preventScroll: true });
     return { taken: true, w: v.w, h: v.h };
   };
@@ -249,16 +251,31 @@
   /** A password field, or any other one that shows dots; also when it did before. */
   const isSecret = (el) => {
     const input = el.localName === "input" && (el.type === "password" || /\b(current|new)-password\b/.test(el.autocomplete));
-    if (input || !/^(|none)$/.test(getComputedStyle(el).webkitTextSecurity ?? "")) secrets.add(el);
+    if (input || !/^(|none)$/.test(getComputedStyle(el).webkitTextSecurity ?? "")) keep(el);
     return secrets.has(el);
   };
-  /** Remembers every password field, also in open shadow roots and frames of the same site, before a "show password" makes it a plain one. */
-  const findSecrets = () => {
+  /** The same ones, to go through; also those a page took out. */
+  let kept = [];
+  const keep = (el) => {
+    if (secrets.has(el)) return;
+    secrets.add(el);
+    kept.push(new WeakRef(el));
+  };
+  /** A plain field that shows what a password field holds: "show password" by another field in its place. */
+  const isTwin = (el) => {
+    if (secrets.has(el) || !el.value) return false;
+    kept = kept.filter((r) => r.deref());
+    const twin = kept.map((r) => r.deref()).find((e) => e && e !== el && e.value === el.value);
+    // The password field itself is out of sight: this one stands for it from now on, whatever is typed next.
+    if (twin && !usable(twin)) keep(el);
+    return !!twin;
+  };
+  /** The page, the open shadow roots in it and its frames of the same site. */
+  const allRoots = () => {
     const roots = [document];
     // Looked through a few times a second, so a page of more parts than this isn't searched to its end.
     let left = 50000;
     for (let i = 0; i < roots.length && left > 0; i++) {
-      for (const el of roots[i].querySelectorAll("input[type=password]")) secrets.add(el);
       const walk = document.createTreeWalker(roots[i], NodeFilter.SHOW_ELEMENT);
       for (let el = walk.nextNode(); el && left > 0; el = walk.nextNode(), left--) {
         if (el.shadowRoot) roots.push(el.shadowRoot);
@@ -267,6 +284,13 @@
         }
       }
     }
+    return roots;
+  };
+  /** Remembers every password field before a "show password" makes it a plain one; gives the parts it went through. */
+  const findSecrets = () => {
+    const all = allRoots();
+    for (const root of all) for (const el of root.querySelectorAll("input[type=password]")) keep(el);
+    return all;
   };
   const labelOf = (el) => {
     const by = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => el.getRootNode().getElementById?.(id)?.textContent ?? "").join(" ");
@@ -282,6 +306,118 @@
     return el.isContentEditable ? "text" : null;
   };
 
+  // ---- Saved logins. What a page calls its fields is only a guess, so a list may show at one that isn't a login; it is
+  // the address of this very frame that says which logins fit, and that is asked again at the moment of filling.
+  /** The fields a list was offered at, under names the page can't know: a new page has none of them. */
+  const offered = new Map();
+  const marks = new WeakMap();
+  /** The address this frame's script runs under; "" for one that is sealed or made by another page. */
+  const originOf = (el) => {
+    const w = el?.ownerDocument?.defaultView ?? window;
+    return w.origin === w.location.origin && /^https?:/.test(w.origin) ? w.origin : "";
+  };
+  const usable = (el) => {
+    if (el.localName !== "input" || el.disabled || el.readOnly) return false;
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 4 && r.height > 4 && s.visibility !== "hidden" && s.display !== "none";
+  };
+  const says = (el, words) => words.test(el.autocomplete ?? "");
+  const isPassword = (el) => usable(el) && !says(el, /one-time-code/) && isSecret(el);
+  const isName = (el) => usable(el) && /^(text|email|tel)$/.test(el.type) && !secrets.has(el) && !says(el, /one-time-code/);
+  /** A form's own list, also when one of its fields is named "elements". */
+  const elementsOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get;
+  /** The fields that belong together: those of the form, else of the page or shadow root around it. */
+  const around = (el) => [...(el.form ? elementsOf.call(el.form) : el.getRootNode().querySelectorAll("input"))].filter((e) => e.localName === "input");
+  /** The name and password fields of the login `el` is a part of; null when it isn't one, or is for a new password. */
+  const loginAt = (el) => {
+    if (el?.localName !== "input") return null;
+    const all = around(el), passwords = all.filter(isPassword);
+    if (passwords.length > 1 || passwords.some((p) => says(p, /new-password/))) return null;
+    const pass = passwords[0] ?? null;
+    if (pass) {
+      const name = all.slice(0, all.indexOf(pass)).filter(isName).at(-1) ?? null;
+      return el === pass || el === name ? { name, pass } : null;
+    }
+    // Only a name yet: the password comes on the next page.
+    const words = [el.name, el.id, el.autocomplete, el.placeholder, labelOf(el)].join(" ");
+    return isName(el) && !/search/i.test(words) && (el.type === "email" || /user|e-?mail|log-?in|account|identifier/i.test(words)) ? { name: el, pass: null } : null;
+  };
+  /** Where it is, in this frame's own pixels: also for one in a frame of the same site inside it. */
+  const placeOf = (el) => {
+    const r = el.getBoundingClientRect(), v = view();
+    let x = r.left - v.x, y = r.top - v.y;
+    for (let w = el.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) {
+      const f = w.frameElement, b = f.getBoundingClientRect();
+      x += b.left + f.clientLeft;
+      y += b.top + f.clientTop;
+    }
+    return { x, y, w: r.width, h: r.height };
+  };
+  const loginNow = (el) => {
+    const origin = originOf(el);
+    if (!origin || !loginAt(el)) return null;
+    if (!marks.has(el)) marks.set(el, crypto.randomUUID?.() ?? `${Math.random()}${Math.random()}`);
+    offered.set(marks.get(el), el);
+    return { mark: marks.get(el), origin, at: placeOf(el) };
+  };
+  /** The field with this name, while it still has the cursor in a page of `origin`. */
+  const offeredAt = (mark, origin) => {
+    const el = offered.get(mark), at = focused();
+    if (!el?.isConnected || at.frame || at.el !== el || originOf(el) !== origin) return null;
+    return loginAt(el);
+  };
+  /** Before a password is fetched: whether the list's field is still there, and whether it needs one. */
+  ck.wants = (mark, origin) => {
+    const at = focused();
+    ck.frame = at.frame ? at.el : null;
+    if (at.frame) return "frame";
+    const l = offeredAt(mark, origin);
+    return l ? { there: true, password: !!l.pass } : { there: false };
+  };
+  const putIn = (el, text) => {
+    el.value = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertReplacementText" }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  /** Fills the login the user picked. Everything is looked at again in the same breath: false, and nothing filled, when it no longer fits. */
+  ck.signIn = (mark, origin, name, password) => {
+    const l = offeredAt(mark, origin);
+    if (!l) return false;
+    if (l.name && name) putIn(l.name, name);
+    // The page heard of the name and may have changed.
+    if (password === null) return true;
+    if (!l.pass?.isConnected || !isPassword(l.pass) || originOf(l.pass) !== origin) return false;
+    keep(l.pass);
+    putIn(l.pass, password);
+    return true;
+  };
+  /**
+   * What stands in the login the user is about to send, for "Save password?". Asked for only right before a tap or Return
+   * on a page the user typed in. One without a password is the first page of two.
+   */
+  ck.typed = () => {
+    const at = focused();
+    ck.frame = at.frame ? at.el : null;
+    if (at.frame) return "frame";
+    const here = at.el?.localName === "input" && (isPassword(at.el) || isName(at.el)) ? at.el : null;
+    const all = here ? around(here) : [...document.querySelectorAll("input")];
+    const passwords = all.filter((e) => isPassword(e) && e.value);
+    // A change of password: the new one is said twice, or is the one marked as new, or follows the old one.
+    const fresh = passwords.filter((p) => says(p, /new-password/));
+    const twice = passwords.find((p, i) => passwords.slice(i + 1).some((q) => q.value === p.value));
+    const pass = fresh[0] ?? twice ?? passwords[passwords.length > 1 ? 1 : 0];
+    const origin = originOf(pass ?? here);
+    if (!origin) return null;
+    const names = pass ? all.slice(0, all.indexOf(passwords[0])).filter((e) => isName(e) && e.value) : [];
+    // The second page of two often still holds the name, where nobody sees it.
+    const kept = all.find((e) => e.value && !secrets.has(e) && e.type !== "password" && says(e, /username|email/));
+    const name = names.at(-1) ?? kept ?? (pass ? null : here && loginAt(here)?.name);
+    const user = String(name?.value ?? "").trim().slice(0, 300);
+    return pass || user ? { origin, user, password: pass ? pass.value.slice(0, 1000) : "" } : null;
+  };
+  /** Whether this page, or a frame of the same site in it, still asks for a password. */
+  ck.asks = () => findSecrets().some((root) => [...root.querySelectorAll("input")].some(isPassword));
+
   /** A passkey was asked for since the last look (page.rs says so with this event). */
   let passkey = false;
   ck.hear = (name) => document.addEventListener(name, () => { passkey = true; });
@@ -289,14 +425,16 @@
   ck.field = () => {
     findSecrets();
     const v = view();
-    const out = { field: null, title: line(document.title, 300), w: v.w, h: v.h, passkey };
+    const out = { field: null, title: line(document.title, 300), w: v.w, h: v.h, passkey, login: null };
     passkey = false;
     const at = focused();
     ck.frame = at.frame ? at.el : null;
-    if (at.frame) return { ...out, frame: true };
+    if (at.frame) return { ...out, frame: true, at: placeOf(at.el) };
     const el = at.el, kind = kindOfField(el);
     if (!kind) return out;
-    const f = { kind: kind === "textarea" ? "text" : kind, label: labelOf(el), value: "", password: isSecret(el), multiline: kind === "textarea" || (!("value" in el)) };
+    // A page can build a form that trips this: no list then, and the field still works.
+    try { out.login = loginNow(el); } catch {}
+    const f = { kind: kind === "textarea" ? "text" : kind, label: labelOf(el), value: "", password: isSecret(el) || isTwin(el), multiline: kind === "textarea" || (!("value" in el)) };
     if (kind === "select") {
       f.options = [...el.options].slice(0, C.options).map((o) => ({ label: line(o.label || o.text, 200), disabled: o.disabled || !!o.closest("optgroup")?.disabled, selected: o.selected }));
       f.value = line(el.selectedOptions[0]?.label, 200);

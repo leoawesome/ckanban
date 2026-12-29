@@ -12,6 +12,8 @@
 //! - this file: the WebSocket, the one open browser per ticket, the browser's turn and hold;
 //! - `session.rs`: one open browser: what the page and the window say, pictures and questions;
 //! - `page.rs`, `page.js`: one hidden tab and the script that looks at its page from a world of its own;
+//! - `saved.rs`: the names of the saved logins for a site; `secret.rs`: a password on its way from or to Chrome;
+//!   `session/passwords.rs`: the list at the field and "Save password?";
 //! - `logins.rs`: whether a site's login changed, by the names of its cookies;
 //! - `input.rs`: taps, scrolling and keys; `picture.rs`: when which picture goes out.
 //!
@@ -22,6 +24,8 @@ mod input;
 mod logins;
 mod page;
 mod picture;
+mod saved;
+mod secret;
 mod session;
 
 use std::collections::HashMap;

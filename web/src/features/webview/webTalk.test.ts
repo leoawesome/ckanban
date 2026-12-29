@@ -35,6 +35,15 @@ test("a password's value never gets in, however the board marks it", () => {
   });
 });
 
+test("saved logins come as names and sites only, and an empty list is none", () => {
+  const rect = { x: 0.1, y: 0.2, w: 0.3, h: 0.1 };
+  const got = read({ t: "logins", n: 3, rect, site: "shop.example.com", account: true, password: "s3cret", list: [{ id: "3.0", name: "ann@example.com", site: "", password: "s3cret" }, { name: "no id" }] });
+  expect(got).toEqual({ t: "logins", logins: { n: 3, at: rect, site: "shop.example.com", account: true, list: [{ id: "3.0", name: "ann@example.com", site: "" }] } });
+  for (const m of [{ list: [] }, { n: 1, rect: null, list: [{ id: "1.0", name: "a" }] }]) expect(read({ t: "logins", ...m })).toEqual({ t: "logins", logins: null });
+  expect(read({ t: "save", id: "s1", site: "shop.example.com", name: "ann", password: "s3cret" })).toEqual({ t: "save", save: { id: "s1", site: "shop.example.com", name: "ann", update: false, account: false } });
+  expect(read({ t: "save", id: null })).toEqual({ t: "save", save: null });
+});
+
 test("a part is checked like a mockup's, and its place must be numbers", () => {
   const part = { kind: "button", words: "Pay", near: "Cart", selector: "#pay", key: "button|Pay|" }, rect = { x: 0.1, y: 0.2, w: 0.3, h: 0.1 };
   expect(read({ t: "part", part, rect })).toEqual({ t: "part", part: part as never, rect });

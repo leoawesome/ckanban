@@ -130,6 +130,8 @@ serde_json = "1"
 regex = "1"
 # `new URL(...)` (WHATWG): "Reading example.com" (R3), board browsers' start pages and sites (R9).
 url = "2"
+# The public suffix list: whose site an address is, before a saved login is offered on it.
+psl = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1"

@@ -67,6 +67,38 @@ pub struct Page {
     still: Arc<RwLock<()>>,
 }
 
+/// A frame, and the session that reaches it.
+#[derive(Clone)]
+pub struct Place {
+    pub session: String,
+    pub frame: String,
+}
+
+/// The script in one frame's page, by a handle that ends with that page (`Page::hold`).
+pub struct HeldFrame {
+    cdp: Arc<Cdp>,
+    session: String,
+    object: String,
+    /// The login there has a password field.
+    pub password: bool,
+}
+
+impl HeldFrame {
+    /// The arguments go beside the code, never in it. None for any error: what Chrome says of it could repeat them.
+    async fn call(&self, name: &str, args: &[Value]) -> Option<Value> {
+        let args: Vec<Value> = args.iter().map(|a| json!({ "value": a })).collect();
+        let p = json!({ "objectId": self.object, "functionDeclaration": format!("function(...a) {{ return this.{name}(...a); }}"), "arguments": args, "returnByValue": true, "silent": true });
+        let r = self.cdp.send("Runtime.callFunctionOn", p, Some(&self.session), CALL_LIMIT).await.ok()?;
+        r.get("exceptionDetails").is_none().then(|| r["result"]["value"].clone())
+    }
+}
+
+impl Drop for HeldFrame {
+    fn drop(&mut self) {
+        self.cdp.post("Runtime.releaseObject", json!({ "objectId": self.object }), Some(&self.session));
+    }
+}
+
 /// The right to say places to the page: no sharp picture is taken until Chrome answered all that was said with it.
 #[derive(Clone)]
 pub struct Hand {
@@ -335,6 +367,37 @@ impl Page {
         Err(CdpError("the page couldn't be read".into()))
     }
 
+    /// Takes hold of the script in the very frame the list is for, once it says that its field is still there (`ck.wants`).
+    /// By Chrome's own handle, not by a number: that one could mean another page's script by the time a password comes.
+    pub async fn hold(&self, args: &[Value]) -> Option<HeldFrame> {
+        let (_, v, at) = self.deep_at("wants", args).await.ok()?;
+        let at = at.filter(|_| v["there"] == json!(true))?;
+        let world = self.worlds.lock().get(&at.frame).copied()?;
+        let r = self.cdp.send("Runtime.evaluate", json!({ "expression": "ck", "contextId": world, "silent": true }), Some(&at.session), CALL_LIMIT).await.ok()?;
+        let held = HeldFrame { cdp: self.cdp.clone(), session: at.session, object: r["result"]["objectId"].as_str()?.to_string(), password: v["password"] == json!(true) };
+        // The handle itself must know the field's secret name: then it is the board's script, and no page's.
+        (held.call("wants", args).await? == v).then_some(held)
+    }
+
+    /// `ck.signIn(args)` in the frame held: false when the page there is gone or no longer fits.
+    pub async fn sign_in(&self, at: &HeldFrame, args: &[Value]) -> bool {
+        at.call("signIn", args).await == Some(json!(true))
+    }
+
+    /// `ck.<name>()` in a frame that was looked at before, whatever page is in it now.
+    pub async fn run_in(&self, at: &Place, name: &str) -> Result<Value, CdpError> {
+        self.run(&at.session, &at.frame, name, &[]).await
+    }
+
+    /// Whether this frame is still in the page. One of another site isn't found: a login's never is.
+    pub async fn has_frame(&self, frame: &str) -> bool {
+        fn has(tree: &Value, id: &str) -> bool {
+            tree["frame"]["id"] == json!(id) || tree["childFrames"].as_array().is_some_and(|l| l.iter().any(|t| has(t, id)))
+        }
+        // No answer: nobody knows, so it counts as there.
+        self.cdp.send("Page.getFrameTree", json!({}), Some(&self.session), CALL_LIMIT).await.map_or(true, |t| has(&t["frameTree"], frame))
+    }
+
     /// `ck.<name>(args)` in the page itself.
     pub async fn call(&self, name: &str, args: &[Value]) -> Result<Value, CdpError> {
         self.run(&self.session, &self.target, name, args).await
@@ -343,6 +406,11 @@ impl Page {
     /// The same, going on in the frame the script ended in (`ck.frame`): what the page said first, and the last one.
     /// `press` gets the point as that frame sees it.
     pub async fn deep(&self, name: &str, args: &[Value]) -> Result<(Value, Value), CdpError> {
+        self.deep_at(name, args).await.map(|(first, last, _)| (first, last))
+    }
+
+    /// And the frame it ended in.
+    pub async fn deep_at(&self, name: &str, args: &[Value]) -> Result<(Value, Value, Option<Place>), CdpError> {
         let (mut session, mut frame) = (self.session.clone(), self.target.clone());
         let mut args = args.to_vec();
         let mut first = None;
@@ -350,9 +418,9 @@ impl Page {
             let v = self.run(&session, &frame, name, &args).await?;
             let first = first.get_or_insert_with(|| v.clone()).clone();
             if v != json!("frame") && v["frame"] != json!(true) {
-                return Ok((first, v));
+                return Ok((first, v, Some(Place { session, frame })));
             }
-            let Some(inside) = self.frame_there(&session, &frame).await else { return Ok((first, Value::Null)) };
+            let Some(inside) = self.frame_there(&session, &frame).await else { return Ok((first, Value::Null, None)) };
             if name == "press" {
                 args = vec![v["x"].clone(), v["y"].clone(), json!(true), args[3].clone()];
             }
@@ -362,7 +430,7 @@ impl Page {
             }
             frame = inside;
         }
-        Ok((first.unwrap_or(Value::Null), Value::Null))
+        Ok((first.unwrap_or(Value::Null), Value::Null, None))
     }
 
     async fn frame_there(&self, session: &str, frame: &str) -> Option<String> {

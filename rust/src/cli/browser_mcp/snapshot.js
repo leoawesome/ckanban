@@ -15,6 +15,18 @@ const ROLES = new Set(["link","button","checkbox","radio","textbox","searchbox",
 const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const shown = (el) => { const s = getComputedStyle(el); if (s.display === "none" || s.visibility === "hidden") return false; const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0 || s.display === "contents"; };
+// A password, also while the page shows it ("show password"): what a snapshot says ends up in a chat.
+CK.secret ??= new WeakSet(); CK.secrets ??= [];
+const keep = (el) => { if (!CK.secret.has(el)) { CK.secret.add(el); CK.secrets.push(new WeakRef(el)); } };
+const findSecrets = (root) => {
+  for (const el of root.querySelectorAll("input[type=password], input[autocomplete*=-password i]")) keep(el);
+  for (const el of root.querySelectorAll("*")) if (el.shadowRoot) findSecrets(el.shadowRoot);
+};
+findSecrets(document);
+CK.secrets = CK.secrets.filter((r) => r.deref());
+// Some pages show it in a second field in place of the first: known by what it holds.
+const hidden = new Set(CK.secrets.map((r) => r.deref()?.value).filter(Boolean));
+const secret = (el) => CK.secret.has(el) || (el.localName === "input" && !/^(button|submit|reset|checkbox|radio)$/.test(el.type) && hidden.has(el.value));
 const roleOf = (el) => {
   const r = el.getAttribute("role"); if (r) return r;
   const t = el.tagName.toLowerCase();
@@ -32,7 +44,7 @@ const roleOf = (el) => {
 const nameOf = (el) => {
   const lb = el.getAttribute("aria-labelledby");
   const by = lb ? clean(lb.split(/\s+/).map((i) => document.getElementById(i)?.innerText || "").join(" ")) : "";
-  return cut(clean(el.getAttribute("aria-label")) || by || clean(el.getAttribute("alt")) || clean(el.getAttribute("title")) || clean(el.getAttribute("placeholder")) || clean(el.innerText) || clean(el.value), 100);
+  return cut(clean(el.getAttribute("aria-label")) || by || clean(el.getAttribute("alt")) || clean(el.getAttribute("title")) || clean(el.getAttribute("placeholder")) || clean(el.innerText) || (secret(el) ? "" : clean(el.value)), 100);
 };
 const refOf = (el) => { let r = CK.back.get(el); if (!r) { r = "e" + (++CK.n); CK.back.set(el, r); CK.map.set(r, new WeakRef(el)); } return r; };
 const lines = []; let size = 0; let more = 0;
@@ -53,7 +65,7 @@ const walk = (node, depth, inside) => {
     if (act) {
       let extra = "";
       if (role === "checkbox" || role === "radio" || role === "switch") extra += el.checked || el.getAttribute("aria-checked") === "true" ? " [checked]" : "";
-      if ((role === "textbox" || role === "searchbox" || role === "combobox") && "value" in el && el.value) extra += " value=" + JSON.stringify(cut(String(el.value), 200));
+      if ((role === "textbox" || role === "searchbox" || role === "combobox") && "value" in el && el.value) extra += secret(el) ? " [password filled in]" : " value=" + JSON.stringify(cut(String(el.value), 200));
       if (el.disabled || el.getAttribute("aria-disabled") === "true") extra += " [disabled]";
       if (el.getAttribute("aria-selected") === "true") extra += " [selected]";
       add(depth, "- " + (role || "clickable") + " " + JSON.stringify(nameOf(el)) + extra + " [ref=" + refOf(el) + "]");

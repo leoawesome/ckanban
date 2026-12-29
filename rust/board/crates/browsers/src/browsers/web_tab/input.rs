@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::page::{Hand, Page};
-use super::session::{Did, Ev};
+use super::session::{Did, Ev, Typed};
 
 /// The most characters of one `text` or `fill`.
 const TEXT_MAX: usize = 2000;
@@ -49,6 +49,8 @@ pub struct Job {
     pub page: Arc<Page>,
     pub phone: bool,
     pub turn: u64,
+    /// The user typed on this page: a login they send may be a new one.
+    pub typed: bool,
     pub act: Act,
 }
 
@@ -95,6 +97,24 @@ impl Act {
         })
     }
 
+    /// The user writes: no list of saved logins stands in the way.
+    pub fn writes(&self) -> bool {
+        match self {
+            Act::Text(_) | Act::Fill(_) => true,
+            Act::Key(k) => matches!(k.name.as_str(), "Enter" | "Backspace" | "Delete"),
+            _ => false,
+        }
+    }
+
+    /// Return: it sends a form.
+    fn sends(&self) -> bool {
+        match self {
+            Act::Text(t) => t.ends_with(['\n', '\r']),
+            Act::Key(k) => k.name == "Enter",
+            _ => false,
+        }
+    }
+
     /// Still possible while the picture stands still for comments.
     pub fn while_held(&self) -> bool {
         matches!(self, Act::Scroll { .. } | Act::Pick { .. } | Act::Find(_))
@@ -115,7 +135,10 @@ pub async fn work(mut jobs: mpsc::Receiver<Job>, turn: Arc<AtomicU64>, done: mps
         if !now() {
             continue;
         }
-        let ev = act(&j, &now).await;
+        if j.typed && j.act.sends() {
+            sent(&j.page, &done).await;
+        }
+        let ev = act(&j, &now, &done).await;
         if let Some(ev) = ev
             && done.send(ev).await.is_err()
         {
@@ -124,7 +147,16 @@ pub async fn work(mut jobs: mpsc::Receiver<Job>, turn: Arc<AtomicU64>, done: mps
     }
 }
 
-async fn act(j: &Job, now: &(dyn Fn() -> bool + Sync)) -> Option<Ev> {
+/// What stands in the login, right before the page gets it: after that the page may be gone.
+async fn sent(p: &Page, done: &mpsc::Sender<Ev>) {
+    if let Ok((_, v, place)) = p.deep_at("typed", &[]).await
+        && let Some(t) = Typed::of(&v, place)
+    {
+        let _ = done.send(Ev::Sent(p.target.clone(), Some(t))).await;
+    }
+}
+
+async fn act(j: &Job, now: &(dyn Fn() -> bool + Sync), done: &mpsc::Sender<Ev>) -> Option<Ev> {
     let p = &j.page;
     let shown = || *p.shown.lock();
     match &j.act {
@@ -155,6 +187,11 @@ async fn act(j: &Job, now: &(dyn Fn() -> bool + Sync)) -> Option<Ev> {
         Act::Tap { x, y, count, button } => {
             let (first, last) = p.deep("press", &[json!(x), json!(y), json!(false), json!(*button == Button::Right)]).await.ok()?;
             let at = place(p, &first, (*x, *y));
+            if j.typed && last["link"] == json!(true) {
+                let _ = done.send(Ev::Sent(p.target.clone(), None)).await;
+            } else if j.typed && *button == Button::Left {
+                sent(p, done).await;
+            }
             let hand = p.hand().await;
             // Checked again: the look took a moment, and the page or a question may have come in between.
             if now() && last["taken"] == json!(false) {
@@ -223,6 +260,7 @@ async fn act(j: &Job, now: &(dyn Fn() -> bool + Sync)) -> Option<Ev> {
     }
     let did = match j.act {
         Act::Tap { .. } => Did::Tap,
+        Act::Key(ref k) if k.name == "Tab" => Did::Next,
         Act::Scroll { .. } => Did::Scroll,
         _ => Did::Other,
     };

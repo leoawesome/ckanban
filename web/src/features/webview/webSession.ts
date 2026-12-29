@@ -2,7 +2,7 @@
  * One open browser: the WebSocket, what the page is like now, and getting back after a lost connection. No React, so it
  * can be tested with a stand-in socket. Nothing the user types is kept here or logged.
  */
-import { readBoard, type ClosedWhy, type ErrorCode, type FromBoard, type InChrome, type PictureHead, type ToBoard, type ViewSize, type Wait, type WebField, type WebPage, type WebQuestion } from "./webTalk";
+import { readBoard, type ClosedWhy, type ErrorCode, type FromBoard, type InChrome, type PictureHead, type ToBoard, type ViewSize, type Wait, type WebField, type WebLogins, type WebPage, type WebQuestion, type WebSave } from "./webTalk";
 
 /** A lost connection can go on with its page this long; the board closes the page then. */
 export const RESUME_MS = 120_000;
@@ -17,6 +17,10 @@ export interface WebState {
   field: WebField | null;
   /** Goes up with each `field` message, also one that says the same. */
   fieldAt: number;
+  /** The saved logins to offer at the field; null: none, or the user closed the list. */
+  logins: WebLogins | null;
+  /** "Save password?" stands open. */
+  save: WebSave | null;
   questions: WebQuestion[];
   error: { code: Exclude<ErrorCode, "address">; text: string; share: string } | null;
   /** The address typed can't be opened. */
@@ -28,7 +32,7 @@ export interface WebState {
   drawn: PictureHead | null;
 }
 
-const EMPTY: WebState = { link: "off", wait: null, browser: null, page: null, field: null, fieldAt: 0, questions: [], error: null, badAddress: null, closed: null, chrome: null, drawn: null };
+const EMPTY: WebState = { link: "off", wait: null, browser: null, page: null, field: null, fieldAt: 0, logins: null, save: null, questions: [], error: null, badAddress: null, closed: null, chrome: null, drawn: null };
 
 export interface SessionDeps {
   socketUrl: string;
@@ -64,6 +68,7 @@ export class WebSession {
   private over = false;
   /** A sign-in goes on in the Chrome window: what opens here after it is an ordinary page. */
   private signed = false;
+  private closedList = -1;
 
   constructor(private deps: SessionDeps) {}
 
@@ -138,6 +143,22 @@ export class WebSession {
     this.set({ questions: this.state.questions.filter((x) => x.id !== q.id) });
   }
 
+  /** The board fills it in; nothing of the password comes here. */
+  pickLogin(id: string) {
+    this.closeLogins();
+    this.send({ t: "login", id });
+  }
+  /** The list stays closed until the user goes to a field again: the same one may still be said to have moved. */
+  closeLogins() {
+    if (this.state.logins) this.closedList = this.state.logins.n;
+    this.set({ logins: null });
+  }
+  answerSave(what: "save" | "no" | "never") {
+    const { save } = this.state;
+    if (!save || !this.send({ t: "save", id: save.id, do: what })) return;
+    this.set({ save: null });
+  }
+
   end() {
     this.over = true;
     this.send({ t: "end" });
@@ -157,7 +178,7 @@ export class WebSession {
     if (this.over) return;
     if (fresh) { this.resume = null; this.tries = 0; }
     const lost = !fresh && this.state.link === "lost";
-    this.set({ link: lost ? "lost" : "opening", ...(fresh ? { page: null, drawn: null, questions: [], field: null, wait: null } : {}) });
+    this.set({ link: lost ? "lost" : "opening", ...(fresh ? { page: null, drawn: null, questions: [], field: null, logins: null, save: null, wait: null } : {}) });
     const s = (this.deps.socket ?? ((u: string) => new WebSocket(u)))(this.deps.socketUrl);
     s.binaryType = "arraybuffer";
     this.sock = s;
@@ -196,7 +217,7 @@ export class WebSession {
       case "started":
         this.tries = 0;
         // A new page counts its pictures from the start again.
-        if (this.resume?.id !== m.session) this.lastDrawn = -1;
+        if (this.resume?.id !== m.session) this.lastDrawn = this.closedList = -1;
         this.resume = { id: m.session, until: Infinity };
         this.set({ link: "on", wait: null, browser: m.browser, error: null, closed: null });
         if (!this.visible) this.send({ t: "show", on: false });
@@ -213,6 +234,8 @@ export class WebSession {
       }
       case "picture": this.head = m.head; return;
       case "field": return this.set({ field: m.field, fieldAt: this.state.fieldAt + 1 });
+      case "logins": return this.set({ logins: m.logins?.n === this.closedList ? null : m.logins });
+      case "save": return this.set({ save: m.save });
       case "question": return this.set({ questions: [...this.state.questions.filter((q) => q.id !== m.question.id), m.question] });
       case "gone": return this.set({ questions: this.state.questions.filter((q) => q.id !== m.id) });
       case "part": return this.deps.onPart(m);
@@ -228,14 +251,14 @@ export class WebSession {
         this.drop();
         this.signed = true;
         if (m.back) this.target = m.back;
-        return this.set({ link: "off", chrome: { ...m, back: m.back || this.target }, page: null, drawn: null, questions: [], field: null, wait: null, error: null });
+        return this.set({ link: "off", chrome: { ...m, back: m.back || this.target }, page: null, drawn: null, questions: [], field: null, logins: null, save: null, wait: null, error: null });
       case "closed": {
         // Away for so long that the board closed the page: it opens again by itself.
         const back = this.state.link === "lost" && m.why === "ended" && !!this.resume;
         this.resume = null;
         if (back) return this.connect(true);
         this.drop();
-        return this.set({ link: "off", closed: { why: m.why, text: m.text }, questions: [], field: null, wait: null });
+        return this.set({ link: "off", closed: { why: m.why, text: m.text }, questions: [], field: null, logins: null, save: null, wait: null });
       }
     }
   }

@@ -20,12 +20,14 @@ interface Props {
   /** Return on the keyboard: the page gets it too, as on any phone. */
   enter: () => void;
   onClose: () => void;
+  /** Stands right above the box: the saved logins for this field. */
+  above?: ReactNode;
 }
 
 const nameOf = (f: WebField) => f.label || (f.kind === "select" ? "Pick one" : f.password ? "Password" : "Type here");
 
 /** The box under the page on a phone: what is written goes into the page's field at once. */
-export function TypingBox({ field, fill, enter, onClose }: Props) {
+export function TypingBox({ field, fill, enter, onClose, above }: Props) {
   const [text, setText] = useState(field.value);
   const box = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const wait = useRef<{ timer: ReturnType<typeof setTimeout> | null; text: string | null }>({ timer: null, text: null });
@@ -61,11 +63,14 @@ export function TypingBox({ field, fill, enter, onClose }: Props) {
     },
   };
   return (
-    <div className="wv-type">
-      <label htmlFor="wv-type">{nameOf(field)}</label>
-      {field.multiline ? <textarea {...shared} rows={3} className={field.password ? "secret" : undefined} /> : <input {...shared} type={type} enterKeyHint={picked ? "done" : "go"} autoCapitalize={type === "text" ? undefined : "off"} />}
-      <button type="button" className="btn primary" onClick={() => { flush(); onClose(); }}>Done</button>
-    </div>
+    <>
+      {above}
+      <div className="wv-type">
+        <label htmlFor="wv-type">{nameOf(field)}</label>
+        {field.multiline ? <textarea {...shared} rows={3} className={field.password ? "secret" : undefined} /> : <input {...shared} type={type} enterKeyHint={picked ? "done" : "go"} autoCapitalize={type === "text" ? undefined : "off"} />}
+        <button type="button" className="btn primary" onClick={() => { flush(); onClose(); }}>Done</button>
+      </div>
+    </>
   );
 }
 

@@ -297,6 +297,14 @@ Text messages are JSON with `t`; a binary message is one JPEG, always right afte
   address opens in a new tab in its place (without a way `back`). A page that hangs while it is already on its way to another
   one can't be stopped: when the server answered and nothing shows for 5 seconds, the address `go` gave opens once in a new
   tab, and when that doesn't show either, `error` `failed` says to close the browser. A "leave" question is waited for.
+- **Saved logins** (`web_tab/saved.rs`, `secret.rs`, `session/passwords.rs`): board to window `logins` (`list`: `[{id, name, site}]`, empty when
+  there is nothing to offer; else also `n`: counts the lists, `rect`: the field in shares of the picture, `site`, `account`: all are from the Google account;
+  a row's `site` is "" for a login saved at this very address) after a tap or Tab to a login's field, and `save` (`id`, `site`, `name`, `update`, `account`: where it would go; `id: null` takes
+  the question back) after a sign-in that seems to have worked with a login that isn't saved. Window to board: `login` (`id` of a row of the newest list) and `save` (`id`, `do`: "save", "no" or
+  "never"). No message, error, log line or file of the board holds a password. Which logins fit: the same address, or another of
+  the same registered name (public suffix list) with the same scheme and port; never Google's own. The frame with the field must be of the page's site too. All of it is
+  checked again at the moment of filling: a page that moved on gets nothing (`note`). The password comes from Chrome by a tab of its own for a moment, whose address
+  is `about:blank#ckanban-fill` or ends in `/.ckanban-fill`: the board's lists of tabs leave it out, every request in it is answered by the board, and no form is sent.
 - **Known limit**: a right click, picking from a list and setting a date reach the page as events a script made
   (`isTrusted` is false), so a site can tell them from a person's, and a few ignore them.
 - **Browser**: one the ticket's board allows, held like a task holds it. For one that takes one at a time it stands in the

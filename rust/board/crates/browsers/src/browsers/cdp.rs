@@ -102,12 +102,20 @@ pub struct PageTarget {
     pub url: String,
 }
 
+/// In the address of the tab that fetches a saved password for the user's page (`web_tab/secret.rs`), from its first moment.
+pub const HELPER: &str = "ckanban-fill";
+
+/// Whether a tab is that one: it is there for a moment, and nobody's to see or use.
+pub fn is_helper(url: &str) -> bool {
+    url == "about:blank#ckanban-fill" || url.ends_with("/.ckanban-fill")
+}
+
 /// The open tabs over plain HTTP (`listPages`); None when the port doesn't answer.
 pub async fn list_pages(port: u16, timeout: Duration) -> Option<Vec<PageTarget>> {
     let Value::Array(list) = get_json(port, "/json/list", timeout).await? else { return None };
     Some(
         list.iter()
-            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page") && !t.get("url").and_then(Value::as_str).is_some_and(is_helper))
             .map(|t| PageTarget {
                 id: crate::browsers::js::string(t.get("id").unwrap_or(&Value::Null)),
                 title: t.get("title").and_then(Value::as_str).unwrap_or("").into(),
@@ -422,6 +430,12 @@ mod tests {
         assert_eq!(calls.await.unwrap()[1][1]["quality"], 60);
         let (port, _) = fake_chrome(vec![600_000, 600_000]).await;
         assert_eq!(page_shot(port, "TAB", ShotSize::Small, Duration::from_secs(5)).await.unwrap_err().0, "the picture is too big");
+    }
+
+    #[test]
+    fn the_tab_that_fetches_a_password_is_nobodys() {
+        assert!(is_helper(&format!("about:blank#{HELPER}")) && is_helper(&format!("https://shop.example.com/.{HELPER}")));
+        assert!(!is_helper("about:blank") && !is_helper("https://shop.example.com/"));
     }
 
     #[test]

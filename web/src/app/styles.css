@@ -1835,6 +1835,27 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .wv-type textarea.secret { -webkit-text-security: disc; }
 .wv-type input[type="color"] { height: var(--tap); padding: var(--sp-2); }
 .wv-type .btn { min-height: var(--tap); }
+/* Saved logins at the field, and the question after a sign-in (SavedLogins.tsx). */
+.wv-logins { flex: none; max-height: 40dvh; padding: var(--sp-2) 0 0; overflow: hidden auto; border-top: 1px solid var(--border); background: var(--surface); }
+.wv-logins.under { position: absolute; z-index: var(--z-raised); padding: var(--sp-2) var(--sp-2) 0; border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop); animation: fade-in var(--dur-fast) var(--ease-out); }
+.wv-login { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 52px; padding: var(--sp-2h) var(--sp-5); border: 0; background: none; text-align: left; cursor: pointer; }
+.wv-logins.under :is(.wv-login, p) { padding-inline: var(--sp-4); }
+.wv-logins.under .wv-login { border-radius: var(--r-md); }
+.wv-login:is([aria-selected="true"], :active) { background: var(--surface-2); }
+.wv-login[aria-selected="true"] { outline: 2px solid var(--pick); outline-offset: -2px; }
+@media (hover: hover) { .wv-login:hover { background: var(--surface-2); } }
+.wv-login > svg { flex: none; color: var(--muted); }
+.wv-login > span { flex: 1; min-width: 0; }
+.wv-login :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wv-login b { font-weight: 600; }
+.wv-login small { color: var(--muted); font-size: var(--fs-xs); }
+.wv-logins > p { position: sticky; bottom: 0; margin: var(--sp-2) 0 0; padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); background: var(--surface); overflow-wrap: anywhere; }
+.wv-save { position: absolute; top: var(--sp-4); right: var(--sp-4); z-index: var(--z-raised); width: 340px; max-width: calc(100% - 2 * var(--sp-4)); max-height: calc(100% - 2 * var(--sp-4)); padding: var(--sp-5) var(--sp-5) var(--sp-3); overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop); overflow-wrap: anywhere; animation: fade-in var(--dur-fast) var(--ease-out); }
+.wv-save h3 { margin: 0; font-size: var(--fs-lg); }
+.wv-save p { margin: var(--sp-3) 0; }
+.wv-save > div { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.wv-save .btn { flex: 1; min-height: var(--tap); }
+.wv-save .btn.ghost { flex-basis: 100%; color: var(--muted); }
 .wv-pop { position: fixed; z-index: var(--z-menu); min-width: 220px; max-width: 360px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop); animation: fade-in var(--dur-fast) var(--ease-out); }
 .wv-pop:focus { outline: none; }
 .wv-pop .wv-type { border: 0; padding: var(--sp-4); }
@@ -1854,6 +1875,9 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
   .wv-other { margin-left: 0; padding-left: var(--sp-4); gap: calc(var(--sp-5) + var(--sp-1)); font-size: var(--fs-md); }
   .wv-top { gap: var(--sp-1); padding: calc(var(--sp-3) + var(--safe-top)) var(--sp-2) var(--sp-3); }
   .wv-top .icon-btn { width: var(--tap); height: var(--tap); }
+  .wv-login b { font-size: var(--fs-lg); }
+  .wv-login small { font-size: var(--fs-sm); }
+  .wv-save { inset: auto 0 0; width: auto; max-width: none; border-width: 1px 0 0; border-radius: 0; }
   .wv-options .menu-item { min-height: 48px; font-size: var(--fs-lg); }
   .wv-found { inset: 0; max-height: none; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: 0; box-shadow: none; }
   .wv-found-row { min-height: 60px; }

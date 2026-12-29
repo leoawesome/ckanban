@@ -208,6 +208,74 @@ test("a page link of the agent that isn't a web page is left out", async () => {
   expect(document.body.textContent).not.toContain("Free cakes");
 });
 
+const logins = (n: number, list = [["ann@example.com", ""], ["bo@example.com", "my.example.com"]]) => say({ t: "logins", n, rect, site: "shop.example.com", account: true, list: list.map(([name, site], i) => ({ id: `${n}.${i}`, name, site })) });
+const rows = () => [...document.querySelectorAll(".wv-login")].map((e) => e.textContent);
+
+test("saved logins at the field: arrows and Return pick one, Escape closes only the list, other keys go on", async () => {
+  await open();
+  await tap(0.2, 0.15);
+  q(".wv-keys")!.focus();
+  await logins(1);
+  expect(rows()).toEqual(["ann@example.com••••••••", "bo@example.commy.example.com"]);
+  expect(q(".wv-logins")!.textContent).toContain("Saved passwords for shop.example.com, from Google");
+  // Return is the page's as long as no login is chosen.
+  await key("Enter");
+  expect(Sock.last.heard("key")).toEqual([{ t: "key", key: "Enter" }]);
+  await key("Escape");
+  expect(rows()).toEqual([]);
+  expect(Sock.last.heard("key")).toHaveLength(1);
+  // The same list, said again as the page scrolls, stays closed; the next one opens.
+  await logins(1);
+  expect(rows()).toEqual([]);
+  await logins(2);
+  await key("ArrowDown");
+  await key("ArrowDown");
+  await key("Enter");
+  expect(Sock.last.heard("login")).toEqual([{ t: "login", id: "2.1" }]);
+  expect(Sock.last.heard("key")).toHaveLength(1);
+  expect(rows()).toEqual([]);
+  // The board takes a list back.
+  await logins(3);
+  await logins(3, []);
+  expect(q(".wv-logins")).toBeNull();
+});
+
+test("saved logins on a phone stand above the typing box, and a picked one closes it", async () => {
+  small = true;
+  await open();
+  await tap(0.2, 0.15);
+  await say({ t: "field", field: { kind: "email", label: "Email", value: "", password: false, multiline: false } });
+  await logins(1);
+  expect(q(".wv-logins")!.nextElementSibling).toBe(q(".wv-type"));
+  await key("Escape", q("#wv-type")!);
+  expect(q(".wv-logins")).toBeNull();
+  expect(q(".wv-type")).not.toBeNull();
+  await logins(2);
+  await click(document.querySelectorAll<HTMLElement>(".wv-login")[0]);
+  expect(Sock.last.heard("login")).toEqual([{ t: "login", id: "2.0" }]);
+  expect(q(".wv-type")).toBeNull();
+});
+
+test("the question after a sign-in says where a password goes, and each answer goes out once", async () => {
+  await open();
+  const ask = (id: string, more: object = {}) => say({ t: "save", id, site: "shop.example.com", name: "ann@example.com", update: false, account: true, ...more });
+  await ask("s1");
+  expect(q(".wv-save")!.textContent).toContain("Save password for shop.example.com?");
+  expect(q(".wv-save")!.textContent).toContain("Goes to your Google account");
+  await click(button("Save"));
+  await ask("s2", { update: true, account: false });
+  expect(q(".wv-save")!.textContent).toContain("Saved in the browser “Kanban” only");
+  await click(button("Update"));
+  await ask("s3");
+  await click(button("Never for this site"));
+  await ask("s4");
+  await key("Escape");
+  expect(Sock.last.heard("save")).toEqual([{ t: "save", id: "s1", do: "save" }, { t: "save", id: "s2", do: "save" }, { t: "save", id: "s3", do: "never" }, { t: "save", id: "s4", do: "no" }]);
+  await ask("s5");
+  await say({ t: "save", id: null });
+  expect(q(".wv-save")).toBeNull();
+});
+
 test("clicks and keys go to the page; nothing typed is kept in this browser", async () => {
   await open();
   await tap(0.5, 0.25);

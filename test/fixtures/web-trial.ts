@@ -46,19 +46,48 @@ export const PAGES: Record<string, string> = {
   "/terms": page("Terms", `<h1>Terms</h1><p class=k>Cakes are eaten within two days.</p>`),
 };
 
+/** Made-up logins of the shop's members. The first two are saved in the browser by `Trial.saveLogins`. */
+export const LOGINS = { "orders@example.com": "tr1al-pass-one", "sam@example.com": "tr1al-pass-two", "mei@example.com": "tr1al-pass-new" } as const;
+const member = (name: string, password: string) => (LOGINS as Record<string, string>)[name] === password;
+const field = (label: string, more: string) => `<label>${label}<input ${more}></label>`;
+const form = (action: string, inside: string) => `<form method=post action=${action}>${inside}<button class=go id=in>Log in</button></form>`;
+const email = field("Email", "type=email name=user id=user autocomplete=username"), password = field("Password", "type=password name=p id=pw autocomplete=current-password");
+Object.assign(PAGES, {
+  "/members": page("Members", `<h1>Supplier shop</h1><p class=k>Log in to order.</p>${form("/members", email + password)}`),
+  // The name on one page, the password on the next.
+  "/step": page("Step one", `<h1>Supplier shop</h1>${form("/step", email)}`),
+  "/step-two": page("Step two", `<h1>Supplier shop</h1>${form("/step-two", password)}`),
+  // A login made of a page's own parts, which says no without another page. One of its fields has an unlucky name.
+  "/parts": page("Parts", `<h1>Supplier shop</h1><p id=no class=k></p><shop-login></shop-login><script>customElements.define("shop-login", class extends HTMLElement { connectedCallback() {
+    this.attachShadow({ mode: "open" }).innerHTML = '<form><input type=hidden name=elements>${email}${password}<button class=go id=in>Log in</button></form>';
+    this.shadowRoot.querySelector("form").onsubmit = (e) => { e.preventDefault(); no.textContent = "Wrong password"; };
+  } })</script>`),
+  // "Show password" by a second field in place of the first.
+  "/show": page("Show", `<h1>Supplier shop</h1>${email}${password}<input id=shown aria-label=Shown style="display:none"><button id=eye type=button onclick="shown.value = pw.value; pw.style.display = 'none'; shown.style.display = ''; shown.focus()">Show password</button>`),
+  // The same form in a frame of another site: "localhost" in a page of "127.0.0.1".
+  "/framed": page("Framed", `<iframe id=f src="http://localhost:PORT/members" style="width:500px;height:480px;border:0"></iframe>`),
+});
+
 /** The shop: `close()` as a server that isn't running, `open()` on the same address again. */
 function shop() {
   let port = 0;
   let s: ReturnType<typeof Bun.serve> | null = null;
   const open = () => {
-    s = Bun.serve({ hostname: "127.0.0.1", port, fetch(req) {
+    s = Bun.serve({ hostname: "127.0.0.1", port, async fetch(req) {
       const path = new URL(req.url).pathname;
       // A login without an end date, as many sites give.
       if (path === "/welcome" && req.method === "POST") return new Response(null, { status: 303, headers: { location: "/account", "set-cookie": "session_id=made-up-login; Path=/; HttpOnly" } });
+      if (req.method === "POST" && ["/members", "/step", "/step-two"].includes(path)) {
+        const f = await req.formData(), to = (location: string, cookie = "") => new Response(null, { status: 303, headers: { location, ...(cookie ? { "set-cookie": `${cookie}; Path=/` } : {}) } });
+        const name = String(f.get("user") ?? /(?:^|; )step=([^;]*)/.exec(req.headers.get("cookie") ?? "")?.[1] ?? "");
+        if (path === "/step") return to("/step-two", `step=${name}`);
+        return member(name, String(f.get("p"))) ? to("/inside") : to(`${path}?wrong=1`);
+      }
+      if (path === "/inside") return new Response(page("Welcome back", `<h1>Welcome back</h1><p class=k>Your last order is on its way.</p>`), { headers: { "content-type": "text/html" } });
       if (path === "/account") return new Response(page("Your account", `<h1>${req.headers.get("cookie")?.includes("session_id=") ? "You are signed in" : "You are signed out"}</h1><a href=/cart>Your cart</a>`), { headers: { "content-type": "text/html" } });
       if (path === "/google") return Response.redirect("https://accounts.google.com/v3/signin/identifier?continue=x", 302);
       const html = PAGES[path];
-      return html ? new Response(html, { headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 });
+      return html ? new Response(html.replace("PORT", String(port)), { headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 });
     } });
     port = s.port!;
   };
@@ -151,6 +180,8 @@ export interface Trial {
   another(name: string, pages: { path: string; host?: string; title: string; visits: number; daysAgo: number }[]): Promise<string>;
   /** One call to the board browser, or to a tab in it. */
   call(method: string, params?: object, tab?: string): Promise<any>;
+  /** Saves the first two of `LOGINS` in the board browser, for the shop's address, as Chrome's own password page does. */
+  saveLogins(): Promise<void>;
   /** The agent starts to work, with a tab of its own open on `path`; its tab's id. */
   work(path: string): Promise<string>;
   /** The secret of the run that works. */
@@ -234,6 +265,16 @@ export async function startTrial(): Promise<Trial> {
       others.push(added);
       return added;
     },
+    async saveLogins() {
+      const { targetId } = await call("Target.createTarget", { url: "chrome://password-manager/passwords" });
+      const js = (expression: string) => call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, targetId);
+      await until(async () => (await js("typeof chrome.passwordsPrivate?.addPassword")).result.value === "function", 10_000, "Chrome's password page");
+      for (const [username, password] of Object.entries(LOGINS).slice(0, 2)) {
+        const r = await js(`chrome.passwordsPrivate.addPassword(${JSON.stringify({ url: `${site.url}/`, username, password, note: "", useAccountStore: false })}).then(() => "ok", (e) => e.message)`);
+        if (r.result.value !== "ok") throw new Error(`not saved: ${r.result.value}`);
+      }
+      await call("Target.closeTarget", { targetId });
+    },
     secret: () => secret,
     async rest() {
       await ok(d.api("POST", `${at}/stop`, {}));
@@ -267,7 +308,7 @@ if (process.argv[2] === "--front") {
   }
   const t = await startTrial();
   await t.another("Bakery ads", TRIAL_ADS);
-  console.log(`Trial board: ${t.ticket}\nIts Chat page: ${t.chat}\nThe shop: ${t.shop.url}/cart. Stop it with: kill ${process.pid}`);
+  console.log(`Trial board: ${t.ticket}\nIts Chat page: ${t.chat}\nThe shop: ${t.shop.url}/cart, for its members ${t.shop.url}/members. Stop it with: kill ${process.pid}`);
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => void t.stop().then(() => process.exit(0)));
   await t.d.exited();
 }

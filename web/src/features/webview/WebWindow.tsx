@@ -15,6 +15,7 @@ import { useDeskName } from "../ticket/DeskName";
 import { enterPick, isAddress, searchUrl } from "./addressWords";
 import { isPicked, isTyped, PickBox, TypingBox } from "./FieldBox";
 import { PageView } from "./PageView";
+import { LoginList, SaveBox } from "./SavedLogins";
 import { QuestionBox } from "./QuestionBox";
 import { ChromeCover, GoogleCover } from "./ChromeCover";
 import { FoundPages, LastPages, useVisited } from "./VisitedPages";
@@ -230,6 +231,12 @@ export function WebWindow(props: WebWindowProps) {
     enter: () => { session.send({ t: "key", key: "Enter" }); },
   };
 
+  // ---- saved logins
+  const offered = s.link === "on" && !c.on && !page?.needs && !s.questions.length && !s.error ? s.logins : null;
+  /** Picked: the page's own field gets it, so the box under the page has nothing left to do. */
+  const pickLogin = (id: string) => { session.pickLogin(id); if (box) closeBox(); };
+  const logins = offered && <LoginList key={offered.n} logins={offered} under={!boxed} onPick={pickLogin} onClose={() => session.closeLogins()} />;
+
   // ---- asking for a page that doesn't answer
   const [asking, setAsking] = useState(false);
   const askId = useRef<string | null>(null);
@@ -305,6 +312,8 @@ export function WebWindow(props: WebWindowProps) {
           {s.chrome ? <ChromeCover chrome={s.chrome} browser={s.browser?.id ?? browser ?? ""} onBack={() => session.again()} />
             : page?.needs && s.link === "on" ? <GoogleCover phone={phone} onOpen={toChrome} />
             : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} last={pick && <LastPages here={browser ?? ""} onPick={pick} />} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}
+          {!boxed && logins}
+          {s.save && s.link === "on" && !c.on && <SaveBox key={s.save.id} save={s.save} browser={s.browser?.name || "Board browser"} onAnswer={(what) => session.answerSave(what)} />}
           {s.questions[0] && <QuestionBox key={s.questions[0].id} q={s.questions[0]} onAnswer={(ok, text) => session.answer(s.questions[0], ok, text)} />}
         </div>
         {!phone && (c.on || c.list.length > 0) && (
@@ -316,7 +325,7 @@ export function WebWindow(props: WebWindowProps) {
           </aside>
         )}
       </div>
-      {boxShown && boxProps && (isPicked(field) ? <PickBox key={box.key} {...boxProps} phone={phone} at={box.at} /> : <TypingBox key={box.key} {...boxProps} />)}
+      {boxShown && boxProps && (isPicked(field) ? <PickBox key={box.key} {...boxProps} phone={phone} at={box.at} /> : <TypingBox key={box.key} {...boxProps} above={logins} />)}
       {phone && !(boxShown && !(field.kind === "select")) && (ticket || (page && !page.needs)) && (
         <footer className="wv-low">
           {cards}

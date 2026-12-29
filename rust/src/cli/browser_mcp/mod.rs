@@ -31,7 +31,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ckanban_board::browsers::cdp::{Cdp, CdpError, PortFile, port_matches, read_port_file};
+use ckanban_board::browsers::cdp::{Cdp, CdpError, PortFile, is_helper, port_matches, read_port_file};
 use ckanban_board::browsers::last_pages;
 use ckanban_board::runs::js::{self as bjs, len16, number, stringify, to_string, truthy};
 use serde_json::{Map, Value, json};
@@ -794,7 +794,8 @@ impl BrowserMcp {
         let mut st = self.st();
         let mut open: Vec<Open> = list
             .iter()
-            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+            // Not the tab that fetches a saved password for the user's own page.
+            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page") && !is_helper(&show(t.get("url"))))
             .map(|t| {
                 let target = show(t.get("targetId"));
                 Open { number: st.numbers.of(&target), target, title: t.get("title").map(to_string).unwrap_or_default(), url: show(t.get("url")) }

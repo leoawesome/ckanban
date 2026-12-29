@@ -1,6 +1,8 @@
 //! One open browser: a single task owns what is known of it and hears the page, the window and its own timers. Slow calls
 //! to Chrome run beside it and hand their results back, so a page that hangs never stops the window's messages.
 
+mod passwords;
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +18,10 @@ use url::Url;
 use super::input::{self, Act, Job};
 use super::page::{NoPage, Page};
 use super::logins::Logins;
+use super::saved::Login;
+use super::secret::Way as Reach;
+pub use passwords::Typed;
+use passwords::{Fill, Offer, Passwords};
 use super::picture::{self, Frame, Looks};
 use super::{After, Hold, Link, NO_BROWSER, Out, Times, View, closed, cut, error};
 use crate::browsers::cdp::{Cdp, CdpError, CdpEvent};
@@ -58,6 +64,15 @@ pub enum Ev {
     Found(String, Value),
     /// The field with the cursor and the title: the page's first answer and that of the frame with the cursor.
     Read(String, Option<(Value, Value)>),
+    /// The saved logins for an address.
+    Names(String, Option<Vec<Login>>),
+    Filled(String, Login, Fill),
+    /// The user sent what they typed; None when they followed a link instead.
+    Sent(String, Option<Typed>),
+    /// Whether the page still asks for a password; None when it didn't answer.
+    Asks(Option<bool>),
+    Offer(Offer),
+    Saved(&'static str),
     Shot { target: String, sharp: bool, jpeg: Option<Bytes> },
     /// Opening an address failed before anything loaded.
     Missed(String),
@@ -77,6 +92,8 @@ pub enum Ev {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Did {
     Tap,
+    /// Tab: the cursor went on to another field.
+    Next,
     Scroll,
     Other,
 }
@@ -130,6 +147,9 @@ struct Tab {
     left: Option<Instant>,
     /// Chrome's "blocked" page stands there, in place of an app.
     blocked: bool,
+    /// Counts the pages that stood in it, and what the server said to the last one (200, 404).
+    pages: u64,
+    status: u64,
 }
 
 struct Question {
@@ -219,6 +239,7 @@ struct Session<'a> {
     last_sharp: u64,
     /// The parts the window looks for while held.
     parts: Option<Value>,
+    pw: Passwords,
 }
 
 /// Closes the connection to Chrome, and with it every tab, however the session ends.
@@ -308,6 +329,7 @@ pub async fn run(
         sharp: Vec::new(),
         last_sharp: 0,
         parts: None,
+        pw: Passwords::new(Reach { bb: hold.b.board_browsers.clone(), browser: hold.browser.clone(), port, path: path.to_string() }),
     };
     let last = s.live(url, &mut events, &mut ev_rx, links, stop).await;
     worker.abort();
@@ -329,7 +351,7 @@ fn failed(text: &str) -> After {
 
 impl Tab {
     fn new(page: Arc<Page>) -> Tab {
-        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, crashed: false, leaving: false, given: false, held: false, answered: false, left: None, blocked: false }
+        Tab { page, url: String::new(), title: String::new(), loading: true, ok: false, fresh: true, back: false, to: None, asked: None, told: false, crashed: false, leaving: false, given: false, held: false, answered: false, left: None, blocked: false, pages: 0, status: 0 }
     }
 }
 
@@ -543,6 +565,7 @@ impl Session<'_> {
         self.say_page();
         self.say_field(json!(null));
         self.say_question();
+        self.say_passwords_again();
         for t in &self.tabs {
             t.page.resize(&self.view);
         }
@@ -623,6 +646,7 @@ impl Session<'_> {
         self.turn.fetch_add(1, Ordering::SeqCst);
         self.say_page();
         self.say_field(json!(null));
+        self.passwords_moved_on();
         self.fresh_picture();
         self.read_soon();
     }
@@ -657,6 +681,7 @@ impl Session<'_> {
     /// Leaves the page that is there, once none of its scripts holds it.
     fn leave(&mut self, way: Way) {
         self.settle();
+        self.forget_try();
         self.needs = None;
         self.goes += 1;
         let go = self.goes;
@@ -962,6 +987,8 @@ impl Session<'_> {
             }
             "back" => self.leave(Way::Back),
             "answer" => self.answer(m),
+            "login" => self.pick_login(m),
+            "save" => self.answer_offer(m),
             _ => self.act(m),
         }
         false
@@ -971,7 +998,11 @@ impl Session<'_> {
         let Some(act) = Act::of(m) else { return };
         if matches!(act, Act::Text(_) | Act::Fill(_)) {
             self.wrote = true;
+            self.pw.typed_here = true;
             self.typing();
+        }
+        if act.writes() {
+            self.writes();
         }
         if let Act::Find(list) = &act {
             self.parts = Some(list.clone());
@@ -988,7 +1019,7 @@ impl Session<'_> {
     }
 
     fn job(&self, act: Act) {
-        let job = Job { page: self.top().page.clone(), phone: self.view.phone, turn: self.turn.load(Ordering::SeqCst), act };
+        let job = Job { page: self.top().page.clone(), phone: self.view.phone, turn: self.turn.load(Ordering::SeqCst), typed: self.pw.typed_here, act };
         // Full: the page has been busy for hundreds of taps and keys; more of them help nobody.
         let _ = self.jobs.try_send(job);
     }
@@ -1145,6 +1176,12 @@ impl Session<'_> {
             if elsewhere { self.refuse() } else { self.note_use(NO_FILES.0, NO_FILES.1) }
         } else {
             self.cdp.post("Fetch.continueRequest", json!({ "requestId": id }), Some(session));
+            if main
+                && status > 0
+                && let Some(t) = self.tabs.iter_mut().find(|t| t.page.session == session)
+            {
+                t.status = status;
+            }
             if main && status > 0 && !(300..400).contains(&status) && session == self.top().page.session && self.top().given {
                 self.tabs.last_mut().expect("a tab").answered = true;
                 let (go, target) = (self.goes, self.top().page.target.clone());
@@ -1167,6 +1204,7 @@ impl Session<'_> {
         if blank {
             return;
         }
+        t.pages += 1;
         let was = std::mem::replace(&mut t.fresh, false);
         if front {
             self.needs = None;
@@ -1272,6 +1310,9 @@ impl Session<'_> {
                 if self.is_top(&target) {
                     self.read_soon();
                     self.tapped |= did == Did::Tap;
+                    if matches!(did, Did::Tap | Did::Next) {
+                        self.went_to_field();
+                    }
                     if self.casting.is_some() {
                         self.check = Some(Instant::now() + CAST_LIMIT);
                     }
@@ -1313,11 +1354,18 @@ impl Session<'_> {
                         self.said_field = Value::Null;
                     }
                     self.say_field(last["field"].clone());
+                    self.login_field(&first, &last);
                     if std::mem::take(&mut self.wrote) {
                         self.typing();
                     }
                 }
             }
+            Ev::Names(origin, list) => self.names_read(origin, list),
+            Ev::Filled(target, login, how) => self.login_filled(&target, login, how),
+            Ev::Sent(target, typed) => self.sent(&target, typed),
+            Ev::Asks(asks) => self.looked(asks),
+            Ev::Offer(o) => self.offer_came(o),
+            Ev::Saved(text) => self.password_saved(text),
             Ev::Shot { target, sharp, jpeg } => self.shot(&target, sharp, jpeg),
             Ev::Missed(target) => self.failed(&target),
             Ev::Free(go, way, free) => self.free(go, way, free),
@@ -1432,6 +1480,7 @@ impl Session<'_> {
 
     fn each_second(&mut self) {
         self.visit();
+        self.look_at_try();
         // What a page does by itself: a title, a field that got the cursor.
         if self.link.is_some() && self.view.show && self.reads.is_empty() {
             self.reads.push(Instant::now());

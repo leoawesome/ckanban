@@ -21,6 +21,10 @@ export interface WebPage {
 }
 /** What has the cursor in the page. */
 export interface WebField { kind: string; label: string; value: string; password: boolean; multiline: boolean; options: { label: string; disabled: boolean; selected: boolean }[] }
+/** The saved logins for the field the user went to: names and sites, never a password. `at`: the field, in shares of the picture. */
+export interface WebLogins { n: number; at: PartRect; site: string; account: boolean; list: { id: string; name: string; /** Where it was saved, when that is another address of the same site. */ site: string }[] }
+/** "Save password?", or with `update` the new one of a saved login. `account`: it goes to the Google account. */
+export interface WebSave { id: string; site: string; name: string; update: boolean; account: boolean }
 export interface WebQuestion { id: string; kind: "confirm" | "alert" | "prompt" | "leave" | "window"; text: string; value: string }
 export type ErrorCode = "address" | "silent" | "failed" | "browser" | "busy";
 export interface PictureHead { n: number; w: number; h: number; sharp: boolean }
@@ -32,6 +36,8 @@ export type FromBoard =
   | { t: "page"; page: WebPage }
   | { t: "picture"; head: PictureHead }
   | { t: "field"; field: WebField | null }
+  | { t: "logins"; logins: WebLogins | null }
+  | { t: "save"; save: WebSave | null }
   | { t: "question"; question: WebQuestion }
   | { t: "gone"; id: string }
   | { t: "part"; part: MockPart | null; rect: PartRect | null }
@@ -65,11 +71,13 @@ export type ToBoard =
   | ({ t: "key" } & Key)
   | { t: "choose"; index: number }
   | { t: "answer"; id: string; ok: boolean; text?: string }
+  | { t: "login"; id: string }
+  | { t: "save"; id: string; do: "save" | "no" | "never" }
   | { t: "find"; parts: { id: string; selector: string; key: string }[] };
 
 /** The most characters one `text` message may carry. */
 export const MAX_TEXT = 2000;
-const MAX_LINE = 300, MAX_URL = 4000, MAX_VALUE = 100_000, MAX_OPTIONS = 2000;
+const MAX_LINE = 300, MAX_URL = 4000, MAX_VALUE = 100_000, MAX_OPTIONS = 2000, MAX_LOGINS = 100;
 
 const line = (v: unknown, max = MAX_LINE) => shown(v, max) ?? "";
 /** Text of the page that may have several lines (a question's words). */
@@ -123,6 +131,13 @@ export function readBoard(data: string): FromBoard | null {
         value: password || typeof f.value !== "string" ? "" : f.value.slice(0, MAX_VALUE),
       } };
     }
+    case "logins": {
+      const at = rectOf(m.rect);
+      const list = (Array.isArray(m.list) ? m.list : []).slice(0, MAX_LOGINS).filter((l: any) => typeof l?.id === "string").map((l: any) => ({ id: l.id as string, name: line(l.name), site: line(l.site) }));
+      return { t: "logins", logins: at && list.length ? { n: num(m.n), at, site: line(m.site), account: m.account === true, list } : null };
+    }
+    case "save":
+      return { t: "save", save: typeof m.id === "string" ? { id: m.id, site: line(m.site), name: line(m.name), update: m.update === true, account: m.account === true } : null };
     case "question": {
       const kind = oneOf(m.kind, ["confirm", "alert", "prompt", "leave", "window"]);
       return kind && (typeof m.id === "string" || typeof m.id === "number") ? { t: "question", question: { id: m.id as string, kind, text: lines(m.text, 2000), value: typeof m.value === "string" ? m.value.slice(0, MAX_TEXT) : "" } } : null;
