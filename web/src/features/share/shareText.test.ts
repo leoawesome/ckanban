@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ShareMessage } from "../../lib/api/types/share";
-import { entryMessages, linkParts, needsOlder, sharedFile, shareRows } from "./shareRows";
+import { entryMessages, linkParts, needsOlder, sharedFile, shareRows, withPictures } from "./shareRows";
 import { addressee, autoText, needsOwner, whyWaits, barText, finishText, howLong, lastHere, nameList, removedText, sendWords, sendableHere, shortList, stopText } from "./shareText";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
@@ -78,4 +78,12 @@ test("a message's file is one this board keeps, never another address", () => {
   expect(sharedFile("/api/attachments/ab.png")).toEqual({ href: "/api/attachments/ab.png", name: "Picture", picture: true });
   expect(sharedFile("/api/attachments/ab.pdf?name=menu%20new.pdf")).toEqual({ href: "/api/attachments/ab.pdf?name=menu%20new.pdf", name: "menu new.pdf", picture: false });
   for (const l of ["https://evil.example/a.png", "//evil.example/api/attachments/a.png", "/api/attachments/../state", "/api/attachments/a/b.png", "javascript:x"]) expect(sharedFile(l)).toBeNull();
+});
+
+test("a form's answers with a picture are read in the ticket first, where each picture stands after its words", () => {
+  const src = `/api/attachments/${"a".repeat(32)}.png`;
+  const text = `My answers:\n- Which? → this\n  ![image](${src})\n- Where? → here`;
+  expect(sendableHere([{ name: "Maya", text, files: [] }])).toBeNull();
+  expect(withPictures(text)).toEqual(["My answers:\n- Which? → this", [src], "- Where? → here"]);
+  expect(withPictures("a\n\n b ")).toEqual(["a\n\n b "]);
 });

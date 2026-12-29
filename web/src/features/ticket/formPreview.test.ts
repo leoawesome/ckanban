@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { formKey, loadSaved, save, type Store } from "../../lib/drafts";
 import { layersOf, openBackEntry, resetBackEntries } from "../../app/backEntry";
-import { closeOutput, flipTo, isPicked, loadProgress, openOutput, markAnswer, pickAnswer, pickFromPreview, previewOptions, typeAnswer, wordsOn, type FormPreview } from "./formPreview";
-import type { Answer, Progress } from "./questionForms";
+import { closeOutput, flipTo, isPicked, loadProgress, openOutput, markAnswer, photosAnswer, pickAnswer, pickFromPreview, previewOptions, typeAnswer, wordsOn, type FormPreview } from "./formPreview";
+import { type Answer, answerText, type Progress } from "./questionForms";
 
 function memStore(): Store & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -220,4 +220,12 @@ test("pick-any: \"None ...\" and a real answer exclude each other; words and oth
   // Another word that only starts the same is an answer like any other.
   for (const l of ["None-stick pan", "Nonetheless", "All of these"]) expect(pickAnswer(words(["Nuts"]), l, true).picked).toEqual(["Nuts", l]);
   expect(pickAnswer(words(["Nuts"], ""), none).picked).toEqual([none]);
+});
+
+test("a picture added on a design in the mockup window counts for that design", () => {
+  const a = { picked: ["a"], otherOn: false, other: "" };
+  expect(photosAnswer(a, ["/p"], false, "a")).toEqual({ ...a, tapped: true, photos: ["/p"], about: ["a"] });
+  const other = photosAnswer(a, ["/p"], false, "b");
+  expect(answerText(other)).toBe('On "b":');
+  expect(photosAnswer(other, [], false)).toEqual({ picked: [], otherOn: false, other: "" });
 });

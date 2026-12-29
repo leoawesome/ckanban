@@ -11,7 +11,7 @@ let seq = 0;
 type SeparateFiles = Dispatch<SetStateAction<string>>;
 
 /** Marks a drag that began inside the zone: the browser hands over a photo dragged from the page as a file too. */
-const OWN_DRAG = "application/x-ckanban-own";
+export const OWN_DRAG = "application/x-ckanban-own";
 
 /**
  * Paste, drop or pick (ImagePickButton) images and files into a markdown textarea: each one is uploaded and

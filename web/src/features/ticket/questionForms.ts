@@ -1,4 +1,5 @@
 /** Questions forms in a chat: which are open, answered or asked again, and the progress that carries between them (no React, so it can be unit tested). */
+import { photoMarkdown } from "../../lib/attachText";
 import type { FormMark } from "../files/mockParts";
 
 // Only the fields used here (structurally the same as api.ts's), so server tests can import this file.
@@ -33,7 +34,12 @@ export interface Answer {
   marks?: FormMark[];
   /** The designs (option labels) on screen while the user typed in the mockup window (formPreview.ts `wordsOn`): answerText names them in front of the words when one isn't picked. */
   about?: string[];
+  /** Pictures that belong to this answer (`/api/attachments/...`), in order. They count like typed words; missing when there are none. */
+  photos?: string[];
 }
+
+/** Whether the user added something of his own to the answer: words or a picture. */
+export const hasOwn = (a: Answer) => !!a.other.trim() || !!a.photos?.length;
 
 /** Progress saved while answering; `sig` ties it to these exact questions. */
 export interface Progress {
@@ -41,9 +47,11 @@ export interface Progress {
   answers: Answer[];
   step: number;
   note: string;
+  /** Pictures added to the note. */
+  photos?: string[];
 }
 
-const questionSig = (q: Question) => [q.question, q.options.map((o) => o.label)] as const;
+export const questionSig = (q: Question) => [q.question, q.options.map((o) => o.label)] as const;
 export const signature = (questions: Question[]) => JSON.stringify(questions.map(questionSig));
 
 export function initial(q: Question): Answer {
@@ -84,7 +92,7 @@ export function startProgress(questions: Question[], saved: Progress | null | un
     const a = j >= 0 ? saved.answers[j] : undefined;
     return validAnswer(a) ? withWords(a) : base.answers[i];
   });
-  return { ...base, answers, note: typeof saved.note === "string" ? saved.note : "" };
+  return { ...base, answers, note: typeof saved.note === "string" ? saved.note : "", ...(saved.photos?.length ? { photos: saved.photos } : {}) };
 }
 
 /** An answer the user gave himself; one only filled in beforehand isn't (pick any: the picks differ from how it came). */
@@ -109,11 +117,11 @@ export function carriedProgress(questions: Question[], before: Question[], saved
     if (j < 0) return base.answers[i];
     const a = old.answers[j];
     if (ownPick(before[j], a)) return a;
-    if (!a.other.trim()) return base.answers[i];
-    // Only words: beside the picks of a "pick any" the new recommendation stands, on a pick-one they are the answer.
-    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: true, other: a.other, ...(a.marks ? { marks: a.marks } : {}), ...(a.about ? { about: a.about } : {}) };
+    if (!hasOwn(a)) return base.answers[i];
+    // Only words or pictures: beside the picks of a "pick any" the new recommendation stands, on a pick-one they are the answer.
+    return { picked: q.multiSelect ? base.answers[i].picked : [], otherOn: !!a.other.trim(), other: a.other, ...(a.photos ? { photos: a.photos } : {}), ...(a.marks ? { marks: a.marks } : {}), ...(a.about ? { about: a.about } : {}) };
   });
-  return { ...base, answers, note: old.note };
+  return { ...base, answers, note: old.note, ...(old.photos ? { photos: old.photos } : {}) };
 }
 
 export type FormState =
@@ -255,20 +263,28 @@ function aboutText({ about = [], picked }: Answer): string {
   return `On ${[names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ")}: `;
 }
 
-/** One answer as the sent message shows it: the picked options, then the typed text (aboutText in front), joined with "; ". */
+/**
+ * One answer as the sent message shows it: the picked options, then the typed text (aboutText in front), joined with
+ * "; ". Its pictures aren't in it (they show as tiles, and answerForClaude adds them): "" when they are all there is.
+ */
 export function answerText(a: Answer): string {
-  const parts = [...a.picked, ...(a.otherOn && a.other.trim() ? [aboutText(a) + a.other.trim()] : [])];
+  const words = a.otherOn ? a.other.trim() : "";
+  const own = words || a.photos?.length ? (aboutText(a) + words).trim() : "";
+  const parts = [...a.picked, ...(own ? [own] : [])];
+  if (!parts.length && a.photos?.length) return "";
   // Indent extra lines so a multi-line answer stays inside its list item.
   // Older messages said "(no preference)" here; parseAnswers shows either as written.
   return parts.length ? parts.join("; ").replace(/\n/g, "\n  ") : "skipped";
 }
 
+const photoLines = (photos: string[] = []) => photos.map(photoMarkdown);
+
 /**
- * What Claude reads for one answer: answerText, plus " (not your pick: <recommended>)" when the user picked one
+ * What Claude reads for one answer: answerText, its pictures (each on a line of the same list item), plus " (not your pick: <recommended>)" when the user picked one
  * option of a pick-one question and it isn't the one Claude recommended (so Claude knows the user chose against it).
  */
 function answerForClaude(q: Pick<Question, "question"> & Partial<Pick<Question, "options" | "multiSelect">>, a: Answer): string {
-  const text = answerText(a);
+  const text = [answerText(a), ...photoLines(a.photos)].filter(Boolean).join("\n  ");
   const rec = q.multiSelect ? undefined : q.options?.find((o) => o.recommended);
   if (!rec || a.picked.length !== 1 || a.picked[0] === rec.label) return text;
   return `${text} (not your pick: ${rec.label.replace(/\s*\n\s*/g, " ").trim()})`;
@@ -279,9 +295,11 @@ export function answersMessage(
   questions: (Pick<Question, "question"> & Partial<Pick<Question, "options" | "multiSelect">>)[],
   answers: Answer[],
   note = "",
+  notePhotos: string[] = [],
 ): string {
   const lines = questions.map((q, i) => `- ${q.question} → ${answerForClaude(q, answers[i] ?? { picked: [], otherOn: false, other: "" })}`);
-  return `My answers:\n${lines.join("\n")}${note.trim() ? `\n\n${note.trim()}` : ""}`;
+  const last = [note.trim(), ...photoLines(notePhotos)].filter(Boolean).join("\n");
+  return `My answers:\n${lines.join("\n")}${last ? `\n\n${last}` : ""}`;
 }
 
 /** Words only: lower case, no marks, punctuation or extra spaces (so "**Pick one?**" matches "pick one"). */

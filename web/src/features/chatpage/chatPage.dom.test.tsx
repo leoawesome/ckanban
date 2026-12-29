@@ -417,6 +417,22 @@ test("an answer that didn't go in keeps the picks and says why; the same one aga
   expect([ids.length, new Set(ids).size]).toEqual([2, 1]);
 });
 
+test("the row's line about an answer names its pictures, never their link", async () => {
+  entries = [newsOf("n1", "Rose")];
+  tickets = [asksForm("Rose")];
+  answers["POST shop/tickets/Rose/chat"] = () => Response.json({ id: "Rose" });
+  const src = (n: number) => `/api/attachments/${String(n).repeat(32)}.png`;
+  localStorage.setItem("ckanban.qform.shop.Rose.f0", JSON.stringify({ v: {
+    sig: JSON.stringify([["Which cover?", ["Pink roses", "Green leaves"]]]), step: 0, note: "", photos: [src(1), src(2)],
+    answers: [{ picked: ["Green leaves"], tapped: true, otherOn: false, other: "", photos: [src(3)] }],
+  }, at: Date.now() }));
+  await open();
+  (await until(() => button("Send answer"))).click();
+  await until(() => page().includes("You answered: Green leaves (with a picture) · 2 pictures"));
+  expect(page()).not.toContain("/api/attachments");
+  expect(sent("/tickets/Rose/chat")[0].text).toBe(`My answers:\n- Which cover? → Green leaves\n  ![image](${src(3)}) (not your pick: Pink roses)\n\n![image](${src(1)})\n![image](${src(2)})`);
+});
+
 test("a question in words has a text box, with the ticket's own unsent message in it", async () => {
   entries = [{ ...newsOf("n1", "Log"), what: "stuck" }];
   tickets = [ticket("Log", "stuck", { ask: "Needs a login.", answer: { ticketId: "Task", id: "words:1", form: null } })];

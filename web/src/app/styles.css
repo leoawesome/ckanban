@@ -2924,7 +2924,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .panel-main .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
 .panel-main .qopt { padding: var(--sp-4); min-height: var(--tap); }
 .panel-main .qopts { gap: var(--sp-3); }
-.panel-main .qopts :is(.qopt, .qother).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
+.panel-main .qopts :is(.qopt, .qbox).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
 .qcard:focus { outline: none; }
 .qcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qcard:focus-within, .qcard:focus { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
@@ -3038,7 +3038,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qthumb-more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: color-mix(in srgb, var(--shade) 50%, transparent); color: var(--on-color); font-size: var(--fs-lg); font-weight: 600; }
 .qanswered .qphotos { margin: var(--sp-2) 0 0; }
-.qanswered .qthumb { max-width: var(--photo-thumb-sm); }
+:is(.qanswered, .qa-note) .qthumb { max-width: var(--photo-thumb-sm); }
 /* The full-size viewer: the photo on an always-dark stage (as the PDF zoom bar), previous and next on its sides. */
 .modal.photo-modal { max-width: min(1200px, 100%); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
 .photo-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center;
@@ -3104,20 +3104,34 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qopt-row .qopt { flex: 1; min-width: 0; }
 .qpreview { flex: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent-text); border-radius: var(--r-md); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .qpreview:hover { border-color: var(--accent); }
-.qother { font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; }
-/* "Or type your own": a plain text field under the options; it looks picked while it holds words, also beside a picked option. */
-:is(.qopts, .mock-say) .qother { border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
-:is(.qopts, .mock-say) .qother.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-@media (max-width: 720px) { .qsteps { display: none; } :is(.qopts, .mock-say) .qother { min-height: 44px; font-size: var(--fs-md); } }
+/* The form's text boxes (AnswerBox.tsx): the frame is .qbox; in it the words with the picture button on their right, and
+   the pictures as tiles under them. "Or type your own" looks picked while it holds something, also beside a picked option. */
+.qbox { min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); }
+.qbox.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.qbox:has(.qother:focus), .qbox.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.qbox-line { display: flex; align-items: flex-end; }
+.qother { flex: 1; min-width: 0; min-height: var(--tap); font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; padding: var(--sp-4) 0 var(--sp-4) var(--sp-4); }
+.qother, .qother:focus { border: 0; background: none; box-shadow: none; }
+.qbox-add { flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: var(--r-md); background: none;
+  color: var(--muted); cursor: pointer; touch-action: manipulation; transition: color var(--dur-fast) var(--ease-out); }
+.qbox-add:hover:not(:disabled) { color: var(--text); }
+.qbox-add:active:not(:disabled) { opacity: 0.75; }
+.qbox-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.qbox-add:disabled { opacity: 0.5; cursor: default; }
+.qbox > .draft-files { padding: 0 var(--sp-4) var(--sp-4); }
+.qbox > .form-error { padding: 0 var(--sp-4) var(--sp-3h); overflow-wrap: anywhere; }
+@media (max-width: 720px) { .qsteps { display: none; } }
 .qsummary { margin: 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2h); font-size: var(--fs-sm); }
-.qsummary li > span { display: block; font-weight: 600; }
+.qsummary-a { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.qsummary-a, .qcheck-a) > :is(.muted, .form-error) { font-weight: 400; font-size: var(--fs-sm); }
+:is(.qsummary-a, .qcheck-a) .qthumb { max-width: var(--photo-thumb-sm); }
 .qsummary .link-btn { font-weight: 500; color: var(--muted); font-size: var(--fs-sm); }
 /* An answered form: each question (bold), the answer under it, its Details folded; smaller than the open form. */
 .qanswered { margin: 0; padding: 0 var(--sp-5) var(--sp-4) var(--sp-7); display: flex; flex-direction: column; gap: var(--sp-3); font-size: var(--fs-sm); }
 .qanswered li::marker { color: var(--muted); }
 .qa-q { font-weight: 600; color: var(--text); }
 .qa-a { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.qa-a::before { content: "→ "; color: var(--muted); }
+.qa-a > div:not(.qphotos)::before { content: "→ "; color: var(--muted); }
 .qanswered .qcontext { font-size: var(--fs-xs); margin-top: var(--sp-1); }
 .qa-note { padding: 0 var(--sp-5) var(--sp-4); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .qfoot .qclose { color: var(--muted); }
@@ -3376,6 +3390,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* pasted images */
 .md img { max-width: 100%; }
 .md img.attachment { max-height: 240px; border-radius: var(--r-sm); border: 1px solid var(--border); cursor: zoom-in; display: block; margin: var(--sp-2h) 0; }
+.said-answers .md img.attachment { display: inline-block; max-height: var(--photo-thumb); margin: var(--sp-1) var(--sp-2) var(--sp-1) 0; vertical-align: top; }
 textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* Attached files (not images): cards in rendered markdown, chips under message boxes (Transcript.tsx, AttachmentChips.tsx) */
 .file-card {
@@ -3457,6 +3472,7 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 /* A photo that arrived incomplete: the words beside its tile, on a line of their own among the other tiles. */
 .draft-photo-row { flex: 1 0 100%; display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
 .draft-photo-note { min-width: 0; color: var(--warn); font-size: var(--fs-sm); line-height: 1.4; }
+.draft-photo-x:disabled { visibility: hidden; }
 .draft-photo-x:hover span, .draft-photo-x:focus-visible span { background: var(--shade); }
 .composer:has(textarea.drop-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
@@ -6502,7 +6518,7 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
 .mock-frame { flex: 1; width: 100%; border: 0; background: var(--paper); }
 /* The form's own box for typed words: one block with the bar under it, on a desktop no wider than a text box reads well. */
 .mock-say { flex: none; padding: var(--sp-3h) var(--sp-4) 0; border-top: 1px solid var(--border); background: var(--surface); }
-.mock-say .qother { width: 100%; max-width: 560px; margin: 0 auto; }
+.mock-say .qbox { width: 100%; max-width: 560px; margin: 0 auto; }
 .mock-say + .output-pickbar { border-top: 0; }
 .mock-note { margin: auto; padding: var(--sp-5); text-align: center; overflow-wrap: anywhere; }
 @media (min-width: 721px) {
@@ -10646,7 +10662,7 @@ button.tk-go { cursor: pointer; }
 .tk-answer .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
 .tk-answer .qopt { min-height: var(--tap); }
 .tk-answer .qopts { gap: var(--sp-3); }
-.tk-answer .qopts :is(.qopt, .qother).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
+.tk-answer .qopts :is(.qopt, .qbox).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
 /* One question: the ticket's title over it says who asks. */
 .tk-answer .qcard:not(:has(.qsteps, .qprog)) > .qcard-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .tk-answer .qcard { position: relative; }
@@ -11009,6 +11025,8 @@ button.tk-go:active { opacity: 0.75; }
 .person-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .person-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .person-files { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.person-text .qphotos { white-space: normal; }
+.person-text .qthumb { max-width: var(--photo-thumb-sm); }
 .person-text + .person-files { margin-top: var(--sp-3); }
 .person-photo { display: block; }
 .person-photo img { display: block; width: 120px; height: 90px; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); }

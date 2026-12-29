@@ -333,7 +333,7 @@ for (const width of [1280, 390]) {
     expect(picked()).toEqual(["Home"]);
     click(".qmain");
     click(".qmain");
-    const shown = [...document.querySelectorAll(width === 390 ? ".qcheck-a" : ".qsummary li > span")].map((e) => e.textContent);
+    const shown = [...document.querySelectorAll(width === 390 ? ".qcheck-a" : ".qsummary-a")].map((e) => e.textContent);
     expect(shown).toEqual(["Blue; but darker", "Home; at the back", "Now"]);
     click(".qmain");
     await settle();
@@ -777,7 +777,7 @@ async function toReview(qs: { multiSelect: boolean }[]) {
   }
   await settle(750);
 }
-const given = () => [...document.querySelectorAll(".qcheck-a, .qsummary li > span")].map((e) => e.textContent);
+const given = () => [...document.querySelectorAll(".qcheck-a, .qsummary-a")].map((e) => e.textContent);
 
 for (const width of [1280, 390]) {
   const change = width === 390 ? ".qcheck-change" : ".qsummary button";

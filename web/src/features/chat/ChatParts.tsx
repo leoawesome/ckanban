@@ -9,7 +9,7 @@ import { type Block, taskLine, wakeLabel } from "./chatTurns";
 import { commandNote, messageCommand, type SlashCommand } from "./slashText";
 import { norm } from "../../lib/pendingBubbles";
 import { baseName, dirName } from "../../lib/share";
-import { repeatsForm, shownAnswers } from "../ticket/questionForms";
+import { isAnswersMessage, repeatsForm, shownAnswers } from "../ticket/questionForms";
 import { fullTime, timeAgo } from "../../lib/time";
 import { Markdown } from "./Transcript";
 import { usePhone } from "../../hooks/usePhone";
@@ -73,7 +73,8 @@ export function BackgroundBar({ tasks }: { tasks: NonNullable<Ticket["waitingOn"
 /** A message the user sent: a slash command shows as a chip with what runs it, anything else as markdown. */
 export function UserText({ text, commands, command }: { text: string; commands: SlashCommand[] | null; command?: string }) {
   const c = command ? commands?.find((x) => x.name === command) ?? null : messageCommand(text, commands);
-  if (!command && !c) return <Markdown text={shownAnswers(text)} />;
+  // A form's answers show their pictures small: the answered form above has them too.
+  if (!command && !c) return isAnswersMessage(text) ? <div className="said-answers"><Markdown text={shownAnswers(text)} /></div> : <Markdown text={text} />;
   const name = command ?? c!.name;
   const args = text.trim().slice(name.length + 1).trim();
   return (

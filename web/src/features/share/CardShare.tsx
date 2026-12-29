@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { LinkIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
 import type { ShareMessage, ShareView } from "../../lib/api";
+import { photosInWords } from "../../lib/attachText";
 import { PersonStack } from "./PersonFace";
 import { WhyWaits } from "./PersonMessage";
 import { filesText, howLong, sendWords, sendableHere, shortList } from "./shareText";
@@ -40,7 +41,7 @@ export function WaitingLines({ waiting, id }: { waiting: readonly ShareMessage[]
   const more = waiting.length - shown.length;
   return (
     <div className={`card-person${here ? "" : " cut"}`} id={id}>
-      {shown.map((m) => <Fragment key={m.id}><p><b>{m.name}:</b> {[m.text, filesText(m.files.length)].filter(Boolean).join(" · ")}</p><WhyWaits m={m} /></Fragment>)}
+      {shown.map((m) => <Fragment key={m.id}><p><b>{m.name}:</b> {[photosInWords(m.text), filesText(m.files.length)].filter(Boolean).join(" · ")}</p><WhyWaits m={m} /></Fragment>)}
       {more > 0 && <p className="muted">and {more} more</p>}
     </div>
   );

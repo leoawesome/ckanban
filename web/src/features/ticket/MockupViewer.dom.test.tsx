@@ -245,7 +245,7 @@ const closeIt = () => click(dialog()!.querySelector<HTMLElement>("[aria-label=Cl
 const chosen = () => picked().map((t) => t!.replace("Recommended", ""));
 const main = () => click(document.querySelector<HTMLElement>(".qmain")!);
 const own = () => document.querySelector<HTMLTextAreaElement>(".qopts .qother")!;
-const review = () => [...document.querySelectorAll(".qsummary li > span, .qcheck-a")].map((e) => e.textContent);
+const review = () => [...document.querySelectorAll(".qsummary-a, .qcheck-a")].map((e) => e.textContent);
 /** A tap on a heading of the shown design, and a comment on it. */
 const comment = async (note: string) => {
   await message({ ck: "ck-comments", type: "pick", part: { kind: "heading", words: "Spring", near: "", selector: "h1", key: "h1|Spring" }, rect: { x: 0, y: 0, w: 10, h: 10 } }, frame()!.contentWindow);

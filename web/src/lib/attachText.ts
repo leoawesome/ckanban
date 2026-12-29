@@ -148,6 +148,25 @@ export function draftPhotos(text: string): DraftPhoto[] {
   return photosAt(text).map((x) => x.p);
 }
 
+/** A stored picture in a message's words: the page's link, or the file's place on the board's computer (as the AI reads it). */
+const SENT_PHOTO_RE = /!\[[^\]\n]*\]\((?:[^()\n]*\/)?attachments\/([0-9a-f]{32}\.(?:png|jpe?g|gif|webp))\)/g;
+
+export const photoMarkdown = (src: string) => `![image](${src})`;
+
+/** A text cut into its words and the pictures in it. A line that held only pictures goes with them; without pictures the text stays as it is. */
+export function splitPhotos(text: string): { text: string; photos: string[] } {
+  const photos: string[] = [];
+  const lines = text.split("\n").flatMap((l) => {
+    const before = photos.length;
+    const rest = l.replace(SENT_PHOTO_RE, (_, name: string) => { photos.push(`/api/attachments/${name}`); return ""; });
+    return photos.length === before ? [l] : rest.trim() ? [rest.trimEnd()] : [];
+  });
+  return photos.length ? { text: lines.join("\n").trim(), photos } : { text, photos };
+}
+
+/** The text where only words can stand (a card's line, an alert): each picture is named instead of its link. */
+export const photosInWords = (text: string) => text.replace(SENT_PHOTO_RE, "(picture)");
+
 export type DraftAttachment = { kind: "photo"; photo: DraftPhoto } | { kind: "file"; file: DraftFile };
 
 /** Everything attached to a draft, photos and files, in the order their lines appear in the text. */

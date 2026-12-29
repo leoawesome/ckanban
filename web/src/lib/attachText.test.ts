@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  ACCEPT, ATTACHMENT_SRC, PHOTO_ACCEPT, cleanFileName, draftAttachments, draftFiles, draftPhotos, FILE_EXTS, fileHolder, fileHref, fileKind, formatSize, formatTime, MAX_ATTACHMENT_BYTES, refusal,
+  ACCEPT, ATTACHMENT_SRC, PHOTO_ACCEPT, cleanFileName, draftAttachments, draftFiles, draftPhotos, FILE_EXTS, fileHolder, fileHref, fileKind, formatSize, formatTime, MAX_ATTACHMENT_BYTES, photosInWords, refusal, splitPhotos,
 } from "./attachText";
 
 // The kinds of files as the server lists them, read from its source.
@@ -105,4 +105,12 @@ describe("draftPhotos and draftAttachments", () => {
     expect(draftAttachments(text).map((x) => (x.kind === "photo" ? `photo:${x.photo.state}` : `file:${x.file.name}`)))
       .toEqual(["photo:done", "file:Quote.pdf", "photo:uploading"]);
   });
+});
+
+test("splitPhotos takes pictures out of a text, as the page and as the AI's prompt write them", () => {
+  const n = `${"a".repeat(32)}.png`, src = `/api/attachments/${n}`;
+  expect(splitPhotos(`Like this\n![image](${src})\n![x](/Users/me/data/attachments/${n})\nThanks`)).toEqual({ text: "Like this\nThanks", photos: [src, src] });
+  expect(splitPhotos(`![image](${src})`)).toEqual({ text: "", photos: [src] });
+  for (const text of ["  words \n\n ", "![x](https://a.b/c.png)", `[menu](${src})`]) expect(splitPhotos(text)).toEqual({ text, photos: [] });
+  expect(photosInWords(`See ![image](${src}) now`)).toBe("See (picture) now");
 });

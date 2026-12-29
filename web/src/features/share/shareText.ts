@@ -1,5 +1,6 @@
 // The words about people in a shared ticket. Pure: no React, no api.
 import type { ShareMessage, ShareView } from "../../lib/api/types/share";
+import { splitPhotos } from "../../lib/attachText";
 
 const MIN = 60_000;
 
@@ -94,7 +95,7 @@ type Waits = { name: string; text: string; files: readonly string[]; form?: stri
 /** The waiting messages a card or banner can show in full and send with one tap; null: read them in the ticket first. */
 export function sendableHere<M extends Waits>(waiting: readonly M[]): M[] | null {
   if (!waiting.length || waiting.length > 2) return null;
-  return waiting.every((m) => m.text.length <= IN_VIEW && m.text.split("\n").length <= 6 && !m.files.length) ? [...waiting] : null;
+  return waiting.every((m) => m.text.length <= IN_VIEW && m.text.split("\n").length <= 6 && !m.files.length && !splitPhotos(m.text).photos.length) ? [...waiting] : null;
 }
 /** What the files of a message are called where they don't show. */
 export const filesText = (n: number) => (n ? `${n} ${n === 1 ? "file" : "files"}` : "");

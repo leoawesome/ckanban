@@ -3,7 +3,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { api, NotStarted, type PageTicket, type QuickButton, type TicketAnswer } from "../../lib/api";
-import { uploadTokens } from "../../lib/attachText";
+import { uploadTokens, splitPhotos } from "../../lib/attachText";
 import { autoGrow } from "../../lib/autoGrow";
 import { browserStore, draftKey, forget, formKey } from "../../lib/drafts";
 import { enterSends, isTouch } from "../../lib/enterSends";
@@ -74,10 +74,19 @@ function Form({ t, answer, form, asked, send, run }: {
     <QuestionsForm questions={form.questions} answered={false} disabled={false} quiet={!asked} storageKey={key} loadMockup={loadMockup}
       onSubmit={async (text) => {
         const { answers, note } = parseAnswers(text, form.questions);
-        if (await send(text, [...answers, note].filter(Boolean).join(" · "), { typed: false })) forget(browserStore(), key);
+        if (await send(text, [...answers, note].map((s) => inWords(s ?? "")).filter(Boolean).join(" · "), { typed: false })) forget(browserStore(), key);
       }}
       onClose={() => run(() => api.closeForm(board, ticketId, answer.id), null)} />
   );
+}
+
+/** An answer in the page's one line about it: its pictures are only named. */
+function inWords(answer: string) {
+  const { text, photos } = splitPhotos(answer);
+  const n = photos.length;
+  if (!n) return text;
+  const named = n > 1 ? `${n} pictures` : "a picture";
+  return text ? `${text} (with ${named})` : named;
 }
 
 const MAIN = { start: "Start work", retry: "Try again", check: "Try again", tryNow: "Try now" } as const;

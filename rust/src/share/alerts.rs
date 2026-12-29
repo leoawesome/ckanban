@@ -2,12 +2,13 @@
 //! minutes, then every hour until the user sends or skips it. In the user's night hours they wait for the morning, and
 //! the message says so (`alertsAt`), so the colleague knows too.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use ckanban_board::helper::core::OutBody;
 use ckanban_board::helper::messages::NewMessage;
 use ckanban_board::helper::settings::{Night, in_night, night_end};
 use ckanban_core::time::{iso, now_ms, parse_date};
+use regex::Regex;
 use serde_json::{Value, json};
 
 use super::Shares;
@@ -30,14 +31,22 @@ fn next_alert(at: f64, alerted: Option<f64>) -> f64 {
     }
 }
 
+static PICTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\(/api/attachments/[0-9a-f]{32}\.(?:png|jpe?g|gif|webp)\)").expect("valid regex"));
+
 /// The text of an alert and whether that is all of it.
 fn body_of(m: &Message) -> (String, bool) {
-    let files = match m.files.len() {
+    body_with(&m.text, m.files.len())
+}
+
+fn body_with(text: &str, files: usize) -> (String, bool) {
+    let files = match files {
         0 => String::new(),
         1 => "With 1 file".into(),
         n => format!("With {n} files"),
     };
-    let full = [m.text.trim(), &files].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    // A form's answers can have pictures in them (`photosInWords` in `web/src/lib/attachText.ts`): an alert only names them.
+    let text = PICTURE.replace_all(text.trim(), "(picture)");
+    let full = [&*text, &files].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let lines: usize = full.split('\n').map(|l| l.chars().count().div_ceil(LINE).max(1)).sum();
     if full.chars().count() <= WHOLE && lines <= LINES { (full, true) } else { (ckanban_board::index::text::clip(&full, 700), false) }
 }
@@ -200,6 +209,13 @@ impl Shares {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_in_the_answers_is_named_not_linked() {
+        let text = format!("My answers:\n- Which cake? → like this\n  ![image](/api/attachments/{}.png)", "a".repeat(32));
+        assert_eq!(body_with(&text, 0), ("My answers:\n- Which cake? → like this\n  (picture)".to_string(), true));
+        assert_eq!(body_with("Look", 2), ("Look\n\nWith 2 files".to_string(), true));
+    }
 
     #[test]
     fn told_at_once_after_5_and_15_minutes_then_hourly() {

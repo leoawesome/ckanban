@@ -9,14 +9,14 @@ import { thumbnails } from "./formPhotos";
  * A tap opens them full size in the board (components/PhotoViewer.tsx); closing it goes back to the form as it was, since the
  * viewer lives in this component and the form keeps its own state. A photo that won't load shows a small placeholder.
  */
-export function QuestionPhotos({ photos }: { photos: string[] }) {
+export function QuestionPhotos({ photos, label }: { photos: string[]; /** Whose they are, for screen readers, where they aren't the question's own. */ label?: string }) {
   const [open, setOpen] = useState<number | null>(null);
   // Photos that failed to load (by link), shared by the thumbnails and the viewer.
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   const fail = (src: string) => setBroken((s) => (s.has(src) ? s : new Set(s).add(src)));
   if (!photos.length) return null;
   return (
-    <div className="qphotos whole">
+    <div className="qphotos whole" role={label && "group"} aria-label={label}>
       <PhotoThumbs photos={photos} broken={broken} onOpen={setOpen} onBroken={fail} />
       {open !== null && <PhotoViewer photos={photos} start={open} broken={broken} onBroken={fail} onClose={() => setOpen(null)} />}
     </div>

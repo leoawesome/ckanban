@@ -4,7 +4,7 @@
  * form loads from when the chat shows again). No React or DOM, so it can be unit tested.
  */
 import { forget, loadSaved, save, type Store } from "../../lib/drafts";
-import { type Answer, fresh, type Progress, startProgress } from "./questionForms";
+import { type Answer, fresh, hasOwn, type Progress, startProgress } from "./questionForms";
 import { findOutput } from "../files/outputFind";
 import { dropMark, type FormMark } from "../files/mockParts";
 
@@ -65,7 +65,7 @@ const isNone = (label: string) => NONE.test(label.trim());
 
 /**
  * One option picked as the form's own option buttons do it: many-answer questions toggle it, one-answer questions take
- * only it, and where many can be picked "None ..." and a real answer take each other off. Typed words stay beside it, and while there are words a second tap takes the option off again.
+ * only it, and where many can be picked "None ..." and a real answer take each other off. Typed words and pictures stay beside it, and while there are any a second tap takes the option off again.
  */
 export function pickAnswer(a: Answer, label: string, multiSelect?: boolean): Answer {
   if (multiSelect) {
@@ -74,7 +74,7 @@ export function pickAnswer(a: Answer, label: string, multiSelect?: boolean): Ans
   }
   const words = !!a.other.trim();
   const { tapped: _, ...rest } = a;
-  if (words && a.picked.includes(label)) return { ...rest, picked: [], otherOn: true };
+  if (hasOwn(a) && a.picked.includes(label)) return { ...rest, picked: [], otherOn: words };
   return { ...rest, picked: [label], otherOn: words, tapped: true };
 }
 
@@ -85,6 +85,36 @@ export function typeAnswer(a: Answer, other: string, multiSelect?: boolean): Ans
 }
 
 /**
+ * The answer with its pictures changed. They work like typed words: an option only filled in beforehand gives way to
+ * the first one, one the user picked stays. `shown`: the design on screen when it was added in the mockup window
+ * (as in markAnswer and wordsOn).
+ */
+export function photosAnswer(a: Answer, photos: string[], multiSelect?: boolean, shown?: string): Answer {
+  const { photos: _, about, ...rest } = a;
+  const noted = !multiSelect && shown !== undefined && photos.length > 0 && a.picked.includes(shown);
+  const next: Answer = {
+    ...rest, picked: multiSelect || !photos.length || a.tapped || noted ? a.picked : [],
+    ...(noted ? { tapped: true } : {}), ...(photos.length ? { photos } : {}),
+  };
+  return wordsOn(about && ownWords(next) ? { ...next, about } : next, shown);
+}
+
+/** The form's progress with one more picture, on question `at` (-1: the note at the end). */
+export function withPhoto(p: Progress, questions: Pick<Question, "multiSelect">[], at: number, src: string, shown?: string): Progress {
+  if (at < 0) return { ...p, photos: [...(p.photos ?? []), src] };
+  return { ...p, answers: p.answers.map((a, i) => (i === at ? photosAnswer(a, [...(a.photos ?? []), src], questions[at].multiSelect, shown) : a)) };
+}
+
+/** The form's progress without one of its pictures. */
+export function withoutPhoto(p: Progress, questions: Pick<Question, "multiSelect">[], at: number, src: string): Progress {
+  const rest = (photos: string[] = []) => { const i = photos.indexOf(src); return photos.filter((_, j) => j !== i); };
+  if (at >= 0) return { ...p, answers: p.answers.map((a, i) => (i === at ? photosAnswer(a, rest(a.photos), questions[at].multiSelect) : a)) };
+  const { photos, ...none } = p;
+  const left = rest(photos);
+  return left.length ? { ...none, photos: left } : none;
+}
+
+/**
  * The answer with its mockup comments changed (files/mockParts.ts): their lines are typed words like any other.
  * `shown`: the design on screen when they were written in its window. When it is the picked one, the words are a note
  * to it, so an option only filled in beforehand counts as the user's own pick from then on. The form's own box passes none.
@@ -92,12 +122,12 @@ export function typeAnswer(a: Answer, other: string, multiSelect?: boolean): Ans
 export function markAnswer(a: Answer, boxed: { other: string; marks: FormMark[] }, multiSelect?: boolean, shown?: string): Answer {
   const noted = !multiSelect && shown !== undefined && !!boxed.other.trim() && a.picked.includes(shown);
   const { marks: _, about, ...rest } = typeAnswer(noted ? { ...a, tapped: true } : a, boxed.other, multiSelect);
-  return { ...rest, ...(boxed.marks.length ? { marks: boxed.marks } : {}), ...(about && ownWords(boxed) ? { about } : {}) };
+  return { ...rest, ...(boxed.marks.length ? { marks: boxed.marks } : {}), ...(about && ownWords({ ...boxed, photos: a.photos }) ? { about } : {}) };
 }
 
-/** Whether the box holds more than its numbered comments, whose lines name their file already. */
-const ownWords = (boxed: { other: string; marks?: FormMark[] }): boolean =>
-  !!(boxed.marks ?? []).reduce((b, m) => dropMark(b, m.id), boxed).other.trim();
+/** Whether the box holds a picture, or more words than its numbered comments, whose lines name their file already. */
+const ownWords = (boxed: { other: string; marks?: FormMark[]; photos?: string[] }): boolean =>
+  !!boxed.photos?.length || !!(boxed.marks ?? []).reduce((b, m) => dropMark(b, m.id), boxed).other.trim();
 
 /** The answer after words typed in the mockup window: it remembers the design on screen (`shown`), which answerText names. The form's own box passes none. */
 export const wordsOn = (a: Answer, shown?: string): Answer =>

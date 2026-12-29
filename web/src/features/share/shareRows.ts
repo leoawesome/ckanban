@@ -1,6 +1,7 @@
 // Where people's messages go in a ticket's chat. Pure, for both sides of a shared ticket.
 import type { SessionEntry } from "../../lib/api/types/chat";
 import type { ShareMessage, SharePerson } from "../../lib/api/types/share";
+import { splitPhotos } from "../../lib/attachText";
 
 export type ShareRow =
   | { kind: "message"; at: string; m: ShareMessage; /** The last of several that wait: its row has the button for all. */ all?: ShareMessage[] }
@@ -52,6 +53,26 @@ export function linkParts(text: string): { text: string; href?: string }[] {
     at = m.index + url.length;
   }
   if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
+
+/** A form's answers cut at their pictures: words, then the pictures that follow them (a list), in order. */
+export function withPictures(text: string): (string | string[])[] {
+  const out: (string | string[])[] = [];
+  for (const line of text.split("\n")) {
+    const { text: words, photos } = splitPhotos(line);
+    const last = out.at(-1);
+    if (!photos.length || words) {
+      const said = photos.length ? words : line;
+      if (typeof last === "string") out[out.length - 1] = `${last}\n${said}`;
+      else out.push(said);
+    }
+    if (photos.length) {
+      const before = out.at(-1);
+      if (Array.isArray(before)) before.push(...photos);
+      else out.push(photos);
+    }
+  }
   return out;
 }
 

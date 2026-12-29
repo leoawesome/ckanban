@@ -2,17 +2,24 @@
 // card, a button or a picture from elsewhere.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CheckIcon, FileTextIcon, ShieldCheckIcon } from "../../components/icons";
+import { AttachmentChips } from "../../components/AttachmentChips";
 import type { ShareMessage } from "../../lib/api";
+import { useImageField } from "../../lib/imageLabels";
+import { swapHolder } from "../../lib/imageText";
 import { fullTime, timeAgo } from "../../lib/time";
 import { Turn } from "../chat/ConvTurn";
+import { QuestionPhotos } from "../ticket/QuestionPhotos";
 import { PersonFace, personColor } from "./PersonFace";
 import { sendWords, whyWaits } from "./shareText";
-import { linkParts, sharedFile } from "./shareRows";
+import { linkParts, sharedFile, withPictures } from "./shareRows";
 import type { ShareActions } from "./useShareActions";
 
+/** Their words, and the board's own pictures that a form's answers have in them (nothing else of Markdown means anything). */
 export function PersonText({ text }: { text: string }) {
   if (!text) return null;
-  return <div className="person-text">{linkParts(text).map((p, i) => (p.href ? <a key={i} href={p.href} target="_blank" rel="noreferrer noopener nofollow">{p.text}</a> : p.text))}</div>;
+  return <div className="person-text">{withPictures(text).map((part, n) => (typeof part === "string"
+    ? linkParts(part).map((p, i) => (p.href ? <a key={`${n}-${i}`} href={p.href} target="_blank" rel="noreferrer noopener nofollow">{p.text}</a> : p.text))
+    : <QuestionPhotos key={n} photos={part} label="Pictures in the answer" />))}</div>;
 }
 
 export function PersonFiles({ files }: { files: readonly string[] }) {
@@ -78,6 +85,9 @@ export function OwnerMessage({ m, all, ai, actions }: { m: ShareMessage; all?: S
     else drafts.set(m.id, v);
     setDraft(v);
   };
+  // A form's answers can have pictures in them: the box shows a label for each, with its tile under it.
+  const pictures = { remove: (token: string) => { if (draft !== null) keep(swapHolder(draft, token, "", 0, 0).value); } };
+  const words = useImageField(draft ?? "", field, pictures);
   const editing = !!actions && m.state === "waiting" && draft !== null;
   useEffect(() => {
     const el = field.current;
@@ -105,13 +115,14 @@ export function OwnerMessage({ m, all, ai, actions }: { m: ShareMessage; all?: S
     return (<>
       <Turn start at={m.at} name={m.name} sub={sub} className="peer-turn person-turn" style={{ "--peer": personColor(m.color) } as CSSProperties}
         avatar={<span className="turn-av person"><PersonFace name={m.name} color={m.color} size={28} /></span>}>
-        <textarea ref={field} className="person-edit" aria-label={`${m.name}'s message`} value={draft} maxLength={20_000} disabled={busy}
-          onChange={(e) => keep(e.target.value)}
+        <textarea ref={field} className="person-edit" aria-label={`${m.name}'s message`} value={words.text} maxLength={20_000} disabled={busy}
+          onChange={(e) => keep(words.read(e.target.value))}
           onKeyDown={(e) => {
             if (e.key !== "Escape" || draft !== m.text) return;
             e.stopPropagation();
             keep(null);
           }} />
+        <AttachmentChips text={draft} images={pictures} locked={busy} />
         <PersonFiles files={m.files} />
       </Turn>
       <div className="person-acts">

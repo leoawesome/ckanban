@@ -1,16 +1,18 @@
 import { useDeskName } from "./DeskName";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Question } from "../../lib/api";
-import { autoGrow } from "../../lib/autoGrow";
+import { splitPhotos } from "../../lib/attachText";
 import { browserStore, forget, loadSaved } from "../../lib/drafts";
-import { type Answer, answersMessage, answerText, carriedProgress, fresh, parseAnswers, type Progress, startProgress } from "./questionForms";
+import { AnswerBox, type BoxPictures } from "./AnswerBox";
+import { dropPictures, HERE, movePictures, useFormPictures } from "./formPictures";
+import { type Answer, answersMessage, answerText, carriedProgress, fresh, hasOwn, parseAnswers, type Progress, startProgress } from "./questionForms";
+import { FormError } from "../../components/formParts";
 import { CheckIcon } from "../../components/icons";
 import { keyboardTaken } from "./formKeyboard";
-import { markAnswer, mockupOptions, pickAnswer, pickButton, typeAnswer, wordsOn } from "./formPreview";
+import { markAnswer, mockupOptions, pickAnswer, pickButton, withoutPhoto, withPhoto, wordsOn } from "./formPreview";
 import { dropMark, marksIn, saveMark } from "../files/mockParts";
 import { MockupViewer } from "./MockupViewer";
 import { usePersistentState } from "../../hooks/usePersistentState";
-import { enterSends } from "../../lib/enterSends";
 import { QuestionText } from "./QuestionText";
 import { plainMarkdown } from "./miniMarkdown";
 import { usePhone } from "../../hooks/usePhone";
@@ -18,37 +20,6 @@ import { reducedMotion } from "../../lib/motion";
 import { AUTO_GUARD_MS, AUTO_NEXT_MS, autoNext, backStep, keyHint, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
 import { QuestionPhotos } from "./QuestionPhotos";
 import { questionPhotos } from "./formPhotos";
-
-/**
- * A free-text answer box: grows to about 6 lines, then scrolls. Enter runs `onEnter`, Shift+Enter adds a new
- * line, and nothing fires while an IME is composing.
- */
-function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder, label, className = "", inputRef }: {
-  value: string;
-  /** Its name for screen readers (the placeholder is only an example and goes away while typing). */
-  label: string;
-  onChange: (v: string) => void;
-  onEnter: () => void;
-  autoFocus?: boolean;
-  disabled?: boolean;
-  placeholder: string;
-  className?: string;
-  inputRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
-}) {
-  const ref = useRef<HTMLTextAreaElement | null>(null);
-  useLayoutEffect(() => autoGrow(ref.current, 6), [value]);
-  return (
-    <textarea ref={(el) => { ref.current = el; if (inputRef) inputRef.current = el; }} rows={1} autoFocus={autoFocus} disabled={disabled}
-      className={`qother ${className}`} value={value} placeholder={placeholder} aria-label={label}
-      onChange={(e) => onChange(e.target.value)}
-      onKeyDown={(e) => {
-        if (enterSends(e)) {
-          e.preventDefault();
-          if (!e.repeat) onEnter();
-        }
-      }} />
-  );
-}
 
 /**
  * Claude's interview questions, one at a time (like Claude Code's question picker).
@@ -118,6 +89,15 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     setProgress((p) => ({ ...p, step: n }));
   };
   const setNote = (v: string) => setProgress((p) => ({ ...p, note: v }));
+  // Pictures on their way into an answer: they go on while the user is elsewhere (formPictures.ts).
+  const pics = useFormPictures(answered || replaced || closed || replied ? null : key ?? HERE + ids, questions,
+    (at, src, shown) => setProgress((p) => withPhoto(p, questions, at, src, shown)));
+  /** The pictures of question `at`'s box (-1: the note's). shown: the design on screen, in the mockup pop-up. */
+  const picturesOf = (at: number, shown?: string): BoxPictures => ({
+    photos: (at < 0 ? progress.photos : answers[at].photos) ?? [], ...pics.of(at), cancel: pics.cancel,
+    add: (files) => { clearTimeout(autoTimer.current); pics.add(at, files, shown); },
+    remove: (src) => setProgress((p) => withoutPhoto(p, questions, at, src)),
+  });
   const setAnswers = (fn: (arr: Answer[]) => Answer[]) => setProgress((p) => ({ ...p, answers: fn(p.answers) }));
 
   // Repeated questions share the first form’s key. Keep it through the pending reply.
@@ -127,11 +107,18 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     // Picks and words not sent yet stay when the AI took the form back: the folded form shows them.
     // After a typed message they wait for the form that asks again (carriedProgress).
     // After Skip they wait for "Answer after all" (drafts.ts drops old ones).
-    if ((answered || (closed && !why && !skipped)) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
+    if ((answered || (closed && !why && !skipped)) && storageKey) {
+      forget(browserStore(), progressKey.current ?? storageKey);
+      dropPictures(progressKey.current ?? storageKey);
+    }
   }, [answered, closed, why, skipped, storageKey, key]);
   // Taken over, and saved under this form's own key by now: a form put back to how it came doesn't fetch them again.
   const taken = key ? earlier?.key : undefined;
-  useEffect(() => { if (taken) forget(browserStore(), taken); }, [taken]);
+  useEffect(() => {
+    if (!taken) return;
+    movePictures(taken, key!);
+    forget(browserStore(), taken);
+  }, [taken]);
   const root = useRef<HTMLDivElement>(null);
   const total = questions.length;
   // Phone, two or more questions: one question per step with a progress bar, then "Check your answers".
@@ -164,15 +151,18 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
 
   const update = (i: number, fn: (a: Answer) => Answer) => setAnswers((arr) => arr.map((x, j) => (j === i ? fn(x) : x)));
 
+  /** This question has a picture, or one on its way. */
+  const uploadsHere = !summary && pics.of(step).uploads.length > 0;
+  const pictures = !!a.photos?.length || uploadsHere;
   const pick = (label: string) => {
-    // One question, one answer, nothing typed: the pick is the whole answer, so it sends at once.
-    if (sendsOnPick(total, q.multiSelect, a.other)) {
+    // One question, one answer, nothing typed and no picture: the pick is the whole answer, so it sends at once.
+    if (sendsOnPick(total, q.multiSelect, a.other, pictures)) {
       const picked = pickAnswer(a, label, false);
       update(step, () => picked);
       return send(answers.map((x, j) => (j === step ? picked : x)));
     }
     update(step, (x) => pickAnswer(x, label, q.multiSelect));
-    if (total === 1) return;
+    if (total === 1 || uploadsHere) return;
     const to = autoNext(step, total, q.multiSelect, pickAnswer(a, label, q.multiSelect), label, fromReview);
     if (to === null) return;
     clearTimeout(autoTimer.current);
@@ -214,10 +204,10 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
     });
   };
   const send = (with_: Answer[] = answers) => {
-    if (sendingRef.current || disabled) return;
+    if (sendingRef.current || disabled || pics.uploading) return;
     sendingRef.current = true;
     setSending(true);
-    void Promise.resolve().then(() => onSubmit(answersMessage(questions, with_, note))).catch(() => {}).finally(() => {
+    void Promise.resolve().then(() => onSubmit(answersMessage(questions, with_, note, progress.photos))).catch(() => {}).finally(() => {
       sendingRef.current = false;
       setSending(false);
     });
@@ -372,7 +362,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
             })}
             {/* An option only filled in beforehand gives way to typed words (typeAnswer): no note beside it. */}
             <AnswerBox key={step} value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""} inputRef={otherRef}
-              placeholder={a.picked.length && (q.multiSelect || a.tapped) ? "Add a note to your pick" : "Or type your own"} label="Your own answer" onChange={(v) => typeOther(v)} onEnter={next} />
+              placeholder={a.picked.length && (q.multiSelect || a.tapped) ? "Add a note to your pick" : "Or type your own"} label="Your own answer" onChange={(v) => typeOther(v)} onEnter={next} pictures={picturesOf(step)} />
           </div>
         </div>
       ) : steps ? (
@@ -382,13 +372,13 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
             {questions.map((qq, i) => (
               <li key={i}>
                 <span className="qcheck-q">{plainMarkdown(qq.question)}</span>
-                <span className="qcheck-a">{answerText(answers[i])}</span>
+                <GivenAnswer className="qcheck-a" answer={answers[i]} {...pics.of(i)} />
                 <button type="button" className="link-btn qcheck-change" onClick={() => setStep(i, true)}
                   aria-label={`Change your answer to: ${plainMarkdown(qq.question)}`}>Change</button>
               </li>
             ))}
           </ul>
-          <AnswerBox value={note} onChange={setNote} onEnter={send} disabled={disabled}
+          <AnswerBox value={note} onChange={setNote} onEnter={send} disabled={disabled} pictures={picturesOf(-1)}
             placeholder={`Anything else ${who} should know? (optional)`} label={`Anything else ${who} should know (optional)`} />
         </div>
       ) : (
@@ -397,11 +387,11 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
             {questions.map((qq, i) => (
               <li key={i}>
                 <button className="link-btn" onClick={() => setStep(i, true)}>{plainMarkdown(qq.question)}</button>
-                <span>{answerText(answers[i])}</span>
+                <GivenAnswer className="qsummary-a" answer={answers[i]} {...pics.of(i)} />
               </li>
             ))}
           </ol>
-          <AnswerBox value={note} onChange={setNote} onEnter={send} disabled={disabled}
+          <AnswerBox value={note} onChange={setNote} onEnter={send} disabled={disabled} pictures={picturesOf(-1)}
             placeholder={`Anything else ${who} should know? (optional)`} label={`Anything else ${who} should know (optional)`} />
         </div>
       )}
@@ -412,11 +402,11 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
           <button className="btn ghost small qclose" disabled={disabled} onClick={() => once(onClose)}
             title={`Skip without answering: ${who} stops waiting on you, and is told you skipped it the next time it works`}>{total > 1 ? "Skip all" : "Skip"}</button>
         )}
-        <span className="muted small qhint">{keyHint(total, q.multiSelect, a.other, summary)}</span>
+        <span className="muted small qhint">{keyHint(total, q.multiSelect, a.other, summary, pictures)}</span>
         {summary || total === 1 ? (
-          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(send)}>{sending ? "Sending…" : total === 1 ? "Send answer" : "Send answers"}</button>
+          <button className="btn primary small qmain" disabled={disabled || pics.uploading} onClick={unlessJumped(send)}>{sending ? "Sending…" : pics.uploading ? "Uploading picture…" : total === 1 ? "Send answer" : "Send answers"}</button>
         ) : steps ? (
-          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{nextLabel(a)}</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{nextLabel(a, uploadsHere)}</button>
         ) : (
           <button className="btn primary small qmain" disabled={disabled} onClick={unlessJumped(next)}>{fromReview || step === total - 1 ? "Review →" : "Next →"}</button>
         )}
@@ -427,16 +417,40 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
           onMark={(mark, shown) => update(step, (x) => markAnswer(x, saveMark(x, mark), q.multiSelect, shown))}
           onUnmark={(id, shown) => update(step, (x) => markAnswer(x, dropMark(x, id), q.multiSelect, shown))}
           loadMockup={loadMockup} disabled={disabled} onClose={() => setMockAt(null)}
-          button={(label) => pickButton(sendsOnPick(total, q.multiSelect, a.other), a.picked.includes(label))}
+          button={(label) => pickButton(sendsOnPick(total, q.multiSelect, a.other, pictures), a.picked.includes(label))}
           remark={(shown) => <AnswerBox value={a.other} disabled={disabled} className={a.otherOn ? "on" : ""}
-            placeholder="What should change?" label="What should change?" onChange={(v) => typeOther(v, shown)} onEnter={() => setMockAt(null)} />}
+            placeholder="What should change?" label="What should change?" onChange={(v) => typeOther(v, shown)} onEnter={() => setMockAt(null)} pictures={picturesOf(step, shown)} />}
           onUse={(label) => {
             setMockAt(null);
-            // "Picked" beside words is a yes to both: another pick would take the option off again (pickAnswer).
-            if (!q.multiSelect && a.other.trim() && a.picked.includes(label)) return;
+            // "Picked" beside words or a picture is a yes to both: another pick would take the option off again (pickAnswer).
+            if (!q.multiSelect && (hasOwn(a) || uploadsHere) && a.picked.includes(label)) return;
             pick(label);
           }} />
       )}
+    </div>
+  );
+}
+
+/** One answer in the check before sending: its words, its pictures as tiles, and what is still uploading or went wrong. */
+function GivenAnswer({ answer, uploads, error, className }: { answer: Answer; uploads: string[]; error: string | null; className: string }) {
+  const n = uploads.length;
+  const text = answerText(answer);
+  return (
+    <div className={className}>
+      {text && !(n && text === "skipped") && <div>{text}</div>}
+      <QuestionPhotos photos={answer.photos ?? []} label="Your pictures" />
+      {n > 0 && <div className="muted" role="status">{n > 1 ? `${n} pictures are uploading…` : "1 picture is uploading…"}</div>}
+      <FormError>{error}</FormError>
+    </div>
+  );
+}
+
+/** What was answered, as a sent message or saved progress has it: its words, and its pictures as tiles. */
+function Said({ text, photos, className, lead, label }: { text: string; photos: string[]; className: string; lead?: string; label: string }) {
+  return (
+    <div className={className}>
+      {(text || lead) && <div>{lead && <span className="muted">{lead}</span>}{text}</div>}
+      <QuestionPhotos photos={photos} label={label} />
     </div>
   );
 }
@@ -446,9 +460,10 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, s
  * unsent: what the user had picked or typed in it and not sent. It is shown then, and the card starts open.
  */
 function SettledCard({ questions, why, unsent }: { questions: Question[]; why: string; unsent?: Progress }) {
-  const given = (a?: Answer) => !!a && (a.picked.length > 0 || !!a.other.trim());
+  const given = (a?: Answer) => !!a && (a.picked.length > 0 || hasOwn(a));
+  const noted = !!unsent && (!!unsent.note.trim() || !!unsent.photos?.length);
   return (
-    <details className="qcard answered closed settled" open={(!!unsent && (unsent.answers.some(given) || !!unsent.note.trim())) || undefined}>
+    <details className="qcard answered closed settled" open={(!!unsent && (unsent.answers.some(given) || noted)) || undefined}>
       <summary className="qcard-head"><span className="qcard-title">No longer needed: {why}</span></summary>
       <ol className="qanswered">
         {questions.map((q, i) => (
@@ -456,14 +471,14 @@ function SettledCard({ questions, why, unsent }: { questions: Question[]; why: s
             <div className="qa-q"><QuestionText as="span" text={q.question} /></div>
             <QuestionPhotos photos={questionPhotos(q.images)} />
             <ul className="qa-opts">{q.options.map((o) => <li key={o.label}>{plainMarkdown(o.label)}</li>)}</ul>
-            {given(unsent?.answers[i]) && <div className="qa-unsent">Your answer, not sent: {answerText(unsent!.answers[i])}</div>}
+            {given(unsent?.answers[i]) && <Said className="qa-unsent" text={`Your answer, not sent: ${answerText(unsent!.answers[i])}`.trimEnd()} photos={unsent!.answers[i].photos ?? []} label="Your pictures, not sent" />}
             {q.context?.trim() && (
               <details className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
             )}
           </li>
         ))}
       </ol>
-      {unsent?.note.trim() && <div className="qa-note"><span className="muted">Your note, not sent: </span>{unsent.note.trim()}</div>}
+      {noted && <Said className="qa-note" lead="Your note, not sent: " text={unsent!.note.trim()} photos={unsent!.photos ?? []} label="Your pictures, not sent" />}
     </details>
   );
 }
@@ -486,14 +501,14 @@ function AnsweredCard({ questions, answer, replied }: { questions: Question[]; a
           <li key={i}>
             <div className="qa-q"><QuestionText as="span" text={q.question} /></div>
             <QuestionPhotos photos={questionPhotos(q.images)} />
-            {answers[i] && <div className="qa-a">{answers[i]}</div>}
+            {answers[i] && <Said className="qa-a" {...splitPhotos(answers[i]!)} label="Pictures in the answer" />}
             {q.context?.trim() && (
               <details className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
             )}
           </li>
         ))}
       </ol>
-      {note && <div className="qa-note"><span className="muted">Also: </span>{note}</div>}
+      {note && <Said className="qa-note" lead="Also: " {...splitPhotos(note)} label="Pictures in the note" />}
     </div>
   );
 }
