@@ -1,10 +1,11 @@
-//! Tickets no chat handed out: when one needs the user, its "Needs you" line stands in the main teammate's chat
+//! Tickets no chat handed out: when one needs the user, its "Needs you" line stands in the main teammate's chat, or for a
+//! question in the chat of the teammate who works on it (`desk.rs`)
 //! (`news.rs` looks at them, on the same tick and after the same 5 seconds). They are nobody's: such a line makes no
-//! entry in `handed.json`, wakes no teammate and lets it pass on no answer (`answers.rs` asks the hand-outs only).
+//! entry in `handed.json`, wakes no teammate, and only the one who works on the ticket passes on an answer.
 //!
 //! What counts is the Inbox's "waiting on you": everything that needs the user but work to check and a plain reply.
 //!
-//! `<data>/chat-page/others.json`, `{"boards": {"<board>": {"<ticketId>": {state, under?}}}}`: what was told of the
+//! `<data>/chat-page/others.json`, `{"boards": {"<board>": {"<ticketId>": {state, under?, in?, at?}}}}`: what was told of the
 //! tickets that wait now; an entry goes once nothing waits any more, so the file stays small on a big board. A board
 //! that isn't in it was never looked at: what waits there then (the first start with this, a new board) is taken as
 //! told, without a line. The file goes when the page is switched off, so what happened meanwhile isn't told either.
@@ -12,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ckanban_core::datafile;
+use ckanban_core::{datafile, time};
 use serde_json::{Value, json};
 
 use super::handed::{Key, Record};
@@ -30,12 +31,14 @@ pub struct Old {
     pub state: String,
     /// What it needed itself, told before a colleague's message came on top (`share:`).
     pub under: String,
+    /// The teammate in whose chat the question of `state` stands, and since when.
+    pub asks_in: Option<(String, String)>,
 }
 
 pub type Others = HashMap<String, HashMap<String, Old>>;
 
 fn read(v: &Value) -> Others {
-    let old = |x: &Value| Some(Old { state: x["state"].as_str()?.into(), under: x["under"].as_str().unwrap_or("").into() });
+    let old = |x: &Value| Some(Old { state: x["state"].as_str()?.into(), under: x["under"].as_str().unwrap_or("").into(), asks_in: x["in"].as_str().map(|b| (b.into(), x["at"].as_str().unwrap_or("").into())) });
     let tickets = |l: &Value| l.as_object().into_iter().flatten().filter_map(|(id, x)| Some((id.clone(), old(x)?))).collect();
     v["boards"].as_object().into_iter().flatten().map(|(b, l)| (b.clone(), tickets(l))).collect()
 }
@@ -44,6 +47,10 @@ fn entry(o: &Old) -> Value {
     let mut v = json!({ "state": o.state });
     if !o.under.is_empty() {
         v["under"] = o.under.as_str().into();
+    }
+    if let Some((bot, at)) = &o.asks_in {
+        v["in"] = bot.as_str().into();
+        v["at"] = at.as_str().into();
     }
     v
 }
@@ -63,7 +70,7 @@ fn need(x: &Seen) -> Now {
 }
 
 /// `need`, with a colleague's message before it, as in the Inbox. `share`: who waits and since when.
-fn need_with(x: &Seen, share: Option<&Value>) -> Now {
+pub(super) fn need_with(x: &Seen, share: Option<&Value>) -> Now {
     match share {
         Some(a) => Now::Tell { state: format!("share:{}", a["since"].as_str().unwrap_or("")), what: "asks", text: a["label"].as_str().unwrap_or("").into() },
         None => need(x),
@@ -75,15 +82,15 @@ fn stock(mut x: Seen, share: Option<&Value>) -> Option<Old> {
     x.snoozed = false;
     let own = if tracking_quiet(&x.t) { TRACKED.to_string() } else { need(&x).state() };
     let old = match share {
-        Some(_) => Old { state: need_with(&x, share).state(), under: own },
-        None => Old { state: own, under: String::new() },
+        Some(_) => Old { state: need_with(&x, share).state(), under: own, ..Old::default() },
+        None => Old { state: own, ..Old::default() },
     };
     (!old.state.is_empty()).then_some(old)
 }
 
 impl ChatPage {
     /// Read from disk only when the file changed.
-    fn others(&self) -> Result<Arc<Others>, String> {
+    pub(super) fn others(&self) -> Result<Arc<Others>, String> {
         let f = self.files.dir.join("others.json");
         let stamp: Stamp = std::fs::metadata(&f).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         let mut cache = self.watch.others.lock();
@@ -182,13 +189,17 @@ impl ChatPage {
         out
     }
 
-    /// A deleted board's chats told of `tickets` on other boards, which are nobody's now: those stay told.
-    pub(super) fn left_behind(&self, slug: &str, tickets: Vec<(Key, String)>) -> Result<(), String> {
+    /// A deleted board's chats told of `tickets` on other boards, which are nobody's now: those stay told. `had_chats`: the
+    /// lines went with the board, so no question stands in a chat any more.
+    pub(super) fn left_behind(&self, slug: &str, tickets: Vec<(Key, String)>, had_chats: bool) -> Result<(), String> {
         self.change_others(|o| {
             let mut any = o.remove(slug).is_some();
+            for x in o.values_mut().flat_map(|l| l.values_mut()).filter(|_| had_chats) {
+                any |= x.asks_in.take().is_some();
+            }
             for ((b, id), state) in tickets {
                 if let Some(l) = o.get_mut(&b).filter(|_| !state.is_empty() && !state.starts_with("review:") && !state.starts_with("done:")) {
-                    l.insert(id, Old { state, under: String::new() });
+                    l.insert(id, Old { state, ..Old::default() });
                     any = true;
                 }
             }
@@ -216,7 +227,7 @@ impl ChatPage {
         let share = colleague_waits(&k.0, &k.1);
         if share.is_none() && x.t.status != "done" && tracking_quiet(&x.t) {
             settled();
-            return self.save_other(k, Some(Old { state: TRACKED.into(), under: String::new() }));
+            return self.save_other(k, Some(Old { state: TRACKED.into(), ..Old::default() }));
         }
         let is = need_with(&x, share.as_ref());
         // A colleague's message is dealt with: what it needs itself was told before it.
@@ -224,7 +235,7 @@ impl ChatPage {
         if matches!(is, Now::Keep) {
             settled();
             // No longer on Tracking only: what is open is known, and the next question isn't.
-            return if told == TRACKED { self.save_other(k, open_form(&x.t, x.session.as_ref()).map(|state| Old { state, under: String::new() })) } else { Ok(()) };
+            return if told == TRACKED { self.save_other(k, open_form(&x.t, x.session.as_ref()).map(|state| Old { state, ..Old::default() })) } else { Ok(()) };
         }
         let state = is.state();
         let under = match &share {
@@ -232,16 +243,22 @@ impl ChatPage {
             Some(_) => old.state.clone(),
             None => String::new(),
         };
-        let save = || self.save_other(k, (!state.is_empty()).then(|| Old { state: state.clone(), under: under.clone() }));
+        let asks = matches!(is, Now::Tell { what: "asks", .. });
+        let save = |asks_in: Option<(String, String)>| self.save_other(k, (!state.is_empty()).then(|| Old { state: state.clone(), under: under.clone(), asks_in: asks_in.filter(|_| asks) }));
+        // Its question stands with a teammate who no longer works on it, or has no chat any more.
+        let was = old.asks_in.as_ref().filter(|_| asks && state == *told);
+        let to = was.map(|_| self.asks_place(k, None)).transpose()?;
+        let moved = to.is_some_and(|to| was.is_some_and(|w| w.0 != to.bot));
         let (replied, _) = self.watch.run_marks(k, &x);
         let silent = by_user.as_ref() == Some(&state) || told == TRACKED && !tracking_on(&x.t) || replied && super::news::same_after_reply(&state);
-        if state == *told || silent && share.is_none() {
+        if !moved && (state == *told || silent && share.is_none()) {
             settled();
-            return save();
+            return save(old.asks_in.clone());
         }
-        if !self.watch.held(&id, told, &state, now) {
+        if !moved && !self.watch.held(&id, told, &state, now) {
             return Ok(());
         }
+        let mut stands = None;
         if let Now::Tell { what, text, .. } = is {
             // A chat took it up meanwhile: its news is that chat's.
             if self.record()?.contains_key(k) {
@@ -249,12 +266,21 @@ impl ChatPage {
                 return Ok(());
             }
             let home = self.home().ok_or("the page is off")?;
-            let bot = self.main_chat().ok_or("there is no teammate")?;
             let since = share.as_ref().and_then(|a| a["since"].as_str()).or(x.attention.as_ref().map(|a| a.since.as_str())).unwrap_or("");
-            let once = format!("other:{id}:{state}@{since}");
-            self.write_line(&Place { home, bot }, Line { what: what.into(), ticket: Some(k.clone()), title: x.t.title.clone(), text, key: Some(once), ..Line::default() })?;
+            let from = was.filter(|_| moved);
+            // Back in a chat it was in before, it is told there again.
+            let once = format!("other:{id}:{state}@{since}{}", from.map(|w| format!("@{}", w.1)).unwrap_or_default());
+            let line = Line { what: what.into(), ticket: Some(k.clone()), title: x.t.title.clone(), text, key: Some(once), ..Line::default() };
+            if asks {
+                let to = self.asks_place(k, None)?;
+                let left: Vec<Place> = old.asks_in.iter().filter(|w| w.0 != to.bot).map(|w| Place { home: home.clone(), bot: w.0.clone() }).collect();
+                self.write_question(&to, &left, line)?;
+                stands = Some((to.bot, time::iso(now)));
+            } else {
+                self.write_line(&Place { home, bot: self.main_chat().ok_or("there is no teammate")? }, line)?;
+            }
         }
-        save()?;
+        save(stands)?;
         settled();
         Ok(())
     }
@@ -301,7 +327,7 @@ mod tests {
 
     #[test]
     fn the_first_look_takes_snoozed_tracked_and_shared_ones_as_told() {
-        let old = |state: &str, under: &str| Some(Old { state: state.into(), under: under.into() });
+        let old = |state: &str, under: &str| Some(Old { state: state.into(), under: under.into(), asks_in: None });
         let mut x = seen(json!({ "outcome": "needs_input" }), form(), false);
         x.snoozed = true;
         assert_eq!(stock(x, None), old("form:s/f", ""));
@@ -313,9 +339,9 @@ mod tests {
 
     #[test]
     fn the_file_reads_back_and_skips_what_is_broken() {
-        let v = json!({ "boards": { "one": { "t_1": entry(&Old { state: "a".into(), under: "b".into() }), "t_2": 5 }, "two": {} } });
+        let v = json!({ "boards": { "one": { "t_1": entry(&Old { state: "a".into(), under: "b".into(), asks_in: Some(("pip".into(), "T".into())) }), "t_2": 5, "t_3": { "state": "a" } }, "two": {} } });
         let o = read(&v);
-        assert_eq!(o["one"], HashMap::from([("t_1".to_string(), Old { state: "a".into(), under: "b".into() })]));
+        assert_eq!(o["one"], HashMap::from([("t_1".to_string(), Old { state: "a".into(), under: "b".into(), asks_in: Some(("pip".into(), "T".into())) }), ("t_3".to_string(), Old { state: "a".into(), ..Old::default() })]));
         assert!(o["two"].is_empty() && !o.contains_key("three"));
         assert!(read(&Value::Null).is_empty());
     }

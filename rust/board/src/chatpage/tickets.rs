@@ -112,6 +112,13 @@ impl ChatPage {
         if state == "snoozed" {
             out["snoozedUntil"] = snoozed["until"].clone();
         }
+        if state == "asks" {
+            self.add_asker(&mut out, &people);
+        }
+        if words && let Some(e) = self.record().ok().and_then(|r| r.get(&(board.to_string(), id.to_string())).cloned()) {
+            out["by"] = e.at.bot.into();
+            out["byAt"] = e.since.into();
+        }
         if state == "waiting" {
             out["followUp"] = check_json(t);
         }
@@ -120,6 +127,17 @@ impl ChatPage {
             out["said"] = json!(if state == "snoozed" { None } else if plan { said_of_plan(session.as_ref()) } else { said_above(t, session.as_ref()).filter(|_| own_form) });
         }
         out
+    }
+
+    /// `asksIn`: the teammate in whose chat its question stands (`desk.rs`). `whoName`: who asks, when that isn't the one at
+    /// the desk, who then has no chat here.
+    fn add_asker(&self, v: &mut Value, people: &People) {
+        let asks_in = v["board"].as_str().zip(v["id"].as_str()).and_then(|(b, id)| self.asks_in(b, id));
+        let who = v["who"].as_str().unwrap_or("").to_string();
+        if asks_in.as_ref().is_some_and(|b| *b != who) {
+            v["whoName"] = json!(people.label_of(&who));
+        }
+        v["asksIn"] = json!(asks_in);
     }
 
     /// `GET /api/chat-page/tickets`: every board's tickets that need the user, are ready to check or work now, the
@@ -159,6 +177,9 @@ impl ChatPage {
             }
             if state == "waiting" {
                 v["followUp"] = check_json(t);
+            }
+            if state == "asks" {
+                self.add_asker(&mut v, people);
             }
             out.push(v);
         };

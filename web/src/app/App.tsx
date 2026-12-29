@@ -1110,7 +1110,7 @@ export function App() {
           if (framed) return;
           if ((e.level === "urgent" || e.level === "reminder") && messagesRoute(location.hash)?.id !== e.id) {
             const t = e.ticket;
-            const go = () => { if (t) location.hash = `${hashFor(t.board, t.ticketId)}?read=${encodeURIComponent(e.id)}`; else askInbox((n) => n + 1); };
+            const go = () => { if (t && e.chat) location.hash = `${chatHash({ bot: e.chat, ticket: null })}?read=${encodeURIComponent(e.id)}&asks=${encodeURIComponent(`${t.board}/${t.ticketId}`)}`; else if (t) location.hash = `${hashFor(t.board, t.ticketId)}?read=${encodeURIComponent(e.id)}`; else askInbox((n) => n + 1); };
             toast(<><b>Urgent:</b> {e.oneLine}</>, { tone: "error", ms: 20_000, action: { label: "Open", run: go } });
           }
           return;

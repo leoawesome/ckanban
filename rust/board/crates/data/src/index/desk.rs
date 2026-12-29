@@ -270,6 +270,12 @@ impl People {
         seat.or_else(|| t.s("teammate").filter(|n| !n.is_empty()).map(str::to_string)).unwrap_or_else(|| ai_of(list, t, profile).to_string())
     }
 
+    /// The plain name of who `sits` gives, also of a hidden teammate; an AI's name when no teammate has that id.
+    pub fn label_of(&self, who: &str) -> Option<String> {
+        let row = self.who.as_ref().and_then(|w| w.get(who)).map(crate::team::people::label);
+        row.or_else(|| crate::provider::choice::ai_id(who).map(|ai| crate::provider::provider_name(ai).to_string()))
+    }
+
     /// What ticket `t` runs on when that isn't its teammate's AI and model. A ticket's own model is its `model`; a
     /// permanent teammate leaves a copy of its own there (`Seat::fields`), so the copy alone is nothing to tell. From memory.
     pub fn runs_apart(&self, list: &BoardList, t: &Tk, profile: &Map<String, Value>) -> Option<TicketRun> {

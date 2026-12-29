@@ -219,7 +219,7 @@ moves by a tenth of a GB at the minute check, or after Free up space finishes), 
 `messages.updated` is `{unread, alerts}`, both the open-alert count (see `GET /api/messages/alerts`; `unread` for
 older pages). It is sent only when that number changes, about 0.2 s after the message or wait
 record write that changed it (a message, a tap, the user opening a ticket, a ticket that stops waiting or is
-deleted), and once at start. `helper.message` is `{id, level ("urgent"|"reminder"|"summary"), oneLine, ticket}`;
+deleted), and once at start. `helper.message` is `{id, level ("urgent"|"reminder"|"summary"), oneLine, ticket, chat}`;
 `ticket` is `{board, ticketId}` when an urgent alert or reminder is about one ticket, else null.
 
 `UpdateInstall` (`install` of `GET /api/version`, `POST /api/update`, `update.updated`):
@@ -1262,6 +1262,8 @@ With `hidePhoneText` on (`notify.json`, set through `POST /api/notify`, off when
 Mac's own browsers, also from both test routes, says only `{title, body, url, tag, messageId}`: `title` is "Something needs
 you" or "Urgent: something needs you", `body` is "Tap to open it on the board.", and there is no `send`. The `url` of a
 message waiting for Send is then its ticket with `?read=<messageId>&card=<card id>`, so the tap opens the same card.
+An alert about a question that stands with the teammate who works on the ticket, in another chat than the one that handed it out ("Chat page", `asksIn`), opens that
+chat at the question: `#/~chat/<teammate>?read=<messageId>&asks=<board>/<ticketId>`; `chat` of `helper.message` is that teammate then, else null.
 `sendFromAlerts` keeps its saved value. This Mac's alerts and the webhook keep their text.
 
 Alerts (`GET /api/messages/alerts`, `rust/board/crates/helper/src/helper/alerts.rs`): an alert is a non-held `urgent` message or a
@@ -2421,7 +2423,7 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 run log is `user`, or `button` for a suggested answer they tapped), closes the ticket's open form and wakes the ticket; `closedForms[uuid].by` is `chat` when a working run read it. An answer to a
 task's question goes to its main ticket, or to the task itself when that one talks with the user (`ticketId` in the answer says which). 409,
 with one plain sentence, when: the reply wasn't started by a message the user typed or tapped; the message starts with "/"; the ticket asks nothing;
-it waits for a Send card, keys or a connection; this chat didn't hand it out, the message has neither its id nor its whole title, and the reply above it didn't ask about it alone (below); it asked
+it waits for a Send card, keys or a connection; this chat didn't hand it out and its question doesn't stand here with the teammate who works on it (`asksIn`), the message has neither its id nor its whole title, and the reply above it didn't ask about it alone (below); it asked
 after the message was written (a form by its own time, also while the run still works); or the message was passed to it already.
 
 The reply above asked about it alone when all of this holds, looked up by the board (whatever is unclear or can't be read counts as no): it is the finished reply
@@ -2451,7 +2453,7 @@ knows, and `profiles/<board>/chats/<trip>/outputs` of this teammate's own trips.
 - `chats`: empty while the page is off. Every teammate that isn't hidden: the main one first; then those with
   `fresh` lines or a reply on its way (`running`), then the other chats, both with whoever wrote last on top; then those without a
   word yet (`last` null), by handle as on the Team page. A hidden teammate's chat is kept and comes back with it; meanwhile
-  its reminders and its tickets' news stand in the main teammate's chat.
+  its reminders and its tickets' news stand in the main teammate's chat (a question first with whoever works on the ticket, see `asking`).
   `last.from`: `you`, `teammate` or `board`; a line of the board about a ticket has its `board` and `ticketId`. `runsOn`: as in "One list of teammates", on the board its replies run on; for a
   teammate without a chosen model, `model` and `modelLabel` are that board's, else the AI's usual one, with `modelDefault: true`. Not known: `model` null.
 - `homeBoard`: the teammate's own home board, or null. Each reply in its chat then runs there: in that board's folder, with its
@@ -2469,19 +2471,24 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
 - `reply`: `text`, `tickets` (`[{board, ticketId, title}]`, the ones it made, started or wrote to), `saved` (the line it kept, replaced or took out, in words, or null). A
   reply that was cut off has `text` null and `incomplete`, and the last one a `retry` token; its `tickets` and `saved` are what came before the next question.
   `asked`: the number of the turn it answered; `visited` (`[{board, name, chat, state, took, why?}]`), only on an answer to trips: where it was, `state` `back`, `failed` (with `why`) or `stopped`, `took` in ms.
-- `news`: `what` (`asks`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
+- `news`: `what` (`asks`, `asking`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
   board without an AI, once for each event that holds for 5 seconds, whatever the alert settings are, for the tickets this chat handed out
   last (for others see below). A main ticket speaks for its tasks. Not for what the user did on the board themselves, a plain reply or a snoozed ticket. A new reply in Planning is an `asks` line when the ticket offers Start work (`text`: what it asks, else "The plan is ready. Start work when you want it built.") or asks something, once for the same words until it works again; it wakes nobody. A ticket is
   handed out when a reply in the chat makes, starts, moves on or writes to it (a task counts for its main ticket).
   What a reply writes to a ticket (ticket `POST .../chat`) reaches it as `Message from @pip on the Chat page: <text>`, with the history line
   `Message sent by @pip on the Chat page.`: a teammate's message, never the user's. A questions form that waits there stays open (`keepsForm`) for the user's own answer, and the ticket's AI is told so; words the user types in the ticket while it works on such a message close it too. It moves a Backlog ticket to Planning, as the user's own
   does, but not a main ticket whose work had started. Neither moves a task: its feature starts it from Backlog. A floating chat's message is named by its chat and moves nothing.
-- A ticket no chat handed out has only `asks` and `stuck` lines, in the main teammate's chat: for what the Inbox lists as waiting on the user
+- An `asks` line stands in the chat of the teammate at the ticket's desk (`who`), whichever chat handed the ticket out; that one gets an `asking` line with the same
+  words, which only says who asks: it counts in no `fresh`, is no `last` and sends no alert. The rest of the ticket's news stays with the chat that handed it out. When
+  another teammate gets the desk while the question is open, `asks` is written in that one's chat and `asking` in the one it leaves, where the older `asks` counts no more.
+  A teammate without a chat here (hidden, deleted, a plain AI) can't show it: then it stands in the chat that handed the ticket out, else in the main teammate's.
+  A question told before this rule stays where it is.
+- A ticket no chat handed out has only `asks` and `stuck` lines, `stuck` in the main teammate's chat and `asks` as above, without an `asking` line: for what the Inbox lists as waiting on the user
   (a question, a card or key, a message to send, a huddle's ask, a colleague's message, a failed or blocked run, a limit, a stalled run, a
   missed follow-up), not for work to check or a plain reply, and not while it is snoozed or on Tracking only. Such a line doesn't make the
-  ticket that chat's: `by` stays null, it wakes nobody, and `.../answer` takes it for a ticket this chat didn't hand out. Once a chat hands it
+  ticket that chat's: `by` stays null, it wakes nobody, and `.../answer` takes a stuck one for a ticket this chat didn't hand out. An answer passed on in the worker's chat makes the ticket that chat's. Once a chat hands it
   out, its next news stands there. What waits when the page is switched on, on a new board, or at the first start with this rule gets
-  no line; what such a ticket asks next does. Another main teammate gets the lines from then on, none of the old.
+  no line; what such a ticket asks next does. Another main teammate gets the `stuck` lines from then on, none of the old.
 - A `ready` or `stuck` line of a ticket this chat handed out also wakes the teammate once: the board starts a reply by itself, in which it looks at the ticket, moves it to
   Done, sends it on or tells the user in one line. Tickets that end close together (20 seconds apart, 2 minutes in all) share one wake. No wake for a
   question, a ticket that is Done or was stopped, or one that goes on by itself (a follow-up, a limit's reset), nor while the page is
@@ -2527,7 +2534,9 @@ name, as it is now, by `"<board>/<ticketId>"`; `/api/chat-page/tickets` lists th
   itself and needs nobody; it has no Inbox row and no alert. `auto: false` (state `stuck`): the user picks. A main ticket also rests with its tasks (the first
   one back), not while one of them works or its plan is paused. Waiting for an AI that isn't signed in or installed is no usage limit.
 - `followUp` (only with `waiting`): its next check, `{dueAt, wait}` as on the ticket (`wait` null for a time only), else null.
-- `by` (only in the list): the teammate whose chat handed it out, else null.
+- `by`: the teammate whose chat handed it out, else null; in a chat's `tickets` with `byAt`, since when.
+- `asksIn` (only with `asks`): the teammate in whose chat its question stands. Every other chat that names the ticket shows who asks and the way there instead of the question.
+  Null: it was told before there was such a place, or never got a line; it is then answered wherever it is named. `whoName`: the name of who sits at its desk, when the question stands in another's chat because that one has none.
 - `runsOn`: what the ticket runs on, in the same shape, only when that isn't its teammate's AI and model: a `model` picked for this
   ticket, or a conversation that goes on where the teammate ran before. Else null (also when only the effort differs).
 

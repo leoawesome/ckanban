@@ -10657,6 +10657,15 @@ button.tk-go { cursor: pointer; }
 .tk.asking { display: flex; flex-direction: column; }
 .tk.asking > .tk-go { min-height: 0; padding-bottom: 0; }
 .tk.asking > .tk-place { padding: 0 var(--sp-3h) var(--sp-3); }
+/* It asks in another teammate's chat: who asks, and the button that goes there on a line of its own. */
+.tk[data-tk] { scroll-margin-top: calc(2 * var(--sp-7)); }
+.tk.elsewhere { display: flex; flex-direction: column; }
+.tk.elsewhere > .tk-go { padding-bottom: var(--sp-3h); }
+.tk.elsewhere > .btn { align-self: flex-start; max-width: calc(100% - 2 * var(--sp-3h)); min-height: var(--tap-desk); margin: 0 var(--sp-3h) var(--sp-3); white-space: normal; overflow-wrap: anywhere; }
+.tk.full .tk-words > .tk-asker { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); font-size: var(--fs-md); line-height: 1.45; }
+.tk-asker > :first-child { flex: none; }
+.tk-asker > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.tk-from { font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .tk-answer { min-width: 0; padding: 0 var(--sp-3h) var(--sp-3); }
 .tk-answer > .qcard { margin-top: var(--sp-3); box-shadow: none; }
 .tk-answer .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
@@ -10689,7 +10698,7 @@ button.tk-go { cursor: pointer; }
 .tk.gone .tk-title { font-weight: 400; text-decoration: line-through; }
 @media (hover: hover) { .tk:not(.gone, .cur) > button.tk-go:hover { background: var(--surface-2); } }
 button.tk-go:active { opacity: 0.75; }
-@media (max-width: 720px), (pointer: coarse) { .tk.name > button, .tk > .btn, .tk-go, .tk.has-act .tk-place { min-height: var(--tap); } }
+@media (max-width: 720px), (pointer: coarse) { .tk.name > button, .tk > .btn, .tk.elsewhere > .btn, .tk-go, .tk.has-act .tk-place { min-height: var(--tap); } }
 /* A teammate's visit to another board (Visits.tsx): the words, and what can be done beside them; on a phone the main button has its own line. */
 .tk.visit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3h) var(--sp-2) calc(var(--sp-2) + var(--sp-3h)); }
 .visit-words { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }

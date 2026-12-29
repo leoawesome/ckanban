@@ -41,10 +41,13 @@ export function checkWords(f: NonNullable<PageTicket["followUp"]>, now: number):
   return words[0].toLowerCase() + words.slice(1);
 }
 
-/** Whether a teammate's numbers count a ticket: its chat handed it out. `mates` (for the main one): also when it needs the
- *  user and none of these handed it out, since its lines stand in the main chat. The list beside the chat goes by this too. */
-export const countsFor = (t: PageTicket, by: string, mates?: ReadonlySet<string>): boolean =>
-  t.by === by || (inGroup(t) === "needs" && !!mates && !(t.by && mates.has(t.by)));
+/** Whether a teammate's numbers count a ticket: its chat handed it out, and one that needs the user where its question
+ *  stands (`asksIn`). `mates` (for the main one): also when it needs the user and stands with none of these, since its
+ *  lines are in the main chat. The list beside the chat goes by this too. */
+export const countsFor = (t: PageTicket, by: string, mates?: ReadonlySet<string>): boolean => {
+  const needs = inGroup(t) === "needs", at = (needs && t.asksIn) || t.by;
+  return at === by || (needs && !!mates && !(at && mates.has(at)));
+};
 
 /** How many tickets stand in each group; `by`: only those that count for this teammate (`countsFor`). */
 export function countGroups(tickets: PageTicket[], by?: string, mates?: ReadonlySet<string>): Record<GroupId, number> {
@@ -60,12 +63,18 @@ export function countGroups(tickets: PageTicket[], by?: string, mates?: Readonly
 export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { handle?: string; runsOn?: PageChat["runsOn"] | null };
 export const MatesContext = createContext<readonly Mate[]>([]);
 
-/** Who is on a ticket, for its row: nothing for the main teammate, "Olive", or "Pip on Sonnet 5.6" when it has a model of its own. */
-export function rowWho(t: PageTicket, mates: readonly Mate[]): string | null {
+/** Who is on a ticket, for its row: nothing for the main teammate or the one whose chat it is (`here`), "Olive", or
+ *  "Pip on Sonnet 5.6" when it has a model of its own. Who asks without a chat here is named all the same. */
+export function rowWho(t: PageTicket, mates: readonly Mate[], here?: string): string | null {
   const m = mates.find((x) => x.bot === t.who);
   if (t.runsOn) return m ? `${m.label} on ${modelWords(t.runsOn)}` : modelWords(t.runsOn);
-  return m && !m.main ? m.label : null;
+  if (!m) return t.whoName ?? null;
+  return !m.main && m.bot !== here ? m.label : null;
 }
+
+/** In this chat (`here`) the row only says who asks: the question stands in that teammate's chat. */
+export const asksElsewhere = (t: PageTicket, mates: readonly Mate[], here: string): Mate | null =>
+  (t.state === "asks" && t.asksIn && t.asksIn !== here && mates.find((m) => m.bot === t.asksIn)) || null;
 
 /** Over the open ticket: its teammate, and the model that answers there. */
 export function openWho(t: PageTicket | undefined, mates: readonly Mate[]): { name: string; model: string | null } | null {

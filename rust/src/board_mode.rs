@@ -853,6 +853,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             }),
         });
     }
+    // An alert about a question that stands in the chat of the teammate who works on the ticket opens it there.
+    {
+        let page = Arc::downgrade(&chatpage);
+        let _ = helper.core.asks_in.set(Arc::new(move |board: &str, id: &str| page.upgrade()?.asks_apart(board, id)));
+    }
     // Which tickets a chat hands out is told by the ticket writes and the run loop.
     let _ = core.tickets.chat_page.set(ckanban_board::chatpage::handed::Ear::new(&chatpage));
     chatpage.start();

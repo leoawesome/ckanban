@@ -64,15 +64,15 @@ test("a ticket made on a board asks, gets stuck or is ready: one line for the fi
   expect(row.by ?? null).toBeNull();
 }, 90_000);
 
-test("it woke nobody; the teammate hears of it with the next message, and can't pass on words that don't name it", async () => {
+test("it woke nobody; with the next message the teammate hears of what it works on, and passes on words for that only", async () => {
   expect((await asUser(k.d.url, "GET", chat)).data.entries.filter((e: any) => e.kind === "reply")).toEqual([]);
-  const [r] = await k.say("Blue please", [{ method: "POST", path: `${chat}/answer`, body: { board: "two", ticketId: ids.cakes } }]);
+  const [r] = await k.say("Blue please", [{ method: "POST", path: `${chat}/answer`, body: { board: "one", ticketId: ids.oven } }]);
   expect(r!.status).toBe(409);
-  expect(r!.data.error).toContain("this chat didn't start that ticket");
+  expect(r!.data.error).toBe("That ticket asks the user nothing now.");
   expect((await view(k.d, "two", ids.cakes!)).session.openQuestions).toBe(1);
-  const prompt = heardByAi("Blue please");
-  const [own, other] = prompt.split("Not started from this chat");
-  expect(other).toContain(`"Cakes" (${ids.cakes}, board two) asks the user: "Which colour?"`);
+  // The default teammate works on both of them.
+  const [own, mine] = heardByAi("Blue please").split("Tickets you work on that weren't started from this chat");
+  expect(mine).toContain(`"Cakes" (${ids.cakes}, board two) asks the user: "Which colour?"`);
   expect(own).not.toContain(ids.cakes!);
 }, 60_000);
 

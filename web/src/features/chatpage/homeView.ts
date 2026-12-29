@@ -31,7 +31,7 @@ export const listTitle = (view: HomeView | null | undefined) => (view && !view.a
 
 /** The teammate's own list: its home board, and from other boards what its chat handed out or its "needs you" counts. Not
  *  everything it works on: a default teammate would bring back all boards. */
-export const inView = (t: PageTicket, v: HomeView) => t.board === v.board.slug || countsFor(t, v.bot, v.mates);
+export const inView = (t: PageTicket, v: HomeView) => t.board === v.board.slug || t.by === v.bot || countsFor(t, v.bot, v.mates);
 export const viewed = (tickets: PageTicket[], view: HomeView | null | undefined) => (view && !view.all ? tickets.filter((t) => inView(t, view)) : tickets);
 
 /** Under the heading, only while the list has such tickets. */

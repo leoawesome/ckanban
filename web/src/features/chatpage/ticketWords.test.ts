@@ -28,6 +28,11 @@ test("the main teammate also counts what needs the user and nobody in the list h
   expect(countGroups(all, "b")).toEqual({ needs: 1, check: 0, working: 0, waiting: 0, snoozed: 0, done: 0 });
 });
 
+test("a question counts with the teammate in whose chat it stands, not with the one who handed the ticket out", () => {
+  const all = [{ ...t("asks", "a"), asksIn: "b" }, { ...t("asks"), asksIn: "b" }, { ...t("asks", "b"), asksIn: "a" }, t("stuck", "a")];
+  expect([countGroups(all, "a", new Set(["a", "b"])).needs, countGroups(all, "b").needs, countGroups(all).needs]).toEqual([2, 2, 4]);
+});
+
 test("a rest whose time has passed names no time any more", () => {
   const ago = new Date(Date.now() - 60_000).toISOString();
   expect(askWords({ ...t("waiting"), rests: { until: ago, auto: true } })).toBe("Paused at a usage limit, goes on by itself");
@@ -52,6 +57,13 @@ test("a row names its teammate only when it isn't the main one, and a model only
   expect([by("p"), by("o"), by("p", on("sonnet", "Sonnet 5.6")), by("gone"), by(null)].map((x) => rowWho(x, mates))).toEqual([null, "Olive", "Pip on Sonnet 5.6", null, null]);
   expect([by("p"), by("o"), by("p", on("sonnet", "Sonnet 5.6")), by("m"), by("gone"), undefined].map((x) => openWho(x, mates)))
     .toEqual([{ name: "Pip", model: "Opus 5.6" }, { name: "Olive", model: "Codex default" }, { name: "Pip", model: "Sonnet 5.6" }, { name: "Moss", model: null }, null, null]);
+});
+
+test("a row leaves out the teammate whose chat it is, and names one who asks without a chat here", () => {
+  const mates = [{ bot: "p", label: "Pip", main: true }, { bot: "o", label: "Olive", main: false }];
+  expect(rowWho({ ...t("asks"), who: "o" }, mates, "o")).toBeNull();
+  expect(rowWho({ ...t("asks"), who: "o" }, mates, "p")).toBe("Olive");
+  expect(rowWho({ ...t("asks"), who: "gone", whoName: "Fern" }, mates, "p")).toBe("Fern");
 });
 
 test("over an open ticket a teammate's default model isn't named: the ticket's own board can have another", () => {

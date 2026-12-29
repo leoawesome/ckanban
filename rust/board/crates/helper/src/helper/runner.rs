@@ -975,7 +975,7 @@ impl HelperRunner {
                 self.st_set("nightWokeFor", send.one_line.clone());
             }
         }
-        (self.emit)(json!({ "type": "helper.message", "id": id, "level": "urgent", "oneLine": send.one_line, "ticket": super::core::tap_ticket(&message) }));
+        (self.emit)(json!({ "type": "helper.message", "id": id, "level": "urgent", "oneLine": send.one_line, "ticket": super::core::tap_ticket(&message), "chat": self.core.tap_chat(&message).await }));
         (ok, keys, steps.len())
     }
 
@@ -1172,7 +1172,7 @@ impl HelperRunner {
                 st.waits.update(rs(r, "key"), patch);
             }
         }
-        (self.emit)(json!({ "type": "helper.message", "id": id, "level": "reminder", "oneLine": one_line, "ticket": super::core::tap_ticket(&message) }));
+        (self.emit)(json!({ "type": "helper.message", "id": id, "level": "reminder", "oneLine": one_line, "ticket": super::core::tap_ticket(&message), "chat": self.core.tap_chat(&message).await }));
     }
 
     // ---------- summaries ----------

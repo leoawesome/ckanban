@@ -280,7 +280,7 @@ test("a hidden teammate's ticket asks in the main teammate's chat, and in its ow
   const gate = s.gate("moss");
   const text = "Moss, start the fern job";
   s.set("ferns", [{ ...form("Which pot?"), waitFile: gate.file }, form("Which shelf?"), done]);
-  writeFileSync(plan, JSON.stringify([{ match: text, calls: [{ method: "POST", path: T("one"), body: { title: "Ferns", body: "[fake:ferns]", status: "ready", mode: "auto" } }] }]));
+  writeFileSync(plan, JSON.stringify([{ match: text, calls: [{ method: "POST", path: T("one"), body: { title: "Ferns", body: "[fake:ferns]", status: "ready", mode: "auto", teammate: moss } }] }]));
   expect((await asUser(d.url, "POST", `/api/chat-page/chats/${moss}/messages`, { text, typed: true })).status).toBe(202);
   const at = (bot: string) => { const dir = file(`one/${bot}`); return existsSync(dir) ? readdirSync(dir).sort().flatMap((f) => readJsonl(join(dir, f))).filter((l: any) => l.title === "Ferns") : []; };
   const id = await until(() => at(moss)[0]?.ticketId, 30_000, "the fern ticket");
@@ -295,7 +295,8 @@ test("a hidden teammate's ticket asks in the main teammate's chat, and in its ow
     hide([]);
     await asUser(d.url, "POST", `${T("one")}/${id}/chat`, { text: "The blue pot", typed: true });
     await until(() => at(moss).some((l: any) => l.text === "Which shelf?"), 25_000, "the next question in its own chat");
-    expect(at(defaultId)).toHaveLength(1);
+    // The first one stood with the main teammate: at most a quiet line there says where it went.
+    expect(at(defaultId).filter((l: any) => l.what !== "asking")).toHaveLength(1);
   } finally { gate.release(); hide([]); }
 }, 120_000);
 

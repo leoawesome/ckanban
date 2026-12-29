@@ -97,11 +97,14 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
     setSide("tickets");
     onPlace({ ...place, ticket: { board: t.board, id: t.id } });
   };
+  /** Another teammate's chat, at the question of a ticket. Open beside the chat, the ticket would take its question along. */
+  const toAsks = (bot: string, { board, id }: TicketToOpen) =>
+    onPlace({ bot, ticket: place.ticket && keyOf(place.ticket) === keyOf({ board, id }) ? null : place.ticket, asks: { board, id } });
   /** The browser has the whole window. */
   const [webFull, setWebFull] = useState(false);
   /** In its place: no room for both, or the whole window. */
   const hidden = web && (!wide || webFull);
-  const mates = { page, chat, tickets: all.tickets, onPick: (bot: string) => onPlace({ ...place, bot }) };
+  const mates = { page, chat, tickets: all.tickets, onPick: (bot: string) => onPlace({ bot, ticket: place.ticket }) };
   const list = <TeammateList {...mates}
     foot={wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
   const tickets = !phone && (wide || side === "tickets");
@@ -115,7 +118,7 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
     <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web ? " web" : ""}`}>
       {!phone && (wide || side === "mates") && list}
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
-        onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
+        onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} onOpenTeammate={onOpenTeammate} />
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} onClose={onCloseWeb} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}

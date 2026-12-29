@@ -1765,3 +1765,53 @@ test("a file dropped anywhere in the chat goes into the message box, once; the b
   expect([await drag("dragover", message, []), await drag("drop", message, []), box().className]).toEqual([false, false, ""]);
   expect(names()).toHaveLength(4);
 });
+
+const mossAsks = (id: string, more: object = {}) => ({ ...asksForm(id), who: MOSS, asksIn: MOSS, by: PIP, byAt: at, ...more });
+test("a ticket another teammate works on: this chat says who asks, and its button opens that one's chat at the question", async () => {
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss", { fresh: 1 })];
+  entries = [reply("r1", "Moss is on it.", { tickets: [named("Roses")] }), { ...newsOf("n1", "Roses"), what: "asking" }];
+  tickets = [mossAsks("Roses")]; all = tickets;
+  await open();
+  const row = () => document.querySelector<HTMLElement>(".chatp-chat .tk[data-tk]")!;
+  expect(row().textContent).toMatch(/Needs you.*Roses.*Moss has a question for you.*Open Moss's chat/);
+  expect(document.querySelector(".chatp-chat .qcard")).toBeNull();
+  expect(row().textContent).not.toContain("Which cover?");
+  // Counted with the one who asks.
+  const mates = [...document.querySelectorAll(".chatp-mate")].map((m) => m.textContent!);
+  expect([mates[0].includes("needs you"), mates[1].includes("1 needs you")]).toEqual([false, true]);
+  const into: Element[] = [];
+  Element.prototype.scrollIntoView = function () { into.push(this); };
+  entries = [newsOf("n2", "Roses")];
+  button("Open Moss's chat").click();
+  await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss" && place.asks === undefined);
+  expect(into).toEqual([row()]);
+  expect(row().contains(document.activeElement)).toBe(true);
+  expect(row().querySelector(".qcard")).toBeTruthy();
+  expect(document.querySelector(".tk-from")!.textContent).toMatch(/^Pip gave me this ticket at \d\d:\d\d$/);
+});
+
+test("once it is answered, or when who asks has no chat here, the row sends the user nowhere", async () => {
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss")];
+  entries = [newsOf("n1", "Roses"), newsOf("n2", "Ferns")];
+  tickets = [mossAsks("Roses", { state: "working", answer: null, asksIn: null }), mossAsks("Ferns", { who: "gone", whoName: "Fern", asksIn: PIP })];
+  await open();
+  const [roses, ferns] = [...document.querySelectorAll<HTMLElement>(".chatp-chat .tk[data-tk]")];
+  expect(roses.textContent).toContain("Working");
+  expect(document.querySelector(".tk.elsewhere")).toBeNull();
+  expect(ferns.querySelector(".qcard")).toBeTruthy();
+  expect(ferns.textContent).toContain("Flower shop · Fern");
+});
+
+test("a chat opened at a question looks further back for it, a few pages at a time", async () => {
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss")];
+  entries = [{ ...newsOf("n1", "Roses"), what: "asking" }];
+  tickets = [mossAsks("Roses")];
+  await open();
+  Element.prototype.scrollIntoView = () => {};
+  const view = (list: any[], before: string | null) => () => Response.json({ bot: MOSS, home: "shop", chat: null, entries: list, older: before, tickets: list.length > 1 ? { "shop/Roses": tickets[0] } : {} });
+  let reads = 0;
+  answers[`GET chats/${MOSS}`] = () => (reads++ ? view([said("u0", "Hello"), newsOf("n0", "Roses")], null) : view([said("u9", "Later")], "p1"))();
+  button("Open Moss's chat").click();
+  await until(() => document.querySelector(".chatp-chat .tk[data-tk]") && place.asks === undefined);
+  expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Moss");
+});

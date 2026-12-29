@@ -21,7 +21,7 @@ export const Words = memo(function Words({ text, writing }: { text: string; writ
 });
 export const shownReply = (text: string) => replyText(splitReplies(text).text);
 
-export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onChange, retry, cut, under, visits, who }: {
+export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onAsks, onChange, retry, cut, under, visits, who }: {
   rows: ChatRow[];
   tickets: Record<string, PageTicket>;
   current: string | null;
@@ -34,6 +34,8 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   /** The teammate that read the last message. */
   seen?: string;
   onOpenTicket: (t: TicketToOpen) => void;
+  /** Opens another teammate's chat at this ticket's question. */
+  onAsks: (bot: string, t: TicketToOpen) => void;
   /** Change beside "Saved": what the teammate keeps in mind. */
   onChange: () => void;
   /** Send the question of a reply that was cut off again. */
@@ -62,7 +64,7 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   const away = (visits?.live ?? []).filter((v) => !again(v));
   const sentBy = (asked: number) => rows.findLast((r) => r.kind === "reply" && r.e.asked === asked)?.uuid;
   const list = (r: ChatRow, i: number) => r.tickets.some((t) => place(t.key, i) !== "none") && (
-    <TicketRows list={r.tickets} tickets={tickets} place={(k) => place(k, i)} current={current} round={round} onOpen={onOpenTicket}
+    <TicketRows list={r.tickets} tickets={tickets} place={(k) => place(k, i)} current={current} round={round} chat={{ bot: who.bot, onAsks }} onOpen={onOpenTicket}
       onHold={(key, inside) => setHeld((h) => (h?.key === key && h.row === r.uuid ? (inside ? h : null) : inside ? { key, row: r.uuid } : h))} />
   );
   const loose = away.filter((v) => !sentBy(v.asked));

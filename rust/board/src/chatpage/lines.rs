@@ -15,12 +15,15 @@ use super::Place;
 
 /// The kinds that are rows of their own in the chat. `handed` and `saved` belong to the reply they came with.
 pub const NEWS: [&str; 5] = ["asks", "ready", "stuck", "done", "reminder"];
+/// Another teammate's question about a ticket this chat handed out stands in that one's own chat (`desk.rs`). A row of its
+/// own that is no news, and an `asks` line above it about the same ticket is none any more.
+pub const ASKING: &str = "asking";
 /// Another teammate wrote to this one (`asked.rs`). A row of its own that is no news: it counts nowhere.
 pub const ASKED: &str = "asked";
 
 #[derive(Clone, Debug, Default)]
 pub struct Line {
-    /// `asks`, `ready`, `stuck`, `done` (a ticket), `reminder`, `handed` (a ticket), `saved` or `asked`.
+    /// `asks`, `ready`, `stuck`, `done` (a ticket), `reminder`, `handed` (a ticket), `saved`, `asking` (a ticket) or `asked`.
     pub what: String,
     /// The ticket: its board and id.
     pub ticket: Option<(String, String)>,
@@ -57,7 +60,19 @@ pub fn is_news(l: &Value) -> bool {
 
 /// Whether the page shows it as a row of its own.
 pub fn is_row(l: &Value) -> bool {
-    is_news(l) || l["what"] == ASKED
+    is_news(l) || l["what"] == ASKED || l["what"] == ASKING
+}
+
+/// The news among lines that come newest first, without a question that went to another chat since (`ASKING`).
+pub fn news_still_here() -> impl Fn(&Value) -> bool {
+    let gone = std::cell::RefCell::new(std::collections::HashSet::new());
+    move |l| {
+        let k = || (l["board"].to_string(), l["ticketId"].to_string());
+        if l["what"] == ASKING {
+            gone.borrow_mut().insert(k());
+        }
+        is_news(l) && !(l["what"] == "asks" && gone.borrow().contains(&k()))
+    }
 }
 
 /// A board's slug and a teammate's id are folder names here.
@@ -219,6 +234,17 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_that_went_to_another_chat_is_no_news_here_and_the_next_one_is() {
+        let l = |what: &str, id: &str| json!({ "what": what, "board": "one", "ticketId": id });
+        let news = |lines: &[Value]| {
+            let keep = news_still_here();
+            lines.iter().rev().filter(|l| keep(l)).map(|l| format!("{}:{}", l["what"].as_str().unwrap(), l["ticketId"].as_str().unwrap())).collect::<Vec<_>>()
+        };
+        assert_eq!(news(&[l("stuck", "a"), l("asks", "a"), l("asks", "b"), l("asking", "a")]), ["asks:b", "stuck:a"]);
+        assert_eq!(news(&[l("asking", "a"), l("asks", "a")]), ["asks:a"]);
+    }
 
     #[test]
     fn a_line_that_may_be_missing_is_told_apart_from_no_line() {

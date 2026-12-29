@@ -2,7 +2,8 @@
 //! the user's own message of this very turn (`QuickChats::page_turn`) and gives them to the ticket as the user's answer
 //! (`RunLoop::answer_from_chat`). Nothing the teammate sends is ever used as words: other fields are not even read.
 //!
-//! Three things let a message through to a ticket: this chat handed it out, the message names it, or the teammate's reply
+//! Four things let a message through to a ticket: this chat handed it out, its teammate works on it and the question stands
+//! here (`stands_here` in `desk.rs`; the ticket stays the other chat's then), the message names it, or the teammate's reply
 //! right above the message asked about that ticket alone (`asked_above`), so a plain "Gold" can only mean it. The board
 //! finds the last one out itself, from the saved reply, the chat's lines and the ticket. What it can't be sure of counts
 //! as no. That a yes to sending, paying, deleting or publishing doesn't go this way is the teammate's rule (`PAGE_RULE`),
@@ -139,7 +140,7 @@ impl ChatPage {
         // News, or a ticket the reply itself started or wrote to: its row stands under the reply.
         let Some(lines) = self.lines.between_sure(at, above.began - 1.0, turn.typed as f64) else { return Err("lines") };
         let other = |l: &Value| l["what"] == "handed" && (l["board"] != slug || l["ticketId"] != x.t.id.as_str());
-        if lines.iter().any(|l| other(l) || super::lines::is_news(l) && super::lines::ms(l) > above.done) {
+        if lines.iter().any(|l| other(l) || super::lines::is_row(l) && l["what"] != super::lines::ASKED && super::lines::ms(l) > above.done) {
             return Err("news");
         }
         let Some(rest) = names_only(&above.text, &x.t.title, &x.t.id) else { return Err("names") };
@@ -234,16 +235,18 @@ impl ChatPage {
         let record = self.record().map_err(|e| (500, e))?;
         let before = |when: &str| time::parse_date(when).is_some_and(|m| m <= turn.typed as f64);
         let entry = record.get(&(slug.to_string(), speaker.id.clone())).filter(|e| e.at == *at);
+        let here = self.stands_here(&(slug.to_string(), speaker.id.clone()), at);
         let named = names(&turn.text, &seen.t);
+        // At its teammate's own desk only the very question that stands here is known to be the one they mean.
         // One that became this chat's in this very reply doesn't count: a message to the ticket can't stand in for the
         // user naming it.
-        let own = entry.is_some_and(|e| before(&e.since));
+        let own = entry.is_some_and(|e| before(&e.since)) || here.as_ref().is_some_and(|h| h.state == q.state && before(&h.told_at));
         let theirs = named || own || self.asked_above(at, slug, &seen, &q, &turn).map_err(|why| eprintln!("[board] chat page: {slug}/{}: no plain answer ({why})", seen.t.id)).is_ok();
-        if entry.is_none() && !theirs {
+        if entry.is_none() && here.is_none() && !theirs {
             return Err(no(409, NOT_THIS_CHAT));
         }
         // Answered a message since, the same question still stands: the chat was told of it before the user wrote.
-        let told_before = entry.is_some_and(|e| e.told.as_deref() == Some(&q.state) && before(&e.told_at));
+        let told_before = entry.is_some_and(|e| e.told.as_deref() == Some(&q.state) && before(&e.told_at)) || here.as_ref().is_some_and(|h| h.state == q.state && before(&h.told_at));
         if q.asked > turn.typed as f64 && !told_before {
             return Err(no(409, ASKED_LATER));
         }
@@ -272,7 +275,12 @@ impl ChatPage {
             (e.status, e.message)
         })?;
         // It reports here from now on. The answer is in: a record that can't be saved must not make it look refused.
-        if let Err(e) = self.hand_out(at, slug, &speaker.id, &speaker.title, None) {
+        // At its teammate's own desk it goes on reporting to the chat that started it, if one did.
+        let reports = match here.filter(|h| h.by.as_ref().is_some_and(|b| b != at)) {
+            Some(_) => self.under_reply(at, &(slug.to_string(), speaker.id.clone()), &speaker.title, Some(turn.ms)),
+            None => self.hand_out(at, slug, &speaker.id, &speaker.title, None),
+        };
+        if let Err(e) = reports {
             eprintln!("[board] chat page: {slug}/{}: {e}", speaker.id);
         }
         Ok(json!({ "ok": true, "board": slug, "ticketId": q.to, "title": t.title, "text": turn.text }))

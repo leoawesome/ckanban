@@ -186,7 +186,9 @@ export function readFromHash(hash: string): { id: string; hash: string } | null 
   try {
     id = decodeURIComponent(id);
   } catch {}
-  return id ? { id, hash: m[1] } : null;
+  // A tap that opens a chat at a question keeps the question (hash.ts, chatRoute).
+  const asks = /[?&](asks=[^&]+)/.exec(hash)?.[1];
+  return id ? { id, hash: m[1] + (asks ? `?${asks}` : "") } : null;
 }
 
 /** The message route in a hash: null when it isn't one; id null for the Inbox. */

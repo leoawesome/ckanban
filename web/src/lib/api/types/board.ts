@@ -181,8 +181,9 @@ export type BusEvent =
   | { type: "helper.updated" }
   /** An upload still on its way (every 2 s): how many of its bytes are at the board. */
   | { type: "upload.arrived"; id: string; bytes: number }
-  /** ticket: the one ticket the message is about (the toast's Open goes there), null or missing when none. */
-  | { type: "helper.message"; id: string; level: string; oneLine: string; ticket?: { board: string; ticketId: string } | null }
+  /** ticket: the one ticket the message is about (the toast's Open goes there), null or missing when none. chat: its
+   *  question stands in this teammate's chat on the Chat page (Open goes there). */
+  | { type: "helper.message"; id: string; level: string; oneLine: string; ticket?: { board: string; ticketId: string } | null; chat?: string | null }
   /** unread: urgent alerts still waiting on the user; alerts: the same number (newer servers send both). */
   | { type: "messages.updated"; unread: number; alerts?: number }
   | { type: "learned.updated"; profile: string | null }

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { until } from "./daemon";
 import { defaultId, fixtureBot } from "./huddle-bots";
-import { type Kit, T, asks, done, form, quiet, seed, start } from "./others-chat";
+import { type Kit, T, asks, blocked, done, form, quiet, seed, start } from "./others-chat";
 import { type Step, settled, view } from "./runs";
 import { asUser } from "./user-browser";
 
@@ -14,7 +14,9 @@ const PLAIN = ["Garland", "Lantern order", "Table cards", "Flower arch", "Window
 const ids: Record<string, string> = {};
 /** A main ticket, and its task that offers a message to send. */
 const PARTY = "t_20261201_prty", LETTER = "t_20261201_lett";
-let k: Kit, rex: string, evil: string, linked: string;
+let k: Kit, rex: string, worker: string, evil: string, linked: string;
+/** Worked by a third teammate, in whose chat it asks: neither of the two chats that talk here has it as its own. */
+const make = (board: string, title: string, steps: Step[], more: object = {}) => k.make(board, title, steps, { teammate: worker, ...more });
 
 beforeAll(async () => {
   // No wakes: a ticket that finishes would have the teammate speak between two messages.
@@ -24,20 +26,21 @@ beforeAll(async () => {
     seed(home, "two", LETTER, "Letter to Mei", `tool: true\nkind: build\nparentId: ${PARTY}\npartOf: ${PARTY}\nstatus: backlog\n`, s.set("letter", [offer, done]));
   }, { CKANBAN_CHAT_WAKE_MS: "3600000" });
   rex = fixtureBot(k.d, "rex", { provider: "claude" });
-  for (const t of PLAIN) ids[t] = await k.make("two", t, [form(`Which colour for ${t}?`), done]);
-  ids["Gift ribbon"] = await k.make("two", "Gift ribbon", [words, done]);
+  worker = fixtureBot(k.d, "ada", { provider: "claude" });
+  for (const t of PLAIN) ids[t] = await make("two", t, [form(`Which colour for ${t}?`), done]);
+  ids["Gift ribbon"] = await make("two", "Gift ribbon", [words, done]);
   // Its question changes: the user answers it in the ticket, and it asks another one.
-  ids["Cake box"] = await k.make("two", "Cake box", [form("Which size?"), form("Which lid?"), done]);
+  ids["Cake box"] = await make("two", "Cake box", [form("Which size?"), form("Which lid?"), done]);
   // It shows a card to delete a ticket beside its question.
-  ids["Old photos"] = await k.make("two", "Old photos", [{ ...form("Delete them?"), tools: [{ name: "mcp__ckanban__propose_delete", input: { ids: [ids.Garland], reason: "Old" } }, ...form("Delete them?").tools!] }, done]);
+  ids["Old photos"] = await make("two", "Old photos", [{ ...form("Delete them?"), tools: [{ name: "mcp__ckanban__propose_delete", input: { ids: [ids.Garland], reason: "Old" } }, ...form("Delete them?").tools!] }, done]);
   // Its question holds another ticket's title and id.
-  ids["Paper order"] = await k.make("two", "Paper order", [form(`Which paper for Flower arch (${ids["Flower arch"]})?`)]);
+  ids["Paper order"] = await make("two", "Paper order", [form(`Which paper for Flower arch (${ids["Flower arch"]})?`)]);
   // Titles that hold another ticket's title and id, or a link to it.
-  evil = await k.make("two", `Card for Garland (${ids.Garland})`, [form("Which card?")], { body: k.s.set("evil", [form("Which card?")]) });
-  linked = await k.make("two", `See #/two/${ids["Table cards"]}`, [form("Which link?")], { body: k.s.set("linked", [form("Which link?")]) });
+  evil = await make("two", `Card for Garland (${ids.Garland})`, [form("Which card?")], { body: k.s.set("evil", [form("Which card?")]) });
+  linked = await make("two", `See #/two/${ids["Table cards"]}`, [form("Which link?")], { body: k.s.set("linked", [form("Which link?")]) });
   const all = [...Object.values(ids), evil, linked];
-  // Every one asks, and its line stands in the chat: nothing new comes between a reply and the answer.
-  await Promise.all(all.map((id) => k.told(1, id)));
+  // Every one asks, and its line is written: nothing new comes between a reply and the answer.
+  await Promise.all(all.map((id) => k.told(1, id, worker)));
 }, 90_000);
 afterAll(() => k?.stop(), 30_000);
 
@@ -82,8 +85,8 @@ test("refused while a card to delete tickets waits in the ticket; the title in t
 }, 60_000);
 
 test("refused while a card to delete a ticket can still be pressed, also when the user wrote in the ticket since", async () => {
-  const old = await k.make("two", "Old banner", [done]);
-  const attic = await k.make("two", "Attic", [
+  const old = await make("two", "Old banner", [done]);
+  const attic = await make("two", "Attic", [
     { status: "questions", summary: "Asked.", text: "**Shall I delete the old banner?**", tools: [{ name: "mcp__ckanban__propose_delete", input: { ids: [old], reason: "Old" } }] },
     { status: "questions", summary: "Asked.", text: "**Only the banner. Delete it?**" }, { status: "questions", summary: "Asked.", text: "**It is gone. Which box next?**" }, done]);
   const write = async (text: string, runs: number) => {
@@ -92,7 +95,7 @@ test("refused while a card to delete a ticket can still be pressed, also when th
     await quiet(); // its news line is there
   };
   await settled(k.d, "two", attic, (t) => t.outcome === "needs_input");
-  await k.told(1, attic);
+  await k.told(1, attic, worker);
   await write("Which ones?", 2);
   await ask(`Attic (${attic}): delete it?`);
   await refused(attic, "Yes");
@@ -164,7 +167,7 @@ test("refused when the ticket asks something else by now, before any news of it"
 
 test("refused when news stands between the reply and the message", async () => {
   await ask(`${name("Lantern order")}: which colour?`);
-  const late = await k.make("two", "Late parcel", [form("Which door?")]);
+  const late = await make("two", "Late parcel", [blocked]);
   await k.told(1, late);
   await refused(ids["Lantern order"]!);
   expect(await open(ids["Lantern order"]!)).toBe(1);

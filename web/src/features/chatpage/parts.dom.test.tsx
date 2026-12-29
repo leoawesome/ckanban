@@ -146,7 +146,7 @@ test("the row of a ready plan says what the plan says above its request; the lis
   function Rows() {
     const [{ now, open }, setNow] = useState({ now: plan, open: false });
     show = (now, open = false) => setNow({ now, open });
-    return createElement("div", null, createElement(TicketRows, { list, tickets: { "east/t_plan": now }, place: () => "now", current: open ? "east/t_plan" : null, onOpen: () => {} }), createElement(TicketsSide, { all: useAllTickets(), ticket: null, onOpen: () => {}, onBack: () => {} }));
+    return createElement("div", null, createElement(TicketRows, { chat: { bot: "p" }, list, tickets: { "east/t_plan": now }, place: () => "now", current: open ? "east/t_plan" : null, onOpen: () => {} }), createElement(TicketsSide, { all: useAllTickets(), ticket: null, onOpen: () => {}, onBack: () => {} }));
   }
   start(Rows);
   await wait(() => get(".tk") && row("east/t_plan"));
@@ -350,14 +350,14 @@ test("with nothing but waiting tickets the phone's line still opens the list", a
 
 test("in the chat a ticket that waits for its check says when, without Start work or an answer box", async () => {
   const list = [{ key: "east/t_soon", board: "east", id: "t_soon", title: "Gift wrap" }];
-  start(() => createElement(TicketRows, { list, tickets: { "east/t_soon": checks("east", "t_soon", "Gift wrap", 2) }, place: () => "now", current: null, onOpen: () => {} }));
+  start(() => createElement(TicketRows, { chat: { bot: "p" }, list, tickets: { "east/t_soon": checks("east", "t_soon", "Gift wrap", 2) }, place: () => "now", current: null, onOpen: () => {} }));
   const line = await wait(() => get(".tk"));
   expect([line.querySelector(".tk-state")!.textContent, line.querySelector(".tk-words")!.textContent, line.className, all("button").length]).toEqual(["Waiting · follows up in 2 hours", "Gift wrapCorner bakery", "tk full", 1]);
 });
 
 test("in the chat a snoozed ticket is one line with its end, without its question", async () => {
   const list = [{ key: "east/t_nap", board: "east", id: "t_nap", title: "Rose page" }];
-  start(() => createElement(TicketRows, { list, tickets: { "east/t_nap": nap("east", "t_nap", "Rose page") }, place: () => "now", current: null, onOpen: () => {} }));
+  start(() => createElement(TicketRows, { chat: { bot: "p" }, list, tickets: { "east/t_nap": nap("east", "t_nap", "Rose page") }, place: () => "now", current: null, onOpen: () => {} }));
   const line = await wait(() => get(".tk"));
   expect([line.querySelector(".tk-state")!.textContent, line.querySelector(".tk-words")!.textContent, line.className, all("button").length]).toEqual(["Snoozed · back in 1h", "Rose pageCorner bakery", "tk", 1]);
 });

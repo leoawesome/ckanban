@@ -28,7 +28,7 @@ const PIP = "a".repeat(32);
 const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after?: (d: Daemon) => Promise<void> }> = {
   mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
   feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
-  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news; tell Pip to ask Mira something", tickets: chatPage, after: mira },
+  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news; a ticket Mira works on asks in her chat; tell Pip to ask Mira something", tickets: chatPage, after: mira },
   usage: { about: "Plan usage: what used the 5-hour limit now and in earlier sessions, on three boards", tickets: usage },
   huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
 };
@@ -398,14 +398,23 @@ function chatPage(b: Board): void {
 /** A second teammate, and what the stand-ins say when Pip is told to ask her something. */
 async function mira(d: Daemon): Promise<void> {
   const { fixtureBot } = await import("../test/contract/huddle-bots");
-  fixtureBot(d, "mira", { provider: "claude" }, "Mira");
+  const { asUser } = await import("../test/contract/user-browser");
+  const who = fixtureBot(d, "mira", { provider: "claude" }, "Mira");
   const ask = "The price tags print too small to read from the counter. When can this be fixed?";
   writeFileSync(join(ROOT, "plan.json"), JSON.stringify([
     { match: "What did Pip", text: "Pip asked when the price tags can be fixed. I said today, after one test print." },
     { match: "you wrote to are through", text: "Mira can fix it today. The tag template uses the small size, and it needs one test print." },
     { match: ask, text: "The tag template uses the small size. I can fix it today; it needs one test print." },
+    { match: "size labels", calls: [{ method: "POST", path: `/api/profiles/${SLUG}/tickets`, body: { title: "Size labels for the cake boxes", body: "[fake:labels]", status: "ready", mode: "auto", teammate: who } }], text: "Mira is on it." },
     { match: "Mira", calls: [{ method: "POST", path: "/api/chat-page/ask", body: { teammate: "Mira", message: ask } }], text: "I'm asking Mira." },
   ]));
+  // Handed out by Pip and worked by Mira: its question stands in her chat, some seconds later.
+  const form = [{ question: "How big should the size be on the label?", options: [{ label: "As big as the price", description: "Easy to read from the counter", recommended: true }, { label: "Half as big", description: "Leaves room for the name of the cake" }], multiSelect: false }];
+  writeFileSync(join(ROOT, "scripts", "labels.json"), JSON.stringify([
+    { status: "questions", summary: "Asked how big the size should be.", text: "The labels are drawn. One question before I print them.", tools: [{ id: "tu_labels", name: "mcp__ckanban__ask_questions", input: { questions: form } }] },
+    { status: "done", summary: "The labels are printed.", text: "The labels are printed.", tryIt: "Look at a label from the counter." },
+  ]));
+  await asUser(d.url, "POST", `/api/chat-page/chats/${PIP}/messages`, { text: "Make size labels for the cake boxes", typed: true });
 }
 
 function huddleHost(b: Board): void {

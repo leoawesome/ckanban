@@ -97,6 +97,8 @@ pub struct HelperCore {
     job_ai: RwLock<Option<String>>,
     /// The @handle of who does it, without the @: `by.name` is a personal teammate's permanent code, never shown.
     job_handle: RwLock<Option<String>>,
+    /// The teammate in whose chat on the Chat page a ticket's question stands (board, ticket), when an alert opens it there.
+    pub asks_in: std::sync::OnceLock<Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>>,
     /// When the user last sent a ticket message, on any board (`user_typed`).
     typed_at: Mutex<Option<f64>>,
 }
@@ -193,6 +195,7 @@ impl HelperCore {
             job_off: RwLock::new(None),
             job_ai: RwLock::new(None),
             job_handle: RwLock::new(None),
+            asks_in: Default::default(),
             typed_at: Mutex::new(None),
         })
     }
@@ -705,6 +708,13 @@ impl HelperCore {
         self.lock().messages.get(id)
     }
 
+    /// The teammate whose chat a tap on this alert opens: the one that asks there about its ticket. None: the ticket.
+    pub async fn tap_chat(&self, m: &Msg) -> Option<String> {
+        let (of, t) = (self.asks_in.get()?.clone(), tap_ticket(m));
+        let (board, id) = (t["board"].as_str()?.to_string(), t["ticketId"].as_str()?.to_string());
+        tokio::task::spawn_blocking(move || of(&board, &id)).await.ok().flatten()
+    }
+
     /// Stores the message and sends it.
     pub async fn send(&self, m: NewMessage, out: OutBody, only: Option<&[String]>) -> (Msg, Vec<Value>) {
         let message = self.add_message(m);
@@ -721,6 +731,9 @@ impl HelperCore {
         full.insert("ticket".into(), tap_ticket(message));
         if let Some(page) = tap_page(message) {
             full.insert("tapPage".into(), page.into());
+        }
+        if let Some(bot) = self.tap_chat(message).await {
+            full.insert("tapChat".into(), bot.into());
         }
         let settings = self.settings();
         let record = |results: &[Value]| {

@@ -1,6 +1,6 @@
 // The tickets under a reply, and the board's news: the state once, the title, "Board · who", and what the user can do: a question is
 // answered right there. One that asks for nothing is a single line, and an older place of a ticket is only its name.
-import { useContext, useEffect, useState } from "react";
+import { Fragment, useContext, useEffect, useState } from "react";
 import type { PageTicket } from "../../lib/api";
 import { useNow } from "../../hooks/useNow";
 import { snoozedText } from "../../lib/snooze";
@@ -10,7 +10,7 @@ import { AnswerHere } from "./AnswerHere";
 import { useListed, useRowAnswer } from "./answers";
 import { unknownTicket, type NamedTicket, type TicketPlace } from "./chatRows";
 import { markDone } from "./markDone";
-import { askWords, checksItself, checkWords, MatesContext, pausedItself, rowWho, STATE_WORDS } from "./ticketWords";
+import { asksElsewhere, askWords, checksItself, checkWords, MatesContext, pausedItself, rowWho, STATE_WORDS } from "./ticketWords";
 import type { TicketToOpen } from "./place";
 
 export function MateFace({ who, size }: { who: string; size: number }) {
@@ -38,7 +38,10 @@ function useSettled(at: string | null, news: boolean): boolean {
   return !(wait > 0);
 }
 
-export function TicketRows({ list, tickets, place, current, round = 0, onHold, onOpen }: {
+/** Whose chat the rows stand in, and the way to a question in another's. */
+export interface RowsIn { bot: string; onAsks?: (bot: string, t: TicketToOpen) => void }
+
+export function TicketRows({ list, tickets, place, current, round = 0, chat, onHold, onOpen }: {
   list: NamedTicket[];
   /** Every named ticket as it is now, by `<board>/<id>`. */
   tickets: Record<string, PageTicket>;
@@ -48,6 +51,7 @@ export function TicketRows({ list, tickets, place, current, round = 0, onHold, o
   current: string | null;
   /** Counts the times a ticket lay over the chat: the forms then read again what was picked there. */
   round?: number;
+  chat: RowsIn;
   /** The user went into this ticket's question, or out of it. */
   onHold?: (key: string, inside: boolean) => void;
   onOpen: (t: TicketToOpen) => void;
@@ -57,10 +61,22 @@ export function TicketRows({ list, tickets, place, current, round = 0, onHold, o
       {list.map((n) => {
         const at = place(n.key);
         return at === "none" ? null : at === "name" ? <TicketName key={n.key} n={n} now={tickets[n.key]} onOpen={onOpen} />
-          : <TicketRow key={n.key} n={n} now={tickets[n.key]} current={current === n.key} round={round} onHold={onHold} onOpen={onOpen} />;
+          : <Fragment key={n.key}>
+            <GaveMe n={n} t={tickets[n.key]} here={chat.bot} />
+            <TicketRow n={n} now={tickets[n.key]} current={current === n.key} round={round} chat={chat} onHold={onHold} onOpen={onOpen} />
+          </Fragment>;
       })}
     </ul>
   );
+}
+
+/** Over a question of the teammate whose chat it is, when another one's chat handed the ticket out. */
+function GaveMe({ n, t, here }: { n: NamedTicket; t: PageTicket | undefined; here: string }) {
+  const mates = useContext(MatesContext);
+  const by = n.news?.what === "asks" && t?.by !== here ? mates.find((m) => m.bot === t?.by) : undefined;
+  if (!by) return null;
+  const { text, title } = sentTime(t!.byAt ?? "");
+  return <li className="tk-from">{by.label} gave me this ticket{text && <> {text.includes(",") ? "on" : "at"} <time dateTime={t!.byAt} title={title}>{text}</time></>}</li>;
 }
 
 /** An older place: the chat shows how the ticket is further down. */
@@ -74,14 +90,16 @@ function TicketName({ n, now, onOpen }: { n: NamedTicket; now: PageTicket | unde
   );
 }
 
-function TicketRow({ n, now, current, round, onHold, onOpen }: {
-  n: NamedTicket; now: PageTicket | undefined; current: boolean; round: number; onHold?: (key: string, inside: boolean) => void;
+function TicketRow({ n, now, current, round, chat, onHold, onOpen }: {
+  n: NamedTicket; now: PageTicket | undefined; current: boolean; round: number; chat: RowsIn; onHold?: (key: string, inside: boolean) => void;
   onOpen: (t: TicketToOpen) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const mates = useContext(MatesContext);
   const t = now ?? unknownTicket(n);
   const { open: question, there, said, state } = useRowAnswer(t);
+  /** The teammate in whose chat it asks: this row only says so. Not once the user answered. */
+  const asker = said || !chat.onAsks ? null : asksElsewhere(t, mates, chat.bot);
   const listed = useListed() === n.key;
   const settled = useSettled(t.at, !!n.news);
   const title = t.title ?? n.title;
@@ -93,19 +111,20 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
   /** Into its card, form or box. */
   const answerThere = () => onOpen({ board: t.board, id: t.id, asked: true });
   /** The question stands here. Once on the page: not while the ticket beside the chat or the list shows it. */
-  const here = question && !current && !listed && settled ? question : null;
+  const here = question && !asker && !current && !listed && settled ? question : null;
   // Answered, or gone another way: nothing is left to hold.
   useEffect(() => (here ? () => onHold?.(n.key, false) : undefined), [!here]);
   // A form says its question itself; what the ticket did stands above it.
-  const ask = !said && (state === "asks" || state === "stuck" || state === "check" || state === "done" || pausedItself(t)) && !here?.form ? askWords(t) : null;
+  const ask = !said && !asker && (state === "asks" || state === "stuck" || state === "check" || state === "done" || pausedItself(t)) && !here?.form ? askWords(t) : null;
   // A ready plan says what it is above its request to press Start work.
   const above = here?.form || (ask && t.answer && !t.answer.form) ? t.said : null;
   const act = gone || here ? null
+    : asker ? <button type="button" className="btn primary" onClick={() => chat.onAsks!(asker.bot, { board: t.board, id: t.id })}>Open {asker.label}'s chat</button>
     : (state === "asks" || there) && !current && !listed ? <button type="button" className="btn primary" aria-label={`Answer: ${title}`} onClick={answerThere}>Answer</button>
     : state === "check" ? <button type="button" className="btn" disabled={busy} aria-label={`Mark done: ${title}`}
         onClick={() => { setBusy(true); void markDone({ board: t.board, id: t.id, title }).finally(() => setBusy(false)); }}>Mark done</button>
     : null;
-  const place = [t.boardName, rowWho(t, mates)].filter(Boolean).join(" · ");
+  const place = [t.boardName, rowWho(t, mates, chat.bot)].filter(Boolean).join(" · ");
   const inside = (
     <>
       {(now || gone) && <span className={`tk-state ${state}`}><i aria-hidden />{until ? snoozedText(until, clock) : STATE_WORDS[state]}{check && ` · ${checkWords(check, clock)}`}</span>}
@@ -115,14 +134,15 @@ function TicketRow({ n, now, current, round, onHold, onOpen }: {
         {ask && <span className={state === "done" ? "tk-ask tk-result" : "tk-ask"}>{ask}</span>}
         {above?.ask && <span className="tk-ask"><b>{above.ask}</b></span>}
         {said && <span className="tk-ask tk-said">{said}</span>}
-        {place && !here && <span className="tk-place">{place}</span>}
+        {asker && <span className="tk-asker"><MateFace who={asker.bot} size={24} /><span><b>{asker.label}</b> has a question for you</span></span>}
+        {place && !here && !asker && <span className="tk-place">{place}</span>}
       </span>
       {n.news && <NewsTime at={n.news.at} />}
     </>
   );
   // With its next check in the state's words the title needs a line of its own.
   return (
-    <li className={`tk${ask || act || said || here || check ? " full" : ""}${gone ? " gone" : ""}${current ? " cur" : ""}${act ? " has-act" : ""}${here ? " asking" : ""}`}
+    <li className={`tk${ask || act || said || here || check ? " full" : ""}${gone ? " gone" : ""}${current ? " cur" : ""}${asker ? " elsewhere" : act ? " has-act" : ""}${here ? " asking" : ""}`} data-tk={n.key}
       onFocus={here && onHold ? (e) => { if ((e.target as Element).closest(".tk-answer")) onHold(n.key, true); } : undefined}
       // Another window in front takes the keyboard too: the user is still in this question.
       onBlur={here && onHold ? (e) => { if (!e.currentTarget.contains(e.relatedTarget) && document.hasFocus()) onHold(n.key, false); } : undefined}>

@@ -29,12 +29,13 @@ import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
 import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
-import { chatRows, firstNews, newReply, splitReplies } from "./chatRows";
+import { chatRows, firstNews, isNews, newReply, splitReplies } from "./chatRows";
 import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
 import { useAside } from "./useAside";
 import type { PageChatData } from "./usePageChat";
-import type { TicketToOpen } from "./place";
+import type { ChatPlace, TicketToOpen } from "./place";
+import { useAsks } from "./useAsks";
 
 /** Why a reply was cut off, from the chat's `error`. The sign-in words are Claude's own; the strip on top has the button. */
 const cutWords = (error: string, claude: boolean) =>
@@ -71,7 +72,7 @@ function useRounds(covered: boolean): number {
   return n.current.rounds;
 }
 
-export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, onChange }: {
+export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, asks, onAsked, onAsks, onChange }: {
   chat: PageChat;
   home: string;
   data: PageChatData;
@@ -81,6 +82,9 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   covered: boolean;
   current: string | null;
   onOpenTicket: (t: TicketToOpen) => void;
+  asks?: ChatPlace["asks"];
+  onAsked: () => void;
+  onAsks: (bot: string, t: TicketToOpen) => void;
   onChange: () => void;
 }) {
   const { bot, label } = chat;
@@ -204,8 +208,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const [atEnd, setAtEnd] = useState(true);
   /** Where the log stood, to keep the same line in place when older messages come in above it. */
   const stood = useRef({ first: "", last: "", height: 0, top: 0 });
-  // A teammate's question to this one is no news: it says nothing at the arrow.
-  const last = entries.findLast((e) => e.kind !== "asked");
+  // A teammate's question to this one is no news, nor is a ticket that asks in another's chat: they say nothing at the arrow.
+  const last = entries.findLast((e) => e.kind !== "asked" && (e.kind !== "news" || isNews(e)));
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -226,6 +230,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     const el = scroller.current;
     if (el && view?.older && older === "idle" && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + OLDER_AT) loadOlder();
   }, [view, older, loadOlder]);
+  useAsks({ asks, scroller, view, older, loadOlder, stick: stickToBottom, onThere: onAsked, onMissing: (t) => { onAsked(); onOpenTicket({ ...t, asked: true }); } });
   const toBottom = () => {
     const el = scroller.current;
     if (!el) return;
@@ -393,7 +398,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
             <p>{chat.does ? "It hands the work" : "It keeps that in mind, gives the work"} to tickets on any board, and tells you here when one needs you.</p>
           </div>
         )}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} who={chat} onOpenTicket={onOpenTicket} onChange={onChange}
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange}
           cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           visits={{ bot, label, live: view?.trips ?? [], onPressed: () => void reload() }}

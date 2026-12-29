@@ -314,7 +314,7 @@ impl ChatPage {
             let from = if r["assistant"].is_string() { "teammate" } else { "you" };
             json!({ "at": r["at"], "from": from, "text": short(if from == "you" { &r["user"] } else { &r["assistant"] }) })
         });
-        let line = self.lines.newest(at, 1, lines::is_news).pop();
+        let line = self.lines.newest(at, 1, lines::news_still_here()).pop();
         match (said, line) {
             (s, Some(l)) if s.as_ref().is_none_or(|s| l["at"].as_str() > s["at"].as_str()) => {
                 let words = if l["what"] == "reminder" { &l["text"] } else { &l["title"] };
@@ -332,7 +332,8 @@ impl ChatPage {
     /// The board's lines the user hasn't seen: those after the time in `seen.json`.
     fn fresh(&self, at: &Place, seen: &Value) -> usize {
         let from = seen[&at.home][&at.bot].as_f64().unwrap_or(0.0);
-        self.lines.since(at, from).iter().filter(|l| lines::is_news(l) && lines::ms(l) > from).count()
+        let here = lines::news_still_here();
+        self.lines.since(at, from).iter().rev().filter(|l| here(l) && lines::ms(l) > from).count()
     }
 
     /// `POST .../seen`: the user has the chat in front of them.

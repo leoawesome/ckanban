@@ -1,5 +1,5 @@
 // One teammate's chat: who it is with, what was said, and the message box.
-import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
 import { MemoryIcon, MoreIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
@@ -33,6 +33,10 @@ export interface ChatPaneProps {
   /** Something stands over the page: the user isn't looking at the chat. */
   covered: boolean;
   onOpenTicket: (t: TicketToOpen) => void;
+  /** The question this chat opens at (`ChatPlace.asks`), and `onAsked` once it stands there. */
+  asks?: ChatPlace["asks"];
+  onAsked: () => void;
+  onAsks: (bot: string, t: TicketToOpen) => void;
   /** By its permanent id (`bot`), as Team knows it; "": the Team page. */
   onOpenTeammate: (bot: string) => void;
 }
@@ -60,12 +64,14 @@ export function ChatPane(props: ChatPaneProps) {
   );
 }
 
-function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
+function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, asks, onAsked, onAsks, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
   const data = usePageChat(chat.bot, home);
   // Kept here, so the "New" line is still there after a look at a found message.
   const newFrom = useNewFrom(chat);
   const [dialog, setDialog] = useState<"search" | "rules" | "menu" | null>(null);
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
+  // The question stands in the chat as it goes on.
+  useEffect(() => { if (asks) setHit(null); }, [asks]);
   const current = ticket && !phone ? `${ticket.board}/${ticket.id}` : null;
   // A ticket named in a message opens as its rows do. The value stays the same while the page redraws, so the messages don't.
   const all = useContext(TicketLinkContext);
@@ -95,8 +101,8 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
           </header>
         )}
         <TicketLinkContext.Provider value={links}><div className="chatp-body">
-          {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onChange={change} onNewest={() => setHit(null)} />
-            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} onChange={change} />}
+          {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={change} onNewest={() => setHit(null)} />
+            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} />}
         </div></TicketLinkContext.Provider>
       </ChatTeammate.Provider>
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}

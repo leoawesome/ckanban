@@ -115,12 +115,14 @@ impl ChatPage {
         }))
     }
 
-    /// The last ones, for a session that starts anew.
+    /// The last ones, for a session that starts anew, after the tickets that ask here because this teammate works on them.
     pub fn asked_text(&self, home: &str, bot: &str) -> String {
         let at = Place { home: home.into(), bot: bot.into() };
         let reading = self.lines.reading(&at);
         let l = reading.newest(time::now_ms() - DAYS * 86_400_000.0, f64::INFINITY, TOLD_ANEW, |l| l["what"] == lines::ASKED);
-        self.asked_lines(l.into_iter().rev().map(|l| told(l, self.talk_of(l).as_ref())))
+        let asked = self.asked_lines(l.into_iter().rev().map(|l| told(l, self.talk_of(l).as_ref())));
+        let desk = super::news::desk_text(self.asked_at_desk(&at).iter().map(|k| self.ticket(&k.0, &k.1)).collect());
+        [desk, asked].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     fn asked_lines(&self, l: impl Iterator<Item = String>) -> String {

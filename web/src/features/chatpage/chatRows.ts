@@ -21,7 +21,8 @@ export type ChatRow = { uuid: string; at: string; layout: TurnLayout; tickets: N
 const named = (t: { board: string; ticketId: string; title: string }): NamedTicket => ({ key: `${t.board}/${t.ticketId}`, board: t.board, id: t.ticketId, title: t.title });
 
 const day = (at: string) => new Date(at).toDateString();
-const isNews = (e: ChatEntry) => e.kind === "news" || e.kind === "reminder";
+/** Not that a ticket asks in another teammate's chat: the news is there. */
+export const isNews = (e: ChatEntry) => (e.kind === "news" && e.what !== "asking") || e.kind === "reminder";
 
 /** The first of the board's lines after `seen`, the user's last look: the ones the count counts. Null: none, or it may
  *  stand in older messages that aren't loaded (`whole`: all of them are). */

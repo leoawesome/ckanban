@@ -115,6 +115,14 @@ pub fn ticket_tap_url(url: &str, board: &str, ticket_id: &str, message_id: &str)
     }
 }
 
+/// A teammate's chat at the question of one ticket: `#/~chat/<teammate>?read=<messageId>&asks=<board>/<ticketId>`.
+pub fn chat_tap_url(url: &str, bot: &str, board: &str, ticket_id: &str, message_id: &str) -> String {
+    match origin(url) {
+        Some(o) => format!("{o}/#/~chat/{}?read={}&asks={}/{}", enc(bot), enc(message_id), enc(board), enc(ticket_id)),
+        None => url.to_string(),
+    }
+}
+
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -137,6 +145,8 @@ pub fn tap_url(m: &Map<String, Value>) -> String {
         return format!("{o}/{page}");
     }
     match m.get("ticket").filter(|t| truthy(Some(t))) {
+        // Its question stands in a teammate's chat on the Chat page (`core::tap_chat`).
+        Some(t) if !sm(m, "tapChat").is_empty() => chat_tap_url(sm(m, "url"), sm(m, "tapChat"), s(t, "board"), s(t, "ticketId"), id),
         Some(t) => ticket_tap_url(sm(m, "url"), s(t, "board"), s(t, "ticketId"), id),
         None => message_page_url(sm(m, "url"), id),
     }
@@ -532,7 +542,9 @@ mod tests {
         assert_eq!(tap_url(&m(base.clone())), "http://localhost:3000/#/~messages/m1");
         let mut t = base.clone();
         t["ticket"] = json!({ "board": "b", "ticketId": "t 1" });
-        assert_eq!(tap_url(&m(t)), "http://localhost:3000/#/b/t%201?read=m1");
+        assert_eq!(tap_url(&m(t.clone())), "http://localhost:3000/#/b/t%201?read=m1");
+        t["tapChat"] = json!("ab12");
+        assert_eq!(tap_url(&m(t)), "http://localhost:3000/#/~chat/ab12?read=m1&asks=b/t%201");
         let mut summary = base.clone();
         summary["tapPage"] = json!("#/b");
         assert_eq!(tap_url(&m(summary.clone())), "http://localhost:3000/#/b");

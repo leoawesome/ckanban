@@ -22,7 +22,8 @@ export function hashFor(slug: string | null, ticket?: string | null): string {
 
 const CHAT_HASH = "#/~chat";
 
-/** What a Chat page address shows: #/~chat, #/~chat/<teammate> or #/~chat/<teammate>/<board>/<ticket>. Null: another address. */
+/** What a Chat page address shows: #/~chat, #/~chat/<teammate> or #/~chat/<teammate>/<board>/<ticket>, and with
+ *  ?asks=<board>/<ticket> (an alert's tap) the question the chat opens at. Null: another address. */
 export function chatRoute(hash = location.hash): ChatPlace | null {
   const path = hash.replace(/\?.*$/, "");
   if (path !== CHAT_HASH && !path.startsWith(`${CHAT_HASH}/`)) return null;
@@ -34,7 +35,8 @@ export function chatRoute(hash = location.hash): ChatPlace | null {
     }
   });
   if (!bot) return NO_PLACE;
-  return { bot, ticket: board && id ? { board, id } : null };
+  const at = new URLSearchParams(hash.split("?")[1]).get("asks")?.split("/");
+  return { bot, ticket: board && id ? { board, id } : null, ...(at?.[0] && at[1] ? { asks: { board: at[0], id: at[1] } } : {}) };
 }
 
 /** `main`: the teammate to name when a ticket stands beside the main one's chat (the address needs a name before it). */

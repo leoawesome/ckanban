@@ -110,3 +110,10 @@ test("a teammate's reply after the last look is new; his own message, the board'
   expect(newReply(chat("board", null))).toBe(false);
   expect(newReply({ last: null, seenAt: null })).toBe(false);
 });
+
+test("a line that a ticket asks in another teammate's chat is a row, and no news", () => {
+  const list = [news("1", "asking", "a", 5), news("2", "ready", "b", 4)];
+  expect(firstNews([reply("r", [], 20), ...list], at(10), true)).toBe("2");
+  expect(firstNews([reply("r", [], 20), list[0]], at(10), true)).toBeNull();
+  expect(chatRows([list[0]], NOW)[0].tickets.map((t) => t.id)).toEqual(["a"]);
+});

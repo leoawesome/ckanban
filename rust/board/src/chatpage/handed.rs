@@ -1,5 +1,5 @@
 //! Which chat handed out which ticket, and what that chat was last told of it:
-//! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at, wake?}, wakes?}}}`.
+//! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at, wake?, in?}, wakes?}}}`.
 //! `at` is when the ticket became this chat's; writing to it again doesn't move it.
 //! A ticket reports to the chat that handed it out last, also long after it was done, so entries stay (one is about 200
 //! bytes: 5,000 tickets are a megabyte, read and written whole; split it by home before it gets there).
@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 use ckanban_core::time;
 use serde_json::{Value, json};
 
-use super::{ChatPage, Place, lines::Line};
+use super::{ChatPage, Place};
 use crate::helper::watch::main_ticket_of;
 use crate::runloop::live_pass::{Live, Seat};
 use crate::tickets::chat_page::ChatPageHook;
@@ -30,6 +30,8 @@ pub struct Entry {
     pub told: Option<String>,
     /// When.
     pub told_at: String,
+    /// The teammate in whose chat the question of `told` stands (`desk.rs`).
+    pub asks_in: Option<String>,
     /// It is the teammate's to deal with (`wake.rs`).
     pub wake: bool,
     /// How often the ticket woke the chat in a row without the user.
@@ -44,7 +46,7 @@ fn read(v: &Value) -> Record {
         for (k, x) in l.as_object().into_iter().flatten() {
             if let (Some((b, id)), Some(bot)) = (k.split_once('/'), x["bot"].as_str()) {
                 let told = &x["told"];
-                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into(), wake: told["wake"] == true, wakes: x["wakes"].as_u64().unwrap_or(0) };
+                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into(), asks_in: told["in"].as_str().map(str::to_string), wake: told["wake"] == true, wakes: x["wakes"].as_u64().unwrap_or(0) };
                 out.insert((b.into(), id.into()), e);
             }
         }
@@ -94,6 +96,9 @@ impl ChatPage {
         let name = format!("{board}/{id}");
         // How it is now is no news to a chat that takes it up now.
         let state = self.now_of(board, id).state();
+        // A question that stood with nobody's tickets stays in its chat; one whose teammate has none comes along.
+        let was_in = self.others()?.get(board).and_then(|l| l.get(id)).filter(|o| o.state == state).and_then(|o| o.asks_in.clone()).map(|a| a.0);
+        let to_this = self.at_desk(&key).is_ok_and(|d| d.is_none());
         let mut new = false;
         // What the user asked for counts anew; what a wake does goes on from it.
         let wake = self.d.chats.page_waking(&at.home, &at.bot).filter(|_| trip.is_none());
@@ -114,7 +119,10 @@ impl ChatPage {
                 v[&at.home] = json!({});
             }
             new = !old["told"].is_object();
-            let mut told = if new { json!({ "state": state, "at": now }) } else { old["told"].clone() };
+            let mut told = if new { super::desk::told_json(&state, time::now_ms(), was_in.as_deref()) } else { old["told"].clone() };
+            if to_this && told["in"].is_string() {
+                told["in"] = at.bot.as_str().into();
+            }
             // Its old news was another chat's to deal with.
             if !same && let Some(t) = told.as_object_mut() {
                 t.shift_remove("wake");
@@ -133,8 +141,8 @@ impl ChatPage {
                 eprintln!("[board] chat page: {name}: {e}");
             }
         }
-        let turn = trip.map(|t| t.0).or_else(|| self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms)).or(wake.map(|w| w.ms)).map(|ms| format!("handed:{ms}:{name}"));
-        self.write_line(at, Line { what: "handed".into(), ticket: Some(key), title: title.into(), key: turn, ..Line::default() }).map(|_| ())
+        let turn = trip.map(|t| t.0).or_else(|| self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms)).or(wake.map(|w| w.ms));
+        self.under_reply(at, &key, title, turn)
     }
 
     /// The chat whose reply this pass belongs to, while the page is on; None for every other caller.
@@ -222,12 +230,13 @@ mod tests {
     #[test]
     fn the_record_knows_two_boards_tickets_apart_and_reads_an_entry_without_told() {
         let r = read(&json!({ "home": {
-            "one/t_1": { "bot": "b", "at": "x", "told": { "state": "form:s/f", "at": "y" } },
+            "one/t_1": { "bot": "b", "at": "x", "told": { "state": "form:s/f", "at": "y", "in": "d" } },
             "two/t_1": { "bot": "c", "at": "x" },
         }, "other": { "one/t_2": { "bot": "b" }, "broken": 5 } }));
         assert_eq!(r.len(), 3);
         let e = &r[&("one".into(), "t_1".into())];
         assert_eq!((e.at.home.as_str(), e.told.as_deref(), e.told_at.as_str()), ("home", Some("form:s/f"), "y"));
+        assert_eq!((e.asks_in.as_deref(), &r[&("two".into(), "t_1".into())].asks_in), (Some("d"), &None));
         assert_eq!((r[&("two".into(), "t_1".into())].at.bot.as_str(), &r[&("two".into(), "t_1".into())].told), ("c", &None));
         assert_eq!(r[&("one".into(), "t_2".into())].at.home, "other");
     }

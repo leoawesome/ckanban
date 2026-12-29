@@ -101,8 +101,9 @@ export interface ChatReply {
   asked?: number | null;
   visited?: VisitDone[];
 }
-/** The board's own line about a ticket this chat handed out; how the ticket is now is in `tickets`. */
-export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }
+/** The board's own line about a ticket this chat handed out, or asked by the teammate who works on it; how the ticket is now is in
+ *  `tickets`. `asking`: the question stands in another teammate's chat (`PageTicket.asksIn`), so this line is no news and counts nowhere. */
+export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "asking" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }
 export interface ChatReminder { uuid: string; at: string; kind: "reminder"; what: "reminder"; text: string }
 
 /** Another teammate wrote to this one: one line for the whole exchange, no news. `state` is how it stands now; `gone`: its record was removed. */
@@ -145,8 +146,13 @@ export interface PageTicket {
   answer?: TicketAnswer | null;
   /** It stands at a usage limit, over at `until` (null: not known). `auto`: it goes on by itself and needs nobody (`waiting`); else it needs the user (`stuck`). */
   rests?: { until: string | null; auto: boolean } | null;
-  /** The teammate (id) whose chat handed it out. Only in the list of all tickets; null: no chat did. */
+  /** The teammate (id) whose chat handed it out; null: no chat did. `byAt`: when, only in a chat's rows. */
   by?: string | null;
+  byAt?: string;
+  /** Only with `asks`: the teammate (id) in whose chat its question stands. Null: it stands wherever the ticket is named. */
+  asksIn?: string | null;
+  /** The name of who asks, when that is a teammate without a chat here. */
+  whoName?: string | null;
 }
 
 /** `ticketId`: the chat that gets the answer (a task's, when the task asks). `id` goes back with it, so an older question can't

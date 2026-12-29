@@ -6,7 +6,7 @@ import { usePageChat } from "./usePageChat";
 import type { TicketToOpen } from "./place";
 
 /** The chat where a search found something: that message with up to 20 newer ones below it, older ones above it, and the way back to the newest. */
-export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChange, onNewest }: {
+export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onAsks, onChange, onNewest }: {
   chat: PageChat;
   home: string;
   hit: ChatSearchHit;
@@ -14,6 +14,7 @@ export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChan
   newer: ChatEntry[];
   current: string | null;
   onOpenTicket: (t: TicketToOpen) => void;
+  onAsks: (bot: string, t: TicketToOpen) => void;
   onChange: () => void;
   onNewest: () => void;
 }) {
@@ -53,7 +54,7 @@ export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onChan
         {!view && !failed && <div className="muted" role="status"><span className="spinner" /> Loading the message…</div>}
         {failed && <p role="alert">Couldn't load the message. <button type="button" className="btn small" onClick={() => void reload()}>Retry</button></p>}
         {older === "failed" && <div className="load-earlier" role="status"><span className="small">Couldn't load older messages. </span><button type="button" className="btn ghost small" onClick={loadOlder}>Retry</button></div>}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} who={chat} onOpenTicket={onOpenTicket} onChange={onChange} />
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange} />
       </div>
       <div className="chatp-past">
         <span>You're looking at older messages.</span>
