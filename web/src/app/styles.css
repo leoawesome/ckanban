@@ -10790,7 +10790,8 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-all:focus { outline: none; }
 .chatp > .chatp-side[hidden] { display: none; }
 .chatp-side .chatp-head { padding: 0 var(--sp-5); }
-.chatp-side .chatp-head h2 { flex: 1; }
+.chatp-side .chatp-head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chatp-side .chatp-head h2 small { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
 .chatp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .chatp-list { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) calc(var(--scroll-w) - var(--bar-room)) var(--sp-6) 0; }
 /* The board's tiles (.board.bento .column): amber needs the user, blue is being worked on. */
@@ -10800,6 +10801,12 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-tile.shut { padding-bottom: var(--sp-2h); }
 .chatp-sheet { background: var(--bg); }
 .chatp-list ul { margin: 0; padding: 0; list-style: none; }
+/* The line to every board's tickets and back, above the tiles. */
+.chatp-other-boards { flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; }
+.chatp-other-boards.is-needs { color: var(--text); font-weight: 600; }
+.chatp-other-boards > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chatp-other-boards > svg { flex: none; }
+.chatp-other-boards:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chatp-none { margin: 0; padding: var(--sp-7) var(--sp-5); text-align: center; color: var(--muted); }
 .chatp-group, .chatp-fold { display: flex; align-items: center; gap: var(--sp-3); }
 .chatp-fold { flex: 1; min-height: 32px; margin: 0 calc(-1 * var(--sp-4)); padding: 0 var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -10808,7 +10815,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chatp-group { min-height: 32px; margin: 0; padding: 0 var(--sp-4); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .chatp-group b { color: var(--text); font-weight: 600; }
-:is(.chatp-group, .chatp-line) i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+:is(.chatp-group, .chatp-line, .chatp-other-boards) i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 :is(.chatp-group, .chatp-line > span).is-working i { background: var(--info); }
 :is(.chatp-group.is-waiting, .chatp-group.is-snoozed, .chatp-line > .is-paused, .chatp-line > .is-waiting, .chatp-line > .is-snoozed) i { background: var(--muted); }
 .chatp-group.is-done i { background: var(--ok); }
@@ -10833,6 +10840,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
 .chatp-meta { font-size: var(--fs-xs); color: var(--muted); }
 .has-act > .chatp-go .chatp-meta { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; margin-top: var(--sp-1); padding-right: calc(3 * var(--sp-7) + var(--sp-5)); }
+.chatp-away { font-weight: 600; color: var(--text); }
 .chatp-stuck { font-weight: 600; color: var(--warn); }
 .chatp-acts { position: relative; align-self: end; justify-self: end; display: flex; align-items: flex-end; gap: var(--sp-2); margin: 0 var(--sp-3h) var(--sp-3) 0; }
 .chatp-act { position: relative; min-height: 32px; }
@@ -10845,14 +10853,14 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-acts .row-more { position: static; }
 .chatp-acts .row-more-menu { min-width: 236px; white-space: nowrap; }
 .chatp-row.snoozed .chatp-title { color: var(--muted); }
-@media (hover: hover) { :is(.chatp-row-in, .chatp-fold):hover { background: color-mix(in srgb, var(--text) 5%, transparent); } .chatp-line:hover { background: var(--surface-2); } }
+@media (hover: hover) { :is(.chatp-row-in, .chatp-fold):hover { background: color-mix(in srgb, var(--text) 5%, transparent); } .chatp-line:hover, .chatp-other-boards:hover { background: var(--surface-2); } }
 @media (max-width: 720px), (pointer: coarse) {
-  .chatp-act, .chatp-fold { min-height: var(--tap); }
+  .chatp-act, .chatp-fold, .chatp-other-boards { min-height: var(--tap); }
   .row-snooze { width: var(--tap); height: var(--tap); }
   .chatp-acts { gap: var(--sp-3); }
   .has-act > .chatp-go .chatp-meta { min-height: var(--tap); }
 }
-.chatp-go:active, .chatp-line:active { opacity: 0.75; }
+.chatp-go:active, .chatp-line:active, .chatp-other-boards:active { opacity: 0.75; }
 /* The open ticket stands in a tile of its own. */
 .chatp-side > .chatp-ticket { margin: var(--sp-3) var(--sp-3) var(--sp-3) 0; border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); overflow: hidden; }
 /* Full screen: the same box and frame over the whole window, so nothing in the ticket loads again. */
@@ -10881,7 +10889,9 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-alone .quick-row > button { min-height: 32px; }
 @media (max-width: 720px), (pointer: coarse) { .chatp-alone .quick-row > button { min-height: var(--tap); } }
 .chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: calc(var(--shell-height) - var(--sp-3)); padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
-.chatp-bar .btn { flex: none; min-height: var(--tap-desk); }
+.chatp-bar .btn { flex: 0 1 auto; min-width: 0; min-height: var(--tap-desk); }
+.chatp-bar .btn > svg { flex: none; }
+.chatp-bar .btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chatp-bar .icon-btn { flex: none; width: var(--tap-desk); height: var(--tap-desk); margin-left: auto; }
 .chatp-bar small { flex: 1; min-width: 0; text-align: right; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chatp-bar small b { font-weight: 600; color: var(--text); }

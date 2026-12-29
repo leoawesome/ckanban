@@ -12,6 +12,7 @@ import { BrowserPane } from "./BrowserPane";
 import type { ChatPlace, TicketToOpen } from "./place";
 import { othersNews, TeammateButton, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
+import { useHomeView } from "./homeView";
 import { MatesContext } from "./ticketWords";
 import { TicketsSide } from "./TicketsSide";
 import { keyOf, useAllTickets } from "./useAllTickets";
@@ -82,6 +83,7 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
   const first = useRef<string | null>(null);
   const showing = place.bot ?? first.current;
   const chat = state.chats.find((c) => c.bot === showing) ?? state.chats[0] ?? null;
+  const view = useHomeView(chat, state.chats);
   first.current = place.bot === null ? chat?.bot ?? null : null;
   // Its teammate was taken off the list or deleted: the address says so too.
   const lost = place.bot !== null && chat?.bot !== place.bot;
@@ -106,15 +108,15 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
   const elsewhere = othersNews(state.chats, chat);
   const other = !phone && !wide && (
     <button type="button" className="btn chatp-other" aria-label={tickets && elsewhere.words ? `Teammates${elsewhere.words}` : undefined} onClick={() => setSide(tickets ? "mates" : "tickets")}>
-      {tickets ? <><TeamIcon size={16} aria-hidden />Teammates{elsewhere.mark}</> : <><TicketIcon size={16} aria-hidden />All tickets</>}
+      {tickets ? <><TeamIcon size={16} aria-hidden />Teammates{elsewhere.mark}</> : <><TicketIcon size={16} aria-hidden />{view && !view.all ? "Tickets" : "All tickets"}</>}
     </button>
   );
   return (
     <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web ? " web" : ""}`}>
       {!phone && (wide || side === "mates") && list}
-      <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
+      <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
         onOpenTicket={open} onOpenTeammate={onOpenTeammate} />
-      {!phone && <TicketsSide all={all} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
+      {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} onClose={onCloseWeb} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
     </div></MatesContext.Provider>

@@ -41,14 +41,17 @@ export function checkWords(f: NonNullable<PageTicket["followUp"]>, now: number):
   return words[0].toLowerCase() + words.slice(1);
 }
 
-/** How many tickets stand in each group; `by`: only those handed out by this teammate's chat. `mates` (for the
- *  main one): "needs" also has those that none of these handed out, since their lines stand in its chat. */
+/** Whether a teammate's numbers count a ticket: its chat handed it out. `mates` (for the main one): also when it needs the
+ *  user and none of these handed it out, since its lines stand in the main chat. The list beside the chat goes by this too. */
+export const countsFor = (t: PageTicket, by: string, mates?: ReadonlySet<string>): boolean =>
+  t.by === by || (inGroup(t) === "needs" && !!mates && !(t.by && mates.has(t.by)));
+
+/** How many tickets stand in each group; `by`: only those that count for this teammate (`countsFor`). */
 export function countGroups(tickets: PageTicket[], by?: string, mates?: ReadonlySet<string>): Record<GroupId, number> {
   const n: Record<GroupId, number> = { needs: 0, check: 0, working: 0, waiting: 0, snoozed: 0, done: 0 };
   for (const t of tickets) {
     const g = inGroup(t);
-    const nobodys = g === "needs" && !!mates && !(t.by && mates.has(t.by));
-    if (g && (by === undefined || t.by === by || nobodys)) n[g]++;
+    if (g && (by === undefined || countsFor(t, by, mates))) n[g]++;
   }
   return n;
 }
@@ -87,4 +90,5 @@ const readyWords = (t: PageTicket): string | null => (t.state === "asks" && t.la
 /** What it asks, or a finished one's result: its question, or the key or sign-in it waits for. One with only a button to press says why it stopped, and one at a usage limit when that is over. */
 export const askWords = (t: PageTicket): string | null => t.ask ?? readyWords(t) ?? restWords(t) ?? (t.answer?.words === false ? t.label : null);
 
-export const needsText = (n: number) => `${n} ${n === 1 ? "needs" : "need"} you`;
+/** `where`: " more on other boards". */
+export const needsText = (n: number, where = "") => `${n}${where} ${n === 1 ? "needs" : "need"} you`;

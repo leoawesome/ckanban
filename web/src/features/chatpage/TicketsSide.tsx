@@ -7,6 +7,7 @@ import { useLayer } from "../../lib/layers";
 import { quietOutside } from "../../lib/quietOutside";
 import type { ChatPlace } from "./place";
 import { TicketFrame, type FrameHandle } from "./TicketFrame";
+import { listTitle, startedElsewhere, type HomeView } from "./homeView";
 import { TicketList } from "./TicketList";
 import { MatesContext, openWho } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
@@ -24,11 +25,13 @@ const placeOf = (list: HTMLElement | null, key: string) => {
 const isLow = () => window.matchMedia("(max-height: 480px)").matches;
 
 /**
- * The right side on a computer: all tickets of every board, which a click turns into the ticket. The browser's Back is
+ * The right side on a computer: the tickets of the open teammate or of every board (`view`), which a click turns into the ticket. The browser's Back is
  * the page's (ChatPage.tsx): it takes `ticket` away, and unsaved edits still ask, because the frame then keeps it.
  */
-export function TicketsSide({ all, ticket, asked, away, onOpen, onBack }: {
+export function TicketsSide({ all, view, ticket, asked, away, onOpen, onBack }: {
   all: AllTickets;
+  /** The open teammate has a home board. */
+  view?: HomeView | null;
   ticket: ChatPlace["ticket"];
   /** A ticket the chat opened with its Answer; a new object for each press. */
   asked?: { key: string } | null;
@@ -111,6 +114,15 @@ export function TicketsSide({ all, ticket, asked, away, onOpen, onBack }: {
   // A click in the chat opens another ticket: that isn't Answer any more.
   useEffect(() => { if (ticket) setAnswer((a) => (a === keyOf(ticket) ? a : null)); }, [ticket?.board, ticket?.id]);
 
+  // Another teammate has another list: where the row stood in the last one says nothing.
+  const whose = view?.bot ?? "";
+  const lastWhose = useRef(whose);
+  useLayoutEffect(() => {
+    if (lastWhose.current === whose) return;
+    lastWhose.current = whose;
+    if (last.current) stood.current = placeOf(list.current, keyOf(last.current));
+  }, [whose]);
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || !ticket || e.defaultPrevented) return;
     e.preventDefault();
@@ -127,20 +139,22 @@ export function TicketsSide({ all, ticket, asked, away, onOpen, onBack }: {
   useEffect(() => (big && box.current ? quietOutside(box.current) : undefined), [big]);
   const shows = ticket ?? last.current;
   const who = openWho(shows ? all.tickets?.find((t) => keyOf(t) === keyOf(shows)) : undefined, mates);
+  const title = listTitle(view), under = startedElsewhere(all.tickets, view);
   return (
-    <aside className="chatp-side" aria-label={open ? "Ticket" : "All tickets"} hidden={away} ref={side}>
+    <aside className="chatp-side" aria-label={open ? "Ticket" : title} hidden={away} ref={side}>
       {/* Hidden, not taken away: the list keeps its scroll place and the frame its page. */}
       <div className="chatp-all" data-off={open || undefined} ref={list} tabIndex={-1}>
-        <header className="chatp-head"><h2>All tickets</h2></header>
-        <div className="chatp-scroll">
-          <TicketList all={all} onOpen={(t, wantsAnswer) => { setAnswer(wantsAnswer ? keyOf(t) : null); keys.current = false; onOpen(t); }} />
+        <header className="chatp-head"><h2>{title}{under && <small>{under}</small>}</h2></header>
+        {/* A list of its own for each teammate with a home board: from the top, folded. */}
+        <div className="chatp-scroll" key={whose}>
+          <TicketList all={all} view={view} onOpen={(t, wantsAnswer) => { setAnswer(wantsAnswer ? keyOf(t) : null); keys.current = false; onOpen(t); }} />
         </div>
       </div>
       {framed && (ticket || last.current) && (
         <div className="chatp-ticket" data-off={!open || undefined} {...{ [FULL_ATTR]: big || undefined }} data-over={(big && over) || undefined} onKeyDown={onKeyDown} ref={box}>
           <div className="chatp-bar">
             {/* An open file has its own way back on its line. */}
-            {!(big && over) && <button type="button" className="btn ghost icon-label" onClick={() => { if (big && !whole) return small(); keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> {big ? "Chat" : "All tickets"}</button>}
+            {!(big && over) && <button type="button" className="btn ghost icon-label" onClick={() => { if (big && !whole) return small(); keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> <span>{big ? "Chat" : title}</span></button>}
             {who && <small>with <b>{who.name}</b>{who.model && ` · ${who.model}`}</small>}
             {!whole && <button type="button" className="icon-btn" aria-label={big ? "Back beside the chat" : "Full screen"} title={big ? "Back beside the chat (Esc)" : "Full screen"}
               onClick={() => (big ? small() : setFull(true))}>{big ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}</button>}
