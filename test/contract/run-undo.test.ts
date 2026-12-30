@@ -187,14 +187,15 @@ describe("a task's work handed in to a plain folder", () => {
     const gates = tasks.map((_, i) => s.gate(`${name}-${i}`));
     const calls = tasks.map(({ title, step }, i) => ({
       method: "POST", path: T(slug),
-      body: { title, kind: "build", body: `## Objective\nDo it. ${s.set(`${name}-${i}`, [{ waitFile: gates[i].file, calls: [{ method: "POST", path: `${T(slug)}/{ticket}/merge-into-main` }], ...step }])}` },
+      body: { title, kind: "build", body: `## Objective\nDo it. ${s.set(`${name}-${i}`, [{ calls: [{ method: "POST", path: `${T(slug)}/{ticket}/merge-into-main`, waitFile: gates[i].file }], ...step }])}` },
     }));
     const r = await d.api("POST", T(slug), { title: name, body: `Plan it. ${s.set(name, [{ calls }])}`, status: "ready", mode: "auto" });
     expect(r.status).toBe(201);
     const main = r.data.id as string;
     await until(() => s.out(name).length === tasks.length, 30_000, "the tasks made");
     const tools = s.out(name).map((o) => o.data.id as string);
-    for (const t of tools) await running(d, slug, t);
+    // Its program is up: the task has its own copy of the folder now, so what a test writes next isn't in it.
+    await until(() => tasks.every((_, i) => s.runs(`${name}-${i}`).length === 1), 30_000, "the tasks at work");
     // The main ticket rests before a task hands in, unless a test says otherwise.
     await until(async () => !(await d.api("GET", `${T(slug)}/${main}`)).data.running, 30_000, "the main ticket at rest");
     return {
