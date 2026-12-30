@@ -116,7 +116,8 @@ register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-pa
   With no Bun to fall back to, read `daemon.log` first, then see "Way back" below. (A start that keeps the page up and
   answers `/api/*` with 503 and the reason would be friendlier: not done yet.)
 - SIGTERM or SIGINT, or a restart the board asked for (`POST /api/restart`, once its runs are done): the runs stop
-  (marked so the next start resumes them), the core stops, the process exits 0 and launchd starts it again. It writes
+  (marked so the next start resumes them), the core stops, the process exits 0 and launchd starts it again (after a
+  restart the board asked for, a helper also kickstarts the job, since launchd can hold back KeepAlive). It writes
   `<data>/daemon-restarting` as it stops (so does `ckanban restart` before `kickstart -k`) and removes it once listening.
 - The watchdog: a second launchd job `io.ckanban.watchdog` (written by `install`, and by the daemon at start under
   launchd and `ckanban fix` when it is missing or out of date, without touching the daemon's plist; removed by

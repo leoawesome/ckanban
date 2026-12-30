@@ -210,6 +210,8 @@ Restart waiting: N runs are active. New work keeps starting; the board restarts 
 
   ("1 run is" when N is 1, "N runs are" otherwise; 6 is `RESTART_QUIET_MAX_MS / 3600000`, 2 is `RESTART_MAX_WAIT_MS / 60000`.)
 
+The daemon, ending for that restart (`POST /api/restart`) and run by launchd (`launchctl print` of its job shows its pid or its parent's): it leaves a `/bin/sh` helper in its own process group that waits up to 60 s for the daemon's pid to be gone, then runs `launchctl kickstart gui/<uid>/io.ckanban.daemon` (no `-k`), since launchd can hold back the KeepAlive start (`pended nondemand spawn`). A board started by hand gets none.
+
 ### `ckanban uninstall`
 
 1. If phone access is on: turns it off (15 s limit). Failure: stderr `Couldn't turn off phone access (<reason>); run "ckanban remote off" later.`

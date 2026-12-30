@@ -490,21 +490,50 @@ pub fn ensure_watchdog() -> Result<Ensured, String> {
     Ok(if same { Ensured::Loaded } else { Ensured::Written })
 }
 
-/// The daemon, at start: when launchd runs it (its job is loaded and the job's pid is this process or its parent, so a
-/// test daemon or one started by hand never touches the real jobs), `ensure_watchdog`, logged to stderr (the daemon's
-/// log) when it changed something or failed.
-pub fn ensure_watchdog_at_start() {
-    let Print::Loaded(print) = print_job(&label()) else { return };
+/// Whether launchd runs this process as the daemon's job: the job is loaded and its pid is this process or its parent,
+/// so a test daemon or one started by hand never touches the real jobs.
+fn run_by_launchd() -> bool {
+    let Print::Loaded(print) = print_job(&label()) else { return false };
     let pid = print.lines().find_map(|l| l.trim().strip_prefix("pid = ")).and_then(|p| p.trim().parse::<u32>().ok());
     // SAFETY: getppid(2) can't fail.
     let parent = unsafe { libc::getppid() } as u32;
-    if !pid.is_some_and(|p| p == std::process::id() || p == parent) {
+    pid.is_some_and(|p| p == std::process::id() || p == parent)
+}
+
+/// The daemon, at start: when launchd runs it (`run_by_launchd`), `ensure_watchdog`, logged to stderr (the daemon's
+/// log) when it changed something or failed.
+pub fn ensure_watchdog_at_start() {
+    if !run_by_launchd() {
         return;
     }
     match ensure_watchdog() {
         Ok(Ensured::Written | Ensured::Loaded) => eprintln!("ckanban-rs: set up the watchdog that restarts the board when macOS can't ({})", watchdog_label()),
         Ok(_) => {}
         Err(e) => eprintln!("ckanban-rs: couldn't set up the watchdog that restarts the board when macOS can't ({e})"),
+    }
+}
+
+/// The daemon, ending for a restart the board asked for: when launchd runs it (`run_by_launchd`), leaves a helper that
+/// waits up to 60 s for this process to be gone, then `launchctl kickstart` (no `-k`: a job launchd already started
+/// again is left alone). launchd may hold back the KeepAlive start that should follow (`pended nondemand spawn`), which
+/// left the board down; a kickstart is a demand start, which it doesn't hold back. The helper has its own process group,
+/// since launchd stops the job's group with it.
+pub fn start_again_after_exit() {
+    use std::os::unix::process::CommandExt;
+    if !run_by_launchd() {
+        return;
+    }
+    let script = "i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; exec launchctl kickstart \"$2\"";
+    let spawned = Command::new("/bin/sh")
+        .args(["-c", script, "sh", &std::process::id().to_string(), &target()])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(_) => eprintln!("ckanban-rs: launchd starts it again once it has stopped (launchctl kickstart)"),
+        Err(e) => eprintln!("ckanban-rs: couldn't ask launchd to start it again ({e}); launchd's KeepAlive still should"),
     }
 }
 

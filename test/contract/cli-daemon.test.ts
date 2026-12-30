@@ -400,3 +400,35 @@ test("`ckanban start` runs the daemon in the foreground, like dev", async () => 
     await d.stop();
   }
 }, 60_000);
+
+// launchd may hold back the KeepAlive start that should follow a restart the board asked for (`launchctl print` shows
+// `pended nondemand spawn`), which left the board down: run by launchd, the stopping daemon has it kickstarted.
+describe("a restart the board asks for", () => {
+  /** A daemon whose `launchctl` stub logs its calls and whose `print` of the job shows `pid` (as launchd shows its job's). */
+  async function restartWith(pid: number | null) {
+    const log = join(realpathSync(tmpdir()), `ck-restart-launchctl-${process.pid}-${pid ?? "none"}.log`);
+    rmSync(log, { force: true });
+    const launchctl = `#!/bin/sh\necho "launchctl $*" >> "${log}"\n[ "$1" = print ] && { ${pid === null ? "exit 113" : `printf '\\tstate = running\\n\\tpid = ${pid}\\n'; exit 0`}; }\nexit 0\n`;
+    const d = await startDaemon({ stubs: { launchctl } });
+    expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 0, alreadyPending: false });
+    expect(await Promise.race([d.exited(), Bun.sleep(30_000).then(() => "still running")])).toBe(0);
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+    const kick = `launchctl kickstart ${JOB}`;
+    if (pid !== null) {
+      const until = Date.now() + 10_000;
+      while (!calls().includes(kick) && Date.now() < until) await Bun.sleep(100);
+    } else await Bun.sleep(1_500);
+    const seen = calls();
+    rmSync(log, { force: true });
+    await d.stop();
+    return seen.includes(kick);
+  }
+
+  test("run by launchd (its job's pid is the daemon's parent here): kickstarted once it has stopped", async () => {
+    expect(await restartWith(process.pid)).toBe(true);
+  });
+
+  test("started by hand (the job isn't loaded): no kickstart", async () => {
+    expect(await restartWith(null)).toBe(false);
+  });
+});

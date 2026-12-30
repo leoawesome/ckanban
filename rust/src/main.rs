@@ -89,8 +89,13 @@ fn main() -> ExitCode {
     let code = rt.block_on(dev(parent));
     // Open tunnels and in-flight requests end with the process.
     rt.shutdown_timeout(Duration::from_millis(200));
-    if let Some(exe) = again.filter(|_| code == 0 && RESTARTING.load(std::sync::atomic::Ordering::SeqCst)) {
-        start_again(&exe);
+    if code == 0 && RESTARTING.load(std::sync::atomic::Ordering::SeqCst) {
+        match again {
+            Some(exe) => start_again(&exe),
+            // macOS: launchd's KeepAlive starts it again, unless launchd holds that back; then the kickstart does.
+            None if !cli::LINUX => cli::launchd::start_again_after_exit(),
+            None => {}
+        }
     }
     ExitCode::from(code)
 }
