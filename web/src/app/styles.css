@@ -373,6 +373,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* Keeps .app's top margin (the sharing bar's room) inside: it would move the body down and make the window scroll. */
+#root { display: flow-root; }
 body {
   background: var(--bg);
   color: var(--text);

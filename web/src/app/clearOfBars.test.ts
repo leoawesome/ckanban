@@ -111,3 +111,9 @@ test("a touch tablet always shows a column's fold button and a connection's Copy
   const shown = css.indexOf("@media (hover: none) { .conn-card .mcp-target-row .icon-btn { opacity: 1; } }");
   expect(shown).toBeGreaterThan(css.indexOf(".conn-card .mcp-target-row .icon-btn { opacity: 0; }"));
 });
+
+// Without it the margin that makes room for the bar moves the whole body down, and the window itself scrolls by the bar's height.
+test("the room for the sharing bar stays inside the page, so the window never scrolls", () => {
+  expect(rule(css, ".app").some(r => /margin-top: var\(--share-bar\)/.test(r))).toBe(true);
+  expect(rule(css, "#root").some(r => /display: flow-root/.test(r))).toBe(true);
+});
