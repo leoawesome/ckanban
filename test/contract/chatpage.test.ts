@@ -1,9 +1,9 @@
 /** The Chat page: its switch and home board, who may read and write, and a chat put together by time (contracts/api.md, "Chat page"). */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
+import { chatPageOff, defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
 import { asUser } from "./user-browser";
 
 const at = (min: number) => new Date(Date.UTC(2026, 11, 1, 8, min)).toISOString();
@@ -21,6 +21,7 @@ describe("the Chat page", () => {
   beforeAll(async () => {
     d = await startRoomDaemon({
       before({ home, project }) {
+        chatPageOff(home);
         for (const [i, slug] of ["one", "two"].entries()) {
           mkdirSync(join(home, "profiles", slug), { recursive: true });
           writeFileSync(join(home, "profiles", slug, "profile.json"), JSON.stringify({ name: slug.toUpperCase(), slug, path: project, baseBranch: "main", createdAt: `2026-09-0${i + 1}T08:00:00.000Z` }));
@@ -33,11 +34,11 @@ describe("the Chat page", () => {
   });
   afterAll(() => d.stop());
 
-  test("it is off at first, and nothing is written", async () => {
+  test("switched off, nothing is written", async () => {
     const r = await d.api("GET", "/api/chat-page");
     expect(r.status).toBe(200);
-    expect(r.data).toEqual({ on: false, home: "one", homeName: "ONE", chats: [], fresh: 0 });
-    expect(existsSync(file(""))).toBe(false);
+    expect(r.data).toEqual({ on: false, home: null, homeName: null, chats: [], fresh: 0 });
+    expect(readdirSync(file(""))).toEqual(["settings.json"]);
     expect((await asUser(d.url, "GET", chat)).status).toBe(409);
   });
 

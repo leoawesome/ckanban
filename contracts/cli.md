@@ -773,13 +773,13 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 
 | Tool | HTTP route(s) | Purpose |
 |---|---|---|
-| `list_profiles` | GET `/api/profiles` | list boards and their folders (same text as `ckanban profiles`) |
+| `list_profiles` | GET `/api/profiles?teammates=1` | list boards and their folders (same text as `ckanban profiles`), teammates' own boards last, each with whose it is and what it is for |
 | `list_tickets` | GET `{t}?scope=list&...`, with `allBoards` GET `/api/tickets?scope=find` | a page of tickets (same text as `ticket list`, MCP wording for More/Done hints). `doneSince` only with `allBoards`: a day is its midnight on this Mac; those lines say `[done 2026-12-26 17:20]` |
 | `get_ticket` | GET `{t}/{id}`, GET `{t}/{id}/comments?last=50[&before=]` | one ticket with its newest comments (same text as `ticket show`), and every question and choice of its open form |
 | `get_family` | GET `{t}/{id}/family` | a ticket's whole family tree with sessions and last results |
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1`, in a Chat page reply GET `/api/chat-page/chats/{bot}/search?q=&from=` | search earlier chat messages of a ticket, or of the Chat page chat it runs in (there one line each: time, `ref`, who, the text as one JSON string, and whether it was cut; it asks for the next parts by itself until it has 10 hits or 5 seconds are over) |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=`, for a `chat:` ref GET `/api/chat-page/chats/{bot}/message?ref=&before=&after=` | messages around a `search_chat` hit; a `chat:` ref gives that whole message, and works only in a Chat page reply (else the error `this ref works only in a reply on the Chat page`) |
-| `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
+| `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others). Without `profile`, from a chat of the Chat page: on that teammate's own board, unless its reply runs on a home board |
 | `update_ticket` | PATCH `{t}/{id}`; `teammate` (with `model`, `effort`) POST `{t}/{id}/desk/settings`; `snooze` POST or DELETE `{t}/{id}/snooze`; `ownWork` POST `{t}/{id}/own-work`; `freshChat` POST `{t}/{id}/fresh-chat` | change title, body, status, mode, deps, needs, tags (addTags extends the list), model, effort, teammate, AI, browsers, snooze, done check, pinned, showOnBoard, tracking; a new teammate starts nothing (`run_control` hand_over does); `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |

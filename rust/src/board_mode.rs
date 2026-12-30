@@ -46,6 +46,7 @@ use ckanban_board::gate::request::{self, LISTENER_HEADER, Listener, Seen};
 use ckanban_board::gate::{housekeeping, system, update::UpdateChecker};
 use ckanban_board::runs::model_versions::ModelVersions;
 use ckanban_board::schedules::cron;
+use ckanban_board::team::own_board;
 use ckanban_board::git::{self, routes::GitRoutes};
 pub use ckanban_board::git::routes::Next;
 use ckanban_board::lock::{self, BoardLock};
@@ -88,6 +89,12 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The largest request body the board's own routes read (a squad with every field full is well under 1 MB).
 const MAX_BODY: usize = 8 << 20;
 
+/// The slug of a teammate's own board that a request sends something to, below the board itself (`/api/profiles/<slug>/...`).
+fn own_board_of(path: &str) -> Option<String> {
+    let (slug, _) = path.strip_prefix("/api/profiles/")?.split_once('/')?;
+    own_board::bot_of(slug).map(|_| slug.to_string())
+}
+
 pub struct BoardMode {
     pub core: Arc<Core>,
     /// Teammates, squads and role notes (R11b).
@@ -102,7 +109,7 @@ pub struct BoardMode {
     /// Lessons, links finder, recall, ticket and team usage (R12).
     pub extras: Arc<ckanban_board::extras::Extras>,
     pub dreaming: Arc<ckanban_board::dreaming::Dreaming>,
-    /// The Chat page (trial).
+    /// The Chat page.
     pub chatpage: Arc<ckanban_board::chatpage::ChatPage>,
     /// Schedules, one-time jobs and automations, and their timers (R10).
     pub schedules: Arc<ckanban_board::schedules::Schedules>,
@@ -2356,6 +2363,20 @@ impl BoardMode {
             && !rest.split('/').all(js_decodable)
         {
             return self.error(StatusCode::BAD_REQUEST, "malformed URL");
+        }
+        // 2c. Something is sent to a teammate's own board that isn't there yet (or no more): it is made now.
+        if !matches!(*req.method(), Method::GET | Method::HEAD | Method::DELETE)
+            && let Some(slug) = own_board_of(req.uri().path())
+        {
+            let root = self.root.clone();
+            let bot = own_board::bot_of(&slug).unwrap_or_default().to_string();
+            match tokio::task::spawn_blocking(move || own_board::ensure(&root, &bot)).await {
+                Ok(Ok(Some((p, true)))) => self.core.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": p })),
+                // There already, or nobody by that id: the route answers.
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => return self.error(StatusCode::INTERNAL_SERVER_ERROR, &format!("the teammate's own board can't be made: {e}")),
+                Err(e) => return self.error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
         }
         // `/mcp` is served only on the Cloudflare gate port, with a remote agent's key (`cf_gate`); never here.
         if crate::remote_agents::endpoint::claims(req.uri().path()) {

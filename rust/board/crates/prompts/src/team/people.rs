@@ -118,7 +118,7 @@ impl Team {
     /// The list: the default teammate first, then by name. Empty (`default` null) before the first teammate exists.
     /// Blocking: a few small files.
     pub fn people(&self, slug: &str) -> Result<Value, Fail> {
-        if !self.has_board(slug) {
+        if !self.has_board_or_none(slug) {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
         let (who, global) = {

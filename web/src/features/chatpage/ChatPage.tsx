@@ -1,4 +1,4 @@
-// The Chat page (trial): the user talks to one main teammate for all boards, and opens and answers every ticket beside the
+// The Chat page: the user talks to one main teammate for all boards, and opens and answers every ticket beside the
 // chat. Computers: teammates, chat, tickets. Phones: the chat, with one row on top that opens the teammates and the tickets.
 // The server's side is contracts/api.md, "Chat page". This file only puts the parts in place.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

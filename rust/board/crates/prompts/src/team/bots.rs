@@ -194,6 +194,9 @@ impl Store {
     }
     fn scope(&self, board: Option<&str>) -> io::Result<Scope> {
         let mut path = self.path().join("backup");
+        if board == Some(super::store::NO_BOARD) {
+            return Ok(Scope::default());
+        }
         if let Some(slug) = board {
             path = path.join("profiles").join(key(slug)?);
             if !path.try_exists()? {
@@ -248,6 +251,10 @@ impl Store {
             None => Scope::default(),
         };
         Ok(Self::project(i, slug, &g, &b, false))
+    }
+    /// Every teammate's name as people read it, by its id; hidden ones too.
+    pub fn labels(&self) -> io::Result<std::collections::BTreeMap<String, String>> {
+        Ok(self.current()?.bots.into_iter().map(|b| (b.id, Some(b.profile.label).filter(|l| !l.trim().is_empty()).unwrap_or(b.profile.name))).collect())
     }
     /// Everybody on what they run on board `slug`, with the default one of all boards.
     pub fn list_on(&self, slug: &str) -> io::Result<Roster> {

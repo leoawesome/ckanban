@@ -5,7 +5,9 @@ import { MoreSheet } from "../../app/PhoneNav";
 import { MemoryIcon, MoreIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
 import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
+import { NO_BOARD } from "../../lib/ownBoard";
 import { ChatTeammate } from "../chat/ConvTurn";
+import { FirstTeammate } from "../joining/FirstTeammate";
 import { ChatRulesDialog } from "./ChatRulesDialog";
 import { ChatSearch } from "./ChatSearch";
 import { LiveChat } from "./LiveChat";
@@ -51,15 +53,18 @@ const whereWords = ({ main, homeBoard, does }: PageChat) =>
 export function ChatPane(props: ChatPaneProps) {
   const { chat, page, top, onOpenTeammate } = props;
   const home = page.state?.home ?? null;
+  const [adding, setAdding] = useState(false);
   if (chat && home) return <MateChat {...props} chat={chat} home={home} />;
   return (
     <section className="chatp-chat" aria-label="Chat">
       {top && <div className="chatp-top">{top}</div>}
       <div className="chatp-empty">
-        <b>{home ? "No teammate yet" : "No board yet"}</b>
-        <p>{home ? "Add a teammate first. The one your boards start with is your main teammate here, until you pick another." : "Make a board first. Your chats live on it."}</p>
-        {home && <button type="button" className="btn primary" onClick={() => onOpenTeammate("")}>Open Team</button>}
+        <b>No teammate yet</b>
+        <p>{home ? "Add a teammate first. The one your boards start with is your main teammate here, until you pick another."
+          : "Add your first teammate and tell it here what you want done. You don't need a board for that."}</p>
+        <button type="button" className="btn primary" onClick={() => (home ? onOpenTeammate("") : setAdding(true))}>{home ? "Open Team" : "Add a teammate"}</button>
       </div>
+      {adding && <FirstTeammate slug={NO_BOARD} forChat onMade={page.reload} onStarted={() => {}} onClose={() => setAdding(false)} />}
     </section>
   );
 }

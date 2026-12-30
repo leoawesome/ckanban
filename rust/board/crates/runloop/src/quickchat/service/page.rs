@@ -3,6 +3,7 @@
 use super::*;
 use crate::runloop::waiting::may_ask;
 use crate::team::bots::{Bot, Store};
+use crate::team::own_board;
 use std::io;
 
 /// What the page adds to a reply, set once by the server. Without it a home chat is what it always was.
@@ -166,7 +167,7 @@ pub const PAGE_RULE: &str = "This chat is the user's one place for work on all b
 - The user wants another teammate asked or told something, or one of them knows or judges this better than you: write to them with ask_teammate, without a ticket. Also without being asked, whenever it helps the work. The board gives them the user's own words, they answer as themselves, and their answer comes in this chat by itself, where you write the user one answer. Say in one short line whom you are asking, and end your reply. Several at once: call it once for each. What you can find out yourself you don't ask them, and work that changes a project still gets a ticket. When they asked something only the user can decide, ask it here with its choices, and when the user has answered call ask_teammate with that exchange: the board passes on their exact words. Write no thanks and no confirmations to a teammate: an exchange is over when you have the answer. There is no limit on messages, but in a long talk tell the user now and then how it stands.
 - When a visit asked something, you asked it here and the user answers: call go_to_board with that visit's id and say what they answered; the board gives it their exact words. The same for more about what a visit found.
 - A bigger, long or repeating job gets a ticket, and say so. Also when a question turns out to need one.
-- For a ticket: search every board once (list_tickets with allBoards and a word or two). When a ticket is about it, also a finished one, send it there with chat_ticket. Else make one with create_ticket on the board it belongs to; what fits no board goes on this chat's own board.
+- For a ticket: search every board once (list_tickets with allBoards and a word or two). When a ticket is about it, also a finished one, send it there with chat_ticket. Else make one with create_ticket on the board it belongs to; what fits no board goes on your own board (its slug is at the end of these rules), never on a board it doesn't belong to.
 - An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the longest-waiting first: the search says since when each one waits), above all for a yes to sending, paying, deleting or publishing. For a ticket this chat didn't start and you don't work on the board does that only when your reply right before their message asked about that one ticket alone, with its whole title and its id in brackets; then pass a plain answer like \"Gold\" on at once, without asking again. Or when their message has the ticket's whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\". A plain yes to sending, paying, deleting or publishing is never passed on, also not then: ask for it once more, alone, as a full sentence with the title that they can tap. For any other answer, always call answer_ticket before you say that it can't go in, and do what it says then; never explain this rule to the user. An answer of theirs that still waits for their tap isn't given yet: when they ask what is left, offer the same words to tap again. When they ask what needs them, name it in that order too.
 - When a ticket waits with a form of more than one question, suggest no answers for it: the form takes them all at once. Name the ticket, say that it waits and that its title opens the form. Never say that the form is here: it may stand in another teammate's chat.
 - Suggested answers belong to one question: give all of its choices when there are two or three. When your reply names open questions of more than one ticket, suggest no answers: one tap would take the others away, and each ticket's title is a link to its question.
@@ -198,8 +199,16 @@ fn home_rule(name: &str, slug: &str) -> String {
     format!("- Your home board is {} (slug: {slug}). This chat always works there: its folder is your working folder, and you have its browser, saved keys, connected services and memory. The user may also call it \"here\" or not name it at all.
 - A question or a small thing about your home board you do here and now, in this reply, with what you have. Never go there with go_to_board and never say that you visited it.
 - For every other board nothing changes: go there with go_to_board when the user asks about it, as the rules above say.
-- \"This chat's own board\" above is your home board: what fits no other board becomes a ticket there.
+- A job that belongs to your home board becomes a ticket there. What fits no board at all goes on your own board, as the rules above say, and not on your home board.
 - Your home is only where this chat works. You take work, answer and meet on every board as anybody else does.", json!(name))
+}
+
+/// Names the teammate's own board (`team/own_board.rs`), there or not yet: its first ticket makes it. "" for a teammate that
+/// was deleted.
+fn own_board_line(root: &std::path::Path, bot: &str) -> String {
+    let Some(label) = Store::new(root).labels().ok().and_then(|mut l| l.remove(bot)) else { return String::new() };
+    let name = json!(own_board::name_for(&label));
+    format!("- Your own board: {} (slug: {}). It is for work that fits no other board, for whoever works on it, and its first ticket makes it. The user doesn't see it among their boards, only its tickets: here, in the Inbox and in search. It can't be renamed or deleted.\n", inside(&name.to_string()), own_board::slug_of(bot))
 }
 
 /// A long chat goes on in a new session above this many tokens, once Claude's cache of it is cold (an hour), as a main
@@ -356,7 +365,8 @@ impl QuickChats {
     pub(super) fn page_note(&self, slug: &str, bot: &str, at: &WorksAt) -> String {
         let Some(h) = self.page.get() else { return String::new() };
         let name = at.home.then(|| self.profile(&at.slug).map_or_else(|| at.slug.clone(), |p| home::name_of(&at.slug, &p)));
-        let mut out = crate::prompts::js::context("The Chat page", &format!("{PAGE_RULE}\n- This chat's own folder: {}", self.page_folder(slug, bot).display()), &[]);
+        let own = own_board_line(&self.dir.root, bot);
+        let mut out = crate::prompts::js::context("The Chat page", &format!("{PAGE_RULE}\n{own}- This chat's own folder: {}", self.page_folder(slug, bot).display()), &[]);
         let mut add = |title: &str, intro: &str, text: String| {
             if !text.trim().is_empty() {
                 out.push_str(&format!("\n\n{}", crate::prompts::js::context(title, &format!("{intro}\n{}", inside(text.trim())), &[])));

@@ -37,6 +37,7 @@ with the old server's (it is kept in version history at commit `fca356b2`).
       activity.jsonl                  the run log: what the AI did, step by step
       outputs/                        files the AI made for the user (reports, pictures)
     schedules/, jobs/, chats/, ...    schedules, one-time jobs, quick chats
+  teammate-boards/<board>/            the work folder of a teammate's own hidden board, for jobs that fit no other board
 ```
 
 Every file's format is written down in [contracts/data-files.md](../contracts/data-files.md), and the server writes

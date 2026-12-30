@@ -20,7 +20,7 @@ pub fn start_jobs(core: &Arc<Core>) {
     let (root, bus) = (core.root.clone(), core.bus.clone());
     tokio::spawn(async move {
         let data = ckanban_core::home::DataDir::new(root);
-        let profiles: Vec<Value> = data.list_profiles().unwrap_or_default().into_iter().map(|p| Value::Object(p.record.0)).collect();
+        let profiles: Vec<Value> = data.user_boards().unwrap_or_default().into_iter().map(|p| Value::Object(p.record.0)).collect();
         setup::detect_missing(
             profiles,
             |slug| data.profile(slug).map(|p| Value::Object(p.record.0)),

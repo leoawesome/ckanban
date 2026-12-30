@@ -137,12 +137,16 @@ impl SignIn {
         let used = self.front.used()?;
         let dir = ckanban_core::DataDir::new(self.root.clone());
         let mut access = None;
+        let mut own = std::collections::HashSet::new();
         let boards: Vec<(String, String)> = dir
             .list_profiles()
             .ok()?
             .iter()
             .filter_map(|p| {
                 let slug = p.slug()?.to_string();
+                if p.of_teammate().is_some() {
+                    own.insert(slug.clone());
+                }
                 if board == Some(&slug) {
                     access = Some(ckanban_board::runs::connectors::board_connector_options(p.record.get("claudeAiConnectors")));
                 }
@@ -167,7 +171,8 @@ impl SignIn {
                 })
                 .collect()
         };
-        let boards: Vec<Value> = boards.into_iter().map(|(slug, name)| json!({ "slug": slug, "name": name })).collect();
+        // The boards to pick from: a teammate's own one is named where it is used, and never offered.
+        let boards: Vec<Value> = boards.into_iter().filter(|b| !own.contains(&b.0)).map(|(slug, name)| json!({ "slug": slug, "name": name })).collect();
         let mut result = json!({ "connections": connections, "claude": claude_own, "boards": boards, "ais": ais });
         if let (Some(slug), Some(options)) = (board, access) {
             let (_, hidden) = super::runs::pick(&all, slug, "claude", &claude);

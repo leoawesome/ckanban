@@ -243,8 +243,11 @@ impl Schedules {
             .iter()
             .filter_map(|p| {
                 let slug = p.slug()?.to_string();
-                Some(Board { name: p.name(), index: self.index_of(&slug, &kind).map_err(|e| e.1), slug })
+                Some((p.of_teammate().is_some(), Board { name: p.name(), index: self.index_of(&slug, &kind).map_err(|e| e.1), slug }))
             })
+            // A teammate's own board only when it has something to show.
+            .filter(|(own, b)| !own || b.index.as_ref().is_ok_and(|ix| !ix.ordered.is_empty() || !ix.finished.is_empty() || !ix.jobs.is_empty()))
+            .map(|(_, b)| b)
             .collect();
         let empty = Rows::new();
         let past = arg("finished").is_some();

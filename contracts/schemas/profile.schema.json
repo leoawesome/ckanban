@@ -24,6 +24,7 @@
     "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "slugify(name), with -2, -3... when taken. Equals the folder name under profiles/." },
     "path": { "type": "string", "description": "Absolute path of the board's project folder." },
     "baseBranch": { "type": "string", "description": "Branch tickets start from; empty string for a folder without version history or commits." },
+    "ofTeammate": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Only on a teammate's own board: that teammate's permanent id. The slug is teammate-<id>; left out of every list of the user's boards." },
     "maxParallel": { "type": "number", "description": "Obsolete, ignored." },
     "model": { "type": ["string", "null"] },
     "effort": { "type": ["string", "null"], "description": "low, medium, high, xhigh, max; empty or null: Claude's own." },

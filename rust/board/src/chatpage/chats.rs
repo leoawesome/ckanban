@@ -228,7 +228,7 @@ fn board_json(slug: &str, profile: &Map<String, Value>) -> Value {
 impl ChatPage {
     pub(crate) fn place(&self, bot: &str) -> Result<Place, Fail> {
         let (_, home) = self.settings().map_err(|e| (500, e))?;
-        let home = home.ok_or((404, "There is no board yet".to_string()))?.0;
+        let home = home.ok_or((404, "There is no teammate yet".to_string()))?.0;
         let known = self.d.chats.page_bots().map_err(|e| (500, e.to_string()))?.0.iter().any(|b| b.id == bot);
         // A teammate that was deleted keeps its chat to read.
         if !known && self.d.chats.page_rows(&home, bot) == 0 {

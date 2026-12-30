@@ -1036,6 +1036,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const phoneDot = <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
   const phoneWho = (
     <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
+      {profile.ofTeammate && <span className="head-board">{profile.name}</span>}
       <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
         aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
       {phoneStatusRow(ps, !!questionLink, !!timed) && <span className="pw-status">
@@ -1129,6 +1130,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             {/* Keep one line for the title and leave the status controls reachable in narrow panels. */}
             {!phone && (
               <div className="head-who">
+                {/* This board is in no menu, so its name stands here. */}
+                {profile.ofTeammate && <span className="head-board">{profile.name}</span>}
                 <div className="head-title-line">
                   <span className="title-toggle">
                     <button ref={headerTitle} type="button" className="ticket-title" title={`${title || ticket.title}\n${detailsShown ? "Hide" : "Show"} details (${MOD}\\)`} aria-expanded={detailsShown}

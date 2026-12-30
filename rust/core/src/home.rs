@@ -151,6 +151,12 @@ impl DataDir {
         out.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| a.created_at().cmp(b.created_at())));
         Ok(out)
     }
+
+    /// The boards the user made: `list_profiles` without the teammates' own ones. For lists the user picks a board from
+    /// and for work that goes over their boards for its own sake. What looks for tickets, chats or spend takes them all.
+    pub fn user_boards(&self) -> io::Result<Vec<Profile>> {
+        Ok(self.list_profiles()?.into_iter().filter(|p| p.of_teammate().is_none()).collect())
+    }
 }
 
 /// A board's `profile.json`. Only the fields these routes read are typed; the rest is kept as is.
@@ -162,6 +168,10 @@ pub struct Profile {
 impl Profile {
     pub fn slug(&self) -> Option<&str> {
         self.record.str("slug")
+    }
+    /// The permanent id of the teammate whose own hidden board this is (`team/own_board.rs` in the board's prompts crate).
+    pub fn of_teammate(&self) -> Option<&str> {
+        self.record.str("ofTeammate").filter(|b| !b.is_empty())
     }
     pub fn created_at(&self) -> &str {
         self.record.str("createdAt").unwrap_or("")

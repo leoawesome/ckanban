@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::routes::{Reply, Req, Writes};
 use super::writer::{Refusal, bad};
-use crate::team::ai_rows;
+use crate::team::{ai_rows, own_board};
 
 /// One change of the order at a time. Taken before `ai_rows::PROFILE_WRITES`, never after it.
 static ORDER_WRITES: Mutex<()> = Mutex::new(());
@@ -20,9 +20,9 @@ fn write(root: &Path, order: &[String]) -> Result<(), Refusal> {
     write_json(&root.join(BOARD_ORDER_FILE), &json!({ "order": order }), formats::BOARD_ORDER).map_err(|e| (500, format!("Couldn't save the order: {e}")))
 }
 
-/// The boards as listed now, main boards first, each with whether it is in Less used.
+/// The user's boards as listed now, main boards first, each with whether it is in Less used.
 fn listed(data: &DataDir) -> Result<Vec<(String, bool)>, Refusal> {
-    let all = data.list_profiles().map_err(|e| (500, format!("Couldn't read the boards: {e}")))?;
+    let all = data.user_boards().map_err(|e| (500, format!("Couldn't read the boards: {e}")))?;
     let mut out: Vec<(String, bool)> = all.iter().filter_map(|p| Some((p.slug()?.to_string(), p.record.get("lessUsed") == Some(&Value::Bool(true))))).collect();
     out.sort_by_key(|b| b.1);
     Ok(out)
@@ -77,6 +77,9 @@ pub(super) fn save(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
 
     let root = w.tickets.root().to_path_buf();
     let data = DataDir::new(root.clone());
+    if let Some(why) = data.profile(slug).and_then(|p| own_board::refusal(&p.record.0, "moved in the list of boards")) {
+        return Err((409, why));
+    }
     let _l = ORDER_WRITES.lock();
     let now = listed(&data)?;
     let before: Vec<String> = now.iter().map(|b| b.0.clone()).collect();

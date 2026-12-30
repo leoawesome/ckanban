@@ -237,7 +237,7 @@ impl Reads {
 
     fn profiles(&self, parts: &[String], query: &str) -> Option<Answer> {
         if parts.len() == 1 {
-            return Some(self.profile_list());
+            return Some(self.profile_list(param(query, "teammates").as_deref() == Some("1")));
         }
         let slug = parts[1].as_str();
         if parts.len() > 2 && parts[2] != "tickets" {
@@ -269,8 +269,12 @@ impl Reads {
         }
     }
 
-    fn profile_list(&self) -> Answer {
-        let profiles = self.data().list_profiles().unwrap_or_default();
+    /// `teammates`: with the teammates' own boards, which no list the user picks from has.
+    fn profile_list(&self, teammates: bool) -> Answer {
+        let data = self.data();
+        let mut profiles = if teammates { data.list_profiles() } else { data.user_boards() }.unwrap_or_default();
+        // The user's come first.
+        profiles.sort_by_key(|p| p.of_teammate().is_some());
         let out = profiles
             .into_iter()
             .map(|p| {

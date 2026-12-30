@@ -28,7 +28,8 @@ const PIP = "a".repeat(32);
 const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after?: (d: Daemon) => Promise<void> }> = {
   mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
   feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
-  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news; a ticket Mira works on asks in her chat; tell Pip to ask Mira something", tickets: chatPage, after: mira },
+  chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news, and one on Pip's own hidden board; a ticket Mira works on asks in her chat; tell Pip to ask Mira something", tickets: chatPage, after: mira },
+  new: { about: "a new install: no board and no teammate yet, the Chat page is there", tickets: () => {} },
   usage: { about: "Plan usage: what used the 5-hour limit now and in earlier sessions, on three boards", tickets: usage },
   huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
 };
@@ -299,7 +300,6 @@ body{margin:0;padding:32px 20px;background:#fff8ef;color:#4b2a1e;font:16px/1.5 s
 .c{height:240px;margin:20px 0;border-radius:14px;background:linear-gradient(120deg,${from},${to})}.b{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.b p{margin:0;padding:16px;border-radius:12px;background:#fff}
 </style><main><h1>For your Valentine</h1><p>Fresh roses in a box, ready on 14 February.</p><div class="c"></div><div class="b"><p><b>Small box</b><br>9 roses</p><p><b>Medium box</b><br>16 roses</p><p><b>Large box</b><br>25 roses</p></div></main>`;
 
-/** The Chat page: tickets in every state on three boards, and two chats that handed them out. */
 /** Files a message names, in the project and beside it, for the menu of a link and the file beside the chat. Returns the message. */
 function sampleFiles(project: string): string {
   const put = (path: string, text: string | Uint8Array) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); return path; };
@@ -310,9 +310,17 @@ function sampleFiles(project: string): string {
   return `It is all written down:\n\n- The notes are in \`docs/menu-notes.md\`, the rules in \`${rules}\`\n- The pictures wait in \`${dirname(rules)}\`, the film of the oven is \`${film}\`, and \`${tidy}\` cleans up\n- Try the page at http://localhost:4173/menu, or read [how other bakeries do it](https://example.com/bakery-menus)`;
 }
 
+/** Pip's own board (contracts/api.md, "A teammate's own board"): for what fits no board. */
+const OWN = `teammate-${PIP}`;
+
+/** The Chat page: tickets in every state on three boards, and two chats that handed them out. */
 function chatPage(b: Board): void {
   moreBoards(b.home);
   const links = sampleFiles(b.project);
+  const folder = join(b.home, "teammate-boards", OWN);
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(join(b.home, "profiles", OWN), { recursive: true });
+  writeFileSync(join(b.home, "profiles", OWN, "profile.json"), JSON.stringify({ name: "Pip's board", slug: OWN, path: folder, baseBranch: "", model: null, ofTeammate: PIP, workspace: "folder", createdAt: "2026-09-05T08:00:00.000Z" }, null, 2) + "\n");
   const on = (key: string, board: string, title: string): SampleTicket => ({ key, board, title });
   const t = {
     cart: on("cart", SLUG, "Cart keeps its cakes after a reload"),
@@ -326,6 +334,7 @@ function chatPage(b: Board): void {
     sign: on("sign", SLUG, "Bigger text on the opening hours sign"),
     tags: on("tags", SLUG, "Price tags with the new logo"),
     mill: on("mill", "recipes", "Ask the mill for the spring flour prices"),
+    vets: on("vets", OWN, "Find a vet for the cat near the shop"),
   };
   const make = (x: SampleTicket, status: string, o: Parameters<Board["ticket"]>[3]) => b.ticket(x.key, x.title, status, { board: x.board, ...o });
   make(t.hour, "review", {
@@ -360,6 +369,11 @@ function chatPage(b: Board): void {
     hoursAgo: 0.2, chat: ["Make a flyer for the spring market.", "I start with the picture."],
     fields: { outcome: "failed", error: JSON.stringify("The run stopped because the connection was lost.") },
   });
+  make(t.vets, "review", {
+    hoursAgo: 0.3, chat: ["Find a vet for the cat near the shop.", "Two vets are within ten minutes. One question before I ask for a time."],
+    form: [{ question: "Which day suits you for the vet?", options: [{ label: "Friday morning", recommended: true }, { label: "Monday afternoon" }], multiSelect: false }],
+    fields: { outcome: "needs_input", lastActivity: "Waits for the day." },
+  });
   // They come back by themselves: one from the chat with an older plan, and one on Tracking only.
   const check = (hours: number, note: string) => JSON.stringify({ dueAt: new Date(Date.now() + hours * 3600_000).toISOString(), note, cancelOnReply: false, setAt: new Date().toISOString() });
   make(t.mill, "planning", {
@@ -392,6 +406,7 @@ function chatPage(b: Board): void {
       { ago: 28, user: "Plan gift cards, and make a flyer for the spring market", reply: "Both are new tickets: one plans the gift cards, one makes the flyer.", handed: [t.card, t.flyr] },
       { ago: 17, user: "Ask the mill what flour costs in spring", reply: "The recipe book asks them and looks for the answer.", handed: [t.mill] },
       { ago: 15, user: "The text on the opening hours sign is too small", reply: "Making it bigger in a new ticket.", handed: [t.sign] },
+      { ago: 12, user: "The cat needs a vet, find one near the shop", reply: "That fits none of your boards, so it is on mine.", handed: [t.vets] },
     ], news: [
       { ago: day + 200, what: "done", ticket: t.bred },
       { ago: 8 * 60, what: "stuck", ticket: t.pays, text: "Needs a login for the payment provider to read its log." },
@@ -401,6 +416,7 @@ function chatPage(b: Board): void {
       { ago: 18, what: "ready", ticket: t.tags, text: "Open the price tags and print one." },
       { ago: 9, what: "done", ticket: t.sign },
       { ago: 7, what: "stuck", ticket: t.flyr, text: "The run stopped because the connection was lost." },
+      { ago: 6, what: "asks", ticket: t.vets, text: "Which day suits you for the vet?" },
       { ago: 5, what: "asks", ticket: t.rose, text: "Which cover do you want on the page?" },
       { ago: 4, what: "asks", ticket: t.card, text: "Press Start work and I build it in one go." },
     ] },
@@ -474,7 +490,9 @@ try {
   const { startAgentDaemon } = await import("../test/contract/huddle-bots");
   const server = picked ? [picked.bin, "dev"] : (await import("../test/contract/daemon")).DAEMON_CMD;
   mkdirSync(join(ROOT, "scripts"));
-  starting = startAgentDaemon({
+  // A new install has nobody yet.
+  const start = name === "new" ? (await import("../test/contract/daemon")).startDaemon : startAgentDaemon;
+  starting = start({
     cmd: command(server),
     // The stand-in saves its replies, with ids, like the real one: Rewind and Fork need both.
     // It would answer a wake of the Chat page with a line that says nothing, so none comes.
@@ -482,6 +500,7 @@ try {
     before({ home, claudeDir, project }) {
       // Belt and braces: never a real folder.
       for (const p of [home, claudeDir, project]) if (!realpathSync(p).startsWith(`${ROOT}/`)) throw new Error(`refusing to use ${p}`);
+      if (name === "new") return;
       const profile = join(home, "profiles", SLUG, "profile.json");
       mkdirSync(dirname(profile), { recursive: true });
       writeFileSync(profile, JSON.stringify({ name: "Corner bakery", slug: SLUG, path: project, baseBranch: "main", model: null, createdAt: "2026-09-01T08:00:00.000Z" }, null, 2) + "\n");
@@ -496,7 +515,7 @@ try {
   if (stopping) await new Promise(() => {});
   writeFileSync(join(ROOT, "server.pid"), String(board.pid));
   await scene.after?.(board);
-  const page = name === "chat" ? await asUserSees(board.url) : board.url;
+  const page = name === "chat" || name === "new" ? await asUserSees(board.url) : board.url;
   if (!stopping) console.log(`Practice board: ${page}/\nScene: ${name}. Stop it with: kill ${process.pid}`);
   await board.exited();
   if (!stopping) {

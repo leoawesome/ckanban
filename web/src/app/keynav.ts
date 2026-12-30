@@ -258,11 +258,11 @@ export function stepChat(ids: (string | null)[], current: string | null, delta: 
 }
 
 /** The pages G then a letter opens, in the order the "Go to…" list shows them. `board`: only while a board is open;
- *  `trial`: only while the Chat page is switched on. */
+ *  `chat`: only while the Chat page is on, and also before there is a board. */
 export type GoPage = "board" | "chat" | "schedules" | "automations" | "memory" | "dreaming" | "settings" | "connections" | "usage";
-export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true; trial?: true }[] = [
+export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true; chat?: true }[] = [
   { id: "board", key: "B", label: "Board", board: true },
-  { id: "chat", key: "H", label: "Chat", board: true, trial: true },
+  { id: "chat", key: "H", label: "Chat", chat: true },
   { id: "schedules", key: "S", label: "Schedules", board: true },
   { id: "automations", key: "A", label: "Automations", board: true },
   { id: "memory", key: "M", label: "Memory", board: true },
@@ -273,7 +273,7 @@ export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true; t
 ];
 
 /** The pages that are there now. */
-export const goPages = (board: boolean, chat: boolean) => GO_PAGES.filter((p) => (board || !p.board) && (chat || !p.trial));
+export const goPages = (board: boolean, chat: boolean) => GO_PAGES.filter((p) => (board || !p.board) && (chat || !p.chat));
 
 /** A page's keys as <Keys> and the ⌘K list show them: G then its letter. */
 export const goKeys = (id: GoPage): string[] => ["G", "then", GO_PAGES.find((p) => p.id === id)!.key];

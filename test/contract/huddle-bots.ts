@@ -5,6 +5,13 @@ import { join } from "node:path";
 import { type Daemon, type StartOptions, startDaemon } from "./daemon";
 
 export const defaultId = "a".repeat(32);
+
+/** For a test that starts with the Chat page switched off: it is on in an empty data folder. In `before`. */
+export function chatPageOff(home: string) {
+  mkdirSync(join(home, "chat-page"), { recursive: true });
+  writeFileSync(join(home, "chat-page/settings.json"), JSON.stringify({ on: false }));
+}
+
 export function startRoomDaemon(opts: StartOptions = {}) {
   return startDaemon({
     ...opts,

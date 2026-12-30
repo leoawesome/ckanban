@@ -450,7 +450,7 @@ agents and its side calls. Where it is served:
 The history is `plan-windows.json` in the data folder (see data-files.md); limits that stop work stay in dollars.
 
 **Today's spend (`GET /api/spend`).** `{ day: "YYYY-MM-DD" (local), costUsd, boards: { slug, name, costUsd }[] }`,
-one entry per board in board order, then `{ slug: "~helper", name: "Alerts", costUsd }` when the alerts job spent
+one entry per board in board order (a teammate's own board only when it spent anything today), then `{ slug: "~helper", name: "Alerts", costUsd }` when the alerts job spent
 anything today. A board's cost is today's share of: its tickets' `activity.jsonl` result lines (each line carries the
 session's running `total_cost_usd`; the growth counts, on the line's local day), its tickets' `side-spend.jsonl`, its
 quick chats' `chats/<id>.activity.jsonl` and `.side-spend.jsonl`, and its entry in `spend-days.json`. Files untouched
@@ -1508,12 +1508,12 @@ for an unknown board.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]`, in the user's order (`board-order.json`), then the boards it doesn't name by `createdAt` | |
-| PUT | `/api/profiles` | `{order: slug[], board: slug, lessUsed?: boolean}`: the whole order after `board` was moved, and its group when that changed. Only `board` goes elsewhere: after the nearest board above it in `order` (else before the nearest under it), so a move, a new or a deleted board from another device meanwhile stays as it is | 200 `{order}`, event `profile.updated` of `board`. Both are saved or neither | 400 not an order, or `board` isn't in it; 403 a run or huddle that isn't working now; 500 couldn't save |
+| GET | `/api/profiles` | query `teammates=1?` | 200 `(Profile & {pathExists, running})[]`, in the user's order (`board-order.json`), then the boards it doesn't name by `createdAt`. Teammates' own boards only with `teammates=1`, last ("A teammate's own board") | |
+| PUT | `/api/profiles` | `{order: slug[], board: slug, lessUsed?: boolean}`: the whole order after `board` was moved, and its group when that changed. Only `board` goes elsewhere: after the nearest board above it in `order` (else before the nearest under it), so a move, a new or a deleted board from another device meanwhile stays as it is | 200 `{order}`, event `profile.updated` of `board`. Both are saved or neither | 400 not an order, or `board` isn't in it; 403 a run or huddle that isn't working now; 409 `board` is a teammate's own; 500 couldn't save |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, keepAwake, folderTurns, lessUsed, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `doneCheck` from a run (an old `runCapUsd` is ignored like any unknown field); a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 a changed `helperProvider` `"gemini"` |
-| DELETE | `/api/profiles/:slug` | `force` (query or body): also stop what works there | 204, once everything that worked there has ended | 409 `“Oak table” is working. Nothing was deleted.` (the user, without `force`); 409 what would be lost (a run or chat without `force`); 409 `Couldn't stop … in 30 seconds. Nothing was deleted. …`; 409 being deleted already; 403 `force` that stops work, from a program a run started that doesn't say so |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, keepAwake, folderTurns, lessUsed, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `doneCheck` from a run (an old `runCapUsd` is ignored like any unknown field); a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 a changed `helperProvider` `"gemini"`; 409 `name`, `path` or `lessUsed` of a teammate's own board |
+| DELETE | `/api/profiles/:slug` | `force` (query or body): also stop what works there | 204, once everything that worked there has ended | 409 `“Oak table” is working. Nothing was deleted.` (the user, without `force`); 409 what would be lost (a run or chat without `force`); 409 `Couldn't stop … in 30 seconds. Nothing was deleted. …`; 409 being deleted already; 409 a teammate's own board; 403 `force` that stops work, from a program a run started that doesn't say so |
 | GET | `/api/profiles/:slug/working` | | 200 `{working: {kind, id, title, board, who?, huddle?, carriesOn}[]}`: what a deletion stops. `kind`: `run` (also a planning chat), `visitor`, `question`, `huddle` (one per teammate at work), `quickChat` (with `worksOn` when a teammate's chat, kept on `board`, works on its home board), `job` (a running command) | 404 |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -2386,11 +2386,28 @@ them the user started; `since`: when the first one was offered, null when none w
 
 Event: `suggestions.updated` `{profile}` when the shown ones, an answer to one, a ticket a shown one sits on or the switch change.
 
+## A teammate's own board
+
+Where work goes that fits no board of the user: at most one per teammate, named after it ("Pip's board"). It is a board like any other (`Profile`), with `ofTeammate`: the teammate's
+permanent id, slug `teammate-<id>`, and a plain folder of its own (`<data>/teammate-boards/<slug>`, `workspace` `"folder"`). Only the board is hidden: its tickets are in the Chat page, the Inbox, search,
+alerts, plan use and spend as everybody's, and are read, changed, moved and deleted the same way.
+
+- **Made when first needed:** by any request but a GET, HEAD or DELETE below `/api/profiles/teammate-<id>/`, by a ticket moved there, and by the Chat page when the chats are kept there. Also made again, empty,
+  when its files are gone. Two requests at once make one. No such teammate: 404 as for any unknown board.
+- **`GET /api/profiles`** leaves these boards out; `GET /api/profiles?teammates=1` lists them too, after the user's. `GET /api/profiles/:slug` answers for one by its slug.
+- **Refused with 409** and one sentence, whoever asks: `DELETE /api/profiles/:slug`, `PATCH` of its `name`, `path` or `lessUsed`, and `PUT /api/profiles` with it as `board`
+  (`Pip's board can't be deleted: work that fits no other board always has its place there.`). The other settings change as on any board.
+- **Its name** follows the teammate's. A deleted or hidden teammate's board and tickets stay; a deleted one's keeps its last name.
+- It can't be a teammate's home board, and Dreaming leaves it alone.
+
+**No board yet:** `GET /api/profiles/~/teammates`, `GET /api/profiles/~/teammate-gallery` and `POST /api/profiles/~/teammates/first` work without a board, so a new install can add its first teammate on the
+Chat page. `~` is no board anywhere else (404).
+
 ## Chat page
 
-A trial: one ongoing chat per teammate, for all boards. The user tells a teammate what to do, it hands the work to tickets, and
-the board writes in the chat when one of them needs the user, is ready to check, got stuck or is done. Off for everybody until it is
-switched on; off, the chats answer 409 and nothing is written but reminders set before (see "Jobs"). A chat is the teammate's home chat (see "Teammates' homes") on one
+One ongoing chat per teammate, for all boards. The user tells a teammate what to do, it hands the work to tickets, and
+the board writes in the chat when one of them needs the user, is ready to check, got stuck or is done. On from the
+start, also on a new install without any board; the user can switch it off. Off, the chats answer 409 and nothing is written but reminders set before (see "Jobs"). A chat is the teammate's home chat (see "Teammates' homes") on one
 board, the chats' home, so its live events are `chat.updated`, `chat.draft` and `chat.activity` with that board and the id
 `home<bot>`. `:bot` is a teammate's id.
 
@@ -2449,8 +2466,11 @@ knows, and `profiles/<board>/chats/<trip>/outputs` of this teammate's own trips.
                      "board": "flowers", "ticketId": "t_20260901_rose"}}]}
 ```
 
-- `home`: the board the chats live on, and where work that fits no board becomes a ticket. Switching the page on
-  without one saves the first board; when it was deleted, it is the first board there is. Chats don't move with it: another home shows that board's chats, and picking the old one brings them back.
+- `on`: true unless the user switched it off.
+- `home`: the board the chats are kept on. Picked once, the first time the page is used, and saved, so nothing that changes later moves the chats (another main teammate neither): the main teammate's own board
+  (see "A teammate's own board"), but the oldest board for an install that used the page before there were such boards. When that board is deleted, new chats start on the main teammate's own board.
+  Null while there is no teammate, or while the page is off and has none. A `PATCH` with another home shows that board's chats, and picking the old one brings them back; the app's own pages never send it.
+- Work that fits no board becomes a ticket on the own board of the teammate in that chat, whoever does the work.
 - `main` in the settings makes a teammate the main one of this page only; the default teammate, who gets new tickets, stays as it is.
   Never picked, or the picked one is hidden or deleted: the default one is main here (a hidden one is again once it is shown).
 - `chats`: empty while the page is off. Every teammate that isn't hidden: the main one first; then those with

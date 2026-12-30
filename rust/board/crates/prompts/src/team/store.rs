@@ -25,6 +25,9 @@ use super::seats;
 use super::templates;
 use crate::provider::choice::{self, AiInfo};
 
+/// Stands for a board in a request made before there is one. No board can have this slug.
+pub const NO_BOARD: &str = "~";
+
 /// An error answer: HTTP status and Bun's message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fail {
@@ -157,6 +160,11 @@ impl Team {
     /// `store.getProfile(slug)` exists.
     pub fn has_board(&self, slug: &str) -> bool {
         safe_part(slug) && self.dir.profile(slug).is_some()
+    }
+
+    /// `has_board`, or `~`: no board yet. What a new install needs to get its first teammate asks for no more than this.
+    pub fn has_board_or_none(&self, slug: &str) -> bool {
+        slug == NO_BOARD || self.has_board(slug)
     }
 
     fn need_board(&self, slug: &str) -> Result<(), Fail> {
@@ -483,7 +491,9 @@ impl Team {
 
     /// `GET /teammate-gallery`: the gallery as this board sees it (`gallery::list`).
     pub fn gallery(&self, slug: &str) -> Result<Value, Fail> {
-        self.need_board(slug)?;
+        if !self.has_board_or_none(slug) {
+            self.need_board(slug)?;
+        }
         let ais = self.ais();
         let have = self.teammates(slug);
         Ok(gallery::list(&have, &ais, self.profile_map(slug).as_ref()))

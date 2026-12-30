@@ -537,6 +537,7 @@ describe("forms group", () => {
     try {
       await until(async () => (await d.api("GET", "/api/mcp")).data.servers.length, 15_000, "Claude's tools to be listed");
       // Off: Team shows the boxes, as before.
+      await page(false);
       await boxes(home);
       await page(true);
       for (const [name, args] of [["ask_keys", key], ["ask_connection", signIn]] as const) {

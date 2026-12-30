@@ -30,6 +30,7 @@ use crate::index::text::js_trim;
 use crate::index::ticket::Tk;
 use crate::index::view::schedule_ids;
 use crate::runloop::live_pass::Live;
+use crate::team::own_board;
 
 /// Huddles a start closes once the move's checks pass, and the note they close with.
 type HuddleCloses = (Vec<String>, Option<&'static str>);
@@ -1628,11 +1629,21 @@ impl Writes {
         out
     }
 
+    /// Work comes to this board: a teammate's own one is made now when it isn't there (`team/own_board.rs`).
+    fn own_board(&self, slug: &str) -> Result<(), Refusal> {
+        let Some(bot) = own_board::bot_of(slug) else { return Ok(()) };
+        if let Some((p, true)) = own_board::ensure(self.tickets.root(), bot).map_err(|e| (500, e.to_string()))? {
+            self.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": p }));
+        }
+        Ok(())
+    }
+
     /// `POST .../move`: a Backlog ticket to another board.
     fn move_to(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
         req.no_strangers("Moving a ticket to another board")?;
         let b = body_obj(req)?;
         let target = js_string(b.get("board"), "");
+        self.own_board(&target)?;
         if target.is_empty() || target == "." || target == ".." || target.contains('/') || self.profile(&target).is_none() {
             return Err((404, "board not found".into()));
         }

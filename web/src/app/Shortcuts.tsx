@@ -154,8 +154,8 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
   },
 ];
 
-/** Pages that are only there while they are switched on. */
-const TRIAL = new Set(GO_PAGES.filter((p) => p.trial).map((p) => p.label));
+/** What is only there while the Chat page is on. */
+const CHAT = new Set(GO_PAGES.filter((p) => p.chat).map((p) => p.label));
 
 /** What does nothing on the Chat page on a computer: it has no top bar (`barless` in App.tsx). */
 const NEEDS_BAR = new Set(["Switch board (from anywhere, even while typing)", "Switch board (also with a ticket open)",
@@ -176,7 +176,7 @@ export function ShortcutsDialog({ chat, barless, onClose }: {
           <section key={g.title}>
             <h4>{g.title}</h4>
             <dl>
-              {g.keys.filter(([, what]) => (chat || !TRIAL.has(what)) && !(barless && NEEDS_BAR.has(what))).map(([keys, what]) => (
+              {g.keys.filter(([, what]) => (chat || !CHAT.has(what)) && !(barless && NEEDS_BAR.has(what))).map(([keys, what]) => (
                 <div key={what} className="shortcut-row">
                   <dt><Keys keys={keys} /></dt>
                   <dd>{what}</dd>

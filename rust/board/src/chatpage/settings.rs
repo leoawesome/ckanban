@@ -1,13 +1,17 @@
-//! The switch, the chats' home board, the page's own main teammate and what the user has seen: `<data>/chat-page/`
+//! The switch, the board the chats are kept on (their home), the page's own main teammate and what the user has seen: `<data>/chat-page/`
 //! (`contracts/data-files.md`, "Chat page").
 
 use std::path::{Path, PathBuf};
 
+use std::sync::atomic::Ordering;
+
 use ckanban_core::datafile::{self, Format, Layout, Replace};
+use ckanban_core::home::Profile;
 use serde_json::{Value, json};
 
 use super::{ChatPage, Fail};
-use crate::team::bots::Bot;
+use crate::team::bots::{Bot, Store};
+use crate::team::own_board;
 
 const PRETTY: Format = Format { layout: Layout::Indent(2), newline: true, replace: Replace::Atomic, private: false };
 const COMPACT: Format = Format { layout: Layout::Compact, newline: true, replace: Replace::Atomic, private: false };
@@ -42,23 +46,93 @@ impl Files {
     }
 }
 
+/// A board as `(slug, name)`.
+fn named(p: &Profile) -> (String, String) {
+    let slug = p.slug().unwrap_or_default().to_string();
+    let name = p.record.str("name").filter(|n| !n.is_empty()).unwrap_or(&slug).to_string();
+    (slug, name)
+}
+
 impl ChatPage {
-    /// `(on, home, its name)`. A home that was never picked, or whose board is gone, is the
-    /// oldest main board (moving boards up or down never moves the chats); None without boards.
+    /// `(on, home, its name)`. On unless the user switched it off. The home is the saved one; the first time, and when its
+    /// board is gone, it is picked (`pick_home`) and saved, so nothing that changes later moves the chats. None while the
+    /// page is off and its board gone, and while there is no teammate. Never call it with `self.lock` held.
     pub fn settings(&self) -> Result<(bool, Option<(String, String)>), String> {
         let v = self.files.load("settings.json")?;
-        let boards = self.boards();
-        let home = v["home"].as_str().and_then(|h| boards.iter().find(|b| b.0 == h)).cloned();
-        let home = home.or_else(|| self.oldest_board(&boards));
-        Ok((v["on"] == true, home))
+        let on = v["on"] != false;
+        if let Some(p) = v["home"].as_str().and_then(|h| self.data().profile(h)) {
+            // A teammate's own board whose folder was lost gets it back.
+            let whole = p.of_teammate().is_none() || p.record.str("path").is_some_and(|d| Path::new(d).is_dir());
+            if whole || !on {
+                return Ok((on, Some(named(&p))));
+            }
+        }
+        if on { self.settle().map(|h| (true, h)) } else { Ok((false, None)) }
     }
 
-    /// The home when none is picked: the oldest main board, wherever the user puts it in the list.
-    fn oldest_board(&self, boards: &[(String, String)]) -> Option<(String, String)> {
-        let all = self.data().list_profiles().unwrap_or_default();
-        let age = |p: &ckanban_core::home::Profile| (p.record.get("lessUsed") == Some(&Value::Bool(true)), p.created_at().to_string());
-        let oldest = all.iter().filter(|p| p.slug().is_some()).min_by_key(|p| age(p))?;
-        boards.iter().find(|b| Some(b.0.as_str()) == oldest.slug()).cloned()
+    /// Picks the home and saves it.
+    fn settle(&self) -> Result<Option<(String, String)>, String> {
+        let _l = self.lock.lock();
+        // Read again: another request may just have done it.
+        let mut v = self.object("settings.json").map_err(|e| e.1)?;
+        let was = v["home"].as_str().map(str::to_string);
+        let Some(slug) = self.pick_home(&v, was.as_deref())? else { return Ok(None) };
+        // Made (or made whole) when it is a teammate's own.
+        self.own_board_there(&slug)?;
+        let p = self.data().profile(&slug).ok_or(format!("board {slug} can't be read"))?;
+        if was.as_deref() != Some(&slug) {
+            if let Some(h) = &was {
+                eprintln!("[board] chat page: board {h} is gone, so the chats start on {slug}");
+            }
+            v["home"] = slug.into();
+            self.files.save("settings.json", &v)?;
+            self.emit(None);
+        }
+        Ok(Some(named(&p)))
+    }
+
+    /// Where the chats are kept: the saved board, when it is there. Else the main teammate's own board, but for an install
+    /// from before there were such boards: its chats stay on the oldest board, where they were kept without a word of it in
+    /// the file.
+    fn pick_home(&self, v: &Value, was: Option<&str>) -> Result<Option<String>, String> {
+        let data = self.data();
+        let boards = match data.user_boards() {
+            // No board was ever made.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            r => r.map_err(|e| format!("the boards can't be read: {e}"))?,
+        };
+        if let Some(h) = was {
+            // There but not readable now: the chats don't move for that.
+            if data.profile(h).is_some() || data.profile_dir(h).join("profile.json").try_exists().map_err(|e| e.to_string())? {
+                return Ok(Some(h.to_string()));
+            }
+            if own_board::bot_of(h).is_some_and(|b| Store::new(&data.root).labels().is_ok_and(|l| l.contains_key(b))) {
+                return Ok(Some(h.to_string()));
+            }
+        }
+        let age = |p: &&Profile| (p.record.get("lessUsed") == Some(&Value::Bool(true)), p.created_at().to_string());
+        let oldest = boards.iter().filter(|p| p.slug().is_some()).min_by_key(age).and_then(|p| p.slug());
+        let before = match was {
+            // Deleted while the old app ran: it went on with the oldest board, and what the user saw there says so.
+            Some(h) => !self.watch.started.load(Ordering::SeqCst) && !self.watch.is_gone(h) && oldest.is_some_and(|o| self.files.load("seen.json").is_ok_and(|s| s[o].is_object())),
+            // A page that was never on has no `on`; one that began as new has a `home` (`change_settings`).
+            None => v.get("on").is_some() && v.get("home").is_none(),
+        };
+        if let Some(o) = oldest.filter(|_| before) {
+            return Ok(Some(o.to_string()));
+        }
+        let (bots, default) = self.d.chats.page_bots().map_err(|e| e.to_string())?;
+        let picked = v["main"].as_str().filter(|m| bots.iter().any(|b| b.id == *m)).map(str::to_string);
+        Ok(picked.or(default).or_else(|| bots.first().map(|b| b.id.clone())).map(|b| own_board::slug_of(&b)))
+    }
+
+    /// A teammate's own board and its folder are there; every other slug is left alone.
+    fn own_board_there(&self, slug: &str) -> Result<(), String> {
+        let Some(bot) = own_board::bot_of(slug) else { return Ok(()) };
+        if let Some((p, true)) = own_board::ensure(&self.d.core.root, bot).map_err(|e| e.to_string())? {
+            self.d.core.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": p }));
+        }
+        Ok(())
     }
 
     /// The main teammate of this page: the one the user picked here (`main`), else, also while that one is hidden or
@@ -103,7 +177,11 @@ impl ChatPage {
         let was = {
             let _l = self.lock.lock();
             let mut v = self.object("settings.json")?;
-            let was = v["on"] == true;
+            let was = v["on"] != false;
+            // Known as a page that began as new, when this is saved before it has a home (`pick_home`).
+            if v.get("on").is_none() && v.get("home").is_none() {
+                v["home"] = Value::Null;
+            }
             if let Some(on) = on {
                 v["on"] = on.into();
             }
@@ -112,15 +190,6 @@ impl ChatPage {
             }
             if let Some(m) = main {
                 v["main"] = m.into();
-            }
-            // The oldest board becomes the chats' home for good: another one may be that later.
-            if v["on"] == true {
-                let boards = self.boards();
-                if !boards.iter().any(|b| v["home"] == b.0.as_str())
-                    && let Some(first) = self.oldest_board(&boards)
-                {
-                    v["home"] = first.0.into();
-                }
             }
             self.files.save("settings.json", &v).map_err(|e| (500, e))?;
             was

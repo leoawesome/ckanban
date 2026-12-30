@@ -32,6 +32,7 @@ pub mod layers;
 pub mod memory;
 pub mod moving;
 pub mod notes;
+pub mod own_board;
 pub mod people;
 pub mod plan_review;
 pub mod presets;

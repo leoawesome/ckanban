@@ -1,4 +1,4 @@
-// The Chat page (trial): one ongoing chat per teammate, for all boards (contracts/api.md, "Chat page").
+// The Chat page: one ongoing chat per teammate, for all boards (contracts/api.md, "Chat page").
 import type { Status } from "../../../features/board/columns";
 import type { QuickChat } from "./chat";
 import type { BoardTeammate } from "./teammates";
@@ -10,7 +10,7 @@ export type RunsOn = BoardTeammate["runsOn"];
 /** GET /api/chat-page. `chats` is empty while the page is off. */
 export interface ChatPageState {
   on: boolean;
-  /** The board the chats live on; jobs that fit no board become tickets there. Null: there is no board yet. */
+  /** The board the chats are kept on; on a new install the main teammate's own (lib/ownBoard.ts). Null: there is no teammate yet. */
   home: string | null;
   homeName: string | null;
   /** Every teammate: the main one, those with news or a reply on its way, the other chats by time, then the ones without a word yet. */

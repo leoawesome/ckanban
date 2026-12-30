@@ -272,7 +272,8 @@ export const api = {
     req<{ blocks: BugBlock[]; screenshots: string[] }>("POST", "/api/bug-report/draft", ref ?? {}),
   reportBug: (input: { title: string; description: string; include: BugBlockId[]; profile?: string; ticketId?: string }) =>
     req<BugReportResult>("POST", "/api/bug-report", { ...input, source: "ui" }),
-  profiles: () => req<Profile[]>("GET", "/api/profiles"),
+  /** The user's boards; `teammates`: the teammates' own ones too (`ofTeammate`). */
+  profiles: (teammates = false) => req<Profile[]>("GET", teammates ? "/api/profiles?teammates=1" : "/api/profiles"),
   /** One board moved: the whole order and its Less used change, saved together. */
   moveBoard: ({ slug, order, lessUsed }: BoardMove) => req<{ order: string[] }>("PUT", "/api/profiles", { order, board: slug, lessUsed }),
   createProfile: (p: { name: string; path: string; model?: string; effort?: string; ultracode?: boolean; baseBranch?: string; workspace?: Workspace; folderTurns?: boolean }) =>
@@ -447,7 +448,7 @@ export const api = {
   /** Undo (or redo) a change of the memory. */
   undoLearned: (slug: string, id: string, redo = false) =>
     req<Omit<MemoryChange, "undo">>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
-  /** The Chat page (trial): the switch, the chats and how many new lines they have. */
+  /** The Chat page: the switch, the chats and how many new lines they have. */
   chatPage: () => req<ChatPageState>("GET", "/api/chat-page"),
   setChatPage: (patch: { on?: boolean; home?: string; main?: string }) => req<ChatPageState>("PATCH", "/api/chat-page", patch),
   /** Every board's tickets that need the user, are ready to check or work now, and those done since `since`. */

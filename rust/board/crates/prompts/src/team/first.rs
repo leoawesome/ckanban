@@ -44,7 +44,7 @@ impl Team {
     /// Makes the board's first teammate. `b`: `{ ai, name?, also? }`, `also` the other AIs that join. 409 when the board
     /// has one already (a second tap, another window) or waits for its move.
     pub fn make_first(&self, slug: &str, b: &Value) -> Result<(), Fail> {
-        if !self.has_board(slug) {
+        if !self.has_board_or_none(slug) {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
         let known = |v: Option<&Value>| v.and_then(Value::as_str).and_then(ai_id).ok_or_else(|| Fail::new(400, format!("ai must be one of {}", PROVIDER_IDS.join(", "))));

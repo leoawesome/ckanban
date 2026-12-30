@@ -5,7 +5,7 @@
 // golden/mcp-parity.json (golden.ts) while both ran side by side before P4.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Daemon } from "./daemon";
-import { startRoomDaemon as startDaemon } from "./huddle-bots";
+import { chatPageOff, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { Golden, runMasker } from "./golden";
 import { MCP_CMD, type Mcp, startMcp } from "./mcp";
 
@@ -56,7 +56,8 @@ const newTicket = async (title: string, extra: Record<string, unknown> = {}) => 
 
 describe("MCP answers as Bun's", () => {
   beforeAll(async () => {
-    d = await startDaemon();
+    // Recorded before there were teammates' own boards.
+    d = await startDaemon({ before: ({ home }) => chatPageOff(home) });
     expect((await d.api("POST", "/api/profiles", { name: "Par", path: d.project })).status).toBe(201);
     host = await newTicket("Parity host", { body: "Host body\n\nwith lines", tags: ["post"], needs: ["dev-a"] });
     kid = await newTicket("A child", { partOf: host });

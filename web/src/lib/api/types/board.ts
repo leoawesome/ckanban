@@ -47,6 +47,8 @@ export interface BoardWork {
 export interface Profile {
   name: string;
   slug: string;
+  /** This is a teammate's own board (lib/ownBoard.ts), by the teammate's permanent id. In no list of boards. */
+  ofTeammate?: string;
   path: string;
   baseBranch: string;
   /** Ignored (older profiles may still have it): runs start as soon as they are ready. */

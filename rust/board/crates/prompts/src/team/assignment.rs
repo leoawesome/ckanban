@@ -199,10 +199,10 @@ impl Team {
         self.kept_who.lock().clear();
         self.who(slug).get(&key).cloned().ok_or_else(|| Fail::new(409, "Reload Team"))
     }
-    /// The board a home names: its slug, else its name when only one board has it.
+    /// The board a home names: its slug, else its name when only one board has it. One of the user's, never a teammate's own.
     fn home_board(&self, v: &Value) -> Result<String, Fail> {
         let said = v.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| Fail::new(400, "homeBoard must be a board's slug, or null for no home board"))?;
-        let boards = self.dir.list_profiles().map_err(conflict)?;
+        let boards = self.dir.user_boards().map_err(conflict)?;
         if let Some(slug) = boards.iter().filter_map(|p| p.slug()).find(|s| *s == said) {
             return Ok(slug.into());
         }

@@ -131,7 +131,9 @@ impl Teammates {
     /// Answers a request `claims` took. Blocking: run it off the async runtime.
     pub fn answer(self: &Arc<Self>, call: &Call) -> Answer {
         let slug = call.parts[1].as_str();
-        if !self.team.has_board(slug) {
+        // Before there is a board, the Chat page asks who is there (`team/routes.rs`).
+        let known = if matches!((call.method, &call.parts[2..]), ("GET", [t]) if t == "teammates") { self.team.has_board_or_none(slug) } else { self.team.has_board(slug) };
+        if !known {
             return Answer { status: 404, value: json!({ "error": format!("board {slug} not found") }), success: false };
         }
         let Some(ask) = ask(call.method, call.parts) else {

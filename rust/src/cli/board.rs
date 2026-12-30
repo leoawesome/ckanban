@@ -232,7 +232,9 @@ fn resolve_profile(profiles: &[Value], explicit: Option<String>) -> R<String> {
             let w = want.to_lowercase();
             profiles.iter().find(|x| x.get("name").and_then(Value::as_str).map(str::to_lowercase).as_deref() == Some(w.as_str()))
         });
-        return hit.map(slug_of).ok_or_else(|| format!("no profile \"{want}\". {}", text::profile_list(profiles)));
+        // A teammate's own board that isn't there yet: what is sent there makes it.
+        let new = || ckanban_board::team::own_board::bot_of(&want).map(|_| want.to_string());
+        return hit.map(slug_of).or_else(new).ok_or_else(|| format!("no profile \"{want}\". {}", text::profile_list(profiles)));
     }
     let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let cwd = real(&here, &here).to_string_lossy().into_owned();
@@ -248,7 +250,7 @@ fn resolve_profile(profiles: &[Value], explicit: Option<String>) -> R<String> {
 }
 
 fn list_profiles(c: &Client) -> R<Vec<Value>> {
-    Ok(match c.req("GET", "/api/profiles", None, &[], false)? {
+    Ok(match c.req("GET", "/api/profiles?teammates=1", None, &[], false)? {
         Value::Array(a) => a,
         _ => Vec::new(),
     })

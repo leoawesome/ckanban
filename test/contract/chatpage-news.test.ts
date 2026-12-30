@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
-import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
+import { chatPageOff, defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
 import { Scripts, type Step, scriptDir, settled, view } from "./runs";
 import { asUser } from "./user-browser";
 
@@ -42,6 +42,7 @@ beforeAll(async () => {
   d = await startRoomDaemon({
     env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", FAKE_PLAN_FILE: plan, FAKE_CALL_OUT: out, CKANBAN_TICK_MS: "200", CKANBAN_CHAT_WAKE_MS: "3600000" },
     before({ home, project }) {
+      chatPageOff(home);
       for (const [i, slug] of ["one", "two"].entries()) {
         const path = join(project, slug);
         mkdirSync(path, { recursive: true });
@@ -89,7 +90,7 @@ const heard = (script: string) => s.runs(script).map((r) => r.prompt ?? "");
 test("off: nothing is written; switched on, the past stays untold", async () => {
   const r = await d.api("POST", T("one"), { title: "Old work", body: s.set("old", [done]), status: "ready", mode: "auto" });
   await settled(d, "one", r.data.id, (t) => t.status === "review");
-  expect(existsSync(file(""))).toBe(false);
+  expect(readdirSync(file(""))).toEqual(["settings.json"]);
   expect((await d.api("PATCH", "/api/chat-page", { on: true, home: "one" })).status).toBe(200);
 }, 60_000);
 

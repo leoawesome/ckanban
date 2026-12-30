@@ -59,6 +59,10 @@ struct Marks {
     desks: bool,
     /// A board may be new: look whether one was never taken stock of (`others.rs`).
     boards: bool,
+    /// The page has no watch yet though it is on: the first teammate may be there now, and with it the chats' home.
+    begin: bool,
+    /// A teammate may have a new name: its own board gets it (`team/own_board.rs`). Also with the page off.
+    names: bool,
 }
 
 impl Marks {
@@ -76,6 +80,8 @@ impl Marks {
 
 pub struct Watch {
     pub(super) on: AtomicBool,
+    /// The look at the start is over.
+    pub(super) started: AtomicBool,
     marks: Mutex<Marks>,
     tracker: Mutex<Tracker>,
     /// One look at a time.
@@ -90,7 +96,7 @@ pub struct Watch {
 
 impl Default for Watch {
     fn default() -> Self {
-        Watch { on: AtomicBool::new(false), marks: Default::default(), tracker: Mutex::new(Tracker::new(DEBOUNCE_MS)), turn: Default::default(), wake_at: Mutex::new(Some(0.0)), record: Default::default(), others: Default::default() }
+        Watch { on: AtomicBool::new(false), started: AtomicBool::new(false), marks: Default::default(), tracker: Mutex::new(Tracker::new(DEBOUNCE_MS)), turn: Default::default(), wake_at: Mutex::new(Some(0.0)), record: Default::default(), others: Default::default() }
     }
 }
 
@@ -105,6 +111,10 @@ fn key(board: &str, id: &str) -> Key {
 impl Watch {
     pub(super) fn on(&self) -> bool {
         self.on.load(Ordering::SeqCst)
+    }
+    /// This board was deleted while this server runs, and no look has taken it in yet.
+    pub(super) fn is_gone(&self, board: &str) -> bool {
+        self.marks.lock().gone.iter().any(|g| g == board)
     }
     pub(super) fn forget(&self, k: &Key) {
         self.tracker.lock().forget(&name(k));
@@ -153,8 +163,12 @@ impl Watch {
     fn event(&self, e: &BusEvent) {
         let b = &e.body;
         let s = |v: &Value| v.as_str().unwrap_or("").to_string();
-        if matches!(e.ty.as_str(), "profile.updated" | "core-agent.updated") && self.on() {
-            self.marks.lock().desks = true;
+        if matches!(e.ty.as_str(), "profile.updated" | "core-agent.updated") {
+            let on = self.on();
+            let mut m = self.marks.lock();
+            m.desks |= on;
+            m.begin |= !on;
+            m.names |= e.ty == "core-agent.updated";
         }
         if e.ty == "profile.updated" {
             if b.get("profile").is_some_and(Value::is_null) && b["slug"].is_string() {
@@ -335,11 +349,10 @@ impl ChatPage {
         let task = tokio::spawn(async move {
             let Some(p) = me.upgrade() else { return };
             let first = tokio::task::spawn_blocking(move || {
+                p.own_boards_keep_up();
                 p.d.core.index.wait_loaded(Duration::from_secs(600));
-                if p.home().is_some() && !p.watch.on() {
-                    p.watch.on.store(true, Ordering::SeqCst);
-                    p.look_at_all();
-                }
+                p.begin();
+                p.watch.started.store(true, Ordering::SeqCst);
             });
             let _ = first.await;
             let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -367,10 +380,26 @@ impl ChatPage {
         });
     }
 
+    /// Starts the watch once the page is on and its chats have a home. What waits then is no news (`stock_boards`).
+    fn begin(&self) {
+        let _turn = self.watch.turn.lock();
+        if !self.watch.on() && self.home().is_some() {
+            self.watch.on.store(true, Ordering::SeqCst);
+            self.look_at_all();
+        }
+    }
+
+    fn own_boards_keep_up(&self) {
+        match crate::team::own_board::keep_up(&self.d.core.root) {
+            Ok(changed) => changed.into_iter().for_each(|(slug, p)| self.d.core.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": p }))),
+            Err(e) => eprintln!("[board] the teammates' own boards: {e}"),
+        }
+    }
+
     fn nothing_to_do(&self) -> bool {
         let mut m = self.watch.marks.lock();
         m.wake_up(time::now_ms());
-        m.dirty.is_empty() && m.gone.is_empty() && !m.boards && !m.desks && self.watch.tracker.lock().unsettled().is_empty()
+        m.dirty.is_empty() && m.gone.is_empty() && !m.boards && !m.desks && !m.begin && !m.names && self.watch.tracker.lock().unsettled().is_empty()
     }
 
     /// The handed-out tickets, and the open ones of every board (a few at a time, `LOOK_MAX`).
@@ -484,12 +513,24 @@ impl ChatPage {
 
     /// Looks again at changed tickets and those still settling, and writes what is new. Blocking.
     fn look(&self, now: f64) {
+        let (begin, names) = {
+            let mut m = self.watch.marks.lock();
+            (std::mem::take(&mut m.begin), std::mem::take(&mut m.names))
+        };
+        if names {
+            self.own_boards_keep_up();
+        }
+        if begin {
+            self.begin();
+        }
         // Before the turn is taken, since a new board's stock can take a moment on a big board.
         let stocked = if self.watch.on() { self.stock_new() } else { Ok(HashSet::new()) };
         let _turn = self.watch.turn.lock();
         let gone = std::mem::take(&mut self.watch.marks.lock().gone);
         for slug in gone {
             self.board_gone(&slug);
+            // Were the chats kept there, new ones have their place from now on.
+            self.home();
         }
         if !self.watch.on() {
             return;

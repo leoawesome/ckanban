@@ -1,4 +1,4 @@
-// The Chat page's switch under Team, Defaults, All boards: off it is one row, on it also asks which board the chats live on.
+// The Chat page's switch under Team, Defaults, All boards: one row, on or off.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { settled, until } from "../../lib/pageWait";
@@ -37,15 +37,18 @@ afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch
 const page = () => document.body.textContent!;
 const theSwitch = () => document.querySelector<HTMLElement>("[role=switch], input[type=checkbox]")!;
 
-test("switched on, it saves at once and shows the home board with what another one means", async () => {
+test("switched on, it saves at once, and asks nothing about boards", async () => {
   root.render(createElement(ChatPageGroup));
   await until(theSwitch);
   expect(page()).toContain("Talk to one main teammate about all boards.");
-  expect(page()).not.toContain("home board");
+  const before = page();
   theSwitch().click();
-  await until(() => page().includes("home board"));
+  await until(() => sent.length);
+  await settled(50);
   expect(sent).toEqual([{ on: true }]);
-  expect(page()).toContain("Jobs that fit no board become tickets there. Another board shows its own chats");
+  // The same words, on or off: no board to pick, and nothing says it is only being tried out.
+  expect(page()).toBe(before);
+  expect(before).not.toMatch(/board's|trial/i);
 });
 
 test("a refused change says why and leaves the switch as it was", async () => {
@@ -53,7 +56,6 @@ test("a refused change says why and leaves the switch as it was", async () => {
   root.render(createElement(ChatPageGroup));
   (await until(theSwitch)).click();
   await until(() => page().includes("Make a board first."));
-  expect(page()).not.toContain("home board");
 });
 
 test("a server without the page shows no switch", async () => {

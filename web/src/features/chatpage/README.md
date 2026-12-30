@@ -1,6 +1,6 @@
 # chatpage
 
-The Chat page (trial): the user talks to one main teammate for all boards and opens and answers every ticket beside the chat. It shows only while "Chat page (trial)" is on (Team, Defaults, All boards). The server's side is `rust/board/src/chatpage/`; the contract is `contracts/api.md`, section "Chat page".
+The Chat page: the user talks to one main teammate for all boards and opens and answers every ticket beside the chat. It is there from the start, also without any board (without a teammate it offers to add one), until the user switches "Chat page" off (Team, Defaults, All boards). The server's side is `rust/board/src/chatpage/`; the contract is `contracts/api.md`, section "Chat page".
 
 - `ChatPage.tsx`: puts the parts in place, for a computer (teammates, chat, tickets) and a phone (chat, with one row on top: who is open, the tickets that need something, ⋯).
 - `ChatTools.tsx`: what stands in for the top bar on a computer (`app/App.tsx` makes the parts). `row`: Inbox, plan use, Browser and ⋯ under the teammates. `corner`: Inbox, Browser and ⋯ at the bottom left of a window under 1280px, and while the page loads. `note`: the restart that waits.

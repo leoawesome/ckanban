@@ -185,9 +185,10 @@ test("a message's page and one without a board have the bar, and a phone has nei
   document.body.innerHTML = "";
   resetBackEntries();
   const boards = answers["/api/profiles"];
+  // Without any board it is the same page, with the dock.
   answers["/api/profiles"] = () => Response.json([]);
-  await start(".empty .btn");
-  expect([!!get(".topbar"), get(".chatp-corner")]).toEqual([true, null]);
+  await start(".chatp-foot");
+  expect([get(".topbar"), get(".chatp-corner"), !!get(".dock-chat")]).toEqual([null, null, true]);
   root.unmount();
   document.body.innerHTML = "";
   resetBackEntries();

@@ -50,9 +50,9 @@ async function board(seed?: (home: string) => void, settings: object | null = { 
 }
 
 test("the chat stays when its never-picked home board is marked Less used", async () => {
-  const b = await board(undefined, null);
+  const b = await board(undefined, { on: true });
   try {
-    expect((await b.d.api("PATCH", "/api/chat-page", { on: true })).data.home).toBe("one");
+    expect((await b.d.api("GET", "/api/chat-page")).data.home).toBe("one");
     await b.say("Remember the roses");
     const before = (await b.entries()).length;
     const p = await b.d.api("PATCH", "/api/profiles/one", { lessUsed: true });

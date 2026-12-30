@@ -1,6 +1,7 @@
 //! Boards and tickets (src/mcp/ticket-tools.ts): list, read, search chats, create, update, tag.
 
 use ckanban_board::chatpage::search::{MESSAGE_CHARS, MESSAGES};
+use ckanban_board::team::own_board;
 use serde_json::{Map, Value, json};
 
 use super::client::{ListQuery, R, err};
@@ -67,7 +68,30 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
 
 async fn list_profiles(cx: &Ctx) -> R<String> {
     let ps = cx.client.list_profiles().await?;
-    Ok(profile_list(ps.as_array().map_or(&[], Vec::as_slice)))
+    let list = ps.as_array().map_or(&[][..], Vec::as_slice);
+    let mut out = profile_list(list);
+    // The teammate's own board, also before its first ticket made it.
+    if let Some(slug) = cx.home_chat().map(own_board::slug_of) {
+        out += &if list.iter().any(|p| s(p, "slug") == Some(&slug)) {
+            format!("\nYour own board, for work that fits no other board: {slug}")
+        } else {
+            format!("\nYour own board, for work that fits no other board: {slug} (its first ticket makes it)")
+        };
+    }
+    Ok(out)
+}
+
+/// The board of a new ticket. Named by nobody in a teammate's chat on the Chat page, it is the teammate's own one: the
+/// board the chats are kept on has nothing to do with the job. With a home board it is that one, where the chat works.
+async fn board_for_new(a: &Value, cx: &Ctx) -> R<String> {
+    if let Some(bot) = cx.home_chat().filter(|_| opt_str(a, "profile").is_none()) {
+        let page = cx.client.chat_page().await?;
+        let chat = get(&page, "chats").and_then(Value::as_array).and_then(|l| l.iter().find(|c| s(c, "bot") == Some(bot)));
+        if js::is_true(&page, "on") && chat.is_some_and(|c| get(c, "homeBoard").is_none_or(Value::is_null)) {
+            return Ok(own_board::slug_of(bot));
+        }
+    }
+    cx.slug(a).await
 }
 
 /// A line of a search over every board. The title, what the ticket needs (it can hold a task's title), what it asks and
@@ -292,7 +316,7 @@ async fn read_chat(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
-    let slug = cx.slug(a).await?;
+    let slug = board_for_new(a, cx).await?;
     let deps = dep_list(a)?;
     let needs = needs_list(a)?;
     let tags = tags_list(a, "tags")?;

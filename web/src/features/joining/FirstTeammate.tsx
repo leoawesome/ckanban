@@ -32,6 +32,8 @@ type Props = {
   onMade: (mates: Teammates) => void;
   /** The first ticket started. */
   onStarted: (t: Ticket) => void;
+  /** From the Chat page, before there is a board: no first ticket, the chat is where work begins. */
+  forChat?: boolean;
   /** To the board: skipped, looked around first, or done. */
   onClose: (completed?: boolean) => void;
 };
@@ -40,7 +42,7 @@ export function FirstTeammate(props: Props) {
   return <Setup key={props.slug} {...props} />;
 }
 
-function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
+function Setup({ slug, step, forChat, onMade, onStarted, onClose }: Props) {
   const phone = usePhone();
   const saved = useSavedAvatars();
   const providers = useProviders();
@@ -91,7 +93,8 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
       if (!isNamedBot(identity)) await saveAvatar(identity, face).catch(() => toast("Couldn’t save the face. Change it in Team."));
       if (!visit.current()) return;
       onMade(mates);
-      setMade(me);
+      if (forChat) onClose(true);
+      else setMade(me);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -109,7 +112,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   if (!gallery || !on || !face) {
     return (
       <Modal title="Who should sit here?" onClose={onClose} className="jn-full" bare focusDialog>
-        <EmptyDesk loading={!gallery && !loadError} error={loadError} gallery={gallery} onRetry={load} onLook={() => onClose()} step={step} />
+        <EmptyDesk loading={!gallery && !loadError} error={loadError} gallery={gallery} onRetry={load} onLook={() => onClose()} step={step} forChat={forChat} />
       </Modal>
     );
   }
@@ -162,8 +165,8 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
 }
 
 /** No AI signed in: the free desk and the ways to one. */
-function EmptyDesk({ loading, error, gallery, onRetry, onLook, step }: {
-  loading: boolean; error: string | null; gallery: TeammateGallery | null; onRetry: () => Promise<unknown>; onLook: () => void; step?: boolean;
+function EmptyDesk({ loading, error, gallery, onRetry, onLook, step, forChat }: {
+  loading: boolean; error: string | null; gallery: TeammateGallery | null; onRetry: () => Promise<unknown>; onLook: () => void; step?: boolean; forChat?: boolean;
 }) {
   const providers = useProviders();
   const saved = useSavedAvatars();
@@ -206,7 +209,7 @@ function EmptyDesk({ loading, error, gallery, onRetry, onLook, step }: {
               </ul>
             </>
           )}
-          <button type="button" className="btn ghost jn-look" onClick={onLook}>Look around the board first</button>
+          <button type="button" className="btn ghost jn-look" onClick={onLook}>{forChat ? "Not now" : "Look around the board first"}</button>
         </div>
       </section>
     </div>

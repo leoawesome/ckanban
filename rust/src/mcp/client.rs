@@ -201,8 +201,9 @@ impl Client {
             Err(_) => Ok(false),
         }
     }
+    /// Every board, the teammates' own ones too (`ofTeammate`).
     pub async fn list_profiles(&self) -> R<Value> {
-        self.get("/api/profiles", vec![]).await
+        self.get("/api/profiles?teammates=1", vec![]).await
     }
     /// A page of the board's tickets (scope=list); the board filters.
     pub async fn list_tickets(&self, slug: &str, q: &ListQuery) -> R<Value> {

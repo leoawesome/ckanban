@@ -102,9 +102,9 @@ impl Dreaming {
         self.d.core.bus.emit_json(json!({ "type": "dreaming.updated", "date": date }));
     }
 
-    /// Every board in the user's order ("Less used" ones last), as `(slug, name)`.
+    /// Every board of the user in their order ("Less used" ones last), as `(slug, name)`.
     pub(crate) fn boards(&self) -> Vec<(String, String)> {
-        let mut l = self.data().list_profiles().unwrap_or_default();
+        let mut l = self.data().user_boards().unwrap_or_default();
         l.sort_by_key(|p| p.record.get("lessUsed") == Some(&Value::Bool(true)));
         l.iter()
             .filter_map(|p| {

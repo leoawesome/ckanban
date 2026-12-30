@@ -20,7 +20,7 @@ use super::routes::{Reply, Req, Writes};
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
 use crate::index::text::js_trim;
-use crate::team::ai_rows;
+use crate::team::{ai_rows, own_board};
 use crate::runs::connectors::{Connectors, parse_connector_setting};
 
 fn body_obj(req: &Req) -> Result<Map<String, Value>, Refusal> {
@@ -501,9 +501,21 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     req.no_strangers("Changing a board's settings")?;
     let folder = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     if req.method == "DELETE" {
+        if let Some(why) = own_board::refusal(&profile, "deleted") {
+            return Err((409, why));
+        }
         return delete(w, req, &data, slug, &js_string(profile.get("name"), slug));
     }
     let mut b = body_obj(req)?;
+    // What it has already changes nothing and passes (a resent form).
+    for (k, what) in [("name", "renamed"), ("path", "moved to another folder"), ("lessUsed", "moved in the list of boards")] {
+        let same = |v: &Value| profile.get(k).map_or(!truthy(Some(v)), |was| was == v);
+        if b.get(k).is_some_and(|v| !same(v))
+            && let Some(why) = own_board::refusal(&profile, what)
+        {
+            return Err((409, why));
+        }
+    }
     let shared = b.contains_key("teamDefaults");
     if shared || b.contains_key("smallJob") {
         req.live_or("Changing the Team defaults", &*req.from_user)?;

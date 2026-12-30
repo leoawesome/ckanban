@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use ckanban_board::team::own_board;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
@@ -594,6 +595,8 @@ async fn resolve_profile(profiles: &[Value], explicit: Option<&str>, cwd: &Path)
         let hit = profiles.iter().find(|p| js::s(p, "slug") == Some(want)).or_else(|| profiles.iter().find(|p| js::sh(p, "name").to_lowercase() == lower));
         return match hit {
             Some(p) => Ok(js::sh(p, "slug")),
+            // A teammate's own board that isn't there yet: what is sent there makes it.
+            None if own_board::bot_of(want).is_some() => Ok(want.to_string()),
             None => err(format!("no profile \"{want}\". {}", text::profile_list(profiles))),
         };
     }
@@ -614,7 +617,8 @@ async fn remote_profile(profiles: &[Value], explicit: Option<&str>) -> R<String>
     if explicit.is_some_and(|w| !js::trim(w).is_empty()) {
         return resolve_profile(profiles, explicit, Path::new("/")).await;
     }
-    match profiles {
+    let users: Vec<&Value> = profiles.iter().filter(|p| js::s(p, "ofTeammate").is_none()).collect();
+    match users[..] {
         [only] => Ok(js::sh(only, "slug")),
         _ => err(format!("pass a profile. {}", text::profile_list(profiles))),
     }
@@ -715,7 +719,7 @@ const NOT_SHOWN: &str = "Not shown: this chat has no forms or cards. Ask in your
 /// The same on a visit.
 pub const NO_BOX_ON_VISIT: &str = "No box shown: the user isn't in this visit or exchange. Never ask for a key itself. Say in your last message which key or service is missing on this board and for what: a ticket on this board can ask for it.";
 
-pub const NO_BOX_HERE: &str = "No box shown: this chat has none. Never ask for a key here, and never say it can be pasted here. Make a ticket on the board the key is for (this chat's own board when you need it yourself) whose job is to ask for it with ask_keys (a sign-in: ask_connection). Its box opens with Answer; tell the user that. If they paste a key here anyway, don't use or repeat it: say it should be replaced with a new one.";
+pub const NO_BOX_HERE: &str = "No box shown: this chat has none. Never ask for a key here, and never say it can be pasted here. Make a ticket on the board the key is for (the board this chat works on when you need it yourself; name it as profile) whose job is to ask for it with ask_keys (a sign-in: ask_connection). Its box opens with Answer; tell the user that. If they paste a key here anyway, don't use or repeat it: say it should be replaced with a new one.";
 
 /// Where Connections is, as the tools say it, and the same for someone on the Chat page, which has no ⋯ menu on a phone.
 const CONNECTIONS_MENU: &str = "Connections (the ⋯ menu)";

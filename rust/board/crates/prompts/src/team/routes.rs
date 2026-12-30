@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::jsv;
 use super::layers::Level;
 use super::memory;
-use super::store::{Fail, Team};
+use super::store::{Fail, NO_BOARD, Team};
 use ckanban_core::datafile::parse_json;
 
 /// One request to a team route.
@@ -95,10 +95,12 @@ fn with_name(b: &Value, name: &str) -> Value {
 pub fn answer(team: &Team, call: &Call) -> Answer {
     let p = call.parts;
     let slug = p[1].as_str();
-    if !team.has_board(slug) {
+    let m = call.method;
+    // Before there is a board, the Chat page adds the first teammate.
+    let first = matches!((m, p[2].as_str(), p.get(3).map(String::as_str)), ("GET", "teammates" | "teammate-gallery", None) | ("POST", "teammates", Some("first")));
+    if !(team.has_board(slug) || first && slug == NO_BOARD) {
         return err(404, &format!("board {slug} not found"));
     }
-    let m = call.method;
     match p[2].as_str() {
         "teammates" if m == "POST" && p.get(3).is_some_and(|s| s == "create") => {
             let b = match body(call) {

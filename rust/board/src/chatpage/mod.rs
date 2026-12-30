@@ -1,9 +1,10 @@
-//! The Chat page (trial): one ongoing chat per teammate, for all boards. The user tells a teammate what to do there, it
+//! The Chat page: one ongoing chat per teammate, for all boards. The user tells a teammate what to do there, it
 //! hands the work to tickets, and the board writes in the chat when one of them needs the user or is done. The contract
 //! is `contracts/api.md`, "Chat page"; which file holds what is in this folder's README.
 //!
-//! The chats are the teammates' home chats (`runloop/src/quickchat/`) on one board, the chats' home. Off for everybody
-//! until the user switches it on: then nothing here writes, sends or runs.
+//! The chats are the teammates' home chats (`runloop/src/quickchat/`) on one board, the chats' home: on a new
+//! install the main teammate's own board (`team/own_board.rs`). On unless the user switched it off: then nothing here
+//! writes, sends or runs.
 //!
 //! In the top crate because it needs the chats, the tickets, the alerts and the schedules. Those crates reach it only
 //! through the hooks `rust/src/board_mode.rs` sets.

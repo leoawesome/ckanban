@@ -28,14 +28,16 @@ const profiles = () => [
   { name: "Beta Board", slug: "beta", path: projB, baseBranch: "main" },
 ];
 
-/** Answers /api/profiles, then `rest`. */
+/** Every board, the teammates' own ones too. */
+const BOARDS = "/api/profiles?teammates=1";
+/** Answers BOARDS, then `rest`. */
 function serve(rest: (r: Seen) => ReturnType<FakeBoard["answer"]> = () => undefined) {
-  fb.reset((r) => (r.method === "GET" && r.path === "/api/profiles" ? { json: profiles() } : rest(r)));
+  fb.reset((r) => (r.method === "GET" && r.path === BOARDS ? { json: profiles() } : rest(r)));
 }
 const run = (args: string[], o: Parameters<Sandbox["run"]>[1] = {}) =>
   sb.run(args, { ...o, cwd: o.cwd ?? projA, env: { CKANBAN_PORT: String(fb.port), ...o.env } });
 /** Requests other than the profile lookup. */
-const calls = () => fb.seen.filter((r) => r.path !== "/api/profiles");
+const calls = () => fb.seen.filter((r) => r.path !== BOARDS);
 
 beforeAll(() => {
   sb = sandbox();
@@ -58,7 +60,7 @@ describe("profiles", () => {
     serve();
     const r = await run(["profiles", "--json"]);
     expect(r.stdout).toBe(JSON.stringify(profiles(), null, 2) + "\n");
-    expect(fb.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /api/profiles"]);
+    expect(fb.seen.map((s) => `${s.method} ${s.path}`)).toEqual([`GET ${BOARDS}`]);
     expect(fb.seen[0].headers.host).toBe(`127.0.0.1:${fb.port}`);
   });
 });
@@ -409,7 +411,7 @@ describe("ticket report-bug", () => {
     expect(r.stdout).toBe("Could not create the issue: gh not found\nOpen this link to file it in the browser instead (title and body are prefilled):\n" +
       "https://github.com/o/r/issues/new?title=x\n2 screenshot(s) from the ticket were not uploaded; ask the user to drag them into a comment on the issue.\n" +
       "The ticket's details and run log were left out (--with-ticket and --with-log add them).\n");
-    expect(fb.seen.map((s) => s.path)).toEqual(["/api/profiles", "/api/bug-report"]);
+    expect(fb.seen.map((s) => s.path)).toEqual([BOARDS, "/api/bug-report"]);
     expect(fb.seen[1].body).toEqual({ title: "T", description: "", profile: "beta", ticketId: ID, include: ["env"], source: "ai" });
 
     expect(await run(["ticket", "report-bug", "--body", "x"])).toEqual({ code: 1, stdout: "", stderr: usage });

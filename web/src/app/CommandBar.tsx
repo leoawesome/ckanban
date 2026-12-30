@@ -1,3 +1,4 @@
+import { isOwnBoard } from "../lib/ownBoard";
 import { boardNeedLabel } from "./appState";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, COLUMNS, type ChatHit, type InboxItem, type Profile, type Ticket, type TicketRow } from "../lib/api";
@@ -353,7 +354,11 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
     else if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); run(items[at]); }
   };
 
-  const boardName = (slug: string) => profiles.find((p) => p.slug === slug)?.name ?? slug;
+  // A chat of a ticket on a teammate's own board: that board isn't among `profiles`.
+  const [ownBoards, setOwnBoards] = useState<Profile[]>([]);
+  const ownFound = chats.hits.some((h) => isOwnBoard(h.board));
+  useEffect(() => { if (ownFound) api.profiles(true).then(setOwnBoards, () => {}); }, [ownFound]);
+  const boardName = (slug: string) => [...profiles, ...ownBoards].find((p) => p.slug === slug)?.name ?? (isOwnBoard(slug) ? "" : slug);
   const works = (r: PlacedRow) => r.running && r.place !== "done";
   // A task has no card in Need me: one that is only waiting to be checked is in review.
   const checked = (r: PlacedRow) => !!r.mainTicket && r.place === "review" && !r.waits;

@@ -288,9 +288,12 @@ pub fn profile_list(profiles: &[Value]) -> String {
     if profiles.is_empty() {
         return "No profiles yet; add one on the board first.".into();
     }
-    let rows: Vec<String> = profiles.iter().map(|p| format!("  {}  ({}, {})", sh(p, "slug"), sh(p, "name"), sh(p, "path"))).collect();
+    let rows: Vec<String> = profiles.iter().map(|p| format!("  {}  ({}, {}{})", sh(p, "slug"), sh(p, "name"), sh(p, "path"), if s(p, "ofTeammate").is_some() { OWN_BOARD } else { "" })).collect();
     format!("Profiles:\n{}", rows.join("\n"))
 }
+
+/// What a teammate's own board is, said after its name wherever the boards are listed.
+pub const OWN_BOARD: &str = "; a teammate's own board, for work that fits no other board; the user doesn't see it in the board menu";
 
 /// `gatherText` in shared.ts.
 pub fn gather_text(r: &Value) -> String {

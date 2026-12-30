@@ -329,7 +329,10 @@ impl SpendIndex {
                     }
                 }
             }
-            boards.push(BoardSpend { slug, name: p.name(), cost_usd: cost });
+            // A teammate's own board only shows once it spent something, like the alerts job.
+            if cost > 0.0 || p.of_teammate().is_none() {
+                boards.push(BoardSpend { slug, name: p.name(), cost_usd: cost });
+            }
         }
         // The alerts job covers every board: its own "Alerts" line.
         let helper = Self::side_spend(&mut inner, &self.dir.helper_spend()).on(&day);
