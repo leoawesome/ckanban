@@ -4,6 +4,82 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 
 ## Unreleased
 
+## [0.24.0] - 2026-12-30
+
+### A new look for the board
+- The board is laid out in tiles, with *Need me* in the middle and a dock for the main pages. Empty tiles fold to one calm row, and the desktop and phone menus are shorter.
+- Team, Memory, Schedules and Automations are full pages. Schedules and Automations share one page, with a dropdown for one board or all boards.
+- The Inbox is the one list of what needs you. The bell and the Alerts page are gone.
+- Office and other looks are removed. Your tickets and the looks you made stay saved.
+- Drag boards into your own order in the board list.
+- Press `G` and then a letter to open any page, and `?` to see all the keys.
+- An open page loads a new version by itself at a quiet moment, and *What's new* shows after an update.
+
+### Talk to one teammate about every board (trial)
+- The new Chat page lets you talk to a teammate that finds or makes tickets on any board, passes your answers on and tells you when a ticket needs you or is finished. Switch it on in Team → Defaults → All boards.
+- Answer a ticket's questions, start its work or snooze it right there. The ticket opens beside the chat.
+- A teammate can have a home board, work on other boards from its chat, ask another teammate and bring the answer back.
+- Ask it to remind you, or to put a ticket off until later. A message stopped by a usage limit goes on when the limit ends.
+
+### Share a ticket with a colleague
+- Share one ticket by link. Your colleague types a name, and once you let them in they see its chat, tasks, changes and files live, without an account. It needs your own web address with Cloudflare.
+- What they write waits for your *Send*. You can let a trusted person's ordinary messages through by themselves after a check.
+- Keys are hidden on the shared page. Sharing ends when the ticket is done, when you stop it, or after 7 days without a visit.
+
+### Dreaming
+- Dreaming looks at your boards every night and improves what your teammates remember, with *Undo* on every change. Bigger ideas become Backlog tickets. Switch it on for each board on the Dreaming page.
+- *Suggested work* offers up to three checked ideas at the top of Backlog.
+
+### Browsers
+- Board browsers open inside the app, beside the chat, on a computer and on a phone. The address bar finds pages you visited before and searches Google.
+- One *Sign in* works for every site. Logins stay after you close the window, and saved passwords can be filled in without the AI seeing them.
+- Open a web page from a ticket, use it and send comments on its parts. The picture of the AI's browser can be enlarged and zoomed.
+- AIs can read a page's errors, hover, and take screenshots at exact sizes. Clicks are faster and say when they missed.
+
+### Messages, questions and files
+- A message an AI wants to send for you shows on a card with *Send*, *Edit* and *Not now*, and 10 seconds to undo. You can always allow status replies in one Slack thread.
+- Question forms open a preview of each choice, take pictures in the answers and leave your typing alone. You can still answer a form you skipped.
+- Comment on parts of a mockup or a web page in Outputs, and select words in a reply to *Ask* about them.
+- Ask a side question about a working ticket without disturbing it.
+- Audio recordings play in the chat. An opened file stands beside the answer and stays up to date.
+- Start a ticket from only a picture or a link, or share one from an Android phone. The teammate names it.
+- Messages, new tickets and photos are kept on a bad connection, and are not sent twice.
+
+### Follow the work
+- Working tickets and features show when they will probably be done, and say when they run late.
+- *Tracking only* keeps a ticket on the board without asking for you. Snoozed tickets rest there too, until their time.
+- A follow-up can wait for a board restart, another ticket or a pull request.
+- A failed ticket says why in plain words, with one *Try again*.
+- A merged pull request closes its ticket only when the teammate said that finishes the job.
+- `⌘K` and the board search find words said in chats, words in any order, a pasted ticket ID and Chinese inside a sentence.
+- Plan usage lists which tickets and chats used each 5-hour session of the last 7 days.
+
+### Teammates and AIs
+- Teammates are shared across boards and keep their work and face when you change their AI. Choose who does each kind of task.
+- Every teammate on a board shares one memory: short rules, facts opened when needed, and a clean-up you can undo.
+- Update Claude, Codex, Gemini and Grok from the board. New models show up by themselves.
+- Claude work can carry on with another signed-in account at the usage limit. Extra credit can be switched off.
+- A board works fully with only Codex. Grok can watch alerts and do small jobs too.
+- AIs on the board may now do most of what you can do there on any board, including deleting tickets, and are given advice in place of limits. Phone access, keys, sign-ins and connections stay with you.
+- When you ask for the same way of working twice, the teammate offers to save it as a snippet.
+- The spending cap for each run is removed.
+
+### Phone and alerts
+- The phone has one Menu, with plan usage on top. Teammates' faces float over the board, and *Back* closes what is open instead of leaving the app.
+- A switch hides the text of phone alerts, so a locked phone shows only that something needs you.
+- Snooze for an hour, until tomorrow 9:00 or for a week. The page's sound plays only for urgent alerts.
+- An alert opens the right ticket or question, and says which teammate it comes from.
+
+### Fixed
+- On a Mac where the board was installed but never started, the installer, `ckanban fix` and the watchdog now start it.
+- `ckanban fix` says when another program uses the board's port, and `npx ckanban` says *Done* only once the board answers.
+- Schedules run once when the clocks change, and a schedule or one-time job tries again when the online copy can't be reached.
+- A run that ends on a full disk finishes once there is room. Deleting a board stops its work first.
+- Leftover working files of finished tickets are cleared by themselves.
+- Mark done has *Undo* inside a ticket, and one press finishes only one ticket.
+- Changing a setting no longer undoes what an AI changed meanwhile, and Cancel asks before typed words are lost.
+- Many buttons, menus and pages fit better on phones, tablets and phones held sideways.
+
 ## [0.23.0] - 2026-12-19
 
 ### Linux and Mac
@@ -597,6 +673,7 @@ First release.
 - Terminal & file explorer panel, Connections panel for MCP servers, scheduled tickets on a cron, claude.ai artifacts from runs.
 - Standalone binary, installer, `ckanban update` and a background service that starts at login.
 
+[0.24.0]: https://github.com/leoawesome/ckanban/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/leoawesome/ckanban/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/leoawesome/ckanban/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/leoawesome/ckanban/compare/v0.20.0...v0.21.0
