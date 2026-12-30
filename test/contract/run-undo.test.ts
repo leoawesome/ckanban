@@ -5,7 +5,7 @@
 // back once, and only the last 10 runs per folder can be undone. A folder with commits gets none of it. A task's work
 // copied into the folder (merge-into-main) gets the same, on its main ticket and under the task's title.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -324,10 +324,14 @@ describe("a task's work handed in to a plain folder", () => {
     const f = await feature("fam", "cutoff", [{ title: "Cut off", step: { files: { "page.html": "task\n" } } }]);
     // What a board stopped halfway leaves behind.
     const left = join(dirname(fam), ".ckanban-snapshots", "fam", `${f.main}-t1`);
-    mkdirSync(left, { recursive: true });
-    writeFileSync(join(left, ".ckanban-run-undo.json"), JSON.stringify({
+    // Put there whole: the clean-up after the main ticket's run takes a half-written one for the oldest and removes it.
+    const making = `${dirname(fam)}/half-done`;
+    mkdirSync(making);
+    mkdirSync(dirname(left), { recursive: true });
+    writeFileSync(join(making, ".ckanban-run-undo.json"), JSON.stringify({
       v: 1, id: `${f.main}-t1`, board: "fam", ticket: f.main, run: 0, project: fam, task: f.tools[0], madeAt: new Date().toISOString(), madeMs: Date.now(), state: "running",
     }));
+    renameSync(making, left);
     expect(await f.handIn(0)).toMatchObject({ status: 200 });
     expect(readFileSync(join(fam, "page.html"), "utf8")).toBe("task\n");
     expect(await handIns("fam", f.main)).toEqual([]);

@@ -234,9 +234,9 @@ test("a tapped reply stays a tapped one while it waits its turn", async () => {
   try {
     const file = () => JSON.parse(readFileSync(join(b.d.home, `profiles/one/chats/home${defaultId}.json`), "utf8"));
     const held = { calls: [{ method: "GET", path: "/api/profiles", waitFile: join(b.d.home, "never") }] };
-    await b.send("First", held);
-    writeFileSync(b.plan, JSON.stringify([{ match: "Blue", ...held }]));
-    for (const m of [{ text: "Blue", typed: false }, { text: "From an older page" }, { text: "Typed", typed: true }]) await asUser(b.d.url, "POST", `${chat}/messages`, m);
+    // Both held from the start: a reply reads the plan only when its program is up, which can be after the next messages.
+    writeFileSync(b.plan, JSON.stringify(["First", "Blue"].map((match) => ({ match, ...held }))));
+    for (const m of [{ text: "First", typed: true }, { text: "Blue", typed: false }, { text: "From an older page" }, { text: "Typed", typed: true }]) await asUser(b.d.url, "POST", `${chat}/messages`, m);
     expect(file().homeQueue.map((q: any) => q.by)).toEqual(["button", "button", "user"]);
     await asUser(b.d.url, "POST", `${chat}/stop`, {});
     const c = await until(() => (file().homePending?.user === "Blue" ? file() : null), 10_000, "the second turn");
