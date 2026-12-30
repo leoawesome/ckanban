@@ -11,7 +11,7 @@ const READ_AT = 0.6;
 /** A narrower chat has no room beside its words. */
 const ROOM = 800;
 
-export function Marks({ log, rows, onJump }: { log: RefObject<HTMLElement | null>; rows: ChatRow[]; onJump: () => void }) {
+export function Marks({ log, rows, covers, onJump }: { log: RefObject<HTMLElement | null>; rows: ChatRow[]; /** So much of the log lies behind the message box. */ covers: number; onJump: () => void }) {
   const mine = rows.flatMap((r) => (r.kind === "user" ? [{ id: r.uuid, text: plainPreview(r.e.text).slice(0, 160) }] : [])).slice(-MOST);
   const ids = mine.map((m) => m.id).join(" ");
   const [on, setOn] = useState(-1);
@@ -26,7 +26,7 @@ export function Marks({ log, rows, onJump }: { log: RefObject<HTMLElement | null
       const fits = el.clientWidth > ROOM;
       setRoomy(fits);
       if (!fits) return;
-      const line = el.getBoundingClientRect().top + el.clientHeight * READ_AT;
+      const line = el.getBoundingClientRect().top + (el.clientHeight - covers) * READ_AT;
       let at = 0;
       mine.forEach((m, i) => { const row = find(m.id); if (row && row.getBoundingClientRect().top < line) at = i; });
       setOn(at);
@@ -35,9 +35,9 @@ export function Marks({ log, rows, onJump }: { log: RefObject<HTMLElement | null
     soon();
     el.addEventListener("scroll", soon, { passive: true });
     const size = new ResizeObserver(soon);
-    size.observe(el);
+    size.observe(el, { box: "border-box" });
     return () => { cancelAnimationFrame(frame); el.removeEventListener("scroll", soon); size.disconnect(); };
-  }, [ids]);
+  }, [ids, covers]);
   if (mine.length < 2 || !roomy) return null;
   const now = Math.min(Math.max(on, 0), mine.length - 1);
   // One stop for Tab; the arrow keys go from mark to mark.

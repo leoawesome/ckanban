@@ -183,8 +183,10 @@ function AskButton({ log, box, setDraft, from, onAdded }: Props) {
 
   // By the end the person selected towards, on the side away from the words, and always inside the chat.
   useLayoutEffect(() => {
-    const el = button.current, base = anchor.current?.getBoundingClientRect(), view = log.current?.getBoundingClientRect();
-    if (!picked || !el || !base || !view) return;
+    const el = button.current, base = anchor.current?.getBoundingClientRect(), all = log.current?.getBoundingClientRect();
+    if (!picked || !el || !base || !all) return;
+    // The anchor stands where the message box begins, also where that floats over the log (the Chat page).
+    const view = { top: all.top, left: all.left, right: all.right, bottom: Math.min(all.bottom, base.top) };
     const rects = [...picked.range.getClientRects()].filter((r) => r.width > 0);
     const above = rects[0], below = rects[rects.length - 1];
     if (!above || !below) return;

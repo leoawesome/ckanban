@@ -85,6 +85,11 @@
   --dock-edge: linear-gradient(110deg, #86c7ef, #a27fe6, #f2875c, #c6f24e);
   --dock-hover: rgba(255, 255, 255, 0.7);
   --dock-on: #ffffff;
+  /* The Chat page's message box and its jump button: frosted glass over the messages, its thin edge, and its
+     grey words (4.5:1 or more over black or white behind the glass). */
+  --glass: rgba(255, 255, 255, 0.76);
+  --glass-line: rgba(18, 24, 38, 0.1);
+  --glass-muted: color-mix(in srgb, var(--text) 35%, var(--muted));
   --star: #a67800;
   /* Behind dialogs, sheets and confirms; the soft one behind the desktop ticket panel and task sheet. */
   --scrim: rgba(20, 18, 15, 0.42);
@@ -160,6 +165,9 @@
   --dock-edge: linear-gradient(110deg, #4f86ab, #7a60b3, #b3654a, #8faf3c);
   --dock-hover: rgba(255, 255, 255, 0.08);
   --dock-on: #323b52;
+  --glass: rgba(40, 48, 66, 0.84);
+  --glass-line: rgba(238, 241, 246, 0.16);
+  --glass-muted: color-mix(in srgb, var(--text) 35%, var(--muted));
   --star: #e8b23a;
   --scrim: rgba(0, 0, 0, 0.55);
   --scrim-soft: rgba(0, 0, 0, 0.35);
@@ -10567,7 +10575,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Under 1280px: the chat and one side. Both then end above the dock, so it covers no button. */
 .chatp.narrow.side-tickets { grid-template-columns: minmax(0, 1fr) var(--chatp-r, 380px); }
 .chatp.narrow.side-mates { grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr); }
-.app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]) { padding-bottom: var(--dock-room); }
+.app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]) { --chatp-dock: var(--dock-room); padding-bottom: var(--dock-room); }
 .app:has(.dock) .chatp.narrow > .chatp-note { margin-bottom: var(--dock-room); }
 /* The edge between two columns: 13px to grab, a line once the mouse, the keyboard or a drag is on it. */
 .chatp > .chatp-edge { position: absolute; top: 0; bottom: 0; width: 13px; overflow: visible; z-index: var(--z-badge); cursor: col-resize; touch-action: none; }
@@ -10855,7 +10863,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-pick b { display: block; font-size: var(--fs-md); font-weight: 600; }
 .chatp-pick small { display: block; margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); }
 /* The marks at the right edge (Marks.tsx): 14px each, so twenty of them stay beside a short chat. Not for a finger. */
-.chatp-marks { position: absolute; right: var(--sp-4); top: 40%; transform: translateY(-50%); z-index: var(--z-raised); display: grid; }
+.chatp-marks { position: absolute; right: var(--sp-4); top: calc((100% - var(--chatp-under, 0px)) / 2); transform: translateY(-50%); z-index: var(--z-raised); display: grid; }
 .chatp-marks > button { position: relative; width: 24px; height: 14px; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; }
 .chatp-marks > button::before { content: ""; display: block; height: 2px; border-radius: var(--r-pill); background: var(--border-strong); }
 .chatp-marks > button:is(.on, :hover, :focus-visible)::before { background: var(--text); }
@@ -10867,10 +10875,42 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-past { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); background: var(--surface); font-size: var(--fs-md); }
 .chatp-past .btn { min-height: var(--tap-desk); }
 /* The message box: on a computer the words on top, + and Send under them. On a phone all in one row. */
-.chatp .chat > .chat-composer { padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--border-strong); border-radius: var(--r-bubble); }
-.chatp .chat > .chat-composer:is(:focus-within, :has(textarea.drop-target)) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-/* A file dragged over the chat: with the cursor in the box its edge already looks like this, so the box is tinted too. */
-.chatp .chat > .chat-composer:has(textarea.drop-target) { background: var(--accent-soft); }
+.chatp .chat > .chat-composer { padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--glass-line); border-radius: var(--r-bubble); background: none; box-shadow: var(--shadow-pop); transition: border-color var(--dur-fast) var(--ease-out); }
+.chatp .chat > .chat-composer:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow-pop); }
+.chatp .chat > .chat-composer:has(textarea.drop-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop); }
+/* The glass is a layer of its own: a blur on the box itself would hold the + menu's sheet inside it on a phone.
+   The blur is written out, not a token: Safari before 18 reads no var() in -webkit-backdrop-filter. */
+.chatp .chat > .chat-composer::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
+.chatp .chat > .chat-composer::before, .chatp .floats > .chat-jump > .jump-latest:not(.fresh) { background: var(--glass); backdrop-filter: blur(6px) saturate(1.4); -webkit-backdrop-filter: blur(6px) saturate(1.4); }
+.chatp .floats > .chat-jump > .jump-latest { box-shadow: var(--shadow-pop); }
+.chatp .floats > .chat-jump > .jump-latest:not(.fresh) { border-color: var(--glass-line); }
+.chatp .chat > .chat-composer > textarea::placeholder, .chatp .chat > .chat-composer .image-pick-group .btn.image-pick.add-pick { color: var(--glass-muted); opacity: 1; }
+.chatp .chat > .chat-composer > .form-error { margin-bottom: var(--sp-2); padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-md); background: var(--err-soft); }
+/* The message box floats: the messages fill the whole chat and run on behind it, what stands over it, and the dock.
+   .chatp-clear takes the room that is left, so useCovered.ts knows how much is covered (--chatp-under). Only the box and
+   what stands over it take taps: beside them they go to the messages. */
+.app .chatp > .chatp-chat:has(> .chatp-body > .chat.floats) { padding-bottom: 0; }
+.chatp .floats { position: relative; padding-bottom: var(--chatp-dock, 0px); }
+.chatp .floats > .chat-log { position: absolute; inset: 0; scroll-padding-bottom: calc(var(--chatp-under, 0px) + var(--sp-4)); }
+.chatp-clear { flex: 1; min-height: 0; pointer-events: none; }
+.chatp .floats > :is(.banner, .chatp-undo, .chat-composer) { position: relative; z-index: var(--z-raised); }
+.chatp .floats > .banner { box-shadow: var(--shadow-pop); }
+/* A narrow window: the Inbox, Browser and ⋯ at the bottom left stand over the messages too, so they get the glass. */
+.chatp.narrow.side-tickets:has(.floats) .chatp-corner { padding-left: var(--sp-5); }
+.chatp.narrow.side-tickets:has(.floats) .chatp-corner .icon-btn { border-radius: var(--r-pill); color: var(--glass-muted); background: var(--glass); backdrop-filter: blur(6px) saturate(1.4); -webkit-backdrop-filter: blur(6px) saturate(1.4); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow-pop); }
+.chatp .floats > .chatp-undo { pointer-events: none; }
+.chatp .floats > .chatp-undo > div { pointer-events: auto; }
+.chatp .floats > .chat-composer:has(.sheet-wrap) { z-index: var(--z-sheet); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .chatp { --glass: var(--surface); --glass-line: var(--border-strong); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .chatp { --glass: var(--surface); --glass-line: var(--border-strong); }
+  .chatp .chat > .chat-composer::before, .chatp .floats > .chat-jump > .jump-latest:not(.fresh), .chatp.narrow.side-tickets:has(.floats) .chatp-corner .icon-btn { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .chatp .chat > .chat-composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop); }
+}
+/* A file dragged over the chat: the box is tinted too. */
+.chatp .chat > .chat-composer:has(textarea.drop-target)::before { background: var(--accent-soft); }
 .chatp .chat > .chat-composer > textarea, .chatp .chat > .chat-composer > textarea:is(:focus, .drop-target) { border-color: transparent; background: none; box-shadow: none !important; }
 /* The words start right after + and end just before Send. */
 .chatp .chat > .chat-composer > textarea { padding-inline: var(--sp-2); }
@@ -10881,16 +10921,15 @@ button.tk-go:active { opacity: 0.75; }
   /* The words are 720px wide at most, in the middle. The messages scroll over the whole column, so their bar is at its edge. */
   .chatp > .chatp-chat { --chatp-side: max(var(--sp-6), calc((100% - var(--chatp-w)) / 2)); }
   .chatp > .chatp-chat { --chatp-box-side: max(var(--sp-5), calc((100% - var(--chatp-box)) / 2)); }
-  .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: calc(var(--dock-room) + var(--sp-2)); }
+  .app:has(.dock) .chatp.wide > .chatp-chat { --chatp-dock: calc(var(--dock-room) + var(--sp-2)); padding-bottom: var(--chatp-dock); }
   .chatp-chat > .chatp-head { padding-inline: var(--chatp-side); }
-  .chatp .qc-thread .chat-log { gap: calc(var(--sp-5) + var(--sp-2)); padding: var(--sp-5) calc(var(--chatp-side) - var(--bar-room)) var(--sp-6); }
+  .chatp .qc-thread .chat-log { gap: calc(var(--sp-5) + var(--sp-2)); padding: var(--sp-5) calc(var(--chatp-side) - var(--bar-room)) calc(var(--sp-6) + var(--chatp-under, 0px)); }
   /* Copy and the time show on hover: they leave no empty line. */
   .chatp .qc-thread .turn .reply-actions:not(.newest) { margin-bottom: calc(-1 * var(--sp-7)); }
   .chatp .user-msg > .me-actions:not(.sending, :has(.me-receipt)) { margin: 0 0 calc(-1 * var(--tap-desk)); }
   .chatp .me-actions { min-height: var(--tap-desk); }
   .chatp .user-msg:not(:hover, :focus-within) .msg-time:not(.sending > *) { opacity: 0; }
   .chatp .qc-thread > .chat-composer { margin-inline: var(--chatp-box-side); }
-  /* Here the box ends at the page's cut edge (a phone on its side, a tablet): room for its focus line. */
   .chatp.narrow .chat > .chat-composer { margin-bottom: var(--sp-1); }
   .chatp .qc-thread > .chat-jump { margin-inline: calc(var(--chatp-side) - var(--sp-4)); }
   .chatp .chat > .chat-composer { padding: var(--sp-3); grid-template-areas: "top top top top" "files files files files" "err err err err" "text text text text" "plus . ctx go" "meta meta meta meta"; grid-template-columns: auto minmax(0, 1fr) auto auto; }
@@ -10906,7 +10945,7 @@ button.tk-go:active { opacity: 0.75; }
   .chatp > .chatp-chat { flex: 1; overflow: hidden; border: 0; }
   .chatp-top { flex: none; display: flex; align-items: center; gap: var(--sp-2h); padding: var(--safe-top) var(--sp-2) 0 0; border-bottom: 1px solid var(--border); background: var(--surface); }
   .chatp-more { flex: none; width: var(--tap); height: var(--tap); margin-left: auto; }
-  .chatp .qc-thread .chat-log { padding: var(--sp-5) var(--sp-4) var(--sp-4); gap: var(--sp-5); }
+  .chatp .qc-thread .chat-log { padding: var(--sp-5) var(--sp-4) calc(var(--sp-4) + var(--chatp-under, 0px)); gap: var(--sp-5); }
   .chatp .chat > .chat-composer { margin: 0 var(--sp-4) var(--sp-4); }
   /* Several lines take the whole width, + and Send stand under them (autoGrowWide). */
   .chatp .chat > .chat-composer:has(> textarea[data-wide]) { grid-template-areas: "top top top top" "files files files files" "err err err err" "text text text text" "plus . ctx go" "meta meta meta meta"; }
@@ -10930,8 +10969,8 @@ button.tk-go:active { opacity: 0.75; }
 /* With its keyboard open too: the dock and the corner make room for the message box, and come back with the height. */
 @media (max-height: 299px) and (min-width: 721px) {
   .app:has(.chat-page) :is(.dock, .chatp-corner) { display: none; }
-  .app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]), .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: 0; }
-  .chatp.wide .chat > .chat-composer { margin-bottom: var(--sp-1); }
+  .app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]), .app:has(.dock) .chatp.wide > .chatp-chat { --chatp-dock: 0px; padding-bottom: 0; }
+  .chatp.wide .chat > .chat-composer { margin-bottom: var(--sp-3); }
   .app-col > .team-page.chat-page { min-height: 160px; }
 }
 
