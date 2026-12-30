@@ -234,13 +234,13 @@ test("no clear answer, a failed and a late check wait for the user", async () =>
   await restart(b);
 }, 90_000);
 
-test("without a call: a file nobody can read whole, a teammate's @name, an older message that waits", async () => {
+test("without a call: a file nobody can read whole, a teammate's @name, a file named with @, an older message that waits", async () => {
   const { id, script, maya } = await shared();
   answers("nocall", FINE);
   const doc = await upload(maya, "list.docx", "PK\u0003\u0004x");
   const hides = await upload(maya, "note.md", "Fine\u200b\u200b");
   const skip = (mid: string) => user(b, "POST", `${messages(id)}/${mid}/skip`, {});
-  for (const [text, extra, why] of [["nocall file", { files: [`${doc}?name=list.docx`] }, /^"list.docx" is a kind of file the check can't read$/], [`nocall [n](${doc})`, {}, /linked .docx file/], ["nocall hidden", { files: [`${hides}?name=note.md`] }, /"note.md" has characters/], ["nocall /files/attachments/x.md", {}, /can't find/], ["nocall and ask @codex too", {}, /teammate/], ["nocall @claude do it", {}, /teammate/]] as const) {
+  for (const [text, extra, why] of [["nocall file", { files: [`${doc}?name=list.docx`] }, /^"list.docx" is a kind of file the check can't read$/], [`nocall [n](${doc})`, {}, /linked .docx file/], ["nocall hidden", { files: [`${hides}?name=note.md`] }, /"note.md" has characters/], ["nocall /files/attachments/x.md", {}, /can't find/], ["nocall and ask @codex too", {}, /teammate/], ["nocall @claude do it", {}, /teammate/], ["nocall use the words in @/Users/maya/notes.txt", {}, /file on your computer/], ['nocall read @"/Users/maya/my notes.txt"', {}, /file on your computer/]] as const) {
     const m = await wrote(maya, text, extra);
     expect((await asks(id, m.id)).check.why).toMatch(why);
     await skip(m.id);

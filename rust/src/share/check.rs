@@ -57,6 +57,7 @@ const LINK: &str = "it links to a file the check can't find";
 const FOR_YOU: &str = "this question is for you";
 const CHANGES: &str = "it changes what you decided";
 const TEAMMATE: &str = "it names an AI teammate";
+const PATH: &str = "it names a file on your computer with @";
 const EARLIER: &str = "an earlier message of theirs waits too";
 const FORM: &str = "the questions it answers are closed";
 const MOVED_ON: &str = "the AI wrote something new after this was checked";
@@ -441,6 +442,19 @@ fn earlier_waits(l: &Log, m: &Message) -> bool {
     l.pending().iter().any(|x| x.id != m.id && x.from == m.from && x.state == State::Waiting && x.at <= m.at)
 }
 
+/// Whether the text has an `@` that Claude Code may take for a file (`@/Users/x/notes.txt`, `@"my file"`, `@~/x`, `@.env`,
+/// `@server:thing`): it puts that file in the prompt by itself, also in a call without tools. An email address or a
+/// person's name isn't one; when unsure the user looks.
+fn names_a_file(text: &str) -> bool {
+    text.char_indices().filter(|(_, c)| *c == '@').any(|(i, _)| {
+        if text[..i].chars().next_back().is_some_and(char::is_alphanumeric) {
+            return false;
+        }
+        let word = text[i + 1..].split(char::is_whitespace).next().unwrap_or_default();
+        word.starts_with(['"', '\'', '`', '.']) || word.trim_end_matches(|c: char| !c.is_alphanumeric() && !"/\\~".contains(c)).contains(['/', '\\', '~', '.', ':'])
+    })
+}
+
 impl Shares {
     /// The person's messages may go by themselves now: they are in, on an open share, and switched on.
     pub(super) fn is_auto(&self, slug: &str, id: &str, person: &str) -> bool {
@@ -457,6 +471,9 @@ impl Shares {
         // A file linked in the text is one too: the AI gets its place on this Mac.
         if check_files::files_of(text, files).is_none() {
             return Some(LINK);
+        }
+        if names_a_file(text) {
+            return Some(PATH);
         }
         self.board().is_none_or(|b| b.runs.mentions_teammate(slug, id, text)).then_some(TEAMMATE)
     }
@@ -782,6 +799,16 @@ mod tests {
         let Verdict::Ask(long) = read_verdict(&json!({ "verdict": "ask", "why": "ä".repeat(500) }).to_string()) else { panic!() };
         assert_eq!(long.chars().count(), WHY_MAX);
         assert_eq!(read_verdict(&json!({ "verdict": "ask", "why": "it\u{202e} asks\u{200b} more" }).to_string()), ask("it asks more"));
+    }
+
+    #[test]
+    fn a_file_named_with_an_at_sign_is_found() {
+        for t in ["@/etc/hosts", "see @/Users/x/a.txt.", "see @\"/Users/x/my notes\"", "@~/.ssh/id_rsa", "(@.env)", "@notes.txt", "@../x", "a\n@src/main.rs", "@server:thing", "@..", "@~"] {
+            assert!(names_a_file(t), "{t}");
+        }
+        for t in ["hi @maya", "@maya: yes", "thanks @maya.", "mail me at maya@example.com", "5 @ 3 dollars", "@", "", "@maya, can you look?"] {
+            assert!(!names_a_file(t), "{t}");
+        }
     }
 
     #[test]
