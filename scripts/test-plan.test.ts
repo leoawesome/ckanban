@@ -193,7 +193,7 @@ test("a narrow contract helper runs only its importer tests plus the smoke set; 
   importers.push(...CONTRACT_TESTS.filter((t) => /["']\.\/others-chat["']/.test(readFileSync(t, "utf8"))));
   expect(plan.extra).toEqual([...new Set([...importers, ...CONTRACT_SMOKE])].sort());
   expect(plan.extra.length).toBeLessThan(CONTRACT_TESTS.length);
-  expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \(via test\/contract\/others-chat\.ts, test\/contract\/share\.ts, test\/contract\/web-user\.ts, test\/fixtures\/web-trial\.ts\) \+ smoke$/)]);
+  expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \(via test\/contract\/fresh-chat\.ts, test\/contract\/others-chat\.ts, test\/contract\/share\.ts, test\/contract\/web-user\.ts, test\/fixtures\/web-trial\.ts\) \+ smoke$/)]);
   // A helper every test uses through daemon.ts gets smoke coverage.
   const daemon = relatedPlan(["test/contract/daemon.ts"]);
   expect(daemon).toEqual({ extra: [...CONTRACT_SMOKE].sort(), why: [expect.stringContaining("smoke")] });
