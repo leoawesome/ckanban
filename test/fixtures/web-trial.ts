@@ -107,13 +107,34 @@ async function builtPage(): Promise<string> {
   }
   const ours = `ck-web-trial-page-${Bun.hash(REPO).toString(36)}-`;
   const dir = join(tmpdir(), ours + Bun.hash(state).toString(36));
-  if (existsSync(join(dir, "index.html"))) return dir;
-  const making = `${dir}.${process.pid}`;
-  const p = Bun.spawn([process.execPath, "x", "vite", "build", "--outDir", making, "--emptyOutDir"], { cwd: web, env: { ...process.env, NODE_ENV: "production" }, stdout: "ignore", stderr: "pipe" });
-  const said = await new Response(p.stderr).text();
-  if (await p.exited) throw new Error(`the web page didn't build:\n${said}`);
-  for (const old of readdirSync(tmpdir())) if (old.startsWith(ours) && !old.includes(".")) rmSync(join(tmpdir(), old), { recursive: true, force: true });
-  renameSync(making, dir);
+  const made = () => existsSync(join(dir, "index.html"));
+  // One build at a time: test files that start together would each build the same page, too slow for their setup on a small machine.
+  const lock = `${dir}.lock`;
+  let mine = false;
+  while (!mine && !made()) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      mine = true;
+    } catch {
+      let holder = 0;
+      try { holder = Number(readFileSync(lock, "utf8")); } catch {}
+      // Its builder was cut off.
+      if (holder) try { process.kill(holder, 0); } catch { rmSync(lock, { force: true }); }
+      await Bun.sleep(200);
+    }
+  }
+  if (!mine) return dir;
+  try {
+    if (made()) return dir;
+    const making = `${dir}.${process.pid}`;
+    const p = Bun.spawn([process.execPath, "x", "vite", "build", "--outDir", making, "--emptyOutDir"], { cwd: web, env: { ...process.env, NODE_ENV: "production" }, stdout: "ignore", stderr: "pipe" });
+    const said = await new Response(p.stderr).text();
+    if (await p.exited) throw new Error(`the web page didn't build:\n${said}`);
+    for (const old of readdirSync(tmpdir())) if (old.startsWith(ours) && !old.includes(".")) rmSync(join(tmpdir(), old), { recursive: true, force: true });
+    renameSync(making, dir);
+  } finally {
+    rmSync(lock, { force: true });
+  }
   return dir;
 }
 

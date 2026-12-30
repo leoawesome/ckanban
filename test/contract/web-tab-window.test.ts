@@ -55,7 +55,7 @@ describe.skipIf(!CHROME)("the browser window on a ticket, in a real Chrome", () 
     user = await launchChrome(CHROME!, profile);
     p = await Page.open(user);
     await p.size(1280, 800, false);
-  });
+  }, 180_000);
 
   afterAll(async () => {
     p?.close();

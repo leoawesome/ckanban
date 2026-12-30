@@ -83,7 +83,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     user = await launchChrome(CHROME!, profile);
     p = await Page.open(user);
     await size(1280, 800, false);
-  });
+  }, 180_000);
   afterAll(async () => {
     p?.close();
     user?.proc.kill();
