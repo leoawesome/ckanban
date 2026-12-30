@@ -45,7 +45,10 @@ const plistPath = () => join(sb.home, "Library", "LaunchAgents", "io.ckanban.dae
 const wdPlistPath = () => join(sb.home, "Library", "LaunchAgents", "io.ckanban.watchdog.plist");
 /** What `ckanban fix` asks launchd when it sets up a missing watchdog job. */
 const ensureCalls = () => [`launchctl bootout ${WD}`, `launchctl print ${WD}`, `launchctl bootstrap gui/${UID} ${wdPlistPath()}`];
-const reloadCalls = (plist = plistPath()) => [`launchctl bootout ${JOB}`, `launchctl print ${JOB}`, `launchctl bootstrap gui/${UID} ${plist}`];
+/** A daemon reload: bootout, wait, bootstrap, then a kickstart (a Mac whose launchd holds back RunAtLoad starts it all the same). */
+const reloadCalls = (plist = plistPath()) => [
+  `launchctl bootout ${JOB}`, `launchctl print ${JOB}`, `launchctl bootstrap gui/${UID} ${plist}`, `launchctl kickstart ${JOB}`,
+];
 /** A daemon plist like `install` writes, with extra EnvironmentVariables. */
 function daemonPlist(program: string, env: Record<string, string>) {
   const vars = Object.entries(env).map(([k, v]) => `    <key>${k}</key>\n    <string>${v}</string>`).join("\n");
@@ -159,7 +162,7 @@ describe("watchdog", () => {
     writeFileSync(file("watchdog.json"), JSON.stringify({ ...state(), lastReloadAt: Date.now() - 4 * MIN, lastCheckAt: Date.now() - MIN }));
     before = sb.calls().length;
     r = await sb.run(["watchdog"], { env: { ...stuck, LAUNCHCTL_GONE_STAYS: "1" } });
-    expect(newCalls(before)).toEqual([`launchctl print ${JOB}`, `launchctl bootout ${JOB}`, `launchctl print ${JOB}`, bootstrap]);
+    expect(newCalls(before)).toEqual([`launchctl print ${JOB}`, `launchctl bootout ${JOB}`, `launchctl print ${JOB}`, bootstrap, `launchctl kickstart ${JOB}`]);
     expect(state()).toMatchObject({ reloads: 2, unloadedByWatchdog: false });
     expect(notices().map((n: any) => n.kind)).toEqual(["reload-failed", "reload"]);
   });

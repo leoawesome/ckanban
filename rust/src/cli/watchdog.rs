@@ -425,7 +425,7 @@ fn reload_daemon(label: &str, plist: &Path) -> Result<(), String> {
     if !plist.exists() {
         return Err(format!("its launchd file {} is missing", plist.display()));
     }
-    match launchd::reload_waiting(label, plist, GONE_WAIT, Some(KILL_AFTER)) {
+    match launchd::reload_and_start(label, plist, GONE_WAIT, Some(KILL_AFTER)) {
         0 => Ok(()),
         code => Err(format!("launchctl bootstrap exit {code}")),
     }

@@ -85,7 +85,7 @@ describe("install", () => {
     expect(r.stdout).toBe(`Installed ${plistPath()}\nBoard: http://localhost:7799\nLogs: ${join(data, "daemon.log")}\n`);
     expect(existsSync(data)).toBe(true);
     expect(newCalls(before)).toEqual([
-      `launchctl bootout ${JOB}`, `launchctl print ${JOB}`, `launchctl bootstrap gui/${UID} ${plistPath()}`,
+      `launchctl bootout ${JOB}`, `launchctl print ${JOB}`, `launchctl bootstrap gui/${UID} ${plistPath()}`, `launchctl kickstart ${JOB}`,
       `launchctl bootout ${WATCHDOG}`, `launchctl print ${WATCHDOG}`, `launchctl bootstrap gui/${UID} ${watchdogPlist()}`,
     ]);
     const wd = readFileSync(watchdogPlist(), "utf8");

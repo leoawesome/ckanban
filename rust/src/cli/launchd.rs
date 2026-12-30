@@ -231,7 +231,7 @@ pub fn install() -> u8 {
         return 1;
     }
     let plist_s = plist.to_string_lossy().into_owned();
-    let code = reload(&label(), &plist);
+    let code = reload_and_start(&label(), &plist, Duration::from_secs(5), None);
     if code != 0 {
         eprintln!("launchctl bootstrap failed");
         return exit_code(code);
@@ -346,7 +346,7 @@ pub fn print_job(label: &str) -> Print {
 
 /// Unloads the job (when loaded) and loads it again from its plist: bootout, then a wait of up to 5 s for it to be
 /// gone (bootout returns before it is, and bootstrap fails until then), then bootstrap up to 5 times, 500 ms apart.
-/// bootstrap's exit code. `install` uses this; the watchdog uses `reload_waiting` with a longer wait.
+/// bootstrap's exit code. The watchdog's own job uses this; the daemon's job uses `reload_and_start`.
 pub fn reload(label: &str, plist: &Path) -> i32 {
     reload_waiting(label, plist, Duration::from_secs(5), None)
 }
@@ -376,6 +376,18 @@ pub fn reload_waiting(label: &str, plist: &Path, gone_wait: Duration, kill_after
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
+    }
+    code
+}
+
+/// `reload_waiting` for the daemon's job, then `launchctl kickstart` (no `-k`: a job already running is left alone) once
+/// bootstrap worked. launchd may hold back a job's RunAtLoad and KeepAlive starts for good (`launchctl print` shows
+/// `pended nondemand spawn = speculative` and `runs = 0`), so the board stayed down after `install` and `fix`; a
+/// kickstart is a demand start, which it doesn't hold back. bootstrap's exit code.
+pub fn reload_and_start(label: &str, plist: &Path, gone_wait: Duration, kill_after: Option<Duration>) -> i32 {
+    let code = reload_waiting(label, plist, gone_wait, kill_after);
+    if code == 0 {
+        launchctl(&["kickstart", &target_of(label)]);
     }
     code
 }
