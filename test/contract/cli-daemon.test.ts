@@ -6,10 +6,10 @@
 // could reach launchctl first checks that the stub is the one PATH finds, so a broken sandbox fails instead of
 // touching the real LaunchAgents folder.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLI_CMD, startDaemon } from "./daemon";
+import { CLI_CMD, startDaemon, until } from "./daemon";
 import { CLI_FROM_SOURCE, contractBlock, type FakeBoard, fakeBoard, type Sandbox, sandbox } from "./cli-support";
 
 // Each test runs the CLI several times; one start takes seconds on a busy Mac.
@@ -401,34 +401,93 @@ test("`ckanban start` runs the daemon in the foreground, like dev", async () => 
   }
 }, 60_000);
 
-// launchd may hold back the KeepAlive start that should follow a restart the board asked for (`launchctl print` shows
-// `pended nondemand spawn`), which left the board down: run by launchd, the stopping daemon has it kickstarted.
-describe("a restart the board asks for", () => {
+// launchd may hold back the KeepAlive start that should follow when the daemon is gone (`launchctl print` shows
+// `pended nondemand spawn`), which left the board down: run by launchd, the daemon has a helper that kickstarts its job.
+describe("the daemon is gone", () => {
+  const KICK = `launchctl kickstart ${JOB}`;
+
   /** A daemon whose `launchctl` stub logs its calls and whose `print` of the job shows `pid` (as launchd shows its job's). */
-  async function restartWith(pid: number | null) {
-    const log = join(realpathSync(tmpdir()), `ck-restart-launchctl-${process.pid}-${pid ?? "none"}.log`);
-    rmSync(log, { force: true });
+  async function daemonOf(pid: number | null) {
+    const dir = mkdtempSync(join(realpathSync(tmpdir()), "ck-gone-"));
+    const log = join(dir, "launchctl.log");
     const launchctl = `#!/bin/sh\necho "launchctl $*" >> "${log}"\n[ "$1" = print ] && { ${pid === null ? "exit 113" : `printf '\\tstate = running\\n\\tpid = ${pid}\\n'; exit 0`}; }\nexit 0\n`;
     const d = await startDaemon({ stubs: { launchctl } });
-    expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 0, alreadyPending: false });
-    expect(await Promise.race([d.exited(), Bun.sleep(30_000).then(() => "still running")])).toBe(0);
-    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
-    const kick = `launchctl kickstart ${JOB}`;
-    if (pid !== null) {
-      const until = Date.now() + 10_000;
-      while (!calls().includes(kick) && Date.now() < until) await Bun.sleep(100);
-    } else await Bun.sleep(1_500);
-    const seen = calls();
-    rmSync(log, { force: true });
-    await d.stop();
-    return seen.includes(kick);
+    const kicks = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => l === KICK).length : 0);
+    /** The helper's `<pid> <start> <quick ends in a row>`, once it runs. */
+    const helper = () => until(() => {
+      const f = join(d.home, "start-again");
+      const w = existsSync(f) ? readFileSync(f, "utf8").trim().split(" ").map(Number) : [];
+      return w.length === 3 ? { pid: w[0]!, count: w[2]! } : null;
+    }, 10_000, "the helper");
+    const done = async () => {
+      await d.stop();
+      rmSync(dir, { recursive: true, force: true });
+    };
+    return { d, kicks, helper, done };
   }
 
-  test("run by launchd (its job's pid is the daemon's parent here): kickstarted once it has stopped", async () => {
-    expect(await restartWith(process.pid)).toBe(true);
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  test.concurrent("a restart the board asked for: kickstarted at once", async () => {
+    const { d, kicks, done } = await daemonOf(process.pid);
+    expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 0, alreadyPending: false });
+    expect(await Promise.race([d.exited(), Bun.sleep(30_000).then(() => "still running")])).toBe(0);
+    await until(() => kicks() === 1, 5_000, "the kickstart");
+    await done();
   });
 
-  test("started by hand (the job isn't loaded): no kickstart", async () => {
-    expect(await restartWith(null)).toBe(false);
+  test.concurrent("killed soon after its start: kickstarted after 10 s, not at once", async () => {
+    const { d, kicks, helper, done } = await daemonOf(process.pid);
+    const h = await helper();
+    expect(h.count).toBe(0);
+    d.kill("SIGKILL");
+    await d.exited();
+    await Bun.sleep(5_000);
+    expect(kicks()).toBe(0);
+    await until(() => kicks() === 1, 20_000, "the kickstart");
+    await until(() => !alive(h.pid), 5_000, "the helper's end");
+    await done();
+  });
+
+  test.concurrent("launchd starts it again first: the old helper goes, the new one counts the quick end", async () => {
+    const { d, kicks, helper, done } = await daemonOf(process.pid);
+    const first = await helper();
+    d.kill("SIGKILL");
+    await d.respawn();
+    const second = await until(async () => {
+      const h = await helper();
+      return h.pid !== first.pid ? h : null;
+    }, 10_000, "the new helper");
+    expect(second.count).toBe(1);
+    await until(() => !alive(first.pid), 10_000, "the old helper's end");
+    expect(alive(second.pid)).toBe(true);
+    expect(kicks()).toBe(0);
+    await done();
+  });
+
+  test.concurrent("told to stop (bootout, logout): the helper goes and starts nothing", async () => {
+    const { d, kicks, helper, done } = await daemonOf(process.pid);
+    const h = await helper();
+    d.kill("SIGTERM");
+    await until(() => !alive(h.pid), 5_000, "the helper's end");
+    await d.exited();
+    expect(kicks()).toBe(0);
+    await done();
+  });
+
+  test.concurrent("started by hand (the job isn't loaded): no helper", async () => {
+    const { d, kicks, done } = await daemonOf(null);
+    d.kill("SIGKILL");
+    await d.exited();
+    await Bun.sleep(1_500);
+    expect(existsSync(join(d.home, "start-again"))).toBe(false);
+    expect(kicks()).toBe(0);
+    await done();
   });
 });

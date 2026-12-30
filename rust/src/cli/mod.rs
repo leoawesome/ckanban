@@ -12,6 +12,7 @@ mod connection_mcp;
 mod http;
 pub(crate) mod launchd;
 mod remote;
+pub(crate) mod start_again;
 pub(crate) mod systemd;
 mod text;
 mod update;

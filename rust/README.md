@@ -73,7 +73,7 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
 - `src/cli/board.rs`: `profiles`, `ticket ...`/`tickets ...`, `call`; picking the board; `src/cli/text.rs`: what they
   print; `src/cli/http.rs`: the HTTP calls (always to 127.0.0.1, Host as Bun sends it, no Origin).
 - `src/cli/launchd.rs`: `install` (the plist byte for byte; program args are this binary; plus the watchdog's
-  plist), `restart`, `uninstall`, `open`. `src/cli/systemd.rs`: the same commands on Linux with a systemd user
+  plist), `restart`, `uninstall`, `open`. `src/cli/start_again.rs`: the helper that starts the board again after a crash (below, Life cycle). `src/cli/systemd.rs`: the same commands on Linux with a systemd user
   service, plus `stop` and the path without systemd (contracts/cli.md, "Linux"). `src/cli/watchdog.rs`: `watchdog` and `fix` (below, Life cycle). `src/cli/agents.rs`: `mcp install|uninstall|status` (Claude Code and Codex; the registered command is this
   binary plus `mcp`). `src/cli/args.rs`: argument parsing.
 - `dev` and `start` are the server (above); `mcp` alone is the stdio MCP server (`src/mcp/`).
@@ -116,9 +116,13 @@ register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-pa
   With no Bun to fall back to, read `daemon.log` first, then see "Way back" below. (A start that keeps the page up and
   answers `/api/*` with 503 and the reason would be friendlier: not done yet.)
 - SIGTERM or SIGINT, or a restart the board asked for (`POST /api/restart`, once its runs are done): the runs stop
-  (marked so the next start resumes them), the core stops, the process exits 0 and launchd starts it again (after a
-  restart the board asked for, a helper also kickstarts the job, since launchd can hold back KeepAlive). It writes
+  (marked so the next start resumes them), the core stops, the process exits 0 and launchd starts it again. It writes
   `<data>/daemon-restarting` as it stops (so does `ckanban restart` before `kickstart -k`) and removes it once listening.
+- launchd can hold back KeepAlive and the watchdog's interval for a whole login session (`launchctl print gui/<uid>`:
+  `on-demand count = 1`). So a daemon run by launchd has a small `/bin/sh` helper (`src/cli/start_again.rs`,
+  `start_again.sh`) that sleeps until the daemon is gone, then kickstarts its job: at once after a restart the board asked
+  for or a crash after 5 minutes up, else after 10 s and longer each time, 240 s at most (`<data>/start-again`). After a
+  SIGTERM or SIGINT it starts nothing, so there only launchd's KeepAlive brings the board back.
 - The watchdog: a second launchd job `io.ckanban.watchdog` (written by `install`, and by the daemon at start under
   launchd and `ckanban fix` when it is missing or out of date, without touching the daemon's plist; removed by
   `uninstall`) runs

@@ -77,6 +77,8 @@ fn main() -> ExitCode {
     }
     // Test copies only (CKANBAN_PARENT_PID, parent_watch.rs): read before any thread starts.
     let parent = parent_watch::take_parent_pid();
+    // macOS, run by launchd: a helper that starts the board again when this process is gone. Before any other thread too.
+    let helper = cli::start_again::Helper::start();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -86,16 +88,16 @@ fn main() -> ExitCode {
     };
     // Linux, a board started by hand: its own program now, to start again after a restart (an update may swap the file).
     let again = start_again_program();
-    let code = rt.block_on(dev(parent));
+    let code = rt.block_on(dev(parent, helper.as_ref()));
     // Open tunnels and in-flight requests end with the process.
     rt.shutdown_timeout(Duration::from_millis(200));
     if code == 0 && RESTARTING.load(std::sync::atomic::Ordering::SeqCst) {
-        match again {
-            Some(exe) => start_again(&exe),
-            // macOS: launchd's KeepAlive starts it again, unless launchd holds that back; then the kickstart does.
-            None if !cli::LINUX => cli::launchd::start_again_after_exit(),
-            None => {}
+        if let Some(exe) = again {
+            start_again(&exe);
         }
+    }
+    if let Some(h) = helper {
+        h.finish();
     }
     ExitCode::from(code)
 }
@@ -129,8 +131,9 @@ fn fail(msg: impl std::fmt::Display) -> u8 {
 /// The longest the shutdown may take before the process exits anyway (the runs' own limits add up to 16 s).
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(25);
 
-/// `parent`: a test copy's watched process (parent_watch.rs); the board stops once it is gone.
-async fn dev(parent: Option<i32>) -> u8 {
+/// `parent`: a test copy's watched process (parent_watch.rs); the board stops once it is gone. `helper`: told whether the
+/// board stops for good or restarts.
+async fn dev(parent: Option<i32>, helper: Option<&cli::start_again::Helper>) -> u8 {
     let root = settings::data_root();
     let config = std::fs::read_to_string(root.join("config.json")).ok();
     let env_port = std::env::var("CKANBAN_PORT").ok();
@@ -224,6 +227,9 @@ async fn dev(parent: Option<i32>) -> u8 {
             eprintln!("ckanban-rs: restarting");
             RESTARTING.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+    }
+    if let Some(h) = helper {
+        if RESTARTING.load(std::sync::atomic::Ordering::SeqCst) { h.restart() } else { h.stop() }
     }
     // The watchdog leaves a board that is stopping alone for a moment (launchd starts it again).
     cli::watchdog::mark_restart(&root);

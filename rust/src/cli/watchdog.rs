@@ -285,9 +285,9 @@ pub fn notice_message(list: &[Notice]) -> Option<(String, String)> {
     Some((title.to_string(), body))
 }
 
-/// `ckanban uninstall`: the watchdog's files in the data folder go too.
+/// `ckanban uninstall`: the watchdog's and the start-again helper's files in the data folder go too.
 pub fn remove_files(root: &Path) {
-    for f in [STATE_FILE, NOTICES_FILE, MARKER_FILE, LOCK_FILE] {
+    for f in [STATE_FILE, NOTICES_FILE, MARKER_FILE, LOCK_FILE, super::start_again::STATE_FILE] {
         let _ = std::fs::remove_file(root.join(f));
     }
 }

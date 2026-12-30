@@ -210,13 +210,18 @@ Restart waiting: N runs are active. New work keeps starting; the board restarts 
 
   ("1 run is" when N is 1, "N runs are" otherwise; 6 is `RESTART_QUIET_MAX_MS / 3600000`, 2 is `RESTART_MAX_WAIT_MS / 60000`.)
 
-The daemon, ending for that restart (`POST /api/restart`) and run by launchd (`launchctl print` of its job shows its pid or its parent's): it leaves a `/bin/sh` helper in its own process group that waits up to 60 s for the daemon's pid to be gone, then runs `launchctl kickstart gui/<uid>/io.ckanban.daemon` (no `-k`), since launchd can hold back the KeepAlive start (`pended nondemand spawn`). A board started by hand gets none.
+The board starting again when launchd holds that back (`pended nondemand spawn`; `rust/src/cli/start_again.rs`): the daemon, at start and only when launchd runs it (`launchctl print` of its job shows its pid or its parent's), starts one `/bin/sh` helper in its own process group that sleeps on a pipe the daemon holds open, until the daemon is gone. Then it waits up to 60 s for the daemon's pid to be gone and runs `launchctl kickstart gui/<uid>/io.ckanban.daemon` (no `-k`: nothing happens when launchd already started it; it fails when the job was unloaded).
+
+- After `POST /api/restart`: without a further wait. After a crash, a force-kill or a failed start: without one when the daemon had run for 5 minutes, else after 10 s, then 20, 40, 80, 160 and at most 240 s for each further one started within 5 minutes of the one before.
+- After SIGTERM or SIGINT (`bootout`, `kickstart -k`, a logout, `kill`): the helper ends and starts nothing.
+- `<root>/start-again`: one line, `<helper pid> <its start, epoch seconds> <count, 0 to 5>`, written by each helper as it starts. A waiting helper ends when it finds another pid there.
+- A board started by hand gets no helper.
 
 ### `ckanban uninstall`
 
 1. If phone access is on: turns it off (15 s limit). Failure: stderr `Couldn't turn off phone access (<reason>); run "ckanban remote off" later.`
 2. Checks Claude Code and Codex registrations (15 s limit); failure: stderr `Couldn't check Claude Code and Codex (<reason>); run "ckanban mcp uninstall" later.` For each registered agent (skipping Claude when its CLI isn't found) removes it; failure: stderr `Couldn't remove ckanban from <Claude Code|Codex> (<reason>); run "ckanban mcp uninstall --<claude|codex>" later.`
-3. `launchctl bootout gui/<uid>/io.ckanban.watchdog` (silent) and deletes its plist; then `launchctl bootout gui/<uid>/io.ckanban.daemon` (output inherited, exit code ignored), deletes the plist, and deletes the watchdog's files in `<root>` (`watchdog.json`, `watchdog-notices.json`, `daemon-restarting`, `watchdog.lock`).
+3. `launchctl bootout gui/<uid>/io.ckanban.watchdog` (silent) and deletes its plist; then `launchctl bootout gui/<uid>/io.ckanban.daemon` (output inherited, exit code ignored), deletes the plist, and deletes the watchdog's files in `<root>` (`watchdog.json`, `watchdog-notices.json`, `daemon-restarting`, `watchdog.lock`) and `start-again`.
 4. If `~/Applications/ckanban status.app` (the menu bar app) exists: runs its `ckanban-status --login off` (10 s limit; turns Open at login off), `pkill -x ckanban-status`, removes the app and prints `Removed the ckanban status menu bar app` (failure: stderr `Couldn't remove <path> (<reason>); drag it to the Bin to remove it.`).
 5. stdout `Uninstalled ckanban daemon` and `Your boards stay in <root> and the program in <path of this program>.`, exit 0. Board data and the program are kept.
 
