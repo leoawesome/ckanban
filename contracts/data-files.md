@@ -646,7 +646,7 @@ Fix it.
 
 What people wrote on a shared ticket, and the user's messages to them, mode 0600. One compact line per change: the whole
 `ShareMessage` (`api.md`, "Sharing a ticket") plus `requestId` (the page's own id for it: sent again, it gives the same
-message), `batch` (the Send it goes out with, a UUID) and `saw` (what the AI said last and asked, and the run it worked in, when a message that goes by itself was checked: JSON `{run, ai, form}` as text), none ever shown, and `check` (only the user sees it; one still `checking` at start becomes `ask`); the last line of an `id` counts, its first
+message), `batch` (the Send it goes out with, a UUID) and `saw` (what the AI said last and asked, and the run it worked in, when a message that goes by itself was checked: JSON `{run, ai, form, owner}` as text; `owner`: the user's newest words) and `again` (`{times, at}`: how often it was checked again because the AI or the user wrote something new, and when the last check began), none ever shown, and `check` (`{state, why?, decided?, wants?}`; only the user sees it; one still `checking` at start becomes `ask`; lines from before 30 Dec 2026 have no `decided`, `wants` or `again`); the last line of an `id` counts, its first
 line gives its place. It stays when the share ends and goes with the ticket. Read through once, line by line, to learn
 where each message is; after that a page at a time from its end.
 

@@ -238,6 +238,7 @@ dependencies = [
 name = "ckanban-board-base"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "chrono",
  "ckanban-core",
@@ -484,6 +485,7 @@ dependencies = [
  "ckanban-board",
  "ckanban-core",
  "comrak",
+ "flate2",
  "futures-util",
  "getrandom 0.3.4",
  "http-body-util",
@@ -498,6 +500,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "url",

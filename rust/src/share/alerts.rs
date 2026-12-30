@@ -12,7 +12,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::Shares;
-use super::messages::Message;
+use super::messages::{Check, Message};
 use super::store::{self, Share};
 
 const MIN: f64 = 60_000.0;
@@ -35,7 +35,26 @@ static PICTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\(/
 
 /// The text of an alert and whether that is all of it.
 fn body_of(m: &Message) -> (String, bool) {
-    body_with(&m.text, m.files.len())
+    let (text, whole) = body_with(&m.text, m.files.len());
+    let Some(why) = m.check.as_ref().and_then(|c| waits_for(&m.name, c)) else { return (text, whole) };
+    // Why it waits comes first: a phone cuts the end off.
+    let full = format!("{why}\n\n{text}");
+    let fits = whole && fits(&full);
+    (full, fits)
+}
+
+/// Why a checked message waits, as the card and the chat say it (`whyWaits`, `ChangePrompt` in `web/src/features/share`).
+fn waits_for(name: &str, c: &Check) -> Option<String> {
+    Some(match (&c.decided, &c.wants, &c.why) {
+        (Some(decided), Some(wants), _) => format!("You decided: {decided}\n{name} wants: {wants}"),
+        (_, _, Some(why)) => format!("Waits for you: {why}"),
+        _ => return None,
+    })
+}
+
+fn fits(full: &str) -> bool {
+    let lines: usize = full.split('\n').map(|l| l.chars().count().div_ceil(LINE).max(1)).sum();
+    full.chars().count() <= WHOLE && lines <= LINES
 }
 
 fn body_with(text: &str, files: usize) -> (String, bool) {
@@ -47,8 +66,7 @@ fn body_with(text: &str, files: usize) -> (String, bool) {
     // A form's answers can have pictures in them (`photosInWords` in `web/src/lib/attachText.ts`): an alert only names them.
     let text = PICTURE.replace_all(text.trim(), "(picture)");
     let full = [&*text, &files].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
-    let lines: usize = full.split('\n').map(|l| l.chars().count().div_ceil(LINE).max(1)).sum();
-    if full.chars().count() <= WHOLE && lines <= LINES { (full, true) } else { (ckanban_board::index::text::clip(&full, 700), false) }
+    if fits(&full) { (full, true) } else { (ckanban_board::index::text::clip(&full, 700), false) }
 }
 
 fn t(s: Option<&str>) -> Option<f64> {
@@ -153,8 +171,12 @@ impl Shares {
             [m] => {
                 let (body, whole) = body_of(m);
                 let buttons = whole && self.board().is_some_and(|b| ckanban_board::helper::notify_settings::send_from_alerts(&b.helper.core.settings()));
-                let share = json!({ "board": s.profile, "ticketId": s.ticket_id, "id": m.id, "version": m.version, "buttons": buttons });
-                self.push(s, &format!("{} wrote", m.name), &body, format!("share/{}/{}/{}", s.profile, s.ticket_id, m.id), Some(share));
+                let mut share = json!({ "board": s.profile, "ticketId": s.ticket_id, "id": m.id, "version": m.version, "buttons": buttons });
+                let changes = m.check.as_ref().is_some_and(|c| c.decided.is_some());
+                if changes {
+                    share["send"] = json!("Yes, change it");
+                }
+                self.push(s, &if changes { "Change what you decided?".to_string() } else { format!("{} wrote", m.name) }, &body, format!("share/{}/{}/{}", s.profile, s.ticket_id, m.id), Some(share));
             }
             more => {
                 let mut names: Vec<&str> = vec![];
@@ -214,6 +236,8 @@ mod tests {
     fn a_picture_in_the_answers_is_named_not_linked() {
         let text = format!("My answers:\n- Which cake? → like this\n  ![image](/api/attachments/{}.png)", "a".repeat(32));
         assert_eq!(body_with(&text, 0), ("My answers:\n- Which cake? → like this\n  (picture)".to_string(), true));
+        assert_eq!(waits_for("Maya", &Check::change("x", "No prices", "All prices")).as_deref(), Some("You decided: No prices\nMaya wants: All prices"));
+        assert_eq!(waits_for("Maya", &Check::ask("it asks to delete orders")).as_deref(), Some("Waits for you: it asks to delete orders"));
         assert_eq!(body_with("Look", 2), ("Look\n\nWith 2 files".to_string(), true));
     }
 

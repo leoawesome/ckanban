@@ -17,7 +17,7 @@ export interface SharePerson {
   /** Their page is open and on screen. */
   here: boolean;
   lastAt: string | null;
-  /** "Send without asking me": their messages are checked, and only risky ones wait. */
+  /** "Send without asking me": they work with the AI directly; only risky messages, and changes to what the owner decided, wait. */
   auto?: boolean;
 }
 
@@ -26,6 +26,9 @@ export interface ShareCheck {
   state: "checking" | "fine" | "ask";
   /** Plain text that reads on after "Waits for you: ". */
   why?: string | null;
+  /** Both, when the message would change something the owner decided: that, and what the person wants instead. */
+  decided?: string | null;
+  wants?: string | null;
 }
 
 /** A message on a shared ticket, from a person or, to one person only, from the owner. */

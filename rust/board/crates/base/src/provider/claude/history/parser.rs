@@ -251,7 +251,7 @@ impl SessionParser {
         if let Some((id, title, _)) = &from {
             e.insert("peer".into(), json!({"dir": "in", "ticketId": id, "title": title}));
         }
-        if u.form_open && (from.is_some() || (u.kind == "text" && u.huddle.is_none() && markers::from_chat_page(&u.text))) {
+        if u.form_open && (from.is_some() || !u.share.is_empty() || (u.kind == "text" && u.huddle.is_none() && markers::from_chat_page(&u.text))) {
             e.insert("keepsForm".into(), Value::Bool(true));
         }
         if let Some((name, _)) = &auto {

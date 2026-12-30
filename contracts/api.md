@@ -750,7 +750,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 
 The user shares one ticket (with its tasks) by a link. A person opens it at a second web address, types a name, is let
 in, and reads the ticket and writes to it. What they write reaches the ticket's AI only when the user sends it, or, for a
-person the user switched on (`auto`), when a check found nothing risky in it (see "Sending without asking").
+person the user switched on (`auto`), when a check found nothing in it that is the user's to decide (see "Sending without asking").
 On screen such a person is a colleague, never a "guest" (that is a visiting AI teammate). Records are in
 `data-files.md` (`shares.json`, `share-messages.jsonl`).
 
@@ -847,28 +847,31 @@ another program, also with a live pass (inviting people is the user's alone). GE
   (`{profile, ticketId, message}`). A `ticket.updated` follows when `attention` changes.
 - A share ends at Done (any way there), Stop, delete, a move to another board, and 7 days without a visit.
 - Alerts: someone wants in; a message waits (at once, after 5 and 15 minutes, then every hour, not at night). A push about
-  a message carries `share: {board, ticketId, id, version, buttons}` as a send card's does `send`; its Send posts
+  a message carries `share: {board, ticketId, id, version, buttons, send?}` (`send`: other words for its Send button, "Yes, change it"; the alert's text says why a checked message waits) as a send card's does `send`; its Send posts
   `.../share/messages/send` with `via: "alert"`. A page address `#/<board>/<ticket>` opens the ticket, as today.
 
 **Sending without asking.** A message to the AI from a person with `auto` is checked first. It stays `waiting` with
-`check: {state, why?}`, which only the user's side ever gets:
+`check: {state, why?, decided?, wants?}`, which only the user's side ever gets:
 
 - `checking`: at most 45 seconds, no alert yet. The user can already send, edit or skip it, which ends the check.
 - `fine`: it goes the way of a Send, `counting` for 10 seconds with Undo, then `sent`. After Undo it waits for the user, and isn't
   checked again.
 - `ask`: it waits for the user with their alerts, as without `auto`. `waiting` of a `ShareView` leaves out a message that is still `checking`, and Remind gives no alert for it. `why`: plain text, one line of at most 120 characters that
   reads on after "Waits for you: " ("it asks to delete orders").
-- The check is one background call of the "small" job (`team/jobs.rs`) on its light model, with no tools: the ticket's title,
-  the last few messages of the chat (keys hidden as on the share port, only in their words), what the person wrote in the last hour that is on its way or went in, and the person's text go in as marked data, and only `{"verdict": "fine" | "ask", "why"}` comes out.
-- `ask` for: deleting, going live, paying, writing to other people, reading keys or files outside the ticket, changing settings, saying yes to any of
-  these when the AI asked, and whatever the check is unsure about.
-- Always `ask`, without a call: a message with files (also one linked in its text), one that names an AI teammate, one while an older message of that person waits, and every message after 100 of that person's went by themselves in 24 hours (counted across restarts).
+- `ask` with `decided` and `wants` (always both, one plain line of at most 120 characters each): the message isn't risky but would change something the user decided on this ticket. The page asks "Change what you decided?" with "Yes, change it" (Send), "Edit" and "Keep mine" (Skip); `why` is "it changes what you decided". The decision comes from the user's own words, from a colleague's message the user said yes to, or from the AI's account of what the user said; what another person decided or the AI suggested doesn't count. A message that is risky too shows only its `why`.
+- `ask` with "this question is for you": it answers a question the AI put to the user by name. A form counts as such when one of its questions starts with the user's name (`ownerName`, or its first word) and a comma or colon, or with "@" and the name; then every answer of a colleague waits. Answers to any other form are judged like any message. While a form for the user is open, a text that starts with "My answers:" waits too, and a colleague's other remarks may go by themselves: the form stays open for the user.
+- The check is one background call of the "small" job (`team/jobs.rs`) on its light model, with no tools and no folder: the ticket's title and description,
+  the last few messages of the chat and up to 40 older ones of the user (keys hidden as on the share port, only in their words; read back at most 2,000 entries), what the person wrote in the last hour that is on its way or went in, the newest 10 of other people from that hour, the person's name, and the message with its files go in as marked data, and only `{"verdict": "ask" | "change" | "owner" | "fine", "why", "decided", "wants"}` comes out.
+- `ask` for: deleting, overwriting or undoing work, going live, paying, writing to other people, reading keys or files outside the ticket, changing settings or access, running given code or installing, saying yes to any of
+  these when the AI asked, a name that is more than a name, and whatever the check is unsure about. A yes to ordinary work on the ticket is ordinary.
+- **Files** of a message, also ones linked in its text (`/api/attachments/...`), are read by the board and go into the call itself, whole: text as marked data, pictures and PDFs as pictures and documents. The limits: 10 files in one check, 100,000 characters of text together, 3.7 MB a picture, 5 MB and 20 pages a PDF, 10 MB of pictures and PDFs together. What a file tells the AI to do counts like the message. `ask`, without a call and with the file's name and why: another kind of file (Office, sound), one over a limit, text that isn't plain UTF-8 or has characters nobody can see, a picture that moves, a PDF that is locked, holds other files or scripts, or whose pages can't be counted, and a link to a file that isn't on the board. A stored file's name alone in the text counts as a link to it. The check and the AI see the same file name, cut to 60 characters. An AI for small jobs that takes no pictures (any but Claude) makes a message with a picture or PDF wait too. Files of the messages before are read along while there is room; the check is told which it can't see.
+- Always `ask`, without a call: a message that names an AI teammate, one while an older message of that person waits (other people's messages don't wait for it), and every message after 100 of that person's went by themselves in 24 hours (counted across restarts).
 - `ask` too when the chat holds no words of the AI, or the person wrote more than the check reads as one in the last hour (50 messages or 40,000 characters).
 - A failed, late or unreadable answer, nobody to do the small job, and a check a restart cut off are `ask` too.
 - `check` goes away once the user acts on the message (Send, Undo, Skip), so `fine` on a `counting` or `sent` message always means it went by itself.
 - What is sent is exactly the text that was checked. `auto` turned off, Remove and the end of the share stop a check and a countdown: the message waits, without `check`.
-- Asked once more at the end of the countdown. It turns to `ask` when a question form is open that wasn't at the check, when the AI wrote something new since the check ("yes" was read against the older question; what a run writes that was working at the check and still is doesn't count), the form it answers is closed, or an older message of that person waits.
-- The AI reads that the message came by itself and the user hasn't read it: it is no permission for anything on the list above. It doesn't get the person's name ("a colleague"), which nobody checked; the user's page shows it.
+- Asked once more at the end of the countdown. It goes back to `checking` when a question form is open that wasn't at the check, or when the user or the AI wrote something new since the check ("yes" was read against the older question; what a run writes that was working at the check and still is doesn't count): it is checked again against the new words, at most twice, then it is `ask` (a message checked again counts once in the 100). It turns to `ask` when the form it answers is closed, or an older message of that person waits.
+- **What the AI is told.** With a message that came by itself: who wrote it (the name in quote marks it can't end), that the user hasn't read it, that this person works on the ticket with the user and ordinary requests count like the user's, and to ask the user before anything on the list above or a change of what the user decided. With one the user sent (also of a person without `auto`): that the user read it and said yes, that this is the user's own yes to exactly those words, after the user's edit, and not to ask the same again; what stands inside a file, a file's name and anything beyond the words isn't covered. On a shared ticket each run is also told to put its questions to everybody, to begin one with the user's name only when nobody else can decide, and to say so in the chat when two people want different things.
 
 ### The colleague's page
 

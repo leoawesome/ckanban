@@ -94,6 +94,20 @@ test("a message being checked can still be sent, edited or skipped; a risky one 
   expect(card.textContent).toContain("Waits for you: it asks to pay");
 });
 
+test("a message that changes a decision asks about just that; Yes sends it, Keep mine skips it", async () => {
+  did.length = 0;
+  const x = m({ id: "c9", files: [], text: "All seven", check: { state: "ask", why: "it changes what you decided", decided: "No usage numbers", wants: "All seven scenes" } });
+  const host = await message(x);
+  expect(host.querySelector(".change-ask [role=status]")!.textContent).toBe("Change what you decided?You decidedNo usage numbersMaya wantsAll seven scenes");
+  expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Yes, change it", "Edit", "Keep mine"]);
+  expect(host.textContent).not.toContain("Waits for you");
+  await press("Yes, change it");
+  await press("Keep mine");
+  expect(did.map((d) => d[0])).toEqual(["send", "skip"]);
+  const card = await render(createElement(WaitingLines, { waiting: [x] }));
+  expect(card.textContent).toContain("You decidedNo usage numbersMaya wantsAll seven scenes");
+});
+
 test("a check that ends while the user changes the message takes it back", async () => {
   did.length = 0;
   let show!: (x: ShareMessage) => void;
@@ -287,7 +301,7 @@ test("Send without asking me is a switch for each person, off at first", async (
   await settle();
   expect(calls).toMatchObject([{ method: "PATCH", url: "/api/profiles/b/tickets/t1/share/people/p1", body: { auto: true } }]);
   expect(first().checked).toBe(true);
-  expect(document.body.textContent).toContain("Maya's messages are checked first. Risky ones wait for you.");
+  expect(document.body.textContent).toContain("directly. Only risky messages, and changes to what you decided, wait for you.");
 });
 
 test("Remove says that newcomers have to ask from now on, before and after the tap", async () => {

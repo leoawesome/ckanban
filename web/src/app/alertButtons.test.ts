@@ -147,6 +147,11 @@ test("a person's message can be passed on from its alert on Android, and undone"
   expect(alerts.at(-1)!.title).toBe("Not sent");
 });
 
+test("an alert about a changed decision says yes in its own words", async () => {
+  await pushShared({ ...SHARED, send: "Yes, change it" });
+  expect(alerts.at(-1)!.actions).toEqual([{ action: "send", title: "Yes, change it" }]);
+});
+
 test("a person's message has no button on other devices, and a tap opens what a tap on any alert does", async () => {
   await pushShared({ ...SHARED, buttons: false });
   start("Mozilla/5.0 (iPhone) Safari");

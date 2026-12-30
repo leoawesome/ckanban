@@ -61,6 +61,12 @@ pub fn plain(text: &str) -> String {
     out
 }
 
+/// Something in the text doesn't show: `plain` takes it out. Line breaks of any kind are none of that.
+pub fn hides(text: &str) -> bool {
+    let shown = plain(text).chars().count();
+    shown != text.replace("\r\n", "\n").chars().count()
+}
+
 /// The same on one line: a file's or a person's name.
 pub fn plain_line(text: &str) -> String {
     plain(text).replace(['\n', '\t'], " ").trim().to_string()
@@ -89,6 +95,12 @@ mod tests {
         for t in ["👩‍💻 ❤️‍🔥 👍🏽 1️⃣ #️⃣ 🏳️‍🌈 👨‍👩‍👧‍👦 🇲🇾", "می‌خواهم", "क्‍ष", "שלום world مرحبا", "葛\u{e0100}城", "中文 日本語 Zoë İpek", "a → b — “c”", "  two\n\n  lines\t"] {
             assert_eq!(plain(t), t);
         }
+    }
+
+    #[test]
+    fn a_text_with_something_unseen_in_it_says_so() {
+        assert!(!hides("a\r\nb\rc\u{2028}d ❤️‍🔥 می‌خواهم"));
+        assert!(hides("a\u{200b}b") && hides("Looks good!\u{e0041}"));
     }
 
     #[test]

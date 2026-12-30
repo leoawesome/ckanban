@@ -10,7 +10,7 @@ import { fullTime, timeAgo } from "../../lib/time";
 import { Turn } from "../chat/ConvTurn";
 import { QuestionPhotos } from "../ticket/QuestionPhotos";
 import { PersonFace, personColor } from "./PersonFace";
-import { sendWords, whyWaits } from "./shareText";
+import { CHANGE_TITLE, CHANGE_YES, changes, sendWords, whyWaits } from "./shareText";
 import { linkParts, sharedFile, withPictures } from "./shareRows";
 import type { ShareActions } from "./useShareActions";
 
@@ -66,8 +66,15 @@ export function OwnBubble({ m, note, children }: { m: Pick<ShareMessage, "at" | 
   );
 }
 
+/** What the owner decided and what the person wants instead. */
+function ChangeFacts({ m }: { m: ShareMessage }) {
+  const c = changes(m);
+  return c && <dl className="change-facts"><dt>You decided</dt><dd>{c.decided}</dd><dt>{m.name} wants</dt><dd>{c.wants}</dd></dl>;
+}
+
 /** Why a checked message waits for the owner, beside its words: in the chat, on the card and in the banner. */
 export function WhyWaits({ m }: { m: ShareMessage }) {
+  if (changes(m)) return <div className="change-why"><b>{CHANGE_TITLE}</b><ChangeFacts m={m} /></div>;
   const why = whyWaits(m);
   return why && <span className="person-note why"><ShieldCheckIcon size={14} aria-hidden /><span>{why}</span></span>;
 }
@@ -132,20 +139,26 @@ export function OwnerMessage({ m, all, ai, actions }: { m: ShareMessage; all?: S
       </div>
     </>);
   }
+  const change = !!changes(m);
+  const buttons = (
+    <div className={change ? "change-acts" : "person-acts"}>
+      <button type="button" className={`btn${all && !change ? "" : " primary"}`} disabled={busy} onClick={() => void send([m], "ticket")}>{change ? CHANGE_YES : sendWords(1, ai)}</button>
+      <button ref={editButton} type="button" className="btn" disabled={busy} onClick={() => { keep(m.text); requestAnimationFrame(() => field.current?.focus()); }}>Edit</button>
+      <button type="button" className="btn ghost" disabled={busy} onClick={() => void skip(m.id)}>{change ? "Keep mine" : "Skip"}</button>
+      {all && <button type="button" className={`btn${change ? "" : " primary"}`} disabled={busy} onClick={() => void send(all, "ticket")}>{sendWords(all.length, ai)}</button>}
+    </div>
+  );
   return (
     <PersonTurn from={from} at={m.at} sub={sub} text={m.sentText ?? m.text} files={m.files}>
-      {m.state === "waiting" ? (<>
+      {m.state === "waiting" && change ? (
+        <section className="change-ask" aria-label={CHANGE_TITLE}><div role="status"><b>{CHANGE_TITLE}</b><ChangeFacts m={m} /></div>{buttons}</section>
+      ) : m.state === "waiting" ? (<>
         {m.check && m.check.state !== "fine" && (
           <div className="person-acts why" role="status">
             {checking ? <span className="person-note why"><span className="spinner" aria-hidden /><span>Checking the message</span></span> : <WhyWaits m={m} />}
           </div>
         )}
-        <div className="person-acts">
-          <button type="button" className={`btn${all ? "" : " primary"}`} disabled={busy} onClick={() => void send([m], "ticket")}>{sendWords(1, ai)}</button>
-          <button ref={editButton} type="button" className="btn" disabled={busy} onClick={() => { keep(m.text); requestAnimationFrame(() => field.current?.focus()); }}>Edit</button>
-          <button type="button" className="btn ghost" disabled={busy} onClick={() => void skip(m.id)}>Skip</button>
-          {all && <button type="button" className="btn primary" disabled={busy} onClick={() => void send(all, "ticket")}>{sendWords(all.length, ai)}</button>}
-        </div>
+        {buttons}
       </>
       ) : m.state === "skipped" ? (
         <div className="person-acts"><span className="person-note">Not sent to {ai}</span>

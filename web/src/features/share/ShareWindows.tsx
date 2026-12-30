@@ -260,7 +260,7 @@ function PeopleWindow({ share: s, fresh, onClose }: { share: ShareView; fresh: b
                 <PersonFace name={p.name} color={p.color} size={32} here={p.here} />
                 <span className="who"><b>{p.name}</b><small className={p.here ? "here" : undefined}>{lastHere(p)}</small></span>
                 <button type="button" className="btn" aria-label={`Remove ${p.name}`} disabled={!!busy} onClick={() => void remove(p.id, p.name)}>Remove</button>
-                <Switch title="Send without asking me" hint={autoText(p.name, !!p.auto)} of={p.name} on={!!p.auto} disabled={!!busy} onChange={(on) => void setAuto(p.id, on)} />
+                <Switch title="Send without asking me" hint={autoText(p.name, !!p.auto, s.ai ? `@${s.ai}` : "your teammate")} of={p.name} on={!!p.auto} disabled={!!busy} onChange={(on) => void setAuto(p.id, on)} />
               </li>
             ))}
             {/* Somebody asks while this window covers the banner. */}

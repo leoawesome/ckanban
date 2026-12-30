@@ -43,17 +43,29 @@ pub struct Check {
     pub state: CheckState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// With `ask`, when the message would change something the user decided: that, and what the person wants instead.
+    /// Always both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wants: Option<String>,
 }
 
 impl Check {
+    fn of(state: CheckState, why: Option<&str>) -> Check {
+        Check { state, why: why.map(str::to_string), decided: None, wants: None }
+    }
     pub fn checking() -> Check {
-        Check { state: CheckState::Checking, why: None }
+        Check::of(CheckState::Checking, None)
     }
     pub fn fine() -> Check {
-        Check { state: CheckState::Fine, why: None }
+        Check::of(CheckState::Fine, None)
     }
     pub fn ask(why: &str) -> Check {
-        Check { state: CheckState::Ask, why: Some(why.into()) }
+        Check::of(CheckState::Ask, Some(why))
+    }
+    pub fn change(why: &str, decided: &str, wants: &str) -> Check {
+        Check { decided: Some(decided.into()), wants: Some(wants.into()), ..Check::ask(why) }
     }
 }
 
@@ -101,6 +113,15 @@ pub struct Message {
     /// What the AI waited for an answer to when this was checked (`check.rs`). Never shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saw: Option<String>,
+    /// How often it was checked again because the AI had written something new, and when the last time began. Never shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<Again>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Again {
+    pub times: u32,
+    pub at: String,
 }
 
 impl Message {
@@ -111,6 +132,7 @@ impl Message {
             m.shift_remove("requestId");
             m.shift_remove("batch");
             m.shift_remove("saw");
+            m.shift_remove("again");
         }
         v
     }
@@ -284,7 +306,7 @@ mod tests {
     fn msg(id: &str, state: State) -> Message {
         Message {
             id: id.into(), at: "2026-12-26T10:00:00.000Z".into(), version: 1, from: "p_1".into(), name: "Maya".into(), color: 0, text: format!("text {id}"), files: vec![], to: "ai".into(), to_name: None,
-            state, form: None, go_at: None, alerted_at: None, alerts_at: None, reminded_at: None, sent_at: None, sent_text: None, request_id: Some(format!("r{id}")), batch: None, check: None, saw: None,
+            state, form: None, go_at: None, alerted_at: None, alerts_at: None, reminded_at: None, sent_at: None, sent_text: None, request_id: Some(format!("r{id}")), batch: None, check: None, saw: None, again: None,
         }
     }
 

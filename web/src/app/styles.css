@@ -11013,6 +11013,10 @@ button.tk-go:active { opacity: 0.75; }
 .share-float-acts { display: flex; flex: none; gap: var(--sp-3); }
 .share-float-acts .btn { min-height: var(--tap-desk); }
 .share-float.closes { padding-right: var(--sp-2); }
+/* What a message would change needs the whole width: the buttons go under it, in line with the words. */
+.share-float:has(.change-why) { flex-wrap: wrap; align-items: flex-start; }
+.share-float:has(.change-why) .share-float-text { flex: 1 1 0; }
+.share-float:has(.change-why) .share-float-acts { order: 5; flex: 1 1 100%; padding-left: calc(var(--sp-6) + var(--sp-4) + var(--sp-4)); }
 .share-float > .icon-btn { flex: none; align-self: flex-start; width: var(--tap-desk); height: var(--tap-desk); margin: calc(-1 * var(--sp-3)) 0 0 calc(-1 * var(--sp-2)); color: var(--muted); }
 
 /* Share at the top of a ticket on a computer, and who is in. */
@@ -11087,6 +11091,17 @@ button.tk-go:active { opacity: 0.75; }
 .person-note.why > .spinner { align-self: center; margin-top: 0; }
 .person-note.why > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .chat-log > .person-acts.why { margin-bottom: 0; }
+/* A message that would change what the owner decided: both sides, then the buttons. */
+.change-ask { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-4) var(--sp-5); }
+.chat-log > .change-ask { margin-left: calc(var(--sp-6) + var(--sp-2) + var(--sp-3)); margin-bottom: var(--sp-2); }
+.change-ask b, .change-why b { font-weight: 600; color: var(--text); }
+.change-facts { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-4); margin: var(--sp-2) 0 0; }
+.change-facts dt { color: var(--muted); max-width: 16ch; overflow-wrap: anywhere; }
+.change-facts dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.change-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
+.change-acts .btn { min-height: var(--tap-desk); }
+.change-why { margin-top: var(--sp-2); font-size: var(--fs-sm); text-align: left; }
+.change-why .change-facts { margin-top: var(--sp-1); }
 .person-note.ok { color: var(--ok); font-weight: 600; }
 .person-own > .person-note { gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) 0; flex-wrap: wrap; justify-content: flex-end; }
 .person-own > .person-note > span:first-child::after { content: " ·"; }
@@ -11108,6 +11123,7 @@ button.tk-go:active { opacity: 0.75; }
   .share-float-head > .ticket-name { flex: 1 1 100%; }
   .share-float-acts { order: 5; flex: 1 1 100%; }
   .share-float.closes .share-float-acts { padding-right: var(--sp-3); }
+  .share-float:has(.change-why) .share-float-acts { padding-left: 0; }
   .share-float-acts .btn { flex: 1; min-height: var(--tap); }
   .share-float > .icon-btn { width: var(--tap); height: var(--tap); margin-left: calc(-1 * var(--sp-3)); }
   .panel-main:has(> .share-float) .chat-log { padding-top: calc(var(--share-float-room) + var(--sp-7)); }
@@ -11116,7 +11132,8 @@ button.tk-go:active { opacity: 0.75; }
   .sh-can li { font-size: var(--fs-md); }
   .sh-form .btn, .sh-link-box { min-height: var(--tap); }
   .sh-form .form-actions .btn.primary { flex: 1; }
-  .person-acts .btn { min-height: var(--tap); padding-inline: var(--sp-5); font-size: var(--fs-md); }
+  .person-acts .btn, .change-acts .btn { min-height: var(--tap); padding-inline: var(--sp-5); font-size: var(--fs-md); }
+  .change-acts .btn { padding-inline: var(--sp-4); }
   .person-file { min-height: var(--tap); }
   :is(.shp-keys, .keys-box.done) .btn { min-height: var(--tap); padding-inline: var(--sp-5); }
   .shp-keys .keys-actions { flex-wrap: wrap; }

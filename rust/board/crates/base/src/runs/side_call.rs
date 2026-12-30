@@ -14,12 +14,27 @@ use super::js;
 // The Claude side caller, under its old path (the launch tests name it here).
 pub use crate::provider::claude::side_call::{READ_TOOLS, SideCaller, helper_env, parse_side_result, side_call_args};
 
+/// The error of a call with files whose AI takes none.
+pub const NO_FILES: &str = "this AI can't open files in a small job";
+
+/// A picture or PDF of a call, with the text that stands before it.
+#[derive(Debug, Clone)]
+pub struct SideFile {
+    pub label: String,
+    /// Its type, such as "image/png" or "application/pdf".
+    pub media: &'static str,
+    pub bytes: std::sync::Arc<[u8]>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SideCallInput {
     pub prompt: String,
     /// Texts after the prompt, in order: what was looked up for the answers before (`dreaming/lookup.rs`). Claude gets each
     /// as a part of its own, so what it read in the call before is not paid in full again; any other AI gets one text.
     pub more: Vec<String>,
+    /// Pictures and PDFs to look at, before the prompt. Only Claude takes them; for any other AI the call is an error
+    /// (`NO_FILES`, `extras::side_caller`).
+    pub files: Vec<SideFile>,
     pub system: String,
     /// Default: haiku.
     pub model: Option<String>,

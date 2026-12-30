@@ -166,7 +166,7 @@ self.addEventListener("push", (e) => {
     // Send only where the whole text shows above it: Android's opened alert. A Mac's cuts the text off, and an iPhone's has
     // no buttons. To change the text, tap the alert: it opens the ticket's card. Never two buttons: Chrome on Android
     // reports a press on the first as the second, so a press on an Edit beside it could send the message.
-    ...((send || share || {}).buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: "Send" }] } : {}),
+    ...((send || share || {}).buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: (share && share.send) || "Send" }] } : {}),
     data: { url: data.url || "/", messageId: data.messageId || null, ...(send ? { send } : {}), ...(share ? { share } : {}) },
   })));
 });

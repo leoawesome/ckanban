@@ -6,7 +6,7 @@ import { type ShareView } from "../../lib/api";
 import { photosInWords } from "../../lib/attachText";
 import { PersonFace } from "./PersonFace";
 import { WhyWaits } from "./PersonMessage";
-import { joinSaid, sendWords, sendableHere } from "./shareText";
+import { joinSaid, sendLabel, sendableHere } from "./shareText";
 import { answerJoin, useCardsSeen, useShares } from "./store";
 import { useShareActions } from "./useShareActions";
 
@@ -74,7 +74,7 @@ function Waits({ share: s, onOpen, onClose }: { share: ShareView; onOpen: () => 
       </div>
       <div className="share-float-acts">
         <button type="button" className={`btn${here ? "" : " primary"}`} onClick={onOpen}>Open</button>
-        {here && <button type="button" className="btn primary" disabled={busy} onClick={() => void send(here, "banner")}>{sendWords(here.length, ai)}</button>}
+        {here && <button type="button" className="btn primary" disabled={busy} onClick={() => void send(here, "banner")}>{sendLabel(here, ai)}</button>}
       </div>
       <button type="button" className="icon-btn" aria-label="Close, and keep it waiting" onClick={onClose}><CloseIcon size={16} aria-hidden /></button>
     </section>

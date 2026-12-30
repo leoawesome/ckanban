@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ShareMessage } from "../../lib/api/types/share";
 import { entryMessages, linkParts, needsOlder, sharedFile, shareRows, withPictures } from "./shareRows";
-import { addressee, autoText, needsOwner, whyWaits, barText, finishText, howLong, lastHere, nameList, removedText, sendWords, sendableHere, shortList, stopText } from "./shareText";
+import { addressee, autoText, changes, needsOwner, sendLabel, whyWaits, barText, finishText, howLong, lastHere, nameList, removedText, sendWords, sendableHere, shortList, stopText } from "./shareText";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -47,7 +47,16 @@ test("a checked message waits for the user only once the check says so, with its
   const c = (state: ShareMessage["state"], check?: ShareMessage["check"]) => ({ state, check });
   expect([c("waiting"), c("waiting", { state: "checking" }), c("waiting", { state: "ask" }), c("waiting", { state: "fine" }), c("counting", { state: "fine" })].map(needsOwner)).toEqual([true, false, true, true, false]);
   expect([c("waiting", { state: "ask", why: "it asks to delete orders" }), c("waiting", { state: "ask" }), c("waiting"), c("sent", { state: "ask", why: "x" })].map(whyWaits)).toEqual(["Waits for you: it asks to delete orders", "Waits for you", null, null]);
-  expect([autoText("Maya", true), autoText("Tom", false)]).toEqual(["Maya's messages are checked first. Risky ones wait for you.", "You send each of Tom's messages yourself."]);
+  expect([autoText("Maya", true, "@pip"), autoText("Tom", false, "@pip")]).toEqual(["Maya works with @pip directly. Only risky messages, and changes to what you decided, wait for you.", "You send each of Tom's messages yourself."]);
+});
+
+test("a message that changes a decision shows both sides and its own button", () => {
+  const check = { state: "ask", why: "it changes what you decided", decided: "No prices", wants: "All prices" } as const;
+  expect(changes({ state: "waiting", check })).toEqual({ decided: "No prices", wants: "All prices" });
+  // One side alone, or sent already: like any other.
+  expect([changes({ state: "waiting", check: { ...check, wants: null } }), changes({ state: "sent", check }), changes({ state: "waiting" })]).toEqual([null, null, null]);
+  const one = { state: "waiting", check } as const;
+  expect([[one], [one, one], [{ state: "waiting" } as const]].map((l) => sendLabel(l, "@pip"))).toEqual(["Yes, change it", "Send both to @pip", "Send to @pip"]);
 });
 
 const m = (id: string, more: Partial<ShareMessage> = {}): ShareMessage => ({ id, at: ago(5), version: 1, from: "p1", name: "Maya", color: 0, text: "x", files: [], to: "ai", state: "waiting", ...more });

@@ -50,7 +50,8 @@ these guides or in a code comment is found there (`git show fca356b2:src/<path>`
   `ShareMask` (`src/mask.rs`). `Listener::Share` is never the user in any check. `address.rs` keeps the second name on
   the board's Cloudflare tunnel; the tunnel's list is always written whole by `CfSetup::route`, with both names.
   `store.rs` and `messages.rs` hold `shares.json` and each ticket's `share-messages.jsonl`; `owner.rs` the user's
-  routes; `send.rs` Send, Undo and what the AI gets; `alerts.rs`, `tick.rs` the timers and every way a share ends.
+  routes; `send.rs` Send, Undo and what the AI gets; `check.rs` the look at a message that goes by itself, and
+  `check_files.rs` what it reads of the message's files; `alerts.rs`, `tick.rs` the timers and every way a share ends.
 - `src/remote_agents/`: remote agents (first Grok): per-agent keys (`remote-agents.json`, only SHA-256 hashes) and
   their tool-call logs, the user-only key routes (`/api/remote-agents`) and the `/mcp` endpoint the Cloudflare gate
   port serves before its login check (MCP Streamable HTTP on `src/mcp/`'s shared dispatcher, `Ctx::for_remote`)

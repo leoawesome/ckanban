@@ -84,10 +84,20 @@ export const needsOwner = (m: Pick<ShareMessage, "state" | "check">) => m.state 
 /** Why a checked message waits, or null: it wasn't checked. */
 export const whyWaits = (m: Pick<ShareMessage, "state" | "check">): string | null =>
   m.state === "waiting" && m.check?.state === "ask" ? `Waits for you${m.check.why ? `: ${m.check.why}` : ""}` : null;
-export const autoText = (name: string, on: boolean) => (on ? `${name}'s messages are checked first. Risky ones wait for you.` : `You send each of ${name}'s messages yourself.`);
+/** What the owner decided and what the person wants, when their waiting message would change it. */
+export const changes = (m: Pick<ShareMessage, "state" | "check">): { decided: string; wants: string } | null =>
+  m.state === "waiting" && m.check?.state === "ask" && m.check.decided && m.check.wants ? { decided: m.check.decided, wants: m.check.wants } : null;
+/** The switch's line. ai: who they work with, "@pip". */
+export const autoText = (name: string, on: boolean, ai: string) => (on ? `${name} works with ${ai} directly. Only risky messages, and changes to what you decided, wait for you.` : `You send each of ${name}'s messages yourself.`);
 
 /** The button that passes waiting messages on. */
 export const sendWords = (n: number, ai: string) => (n < 2 ? `Send to ${ai}` : n === 2 ? `Send both to ${ai}` : `Send all ${n} to ${ai}`);
+
+export const CHANGE_TITLE = "Change what you decided?";
+export const CHANGE_YES = "Yes, change it";
+/** The same button for these messages: a single one that changes a decision asks that. */
+export const sendLabel = (messages: readonly Pick<ShareMessage, "state" | "check">[], ai: string) =>
+  messages.length === 1 && changes(messages[0]) ? CHANGE_YES : sendWords(messages.length, ai);
 
 /** Longest text a card or a banner sends on from there: anything longer isn't all in view, so it opens the ticket. */
 const IN_VIEW = 280;

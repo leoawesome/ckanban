@@ -7,7 +7,7 @@
 //!   answer; `keys`: the board's own keys, hidden like the saved ones.
 //! - `uploads`: the files people add, their total and which go again.
 //! - `keybox`: keys a colleague fills in.
-//! - `check`: the look at a message of a person who sends without asking.
+//! - `check`: the look at a message of a person who sends without asking; `check_files`: its files for that look.
 //! - `owner`: the user's own routes; `send`: messages to the AI, Undo, Skip; `alerts`; `tick`: what ends a share.
 //!
 //! Nobody on the share port is ever the user: nothing here calls the board's request handling with a visitor's request.
@@ -15,6 +15,7 @@
 pub mod address;
 mod alerts;
 mod check;
+mod check_files;
 mod colleague;
 mod events;
 mod files;
@@ -345,8 +346,17 @@ impl Shares {
             1 => "1 person is in now".to_string(),
             n => format!("{n} people are in now"),
         };
+        // The user typed their own name; the check looks for it at the start of a question (`check::for_owner`).
+        let owner = self.owner_name();
+        let ask = if owner.trim().is_empty() {
+            "Whoever is in may answer the questions you ask.".to_string()
+        } else {
+            let name = send::said_name(&owner);
+            let first = name.trim_matches('"');
+            format!("Whoever is in may answer the questions you ask, so put them to everybody, without a name. Only when nobody but the user can decide (deleting, going live, paying, writing to other people, keys, settings, or changing what the user decided), begin that question with the user's name and a comma: \"{first}, ...\". A colleague's answer to it then waits for the user. Put such a question in a form of its own, apart from the ones for everybody.")
+        };
         Some(format!(
-            "# This ticket is shared with colleagues\n\nThe user shares this ticket by a link ({who}). Whoever is in sees the whole chat, your steps, the changed files and the outputs while you work. Don't print keys, passwords or personal data the work doesn't need. What a colleague wrote reaches you as a message that names them: the user passed it on, or, for a person the user switched on, a check let it through."
+            "# This ticket is shared with colleagues\n\nThe user shares this ticket by a link ({who}): several people work on it with you. Whoever is in sees the whole chat, your steps, the changed files and the outputs while you work. Don't print keys, passwords or personal data the work doesn't need. What a colleague wrote reaches you as a message that names them and says whether the user read it and said yes, or a check let it through. {ask} If two people want different things and the user hasn't decided, say so in the chat and ask; don't pick one silently."
         ))
     }
 }

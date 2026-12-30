@@ -6,7 +6,7 @@ import type { ShareMessage, ShareView } from "../../lib/api";
 import { photosInWords } from "../../lib/attachText";
 import { PersonStack } from "./PersonFace";
 import { WhyWaits } from "./PersonMessage";
-import { filesText, howLong, sendWords, sendableHere, shortList } from "./shareText";
+import { filesText, howLong, sendLabel, sendableHere, shortList } from "./shareText";
 import { noteCardSeen, openShareWindow } from "./store";
 import { useShareActions } from "./useShareActions";
 
@@ -54,7 +54,7 @@ export function WaitingButton({ share: s, ai, onOpen }: { share: ShareView; ai: 
   return (
     <button type="button" className="btn small primary card-act" disabled={busy} onPointerDown={still} onKeyDown={still}
       onClick={(e) => { e.stopPropagation(); if (here) void send(here, "card"); else onOpen(); }}>
-      {here ? sendWords(here.length, ai) : "Open"}
+      {here ? sendLabel(here, ai) : "Open"}
     </button>
   );
 }

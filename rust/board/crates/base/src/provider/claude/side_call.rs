@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
+use base64::Engine;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -41,7 +42,7 @@ fn args_as(i: &SideCallInput, events: bool) -> Vec<String> {
         a[2] = "stream-json".into();
         a.push("--verbose".into());
     }
-    if !i.more.is_empty() {
+    if in_parts(i) {
         a.extend(["--input-format".to_string(), "stream-json".into()]);
     }
     if let Some(s) = &i.json_schema {
@@ -55,13 +56,26 @@ fn args_as(i: &SideCallInput, events: bool) -> Vec<String> {
     a
 }
 
-/// What goes to stdin: the prompt as it is, or one message with a part for the prompt and for each text after it. A part
+/// It goes in as one message with several parts, not as a text.
+fn in_parts(i: &SideCallInput) -> bool {
+    !i.more.is_empty() || !i.files.is_empty()
+}
+
+/// What goes to stdin: the prompt as it is, or one message with a part for each file (its label first), the prompt and each text after it. A part
 /// that was sent in a call minutes ago is read from Claude's cache.
 fn input_of(i: &SideCallInput) -> String {
-    if i.more.is_empty() {
+    if !in_parts(i) {
         return i.prompt.clone();
     }
-    let parts: Vec<Value> = std::iter::once(&i.prompt).chain(&i.more).map(|t| serde_json::json!({ "type": "text", "text": t })).collect();
+    let text = |t: &String| serde_json::json!({ "type": "text", "text": t });
+    let mut parts: Vec<Value> = vec![];
+    for f in &i.files {
+        let kind = if f.media.starts_with("image/") { "image" } else { "document" };
+        let data = base64::engine::general_purpose::STANDARD.encode(&f.bytes);
+        parts.push(text(&f.label));
+        parts.push(serde_json::json!({ "type": kind, "source": { "type": "base64", "media_type": f.media, "data": data } }));
+    }
+    parts.extend(std::iter::once(&i.prompt).chain(&i.more).map(text));
     format!("{}\n", js::stringify(&serde_json::json!({ "type": "user", "message": { "role": "user", "content": parts } })))
 }
 
@@ -150,7 +164,7 @@ impl SideCaller {
         });
         let mut cmd = tokio::process::Command::new(&bin);
         // Parts of a message go in as events, and then the answer comes as events too.
-        let events = no_credit || !i.more.is_empty();
+        let events = no_credit || in_parts(i);
         cmd.args(args_as(i, events)).current_dir(&cwd).env_clear().envs(helper_env(env));
         if let Some(dir) = account {
             cmd.env("CLAUDE_CONFIG_DIR", dir);
@@ -278,6 +292,7 @@ pub fn parse_side_result(out: &str, code: i32, err: &str, model: &str) -> SideCa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runs::side_call::SideFile;
 
     #[test]
     fn texts_after_the_prompt_are_parts_of_one_message() {
@@ -290,6 +305,12 @@ mod tests {
         let a = args_as(&i, true);
         assert!(a.windows(2).any(|w| w == ["--input-format", "stream-json"]) && a.windows(2).any(|w| w == ["--tools", ""]), "still without a tool");
         assert_eq!(i.in_one().prompt, "p\n\nfound \"x\"\n\nand y");
+        let file = |media| SideFile { label: "one".into(), media, bytes: b"hi".to_vec().into() };
+        let i = SideCallInput { prompt: "p".into(), files: vec![file("image/png"), file("application/pdf")], ..Default::default() };
+        let v: Value = serde_json::from_str(&input_of(&i)).unwrap();
+        let kinds: Vec<&str> = v["message"]["content"].as_array().unwrap().iter().map(|p| p["type"].as_str().unwrap()).collect();
+        assert_eq!((kinds, &v["message"]["content"][1]["source"]["data"]), (vec!["text", "image", "text", "document", "text"], &Value::from("aGk=")));
+        assert!(args_as(&i, true).windows(2).any(|w| w == ["--tools", ""]), "still without a tool");
     }
 
     #[test]

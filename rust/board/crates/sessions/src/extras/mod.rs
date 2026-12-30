@@ -80,6 +80,9 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
                 }
             };
             if ai != provider::CLAUDE {
+                if !i.files.is_empty() {
+                    return SideCallResult::Err { error: crate::runs::side_call::NO_FILES.into(), cost_usd: None };
+                }
                 i = i.in_one();
             }
             match ai {
