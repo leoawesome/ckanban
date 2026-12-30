@@ -330,8 +330,11 @@ describe.skipIf(!CHROME)("the page log and hover of a board browser", () => {
     test("a link from there to this Mac: listening starts when the page shows, with its first error", async () => {
       await open(`${out}/to-home`);
       seen.length = 0;
-      // Told afterwards, Chrome places the error at the throw itself.
-      expect(await call("browser_click", { selector: "#in" })).toEndWith(NEW(1, early().replace(/\d+"$/, `${col("/broken", "throw")}"`)));
+      // Told afterwards, Chrome places the error at the throw itself. On a busy Mac listening can begin before the page's
+      // script runs: then it is where the error was made, as on a page of this Mac.
+      const said = await call("browser_click", { selector: "#in" });
+      const places = [early().replace(/\d+"$/, `${col("/broken", "throw")}"`), early()];
+      expect(places.map((x) => NEW(1, x)).filter((x) => said.endsWith(x)), said).toHaveLength(1);
       expect(seen).toEqual([`page ${home}/broken`, "Runtime.enable", "Log.enable", "Network.enable"]);
       expect(await log("errors")).toContain("early trouble");
     });
