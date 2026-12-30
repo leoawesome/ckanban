@@ -1,7 +1,7 @@
 /** A ticket at a usage limit in the Chat page's list and in the teammate's search (contracts/api.md, "Chat page"). */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Daemon } from "./daemon";
 import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { startMcp } from "./mcp";
@@ -30,6 +30,8 @@ beforeAll(async () => {
       // Only the user carries a paused plan on.
       put("held", "Autumn shop", `status: in_progress\nmain: true\nplan: ${JSON.stringify({ state: "paused" })}\n`);
       put("tsk2", "Door", `status: review\ntool: true\npartOf: ${id("held")}\nparentId: ${id("held")}\n${limit({ auto: true, resetAt: SOONER })}`);
+      // Codex really is signed out: else the board's next look at the waiting tickets starts it.
+      writeFileSync(join(dirname(home), "codex-state.json"), JSON.stringify({ signedOut: true }));
       put("signin", "Ferns", `status: ready\nwaitsForAi: ${JSON.stringify({ provider: "codex", why: "Codex isn't signed in, the run waits", limit: false, userSet: true, resetAt: null })}\n`);
       put("idle", "Ribbons", "status: backlog\n");
       put("over", "Vases", `status: done\ndoneAt: 2026-12-01T08:00:00.000Z\n${limit({ auto: true, resetAt: LATER })}`);

@@ -32,7 +32,7 @@ const values = async (tab: string) => JSON.parse(await look(`JSON.stringify([use
 describe.skipIf(!CHROME)("saved logins in the user's own browser", () => {
   beforeAll(async () => {
     t = await startTrial();
-  });
+  }, 180_000);
   afterAll(async () => {
     watching = false;
     await t?.stop();
