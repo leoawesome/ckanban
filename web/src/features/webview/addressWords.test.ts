@@ -30,3 +30,10 @@ test("the last pages stand under their day, Chrome's sites apart", () => {
   const own = (n: number) => page({ own: true, at: n });
   expect(byDay([own(at(10, 0)), own(at(9, 23)), own(at(9, 1)), page({ at: at(10, 8) })], now).map((x) => [x.day, x.pages.length])).toEqual([["Today", 1], ["Yesterday", 2], ["Sites in your browsers", 1]]);
 });
+
+test("with a browser picked, Enter opens only a page of that one", () => {
+  const mine = page({ browser: "mine" });
+  expect(enterPick("ads", [page({}), mine], "mine")).toBe(1);
+  expect(enterPick("ads", [page({}), page({ browser: "mine", site: false })], "mine")).toBe(-1);
+  expect(enterPick("ads", [page({})], "mine")).toBe(-1);
+});

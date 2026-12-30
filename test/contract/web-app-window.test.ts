@@ -400,5 +400,72 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await press(named("Close the browser"));
     await shown(`!${wv}`);
   });
+  test("Open in: a new address opens in the browser picked for it, on a phone and beside the chat", async () => {
+    const chip = (name: string) => `[...document.querySelectorAll(".wv-chips button")].find((b) => b.textContent === ${JSON.stringify(name)})`;
+    const picked = `[...document.querySelectorAll(".wv-chips [aria-pressed=true]")].map((b) => b.textContent).join()`;
+    /** Where the board says the page was visited, not what the address shows. */
+    const visitedIn = (path: string) => until(async () => (await asUser(t.d.url, "POST", "/api/board-browsers/history", { q: path })).data.pages.find((x: any) => x.own && x.url.includes(path))?.browserName, 15_000, "the page in the history");
+    const more = ["Personal", "Studio orders", "Market stall"];
+    for (const name of more) expect((await asUser(t.d.url, "POST", "/api/board-browsers", { name })).status).toBeLessThan(300);
+    const usual = (await view()).name;
+    const onScreen = (what: string) => p.eval(`(() => { const r = ${what}.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e === ${what}; })()`);
+    const menu = async () => {
+      await press(`[...document.querySelectorAll(".phone-nav button")].find((b) => b.textContent.trim().startsWith("Menu"))`);
+      await press(`[...document.querySelectorAll(".sheet-item")].find((b) => b.textContent === "Browser")`);
+      await shown(`${picked} === ${JSON.stringify(usual)}`);
+    };
+
+    await size(390, 844, true);
+    await p.goto("about:blank");
+    await p.goto(t.chat);
+    await menu();
+    await shown(`document.querySelector(".wv-day")`);
+    await shot("open-in-phone");
+    await press(address);
+    await Bun.sleep(100);
+    await p.type(`${t.shop.url}/members`);
+    await size(390, 465, true);
+    await press(chip("Personal"));
+    await shown(`${picked} === "Personal"`);
+    expect<unknown>(await p.eval(`[document.activeElement === ${address}, ${address}.value.endsWith("/members"), ${address}.selectionStart === ${address}.value.length, document.documentElement.scrollWidth, document.querySelector(".wv-chips").scrollWidth > 390]`)).toEqual([true, true, true, 390, true]);
+    expect<unknown>(await onScreen(chip("Personal"))).toBe(true);
+    await shot("open-in-phone-keyboard");
+    await p.eval(`document.querySelector(".wv-address").requestSubmit()`);
+    await size(390, 844, true);
+    await shown(`document.querySelector(".wv-sheet:not([hidden])") && document.querySelector(".wv-named")?.textContent === "Personal" && !document.querySelector(".wv-chips")`, 30_000);
+    expect(await visitedIn("members")).toBe("Personal");
+    await shot("open-in-phone-page");
+    await press(named("Close the browser"));
+    await shown(`!${wv}`);
+    await menu();
+    // The list of pages found leaves the row in sight.
+    await press(address);
+    await Bun.sleep(100);
+    await p.type("ads");
+    await size(390, 465, true);
+    await shown(`document.querySelector(".wv-found")`);
+    await press(chip("Personal"));
+    await shown(`${picked} === "Personal" && document.querySelector(".wv-found")`);
+    expect<unknown>(await onScreen(chip("Personal"))).toBe(true);
+    await shot("open-in-phone-found");
+    await size(390, 844, true);
+    await press(named("Close the browser"));
+    await shown(`!${wv}`);
+
+    await size(1280, 800, false);
+    await p.goto("about:blank");
+    await p.goto(t.chat);
+    await press(named("Browser"));
+    await shown(`${picked} === ${JSON.stringify(usual)} && document.querySelector(".wv-day")`);
+    await shot("open-in-desk");
+    await p.type(`${t.shop.url}/show`);
+    await press(chip("Personal"));
+    await shown(`${picked} === "Personal" && document.activeElement === ${address}`);
+    await p.eval(`document.querySelector(".wv-address").requestSubmit()`);
+    await shown(`document.querySelector(".wv-sheet:not([hidden])") && document.querySelector(".wv-named")?.textContent === "Personal"`, 30_000);
+    expect(await visitedIn("show")).toBe("Personal");
+    await press(named("Close the browser"));
+    await shown(`!${pane}`);
+  });
   test("no page error on the way", () => { expect(p.takeErrors().filter((e) => !/favicon|404/.test(e))).toEqual([]); });
 });

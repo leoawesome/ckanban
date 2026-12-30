@@ -1756,6 +1756,13 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
 .wv-address input:focus { border-color: var(--accent); background: var(--surface); text-align: left; }
 .wv-named { position: absolute; left: var(--sp-3); max-width: 30%; padding: var(--sp-1) var(--sp-3); overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--bg); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .wv-named + input { padding-left: 33%; text-align: left; }
+/* Which browser a new address opens in: outside the view, which the pages found cover on a phone. */
+.wv-chips-at { flex: none; border-bottom: 1px solid var(--border); }
+.wv-top:has(+ .wv-chips-at) { border-bottom: 0; }
+.wv-chips { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-1) var(--sp-5) var(--sp-3h); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding-inline: var(--tap); }
+.wv-chips > span { flex: none; color: var(--muted); font-size: var(--fs-sm); }
+.wv-chips .chip { flex: none; min-height: var(--tap-desk); padding-inline: var(--sp-4); white-space: nowrap; }
+.wv-chips .chip:focus-visible { outline-offset: -2px; }
 /* The pages the user visited (VisitedPages.tsx): under the address while typing, and by day while no page is open. */
 .wv-found { position: absolute; inset: var(--sp-2) var(--sp-4) auto; z-index: var(--z-raised); max-height: calc(100% - var(--sp-5)); padding: var(--sp-2); overflow: hidden auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop); }
 .wv-found-row { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 52px; padding: var(--sp-2h) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; text-align: left; cursor: pointer; }
@@ -1877,6 +1884,7 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
   .wv-other { margin-left: 0; padding-left: var(--sp-4); gap: calc(var(--sp-5) + var(--sp-1)); font-size: var(--fs-md); }
   .wv-top { gap: var(--sp-1); padding: calc(var(--sp-3) + var(--safe-top)) var(--sp-2) var(--sp-3); }
   .wv-top .icon-btn { width: var(--tap); height: var(--tap); }
+  .wv-chips .chip { min-height: var(--tap); }
   .wv-login b { font-size: var(--fs-lg); }
   .wv-login small { font-size: var(--fs-sm); }
   .wv-save { inset: auto 0 0; width: auto; max-width: none; border-width: 1px 0 0; border-radius: 0; }
@@ -9766,9 +9774,9 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .drm-chips { display: flex; gap: var(--sp-3); overflow-x: auto; scrollbar-width: none; }
 .drm-chips .chip { flex: none; min-height: var(--tap-desk); padding-inline: var(--sp-4); }
 .drm-chips .chip:focus-visible { outline-offset: -2px; }
-.drm-chips[data-more-right] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
-.drm-chips[data-more-left] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
-.drm-chips[data-more-left][data-more-right] {
+:is(.drm-chips, .wv-chips)[data-more-right] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+:is(.drm-chips, .wv-chips)[data-more-left] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+:is(.drm-chips, .wv-chips)[data-more-left][data-more-right] {
   -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
 }
 .drm-note.tp-box { padding: var(--sp-5) var(--sp-4); color: var(--muted); }

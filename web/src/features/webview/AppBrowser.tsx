@@ -58,13 +58,15 @@ export function ChatBrowser({ pane, onClose }: Pick<WebWindowProps, "pane" | "on
   const state = useBrowsers();
   // The one it started with, or the one a visited page is from: another default meanwhile doesn't take the page away.
   const [on, setOn] = useState<{ id: string; url: string | null } | null>(null);
+  // Where a new address opens, once the user picked it on the start page. The page of another one opens by itself (onOther).
+  const [aim, setAim] = useState<string | null>(null);
   const all = state?.boardBrowsers ?? [];
   const usual = all.find((x) => x.default) ?? all[0];
   const b = all.find((x) => x.id === on?.id) ?? usual;
   useEffect(() => { if (b && b.id !== on?.id) setOn({ id: b.id, url: null }); }, [b?.id]);
   if (!b || b.id !== on?.id) return state && !b ? <NoBrowser pane={!!pane} onClose={onClose} /> : null;
-  return <WebWindow key={b.id} browser={b.id} url={on.url} pages={[]} pane={pane} named={b.id === usual?.id ? undefined : b.name} onOther={(id, url) => setOn({ id, url })} onClose={onClose}
-    note={all.length > 1 && <p className="muted small">A new address opens in “{b.name}”, your default browser. For another one, press Look around in <button type="button" className="link-btn" onClick={openBrowsers}>Browsers</button>.</p>} />;
+  return <WebWindow key={b.id} browser={b.id} url={on.url} pages={[]} pane={pane} named={b.id === usual?.id ? undefined : b.name} onOther={(id, url) => { setOn({ id, url }); setAim(null); }} onClose={onClose}
+    choice={all.length > 1 ? { all, picked: all.find((x) => x.id === aim)?.id ?? null, onPick: setAim } : undefined} />;
 }
 
 function NoBrowser({ pane, onClose }: { pane: boolean; onClose: () => void }) {

@@ -12,8 +12,14 @@ export function isAddress(text: string): boolean {
 
 export const searchUrl = (words: string) => `https://www.google.com/search?q=${encodeURIComponent(words.trim())}`;
 
-/** Enter opens this page: the first one, when the words are part of its site's name ("ads" for app-ads.example.com). */
-export const enterPick = (text: string, pages: VisitedPage[]) => (!isAddress(text) && pages[0]?.site ? 0 : -1);
+/**
+ * Enter opens this page: the first one, when the words are part of its site's name ("ads" for app-ads.example.com).
+ * `only`: the user picked this browser, so the first one of its own.
+ */
+export function enterPick(text: string, pages: VisitedPage[], only: string | null = null): number {
+  const i = only === null ? 0 : pages.findIndex((p) => p.browser === only);
+  return !isAddress(text) && pages[i]?.site ? i : -1;
+}
 
 /** `text` in pieces, those that match a typed word marked. Only where a word begins, as the board looks. */
 export function marked(text: string, typed: string): { text: string; hit: boolean }[] {

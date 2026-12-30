@@ -4,6 +4,7 @@ import { useBackEntry } from "../../app/backEntry";
 import { ChatIcon, ChevronLeftIcon, CloseIcon, ExternalIcon, MaximizeIcon, RefreshIcon, RestoreIcon, WindowIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
+import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { usePhone } from "../../hooks/usePhone";
 import { api, ownWebSocketUrl, webSocketUrl, type VisitedPage, type WebPageRow } from "../../lib/api";
 import { machine } from "../../lib/host";
@@ -32,6 +33,8 @@ const SAME_FIELD_MS = 400;
 /** A field closer than this to the end of the view counts as covered. */
 const FIELD_ROOM = 60;
 
+export interface BrowserChoice { all: { id: string; name: string }[]; picked: string | null; onPick: (id: string) => void }
+
 export interface WebWindowProps {
   /** The ticket it belongs to: its page can be commented on. Without one it is the user's own page in `browser`. */
   ticket?: { slug: string; id: string };
@@ -52,13 +55,15 @@ export interface WebWindowProps {
   onChat?: () => void;
   /** The pages the user visited are offered, those of every browser: opens one in the browser it is from. */
   onOther?: (browser: string, url: string) => void;
+  /** The browsers a new address can open in, offered while no page is open. `picked`: null until the user picks one. */
+  choice?: BrowserChoice;
   /** The browser's name, when it isn't the one pages usually open in. */
   named?: string;
 }
 
 /** A web page the user uses, and on a ticket comments on, in one of the board's browsers. */
 export function WebWindow(props: WebWindowProps) {
-  const { ticket, url: first, browser, sign, pages, note, pane, onClose, onOther, named } = props;
+  const { ticket, url: first, browser, sign, pages, note, pane, onClose, onOther, named, choice } = props;
   const { slug, id: ticketId } = ticket ?? { slug: "", id: "" };
   const onChat = props.onChat ?? onClose;
   const phone = usePhone();
@@ -166,7 +171,8 @@ export function WebWindow(props: WebWindowProps) {
     if (c.busy()) return;
     session.open(url);
   };
-  const pick = onOther && ((p: VisitedPage) => (p.browser === browser ? go(p.url) : onOther(p.browser, p.url)));
+  const openIn = (id: string | undefined, url: string) => (onOther && id && id !== browser ? onOther(id, url) : go(url));
+  const pick = onOther && ((p: VisitedPage) => openIn(p.browser, p.url));
   /** Typed words in the open editor are added or cancelled first. */
   const close = () => { if (!c.busy()) onClose(); };
   // Beside the chat no window around it hears Escape. Anywhere but in the page (PageView.tsx) one closes the browser, and
@@ -254,6 +260,8 @@ export function WebWindow(props: WebWindowProps) {
   };
 
   const idle = s.link === "off" && !s.closed && !s.chrome;
+  // Once a page is open, a new address goes to that page's browser.
+  const offer = idle ? choice : undefined;
   const signing = sign !== undefined && !!page && !s.chrome && !s.error;
   const toChrome = () => { if (!c.busy()) session.toChrome(); };
   const chromeOff = s.link !== "on" || !page || page.needs === "google" || !!s.questions.length || c.locked;
@@ -285,6 +293,7 @@ export function WebWindow(props: WebWindowProps) {
   const tip = boxed ? "Tap a part of the page to comment on it." : "Click a part of the page to comment on it.";
 
   const full = !!pane?.full;
+  const [chips, setChips] = useState<HTMLElement | null>(null);
   const inside = (
     <>
       <header className="wv-top">
@@ -292,7 +301,7 @@ export function WebWindow(props: WebWindowProps) {
         <button type="button" className="icon-btn" aria-label="Reload" title="Reload" disabled={!page || !!page.needs || s.link !== "on"} onClick={() => { if (!c.busy()) session.reload(); }}>
           {page?.loading ? <span className="spinner" aria-hidden /> : <RefreshIcon size={16} />}
         </button>
-        <Address url={page?.url ?? (idle ? "" : session.asked)} autoFocus={!first} bad={s.badAddress ? "wv-line" : undefined} onGo={go} here={browser ?? ""} named={named} onPick={pick} idle={idle} under={view} />
+        <Address url={page?.url ?? (idle ? "" : session.asked)} autoFocus={!first} bad={s.badAddress ? "wv-line" : undefined} onGo={(to) => openIn(offer?.picked ?? undefined, to)} here={browser ?? ""} named={offer ? undefined : named} onPick={pick} idle={idle} under={view} choice={offer} chips={chips} />
         {!phone && ticket && commentButton}
         {!phone && chromeButton}
         {!phone && signedButton}
@@ -303,6 +312,7 @@ export function WebWindow(props: WebWindowProps) {
         )}
         <button type="button" className="icon-btn" aria-label="Close the browser" title="Close the browser" onClick={close}><CloseIcon size={16} /></button>
       </header>
+      {offer && <div ref={setChips} className="wv-chips-at" />}
       <div id="wv-line" className={`wv-line ${line?.tone ?? ""}`} role={line?.tone === "err" ? "alert" : "status"} hidden={!line}>{line?.text}</div>
       <span className="sr-only" role="status">{page?.loading ? "Loading the page" : page?.title && !page.needs ? `${page.title} is open` : ""}</span>
       <div className="wv-mid">
@@ -311,7 +321,7 @@ export function WebWindow(props: WebWindowProps) {
             out={beside && pane.full ? { does: "leave full screen", go: () => pane.onFull(false) } : { does: "close the browser", go: close }} />
           {s.chrome ? <ChromeCover chrome={s.chrome} browser={s.browser?.id ?? browser ?? ""} onBack={() => session.again()} />
             : page?.needs && s.link === "on" ? <GoogleCover phone={phone} onOpen={toChrome} />
-            : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} last={pick && <LastPages here={browser ?? ""} onPick={pick} />} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}
+            : <Cover s={s} who={who} asking={asking} pages={idle ? pages : []} note={note} last={pick && <LastPages here={offer?.picked ?? browser ?? ""} onPick={pick} />} idle={idle} sign={sign} ticket={!!ticket} onOpen={go} onAgain={() => session.again()} onAsk={() => void askStart()} />}
           {!boxed && logins}
           {s.save && s.link === "on" && !c.on && <SaveBox key={s.save.id} save={s.save} browser={s.browser?.name || "Board browser"} onAnswer={(what) => session.answerSave(what)} />}
           {s.questions[0] && <QuestionBox key={s.questions[0].id} q={s.questions[0]} onAnswer={(ok, text) => session.answer(s.questions[0], ok, text)} />}
@@ -351,14 +361,19 @@ export function WebWindow(props: WebWindowProps) {
 /** How long Enter waits for the pages of the last letters typed. */
 const ENTER_MS = 700;
 
-/** With `onPick` it offers the pages the user visited while they type, and words that aren't an address go to Google. */
-function Address({ url, autoFocus, bad, onGo, here, named, onPick, idle, under }: {
+/**
+ * With `onPick` it offers the pages the user visited while they type, and words that aren't an address go to Google.
+ * `choice` stands in `chips`, under the bar: what is typed stays while the cursor goes there and back.
+ */
+function Address({ url, autoFocus, bad, onGo, here: shown, named, onPick, idle, under, choice, chips }: {
   url: string; autoFocus: boolean; bad?: string; onGo: (url: string) => void;
-  here: string; named?: string; onPick?: (p: VisitedPage) => void; idle: boolean; under: React.RefObject<HTMLElement>;
+  here: string; named?: string; onPick?: (p: VisitedPage) => void; idle: boolean; under: React.RefObject<HTMLElement>; choice?: BrowserChoice; chips: HTMLElement | null;
 }) {
   const [text, setText] = useState<string | null>(null);
   const box = useRef<HTMLInputElement>(null);
   const id = useId();
+  const picked = choice?.picked ?? null;
+  const here = picked ?? shown;
   const typed = text ?? "";
   // With nothing typed the last pages stand in the page's place already.
   const looking = !!onPick && text !== null && text !== url && (!!typed.trim() || !idle);
@@ -370,10 +385,16 @@ function Address({ url, autoFocus, bad, onGo, here, named, onPick, idle, under }
   const [moved, setMoved] = useState<string | null>(null);
   const rows = [...pages.map((p) => `${p.browser} ${p.url}`), ...(search ? ["search"] : [])];
   const went = moved === null ? -1 : rows.indexOf(moved);
-  const at = went >= 0 ? went : enterPick(typed, pages);
+  const at = went >= 0 ? went : enterPick(typed, pages, picked);
   // Raised by whatever the user does next: an Enter that still waits for the pages is off then.
   const turn = useRef(0);
   useEffect(() => () => { turn.current++; }, []);
+  const choose = (to: string) => {
+    turn.current++;
+    setMoved(null);
+    choice?.onPick(to);
+    box.current?.focus();
+  };
   const typing = (to: string | null) => { turn.current++; setText(to); setMoved(null); };
   const leave = () => { typing(null); box.current?.blur(); };
   // Escape puts the address back before it closes anything.
@@ -390,7 +411,8 @@ function Address({ url, autoFocus, bad, onGo, here, named, onPick, idle, under }
     const now = isAddress(to) ? [] : got?.q === to ? pages : await Promise.race([ask(to), new Promise<VisitedPage[]>((r) => setTimeout(() => r([]), ENTER_MS))]);
     if (mine !== turn.current) return;
     leave();
-    if (enterPick(to, now) === 0) onPick(now[0]);
+    const found = now[enterPick(to, now, picked)];
+    if (found) onPick(found);
     else onGo(isAddress(to) ? to : searchUrl(to));
   };
   const onKey = (e: React.KeyboardEvent) => {
@@ -400,15 +422,29 @@ function Address({ url, autoFocus, bad, onGo, here, named, onPick, idle, under }
     setMoved(rows[e.key === "ArrowDown" ? (at + 1) % rows.length : (at <= 0 ? rows.length : at) - 1]);
   };
   return (
-    <form className="wv-address" onSubmit={(e) => { e.preventDefault(); void enter(); }}>
+    <form className="wv-address" onBlur={(e) => { if (e.relatedTarget !== box.current && !chips?.contains(e.relatedTarget)) typing(null); }} onSubmit={(e) => { e.preventDefault(); void enter(); }}>
       {named && text === null && <span className="wv-named" title={`This page is open in “${named}”`}>{named}</span>}
       <input ref={box} aria-label="Web address" placeholder={onPick ? "Address or page name" : "Type a web address"} inputMode={onPick ? "text" : "url"} autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" autoFocus={autoFocus}
         {...(onPick ? { role: "combobox", "aria-autocomplete": "list", "aria-expanded": open, "aria-controls": open ? id : undefined, "aria-activedescendant": open && at >= 0 ? `${id}-${at}` : undefined } as const : {})}
         aria-invalid={!!bad} aria-describedby={bad} data-saved={shortUrl(url)} value={text ?? shortUrl(url)} title={url || undefined}
-        onFocus={(e) => { const el = e.currentTarget; typing(url); requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }}
-        onBlur={() => typing(null)} onChange={(e) => typing(e.target.value)} onKeyDown={onKey} />
+        onFocus={(e) => { const el = e.currentTarget; if (choice && text !== null) return; typing(url); requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }}
+        onChange={(e) => typing(e.target.value)} onKeyDown={onKey} />
+      {choice && chips && createPortal(<OpenIn choice={choice} here={here} onPick={choose} />, chips)}
       {open && under.current && createPortal(<FoundPages id={id} got={pages} typed={typed} search={search} at={at} here={here} onPick={pick} onSearch={look} />, under.current)}
     </form>
+  );
+}
+
+/** Which browser a new address opens in. */
+function OpenIn({ choice, here, onPick }: { choice: BrowserChoice; here: string; onPick: (id: string) => void }) {
+  const row = useEdgeFade<HTMLDivElement>();
+  useEffect(() => { row.ref.current?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [here]);
+  return (
+    // A press keeps the keyboard in the address.
+    <div className="wv-chips" role="group" aria-label="Open new addresses in" onMouseDown={(e) => e.preventDefault()} {...row}>
+      <span aria-hidden>Open in</span>
+      {choice.all.map((b) => <button key={b.id} type="button" className={`chip${b.id === here ? " on" : ""}`} aria-pressed={b.id === here} onClick={() => onPick(b.id)}>{b.name}</button>)}
+    </div>
   );
 }
 
