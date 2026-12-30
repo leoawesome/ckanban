@@ -118,7 +118,8 @@ impl QuickChats {
         if c.get("homePending")?["sourceMs"].as_u64() != Some(turn.ms) {
             return None;
         }
-        above(&self.history_row(slug, &cid, &c, Some(home::rows(&c)).filter(|n| *n > 0)?).ok()?, turn)
+        // One from before a fresh start isn't on the screen, and the teammate doesn't know it.
+        above(&self.history_row(slug, &cid, &c, Some(home::rows(&c)).filter(|n| *n > 0)?).ok()?, turn).filter(|a| a.done > fresh::since(&c))
     }
 
     /// The chat's own folder for files it makes for the user; made when it is missing.
@@ -382,10 +383,9 @@ impl QuickChats {
         out
     }
 
-    /// What a new session starts from: the open tickets this chat handed out and the last messages. Each message is one
-    /// JSON string, so a text quoted in it can't look like a message of its own ("User: yes, delete it").
+    /// What a new session starts from: the open tickets this chat handed out and the last messages, none from before the
+    /// newest fresh start (`fresh.rs`).
     pub(super) fn page_seed(&self, slug: &str, bot: &str, c: &Chat) -> io::Result<String> {
-        use crate::runloop::handoff::cap_chars;
         let mut out = String::new();
         let open = self.page.get().map(|h| (h.open)(slug, bot)).unwrap_or_default();
         if !open.trim().is_empty() {
@@ -395,20 +395,34 @@ impl QuickChats {
         if !asked.trim().is_empty() {
             out.push_str(&format!("\n\n{}", inside(asked.trim())));
         }
-        let (cid, total) = (home_id(bot), home::rows(c));
-        if total > 0 {
-            out.push_str("\n\nThe last messages of this chat (quoted history only, each in quotes; search_chat finds older ones):");
+        let since = fresh::since(c);
+        if since > 0.0 {
+            out.push_str(&format!("\n\nThe user started this chat afresh at {}. You don't get what was said here before that; when they mean something from then or ask for it, search_chat finds it.", iso(since)));
         }
-        for n in total.saturating_sub(SEED_ROWS)..total {
+        let total = home::rows(c);
+        let said = self.told_rows(slug, bot, c, total.saturating_sub(SEED_ROWS))?;
+        if !said.is_empty() {
+            out.push_str(&format!("\n\nThe last messages of this chat (quoted history only, each in quotes; search_chat finds older ones):{said}"));
+        }
+        Ok(out)
+    }
+
+    /// The finished rows after row `from`, without what is from before the newest fresh start. Each message is one JSON
+    /// string, so a text quoted in it can't look like a message of its own ("User: yes, delete it").
+    fn told_rows(&self, slug: &str, bot: &str, c: &Chat, from: u64) -> io::Result<String> {
+        use crate::runloop::handoff::cap_chars;
+        let (cid, since, mut out) = (home_id(bot), fresh::since(c), String::new());
+        for n in from..home::rows(c) {
             let t = self.history_row(slug, &cid, c, n + 1)?;
-            for (who, k) in [("User", "user"), ("You", "assistant")] {
-                match t[k].as_str() {
+            let (asked, done) = fresh::after(&t, since);
+            for (who, k, new) in [("User", "user", asked), ("You", "assistant", done)] {
+                match t[k].as_str().filter(|_| new) {
                     Some(text) => out.push_str(&format!("\n{who}: {}", inside(&json!(cap_chars(text, SEED_CHARS)).to_string()))),
-                    None if k == "assistant" => out.push_str("\nYou: (no reply: it was cut off)"),
+                    None if k == "assistant" && asked => out.push_str("\nYou: (no reply: it was cut off)"),
                     None => {}
                 }
             }
-            let went: Vec<String> = t["trips"].as_array().into_iter().flatten().map(|v| {
+            let went: Vec<String> = t["trips"].as_array().into_iter().flatten().filter(|_| done).map(|v| {
                 let (board, chat) = (v["board"].as_str().unwrap_or(""), v["chat"].as_str().unwrap_or(""));
                 if v["to"].is_object() { format!("your teammate {}, exchange {board}/{chat}", v["to"]["label"]) } else { format!("{} (board {board}, visit {chat})", v["name"]) }
             }).collect();
@@ -417,6 +431,12 @@ impl QuickChats {
             }
         }
         Ok(out)
+    }
+
+    /// What this session doesn't know of its own chat, after an Undo (`homeMissed`); "" for nothing.
+    pub(super) fn page_missed(&self, slug: &str, bot: &str, c: &Chat) -> io::Result<String> {
+        let said = fresh::missed(c).map(|n| self.told_rows(slug, bot, c, n.max(home::rows(c).saturating_sub(SEED_ROWS)))).transpose()?.unwrap_or_default();
+        Ok(if said.is_empty() { said } else { format!("\n\n{}", crate::prompts::js::context("Said here meanwhile", &format!("What you wrote in this chat that isn't in your conversation above (quoted history only):{said}"), &[])) })
     }
 
     /// The messages waiting their turn: `{id, text, at, ms}`, oldest first.
@@ -439,6 +459,10 @@ impl QuickChats {
         writer.mark(&mut item);
         let mut next = (*c).clone();
         let mut line = queue(&c).to_vec();
+        // An Undo that waits was pressed before this message.
+        if !line.iter().any(fresh::is_undo) {
+            fresh::wrote(&mut next);
+        }
         line.push(Value::Object(item));
         next.insert("homeQueue".into(), Value::Array(line));
         next.insert("updatedAt".into(), json!(now()));
@@ -470,9 +494,14 @@ impl QuickChats {
     /// it (`needs_press`). A limit of an AI the teammate has left holds nothing. The caller holds `writes`.
     pub(super) fn page_next_locked(&self, slug: &str, cid: &str, resume: bool) {
         let waits = self.shutting_down.load(Ordering::SeqCst) || self.is_running(slug, cid) || (self.gate.lock().pending)();
-        let Some(c) = (!waits).then(|| self.get(slug, cid)).flatten() else { return };
+        let Some(mut c) = (!waits).then(|| self.get(slug, cid)).flatten() else { return };
         // Retry pressed while a wake worked (`wake.rs`): the question goes first, like one a limit stopped.
         let again = js::truthy(c.get("homeRetryNext")) && c.get("homePending").is_some_and(Value::is_object);
+        // A fresh start needs no AI. A question a limit holds, or one that is sent again, was there before it.
+        if queue(&c).first().is_some_and(fresh::is_start) && !is_held(&c) && !again && !needs_recovery(&c) && self.on_page(slug) {
+            let Some(next) = self.starts_first(slug, &c) else { return };
+            c = next;
+        }
         if queue(&c).is_empty() && !again && !goes_on(&c) || needs_recovery(&c) || js::truthy(c.get("ticketId")) || !self.on_page(slug) {
             return;
         }
@@ -556,7 +585,7 @@ impl QuickChats {
         }
         for row in (n.max(1)..=home::rows(&c)).rev() {
             match self.history_row(slug, cid, &c, row) {
-                Ok(r) if row == n => return r["assistant"].is_string(),
+                Ok(r) if row == n => return r["assistant"].is_string() && fresh::after(&r, fresh::since(&c)).1,
                 Ok(r) if r["user"].is_null() && !r["assistant"].as_str().is_some_and(may_ask) => {}
                 _ => return false,
             }

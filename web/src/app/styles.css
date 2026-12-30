@@ -10560,35 +10560,48 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .output-row .output-file { padding-right: calc(var(--tap-desk) + var(--sp-2)); }
 }
 /* ---- The Chat page (features/chatpage): the columns, the teammates and the chat ---- */
-/* Both sides are equally wide, so the chat stands in the middle, over the dock (which is narrower than its 560px). */
-.chatp { --chatp-w: 720px; --bar-room: 0px; background: var(--bg); flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: clamp(360px, (100% - 560px) / 2, 448px) minmax(0, 1fr) clamp(360px, (100% - 560px) / 2, 448px); }
+/* Calm: grey sides, the chat in white between two thin lines. The sides' widths come from ColumnEdges.tsx. The user's own
+   words stand in a soft grey bubble here. */
+.chatp { --row-on: color-mix(in srgb, var(--text) 5%, var(--bg)); --chatp-w: 720px; --chatp-box: 752px; --bar-room: 0px; --me-bubble: var(--surface-2); --on-me-bubble: var(--text); position: relative; background: var(--bg); flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr) var(--chatp-r, 380px); }
 .chatp > * { min-width: 0; min-height: 0; overflow-y: auto; }
-/* Under 1280px: the chat and one side. The dock then ends below both, so it covers no button. */
-.chatp.narrow.side-tickets { grid-template-columns: minmax(0, 1fr) clamp(320px, 42%, 448px); }
-.chatp.narrow.side-mates { grid-template-columns: clamp(280px, 36%, 360px) minmax(0, 1fr); }
-.app:has(.dock) .chatp.narrow { padding-bottom: var(--dock-room); }
+/* Under 1280px: the chat and one side. Both then end above the dock, so it covers no button. */
+.chatp.narrow.side-tickets { grid-template-columns: minmax(0, 1fr) var(--chatp-r, 380px); }
+.chatp.narrow.side-mates { grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr); }
+.app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]) { padding-bottom: var(--dock-room); }
+.app:has(.dock) .chatp.narrow > .chatp-note { margin-bottom: var(--dock-room); }
+/* The edge between two columns: 13px to grab, a line once the mouse, the keyboard or a drag is on it. */
+.chatp > .chatp-edge { position: absolute; top: 0; bottom: 0; width: 13px; overflow: visible; z-index: var(--z-badge); cursor: col-resize; touch-action: none; }
+.chatp-edge.is-mates { left: calc(var(--chatp-l) - var(--sp-3) + var(--sp-1)); }
+.chatp-edge.is-tickets { right: calc(var(--chatp-r) - var(--sp-3) + var(--sp-1)); }
+.chatp-edge::after { content: ""; position: absolute; inset: 0 5px; border-radius: var(--r-pill); transition: background var(--dur-fast) var(--ease-out); }
+.chatp-edge:is(:hover, :focus-visible, .dragging)::after { background: var(--accent); }
+.chatp-edge:focus-visible { outline: none; }
+/* A drag over the ticket's page: its own page must not take the mouse. */
+.chatp:has(> .dragging) { cursor: col-resize; user-select: none; }
+.chatp:has(> .dragging) iframe { pointer-events: none; }
+@media (pointer: coarse) { .chatp > .chatp-edge { width: var(--sp-6); } .chatp-edge.is-mates { left: calc(var(--chatp-l) - var(--sp-4)); } .chatp-edge.is-tickets { right: calc(var(--chatp-r) - var(--sp-4)); } .chatp-edge::after { inset-inline: var(--sp-3h); } }
 .chatp-head { flex: none; display: flex; align-items: center; gap: var(--sp-3h); min-height: 56px; border-bottom: 1px solid transparent; transition: border-color var(--dur-fast) var(--ease-out); }
-/* One page: no lines between the columns. A head gets its line once what is under it has moved (data-moved, lib/scrollLine.ts). */
+/* A head gets its line once what is under it has moved (data-moved, lib/scrollLine.ts). */
 :is(.chatp-mates:has(> .chatp-mates-list[data-moved]), .chatp-all:has(> .chatp-scroll[data-moved]), .chatp-chat:has(.chat-log[data-moved])) > .chatp-head { border-color: var(--border); }
-.chatp-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; }
+.chatp-head h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; color: var(--muted); }
 .chatp-head .icon-btn { width: var(--tap-desk); height: var(--tap-desk); flex: none; }
 .chatp i { font-style: normal; }
 /* Teammates */
 /* Not cut off: the plan window opens from its row and is wider than the column. */
 .chatp > .chatp-mates { position: relative; display: flex; flex-direction: column; overflow: visible; }
-.chatp-mates .chatp-head { padding: 0 var(--sp-3) 0 var(--sp-5); }
+.chatp-mates .chatp-head { padding: 0 var(--sp-4) 0 var(--sp-5); }
 .chatp-mates .chatp-head h2 { flex: 1; }
-.chatp-mates-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: var(--sp-2) var(--sp-3); }
+.chatp-mates-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 0 var(--sp-3) var(--sp-3); }
 /* The page has no top bar on a computer. Its Inbox, plan use and ⋯ stand in a row under the teammates, or in the corner of a
    narrow window, and open upwards: the column (.chatp-mates) or the window (.chatp-corner) is what their windows hang in. */
-.chatp-foot { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 60px; padding: 0 var(--sp-3); }
+.chatp-foot { flex: none; display: flex; align-items: center; gap: var(--sp-1); min-height: 60px; padding: 0 var(--sp-3); border-top: 1px solid var(--border); }
 .chatp-foot .btn { min-height: var(--tap-desk); gap: var(--sp-3); }
 .chatp-foot .topbar-count { position: static; }
 .chatp-foot .usage { min-width: 0; margin-left: auto; }
 :is(.chatp-foot, .chatp-corner) :is(.more-btn, .web-btn) { width: var(--tap-desk); height: var(--tap-desk); }
 .chatp-foot .usage-pill { min-height: 32px; }
-/* The meters are cut before they push ⋯ out. */
-.chatp-foot .plan-meters { min-width: 0; overflow-x: clip; }
+/* What doesn't fit beside the first meter wraps out of sight: its own window shows them all. */
+.chatp-foot .plan-meters { min-width: 0; flex-wrap: wrap; max-height: 36px; overflow: clip; }
 .chatp-foot .plan-meter { min-height: 32px; padding-inline: var(--sp-2h); }
 :is(.chatp-foot, .chatp-corner) :is(.usage, .header-menu, .plan-meter-wrap) { position: static; }
 .chatp-foot .plan-tip { top: auto; bottom: 60px; left: auto; right: var(--sp-3); }
@@ -10604,14 +10617,12 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-note { flex: none; padding: var(--sp-2h) var(--sp-4); }
 .chatp.narrow { grid-template-rows: minmax(0, 1fr); }
 .chatp.narrow > .chatp-note { grid-column: 1 / -1; }
-@media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot :is(.more-btn, .web-btn) { width: var(--tap); height: var(--tap); } }
+@media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot .plan-meters { max-height: calc(var(--tap) + var(--sp-2)); } .chatp-foot :is(.more-btn, .web-btn) { width: var(--tap); height: var(--tap); } }
 /* The dock makes room for the corner where both don't fit with it in the middle. */
 @media (720px < width <= 930px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
-/* The teammates: the main one in a tile, the others as rows; who hasn't been talked to yet is a little smaller. The open
-   one, tile or row, has the strong line. */
-.chatp-mate { flex: none; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; padding: var(--sp-2) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.chatp-mate.quiet { min-height: 52px; }
-.chatp-mate[aria-current] { background: var(--surface); box-shadow: inset 0 0 0 2px var(--border-strong); }
+/* The teammates, one row each, the main one first with its star. The open one is tinted. */
+.chatp-mate { flex: none; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; padding: var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chatp-mate[aria-current] { background: var(--accent-soft); }
 .chatp-mate:active, .chatp-open:active { opacity: 0.75; }
 .chatp-mate-face { flex: none; display: grid; place-items: center; width: 40px; }
 .chatp-mate-text { flex: 1; min-width: 0; }
@@ -10623,19 +10634,20 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* A long name is cut before its model is. */
 .chatp-model { flex: 0 0 auto; max-width: 60%; }
 .chatp-mate-line > time { flex: none; margin-left: auto; }
+/* A column dragged narrow: the star stands for "Main", the model is cut before the name, the Inbox shows its icon and count. */
+:root[data-mates-slim] .chatp :is(.chatp-main-word, .chatp-foot .btn-word) { display: none; }
+:root[data-mates-slim] .chatp .chatp-mates-list .chatp-model { flex-shrink: 99; min-width: var(--sp-7); }
+:root[data-mates-slim] .chatp .chatp-mates-list .chatp-mate-line > b { flex-shrink: 0; max-width: 60%; }
+:root[data-mates-slim] .chatp-foot { gap: 0; }
+:root[data-mates-slim] .chatp-foot .btn { padding-inline: var(--sp-3); }
 .chatp-mate-line > small { flex: 1; font-size: var(--fs-sm); }
-.chatp-main { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.chatp-main { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 .chatp-open small > .chatp-main { vertical-align: -2px; }
-.chatp-mate.chatp-lead { position: relative; align-items: flex-start; margin-bottom: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); box-shadow: var(--shadow-sm); }
-.chatp-lead[aria-current] { border-color: var(--border-strong); box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-sm); }
-.chatp-lead > .av { flex: none; }
-.chatp-lead .chatp-mate-line > b { font-size: var(--fs-lg); }
-.chatp-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: var(--sp-2); overflow: hidden; overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
-.chatp-said + .chatp-mate-line { margin-top: var(--sp-2h); }
-.chatp-others { flex: none; margin: 0; padding: var(--sp-3) var(--sp-4) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-/* A teammate dragged onto the tile becomes the main one. The tile stays in view while the list scrolls. */
-.chatp-mates-list.dragging > .chatp-lead { position: sticky; top: 0; z-index: var(--z-raised); }
-.chatp-drop { position: absolute; inset: -1px; display: flex; align-items: center; justify-content: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 2px dashed var(--border-strong); border-radius: inherit; background: var(--surface); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.chatp-mate.chatp-lead { position: relative; }
+.chatp-others { flex: none; margin: 0; padding: var(--sp-4) var(--sp-3) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+/* A teammate dragged onto the main one's row becomes the main one. That row stays in view while the list scrolls. */
+.chatp-mates-list.dragging > .chatp-lead { position: sticky; top: 0; z-index: var(--z-raised); background: var(--surface); }
+.chatp-drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 2px dashed var(--border-strong); border-radius: inherit; background: var(--surface); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 .chatp-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .chatp-drop > .icon { flex: none; }
 .chatp-drop > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -10645,13 +10657,10 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-mate i.needs { color: var(--warn); }
 .chatp-mate i.working { color: var(--info); }
 /* A teammate answered while the user was in another chat: the floating chats' green dot, and its words in the text colour. */
-.chatp-mate.unread :is(small, .chatp-said) { color: var(--text); }
+.chatp-mate.unread small { color: var(--text); }
 .chatp-newreply { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-/* In the tile at the right edge, as in the rows below: a line of its own would make the tile taller. */
-.chatp-lead .chatp-main:has(.chatp-newreply) { width: 100%; }
-.chatp-main > .chatp-newreply { margin-left: auto; }
 .chatp-fresh { flex: none; min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center; }
-@media (hover: hover) { .chatp-mate:not([aria-current], .chatp-lead):hover { background: var(--surface-2); } }
+@media (hover: hover) { .chatp-mate:not([aria-current]):hover { background: var(--surface-2); } }
 .chatp-mate:focus-visible, .chatp-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Phones: who is open, in the row on top. */
 .chatp-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3h); height: 60px; padding: 0 0 0 var(--sp-4); border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -10664,12 +10673,15 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-open small { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .chatp-new { flex: none; min-height: var(--tap); }
 /* The chat */
-.chatp > .chatp-chat { display: flex; flex-direction: column; overflow: hidden; }
+.chatp > .chatp-chat { display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
+.chatp:is(.wide, .side-mates) > .chatp-chat { border-left: 1px solid var(--border); }
+.chatp:is(.wide, .side-tickets) > .chatp-chat { border-right: 1px solid var(--border); }
+.chatp.web > .chatp-chat { border-inline: 0; }
 .chatp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chatp-body > .chat { flex: 1; min-height: 0; }
 .chatp-who-text { flex: 1; min-width: 0; }
 .chatp-who-text h2, .chatp-who-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chatp-who-text h2 { font-size: var(--fs-md); }
+.chatp-who-text h2 { font-size: var(--fs-md); color: var(--text); }
 .chatp-who-text small { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .chatp-who-text small b { font-weight: 600; color: var(--text); }
 .chatp-other { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--tap-desk); }
@@ -10681,7 +10693,10 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp .qc-thread .reply-text { font-size: var(--fs-lg); line-height: 1.55; }
 .chatp .qc-thread .turn-body { align-items: flex-start; }
 /* An answer is plain text, as wide as the column, under a small face with the name. The user's words keep their bubble. */
-.chatp .chat { background: none; }
+.chatp .chat { position: relative; background: none; }
+.chatp .chat-log .conv-msg.user { padding: var(--sp-3h) var(--sp-5); border-radius: var(--r-bubble); }
+.chatp .act-btn.icon-only { width: var(--tap-desk); height: var(--tap-desk); padding: 0; justify-content: center; border-radius: var(--r-md); }
+.chatp .reply-actions { margin: calc(-1 * var(--sp-2h)) 0 calc(-1 * var(--sp-3h)) calc(-1 * var(--sp-4)); }
 .chatp .qc-thread .turn { --turn-av: 24px; grid-template-columns: var(--turn-av) minmax(0, 1fr); margin-top: 0; }
 .chatp .qc-thread .turn > .turn-av { grid-row: 1; align-self: center; margin: 0; width: var(--turn-av); height: var(--turn-av); }
 /* One face for each answer, at its start, whatever rows follow it (elsewhere the group's last row has it). */
@@ -10695,11 +10710,12 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* The time stands under the end of its bubble; Copy comes before it. */
 .chatp .me-actions > :is(.msg-time, .me-receipt) { order: 2; padding-right: 0; }
 .chatp .me-actions > .me-more { order: 3; padding-right: 0; }
-/* The tickets under an answer, and the board's news: a line at the left, the state once, the title at full width. */
+/* The tickets under an answer, and the board's news: a flat row, its words in line with the answer's. One that asks something or has a button stands in a card. */
 .tks { width: 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
-.tk, .chatp .qc-thread .turn .reply-text.chatp-remind { padding-left: var(--sp-2); border-left: 2px solid var(--border); }
-.tk { display: grid; }
-.tk.cur { border-left-color: var(--accent); border-radius: 0 var(--r-md) var(--r-md) 0; background: var(--accent-soft); }
+.tk { display: grid; margin-inline: calc(-1 * var(--sp-3h)); border-radius: var(--r-md); }
+.tk:is(.has-act, .asking, .elsewhere) { margin-inline: 0; border: 1px solid var(--border); border-radius: var(--r-bubble); padding: var(--sp-2); }
+.tk + .tk:is(.has-act, .asking, .elsewhere), .tk:is(.has-act, .asking, .elsewhere) + .tk { margin-top: var(--sp-3); }
+.tk.cur { background: var(--accent-soft); }
 /* The button lies in the same place, on the row's last line. */
 .tk > * { grid-area: 1 / 1; }
 .tk > .btn { align-self: end; justify-self: end; margin: 0 var(--sp-3h) var(--sp-2) 0; min-height: 32px; position: relative; }
@@ -10744,6 +10760,9 @@ button.tk-go { cursor: pointer; }
 .tk-from { font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .tk-answer { min-width: 0; padding: 0 var(--sp-3h) var(--sp-3); }
 .tk-answer > .qcard { margin-top: var(--sp-3); box-shadow: none; }
+/* In a card of the chat the form has no frame of its own. */
+.tk.asking .tk-answer > .qcard { border: 0; border-radius: 0; background: none; }
+.tk.asking .tk-answer > .qcard > * { padding-inline: 0; }
 .tk-answer .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
 .tk-answer .qopt { min-height: var(--tap); }
 .tk-answer .qopts { gap: var(--sp-3); }
@@ -10764,7 +10783,7 @@ button.tk-go { cursor: pointer; }
 .tk-reply > textarea { flex: 1; min-width: 0; min-height: var(--tap); padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); resize: none; font-size: var(--fs-md); line-height: 1.45; }
 .tk-reply > .btn { flex: none; min-height: var(--tap); }
 /* An older place of a ticket: its name, which opens it. */
-.tk.name { display: block; padding: 0; border: 0; }
+.tk.name { display: block; margin-inline: 0; padding: 0; border: 0; }
 .tk.name > button { min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
 .tk.name > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
 .tk.name > button:active { opacity: 0.75; }
@@ -10776,7 +10795,7 @@ button.tk-go { cursor: pointer; }
 button.tk-go:active { opacity: 0.75; }
 @media (max-width: 720px), (pointer: coarse) { .tk.name > button, .tk > .btn, .tk.elsewhere > .btn, .tk-go, .tk.has-act .tk-place { min-height: var(--tap); } }
 /* A teammate's visit to another board (Visits.tsx): the words, and what can be done beside them; on a phone the main button has its own line. */
-.tk.visit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3h) var(--sp-2) calc(var(--sp-2) + var(--sp-3h)); }
+.tk.visit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3h); }
 .visit-words { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .visit-words > span:not(.tk-state) { display: block; }
 .visit-more { font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -10797,16 +10816,57 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-saved > :is(span, div) { min-width: 0; overflow-wrap: anywhere; }
 .chatp-saved > .icon { flex: none; color: var(--ok); }
 .chatp-saved > .link-btn { flex: none; min-height: var(--tap-desk); padding: 0 var(--sp-3); font-weight: 600; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.chatp .qc-thread .turn .reply-text.chatp-remind { width: 100%; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap-desk); padding-left: var(--sp-4); padding-right: var(--sp-3h); font-size: var(--fs-md); }
+.chatp .qc-thread .turn .reply-text.chatp-remind { width: 100%; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap-desk); font-size: var(--fs-md); }
 .chatp-remind > .icon { flex: none; color: var(--muted); }
 .chatp-remind b { margin-right: var(--sp-2); }
 /* The mark is also its focus ring; the gap keeps it visible around a dark bubble. */
 .chatp-hit:focus { outline: none; }
-.chatp-hit .conv-msg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.chatp-hit .conv-msg { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 .chatp .qc-thread .chatp-hit :is(.reply-text, .tks) { border-radius: var(--r-sm); outline: 2px solid var(--accent); outline-offset: var(--sp-2h); }
+/* The board's news in a row: one line that opens (NewsFold.tsx). */
+.chatp-news { display: flex; align-items: center; gap: var(--sp-3); width: calc(100% + 2 * var(--sp-3)); min-height: var(--tap-desk); margin: 0 calc(-1 * var(--sp-3)); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
+.chatp-news > :is(b, svg) { flex: none; }
+.chatp-news > b { color: var(--text); font-weight: 600; }
+.chatp-news > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chatp-news > svg:last-child { transition: transform var(--dur-fast) var(--ease-out); }
+.chatp-news[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.chatp-news:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chatp-news:active { opacity: 0.75; }
+.chatp-news + .tks { padding-left: var(--sp-6); }
+@media (hover: hover) { .chatp-news:hover { background: var(--surface-2); } }
+/* `/clear` (FreshStart.tsx): the line, what stands under it, Undo over the message box, and the choice of a "/". */
+.chatp-line-fresh { display: grid; justify-items: center; gap: var(--sp-2); text-align: center; font-size: var(--fs-sm); color: var(--muted); }
+.chatp-rule { display: flex; align-items: center; gap: var(--sp-4); width: 100%; font-size: var(--fs-xs); }
+.chatp-rule::before, .chatp-rule::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.chatp-rule > svg { flex: none; margin-right: calc(-1 * var(--sp-3)); }
+.chatp-line-fresh > p { margin: var(--sp-2) 0 0; max-width: 540px; line-height: 1.45; text-wrap: balance; }
+.chatp-line-fresh > .link-btn { min-height: var(--tap-desk); padding: 0 var(--sp-3); color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.chatp .qc-thread .chat-log > .chatp-line-fresh:first-child:has(~ .chatp-hello) { margin-top: 0; }
+.chatp-hello > b { margin-top: 0; }
+.chatp-hello .av { margin-bottom: var(--sp-4); }
+.chatp-undo { flex: none; display: flex; justify-content: center; padding: 0 var(--sp-4) var(--sp-3); }
+.chatp-undo > div { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 var(--sp-2h) 0 var(--sp-5); border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-size: var(--fs-md); box-shadow: var(--shadow-pop); }
+.chatp-undo button { min-height: var(--tap); padding: 0 var(--sp-3h); border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.chatp-undo button:focus-visible { outline: 2px solid var(--on-accent); outline-offset: -4px; border-radius: var(--r-md); }
+.chatp-undo button:active { opacity: 0.75; }
+.chatp .chat > .chat-composer > .chatp-pick { grid-area: auto; position: absolute; left: -1px; right: -1px; bottom: calc(100% + var(--sp-3)); z-index: var(--z-badge); padding: var(--sp-2h); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop); }
+.chatp-pick > div { display: block; min-height: var(--tap); padding: var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); cursor: pointer; }
+.chatp-pick > div:active { opacity: 0.75; }
+.chatp-pick b { display: block; font-size: var(--fs-md); font-weight: 600; }
+.chatp-pick small { display: block; margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); }
+/* The marks at the right edge (Marks.tsx): 14px each, so twenty of them stay beside a short chat. Not for a finger. */
+.chatp-marks { position: absolute; right: var(--sp-4); top: 40%; transform: translateY(-50%); z-index: var(--z-raised); display: grid; }
+.chatp-marks > button { position: relative; width: 24px; height: 14px; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; }
+.chatp-marks > button::before { content: ""; display: block; height: 2px; border-radius: var(--r-pill); background: var(--border-strong); }
+.chatp-marks > button:is(.on, :hover, :focus-visible)::before { background: var(--text); }
+.chatp-marks > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.chatp-marks span { position: absolute; right: calc(100% + var(--sp-2)); top: 50%; transform: translateY(-50%); width: max-content; max-width: 280px; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; text-align: left; overflow-wrap: anywhere; visibility: hidden; pointer-events: none; }
+.chatp-marks > button:is(:hover, :focus-visible) > span { visibility: visible; }
+@media (pointer: coarse) { .chatp-marks { display: none; } }
+@media (max-width: 720px), (pointer: coarse) { .chatp-news, .chatp-line-fresh > .link-btn { min-height: var(--tap); } }
 .chatp-past { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); background: var(--surface); font-size: var(--fs-md); }
 .chatp-past .btn { min-height: var(--tap-desk); }
-/* The message box: a slim box in the page, not a bar across it. */
+/* The message box: on a computer the words on top, + and Send under them. On a phone all in one row. */
 .chatp .chat > .chat-composer { padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--border-strong); border-radius: var(--r-bubble); }
 .chatp .chat > .chat-composer:is(:focus-within, :has(textarea.drop-target)) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* A file dragged over the chat: with the cursor in the box its edge already looks like this, so the box is tinted too. */
@@ -10820,23 +10880,30 @@ button.tk-go:active { opacity: 0.75; }
 @media (min-width: 721px) {
   /* The words are 720px wide at most, in the middle. The messages scroll over the whole column, so their bar is at its edge. */
   .chatp > .chatp-chat { --chatp-side: max(var(--sp-6), calc((100% - var(--chatp-w)) / 2)); }
+  .chatp > .chatp-chat { --chatp-box-side: max(var(--sp-5), calc((100% - var(--chatp-box)) / 2)); }
   .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: calc(var(--dock-room) + var(--sp-2)); }
   .chatp-chat > .chatp-head { padding-inline: var(--chatp-side); }
-  .chatp .qc-thread .chat-log { gap: var(--sp-5); padding: var(--sp-5) calc(var(--chatp-side) - var(--bar-room)) var(--sp-6); }
-  /* Copy shows on hover, the time under a day's line not at all: neither leaves an empty line. */
-  .chatp .qc-thread .turn .reply-actions:not(.newest), .chatp .time-divider + .user-msg > .me-actions { margin-bottom: calc(-1 * var(--sp-5)); }
-  .chatp .qc-thread > .chat-composer { margin-inline: var(--chatp-side); }
+  .chatp .qc-thread .chat-log { gap: calc(var(--sp-5) + var(--sp-2)); padding: var(--sp-5) calc(var(--chatp-side) - var(--bar-room)) var(--sp-6); }
+  /* Copy and the time show on hover: they leave no empty line. */
+  .chatp .qc-thread .turn .reply-actions:not(.newest) { margin-bottom: calc(-1 * var(--sp-7)); }
+  .chatp .user-msg > .me-actions:not(.sending, :has(.me-receipt)) { margin: 0 0 calc(-1 * var(--tap-desk)); }
+  .chatp .me-actions { min-height: var(--tap-desk); }
+  .chatp .user-msg:not(:hover, :focus-within) .msg-time:not(.sending > *) { opacity: 0; }
+  .chatp .qc-thread > .chat-composer { margin-inline: var(--chatp-box-side); }
   /* Here the box ends at the page's cut edge (a phone on its side, a tablet): room for its focus line. */
   .chatp.narrow .chat > .chat-composer { margin-bottom: var(--sp-1); }
   .chatp .qc-thread > .chat-jump { margin-inline: calc(var(--chatp-side) - var(--sp-4)); }
-  .chatp .chat > .chat-composer > textarea { min-height: var(--tap-desk); padding-block: var(--sp-3); }
+  .chatp .chat > .chat-composer { padding: var(--sp-3); grid-template-areas: "top top top top" "files files files files" "err err err err" "text text text text" "plus . ctx go" "meta meta meta meta"; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .chatp .chat > .chat-composer > textarea { min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-3) var(--sp-2h); }
   .chatp .chat > .chat-composer :is(.go-btn, .image-pick-group .btn.image-pick.add-pick) { width: var(--tap-desk); min-width: var(--tap-desk); height: var(--tap-desk); min-height: var(--tap-desk); }
   .chatp .chatp-past { margin-inline: var(--chatp-side); border: 1px solid var(--border); border-radius: var(--r-md); }
   .chatp .qc-thread .qc-block, .chatp .qc-thread .recovery { margin: 0 var(--chatp-side) var(--sp-3); }
 }
 @media (max-width: 720px) {
+  .chatp .act-btn.icon-only { width: var(--tap); height: var(--tap); }
+  .chatp .reply-actions { margin-bottom: calc(-1 * var(--sp-4)); }
   .chatp { display: flex; flex-direction: column; }
-  .chatp > .chatp-chat { flex: 1; overflow: hidden; }
+  .chatp > .chatp-chat { flex: 1; overflow: hidden; border: 0; }
   .chatp-top { flex: none; display: flex; align-items: center; gap: var(--sp-2h); padding: var(--safe-top) var(--sp-2) 0 0; border-bottom: 1px solid var(--border); background: var(--surface); }
   .chatp-more { flex: none; width: var(--tap); height: var(--tap); margin-left: auto; }
   .chatp .qc-thread .chat-log { padding: var(--sp-5) var(--sp-4) var(--sp-4); gap: var(--sp-5); }
@@ -10863,7 +10930,7 @@ button.tk-go:active { opacity: 0.75; }
 /* With its keyboard open too: the dock and the corner make room for the message box, and come back with the height. */
 @media (max-height: 299px) and (min-width: 721px) {
   .app:has(.chat-page) :is(.dock, .chatp-corner) { display: none; }
-  .app:has(.dock) .chatp.narrow, .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: 0; }
+  .app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]), .app:has(.dock) .chatp.wide > .chatp-chat { padding-bottom: 0; }
   .chatp.wide .chat > .chat-composer { margin-bottom: var(--sp-1); }
   .app-col > .team-page.chat-page { min-height: 160px; }
 }
@@ -10879,27 +10946,24 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-side .chatp-head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .chatp-side .chatp-head h2 small { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
 .chatp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.chatp-list { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) calc(var(--scroll-w) - var(--bar-room)) var(--sp-6) 0; }
-/* The board's tiles (.board.bento .column): amber needs the user, blue is being worked on. */
-.chatp-tile { flex: none; padding: var(--sp-2h) var(--sp-2) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); }
-.chatp-tile.is-needs { background: color-mix(in srgb, var(--warn) var(--tile-mix), var(--surface)); border-color: color-mix(in srgb, var(--warn) 22%, var(--border)); }
-.chatp-tile.is-working { background: color-mix(in srgb, var(--info) var(--tile-mix), var(--surface)); border-color: color-mix(in srgb, var(--info) 22%, var(--border)); }
-.chatp-tile.shut { padding-bottom: var(--sp-2h); }
+.chatp-list { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 calc(var(--scroll-w) - var(--bar-room)) var(--sp-5) var(--sp-3); }
+/* One group of tickets: its name with a dot, and flat rows with a thin line between them. */
+.chatp-tile { flex: none; }
 .chatp-sheet { background: var(--bg); }
 .chatp-list ul { margin: 0; padding: 0; list-style: none; }
 /* The line to every board's tickets and back, above the tiles. */
-.chatp-other-boards { flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; }
+.chatp-other-boards { flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; }
 .chatp-other-boards.is-needs { color: var(--text); font-weight: 600; }
 .chatp-other-boards > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .chatp-other-boards > svg { flex: none; }
 .chatp-other-boards:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chatp-none { margin: 0; padding: var(--sp-7) var(--sp-5); text-align: center; color: var(--muted); }
 .chatp-group, .chatp-fold { display: flex; align-items: center; gap: var(--sp-3); }
-.chatp-fold { flex: 1; min-height: 32px; margin: 0 calc(-1 * var(--sp-4)); padding: 0 var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chatp-fold { flex: 1; min-height: 32px; margin: 0 calc(-1 * var(--sp-3)); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .chatp-fold > svg { margin-left: auto; transition: transform var(--dur-fast) var(--ease-out); }
 .chatp-fold[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .chatp-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.chatp-group { min-height: 32px; margin: 0; padding: 0 var(--sp-4); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.chatp-group { min-height: 32px; margin: 0; padding: 0 var(--sp-3); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .chatp-group b { color: var(--text); font-weight: 600; }
 :is(.chatp-group, .chatp-line, .chatp-other-boards) i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 :is(.chatp-group, .chatp-line > span).is-working i { background: var(--info); }
@@ -10911,46 +10975,48 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-row > * { min-width: 0; }
 .chatp-row.leaving > * { min-height: 0; overflow: hidden; }
 .chatp-row:has(.row-more-menu) { position: relative; z-index: var(--z-raised); }
-/* Its tile's colour shows through, until a finger moves it. */
+/* The page shows through, until a finger moves it. */
 .chatp-row .swipe-face { background: none; }
 .chatp-row .swipe-row { border-radius: var(--r-md); }
 .chatp-row .swipe-row[data-dir] .swipe-face { background: var(--surface); }
-/* The title has the whole width; the button lies on the last line, in the same place as the row's own. */
-.chatp-row-in { min-width: 0; min-height: 0; display: grid; border-radius: var(--r-md); }
-.chatp-row-in > * { grid-area: 1 / 1; }
+/* The words, and the button beside them in the middle. */
+.chatp-row-in { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; border-radius: var(--r-md); }
+.chatp-row + .chatp-row .chatp-row-in::before { content: ""; position: absolute; inset: 0 var(--sp-3) auto; border-top: 1px solid var(--border); }
 .chatp-row-in:has(.chatp-go:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
-.chatp-go { min-width: 0; min-height: var(--tap-desk); padding: var(--sp-3) var(--sp-4); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chatp-go { min-width: 0; min-height: var(--tap-desk); padding: var(--sp-3h) var(--sp-3); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .chatp-go:focus-visible { outline: none; }
 .chatp-words { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .chatp-title { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-.chatp-ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
+.chatp-ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; color: var(--muted); }
 .chatp-meta { font-size: var(--fs-xs); color: var(--muted); }
-.has-act > .chatp-go .chatp-meta { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; margin-top: var(--sp-1); padding-right: calc(3 * var(--sp-7) + var(--sp-5)); }
 .chatp-away { font-weight: 600; color: var(--text); }
 .chatp-stuck { font-weight: 600; color: var(--warn); }
-.chatp-acts { position: relative; align-self: end; justify-self: end; display: flex; align-items: flex-end; gap: var(--sp-2); margin: 0 var(--sp-3h) var(--sp-3) 0; }
-.chatp-act { position: relative; min-height: 32px; }
-/* The clock beside it (RowMore in Inbox.tsx): quiet, the menu under it as wide as its words. */
-.row-snooze { width: 32px; height: 32px; }
+.chatp-acts { position: relative; align-self: center; display: flex; align-items: center; gap: var(--sp-2); padding-right: var(--sp-3); }
+.chatp-act { position: relative; min-height: 36px; }
+/* The clock beside it (RowMore in Inbox.tsx): with a mouse it shows on hover and for the keyboard, over the end of the words. */
+.row-snooze { width: 36px; height: 36px; }
+@media (hover: hover) and (pointer: fine) and (min-width: 721px) {
+  .chatp-acts > .row-more > .row-snooze { position: absolute; right: 100%; top: 50%; translate: 0 -50%; background: linear-gradient(to right, transparent, var(--row-on) var(--sp-3)); opacity: 0; }
+  .chatp-acts:not(:has(> .btn, > .chatp-alone)) > .row-more > .row-snooze { right: var(--sp-3); }
+  .chatp-row-in:is(:hover, :focus-within) .row-snooze, .chatp-acts .row-snooze[aria-expanded="true"] { opacity: 1; }
+}
 .row-snooze:active, .row-snooze[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
-.has-act:has(.row-more) > .chatp-go .chatp-meta { padding-right: calc(4 * var(--sp-7) + var(--sp-6)); }
 .row-snooze-title { display: none; }
 /* Its menu ends where the row's button does. */
 .chatp-acts .row-more { position: static; }
 .chatp-acts .row-more-menu { min-width: 236px; white-space: nowrap; }
 .chatp-row.snoozed .chatp-title { color: var(--muted); }
-@media (hover: hover) { :is(.chatp-row-in, .chatp-fold):hover { background: color-mix(in srgb, var(--text) 5%, transparent); } .chatp-line:hover, .chatp-other-boards:hover { background: var(--surface-2); } }
+@media (hover: hover) { :is(.chatp-row-in, .chatp-fold):hover { background: var(--row-on); } .chatp-line:hover, .chatp-other-boards:hover { background: var(--surface-2); } }
 @media (max-width: 720px), (pointer: coarse) {
   .chatp-act, .chatp-fold, .chatp-other-boards { min-height: var(--tap); }
   .row-snooze { width: var(--tap); height: var(--tap); }
   .chatp-acts { gap: var(--sp-3); }
-  .has-act > .chatp-go .chatp-meta { min-height: var(--tap); }
 }
 .chatp-go:active, .chatp-line:active, .chatp-other-boards:active { opacity: 0.75; }
-/* The open ticket stands in a tile of its own. */
-.chatp-side > .chatp-ticket { margin: var(--sp-3) var(--sp-3) var(--sp-3) 0; border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); overflow: hidden; }
+/* The open ticket fills the column. */
+.chatp-side > .chatp-ticket { background: var(--surface); overflow: hidden; }
 /* Full screen: the same box and frame over the whole window, so nothing in the ticket loads again. */
-.chatp-side > .chatp-ticket[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); margin: 0; border: 0; border-radius: 0; }
+.chatp-side > .chatp-ticket[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); }
 /* A preview or a photo has its own × and dims all of the window. */
 .chatp-ticket[data-over="window"] > .chatp-bar { display: none; }
 /* The browser beside the chat (BrowserPane.tsx): the teammates and the tickets step aside, kept as they are. A narrow window
@@ -10965,16 +11031,18 @@ button.tk-go:active { opacity: 0.75; }
 .chatp.narrow.web > :is(.chatp-mates, .chatp-chat) { grid-area: 1 / 1; }
 .chatp.narrow.web > .chatp-side, .chatp.narrow.side-mates.web > .chatp-chat { grid-area: 1 / 2; }
 .chatp-web[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); border: 0; }
+/* The dock stands under the middle of the chat, also between two sides of different widths. */
+.app:has(.chatp.wide) .dock { left: calc(50% + (var(--chatp-l, 300px) - var(--chatp-r, 380px)) / 2); }
 .app:has(.chatp.wide.web) .dock { left: calc(var(--chat-beside) / 2); }
 .chatp-row-answer { padding: 0 0 var(--sp-3); }
-.chatp-row-answer > .tk-answer { padding-inline: var(--sp-3h); }
+.chatp-row-answer > .tk-answer { padding-inline: var(--sp-3); }
 /* A stopped ticket's one button stands where Answer does; words about a failed tap get a line of their own. */
 .chatp-alone { position: relative; }
-.chatp-acts:has(.tk-answer-error) { grid-area: 2 / 1; }
+.chatp-acts:has(.tk-answer-error) { grid-area: 2 / 1 / auto / -1; justify-self: end; }
 .chatp-alone .quick-row { justify-content: flex-end; margin: 0; }
-.chatp-alone .quick-row > button { min-height: 32px; }
+.chatp-alone .quick-row > button { min-height: 36px; }
 @media (max-width: 720px), (pointer: coarse) { .chatp-alone .quick-row > button { min-height: var(--tap); } }
-.chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: calc(var(--shell-height) - var(--sp-3)); padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
+.chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 56px; padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
 .chatp-bar .btn { flex: 0 1 auto; min-width: 0; min-height: var(--tap-desk); }
 .chatp-bar .btn > svg { flex: none; }
 .chatp-bar .btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

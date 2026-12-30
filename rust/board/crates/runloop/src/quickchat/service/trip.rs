@@ -1128,10 +1128,12 @@ impl QuickChats {
     /// The trips of this chat that a turn should know of, "" for none: those the reply now answers aren't among them.
     /// `mates`: the messages to teammates, else its own visits.
     pub(super) fn trips_note(&self, slug: &str, bot: &str, mates: bool) -> String {
-        let l = self.get(slug, &page::home_id(bot)).map(|c| trips(&c)).unwrap_or_default();
+        let (l, since) = self.get(slug, &page::home_id(bot)).map(|c| (trips(&c), fresh::since(&c))).unwrap_or_default();
         let now_answered = self.page_waking(slug, bot).and_then(|w| w.trips);
         let lines: Vec<String> = l
             .iter()
+            // One that was over before the newest fresh start is from the conversation before.
+            .filter(|t| t.state != State::Stopped || t.ended.is_none_or(|e| e > since))
             .filter(|t| t.to.is_empty() != mates && !now_answered.is_some_and(|a| in_group(&l, t, a)))
             .map(|t| {
                 let how = match t.state {
@@ -1139,12 +1141,12 @@ impl QuickChats {
                     State::Back | State::Failed => "over; its answer comes in a turn of its own",
                     State::Stopped => "stopped by the user or by you; no answer comes",
                 };
-                let words = json!(crate::runloop::handoff::cap_chars(&t.words, 300));
+                let words = if t.asked as f64 > since { format!("For: {}", json!(crate::runloop::handoff::cap_chars(&t.words, 300))) } else { "Sent before the user started this chat afresh".into() };
                 if mates {
                     let how = if t.state == State::Away { "still at it" } else { how };
-                    return format!("- {} (exchange {}/{}): {how}. For: {words}", json!(t.to_name), t.board, t.chat);
+                    return format!("- {} (exchange {}/{}): {how}. {words}", json!(t.to_name), t.board, t.chat);
                 }
-                format!("- {} (board {}, visit {}): {how}. For: {words}", json!(t.name), t.board, t.chat)
+                format!("- {} (board {}, visit {}): {how}. {words}", json!(t.name), t.board, t.chat)
             })
             .collect();
         lines.join("\n")

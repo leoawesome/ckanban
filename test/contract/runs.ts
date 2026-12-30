@@ -43,7 +43,7 @@ export interface Step {
   /** The reply as it is typed: each piece a stream event. */
   drafts?: string[];
   outputs?: Record<string, string>;
-  calls?: { method: string; path: string; body?: unknown; waitFile?: string }[];
+  calls?: { method: string; path: string; body?: unknown }[];
   waitFile?: string;
   /** With mode "limit": the limit resets this many seconds from now (negative: it already has). */
   limitResetInS?: number;

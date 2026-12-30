@@ -14,7 +14,7 @@ export function InboxButton({ total, urgent, current, named, onOpen }: {
   return (
     <button type="button" className={named ? "btn ghost icon-label" : "icon-btn topbar-btn"} aria-current={current ? "page" : undefined}
       aria-label={total ? `Inbox, ${inboxSays(total, urgent)}` : "Inbox"} title="Inbox (I)" onClick={onOpen}>
-      <InboxIcon size={16} />{named && "Inbox"}
+      <InboxIcon size={16} />{named && <span className="btn-word">Inbox</span>}
       {!!total && <span className={`topbar-count${urgent > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
     </button>
   );

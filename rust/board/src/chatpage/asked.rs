@@ -120,7 +120,13 @@ impl ChatPage {
         let at = Place { home: home.into(), bot: bot.into() };
         let reading = self.lines.reading(&at);
         let l = reading.newest(time::now_ms() - DAYS * 86_400_000.0, f64::INFINITY, TOLD_ANEW, |l| l["what"] == lines::ASKED);
-        let asked = self.asked_lines(l.into_iter().rev().map(|l| told(l, self.talk_of(l).as_ref())));
+        // After a fresh start: only what came or ended since, and what it is still at.
+        let since = self.d.chats.page_fresh_since(home, bot);
+        let asked = self.asked_lines(l.into_iter().rev().filter_map(|l| {
+            let now = self.talk_of(l);
+            let ended = now.as_ref().and_then(|n| time::value_ms(n.get("at")));
+            (lines::ms(l) > since || ended.is_some_and(|e| e > since) || stands(now.as_ref()) == "away").then(|| told(l, now.as_ref()))
+        }));
         let desk = super::news::desk_text(self.asked_at_desk(&at).iter().map(|k| self.ticket(&k.0, &k.1)).collect());
         [desk, asked].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
     }

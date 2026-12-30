@@ -8,7 +8,9 @@ import { ReplyActions, TimeDivider, Turn } from "../chat/ConvTurn";
 import { UserMessage } from "../chat/MessageActions";
 import { Markdown } from "../chat/Transcript";
 import { replyText } from "../ticket/simplifyText";
-import { ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow } from "./chatRows";
+import { FreshLine, type LineUse } from "./FreshStart";
+import { NewsFold } from "./NewsFold";
+import { foldable, ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow, type NamedTicket } from "./chatRows";
 import { NewsTime, TicketRows } from "./TicketRows";
 import { visitKey, VisitRows, VisitsDone, type VisitUse } from "./Visits";
 import { AskedRow, ExchangeDialog, type ExchangeAt } from "./Exchange";
@@ -21,7 +23,7 @@ export const Words = memo(function Words({ text, writing }: { text: string; writ
 });
 export const shownReply = (text: string) => replyText(splitReplies(text).text);
 
-export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onAsks, onChange, retry, cut, under, visits, who }: {
+export function ChatEntries({ rows, tickets, current, later, round, hit, seen, onOpenTicket, onAsks, onChange, retry, cut, under, visits, line, who }: {
   rows: ChatRow[];
   tickets: Record<string, PageTicket>;
   current: string | null;
@@ -46,6 +48,8 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   under?: ReactNode;
   /** The teammate's visits to other boards. Left out around a search's hit: nothing can be pressed there. */
   visits?: VisitUse;
+  /** The newest fresh start: its line shows and hides what stands above it. */
+  line?: LineUse;
   /** Whose chat it is. */
   who: { bot: string; label: string };
 }) {
@@ -63,10 +67,16 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   const again = (v: PageVisit) => rows.some((r) => r.kind === "reply" && r.uuid === lastVisit.get(visitKey(v)) && v.asked <= Date.parse(r.at) && r.e.visited!.some((d) => visitKey(d) === visitKey(v) && d.state === "failed"));
   const away = (visits?.live ?? []).filter((v) => !again(v));
   const sentBy = (asked: number) => rows.findLast((r) => r.kind === "reply" && r.e.asked === asked)?.uuid;
-  const list = (r: ChatRow, i: number) => r.tickets.some((t) => place(t.key, i) !== "none") && (
-    <TicketRows list={r.tickets} tickets={tickets} place={(k) => place(k, i)} current={current} round={round} chat={{ bot: who.bot, onAsks }} onOpen={onOpenTicket}
+  const list = (r: ChatRow, i: number, some: NamedTicket[] = r.tickets) => some.some((t) => place(t.key, i) !== "none") && (
+    <TicketRows list={some} tickets={tickets} place={(k) => place(k, i)} current={current} round={round} chat={{ bot: who.bot, onAsks }} onOpen={onOpenTicket}
       onHold={(key, inside) => setHeld((h) => (h?.key === key && h.row === r.uuid ? (inside ? h : null) : inside ? { key, row: r.uuid } : h))} />
   );
+  /** The board's news: two or more that ask nothing stand in one line. What needs the user is never folded. */
+  const news = (r: ChatRow, i: number, mark: boolean) => {
+    const calm = r.tickets.filter((t) => foldable(tickets[t.key]));
+    if (calm.length < 2) return list(r, i);
+    return <><NewsFold list={calm} tickets={tickets} open={mark}>{list(r, i, calm)}</NewsFold>{list(r, i, r.tickets.filter((t) => !calm.includes(t)))}</>;
+  };
   const loose = away.filter((v) => !sentBy(v.asked));
   return <>{rows.map((r, i) => {
     const mark = r.kind === "news" ? r.list.some((n) => n.uuid === hit) : r.uuid === hit;
@@ -78,9 +88,9 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
     return (
       <Fragment key={r.uuid}>
         {r.layout.divider && <TimeDivider label={r.layout.divider} />}
-        {r.kind === "user" ? (
+        {r.kind === "fresh" ? <FreshLine e={r.e} use={line} /> : r.kind === "user" ? (
           r.e.queued ? <Queued text={r.e.text} entry={r.uuid} />
-          : <UserMessage at={r.at} text={r.e.text} entry={r.uuid} off={null} seen={r.uuid === lastUser ? seen : undefined} className={mark ? "chatp-hit" : undefined}
+          : <UserMessage copyIcon at={r.at} text={r.e.text} entry={r.uuid} off={null} seen={r.uuid === lastUser ? seen : undefined} className={mark ? "chatp-hit" : undefined}
               onError={(m) => toast(m, { tone: "error" })}><Markdown text={r.e.text} /></UserMessage>
         ) : r.kind === "reply" ? turn(
           <>
@@ -102,9 +112,9 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
                 <button type="button" className="link-btn" onClick={onChange}>Change</button>
               </div>
             )}
-            {r.e.text !== null && shownReply(r.e.text) && <ReplyActions text={() => withoutIds(shownReply(r.e.text!))} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
+            {r.e.text !== null && shownReply(r.e.text) && <ReplyActions copyIcon text={() => withoutIds(shownReply(r.e.text!))} newest={r.uuid === lastReply} lastOfTurn={r.layout.lastReply} />}
           </>,
-        ) : r.kind === "news" ? turn(list(r, i))
+        ) : r.kind === "news" ? turn(news(r, i, mark))
           : r.kind === "asked" ? turn(<AskedRow e={r.e} label={who.label} onOpen={setExchange} />)
           : turn(<div className="reply-text chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span><NewsTime at={r.at} /></div>)}
         {r.uuid === lastReply && under}

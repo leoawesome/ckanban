@@ -54,7 +54,7 @@ function Row({ t, away, leaving, onOpen, onDone, onSnooze }: { t: PageTicket; aw
         {(act || waits) && <div className="chatp-acts">
         {waits && <RowMore snooze label={t.title ?? ""} actions={() => allSnoozes().map((s) => ({ label: s.label, title: s.title, run: () => { onSnooze(t, s.len); } }))} />}
         {/* A message that waits for Send, a key or a connection has no question to answer here: the ticket opens. */}
-        {answers && <button type="button" className={`btn chatp-act${asking ? "" : " primary"}`} aria-expanded={question ? asking : undefined} aria-label={`${asking ? "Close" : "Answer"}: ${t.title}`}
+        {answers && <button type="button" className="btn chatp-act" aria-expanded={question ? asking : undefined} aria-label={`${asking ? "Close" : "Answer"}: ${t.title}`}
           onClick={() => (question ? setListed(asking ? null : key) : onOpen(t, true))}>{asking ? "Close" : "Answer"}</button>}
         {state === "check" && <button type="button" className="btn chatp-act" aria-label={`Mark done: ${t.title}`} onClick={() => onDone(t)}>Mark done</button>}
         {alone && <div className="chatp-alone"><AnswerHere t={t} answer={alone} /></div>}

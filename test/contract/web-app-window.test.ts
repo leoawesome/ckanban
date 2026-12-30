@@ -39,9 +39,7 @@ const press = async (what: string) => {
 const says = (words: string) => shown(`${wv}?.innerText.includes(${JSON.stringify(words)})`);
 /** The page stands there: its address, and a picture of it. */
 const stands = (path: string) => shown(`document.querySelector(".wv-sheet:not([hidden])") && document.activeElement !== ${address} && ${address}.value.endsWith(${JSON.stringify(path)}) && !document.querySelector(".wv-top .spinner")`);
-/** Into the address, its text selected: the app does that a frame after the press, which is late on a busy machine. */
-const intoAddress = async () => { await press(address); await p.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"); };
-const go = async (path: string) => { await intoAddress(); await p.type(t.shop.url + path); await p.eval(`document.querySelector(".wv-address").requestSubmit()`); };
+const go = async (path: string) => { await press(address); await Bun.sleep(100); await p.type(t.shop.url + path); await p.eval(`document.querySelector(".wv-address").requestSubmit()`); };
 const shot = async (name: string) => {
   if (!process.env.SHOTS) return;
   await Bun.sleep(400);
@@ -341,7 +339,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     const ads = await t.another("Bakery ads", TRIAL_ADS);
     const list = `document.querySelector(".wv-found")`, row = (words: string) => `[...document.querySelectorAll(".wv-found-row")].find((b) => b.innerText.includes(${JSON.stringify(words)}))`;
     const chosen = `(${list}?.querySelector("[aria-selected=true]")?.innerText ?? "")`;
-    const types = async (words: string) => { await intoAddress(); await p.type(words); };
+    const types = async (words: string) => { await press(address); await Bun.sleep(100); await p.type(words); };
     const enter = () => p.eval(`document.querySelector(".wv-address").requestSubmit()`);
     const start = async () => { await p.goto("about:blank"); await p.goto(t.chat); };
 
@@ -423,7 +421,8 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await menu();
     await shown(`document.querySelector(".wv-day")`);
     await shot("open-in-phone");
-    await intoAddress();
+    await press(address);
+    await Bun.sleep(100);
     await p.type(`${t.shop.url}/members`);
     await size(390, 465, true);
     await press(chip("Personal"));
@@ -440,7 +439,8 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await shown(`!${wv}`);
     await menu();
     // The list of pages found leaves the row in sight.
-    await intoAddress();
+    await press(address);
+    await Bun.sleep(100);
     await p.type("ads");
     await size(390, 465, true);
     await shown(`document.querySelector(".wv-found")`);

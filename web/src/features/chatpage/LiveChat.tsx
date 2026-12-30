@@ -8,7 +8,7 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { uploadTokens } from "../../lib/attachText";
 import { onTouch, usedLately } from "../../app/newVersion";
-import { api, subscribe, type ChatSaid, type PageChat, type PageTicket, type QuickChat } from "../../lib/api";
+import { api, subscribe, type ChatFresh, type ChatSaid, type PageChat, type PageTicket, type QuickChat } from "../../lib/api";
 import { autoGrowWide, growRoom, onRoomChange } from "../../lib/autoGrow";
 import { draftKey } from "../../lib/drafts";
 import { enterSends, isTouch } from "../../lib/enterSends";
@@ -29,7 +29,9 @@ import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
 import { useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
-import { chatRows, firstNews, isNews, newReply, splitReplies } from "./chatRows";
+import { chatRows, firstNews, isNews, newReply, sinceFresh, splitReplies } from "./chatRows";
+import { COMMAND, FreshWaits, UndoFresh, useClearPicker, WhatsNext } from "./FreshStart";
+import { Marks } from "./Marks";
 import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
 import { useAside } from "./useAside";
@@ -72,7 +74,7 @@ function useRounds(covered: boolean): number {
   return n.current.rounds;
 }
 
-export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, asks, onAsked, onAsks, onChange }: {
+export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, asks, onAsked, onAsks, onChange, freshen }: {
   chat: PageChat;
   home: string;
   data: PageChatData;
@@ -86,12 +88,23 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   onAsked: () => void;
   onAsks: (bot: string, t: TicketToOpen) => void;
   onChange: () => void;
+  /** "Start fresh" in the ⋯ menu: called from there. */
+  freshen: { current: () => void };
 }) {
   const { bot, label } = chat;
   const { view, failed, older, reload, reads: readNo, loadOlder } = data;
   const live = view?.chat ?? null;
   const running = view ? !!live?.running : chat.running;
   const entries = useMemo(() => view?.entries ?? [], [view?.entries]);
+  /** The line whose older messages show ("Show earlier messages"). The next fresh start hides them again. */
+  const [opened, setOpened] = useState<string | null>(null);
+  const { shown: onPage, line, behind, below } = useMemo(() => {
+    const now = sinceFresh(entries, false);
+    return now.line && now.line.id === opened ? sinceFresh(entries, true) : now;
+  }, [entries, opened]);
+  const earlier = !!line && line.id === opened;
+  /** Older pages come by themselves, unless a line hides them. */
+  const more = !line || earlier;
   const key = draftKey(home, `chatpage-${bot}`);
   const [draft, setDraft] = usePersistentState<string>(key, () => "", (v) => !v.trim(), (v) => typeof v === "string");
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -214,9 +227,9 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const first = entries[0]?.uuid ?? "";
+    const first = onPage[0]?.uuid ?? "";
     const { first: before, last: end, height, top } = stood.current;
-    if (before && first !== before && entries.some((e) => e.uuid === before)) el.scrollTop = el.scrollHeight - height + top;
+    if (before && first !== before && onPage.some((e) => e.uuid === before)) el.scrollTop = el.scrollHeight - height + top;
     else if (stickToBottom.current && !pressing.current) {
       el.scrollTop = endOf(el);
       // Held at a question, the new lines are below the window.
@@ -225,13 +238,27 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     else if (end && last && (last.uuid !== end || stream)) setJump({ fresh: true });
     lastGap.current = Math.max(0, endOf(el) - el.scrollTop);
     stood.current = { first, last: last?.uuid ?? "", height: el.scrollHeight, top: el.scrollTop };
-  }, [entries, shown, running, stream, waiting]);
+  }, [onPage, shown, running, stream, waiting]);
   // A first page that doesn't fill the log has nothing to scroll: the messages above come at once.
   useEffect(() => {
     const el = scroller.current;
-    if (el && view?.older && older === "idle" && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + OLDER_AT) loadOlder();
-  }, [view, older, loadOlder]);
-  useAsks({ asks, scroller, view, older, loadOlder, stick: stickToBottom, onThere: onAsked, onMissing: (t) => { onAsked(); onOpenTicket({ ...t, asked: true }); } });
+    if (el && more && view?.older && older === "idle" && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + OLDER_AT) loadOlder();
+  }, [view, older, loadOlder, more]);
+  /** Shown: the line stays in sight, with the messages above it. Hidden: back at the end. */
+  const toLine = useRef(false);
+  const showEarlier = (on: boolean) => {
+    toLine.current = on;
+    stickToBottom.current = !on;
+    setOpened(on ? line!.id : null);
+  };
+  useLayoutEffect(() => {
+    if (!toLine.current) return;
+    toLine.current = false;
+    scroller.current?.querySelector(`[data-entry="${CSS.escape(line?.uuid ?? "")}"]`)?.scrollIntoView({ block: "center" });
+  }, [earlier]);
+  const hidden = useMemo(() => new Set(earlier ? [] : behind.flatMap((e) => (e.kind === "news" ? [e] : e.kind === "reply" ? e.tickets : []).map((t) => `${t.board}/${t.ticketId}`))
+    .filter((k) => !below.some((e) => (e.kind === "news" && k === `${e.board}/${e.ticketId}`) || (e.kind === "reply" && e.tickets.some((t) => k === `${t.board}/${t.ticketId}`))))), [behind, below, earlier]);
+  useAsks({ asks, behind: hidden, reveal: () => { stickToBottom.current = false; setOpened(line!.id); }, scroller, view, older, loadOlder, stick: stickToBottom, onThere: onAsked, onMissing: (t) => { onAsked(); onOpenTicket({ ...t, asked: true }); } });
   const toBottom = () => {
     const el = scroller.current;
     if (!el) return;
@@ -265,8 +292,33 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     // A second reply may come before the board has noted the look at the first.
   }, [reads, unseen, chat.fresh, chat.last?.at, bot]);
 
+  /** `/clear`, at once: there is Undo. While a reply is being written it waits its turn. */
+  const startFresh = async () => {
+    if (sendingNow.current) return;
+    sendingNow.current = true;
+    const before = draft;
+    if (picker.open || draft.trim() === COMMAND) setDraft("");
+    setSending(true);
+    try {
+      const r = await api.freshPageChat(bot);
+      if (r.done === "nothing") toast("There is nothing to clear yet.");
+      stickToBottom.current = true;
+      setBlock(null);
+      await reload();
+    } catch (e: any) {
+      setDraft((now) => now || before);
+      toast(e.message, { tone: "error" });
+    } finally {
+      sendingNow.current = false;
+      setSending(false);
+      if (!isTouch()) composer.current?.focus();
+    }
+  };
+  const picker = useClearPicker(draft, () => void startFresh());
+  freshen.current = () => void startFresh();
   /** Sends the box, `given` (a tapped answer, Retry) without touching it, or a cut-off reply's question again (`token`). */
   const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean; answers?: string } = {}) => {
+    if (o.given === undefined && !o.token && (picker.open || draft.trim() === COMMAND)) return startFresh();
     const text = (o.given ?? (o.token ? "" : draft)).trim();
     if (sendingNow.current || stopping) return;
     if (!o.token && (!text || uploadTokens(text).length || (!o.tapped && (images.uploading || images.interrupted)))) return;
@@ -334,22 +386,22 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
 
   const kept: Unsent | null = live?.accountBlock && !running ? { text: live.accountBlock.unsent, info: live.accountBlock } : null;
   // At a usage limit the board goes on by itself: then nothing was cut off for the user, it only waits.
-  const queued = entries.filter((e): e is ChatSaid => e.kind === "user" && !!e.queued);
-  const held = useHeldWords(kept, chat.runsOn, queued.length);
+  const queued = entries.filter((e) => (e.kind === "user" || e.kind === "fresh") && !!e.queued) as (ChatSaid | ChatFresh)[];
+  const held = useHeldWords(kept, chat.runsOn, queued.filter((e) => e.kind === "user").length);
   const goesOn = held.goesOn;
   const waitsFor = kept ? held.when : undefined;
   // What waits for this reply stands under it, also after the server has it.
   const { rows, dropped } = useMemo(() => {
-    const shownNow = entries.filter((e) => !(e.kind === "user" && e.queued));
+    const shownNow = onPage.filter((e) => !((e.kind === "user" || e.kind === "fresh") && e.queued));
     const end = shownNow.findLast((e) => e.kind === "user" || e.kind === "reply");
     // A reply that only waits and did nothing yet has no row.
     const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved ? end : null;
     return { rows: chatRows(shownNow.filter((e) => e !== empty), undefined, firstNews(entries, newFrom, !view?.older)), dropped: !!empty };
-  }, [entries, goesOn, newFrom, view?.older]);
+  }, [onPage, entries, goesOn, newFrom, view?.older]);
   const lastRow = rows.at(-1);
   // The board's news and reminders after a reply that was cut off don't take its Retry away.
-  const lastSaid = rows.findLast((r) => r.kind === "user" || r.kind === "reply");
-  const cutOff = entries.findLast((e) => (e.kind === "user" && !e.queued) || e.kind === "reply");
+  const lastSaid = rows.slice(rows.findLastIndex((r) => r.kind === "fresh") + 1).findLast((r) => r.kind === "user" || r.kind === "reply");
+  const cutOff = below.findLast((e) => (e.kind === "user" && !e.queued) || e.kind === "reply");
   const token = cutOff?.kind === "reply" && cutOff.incomplete ? cutOff.retry ?? null : null;
   const streaming = !!stream || waiting.length > 0;
   const busy = running || stopping || sending || streaming || shown.length > 0 || !!recovery.failure;
@@ -372,6 +424,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   // A reply after the board's news gets its name line too, as it has once it is saved.
   const afterUser = lastRow?.kind !== "reply" || shown.some((p) => !p.queued);
   askLast.current = !shown.length && !queued.length && !running && !streaming;
+  /** The fresh start that can still be taken back. */
+  const undoable = view?.line?.undo && !queued.length && !shown.length ? view.line.id : null;
   const aside = useAside(scroller, jump && (jump.fresh ? "new" : "arrow"), rows);
   useWorkingRing(scroller, running || !!stream);
 
@@ -387,16 +441,16 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
           setAtEnd(gap < AT_END);
           if (gap < AT_END) setJump(null);
           else if (gap > OLDER_AT) setJump((j) => j ?? { fresh: false });
-          if (el.scrollTop < OLDER_AT && older === "idle") loadOlder();
+          if (el.scrollTop < OLDER_AT && older === "idle" && more) loadOlder();
         }}>
         {!view && !failed && <div className="muted" role="status"><span className="spinner" /> Loading the chat…</div>}
-        {view?.older && (
+        {more && view?.older && (
           <div className="load-earlier" role="status">
             {older === "failed" ? <><span className="small">Couldn't load older messages. </span><button type="button" className="btn ghost small" onClick={loadOlder}>Retry</button></>
               : <span className="muted small">{older === "loading" ? "Loading older messages…" : ""}</span>}
           </div>
         )}
-        {view && !entries.some((e) => e.kind !== "asked") && !shown.length && !running && !streaming && (
+        {view && !line && !entries.some((e) => e.kind !== "asked") && !shown.length && !running && !streaming && (
           <div className="chatp-empty">
             <MateFace who={bot} size={64} />
             <b>{chat.does ? `Give ${label} something to do` : `Tell ${label} what it looks after`}</b>
@@ -406,11 +460,13 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange}
           cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
+          line={line ? { id: line.id, label, earlier, onEarlier: showEarlier } : undefined}
           visits={{ bot, label, live: view?.trips ?? [], onPressed: () => void reload() }}
           seen={(running || streaming) && lastRow?.kind === "user" && !shown.length ? label : undefined}
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
             <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true, answers: asked?.e.uuid })} onEdit={edit} />
           </Turn>} />
+        {line && !earlier && !below.length && !shown.length && !running && !streaming && <WhatsNext bot={bot} />}
         {shown.filter((p) => !p.queued).map((p) => (
           <UserMessage key={p.id} text={p.text} sending={!(p.sent && running)} seen={p.sent && running ? label : undefined} off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
         ))}
@@ -418,10 +474,11 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         {stream && <Turn start={afterUser && !waiting.length} className="live"><div aria-busy="true">{liveView(stream).text && <Words text={liveView(stream).text} writing />}</div></Turn>}
         <ReplyAnnouncer live={!!stream} />
         {running && !stream && <WorkingRow start={afterUser && !waiting.length} startedAt={startedAt} activity={stopping ? "Stopping…" : activity} />}
-        {queued.map((e) => <Queued key={e.uuid} text={e.text} entry={e.uuid} waitsFor={waitsFor} />)}
+        {queued.map((e) => e.kind === "fresh" ? <FreshWaits key={e.uuid} waitsFor={waitsFor} /> : <Queued key={e.uuid} text={e.text} entry={e.uuid} waitsFor={waitsFor} />)}
         {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} waitsFor={waitsFor} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>
+      {!phone && <Marks log={scroller} rows={rows} onJump={() => { stickToBottom.current = false; }} />}
       <div className={`chat-jump${aside ? " aside" : ""}`}>{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
       {failed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
@@ -441,13 +498,16 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       )}
       <SendRecovery failure={recovery.failure} others={recovery.others} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
         dismiss={recovery.dismiss} focus={() => { if (!isTouch()) composer.current?.focus(); }} disabled={sending || stopping || images.uploading || images.interrupted} />
-      <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+      {undoable && <UndoFresh key={undoable} bot={bot} id={undoable} onDone={reload} />}
+      <ChatComposer pickers={picker.list(label)} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
         running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending} context={null}
         hint={<KeyHint keys="C" inset className="qc-compose-hint" />}
         field={{
           placeholder: `Message ${label}`,
           "aria-label": `Message to ${label}`,
+          ...picker.aria,
           onKeyDown: (e) => {
+            if (picker.onKeyDown(e)) return;
             if (!enterSends(e)) return;
             e.preventDefault();
             void send();

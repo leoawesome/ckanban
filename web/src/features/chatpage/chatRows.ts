@@ -1,6 +1,6 @@
 // The chat's rows from its entries: whose turn, the day marks, the board's news in a row together, and which row of a ticket is
 // its newest (only that one has buttons). No React here, so the tests need no page.
-import type { ChatAsked, ChatEntry, ChatNews, ChatReminder, ChatReply, ChatSaid, PageChat, PageTicket } from "../../lib/api";
+import type { ChatAsked, ChatEntry, ChatFresh, ChatNews, ChatReminder, ChatReply, ChatSaid, PageChat, PageTicket } from "../../lib/api";
 import { plainPreview } from "../../lib/time";
 import { dividerLabel, layoutTurns, type TurnLayout } from "../chat/chatTurns";
 
@@ -15,6 +15,7 @@ export type ChatRow = { uuid: string; at: string; layout: TurnLayout; tickets: N
   | { kind: "reply"; e: ChatReply }
   | { kind: "reminder"; e: ChatReminder }
   | { kind: "asked"; e: ChatAsked }
+  | { kind: "fresh"; e: ChatFresh }
   /** The board's lines that came one after another. */
   | { kind: "news"; list: ChatNews[] });
 
@@ -33,6 +34,23 @@ export function firstNews(entries: ChatEntry[], seen: string | null, whole: bool
   return entries.find((e) => isNews(e) && after(e))?.uuid ?? null;
 }
 
+/**
+ * What a chat shows after `/clear`: everything below its newest line. Another teammate's exchange that goes on, or ended
+ * after the line, stands below it too. `behind`: the entries above it, on screen after "Show earlier messages" (`earlier`).
+ */
+export function sinceFresh(entries: ChatEntry[], earlier: boolean): { shown: ChatEntry[]; line: ChatFresh | null; behind: ChatEntry[]; below: ChatEntry[] } {
+  const at = entries.findLastIndex((e) => e.kind === "fresh" && !e.queued);
+  if (at < 0) return { shown: entries, line: null, behind: [], below: entries };
+  const line = entries[at] as ChatFresh;
+  const goesOn = (e: ChatEntry) => e.kind === "asked" && (e.state === "away" || (!!e.ended && Date.parse(e.ended) > Date.parse(line.at)));
+  const above = entries.slice(0, at);
+  const behind = above.filter((e) => !goesOn(e)), below = [...above.filter(goesOn), ...entries.slice(at + 1)];
+  return { shown: earlier ? [...behind, line, ...below] : [line, ...below], line, behind, below };
+}
+
+/** A line of the board that asks nothing of the user now can stand in a folded one. */
+export const foldable = (t: PageTicket | undefined) => !t || (t.state !== "asks" && t.state !== "stuck" && !t.answer);
+
 /** `fresh`: the entry the "New" line stands over (`firstNews`). */
 export function chatRows(entries: ChatEntry[], now = Date.now(), fresh: string | null = null): ChatRow[] {
   const rows: Omit<ChatRow, "layout">[] = [];
@@ -50,10 +68,10 @@ export function chatRows(entries: ChatEntry[], now = Date.now(), fresh: string |
     } else rows.push({ uuid: e.uuid, at: e.at, kind: e.kind, e, tickets: e.kind === "reply" ? e.tickets.map(named) : [] } as Omit<ChatRow, "layout">);
   }
   const from = (r: Omit<ChatRow, "layout">) => (r as ChatRow).kind === "news" ? (r as Extract<ChatRow, { kind: "news" }>).list[0].at : r.at;
-  const layout = layoutTurns(rows.map((r) => ({ speaker: r.kind === "user" ? "user" : "teammate", at: r.at, from: from(r), reply: r.kind === "reply" })), now);
+  const layout = layoutTurns(rows.map((r) => ({ speaker: r.kind === "user" ? "user" : r.kind === "fresh" ? "line" : "teammate", at: r.at, from: from(r), reply: r.kind === "reply" })), now);
   return rows.map((r, i) => {
     const time = dividerLabel(from(r), now);
-    const divider = r.uuid === fresh ? `New · ${time}` : i ? layout[i].divider : time;
+    const divider = r.kind === "fresh" ? null : r.uuid === fresh ? `New · ${time}` : i ? layout[i].divider : time;
     return { ...r, layout: { ...layout[i], divider } } as ChatRow;
   });
 }

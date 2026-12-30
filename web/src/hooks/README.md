@@ -5,4 +5,5 @@ React `use*` hooks shared by more than one feature (`usePhone`, `useNow`, `usePe
 `useLoadAgain`: a view with "Couldn't load ..." loads by itself once the board answers again, one new try for each error. Keep the error's text while the new try runs: if it goes and comes back, that counts as a new error, and a request that keeps failing is asked for ever.
 `useSafeClear.ts`: the Inbox's pause after a cleared row, and `doneClick` / `clickAfterDone`, the same pause after a click on Mark done on the board or in a ticket.
 `useKeptActive.ts`: a list with a lit row (`Select`, the board switcher) keeps the same row lit when its rows change places, and scrolls to it only when another one is lit.
+`useDragEdge.ts`: an edge between two columns that the mouse, a finger or the arrow keys move and a double-click resets (a ticket's side panels, the Chat page). It holds the width while dragged; the caller gives the limits and saves.
 A hook only one feature uses lives in that feature's folder.

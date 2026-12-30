@@ -461,6 +461,10 @@ export const api = {
     req<(QuickChat & { sentBefore?: string }) | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m, signal),
   /** `reply`: the one on screen (`QuickChat.reply`). `stopped` false: another one runs by now, or none. An older board doesn't say. */
   stopPageChat: (bot: string, reply?: string) => req<{ ok: true; stopped?: boolean }>("POST", `${pageChatAt(bot)}/stop`, { reply }),
+  /** `/clear`. `waits`: it takes its turn after the reply that is being written; `nothing`: there is nothing to clear. */
+  freshPageChat: (bot: string) => req<{ done: "now" | "waits" | "nothing"; id?: string }>("POST", `${pageChatAt(bot)}/fresh`, {}),
+  /** 409 once a message was sent since. */
+  undoFreshPageChat: (bot: string, id: string) => req<{ done: "now" | "waits" }>("POST", `${pageChatAt(bot)}/fresh/undo`, { id }),
   /** A teammate's visit to another board (`PageVisit`): no answer comes from a stopped one. */
   stopVisit: (bot: string, board: string, chat: string) => req<{ ok: true; stopped: boolean }>("POST", `${pageChatAt(bot)}/trips/${encodeURIComponent(board)}/${encodeURIComponent(chat)}/stop`, {}),
   visitAgain: (bot: string, board: string, chat: string) => req<{ ok: true }>("POST", `${pageChatAt(bot)}/trips/${encodeURIComponent(board)}/${encodeURIComponent(chat)}/again`, {}),

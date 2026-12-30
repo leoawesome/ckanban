@@ -8,6 +8,7 @@ import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 import { PANEL_MIN, panelLabel, panelPlace, PANELS, whereHint, type PanelId } from "../../app/panelState";
 import { TerminalView } from "../browsers/TerminalView";
+import { useDragEdge } from "../../hooks/useDragEdge";
 import type { Panels } from "../../hooks/usePanels";
 
 /** What the floating panel and the phone's panel screen need from the App. */
@@ -73,38 +74,10 @@ export default function SidePanels(props: PanelsProps & { windowWidth: number; t
   if (open && !seen.includes(open)) setSeen([...seen, open]);
 
   const place = panelPlace(panels.state.width, windowWidth, ticketWidth);
-  // Width: drag the left edge (or ←/→ on it, Shift for bigger steps); double-click resets. Saved when the drag ends.
-  const [drag, setDrag] = useState<number | null>(null);
-  const width = drag ?? place.width;
-  const fit = (w: number) => panelPlace(w, window.innerWidth, ticketWidth).width;
-  const edge = {
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
-      setDrag(place.width);
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      if (drag !== null) setDrag(fit(window.innerWidth - place.right - e.clientX));
-    },
-    onPointerUp: () => {
-      if (drag === null) return;
-      panels.setWidth(drag);
-      setDrag(null);
-    },
-    onDoubleClick: () => panels.setWidth(null),
-    onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      e.preventDefault();
-      const step = e.shiftKey ? 120 : 40;
-      panels.setWidth(fit(place.width + (e.key === "ArrowLeft" ? step : -step)));
-    },
-  };
-  useEffect(() => {
-    if (drag === null) return;
-    const stop = () => setDrag(null);
-    window.addEventListener("blur", stop);
-    return () => window.removeEventListener("blur", stop);
-  }, [drag !== null]);
+  const { width, dragging, edge } = useDragEdge({
+    width: place.width, grows: "ArrowLeft", widthAt: (x) => window.innerWidth - place.right - x,
+    fit: (w) => panelPlace(w, window.innerWidth, ticketWidth).width, save: panels.setWidth,
+  });
 
   // Closing gives the keyboard back to the ticket panel when one is open, else to the panel's top bar icon.
   const close = () => {
@@ -127,11 +100,9 @@ export default function SidePanels(props: PanelsProps & { windowWidth: number; t
   };
 
   return (
-    <aside ref={aside} className={`side-panels${drag !== null ? " resizing" : ""}`} style={{ width, right: place.right, top }} hidden={!open}
+    <aside ref={aside} className={`side-panels${dragging ? " resizing" : ""}`} style={{ width, right: place.right, top }} hidden={!open}
       aria-label={open ? `${panelLabel(open)} panel` : "Panel"} tabIndex={-1} onKeyDown={onEsc}>
-      <div className="side-panels-resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabIndex={0}
-        aria-valuenow={width} aria-valuemin={PANEL_MIN} title="Drag (or ←→) to resize · double-click to reset" {...edge}
-        onPointerCancel={edge.onPointerUp} />
+      <div className="side-panels-resize" aria-label="Resize the panel" aria-valuemin={PANEL_MIN} title="Drag (or ←→) to resize · double-click to reset" {...edge} />
       {PANELS.filter((p) => seen.includes(p.id)).map((p) => (
         <PanelFrame key={p.id} id={p.id} props={props} visible={open === p.id} onClose={close} />
       ))}

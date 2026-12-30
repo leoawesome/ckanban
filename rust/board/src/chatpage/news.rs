@@ -693,7 +693,8 @@ impl ChatPage {
         let last = (1..=rows).rev().take(20).filter_map(|n| chats.page_row(home, bot, n).ok()).find(|r| r["assistant"].is_string());
         let now = time::now_ms();
         let from = last.and_then(|r| r["sourceMs"].as_f64().filter(|m| *m > 0.0).or_else(|| time::value_ms(r.get("at")))).unwrap_or(0.0);
-        let (told, from) = (from, from.max(now - SINCE_DAYS * 86_400_000.0));
+        // What teammates wrote before a fresh start of the chat isn't told any more; how the tickets are is.
+        let (told, from) = (from.max(chats.page_fresh_since(home, bot)), from.max(now - SINCE_DAYS * 86_400_000.0));
         let mut seen: HashSet<Key> = HashSet::new();
         let at = Place { home: home.into(), bot: bot.into() };
         let news = self.lines.since(&at, from);

@@ -38,6 +38,7 @@ use crate::sessions::js;
 mod ticket_draft;
 mod title;
 mod home;
+pub mod fresh;
 pub mod page;
 mod routines;
 pub(crate) mod side;
@@ -644,11 +645,12 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeTrips","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeFresh","homeMissed","homeTrips","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
-        if run.is_none() && let Some(token)=c.get("homePending").and_then(|t|t.get("token")) {
+        // One from before a fresh start keeps its Try again in its own place only.
+        if run.is_none() && let Some(token)=c.get("homePending").filter(|t| t["sourceMs"].as_f64().is_none_or(|m| m > fresh::since(c))).and_then(|t|t.get("token")) {
             out.insert("homeRetry".into(),token.clone());
         }
         let title = c.get("title").filter(|v| !v.is_null());

@@ -99,7 +99,7 @@ test("the teammates: who is main, the last line, and what needs the user", async
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
   await until(() => rows()[0]?.textContent!.includes("1 needs you"));
-  expect(rows()[0].textContent).toMatch(/Pip.*Opus 5.6.*, Main teammate.*, On it\.(?!.*CKANBAN).*1 needs you.*2/);
+  expect(rows()[0].textContent).toMatch(/Pip, Main teammate.*Opus 5.6.*, On it\.(?!.*CKANBAN).*1 needs you.*2/);
   expect(rows()[1].textContent).toContain("Ready to check: Rose boxes");
   rows()[1].click();
   await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss");
@@ -143,7 +143,7 @@ test("the model stands in the list and in the header; a quiet teammate says what
   rows[1].click();
   (await until(() => button("More for Moss"))).click(); await settled();
   expect(document.querySelector(".chatp-who small")!.textContent).toBe("Codex default · Sorts customer mail");
-  expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["What Moss keeps in mind", "Open Moss in Team", "Make main"]);
+  expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["Start freshSame as /clear", "What Moss keeps in mind", "Open Moss in Team", "Make main"]);
 });
 
 test("a home board starts the line in the list and stands in the header, on a phone after the model; its changes are read", async () => {
@@ -209,7 +209,7 @@ test("the main teammate stands in a tile, the others under a heading; alone it h
   await open();
   expect(leads()).toBe("Pip");
   expect(document.querySelector(".chatp-others")).toBeNull();
-  expect(lead().querySelector(".chatp-said + .chatp-mate-line")).toBeNull();
+  expect(lead().querySelector("i")).toBeNull();
   chats = [...chats, mate(MOSS, "Moss")];
   await event({ type: "chatpage.updated", bot: null });
   await until(() => document.querySelector(".chatp-others")?.textContent === "Others");
@@ -582,6 +582,7 @@ test("a finished ticket's newest row keeps its result; an older place stays a na
   entries = [reply("r1", "On it.", { tickets: [named("Menu")] }), said("u1", "Thanks"), { ...newsOf("n1", "Menu"), what: "done" }, { ...newsOf("n2", "Sign"), what: "done" }];
   tickets = [ticket("Menu", "done", { status: "done", ask: "Try this: Open the menu." }), ticket("Sign", "done", { status: "done" })];
   await open();
+  (await until(() => document.querySelector<HTMLElement>(".chatp-news"))).click();
   await until(() => document.querySelector(".tk-result"));
   expect([...document.querySelectorAll(".chat-log .tk")].map((e) => [e.className, e.querySelector(".tk-ask")?.textContent ?? null])).toEqual([["tk name", null], ["tk full", "Try this: Open the menu."], ["tk", null]]);
 });
@@ -1233,6 +1234,9 @@ const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const told = (id: string, min: number) => ({ uuid: `n-${id}`, at: ago(min), kind: "news", what: "ready", board: "shop", ticketId: id, title: id, text: "" });
 /** The chat's time lines and what stands in it, in order. */
 const inOrder = () => [...document.querySelectorAll(".chat-log .time-divider, .chat-log .tk-title, .chat-log .tk.name, .chat-log .conv-msg.user")].map((e) => e.classList.contains("time-divider") ? (/^New · /.test(e.textContent!) ? "NEW" : "time") : e.textContent!.trim());
+/** The board's news in a row stands in one line: opened, as a click does. */
+const unfold = () => document.querySelectorAll<HTMLElement>(".chatp-news[aria-expanded=false]").forEach((b) => b.click());
+const shows = (id: string) => until(() => { unfold(); return inOrder().includes(id); });
 const setVisible = (v: "visible" | "hidden") => {
   Object.defineProperty(document, "visibilityState", { value: v, configurable: true });
   document.dispatchEvent(new Event("visibilitychange"));
@@ -1355,7 +1359,7 @@ test("a New line stands where the news since the last look begins, and stays onc
   entries = [told("a", 12), told("b", 11), told("c", 10), { ...said("u", "Good night"), at: ago(7) }, told("d", 6), told("e", 5), told("f", 4)];
   await open();
   const want = ["time", "a", "b", "c", "Good night", "NEW", "d", "e", "f"];
-  await until(() => inOrder().includes("f"));
+  await shows("f");
   expect(inOrder()).toEqual(want);
   await until(() => sent("/seen").length === 1);
   chats = [mate(PIP, "Pip", { fresh: 0, seenAt: ago(0) })];
@@ -1366,7 +1370,7 @@ test("a New line stands where the news since the last look begins, and stays onc
   entries = [...entries, told("g", 0)];
   chats = [mate(PIP, "Pip", { fresh: 1, seenAt: ago(0.01) })];
   await event({ type: "chatpage.updated", bot: PIP });
-  await until(() => inOrder().includes("g"));
+  await shows("g");
   expect(inOrder()).toEqual([...want, "g"]);
 });
 
@@ -1374,13 +1378,13 @@ test("in a row of news the New line stands between the old and the new; without 
   entries = ["a", "b", "c", "d", "e", "f"].map((id, i) => told(id, 9 - i));
   chats = [mate(PIP, "Pip", { fresh: 3, seenAt: ago(6.5) })];
   await open();
-  await until(() => inOrder().includes("f"));
+  await shows("f");
   expect(inOrder()).toEqual(["time", "a", "b", "c", "NEW", "d", "e", "f"]);
   root.unmount(); document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
   chats = [mate(PIP, "Pip", { fresh: 6, seenAt: null })];
   await open();
-  await until(() => inOrder().includes("f"));
+  await shows("f");
   expect(inOrder()).toEqual(["time", "a", "b", "c", "d", "e", "f"]);
 });
 
@@ -1391,11 +1395,11 @@ test("news while he looks makes no New line; news while the window is hidden, or
     entries = [...entries, told(id, 0)];
     chats = [mate(PIP, "Pip", { fresh: 1, seenAt })];
     await event({ type: "chatpage.updated", bot: PIP });
-    await until(() => inOrder().includes(id));
+    await shows(id);
     await settled(400);
   };
   await open();
-  await until(() => inOrder().includes("a"));
+  await shows("a");
   await more("b", ago(1));
   expect(inOrder()).toEqual(["time", "a", "b"]);
   const between = ago(0);
@@ -1414,7 +1418,7 @@ test("news while he looks makes no New line; news while the window is hidden, or
     entries = [...entries, { ...told("d", 0), at: new Date(real() + 10 * 60_000).toISOString() }];
     chats = [mate(PIP, "Pip", { fresh: 1, seenAt: then })];
     await event({ type: "chatpage.updated", bot: PIP });
-    await until(() => inOrder().includes("d"));
+    await shows("d");
     await settled(400);
     expect(inOrder().slice(-3)).toEqual(["c", "NEW", "d"]);
   } finally { Date.now = real; }
@@ -1424,7 +1428,7 @@ test("back at a phone's window, news that is read only after the connection is b
   entries = [told("a", 9)];
   chats = [mate(PIP, "Pip", { seenAt: ago(5) })];
   await open();
-  await until(() => inOrder().includes("a"));
+  await shows("a");
   try {
     setVisible("hidden");
     await settled();

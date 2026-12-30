@@ -62,6 +62,8 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("DELETE", []) => d.list_chat(&at, false).map(|v| (200, v)),
                     ("POST", ["messages"]) => d.send(&at, &sent()?).map(|v| (202, v)),
                     ("POST", ["stop"]) => Ok((200, d.stop(&at, &sent().unwrap_or_default()))),
+                    ("POST", ["fresh"]) => d.start_afresh(&at).map(|v| (200, v)),
+                    ("POST", ["fresh", "undo"]) => d.undo_afresh(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
                     ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["send-file"]) => d.send_file(&at, &sent()?).map(|v| (201, v)),

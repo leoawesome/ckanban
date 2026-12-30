@@ -124,18 +124,18 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   );
 }
 
-/** Copies the reply as shown (or a message: label, onCopied); ✓ for a moment after. icon false: words only, "✓ Copied". */
+/** Copies the reply as shown (or a message: label, onCopied); ✓ for a moment after. icon false: words only, "✓ Copied"; "only": no words. */
 export function CopyButton({ text, label = "Copy this reply", icon = true, onCopied }: {
   text: () => string;
   label?: string;
-  icon?: boolean;
+  icon?: boolean | "only";
   onCopied?: () => void;
 }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <button type="button" className={`act-btn${done ? " copied" : ""}`} aria-label={done ? "Copied" : label}
+    <button type="button" className={`act-btn${icon === "only" ? " icon-only" : ""}${done ? " copied" : ""}`} aria-label={done ? "Copied" : label} title={icon === "only" ? label : undefined}
       onClick={async () => {
         if (!(await copy(text()))) return void toast("Couldn't copy: select the text and copy it instead", { tone: "error" });
         setDone(true);
@@ -143,7 +143,7 @@ export function CopyButton({ text, label = "Copy this reply", icon = true, onCop
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setDone(false), 1500);
       }}>
-      {icon ? <>{done ? <CheckIcon size={14} /> : <CopyIcon size={14} />} {done ? "Copied" : "Copy"}</> : done ? "✓ Copied" : "Copy"}
+      {icon === "only" ? (done ? <CheckIcon size={16} /> : <CopyIcon size={16} />) : icon ? <>{done ? <CheckIcon size={14} /> : <CopyIcon size={14} />} {done ? "Copied" : "Copy"}</> : done ? "✓ Copied" : "Copy"}
     </button>
   );
 }
@@ -152,8 +152,10 @@ export function CopyButton({ text, label = "Copy this reply", icon = true, onCop
  * "Copy · Say it simpler" under a reply. On a computer it shows on hover or focus (always on the newest reply); on a
  * phone, under the last reply of each turn. active: something is going on in it (simplifying, simpler version shown).
  */
-export function ReplyActions({ text, simpler, extra, newest, lastOfTurn, active }: {
+export function ReplyActions({ text, copyIcon, simpler, extra, newest, lastOfTurn, active }: {
   text: () => string;
+  /** Copy is its icon alone. */
+  copyIcon?: boolean;
   simpler?: ReactNode;
   /** One more action after them (a side chat's "Add to ticket chat"). */
   extra?: ReactNode;
@@ -163,7 +165,7 @@ export function ReplyActions({ text, simpler, extra, newest, lastOfTurn, active 
 }) {
   return (
     <div className={`reply-actions${newest ? " newest" : ""}${lastOfTurn ? " last-of-turn" : ""}${active ? " active" : ""}`}>
-      <CopyButton text={text} />
+      <CopyButton text={text} icon={copyIcon ? "only" : true} />
       {simpler}
       {extra}
     </div>

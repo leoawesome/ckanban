@@ -27,7 +27,9 @@ export function mergeNewest(prev: PageChatView | null, r: PageChatView): PageCha
   if (at < 0) return { ...r, entries: r.entries.map((e) => prev.entries.find((p) => same(p, e)) ?? e) };
   const known = new Map(prev.entries.map((e) => [e.uuid, e]));
   const entries = r.entries.map((e) => { const p = known.get(e.uuid); return p && same(p, e) ? p : e; });
-  return { ...r, entries: [...prev.entries.slice(0, at), ...entries], older: prev.older, tickets: { ...prev.tickets, ...r.tickets } };
+  // An undone fresh start leaves the older entries too, and only the newest one can still be undone.
+  const kept = prev.entries.slice(0, at).flatMap((e): ChatEntry[] => (e.kind !== "fresh" ? [e] : !r.line || e.at > r.line.at ? [] : e.undo ? [{ ...e, undo: false }] : [e]));
+  return { ...r, entries: [...kept, ...entries], older: prev.older, tickets: { ...prev.tickets, ...r.tickets } };
 }
 const same = (a: ChatEntry, b: ChatEntry) => a.uuid === b.uuid && JSON.stringify(a) === JSON.stringify(b);
 

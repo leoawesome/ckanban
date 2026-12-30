@@ -87,7 +87,7 @@ interface MateProps { c: PageChat; tickets: PageTicket[] | null; open: boolean }
 function RowInside({ c, tickets, open }: MateProps) {
   const { said, model, time, state, fresh, dot, replied } = mateWords(c, tickets, open);
   return <>
-    <span className="chatp-mate-face"><MateFace who={c.bot} size={32} /></span>
+    <span className="chatp-mate-face"><MateFace who={c.bot} size={40} /></span>
     <span className="chatp-mate-text">
       <span className="chatp-mate-line"><b>{c.label}</b>{model}{time}</span>
       <span className="chatp-mate-line"><small>{said}</small>{state}{fresh}{dot}{replied}</span>
@@ -114,12 +114,10 @@ function MainTile({ c, tickets, mates, open, onPick, dragged }: MateProps & { ma
   const { said, model, time, state, fresh, dot, replied } = mateWords(c, tickets, open, mates);
   return (
     <button ref={setNodeRef} type="button" className={`chatp-mate chatp-lead${unread(c, open) ? " unread" : ""}`} aria-current={open ? "true" : undefined} onClick={() => onPick(c.bot)}>
-      <MateFace who={c.bot} size={56} />
+      <span className="chatp-mate-face"><MateFace who={c.bot} size={40} /></span>
       <span className="chatp-mate-text">
-        <span className="chatp-mate-line"><b>{c.label}</b>{model}{time}</span>
-        <span className="chatp-main"><StarIcon size={12} aria-hidden /><span className="sr-only">, </span>Main teammate{dot}</span>
-        <span className="chatp-said"><span className="sr-only">, </span>{said}{replied}</span>
-        {(state || fresh) && <span className="chatp-mate-line">{state}{fresh}</span>}
+        <span className="chatp-mate-line"><b>{c.label}</b><span className="chatp-main"><StarIcon size={12} aria-hidden /><span className="sr-only">, </span><span className="chatp-main-word">Main</span><span className="sr-only"> teammate</span></span>{model}{time}</span>
+        <span className="chatp-mate-line"><small className="chatp-said"><span className="sr-only">, </span>{said}</small>{state}{fresh}{dot}{replied}</span>
       </span>
       {dragged && <span className={`chatp-drop${isOver ? " over" : ""}`} aria-hidden><StarIcon size={16} /><span>Make {dragged.label} main</span></span>}
     </button>

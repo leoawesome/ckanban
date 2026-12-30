@@ -309,6 +309,7 @@ impl QuickChats {
         // A Try again kept for after a wake is used up by whatever is asked now: left behind, it would send a later
         // question without a press.
         c.shift_remove("homeRetryNext");
+        fresh::wrote(c);
         let pending = c.get("homePending").filter(|v| v.is_object());
         if let Some(token) = retry {
             if pending.and_then(|t| t["token"].as_str()) != Some(token) {
@@ -319,7 +320,8 @@ impl QuickChats {
             c.shift_remove("homeStamp");
         } else {
             self.archive_question(slug, cid, c)?;
-            let ms = now_ms() as u64;
+            // After a fresh start of this very moment.
+            let ms = (now_ms() as u64).max(fresh::since(c) as u64 + 1);
             c.insert("homeSourceMs".into(), json!(ms));
             c.insert(
                 "homePending".into(),
@@ -409,6 +411,9 @@ impl QuickChats {
         }
         patch.insert("homePending".into(), Value::Null);
         patch.insert("homeTurns".into(), json!(n));
+        if fresh::missed(c).is_some() {
+            patch.insert("homeMissed".into(), Value::Null);
+        }
         Ok(())
     }
     pub(super) fn handover(
@@ -420,6 +425,7 @@ impl QuickChats {
     ) -> io::Result<String> {
         let mut out = String::new();
         let n = count(c);
+        let cutoff = cutoff.max(fresh::since(c) as u64);
         for i in n.saturating_sub(3)..n {
             let t = self.turn(slug, cid, i + 1)?;
             if number(&t["sourceMs"])? <= cutoff {
@@ -470,6 +476,7 @@ impl QuickChats {
         }
         let note = on_page.then(|| self.page_note(slug, id, at));
         if c.get("homeStamp") == Some(&stamp) && !(on_page && page::is_long(c, now_ms())) {
+            let note = note.map(|n| self.page_missed(slug, id, c).map(|m| n + &m)).transpose()?;
             return Ok((c.clone(), memory, note));
         }
         if on_page {
@@ -484,8 +491,10 @@ impl QuickChats {
         let mut patch = obj(
             json!({"homeStamp":stamp,"sessionId":text::random_uuid(),"started":false,"carryChat":false,"provider":bot.profile.agent.provider}),
         );
-        if c.contains_key("homeSize") {
-            patch.insert("homeSize".into(), Value::Null);
+        for k in ["homeSize", "homeMissed"] {
+            if c.contains_key(k) {
+                patch.insert(k.into(), Value::Null);
+            }
         }
         let saved = self
             .patch(slug, cid, patch)

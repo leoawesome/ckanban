@@ -10,9 +10,12 @@ const WAIT_MS = 15_000;
 /** So many older pages at most: a question that stood that long ago opens in its ticket. */
 const PAGES = 10;
 
-export function useAsks({ asks, scroller, view, older, loadOlder, stick, onThere, onMissing }: Pick<PageChatData, "view" | "older" | "loadOlder"> & {
+export function useAsks({ asks, behind, reveal, scroller, view, older, loadOlder, stick, onThere, onMissing }: Pick<PageChatData, "view" | "older" | "loadOlder"> & {
   asks: Asks | undefined;
   scroller: RefObject<HTMLElement | null>;
+  /** Tickets named only above a fresh start's line, which hides them, and the way to show them. */
+  behind: ReadonlySet<string>;
+  reveal: () => void;
   /** The chat follows its end while this is true. */
   stick: { current: boolean };
   onThere: () => void;
@@ -41,9 +44,10 @@ export function useAsks({ asks, scroller, view, older, loadOlder, stick, onThere
       row.querySelector<HTMLElement>(".tk-go")?.focus({ preventScroll: true });
       return onThere();
     }
+    if (behind.has(key)) return reveal();
     if (view.older && older === "idle" && pages.current < PAGES) {
       pages.current++;
       loadOlder();
     }
-  }, [key, view, older]);
+  }, [key, view, older, behind]);
 }

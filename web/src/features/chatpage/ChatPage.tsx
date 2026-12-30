@@ -9,6 +9,7 @@ import type { ChatPageState } from "../../lib/api";
 import { ChatCorner, type ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
+import { ColumnEdges } from "./ColumnEdges";
 import { FileLinksProvider, type FilePane, type OpenFile } from "../files/FileViewer";
 import { placeForPages } from "../webview/openInApp";
 import type { ChatPlace, TicketToOpen } from "./place";
@@ -21,7 +22,7 @@ import { keyOf, useAllTickets } from "./useAllTickets";
 import type { ChatPageData } from "./useChatPage";
 import { watchScrolling } from "../../lib/scrollLine";
 
-/** Both sides and a chat of 560px: what the drawing needs. Narrower, one side shows at a time. */
+/** Both sides and a chat with room for the dock. Narrower, one side shows at a time. */
 const WIDE = 1280;
 
 /** Whether the page has room for three columns. */
@@ -147,6 +148,7 @@ function Page({ page, state, phone, tools, web, onWeb, onDirty, covered, place, 
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
         onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} onOpenTeammate={onOpenTeammate} />
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
+      {!phone && !web && !file && <ColumnEdges page={ref} only={wide ? null : side} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
       </FileLinksProvider>

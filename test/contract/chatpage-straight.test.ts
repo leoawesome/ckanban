@@ -184,9 +184,9 @@ test("a plain answer goes in, to a form and to a question in words, also with th
   await goes("Window sign", `${name("Window sign")} asks: which colour, red or blue?`);
   await goes("Shop awning", `**Shop awning** (${ids["Shop awning"]}) asks: which colour?\n\nThen ${name("Shop awning")} goes on.`);
   await goes("Gift ribbon", `${name("Gift ribbon")}: which ribbon do you want?`);
-  // A command, and a ticket that asks nothing any more.
+  // A command (/clear is the page's own), and a ticket that asks nothing any more.
   await ask(`${name("Market stall")}: which colour?`);
-  const [slash] = await k.say("/clear", [answer(ids["Market stall"]!)]);
+  const [slash] = await k.say("/compact", [answer(ids["Market stall"]!)]);
   expect(slash!.data.error).toContain("would run as a command");
   await ask(`${name("Window sign")}: which colour?`);
   const [none] = await k.say("Green", [answer(ids["Window sign"]!)]);

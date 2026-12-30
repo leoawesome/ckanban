@@ -53,6 +53,8 @@ export interface PageChatView {
   tickets: Record<string, PageTicket>;
   /** The teammate's visits to other boards that have no answer yet, oldest first; not those the user stopped. */
   trips?: PageVisit[];
+  /** The newest fresh start (`/clear`), also when its line stands in older entries; null: none. */
+  line?: { id: string; at: string; undo: boolean } | null;
 }
 
 /** A teammate's visit to another board (the server's word is trip). `chat`: its own chat there. */
@@ -81,7 +83,7 @@ export interface PageVisit {
 /** One that has its answer, on that answer. `took` in ms. */
 export interface VisitDone { board: string; name: string; chat: string; state: "back" | "failed" | "stopped"; took: number | null; why?: string; to?: { bot: string; label: string } }
 
-export type ChatEntry = ChatSaid | ChatReply | ChatNews | ChatReminder | ChatAsked;
+export type ChatEntry = ChatSaid | ChatReply | ChatNews | ChatReminder | ChatAsked | ChatFresh;
 export interface ChatSaid {
   uuid: string; at: string; kind: "user"; text: string;
   /** Sent while a reply was on its way: it goes when that one is done. */
@@ -111,6 +113,9 @@ export interface ChatAsked {
   uuid: string; at: string; kind: "asked"; from: { bot: string; label: string }; board: string; chat: string; text: string;
   state: "away" | "back" | "failed" | "stopped" | "gone"; ended: string | null;
 }
+/** The user started the chat afresh (`/clear`): what stands above it is out of the teammate's sight, not gone. `id`: for Undo,
+ *  which `undo` says is still possible. `queued`: it waits for the reply before it. */
+export interface ChatFresh { uuid: string; at: string; kind: "fresh"; id: string; undo: boolean; queued?: true }
 /** GET .../talks/:board/:chat, oldest first. `by`: who wrote first; `byUser`: a message of the user started it. */
 export interface Exchange { board: string; chat: string; by: string; byUser: boolean; entries: ExchangeLine[]; older: number | null }
 export interface ExchangeLine { n: number; at: string; what: "said" | "failed" | "stopped"; from: string; fromName: string; to: string; toName: string; text: string }

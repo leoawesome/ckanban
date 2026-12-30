@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { ChatEntry, ChatNews } from "../../lib/api";
+import type { ChatEntry, ChatNews, PageTicket } from "../../lib/api";
 import { dividerLabel } from "../chat/chatTurns";
-import { chatRows, firstNews, newestRows, newReply, oneLine, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
+import { chatRows, firstNews, foldable, newestRows, newReply, oneLine, sinceFresh, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -116,4 +116,29 @@ test("a line that a ticket asks in another teammate's chat is a row, and no news
   expect(firstNews([reply("r", [], 20), ...list], at(10), true)).toBe("2");
   expect(firstNews([reply("r", [], 20), list[0]], at(10), true)).toBeNull();
   expect(chatRows([list[0]], NOW)[0].tickets.map((t) => t.id)).toEqual(["a"]);
+});
+
+const started = (id: string, min: number, more: object = {}): ChatEntry => ({ uuid: `fresh-${id}`, at: at(min), kind: "fresh", id, undo: false, ...more });
+const askedBy = (uuid: string, min: number, state: "away" | "back", ended: number | null): ChatEntry =>
+  ({ uuid, at: at(min), kind: "asked", from: { bot: "m", label: "Mira" }, board: "shop", chat: uuid, text: "?", state, ended: ended === null ? null : at(ended) });
+
+test("after a fresh start only what stands below its newest line shows, and all of it on demand", () => {
+  const entries = [reply("a", [], 60), started("one", 50), reply("b", [], 40), started("two", 30), reply("c", [], 20)];
+  const uuids = (l: ChatEntry[]) => l.map((e) => e.uuid);
+  expect(uuids(sinceFresh(entries, false).shown)).toEqual(["fresh-two", "c"]);
+  expect(uuids(sinceFresh(entries, true).shown)).toEqual(uuids(entries));
+  expect(uuids(sinceFresh(entries, false).behind)).toEqual(["a", "fresh-one", "b"]);
+  // One that waits its turn hides nothing yet.
+  expect(uuids(sinceFresh([reply("a", []), started("one", 1, { queued: true })], false).shown)).toEqual(["a", "fresh-one"]);
+});
+
+test("an exchange that goes on, or ended after the fresh start, stands below the line", () => {
+  const entries = [askedBy("over", 60, "back", 50), askedBy("later", 45, "back", 10), askedBy("away", 40, "away", null), started("one", 30)];
+  expect(sinceFresh(entries, false).shown.map((e) => e.uuid)).toEqual(["fresh-one", "later", "away"]);
+});
+
+test("what the user has to answer is never folded", () => {
+  const t = (more: object) => ({ state: "done", ...more }) as PageTicket;
+  expect([{ state: "asks" }, { state: "stuck" }, { state: "working", answer: { id: "q" } }].map((x) => foldable(t(x)))).toEqual([false, false, false]);
+  expect([{}, { state: "check" }, { state: "working" }].map((x) => foldable(t(x)))).toEqual([true, true, true]);
 });

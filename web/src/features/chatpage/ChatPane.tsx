@@ -2,7 +2,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
-import { MemoryIcon, MoreIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
+import { MemoryIcon, MoreIcon, RefreshIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
 import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
 import { NO_BOARD } from "../../lib/ownBoard";
@@ -84,9 +84,12 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   openTicket.current = onOpenTicket;
   const links = useMemo<TicketLinks | null>(() => all && { ...all, open: (id, board) => openTicket.current({ board, id }), names: true }, [all]);
   const change = () => setDialog("rules");
+  const freshen = useRef(() => {});
   const model = modelWords(chat.runsOn);
   const items: MenuItem[] = [
     ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
+    // Around a search's hit the live chat isn't there.
+    ...(hit ? [] : [{ label: "Start fresh", sub: "Same as /clear", icon: <RefreshIcon size={16} />, onSelect: () => freshen.current() }]),
     { label: `What ${chat.label} keeps in mind`, icon: <MemoryIcon size={16} />, onSelect: change },
     { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.bot) },
     ...(chat.main ? [] : [{ label: "Make main", icon: <StarIcon size={16} />, onSelect: () => void makeMain(page, chat) }]),
@@ -107,7 +110,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         )}
         <TicketLinkContext.Provider value={links}><div className="chatp-body">
           {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={change} onNewest={() => setHit(null)} />
-            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} />}
+            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} freshen={freshen} />}
         </div></TicketLinkContext.Provider>
       </ChatTeammate.Provider>
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}
