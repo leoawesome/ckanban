@@ -64,6 +64,8 @@ Then open the board switcher (top left) → **New board…**, pick your project 
 
 **Backlog → Planning → Ready → In Progress → Review → Done.** Park ideas in Backlog. In Planning, your teammate asks questions and shapes the ticket without changing files. Ready starts a run; In Progress shows the current step on the card. In Review you check the diff and the PR, chat to change it, and merge. When its PR is merged, the card moves to Done if your teammate said that finishes the whole job, and stays when something is still open.
 
+What happens behind the board, step by step: [docs/how-it-works.md](docs/how-it-works.md).
+
 ## Screenshots
 
 | | |

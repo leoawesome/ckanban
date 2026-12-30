@@ -2,7 +2,7 @@
 
 Local kanban web UI that runs tickets through headless `claude -p` sessions: a Rust server, CLI and MCP server (`ckanban-rs` in `rust/`) and a React + Vite UI (`web/`, built with Bun). Data lives in `~/.claude-kanban/`. Bun only builds the web page and runs the tests.
 
-This file is the map and the rules every job needs. **Before you do one of these, read its guide:**
+This file is the map and the rules every job needs. For the big picture (the pieces, the data folder, the life of a ticket) read [docs/how-it-works.md](docs/how-it-works.md). **Before you do one of these, read its guide:**
 - Code in a folder: that folder's `README.md`.
 - Anything in `web/`: [web/README.md](web/README.md) (which feature is where, how to check a screen).
 - Building or testing the server by hand: "Checks inside a ticket" in [rust/README.md](rust/README.md).
