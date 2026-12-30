@@ -12,12 +12,13 @@ import { useBackdropClose, useSwipeClose } from "../lib/sheet";
  * On a phone Back closes it and nothing else; a menu needs no Back code of its own. `onBack`: when Back should do more
  * than `onClose` (give focus back). An item that opens a page or a ticket does so in `afterBackSteps`, or the sheet's
  * step stays behind under it.
+ * `on` false: never a sheet, also in a narrow window (a menu that opens under the mouse).
  * There a tapped alert closes it too, and only it: a form under a list keeps its words.
  * Rendered in place (not portaled), so the menu's own "click outside closes" checks keep treating the
  * sheet as inside.
  */
-export function MenuSheet({ onClose, onBack = onClose, children }: { onClose: () => void; onBack?: () => void; children: ReactNode }) {
-  const phone = usePhone();
+export function MenuSheet({ onClose, onBack = onClose, on = true, children }: { onClose: () => void; onBack?: () => void; on?: boolean; children: ReactNode }) {
+  const phone = usePhone() && on;
   const wrap = useRef<HTMLDivElement>(null);
   // The sheet is the menu itself (the wrapper's only child): that is what slides down with the finger.
   const box = useRef<HTMLElement | null>(null);

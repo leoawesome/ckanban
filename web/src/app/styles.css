@@ -6380,7 +6380,7 @@ body:has(.overlay, .menu-sheet, .bset-foot, .board-search-done) .push-prompt { d
 .link-menu-head > span { flex: 1; min-width: 0; max-height: 6em; overflow-y: auto; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .link-menu-head > .icon-btn { flex: none; width: var(--tap-desk); height: var(--tap-desk); }
 .link-menu-note { margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-3); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); }
-@media (max-width: 720px), (pointer: coarse) {
+@media (pointer: coarse) {
   .link-menu-head > .icon-btn { width: var(--tap); height: var(--tap); }
   .link-menu .menu-item { min-height: var(--tap); font-size: var(--fs-lg); }
 }

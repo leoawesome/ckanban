@@ -153,8 +153,9 @@ export function useLinkMenu(root: RefObject<HTMLElement | null>, { links, look, 
 }
 
 function LinkMenu({ a, target, x, byKey, onClose, onStay, onLeave }: Shown & { onClose: () => void; onStay: () => void; onLeave: () => void }) {
-  const phone = usePhone();
-  const touch = phone || isTouch();
+  // The device decides, never the width alone: a ticket beside the Chat page is as narrow as a phone on a computer.
+  const touch = isTouch();
+  const sheet = usePhone() && touch;
   const box = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const { text, rows, note } = linkRows(target, touch);
@@ -166,7 +167,7 @@ function LinkMenu({ a, target, x, byKey, onClose, onStay, onLeave }: Shown & { o
   // By the link and never over it: above, else below, else where there is more room.
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || phone) return;
+    if (!el || sheet) return;
     // Not the unseen folder of a short address (.path-dir), which may stand at the end of the line before.
     const lines = [...a.getClientRects()].filter((r) => r.width > 2);
     if (!lines.length) return onClose();
@@ -181,7 +182,7 @@ function LinkMenu({ a, target, x, byKey, onClose, onStay, onLeave }: Shown & { o
   }, []);
 
   useEffect(() => {
-    if (phone) return;
+    if (sheet) return;
     const onScroll = (e: Event) => { if (!(e.target instanceof Node && box.current?.contains(e.target)) && (e.target as Node).contains?.(a)) onClose(); };
     const onDown = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node) && !a.contains(e.target as Node)) onClose(); };
     const onSelect = () => { if (!document.getSelection()?.isCollapsed) onClose(); };
@@ -195,7 +196,7 @@ function LinkMenu({ a, target, x, byKey, onClose, onStay, onLeave }: Shown & { o
       document.removeEventListener("selectionchange", onSelect);
       window.removeEventListener("resize", onClose);
     };
-  }, [phone]);
+  }, [sheet]);
 
   const pick = (r: LinkRow) => {
     if (r.inTap) r.run();
@@ -209,13 +210,13 @@ function LinkMenu({ a, target, x, byKey, onClose, onStay, onLeave }: Shown & { o
     const list = items(), at = list.indexOf(document.activeElement as HTMLButtonElement);
     const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? (at < 0 ? -1 : at - 1) : e.key === "Home" ? 0 : e.key === "End" ? -1 : null;
     if (to !== null) { e.preventDefault(); list[(to + list.length) % list.length]?.focus(); }
-    else if (e.key === "Tab" && !phone && (e.shiftKey ? document.activeElement === box.current?.querySelector("button") : at === list.length - 1)) { back(); onClose(); }
+    else if (e.key === "Tab" && !sheet && (e.shiftKey ? document.activeElement === box.current?.querySelector("button") : at === list.length - 1)) { back(); onClose(); }
   };
   // Clicks here belong to the menu, not to the text or window the link stands in (a portal's events go on to those).
   const mine = (e: React.SyntheticEvent) => e.stopPropagation();
   return createPortal(
     <div className="link-menu-host" onClick={mine} onDoubleClick={mine} onMouseDown={mine} onPointerDown={mine} onKeyDown={onKey}>
-      <MenuSheet onClose={onClose}>
+      <MenuSheet onClose={onClose} on={sheet}>
         <div ref={box} className="link-menu" onPointerEnter={(e) => { if (e.pointerType === "mouse") onStay(); }} onPointerLeave={(e) => { if (e.pointerType === "mouse" && !byKey) onLeave(); }}>
           <div className="link-menu-head">
             <span>{text}</span>

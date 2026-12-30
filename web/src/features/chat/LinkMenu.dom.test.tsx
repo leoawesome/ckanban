@@ -32,8 +32,10 @@ afterEach(() => {
 });
 afterAll(() => GlobalRegistrator.unregister());
 
-async function show({ phone = false, look = false, menu = true } = {}) {
-  window.happyDOM.setInnerWidth(phone ? 390 : 1280);
+/** `narrow`: a computer's column no wider than a phone (a ticket beside the Chat page). */
+async function show({ phone = false, narrow = false, look = false, menu = true } = {}) {
+  window.happyDOM.setInnerWidth(phone || narrow ? 390 : 1280);
+  Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: phone ? 5 : 0 });
   window.happyDOM.setURL(phone ? "https://mac.example.ts.net/" : "http://localhost:4000/");
   const links = {
     find: async (ps: string[]) => new Set(ps.filter((p) => KNOWN.has(p))), open: (p: string) => void did.push(`file ${p}`),
@@ -128,6 +130,17 @@ test("a web address opens in a new tab or the board's browser, beside the chat w
   await pick("beside");
   leave();
   expect(did).toEqual(["tab https://example.com/shop", "beside https://example.com/shop"]);
+});
+
+test("in a column as narrow as a phone a computer keeps its own menu: no sheet over the chat, no phone's words", async () => {
+  await show({ narrow: true });
+  await point(link("shop"), "pointerover");
+  await wait(OPEN_MS * 1.3);
+  expect(labels()[0]).toBe("Open in a new tab");
+  expect(document.querySelector(".menu-sheet")).toBeNull();
+  await point(link("shop"), "pointerout");
+  await wait(LEAVE_MS * 1.5);
+  expect(menu()).toBeNull();
 });
 
 test("on a phone a tap opens, a held finger shows the menu, and letting go is no tap", async () => {
