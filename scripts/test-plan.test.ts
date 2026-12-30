@@ -186,7 +186,7 @@ test("a narrow contract helper runs only its importer tests plus the smoke set; 
   const importers = CONTRACT_TESTS.filter((t) => /["']\.\/user-browser(\.ts)?["']/.test(readFileSync(t, "utf8")));
   expect(importers.length).toBeGreaterThan(0);
   // Through test/fixtures/web-trial.ts.
-  importers.push("test/contract/web-tab-window.test.ts");
+  importers.push("test/contract/web-tab-passwords.test.ts", "test/contract/web-tab-window.test.ts");
   // Through test/contract/share.ts.
   importers.push(...CONTRACT_TESTS.filter((t) => /["']\.\/share["']/.test(readFileSync(t, "utf8"))));
   // Through test/contract/others-chat.ts.

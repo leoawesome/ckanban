@@ -32,7 +32,8 @@ const hand = async (title: string, steps: any[], who: string, bot = defaultId) =
   return r!.data.id as string;
 };
 const answer = (board: string, ticketId: string, bot: string) => ({ method: "POST", path: `/api/chat-page/chats/${bot}/answer`, body: { board, ticketId } });
-const heardByAi = (text: string): string => (readJsonl(k.d.env.FAKE_ARGS_FILE) as any[]).filter((x) => x.prompt?.startsWith(text)).at(-1)?.prompt ?? "";
+/** What the teammate's chat heard; the ticket's own chat gets the same words, sometimes first and sometimes last. */
+const heardByAi = (text: string): string => (readJsonl(k.d.env.FAKE_ARGS_FILE) as any[]).filter((x) => x.prompt?.startsWith(text) && !x.prompt.includes("ticket chat for")).at(-1)?.prompt ?? "";
 const hide = async (hidden: string[]) => {
   const f = join(k.d.home, "bots-v1/active/index.json");
   const l = JSON.parse(readFileSync(f, "utf8"));

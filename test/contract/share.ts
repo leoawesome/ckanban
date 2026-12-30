@@ -166,11 +166,14 @@ export async function ticket(b: ShareBoard, title: string, extra: Record<string,
   return r.data.id;
 }
 
+/** Later for each ticket: two made in the same millisecond would be listed by their random IDs, not in the order made. */
+let lastMade = 0;
 /** A task of another ticket, written as the board's own file (only a main ticket's run can make one). `own`: other
  * fields instead, such as a sub-feature's. */
 export async function taskOf(b: ShareBoard, parentId: string, title: string, body = "", own: Record<string, unknown> = { tool: true, kind: "work", parentId }): Promise<string> {
   const id = `t_20261225_${crypto.randomUUID().replaceAll("-", "").slice(0, 4)}`;
-  const at = new Date().toISOString();
+  lastMade = Math.max(Date.now(), lastMade + 1);
+  const at = new Date(lastMade).toISOString();
   const meta = { id, title, status: "backlog", mode: "auto", ...own, order: 1, createdAt: at, updatedAt: at };
   const dir = join(b.d.home, "profiles", b.slug, "tickets", id);
   mkdirSync(dir, { recursive: true });
