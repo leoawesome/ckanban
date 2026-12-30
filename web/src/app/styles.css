@@ -3120,7 +3120,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qbox-add:active:not(:disabled) { opacity: 0.75; }
 .qbox-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .qbox-add:disabled { opacity: 0.5; cursor: default; }
-.qbox > .draft-files { padding: 0 var(--sp-4) var(--sp-4); }
+.qbox > .draft-files { --row-in: var(--sp-4); margin: 0; padding: 0 0 var(--sp-3); }
 .qbox > .form-error { padding: 0 var(--sp-4) var(--sp-3h); overflow-wrap: anywhere; }
 @media (max-width: 720px) { .qsteps { display: none; } }
 .qsummary { margin: 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2h); font-size: var(--fs-sm); }
@@ -3448,10 +3448,23 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .audio-time { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .audio-play { transition: none; } .audio-play:active { transform: none; } }
 .chat-log .conv-msg.user .file-card.audio :focus-visible { outline-color: var(--accent); }
-.file-cards { display: flex; flex-wrap: wrap; gap: var(--sp-2h); }
-.file-cards .file-card { margin: 0; }
-.draft-files { padding: var(--sp-1) 0; }
-.desc-editor > .draft-files { padding: var(--sp-2h) var(--sp-3); border-top: 1px solid var(--border); }
+/* One row that slides sideways (AttachmentChips.tsx), so many files never push the box's button off the screen. The row runs
+   to the box's edge (--row-in is the room inside it), which keeps focus rings and the ✕ on a photo's corner whole. */
+.draft-files { --row-in: var(--sp-3); container: draft-files / inline-size; min-width: 0; margin: 0 calc(-1 * var(--row-in)); padding: var(--sp-1) 0; }
+.desc-editor > .draft-files { margin: 0; border-top: 1px solid var(--border); }
+.draft-row { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-2h); padding: var(--sp-2) var(--row-in); scroll-padding-inline: var(--sp-6);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
+.draft-row:has(.draft-photo) { padding-top: var(--sp-3); }
+/* The card's width leaves part of the next one in view at every width of the box, so it is clear there is more. */
+.draft-row > .file-card { flex: none; width: min(228px, 82%); margin: 0; }
+@container draft-files (min-width: 440px) { .draft-row > .file-card { width: calc((100% - 2 * var(--sp-2h)) / 2.3); } }
+@container draft-files (min-width: 640px) { .draft-row > .file-card { width: calc((100% - 3 * var(--sp-2h)) / 3.3); } }
+@container draft-files (min-width: 860px) { .draft-row > .file-card { width: calc((100% - 4 * var(--sp-2h)) / 4.3); } }
+.draft-row > .file-card:only-child { width: 260px; }
+/* With a mouse the thin bar stays in view while there is more: Chrome hides one set by scrollbar-width on a Mac. */
+@media (hover: hover) and (pointer: fine) {
+  @supports selector(::-webkit-scrollbar) { .draft-row { scrollbar-width: auto; scrollbar-color: auto; } }
+}
 .file-card.uploading { opacity: 0.8; }
 .file-bar { display: block; height: 3px; margin-top: var(--sp-2h); border-radius: var(--r-sm); background: var(--surface-2); overflow: hidden; }
 .file-bar i { display: block; height: 100%; width: 40%; background: var(--accent); border-radius: var(--r-sm); animation: file-bar 1.2s ease-in-out infinite; }
@@ -3459,7 +3472,6 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 @media (prefers-reduced-motion: reduce) { .file-bar i { animation: none; width: 60%; } }
 /* Photos under a message box (AttachmentChips.tsx, mockup a): square .qthumb tiles in text order with the file chips;
    a tap opens .photo-modal, the ✕ is a small dark dot in a --tap corner area. Uploading: dimmed, with a moving bar. */
-.draft-files { align-items: center; }
 /* The ✕ area hangs off the corner (centred on its dot), so the middle of the tile always opens the photo; the margin keeps it off the neighbour. */
 .draft-photo { position: relative; flex: none; margin: var(--sp-2) var(--sp-2) 0 0; }
 .draft-photo .draft-thumb { display: block; width: var(--photo-thumb); height: var(--photo-thumb); max-width: none; min-width: 0; flex: none; border-radius: var(--r-md); }
@@ -3471,9 +3483,9 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .draft-photo-x span { display: grid; place-items: center; width: var(--photo-x); height: var(--photo-x); border-radius: 50%;
   background: color-mix(in srgb, var(--shade) 72%, transparent); color: var(--on-color); font-size: var(--fs-xs); line-height: 1;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-color) 40%, transparent); transition: background-color var(--dur-fast) var(--ease-out); }
-/* A photo that arrived incomplete: the words beside its tile, on a line of their own among the other tiles. */
-.draft-photo-row { flex: 1 0 100%; display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
-.draft-photo-note { min-width: 0; color: var(--warn); font-size: var(--fs-sm); line-height: 1.4; }
+/* A photo that arrived incomplete: the words beside its tile, in the row with the others. */
+.draft-photo-row { flex: none; display: flex; align-items: center; gap: var(--sp-4); max-width: 100%; }
+.draft-photo-note { width: 200px; min-width: 0; color: var(--warn); font-size: var(--fs-sm); line-height: 1.4; }
 .draft-photo-x:disabled { visibility: hidden; }
 .draft-photo-x:hover span, .draft-photo-x:focus-visible span { background: var(--shade); }
 .composer:has(textarea.drop-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -8246,7 +8258,7 @@ a.ts-row > .ts-row-value { flex: none; }
 .chat > .chat-composer .ctx { grid-area: ctx; align-self: center; margin-left: var(--sp-2); }
 .chat > .chat-composer .composer-actions { grid-area: go; margin: 0 0 0 var(--sp-3); }
 
-.chat > .chat-composer > .draft-files { grid-area: files; padding: 0 0 var(--sp-3); }
+.chat > .chat-composer > .draft-files { grid-area: files; padding: 0 0 var(--sp-2); }
 .chat > .chat-composer > .form-error { grid-area: err; padding: 0 0 var(--sp-3); }
 /* "Old chat": a strip at the top of the box, the sentence on its line, then its two buttons side by side. */
 .chat > .chat-composer > .old-chat-ask {
@@ -10740,6 +10752,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp .chat > .chat-composer > textarea, .chatp .chat > .chat-composer > textarea:is(:focus, .drop-target) { border-color: transparent; background: none; box-shadow: none !important; }
 /* The words start right after + and end just before Send. */
 .chatp .chat > .chat-composer > textarea { padding-inline: var(--sp-2); }
+.chatp .chat > .chat-composer > .draft-files { margin-inline: calc(-1 * var(--sp-2h)); }
 .chatp .chat > .chat-composer .image-pick-group { margin-right: 0; }
 .chatp .chat > .chat-composer .composer-actions { margin-left: var(--sp-2); }
 @media (min-width: 721px) {

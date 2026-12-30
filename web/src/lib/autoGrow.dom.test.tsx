@@ -59,3 +59,29 @@ test("a box between two buttons: several lines get the whole width, one line nev
     for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
   }
 });
+
+test("on a phone's Chat page a draft grows by the chat between header and bottom bar, and by what the keyboard leaves", async () => {
+  const { growRoom, onRoomChange } = await import("./autoGrow");
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "window");
+  try {
+    const view = Object.assign(new EventTarget(), { height: 465 });
+    Object.defineProperty(globalThis, "window", { value: Object.assign(new EventTarget(), { innerHeight: 465, visualViewport: view }), configurable: true, writable: true });
+    const chat = { clientHeight: 255 };
+    const box = { closest: (s: string) => s.includes(".chatp .chat") ? chat : null } as unknown as HTMLElement;
+    expect(growRoom(box, true)).toBe(255);
+    expect(growRoom(box)).toBe(465); // a computer keeps the screen's
+    Object.assign(chat, { clientHeight: 700 });
+    expect(growRoom(box, true)).toBe(465); // an iPhone's keyboard covers the page without making it shorter
+    let grown = 0;
+    const off = onRoomChange(() => grown++);
+    view.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new Event("resize"));
+    expect(grown).toBe(2);
+    off();
+    view.dispatchEvent(new Event("resize"));
+    expect(grown).toBe(2);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "window", saved);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

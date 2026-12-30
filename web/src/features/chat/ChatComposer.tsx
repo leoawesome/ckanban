@@ -75,7 +75,7 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
         aria-describedby={images.error ? errorId : undefined} />
       {!phone && hint}
       {pickers}
-      <AttachmentChips text={draft} images={images} />
+      <AttachmentChips key={images.key} text={draft} images={images} />
       {images.error && <div className="form-error" id={errorId} role="alert">{images.error} {images.interrupted && (
         <button type="button" className="btn" style={{ minHeight: "var(--tap)" }} onClick={() => { images.clearError(); target.current?.focus(); }}>Got it</button>
       )}</div>}

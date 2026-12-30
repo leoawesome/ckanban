@@ -16,7 +16,8 @@ that listens itself. A sheet or search of its own that is only for picking uses 
 `toast.tsx`: an error shows also while the board isn't answering. A load in the background passes `quiet: true`, as the strip
 under the header says it then; a tap never does.
 
-`AttachmentChips.tsx` draws what is attached under every message box, in the order the lines appear in the text: a square
+`AttachmentChips.tsx` draws what is attached with every message box, in one row that slides sideways (`useRow`: a new file
+slides into view, ✕ leaves the row where it is) and in the order the lines appear in the text: a square
 tile for each photo (`![image](/api/attachments/…)`, read by `draftAttachments` in `lib/attachText.ts`) and a chip for each
 other file; ✕ removes the line or cancels the upload. A photo the board found incomplete (`incompletePhotos` in
 `lib/chatUploads.ts`) says so beside its tile until the page reloads. A tile opens `PhotoViewer.tsx`, the full-size photo viewer shared

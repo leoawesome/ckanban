@@ -11,7 +11,7 @@ import { ContextChip } from "../chat/ContextPanel";
 import { ContextShare } from "../ticket/TicketMenu";
 import { api, onReconnect, subscribe, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
 import { ChatComposer } from "../chat/ChatComposer";
-import { autoGrow, growRoom } from "../../lib/autoGrow";
+import { autoGrow, growRoom, onRoomChange } from "../../lib/autoGrow";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { chatDraftKey, restoreDraft, unassignedDraft } from "./chatDraft";
 import { browserStore, save } from "../../lib/drafts";
@@ -727,7 +727,11 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
     };
   }, [resetHistory]);
   useEffect(() => (id ? onReconnect(() => void loadTail()) : undefined), [id, loadTail]);
-  useLayoutEffect(() => autoGrow(composer.current, 8, growRoom(composer.current)), [draft, phone]);
+  useLayoutEffect(() => {
+    const grow = () => autoGrow(composer.current, 8, growRoom(composer.current, phone));
+    grow();
+    return onRoomChange(grow);
+  }, [draft, phone]);
 
   useEffect(() => subscribe((e) => {
     if (!id || (e.type !== "chat.draft" && e.type !== "chat.activity" && e.type !== "chat.updated") || e.profile !== slug || e.id !== id) return;

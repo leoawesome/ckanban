@@ -30,7 +30,16 @@ export function autoGrowWide(el: HTMLTextAreaElement | null, wide: boolean, line
 }
 
 /** The height a draft may take 30% of: the floating chat window's when the box sits in one (a short window on a
- *  phone on its side would otherwise grow the draft past it and push Send out), else the screen's. */
-export function growRoom(el: HTMLElement | null): number {
-  return el?.closest<HTMLElement>(".ai-chat")?.clientHeight || window.innerHeight;
+ *  phone on its side would otherwise grow the draft past it and push Send out), else the screen's. On a phone the
+ *  Chat page's is the chat between its header and the bottom bar, and never more than the keyboard leaves. */
+export function growRoom(el: HTMLElement | null, phone = false): number {
+  const chat = el?.closest<HTMLElement>(phone ? ".ai-chat, .chatp .chat" : ".ai-chat")?.clientHeight || window.innerHeight;
+  return phone ? Math.min(chat, window.visualViewport?.height ?? chat) : chat;
+}
+
+/** Calls `grow` when that room changes: a keyboard that opens after files were added must not push Send out of view. */
+export function onRoomChange(grow: () => void) {
+  const views = [window, window.visualViewport];
+  for (const v of views) v?.addEventListener("resize", grow);
+  return () => { for (const v of views) v?.removeEventListener("resize", grow); };
 }
