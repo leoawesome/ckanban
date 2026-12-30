@@ -27,7 +27,8 @@
 - 🗺️ **Features and tasks.** Your teammate keeps related work in one session by default. It can split independent tasks when that saves significant time, when a review or live step requires it, or when you ask. Follow tasks in the *Tasks* tab and see their results in the same chat. Bigger work can hold sub-features with their own card, and schedules and automations can drop each run into a feature instead of a new card.
 - 🗣️ **Huddles.** A team of teammates (reviewer, QA, researcher, UX critic, facilitator, ...) discuss one ticket in a shared room, tag each other and pin findings, with a budget you set. Ask for a huddle in chat or start one from the ticket.
 - ⏰ **Follow-ups and scheduled jobs.** Your teammate comes back to a ticket by itself when work waits on someone ("check for a reply every morning"), and can start a ticket or run a command at a set time.
-- 🙂 **Office view.** Switch from cards to desks to see who is working, who needs you and what shipped.
+- 🤝 **Share a ticket.** Send a colleague a link to one ticket. They follow it live, and what they write reaches the AI after your *Send*.
+- 🌙 **Dreaming.** Every night the board can learn from how you worked and suggest what to do next, with *Undo* on every change.
 - 📱 **Phone access.** Read the recap, answer questions in the Inbox and get urgent alerts on your phone.
 - 🌐 **Board browsers.** Choose which browsers a board can use, watch a task’s tab and open a window when you need to sign in.
 - 💬 **Quick chats.** Tap a teammate’s icon on your phone or computer. Use *Make ticket* to review a draft before adding it to the board.

@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ckanban: a kanban board where Claude Code works the tickets</title>
-<meta name="description" content="A local kanban board for Claude Code. Plan with Claude, run many tickets side by side, let a huddle of Claude teammates check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
+<title>ckanban: a kanban board where AI teammates work the tickets</title>
+<meta name="description" content="A local kanban board for Claude Code, Codex, Gemini and Grok. Plan with a teammate, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
 <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://ckanban.dev/">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c96442'/%3E%3Cg fill='%23fff'%3E%3Crect x='6' y='6.5' width='5.5' height='5.5' rx='1.4'/%3E%3Crect x='6' y='13.25' width='5.5' height='5.5' rx='1.4'/%3E%3Crect x='6' y='20' width='5.5' height='5.5' rx='1.4'/%3E%3Crect x='13.25' y='20' width='5.5' height='5.5' rx='1.4'/%3E%3Crect x='20.5' y='14.2' width='6' height='6' rx='1.5' transform='rotate(-14 23.5 17)'/%3E%3C/g%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ckanban">
-<meta property="og:title" content="ckanban: a kanban board where Claude Code works the tickets">
-<meta property="og:description" content="Plan with Claude, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
+<meta property="og:title" content="ckanban: a kanban board where AI teammates work the tickets">
+<meta property="og:description" content="Plan with an AI teammate, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
 <meta property="og:url" content="https://ckanban.dev/">
 <meta property="og:image" content="https://raw.githubusercontent.com/leoawesome/ckanban/main/docs/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -20,8 +20,8 @@
 <meta property="og:image:alt" content="ckanban: Kanban for Claude Code">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@leotechlead">
-<meta name="twitter:title" content="ckanban: a kanban board where Claude Code works the tickets">
-<meta name="twitter:description" content="Plan with Claude, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
+<meta name="twitter:title" content="ckanban: a kanban board where AI teammates work the tickets">
+<meta name="twitter:description" content="Plan with an AI teammate, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
 <meta name="twitter:image" content="https://raw.githubusercontent.com/leoawesome/ckanban/main/docs/assets/social-preview.png">
 <meta name="twitter:image:alt" content="ckanban: Kanban for Claude Code">
 <style>
@@ -123,8 +123,8 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 
 <main id="main">
 <section class="hero" id="install" aria-labelledby="title">
-<h1 id="title">Your board of tickets.<br><em>Claude works them.</em></h1>
-<p class="lead">A local kanban board for Claude Code. Plan with Claude, start many tickets at once, and come back to finished work ready to review.</p>
+<h1 id="title">Your board of tickets.<br><em>AI teammates work them.</em></h1>
+<p class="lead">A local kanban board for Claude Code, Codex, Gemini and Grok. Plan with a teammate, start many tickets at once, and come back to finished work ready to review.</p>
 <div class="cmd"><code>curl -fsSL https://ckanban.dev/install | bash</code><button type="button" data-copy="curl -fsSL https://ckanban.dev/install | bash" aria-label="Copy the install command">Copy</button></div>
 <p class="alt">Or with Node: <code>npx ckanban</code>. macOS and Linux. Free and open source (MIT). Needs one of these, signed in: <a href="https://claude.com/claude-code">Claude Code</a>, Codex, Gemini or Grok.</p>
 <p class="sr-only" role="status" id="copied"></p>
@@ -135,7 +135,7 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 <section class="stage" aria-label="How a ticket moves across the board">
 <div class="bar"><i></i><i></i><i></i><span>shop · ckanban</span><button type="button" id="pause" aria-pressed="false">Pause</button></div>
 <div class="board-scroll" id="board-scroll" role="region" tabindex="0" aria-label="Board, scrolls sideways on small screens"><div class="board" id="board" aria-hidden="true"></div></div>
-<p class="sr-only">An animated board with the columns Backlog, Planning, In progress, Review and Done. A rough idea is planned with Claude and becomes a main ticket with four tasks, the tasks run side by side with Claude's avatar working on each card, a huddle checks one of them, and each one is reviewed and merged. A pinned weekly report stays at the top of its column.</p>
+<p class="sr-only">An animated board with the columns Backlog, Planning, In progress, Need me and Done. A rough idea is planned with an AI teammate and becomes a main ticket with four tasks, the tasks run side by side with a teammate's face on each card, a huddle checks one of them, and each one is reviewed and merged. A pinned weekly report stays at the top of its column.</p>
 <ol class="steps" id="steps">
 <li><a href="#plan">1. Plan</a></li>
 <li><a href="#run">2. Run side by side</a></li>
@@ -144,14 +144,14 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 </ol>
 </section>
 
-<section class="story" id="plan" aria-labelledby="plan-h"><div class="txt"><div class="num">01 PLAN</div><h2 id="plan-h">Claude asks before it builds</h2><p>Drop a rough idea in Planning. Claude asks short questions you answer with a click, and can draw a mockup for screen work. Then it writes a clear ticket, or turns a big one into a main ticket with tasks.</p><p><b>Start work</b> is one click. Pick the model and effort right in the New ticket form. Nothing in your folder changes while you plan.</p></div>
+<section class="story" id="plan" aria-labelledby="plan-h"><div class="txt"><div class="num">01 PLAN</div><h2 id="plan-h">Your teammate asks before it builds</h2><p>Drop a rough idea in Planning, or only a picture or a link. Your teammate asks short questions you answer with a click, and can draw a mockup for screen work. Then it writes a clear ticket, or turns a big one into a main ticket with tasks.</p><p><b>Start work</b> is one click. Choose who works on it right in the New ticket form. Nothing in your folder changes while you plan.</p></div>
 <div class="demo" aria-hidden="true">
 <div class="msg me">Add Stripe checkout to the shop</div>
 <div class="msg" style="animation-delay:.6s">Which plans should people buy?<br><span class="opt pick">Monthly and yearly <small>(recommended)</small></span><span class="opt">Monthly only</span></div>
 <div class="msg" style="animation-delay:1.2s">Got it. I split it into 4 tasks: pricing page, checkout API, webhooks, emails.<br><span class="btn">Start plan</span></div>
 </div></section>
 
-<section class="story flip" id="run" aria-labelledby="run-h"><div class="txt"><div class="num">02 RUN</div><h2 id="run-h">Many tickets, side by side</h2><p>Each ticket gets its own headless Claude Code session in its own copy of the folder, as many at once as you like. A main ticket starts its tasks in the right order, each one reports back as a short card in its chat, and the Tasks tab shows where things stand. Schedules and automations can drop each run into a feature instead of a new card.</p><p>Walk away. Claude's animated face on each card shows who is working and who waits on you. On your phone, routine waits come grouped in one summary and only urgent ones interrupt you.</p></div>
+<section class="story flip" id="run" aria-labelledby="run-h"><div class="txt"><div class="num">02 RUN</div><h2 id="run-h">Many tickets, side by side</h2><p>Each ticket gets its own AI session in its own copy of the folder, as many at once as you like. A main ticket starts its tasks in the right order, each one reports back as a short card in its chat, and the Tasks tab shows where things stand. Schedules and automations can drop each run into a feature instead of a new card.</p><p>Walk away. Each card shows who is working and when it will probably be done, and <b>Need me</b> collects what waits for you. On your phone, routine waits come grouped in one summary and only urgent ones interrupt you.</p></div>
 <div class="demo" aria-hidden="true">
 <div class="lane"><b>Pricing page</b><div class="track"><i style="animation-duration:5s"></i></div><span>running</span></div>
 <div class="lane"><b>Checkout API</b><div class="track"><i style="animation-duration:7s"></i></div><span>running</span></div>
@@ -160,24 +160,31 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 <div class="note">No version history in your folder? Tickets edit it in place, several at once unless you make them take turns, and list what changed.</div>
 </div></section>
 
-<section class="story" id="check" aria-labelledby="check-h"><div class="txt"><div class="num">03 CHECK</div><h2 id="check-h">A huddle reviews the work</h2><p>Claude teammates such as a reviewer and a tester talk the change through in one room, tag each other and pin what they find. They stop at the budget you set.</p><p>Ask for a huddle in the chat when you want a second opinion. Save a huddle that worked as a squad and run it again on any ticket.</p></div>
+<section class="story" id="check" aria-labelledby="check-h"><div class="txt"><div class="num">03 CHECK</div><h2 id="check-h">A huddle reviews the work</h2><p>Teammates such as a reviewer and a tester talk the change through in one room, tag each other and pin what they find. They stop at the budget you set.</p><p>Ask for a huddle in the chat when you want a second opinion. Save a huddle that worked as a squad and run it again on any ticket.</p></div>
 <div class="demo" aria-hidden="true">
 <div class="msg"><svg class="face" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#2b5fb8"/><rect x="5.5" y="6" width="13" height="11" rx="3.5" fill="#fff"/><circle class="eye" cx="9.5" cy="11" r="1.6" fill="#1f1e1b"/><circle class="eye" cx="14.5" cy="11" r="1.6" fill="#1f1e1b"/><rect x="7" y="9.4" width="10" height="1.2" rx=".6" fill="#1f1e1b"/></svg><b>Reviewer:</b> <span class="pin">MUST</span>the refund path has no test</div>
 <div class="msg" style="animation-delay:.6s"><svg class="face" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#2a7046"/><rect x="5.5" y="6" width="13" height="11" rx="3.5" fill="#fff"/><circle class="eye" cx="9.5" cy="11" r="1.6" fill="#1f1e1b"/><circle class="eye" cx="14.5" cy="11" r="1.6" fill="#1f1e1b"/><path d="M9 14q3 2 6 0" stroke="#1f1e1b" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg><b>QA:</b> added one, the tests pass now</div>
 <div class="msg" style="animation-delay:1.2s"><svg class="face" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#7a5bb5"/><path d="M7 6l2.5 2L12 4.5 14.5 8 17 6v3H7z" fill="#e8b23a"/><rect x="5.5" y="8" width="13" height="10" rx="3.5" fill="#fff"/><circle class="eye" cx="9.5" cy="12.5" r="1.6" fill="#1f1e1b"/><circle class="eye" cx="14.5" cy="12.5" r="1.6" fill="#1f1e1b"/></svg><b>Lead:</b> no MUST findings left. Ready to land.</div>
 </div></section>
 
-<section class="story flip" id="merge" aria-labelledby="merge-h"><div class="txt"><div class="num">04 MERGE</div><h2 id="merge-h">You review, then merge</h2><p>See every change, comment on a line to send it back to Claude, and watch the pull request's checks right on the card. Pin the tickets you check every week to the top of their column.</p><p>When it looks right, <b>Merge &amp; done</b>.</p></div>
+<section class="story flip" id="merge" aria-labelledby="merge-h"><div class="txt"><div class="num">04 MERGE</div><h2 id="merge-h">You review, then merge</h2><p>See every change, comment on a line to send it back, and watch the pull request's checks right on the card. Pin the tickets you check every week to the top of their column.</p><p>When it looks right, <b>Merge &amp; done</b>.</p></div>
 <div class="demo" aria-hidden="true">
 <div class="diff"><div class="del">- const total = price</div><div class="add">+ const total = price * qty</div><div class="add">+ if (total &lt;= 0) throw new Error("Empty cart")</div></div>
 <div class="cmt"><b>You:</b> also show the error on the checkout page</div>
 <div class="row"><span class="chip okc">Checks pass</span><span class="merge">Merge &amp; done</span></div>
 </div></section>
 
+<section class="faq" id="more" aria-labelledby="more-h"><h2 id="more-h">Also on the board</h2>
+<details open><summary>Share a ticket with a colleague</summary><p>Send a link to one ticket. Your colleague types a name, and once you let them in they follow the chat, tasks and files live, without an account. What they write reaches the AI only after your Send, unless you trust that person's ordinary messages. It needs your own web address with Cloudflare.</p></details>
+<details><summary>Dreaming: the board gets better overnight</summary><p>Switch it on for a board, and every night an AI looks at what helped and what went wrong. It improves what your teammates remember, with Undo on every change, and can suggest up to three pieces of work.</p></details>
+<details><summary>Browsers with their own logins</summary><p>Teammates work in separate browsers the board keeps. Watch along, open a page beside the chat, and sign in yourself when a site asks.</p></details>
+<details><summary>One chat for every board (trial)</summary><p>Talk to one teammate that makes tickets on any board, passes your answers on and tells you when something needs you. Switch on the Chat page in Team, Defaults.</p></details>
+<p><a href="https://github.com/leoawesome/ckanban/blob/main/CHANGELOG.md">What's new in each version</a></p>
+</section>
 <section class="faq" id="faq" aria-labelledby="faq-h"><h2 id="faq-h">Questions</h2>
 <details open><summary>Is it safe to let AI teammates work on my code?</summary><p>Whichever AI they run on, teammates work without asking you first and can run any command on your computer that you could, so only give the board folders and work you trust an AI with. With version history (git), each ticket works in its own copy of the folder, so its changes normally stay out of your main folder until you merge. With <b>Work in my folder directly</b> on, or without version history, they change the folder itself.</p></details>
 <details><summary>What leaves my machine?</summary><p>Your code and prompts go to the maker of the AI you choose (Anthropic, OpenAI, Google or xAI), through your own copy of it. ckanban itself checks for new versions of itself and of your AI programs, shows your AI plan usage, checks that the services you connected still work, keeps in step with your project's own online copy, and talks to GitHub through <code>gh</code> for your pull requests. It has no account, no server of its own and no analytics. Claude teammates can publish pages to your own claude.ai account, private to you at first. This is on by default; switch off <b>Artifacts</b> in Board settings to stop it. Phone notifications, webhooks and bug reports only go out if you turn them on.</p></details>
-<details><summary>What does it cost?</summary><p>ckanban is free and open source (MIT License). Runs use your own Claude plan or API usage, nothing on top. Cards show how much of your Claude or Codex plan the work used, and huddles stop at a spending limit you set.</p></details>
+<details><summary>What does it cost?</summary><p>ckanban is free and open source (MIT License). Runs use your own AI plan or API usage, nothing on top. Cards show how much of your Claude or Codex plan the work used, and huddles stop at a spending limit you set.</p></details>
 <details><summary>Does it slow down on a big board?</summary><p>No. Boards with thousands of tickets and long chats open without freezing: Done loads 20 cards at a time, and the board only rereads what changed.</p></details>
 <details><summary>Do I need git or GitHub?</summary><p>No. A board can be a plain folder. Without git the run works in the folder itself and lists every file it changed. <code>gh</code> is only needed for pull requests and their checks.</p></details>
 <details><summary>Can I use it from my phone?</summary><p>Yes, through <a href="https://tailscale.com/download">Tailscale</a> or at your own web address. Phone access is off until you turn it on. With Tailscale only your own Tailscale devices can reach the board; at your own web address Cloudflare first asks for a code sent to an email you allowed. The phone gets its own screens: a Board tab, full-screen chats, a Tasks tab and the Inbox. Turn on notifications on the phone and a tap on one opens the ticket.</p></details>
@@ -202,14 +209,14 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 <script>
 // Board loop: each state is the cards per column; k is the step label it lights up.
 const still=matchMedia("(prefers-reduced-motion: reduce)");
-const COLS=["Backlog","Planning","In progress","Review","Done"];
+const COLS=["Backlog","Planning","In progress","Need me","Done"];
 const STATES=[
  {k:0,f:1,c:{Backlog:[{t:"Dark mode"},{t:"Weekly sales report",pin:1}],Planning:[{t:"Add Stripe checkout",you:"Answer 1 question",q:1}]}},
  {k:0,f:1,c:{Backlog:[{t:"Dark mode"},{t:"Weekly sales report",pin:1}],Planning:[{t:"Add Stripe checkout",s:"Plan: 4 tasks",chip:["okc","Start plan"]}]}},
  {k:1,f:2,c:{Backlog:[{t:"Dark mode"},{t:"Weekly sales report",pin:1}],"In progress":[{t:"Stripe checkout",r:"Pricing page, Checkout API",n:"0 of 4 tasks"},{t:"Pricing page",r:"Writing the page"},{t:"Checkout API",r:"Running tests"}]}},
- {k:2,f:2,c:{Backlog:[{t:"Dark mode"},{t:"Weekly sales report",pin:1}],"In progress":[{t:"Stripe checkout",r:"Webhooks",n:"1 of 4 tasks"},{t:"Checkout API",r:"Huddle checking",h:1}],Review:[{t:"Pricing page",ok:"Ready for review",chip:["okc","Checks pass"]}]}},
- {k:3,f:3,c:{Backlog:[{t:"Dark mode"}],"In progress":[{t:"Stripe checkout",r:"Order emails",n:"3 of 4 tasks"}],Review:[{t:"Weekly sales report",pin:1,ok:"Ready for review"},{t:"Checkout API",ok:"Ready for review",chip:["okc","Checks pass"]}],Done:[{t:"Pricing page",s:"Merged"}]}},
- {k:3,f:4,c:{Backlog:[{t:"Dark mode"}],Review:[{t:"Weekly sales report",pin:1,ok:"Ready for review"}],Done:[{t:"Stripe checkout",s:"4 of 4 tasks done"},{t:"Pricing page",s:"Merged"},{t:"Checkout API",s:"Merged"}]}}];
+ {k:2,f:2,c:{Backlog:[{t:"Dark mode"},{t:"Weekly sales report",pin:1}],"In progress":[{t:"Stripe checkout",r:"Webhooks",n:"1 of 4 tasks"},{t:"Checkout API",r:"Huddle checking",h:1}],"Need me":[{t:"Pricing page",ok:"Ready for review",chip:["okc","Checks pass"]}]}},
+ {k:3,f:3,c:{Backlog:[{t:"Dark mode"}],"In progress":[{t:"Stripe checkout",r:"Order emails",n:"3 of 4 tasks"}],"Need me":[{t:"Weekly sales report",pin:1,ok:"Ready for review"},{t:"Checkout API",ok:"Ready for review",chip:["okc","Checks pass"]}],Done:[{t:"Pricing page",s:"Merged"}]}},
+ {k:3,f:4,c:{Backlog:[{t:"Dark mode"}],"Need me":[{t:"Weekly sales report",pin:1,ok:"Ready for review"}],Done:[{t:"Stripe checkout",s:"4 of 4 tasks done"},{t:"Pricing page",s:"Merged"},{t:"Checkout API",s:"Merged"}]}}];
 const board=document.getElementById("board"),scroller=document.getElementById("board-scroll"),links=[...document.querySelectorAll("#steps a")],pauseBtn=document.getElementById("pause");
 // Claude's avatar as on the app's cards: a round face that blinks, and bobs while it works.
 const face=(busy,c="#c96442")=>`<svg class="face${busy?" busy":""}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="${c}"/><rect x="11" y="3" width="2" height="3" rx="1" fill="#fff"/><rect x="5.5" y="6" width="13" height="11" rx="3.5" fill="#fff"/><circle class="eye" cx="9.5" cy="11" r="1.6" fill="#1f1e1b"/><circle class="eye" cx="14.5" cy="11" r="1.6" fill="#1f1e1b"/><rect x="10" y="14" width="4" height="1.2" rx=".6" fill="#c96442"/></svg>`;

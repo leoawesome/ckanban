@@ -14,6 +14,7 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 - Drag boards into your own order in the board list.
 - Press `G` and then a letter to open any page, and `?` to see all the keys.
 - An open page loads a new version by itself at a quiet moment, and *What's new* shows after an update.
+- A schedule's time is chosen without a code. *Schedules* also shows how each run ended.
 
 ### Talk to one teammate about every board (trial)
 - The new Chat page lets you talk to a teammate that finds or makes tickets on any board, passes your answers on and tells you when a ticket needs you or is finished. Switch it on in Team → Defaults → All boards.
@@ -52,6 +53,9 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 - A failed ticket says why in plain words, with one *Try again*.
 - A merged pull request closes its ticket only when the teammate said that finishes the job.
 - `⌘K` and the board search find words said in chats, words in any order, a pasted ticket ID and Chinese inside a sentence.
+- *Done* counts every match of a search and shows when each ticket was finished.
+- *Changes* on a phone is easier to read, and *Outputs* starts with the results.
+- Undo a task's work also in a folder without version history.
 - Plan usage lists which tickets and chats used each 5-hour session of the last 7 days.
 
 ### Teammates and AIs
@@ -62,6 +66,8 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 - A board works fully with only Codex. Grok can watch alerts and do small jobs too.
 - AIs on the board may now do most of what you can do there on any board, including deleting tickets, and are given advice in place of limits. Phone access, keys, sign-ins and connections stay with you.
 - When you ask for the same way of working twice, the teammate offers to save it as a snippet.
+- AIs can read and change automations, schedules, ticket files and settings.
+- After macOS asks about data from other apps, the board offers *Full Disk Access* so it stops asking.
 - The spending cap for each run is removed.
 
 ### Phone and alerts
@@ -72,6 +78,7 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 
 ### Fixed
 - On a Mac where the board was installed but never started, the installer, `ckanban fix` and the watchdog now start it.
+- The board comes back by itself after a restart on such a Mac.
 - `ckanban fix` says when another program uses the board's port, and `npx ckanban` says *Done* only once the board answers.
 - Schedules run once when the clocks change, and a schedule or one-time job tries again when the online copy can't be reached.
 - A run that ends on a full disk finishes once there is room. Deleting a board stops its work first.
