@@ -147,6 +147,8 @@ function masker(): (text: string) => string {
     .replace(/^id: [0-9a-z]{8}$/gm, name("id"))
     .replace(/(?<=^|[{,\s])"id": ?\d{10,}/g, '"id":<n>')
     .replace(/"(durationMs|duration_ms|elapsedMs|pid)": ?\d+/g, '"$1":0')
+    // The mark of the tools a run has: another one after every change to a tool. That it is there, in its form, is checked.
+    .replace(/(?<=\btoolsVersion"?: ?"?)[0-9a-f]{16}\b/g, "<tools>")
     // "in 26344 days" until a far-off job: one less every day.
     .replace(/\bin \d+ days\b/g, "in <n> days")
     .replace(/\/private\/tmp\/[^"\n\\]*|\/tmp\/[^"\n\\]*|\/private\/var\/[^"\n\\]*|\/var\/folders\/[^"\n\\]*/g, "<path>")
